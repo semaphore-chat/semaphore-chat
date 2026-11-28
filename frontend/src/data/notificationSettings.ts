@@ -78,6 +78,8 @@ export interface NotificationSettingsForm {
   loading: boolean;
   /** The settings could not be loaded. */
   error: boolean;
+  /** Asks the server again (after a load error). */
+  retry(): void;
   saving: boolean;
   change<K extends keyof NotificationSettingsValues>(key: K, value: NotificationSettingsValues[K]): void;
   /** Back to the saved values. */
@@ -88,7 +90,7 @@ export interface NotificationSettingsForm {
 
 export function useNotificationSettingsForm(): NotificationSettingsForm {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError } = useQuery(notificationsControllerGetSettingsOptions());
+  const { data, isLoading, isError, refetch } = useQuery(notificationsControllerGetSettingsOptions());
   const { mutateAsync: update, isPending: saving } = useMutation({
     ...notificationsControllerUpdateSettingsMutation(),
     // Not awaited: `saving` (the Save button and its row) must end with the request, not the refetch.
@@ -132,6 +134,7 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     changes,
     loading: isLoading,
     error: isError,
+    retry: () => void refetch(),
     saving,
     change,
     reset,

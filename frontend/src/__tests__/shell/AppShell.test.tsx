@@ -378,7 +378,7 @@ describe('with the new design off', () => {
   ] as const)('shows the old shell at %d px, on the marker and the community fixture too, and never loads the new shell', async (width, marker) => {
     createViewport(width);
     lounge.loaded = 0;
-    for (const route of ['/', '/__lounge', loungeCommunityFixturePath('c-1'), '/settings']) {
+    for (const route of ['/', '/__lounge', loungeCommunityFixturePath('c-1'), '/friends']) {
       const { container, unmount } = renderShell({ route, inCall: false });
       await flush();
       expect(screen.getByTestId(marker)).toBeInTheDocument();
@@ -403,7 +403,7 @@ describe('with the new design on', () => {
   it('an unconverted route is still the old shell', async () => {
     createViewport(1440);
     setNewDesignStored(true);
-    const { container } = renderShell({ route: '/settings', inCall: false });
+    const { container } = renderShell({ route: '/friends', inCall: false });
     await flush();
     expect(screen.getByTestId('rail')).toBeInTheDocument();
     expect(loungeShell(container)).toBeNull();
@@ -443,7 +443,7 @@ describe('with the new design on', () => {
     off.unmount();
 
     setNewDesignStored(true);
-    const unconverted = renderShell({ route: '/settings', inCall: false });
+    const unconverted = renderShell({ route: '/friends', inCall: false });
     await flush();
     expect(load).not.toHaveBeenCalled();
     act(() => handles.navigate!('/__lounge'));
@@ -456,7 +456,7 @@ describe('with the new design on', () => {
     createViewport(1440);
     lounge.loaded = 0;
     setNewDesignStored(true);
-    renderShell({ route: '/settings', inCall: false });
+    renderShell({ route: '/friends', inCall: false });
     await flush();
     expect(lounge.loaded).toBeGreaterThan(0);
   });
@@ -671,11 +671,11 @@ describe('the call across a change of shell', () => {
     }
 
     // Navigation away, to a page the new shell does not have: old shell.
-    act(() => handles.navigate!('/settings'));
+    act(() => handles.navigate!('/friends'));
     await flush();
     expect(loungeShell(container)).toBeNull();
     expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expectCallUntouched('to the settings');
+    expectCallUntouched('to the friends page');
 
     // The account setting, with no preview.
     act(() => clearDesignPreview());
@@ -865,7 +865,7 @@ describe('history POP across the two shells (the phone Back, design risk 3)', ()
     renewSlowPage();
     setDesignPreview('lounge');
     // The user was on the marker, tapped into an old-shell page (a lazy chunk), and goes Back.
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/__lounge', '/settings'] });
+    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/__lounge', '/friends'] });
     expect(await screen.findByTestId('page')).toBeInTheDocument();
     await flush();
     const audio = container.querySelector('audio');
@@ -890,7 +890,7 @@ describe('history POP across the two shells (the phone Back, design risk 3)', ()
     createViewport(1440);
     renewSlowPage();
     setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/settings', '/__lounge'] });
+    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/friends', '/__lounge'] });
     await flush();
     expect(loungeShell(container)).not.toBeNull();
     const audio = container.querySelector('audio');

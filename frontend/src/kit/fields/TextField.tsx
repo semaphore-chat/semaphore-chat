@@ -22,7 +22,7 @@ export interface TextFieldProps {
   /** Hides the label visually; it still names the field. */
   labelHidden?: boolean;
   shape?: 'field' | 'round';
-  type?: 'text' | 'password' | 'email' | 'search' | 'url';
+  type?: 'text' | 'password' | 'email' | 'search' | 'url' | 'time';
   multiline?: boolean;
   rows?: number;
   startIcon?: IconName;

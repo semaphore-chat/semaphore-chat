@@ -18,6 +18,8 @@ export interface StackProps {
   fill?: boolean;
   /** In a column: `start` keeps each child its own width (a Pill under a name) instead of stretching it. */
   align?: 'stretch' | 'start';
+  /** In a row: children that do not fit go to the next line (a row of buttons or fields on a phone). */
+  wrap?: boolean;
 }
 
 interface RootProps {
@@ -25,11 +27,12 @@ interface RootProps {
   $row: boolean;
   $fill: boolean;
   $start: boolean;
+  $wrap: boolean;
 }
 
 const FILL_ATTRIBUTE = 'data-kit-stack-fill';
 
-const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start }) => ({
+const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start, $wrap }) => ({
   display: 'flex',
   flexDirection: $row ? 'row' : 'column',
   alignItems: $row ? 'center' : $start ? 'flex-start' : 'stretch',
@@ -38,6 +41,7 @@ const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ 
   // Only a filling Stack gives way in a row; the rest keep their size.
   ...($row && { [`& > :not([${FILL_ATTRIBUTE}])`]: { flexShrink: 0 } }),
   ...($fill && { flex: '1 1 0', minWidth: 0 }),
+  ...($row && $wrap && { flexWrap: 'wrap', '& > *': { maxWidth: '100%' } }),
   // A start-aligned column still never lets a child outgrow it.
   ...($start && { '& > *': { maxWidth: '100%' } }),
 }));
@@ -46,13 +50,21 @@ const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ 
  * Children one under the other (or side by side with `direction="row"`) with a fixed space between them: the
  * rhythm inside an island, a Card or an overlay's body. Layout only: no surface, no padding, no semantics.
  */
-export function Stack({ gap, children, direction = 'column', fill = false, align = 'stretch' }: StackProps): JSX.Element {
+export function Stack({
+  gap,
+  children,
+  direction = 'column',
+  fill = false,
+  align = 'stretch',
+  wrap = false,
+}: StackProps): JSX.Element {
   return (
     <Root
       $gap={gap}
       $row={direction === 'row'}
       $fill={fill}
       $start={align === 'start'}
+      $wrap={wrap}
       {...(fill ? { [FILL_ATTRIBUTE]: '' } : {})}
     >
       {children}

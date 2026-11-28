@@ -15,7 +15,8 @@
  * Registered: the test fixtures (the marker, the community fixture, which
  * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
  * show the `settings` and `stage` templates around placeholders) and two real screens at every
- * width: the community home (`COMMUNITY_HOME_PATH`) and a text channel's chat (`CHANNEL_CHAT_PATH`). Every
+ * width: the community home (`COMMUNITY_HOME_PATH`), a text channel's chat (`CHANNEL_CHAT_PATH`) and the user's settings
+ * (`USER_SETTINGS_PATH`, `USER_SETTINGS_SECTION_PATH`). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
  * shell's not-found page, and only a fixture's descriptor may set `links`.
  * A real (non-fixture) route is never the new shell in the desktop app
@@ -111,7 +112,16 @@ export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
  * routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
  * The registry test walks every route of routes.tsx and fails when one is missing here.
  */
-export const CLASSIC_STATIC_PATHS: readonly string[] = ['/community/create'];
+/** The user's settings (`UserSettingsScreen`): the list of sections. */
+export const USER_SETTINGS_PATH = '/settings';
+
+/**
+ * One section of the user's settings. `/settings/voice` is the old shell's (`CLASSIC_STATIC_PATHS`): the new shell's
+ * "Voice & video" row opens it until the new shell has its own (U1b).
+ */
+export const USER_SETTINGS_SECTION_PATH = '/settings/:section';
+
+export const CLASSIC_STATIC_PATHS: readonly string[] = ['/community/create', '/settings/voice'];
 
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
@@ -153,5 +163,15 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: CHANNEL_CHAT_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/ChannelChatScreen'),
+  },
+  {
+    path: USER_SETTINGS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/UserSettingsScreen'),
+  },
+  {
+    path: USER_SETTINGS_SECTION_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/UserSettingsScreen').then((m) => ({ default: m.userSettingsSectionScreen })),
   },
 ];

@@ -1,0 +1,252 @@
+/**
+ * The new shell's user settings (`/settings`, `/settings/:section`; shell/lounge/screens/UserSettingsScreen.tsx) in
+ * the real Lounge frame (#848 C4, U1a): Notifications, Appearance, Privacy and Sessions on the `settings` template,
+ * each with its loading, error and edge states, in and out of a call.
+ */
+import { useRef, type JSX } from 'react';
+import { delay, http, HttpResponse, type HttpHandler } from 'msw';
+import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
+import { LOUNGE_ROUTES, USER_SETTINGS_PATH, USER_SETTINGS_SECTION_PATH } from '../../shell/loungeRoutes';
+import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
+import type { ModeName } from '../../theme/derive/derivePalette';
+import { defineComponent } from '../fixtures/componentStory';
+import { KitFrameStage } from '../fixtures/kitStory';
+import { bigCommunityScenario } from '../fixtures/scenarios';
+import { LOUNGE_COMMUNITY_ID, loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
+import { RoomContext } from '../../contexts/RoomContextDef';
+import { SpeakingProvider } from '../../contexts/SpeakingContext';
+import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
+import { useDriver, wait } from '../fixtures/edge/chat';
+
+const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
+const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const session = (id: string, deviceName: string, minutes: number, isCurrent = false, ipAddress: string | null = null) => ({
+  id,
+  deviceName,
+  ipAddress,
+  lastUsedAt: minutesAgo(minutes),
+  createdAt: '2026-01-01T00:00:00.000Z',
+  isCurrent,
+});
+
+const SESSIONS = [
+  session('s-this', 'Firefox on Linux', 0, true, '203.0.113.7'),
+  session('s-phone', 'Semaphore on Android', 42, false, '198.51.100.23'),
+  session('s-work', 'Chrome on Windows', 60 * 26),
+  session('s-desktop', 'Semaphore Desktop on Windows', 60 * 24 * 9, false, '192.0.2.200'),
+];
+
+const notificationRow = (overrides: Record<string, unknown> = {}) => ({
+  id: 'notif-settings-1',
+  userId: bigCommunityScenario.me.id,
+  desktopEnabled: true,
+  playSound: true,
+  soundType: 'mention',
+  doNotDisturb: true,
+  dndStartTime: '23:00',
+  dndEndTime: '07:30',
+  dndTimezone: 'Europe/Berlin',
+  defaultChannelLevel: 'mentions',
+  dmNotifications: true,
+  createdAt: '2025-01-01T00:00:00Z',
+  updatedAt: '2025-01-01T00:00:00Z',
+  ...overrides,
+});
+
+const baseHandlers: HttpHandler[] = [
+  http.get('/api/auth/sessions', () => HttpResponse.json(SESSIONS)),
+  http.get('/api/notifications/settings', () => HttpResponse.json(notificationRow())),
+];
+
+const pending = (path: string) => http.get(path, async () => {
+  await delay('infinite');
+  return HttpResponse.json({});
+});
+const failing = (path: string) => http.get(path, () => HttpResponse.json({ message: 'Server error' }, { status: 500 }));
+
+const me = bigCommunityScenario.me;
+const [sharer] = bigCommunityScenario.users.filter((u) => u.id !== me.id);
+const inCallRoom = createMediaRoom({ user: me }, [{ user: sharer, speaking: true }], {});
+const inCallState = channelVoiceState(
+  { id: 'vc-squad', name: 'Squad Up', communityId: LOUNGE_COMMUNITY_ID },
+  { watchingScreenShares: new Set(), watchingCameras: new Set() },
+);
+
+/**
+ * Clicks the first matching element once it shows (`useDriver`, so the capture waits for it): a story of a state that
+ * only an interaction reaches. The text is the element's own, or its label's (a switch is named by `aria-labelledby`).
+ */
+function ClickOnShow({ selector, text }: { selector: string; text?: string }): null {
+  useDriver([
+    () => {
+      const name = (candidate: HTMLElement) => {
+        const labelledBy = candidate.getAttribute('aria-labelledby');
+        return labelledBy ? document.getElementById(labelledBy)?.textContent : candidate.textContent;
+      };
+      const element = Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+        (candidate) => text === undefined || name(candidate) === text,
+      );
+      if (!element) return false;
+      element.click();
+      return true;
+    },
+    wait(400),
+  ]);
+  return null;
+}
+
+interface StoryOptions {
+  mode?: ModeName;
+  handlers?: HttpHandler[];
+  inCall?: boolean;
+  /** Something to click once it shows (the unsaved-changes bar, a question): a selector, and the text it must have. */
+  click?: { selector: string; text?: string };
+}
+
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click }: StoryOptions = {}) =>
+  defineComponent(
+    bigCommunityScenario,
+    () => {
+      const choice = section === null
+        ? ({ kind: 'lounge', route: listRoute, params: {} } as const)
+        : ({ kind: 'lounge', route: sectionRoute, params: { section } } as const);
+      const frame = (
+        <Frame mode={mode} choice={choice}>
+          {click && <ClickOnShow {...click} />}
+        </Frame>
+      );
+      return inCall ? (
+        <RoomContext.Provider value={{ room: inCallRoom, setRoom: () => {}, getRoom: () => inCallRoom }}>
+          <SpeakingProvider>{frame}</SpeakingProvider>
+        </RoomContext.Provider>
+      ) : (
+        frame
+      );
+    },
+    {
+      maxWidth: false,
+      extraHandlers: [...handlers, ...baseHandlers, ...loungeCommunityHandlers],
+      ...(inCall ? { voiceState: inCallState } : {}),
+    },
+  );
+
+function Frame({
+  mode,
+  choice,
+  children,
+}: {
+  mode: ModeName;
+  choice: Parameters<typeof LoungeFrame>[0]['choice'];
+  children?: JSX.Element | false | undefined;
+}): JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <KitFrameStage mode={mode}>
+      <IncomingCallProvider>
+        <div ref={root} style={{ display: 'contents' }}>
+          <LoungeFrame choice={choice} rootRef={root} />
+        </div>
+        {children}
+      </IncomingCallProvider>
+    </KitFrameStage>
+  );
+}
+
+/** The list path: a phone shows the sections (Back first, the classic Voice & video last); wider, Notifications beside it. */
+export const List = settingsStory(null);
+
+/** The list, light. */
+export const ListLight = settingsStory(null, { mode: 'light' });
+
+/** Notifications: Do Not Disturb on with its times, a sound picked, mentions by default. */
+export const Notifications = settingsStory('notifications');
+
+/** Notifications, light. */
+export const NotificationsLight = settingsStory('notifications', { mode: 'light' });
+
+/** Notifications with one change: the unsaved-changes bar pinned to the island's foot (Reset, Save changes). */
+export const NotificationsUnsaved = settingsStory('notifications', { click: { selector: '[role="switch"]', text: 'Direct messages' } });
+
+/** Notifications, everything off: no sound picker, no Do Not Disturb times. */
+export const NotificationsAllOff = settingsStory('notifications', {
+  handlers: [
+    http.get('/api/notifications/settings', () =>
+      HttpResponse.json(notificationRow({ desktopEnabled: false, playSound: false, doNotDisturb: false, dmNotifications: false, defaultChannelLevel: 'none' })),
+    ),
+  ],
+});
+
+/** Notifications while they load. */
+export const NotificationsLoading = settingsStory('notifications', { handlers: [pending('/api/notifications/settings')] });
+
+/** Notifications that failed to load. */
+export const NotificationsError = settingsStory('notifications', { handlers: [failing('/api/notifications/settings')] });
+
+/** Appearance: mode, match system, the colour (swatches and hex) and the intensity. */
+export const Appearance = settingsStory('appearance');
+
+// Appearance reads the app's ThemeProvider, which the sandbox does not load from the server: its light mode and a
+// custom colour are shown by kit-colour-field--light / --custom and by the unit tests, not by a story here.
+
+/** Privacy: the one switch, on. */
+export const Privacy = settingsStory('privacy');
+
+/** Privacy on a server without the setting: no Privacy row, and its path shows Notifications. */
+export const PrivacyOldServer = settingsStory('privacy', {
+  handlers: [
+    http.get('/api/appearance-settings', () =>
+      HttpResponse.json({
+        id: 'appearance-1',
+        userId: bigCommunityScenario.me.id,
+        themeMode: 'dark',
+        accentColor: 'blue',
+        intensity: 'balanced',
+        baseColor: '#3b82f6',
+        matchSystem: false,
+        newDesign: false,
+        createdAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-01-01T00:00:00Z',
+      }),
+    ),
+  ],
+});
+
+/** Sessions: this device, three others, and "Sign out of all other devices". */
+export const Sessions = settingsStory('sessions');
+
+/** Sessions, light. */
+export const SessionsLight = settingsStory('sessions', { mode: 'light' });
+
+/** Sessions signed in only here: no other devices, no sign-out-everywhere button. */
+export const SessionsOnlyThisDevice = settingsStory('sessions', {
+  handlers: [http.get('/api/auth/sessions', () => HttpResponse.json([SESSIONS[0]]))],
+});
+
+/** Sessions with long device names: they wrap or cut, and the sign-out buttons stay in the row. */
+export const SessionsLongNames = settingsStory('sessions', {
+  handlers: [
+    http.get('/api/auth/sessions', () =>
+      HttpResponse.json([
+        session('s-this', 'Mozilla Firefox 147.0 (Nightly) on Arch Linux x86_64 with Wayland and a very long user agent', 0, true, '2001:db8:85a3:0000:0000:8a2e:0370:7334'),
+        session('s-other', 'Semaphore Desktop 0.12.0 on Microsoft Windows 11 Pro for Workstations, build 26100.2314', 90, false, '2001:db8::ff00:42:8329'),
+      ]),
+    ),
+  ],
+});
+
+/** Sessions while they load. */
+export const SessionsLoading = settingsStory('sessions', { handlers: [pending('/api/auth/sessions')] });
+
+/** Sessions that failed to load, with Try again. */
+export const SessionsError = settingsStory('sessions', { handlers: [failing('/api/auth/sessions')] });
+
+/** Sign out of all other devices: the question. */
+export const SessionsConfirm = settingsStory('sessions', { click: { selector: 'button', text: 'Sign out of all other devices' } });
+
+/** In a call (Squad Up): the call bar under the sections at compact and wide, above the bottom on a phone. */
+export const InCall = settingsStory('appearance', { inCall: true });
+
+/** In a call, a phone's list. */
+export const InCallList = settingsStory(null, { inCall: true });

@@ -152,6 +152,11 @@ describe('useNotificationSettingsForm', () => {
     const { result } = renderForm();
     await waitFor(() => expect(result.current.error).toBe(true));
     expect(result.current.loading).toBe(false);
+    // Try again asks the server again.
+    serve();
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    expect(result.current.error).toBe(false);
   });
 
   it('uses the generated cache key (shared with the chat header)', async () => {

@@ -1,0 +1,111 @@
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ColourField, parseHex } from '../../kit';
+import { renderWithKit } from '../test-utils/renderWithKit';
+
+let consoleError: MockInstance;
+beforeEach(() => {
+  consoleError = vi.spyOn(console, 'error');
+});
+afterEach(() => {
+  expect(consoleError).not.toHaveBeenCalled();
+  consoleError.mockRestore();
+});
+
+const SWATCHES = [
+  { value: '#0d9488', label: 'Teal' },
+  { value: '#3B82F6', label: 'Blue' },
+  { value: '#f43f5e', label: 'Rose' },
+];
+
+function Controlled({ onChange = () => {}, initial = '#0d9488', disabled }: { onChange?: (hex: string) => void; initial?: string; disabled?: boolean }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <ColourField
+      label="Colour"
+      value={value}
+      swatches={SWATCHES}
+      disabled={disabled}
+      onChange={(next) => {
+        onChange(next);
+        setValue(next);
+      }}
+    />
+  );
+}
+
+describe('parseHex', () => {
+  it('takes #rgb and #rrggbb, with or without #, in any case', () => {
+    expect(parseHex('#ABC')).toBe('#aabbcc');
+    expect(parseHex('abcdef')).toBe('#abcdef');
+    expect(parseHex('  #8E75FF ')).toBe('#8e75ff');
+  });
+  it('refuses anything else', () => {
+    for (const text of ['', '#', '#12', '#1234', '#12345g', 'red', '#1234567']) expect(parseHex(text), text).toBeNull();
+  });
+});
+
+describe('ColourField', () => {
+  it('is a named group with a radio per swatch; the value is the checked one and the hex field', () => {
+    renderWithKit(<Controlled />);
+    expect(screen.getByRole('group', { name: 'Colour' })).toBeInTheDocument();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(screen.getByRole('radio', { name: 'Teal' })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('#0d9488');
+  });
+
+  it('a swatch picks its colour, lower-cased, and the field follows', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    await user.click(screen.getByRole('radio', { name: 'Blue' }));
+    expect(onChange).toHaveBeenLastCalledWith('#3b82f6');
+    expect(screen.getByRole('radio', { name: 'Blue' })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('#3b82f6');
+  });
+
+  it('arrows move between swatches', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    await user.click(screen.getByRole('radio', { name: 'Teal' }));
+    await user.keyboard('{ArrowRight}');
+    expect(onChange).toHaveBeenLastCalledWith('#3b82f6');
+  });
+
+  it('a typed colour counts once valid; until then the field says what it wants', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.clear(field);
+    await user.type(field, '#12');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    await user.type(field, '3');
+    // #123 is a colour: #112233.
+    expect(onChange).toHaveBeenLastCalledWith('#112233');
+    await user.type(field, '456');
+    expect(onChange).toHaveBeenLastCalledWith('#123456');
+    expect(field).toHaveValue('#123456');
+    expect(screen.queryByText('Enter a colour like #8e75ff.')).toBeNull();
+    // No swatch is that colour.
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+  });
+
+  it('an empty field is not an error', async () => {
+    const user = userEvent.setup();
+    renderWithKit(<Controlled />);
+    await user.clear(screen.getByRole('textbox', { name: 'Colour (hex)' }));
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('disabled: no swatch or field can change it', () => {
+    renderWithKit(<Controlled disabled />);
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toBeDisabled();
+  });
+});

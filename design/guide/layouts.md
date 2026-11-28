@@ -417,6 +417,14 @@ returns to the section. A section pins its unsaved-changes bar with
 only for the path it was asked on, and the section portals the bar's content
 into it, so the bar reads the section's context and goes when the section goes.
 
+The user's settings (`/settings`, `/settings/:section`, `UserSettingsScreen`) are
+the first real screen on it: Notifications (a draft, with the unsaved-changes
+bar), Appearance (applies as you go, no bar, as in Discord), Privacy and
+Sessions (both act at once). The nav's first row is Back, which leaves settings
+to where they were opened from (Escape does the same at compact and wide). Until
+the new shell has its own voice and video settings, a "Voice & video" row opens
+the old page's section (`/settings/voice`, a static path the old shell keeps).
+
 **What goes where**
 
 |Region|Goes here|Does not go here|
@@ -603,6 +611,7 @@ The real entries so far, both at phone width only:
 |---|---|---|
 | `/community/:communityId` (`COMMUNITY_HOME_PATH`) | `CommunityHomeScreen` | The community's channels and rooms (left pane). |
 | `/community/:communityId/channel/:channelId` (`CHANNEL_CHAT_PATH`) | `ChannelChatScreen` | A text channel's chat (centre pane). The chat fixture's descriptor without `links`. `.../search` stays the old shell's, and so does a voice channel's route (below). |
+| `/settings`, `/settings/:section` (`USER_SETTINGS_PATH`, `USER_SETTINGS_SECTION_PATH`) | `UserSettingsScreen` | The user's settings on the `settings` template. `/settings/voice` stays the old shell's (`CLASSIC_STATIC_PATHS`) until U1b. |
 
 Four rules came with them:
 

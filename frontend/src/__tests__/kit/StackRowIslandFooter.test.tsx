@@ -51,6 +51,27 @@ describe('Stack direction, fill and align', () => {
     expect(getComputedStyle(fill).flexShrink).not.toBe('0');
   });
 
+  it('a wrapping row sends what does not fit to the next line, each child no wider than the row', () => {
+    renderWithKit(
+      <Stack direction="row" gap="sm" wrap>
+        <span>one</span>
+        <span>two</span>
+      </Stack>,
+    );
+    const row = screen.getByText('one').parentElement!;
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    expect(getComputedStyle(screen.getByText('one')).maxWidth).toBe('100%');
+  });
+
+  it('a row does not wrap unless asked', () => {
+    renderWithKit(
+      <Stack direction="row" gap="sm">
+        <span>one</span>
+      </Stack>,
+    );
+    expect(getComputedStyle(screen.getByText('one').parentElement!).flexWrap).not.toBe('wrap');
+  });
+
   it('align start keeps a child its own width but never wider than the Stack', () => {
     renderWithKit(
       <div data-testid="wrap">
