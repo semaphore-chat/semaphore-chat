@@ -454,7 +454,8 @@ test.describe('The Lounge chat (390 px)', () => {
     try {
       await openChat(page, world.c2.id, world.c2.lobbyId, '', 'real');
       await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
-      await goTo(page, '/direct-messages');
+      // The profile tab: an old-shell screen with its bottom nav (the inbox is the Lounge's since C4 I1a).
+      await goTo(page, '/profile');
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
       await page.getByRole('button', { name: 'Home', exact: true }).click();
       await expect(page).toHaveURL(hashUrl(loungePath('real', world.c2.id)), EVENTUAL);

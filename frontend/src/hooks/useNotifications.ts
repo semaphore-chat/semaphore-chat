@@ -16,14 +16,10 @@ const invalidateNotifications = (queryClient: ReturnType<typeof useQueryClient>)
 export function useNotifications() {
   const queryClient = useQueryClient();
 
-  const {
-    data: notificationsData,
-    isLoading,
-    error,
-    refetch,
-  } = useQuery(
+  const query = useQuery(
     notificationsControllerGetNotificationsOptions({ query: { limit: 50, unreadOnly: false } })
   );
+  const { data: notificationsData, isLoading, error, refetch } = query;
 
   const { mutateAsync: markAsRead } = useMutation({
     ...notificationsControllerMarkAsReadMutation(),
@@ -56,6 +52,8 @@ export function useNotifications() {
   };
 
   return {
+    /** The list query itself (for a load state). */
+    query,
     notifications,
     unreadCount,
     hasUnread,

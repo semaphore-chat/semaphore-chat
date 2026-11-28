@@ -1,0 +1,301 @@
+/**
+ * The inbox's left island (shell/lounge/pieces/InboxLeft.tsx) on MSW with the real data hooks: the tabs and their
+ * counts (data/unread's inbox count), the rows and their links, a tab in the URL, a mention marked read when opened,
+ * Mark all read, and the empty and error faces. The pure parts (inboxModel.ts) at the end.
+ *
+ * Fake: the voice connection, the current user and authenticated images.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ReactNode } from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../msw/server';
+import { createTestQueryClient } from '../../test-utils';
+import { createTestHubWrapper } from '../../test-utils/wrappers';
+import { createEventBus } from '../../../socket-hub/emitter';
+
+vi.mock('../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
+
+const mocks = vi.hoisted(() => ({ voiceState: {} as Record<string, unknown> }));
+vi.mock('../../../hooks/useVoiceConnection', () => ({ useVoiceConnection: () => ({ state: mocks.voiceState, actions: {} }) }));
+vi.mock('../../../hooks/useCurrentUser', () => ({
+  useCurrentUser: () => ({ user: { id: 'me', username: 'alexk', displayName: null, avatarUrl: null } }),
+}));
+vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
+vi.mock('../../../utils/logger', () => ({
+  logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import { AppFrame, KitProvider, type LoadController } from '../../../kit';
+import { InboxLeft } from '../../../shell/lounge/pieces/InboxLeft';
+import { combineLoads, dmTrailingLabel, inboxRowHref } from '../../../shell/lounge/pieces/inbox/inboxModel';
+import type { DmConversation } from '../../../data/inbox';
+
+const BASE = 'http://localhost:3000';
+const NOW = Date.now();
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+const member = (id: string, username: string) => ({ id: `m-${id}`, userId: id, joinedAt: ago(9999), user: { id, username, displayName: null, avatarUrl: null } });
+const ME = member('me', 'alexk');
+const dmGracie = {
+  id: 'dm-gracie',
+  isGroup: false,
+  name: null,
+  createdAt: ago(9999),
+  members: [ME, member('u-gracie', 'gracie')],
+  lastMessage: { id: 'x1', authorId: 'u-gracie', sentAt: ago(1), spans: [{ type: 'PLAINTEXT', text: 'bringing the good snacks friday' }] },
+};
+const dmSquad = {
+  id: 'dm-squad',
+  isGroup: true,
+  name: null,
+  createdAt: ago(9999),
+  members: [ME, member('u-db', 'dropbear'), member('u-pri', 'pri')],
+  lastMessage: { id: 'x2', authorId: 'u-pri', sentAt: ago(30), spans: [{ type: 'PLAINTEXT', text: 'squad up in 10' }] },
+};
+const mentionAiko = {
+  id: 'n-aiko',
+  type: 'USER_MENTION',
+  channelName: 'general',
+  userId: 'me',
+  messageId: 'msg-1',
+  channelId: 'ch-general',
+  directMessageGroupId: null,
+  communityId: 'c-1',
+  authorId: 'u-aiko',
+  parentMessageId: null,
+  read: false,
+  dismissed: false,
+  createdAt: ago(10),
+  author: { id: 'u-aiko', username: 'aiko', displayName: null, avatarUrl: null },
+  message: { id: 'msg-1', spans: [{ type: 'PLAINTEXT', text: '@alexk did you see the clip' }] },
+};
+const dmNotification = { ...mentionAiko, id: 'n-dm', type: 'DIRECT_MESSAGE', channelId: null, channelName: null, communityId: null, directMessageGroupId: 'dm-gracie' };
+
+interface Setup {
+  dms?: unknown[] | 'error';
+  notifications?: unknown[] | 'error';
+  counts?: unknown[];
+}
+
+const calls = { markRead: [] as string[], markAll: 0 };
+
+function serve({ dms = [dmGracie, dmSquad], notifications = [mentionAiko, dmNotification], counts }: Setup = {}) {
+  server.use(
+    http.get(`${BASE}/api/direct-messages`, () =>
+      dms === 'error' ? HttpResponse.json({ message: 'nope' }, { status: 500 }) : HttpResponse.json(dms),
+    ),
+    http.get(`${BASE}/api/notifications`, () =>
+      notifications === 'error'
+        ? HttpResponse.json({ message: 'nope' }, { status: 500 })
+        : HttpResponse.json({ notifications, total: notifications.length, unreadCount: notifications.filter((n) => !(n as { read: boolean }).read).length }),
+    ),
+    http.get(`${BASE}/api/read-receipts/unread-counts`, () =>
+      HttpResponse.json(
+        counts ?? [
+          { directMessageGroupId: 'dm-gracie', unreadCount: 1, mentionCount: 0 },
+          { directMessageGroupId: 'dm-squad', unreadCount: 4, mentionCount: 0 },
+          { channelId: 'ch-general', communityId: 'c-1', channelType: 'TEXT', unreadCount: 3, mentionCount: 2 },
+        ],
+      ),
+    ),
+    http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: { 'u-gracie': true } })),
+    http.post(`${BASE}/api/notifications/:id/read`, ({ params }) => {
+      calls.markRead.push(String(params.id));
+      return HttpResponse.json({ success: true });
+    }),
+    http.post(`${BASE}/api/notifications/read-all`, () => {
+      calls.markAll += 1;
+      return HttpResponse.json({ success: true });
+    }),
+  );
+}
+
+let location = '';
+function LocationProbe(): null {
+  const { pathname, search } = useLocation();
+  location = `${pathname}${search}`;
+  return null;
+}
+
+function Kit({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider theme={createTheme()}>
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        {children}
+      </KitProvider>
+    </ThemeProvider>
+  );
+}
+
+function renderInbox(path = '/direct-messages') {
+  const queryClient = createTestQueryClient();
+  const Hub = createTestHubWrapper({ queryClient, eventBus: createEventBus() });
+  const user = userEvent.setup();
+  render(
+    <Hub>
+      <MemoryRouter initialEntries={[path]}>
+        <Kit>
+          <AppFrame>
+            <nav aria-label="Inbox">
+              <InboxLeft />
+            </nav>
+          </AppFrame>
+          <LocationProbe />
+        </Kit>
+      </MemoryRouter>
+    </Hub>,
+  );
+  return { user, queryClient };
+}
+
+const inbox = () => screen.getByRole('navigation', { name: 'Inbox' });
+const tab = (name: RegExp) => within(inbox()).getByRole('tab', { name });
+
+beforeEach(() => {
+  mocks.voiceState = {};
+  calls.markRead = [];
+  calls.markAll = 0;
+  location = '';
+});
+
+describe('InboxLeft', () => {
+  it('All: the tabs with the inbox counts, and conversations and mentions newest first', async () => {
+    serve();
+    renderInbox();
+    const links = await within(inbox()).findAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '#/direct-messages/dm-gracie',
+      '#/community/c-1/channel/ch-general?highlight=msg-1',
+      '#/direct-messages/dm-squad',
+    ]);
+    // DM unread (1 + 4) plus channel mentions (2): data/unread's inbox count.
+    expect(tab(/^All/)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(/^All/)).toHaveTextContent('7');
+    expect(tab(/^Messages/)).toHaveTextContent('5');
+    expect(tab(/^Mentions/)).toHaveTextContent('2');
+    // Each row names what it shows; the DM notification is the Messages tab's conversation, not a mention row.
+    expect(links[0]).toHaveAccessibleName(/^gracie/);
+    expect(links[0]).toHaveAccessibleName(/^gracie, unread, 1 new message/);
+    // Presence loads once there are conversations to show it for.
+    await waitFor(() => expect(links[0]).toHaveAccessibleName(/online/));
+    expect(links[1]).toHaveAccessibleName(/aiko in #general/);
+    expect(links[1]).toHaveAccessibleName(/^aiko in #general, unread, @alexk did you see the clip$/);
+    expect(links[2]).toHaveAccessibleName(/^dropbear, pri/);
+    expect(within(inbox()).getByText('pri: squad up in 10')).toBeInTheDocument();
+  });
+
+  it('a tab is in the URL: Messages is ?tab=messages, Mentions is /notifications, both replacing the entry', async () => {
+    serve();
+    const { user } = renderInbox();
+    await within(inbox()).findAllByRole('link');
+    await user.click(tab(/^Messages/));
+    await waitFor(() => expect(location).toBe('/direct-messages?tab=messages'));
+    await waitFor(() => expect(within(inbox()).getAllByRole('link')).toHaveLength(2));
+    await user.click(tab(/^Mentions/));
+    await waitFor(() => expect(location).toBe('/notifications'));
+    await waitFor(() => expect(within(inbox()).getAllByRole('link')).toHaveLength(1));
+    expect(within(inbox()).getByRole('link')).toHaveAccessibleName(/aiko in #general/);
+    await user.click(tab(/^All/));
+    await waitFor(() => expect(location).toBe('/direct-messages'));
+  });
+
+  it('/notifications opens on Mentions; opening a mention marks it read; Mark all read', async () => {
+    serve({ notifications: [mentionAiko, { ...mentionAiko, id: 'n-2', read: true, createdAt: ago(60) }] });
+    const { user } = renderInbox('/notifications');
+    const [first] = await within(inbox()).findAllByRole('link');
+    expect(tab(/^Mentions/)).toHaveAttribute('aria-selected', 'true');
+    await user.click(first);
+    await waitFor(() => expect(calls.markRead).toEqual(['n-aiko']));
+    await user.click(within(inbox()).getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(calls.markAll).toBe(1));
+  });
+
+  it('a read mention is not marked again; Mark all read is off with nothing unread', async () => {
+    serve({ notifications: [{ ...mentionAiko, read: true }] });
+    const { user } = renderInbox('/notifications');
+    const [row] = await within(inbox()).findAllByRole('link');
+    expect(row).not.toHaveAccessibleName(/unread/);
+    await user.click(row);
+    expect(calls.markRead).toEqual([]);
+    expect(within(inbox()).getByRole('button', { name: 'Mark all read' })).toBeDisabled();
+  });
+
+  it('the call mark on the conversation your call is in', async () => {
+    mocks.voiceState = { isConnected: true, contextType: 'dm', currentDmGroupId: 'dm-squad' };
+    serve();
+    renderInbox('/direct-messages?tab=messages');
+    const links = await within(inbox()).findAllByRole('link');
+    expect(links[1]).toHaveAccessibleName(/in call/);
+  });
+
+  it('each tab has its own empty face', async () => {
+    serve({ dms: [], notifications: [] });
+    const { user } = renderInbox('/direct-messages?tab=messages');
+    expect(await within(inbox()).findByText('No messages yet')).toBeInTheDocument();
+    await user.click(tab(/^Mentions/));
+    expect(await within(inbox()).findByText('No mentions yet')).toBeInTheDocument();
+    await user.click(tab(/^All/));
+    expect(await within(inbox()).findByText('Nothing here yet')).toBeInTheDocument();
+  });
+
+  it('a list that fails to load says so with Try again; the other tab still shows', async () => {
+    serve({ notifications: 'error' });
+    const { user } = renderInbox('/notifications');
+    expect(await within(inbox()).findByText("Couldn't load mentions", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(within(inbox()).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    await user.click(tab(/^Messages/));
+    expect(await within(inbox()).findAllByRole('link')).toHaveLength(2);
+  });
+});
+
+describe('inboxModel', () => {
+  const state = (status: LoadController['status'], retry = vi.fn(), refresh = vi.fn()): LoadController => ({
+    status,
+    error: null,
+    retryable: true,
+    refreshByUser: false,
+    refresh,
+    retry,
+  });
+
+  it('combineLoads: an error wins and Try again retries every failed load', () => {
+    const a = state('error');
+    const b = state('error');
+    const combined = combineLoads([a, state('ready'), b], true);
+    expect(combined.status).toBe('error');
+    combined.retry();
+    expect(a.retry).toHaveBeenCalledTimes(1);
+    expect(b.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('combineLoads: loading until every load settles, then the rows decide', () => {
+    expect(combineLoads([state('ready'), state('loading')], true).status).toBe('loading');
+    expect(combineLoads([state('empty'), state('empty')], false).status).toBe('empty');
+    expect(combineLoads([state('empty'), state('ready')], true).status).toBe('ready');
+    expect(combineLoads([state('refreshing'), state('ready')], true).status).toBe('refreshing');
+  });
+
+  it('a row link: the conversation route, or the chat; none for a mention with no channel', () => {
+    expect(inboxRowHref({ kind: 'dm', key: 'dm:1', dm: { id: '1' } as DmConversation })).toBe('#/direct-messages/1');
+    const mention = { id: 'n', title: '', preview: '', author: null, at: '', read: true };
+    expect(inboxRowHref({ kind: 'mention', key: 'm', mention: { ...mention, path: '/community/c/channel/ch' } })).toBe('#/community/c/channel/ch');
+    expect(inboxRowHref({ kind: 'mention', key: 'm', mention: { ...mention, path: null } })).toBeUndefined();
+  });
+
+  it('dmTrailingLabel says the unread count, the call and the presence', () => {
+    const dm = { unread: 2, inCall: true, online: false } as DmConversation;
+    expect(dmTrailingLabel(dm)).toBe('2 new messages, in call, offline');
+    expect(dmTrailingLabel({ unread: 1, inCall: false, online: true } as DmConversation)).toBe('1 new message, online');
+    expect(dmTrailingLabel({ unread: 0, inCall: false, online: null } as DmConversation)).toBeUndefined();
+  });
+});
