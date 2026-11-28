@@ -7,7 +7,7 @@
  * voice-notice-bar--*) show it. The `settings` and `stage` templates (C4 S1) render their hidden fixtures' descriptors.
  * The inbox (C4 I1a) is the real `/direct-messages` and `/notifications` screen, on the Inbox mock-up's people.
  */
-import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import type { LoungeChoice } from '../../shell/chooseShell';
@@ -210,7 +210,8 @@ function AtPath({ path, children }: { path: string; children: ReactNode }): JSX.
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const here = `${pathname}${search}` === path;
-  useLayoutEffect(() => {
+  // An effect, not a layout effect: react-router ignores a navigate() before its own effects have run.
+  useEffect(() => {
     if (!here) navigate(path, { replace: true });
   }, [here, navigate, path]);
   return here ? <>{children}</> : null;
