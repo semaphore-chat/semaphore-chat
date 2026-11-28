@@ -107,7 +107,7 @@ export const EmptyMessages = () => (
 export const EmptyMentions = () => (
   <Inbox
     tab="mentions"
-    view={{ state: ready(true), counts: { directMessages: 0, mentions: 0, total: 0 }, markAll: { onClick: noop, disabled: true, loading: false } }}
+    view={{ state: ready(true), counts: { directMessages: 0, mentions: 0, total: 0 }, markAll: undefined }}
     rows={() => []}
   />
 );

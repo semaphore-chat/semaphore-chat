@@ -243,7 +243,8 @@ export function InboxLeft(): JSX.Element {
       onActivate={onActivate}
       busyKey={busyKey}
       markAll={
-        tab === 'mentions'
+        // Only over a list of mentions: an empty tab has nothing to mark.
+        tab === 'mentions' && mentions.length > 0
           ? { onClick: () => void markAllRead(), disabled: !hasUnread || isMarkingAllRead, loading: isMarkingAllRead }
           : undefined
       }

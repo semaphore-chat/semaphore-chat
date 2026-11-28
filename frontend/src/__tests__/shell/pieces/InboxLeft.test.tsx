@@ -244,6 +244,8 @@ describe('InboxLeft', () => {
     expect(await within(inbox()).findByText('No messages yet')).toBeInTheDocument();
     await user.click(tab(/^Mentions/));
     expect(await within(inbox()).findByText('No mentions yet')).toBeInTheDocument();
+    // Nothing to mark on an empty tab.
+    expect(within(inbox()).queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument();
     await user.click(tab(/^All/));
     expect(await within(inbox()).findByText('Nothing here yet')).toBeInTheDocument();
   });
