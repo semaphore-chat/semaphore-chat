@@ -23,6 +23,7 @@ import {
   tabElementId,
   useListFocus,
   useQueryLoadState,
+  useWidthRange,
   type LoadController,
   type TabItem,
 } from '../../../kit';
@@ -87,6 +88,7 @@ export interface InboxLeftViewProps {
 
 export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, markAll }: InboxLeftViewProps): JSX.Element {
   const tabsId = useId();
+  const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
   const tabs = useMemo<TabItem[]>(() => {
     const count: Record<InboxTab, number> = { all: counts.total, messages: counts.directMessages, mentions: counts.mentions };
@@ -105,7 +107,9 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
       <Text variant="title" as="h2">
         Inbox
       </Text>
-      <Tabs id={tabsId} label="Inbox" variant="segmented" fullWidth tabs={tabs} value={tab} onChange={(id) => onTab(id as InboxTab)} />
+      {/* Equal thirds only on a phone: in the 288 px island of compact and wide, three equal tabs with counts
+          would overflow (the longest label sets each third), while their natural widths fit. */}
+      <Tabs id={tabsId} label="Inbox" variant="segmented" fullWidth={range === 'phone'} tabs={tabs} value={tab} onChange={(id) => onTab(id as InboxTab)} />
       <div id={panelId} role="tabpanel" aria-labelledby={tabElementId(tabsId, tab)}>
         <Stack gap="sm">
           {markAll !== undefined && (
