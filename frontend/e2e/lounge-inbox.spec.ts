@@ -157,7 +157,8 @@ test.describe('The Lounge inbox', () => {
       await page.getByRole('button', { name: 'New message' }).last().click();
       await expect(sheet).toBeVisible(EVENTUAL);
       await sheet.getByRole('searchbox', { name: 'Find people' }).fill(friend.username);
-      const row = sheet.getByRole('button', { name: friend.username, exact: true });
+      // The row's name is its two lines: the display name (here the username), then its @username.
+      const row = sheet.getByRole('button', { name: `${friend.username} @${friend.username}`, exact: true });
       await expect(row).toBeVisible(EVENTUAL);
       await row.click();
       await expect(sheet.getByRole('checkbox', { name: `Select ${friend.username}` })).toBeChecked();

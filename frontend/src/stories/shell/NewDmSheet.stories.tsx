@@ -11,7 +11,7 @@ import type { ModeName } from '../../theme/derive/derivePalette';
 import { LoungePiecesFrame } from '../fixtures/LoungePiecesFrame';
 import { SampleDock } from '../fixtures/layoutSamples';
 
-const person = (id: string, name: string): DmPerson => ({ id, name, avatarFileId: null });
+const person = (id: string, name: string): DmPerson => ({ id, name, username: name, avatarFileId: null });
 
 const PEOPLE: readonly DmPerson[] = [
   person('u-aiko', 'aiko'),

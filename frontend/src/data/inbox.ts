@@ -80,7 +80,10 @@ function plainText(spans: readonly unknown[] | undefined): string {
 
 export interface DmPerson {
   id: string;
+  /** The display name, else the username. */
   name: string;
+  /** The @username, which `name` may not say (the picker's rows show it under the name). */
+  username: string;
   avatarFileId: string | null;
 }
 
@@ -115,7 +118,7 @@ export interface DmConversationContext {
 export function toDmConversation(group: DmGroupResponseDto, context: DmConversationContext): DmConversation {
   const { me } = context;
   const others = (group.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
-  const people = others.map((user) => ({ id: user.id, name: personName(user), avatarFileId: user.avatarUrl ?? null }));
+  const people = others.map((user) => ({ id: user.id, name: personName(user), username: user.username, avatarFileId: user.avatarUrl ?? null }));
   let preview: string | null = null;
   const last = group.lastMessage;
   if (last) {
@@ -171,7 +174,12 @@ export function isMentionNotification(notification: NotificationDto): boolean {
 /** A notification as a Mentions row. Pure. */
 export function toInboxMention(notification: NotificationDto): InboxMention {
   const author = notification.author
-    ? { id: notification.author.id, name: personName(notification.author), avatarFileId: notification.author.avatarUrl ?? null }
+    ? {
+        id: notification.author.id,
+        name: personName(notification.author),
+        username: notification.author.username,
+        avatarFileId: notification.author.avatarUrl ?? null,
+      }
     : null;
   const who = author?.name ?? 'Someone';
   const where = notification.channelName ? `#${notification.channelName}` : null;
@@ -302,12 +310,13 @@ export function useNewDm() {
     () =>
       (search.data ?? [])
         .filter((found) => found.id !== me)
-        .map((found) => ({ id: found.id, name: personName(found), avatarFileId: found.avatarUrl ?? null })),
+        .map((found) => ({ id: found.id, name: personName(found), username: found.username, avatarFileId: found.avatarUrl ?? null })),
     [search.data, me],
   );
   let status: NewDmSearchStatus;
   if (query === '') status = 'idle';
-  else if (query !== debounced || search.isFetching) status = 'loading';
+  // A search that already has results keeps them while it refreshes in the background: only no data yet is loading.
+  else if (query !== debounced || search.isPending) status = 'loading';
   else status = search.isError ? 'error' : 'ready';
 
   const queryClient = useQueryClient();

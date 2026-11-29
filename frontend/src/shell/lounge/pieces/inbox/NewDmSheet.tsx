@@ -7,7 +7,7 @@
  * selection, and on success closes and opens the conversation (`/direct-messages/:id`, the old shell's route until
  * I2b). A failed create keeps the selection and says so in a toast.
  */
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -29,6 +29,7 @@ import {
 import { dmConversationPath, useNewDm, type DmPerson, type NewDmSearchStatus } from '../../../../data/inbox';
 import { newDmActionLabel, NEW_DM_TITLE } from './inboxModel';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { getHttpStatus } from '../../../../utils/httpError';
 
 function PersonAvatar({ person }: { person: DmPerson }) {
   const { blobUrl } = useAuthenticatedImage(person.avatarFileId);
@@ -95,6 +96,7 @@ function Results({ status, people, selected, onToggle, onRetry, creating, query 
           key={person.id}
           size="lg"
           primary={person.name}
+          secondary={`@${person.username}`}
           leading={<PersonAvatar person={person} />}
           trailing={
             <Checkbox
@@ -117,6 +119,25 @@ function Results({ status, people, selected, onToggle, onRetry, creating, query 
 
 export function NewDmSheet({ open, onClose, query, onQueryChange, selected, creating, onCreate, onToggle, ...results }: NewDmSheetProps): JSX.Element {
   const count = selected.length;
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const chipRefs = useRef(new Map<string, HTMLButtonElement>());
+  // Where focus goes once the removal has re-rendered the chips: the next chip's id, null for the search field,
+  // undefined when nothing was removed through a chip (a row toggled).
+  const focusAfterRemoval = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const target = focusAfterRemoval.current;
+    if (target === undefined) return;
+    focusAfterRemoval.current = undefined;
+    (target === null ? fieldRef.current : chipRefs.current.get(target))?.focus();
+  }, [selected]);
+
+  const remove = (person: DmPerson) => {
+    const index = selected.findIndex((picked) => picked.id === person.id);
+    if (index !== -1) focusAfterRemoval.current = selected[index + 1]?.id ?? selected[index - 1]?.id ?? null;
+    onToggle(person);
+  };
+
   return (
     <Sheet
       open={open}
@@ -134,6 +155,7 @@ export function NewDmSheet({ open, onClose, query, onQueryChange, selected, crea
             value={query}
             onChange={onQueryChange}
             autoComplete="off"
+            ref={fieldRef}
           />
           {count > 0 && (
             <div role="group" aria-label="Selected people">
@@ -141,10 +163,14 @@ export function NewDmSheet({ open, onClose, query, onQueryChange, selected, crea
                 {selected.map((person) => (
                   <Button
                     key={person.id}
+                    ref={(element) => {
+                      if (element === null) chipRefs.current.delete(person.id);
+                      else chipRefs.current.set(person.id, element);
+                    }}
                     variant="soft"
                     size="sm"
                     startIcon={<Icon name="X" size="xs" label="Remove" />}
-                    onClick={() => onToggle(person)}
+                    onClick={() => remove(person)}
                     disabled={creating}
                   >
                     {person.name}
@@ -195,8 +221,18 @@ export function NewDmSheetConnected({ open, onClose }: NewDmSheetConnectedProps)
         onClose('button');
         navigate(dmConversationPath(id));
       },
-      () => {
+      (error: unknown) => {
         // The selection stays, so the same press tries again.
+        if (getHttpStatus(error) === 403) {
+          const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : undefined;
+          const serverMessage = typeof message === 'string' ? message : '';
+          toasts.show({
+            id: 'new-dm-failed',
+            tone: 'danger',
+            message: serverMessage !== '' ? serverMessage : "You can't start a conversation with them",
+          });
+          return;
+        }
         toasts.show({ id: 'new-dm-failed', tone: 'danger', message: "Couldn't start the conversation. Try again." });
       },
     );
