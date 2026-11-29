@@ -20,7 +20,8 @@ const STATUS: Record<MediaTileStatus, { icon: IconProps['name']; label: string }
 
 /**
  * One control per clickable surface: either the whole tile is the button (`onPress`, named by `pressLabel`), or
- * one `action` button sits over the tile. Never both: a button cannot hold a button.
+ * one `action` button sits over a `screen` or `camera` tile (an `avatar` tile draws no action). Never both: a button
+ * cannot hold a button.
  */
 export type MediaTileControl =
   | { action?: ReactNode; onPress?: never; pressLabel?: never }
@@ -236,7 +237,11 @@ export function MediaTile({
   const captioned = hasVideo || (kind !== 'avatar' && action !== undefined);
   const name = label.trim() === '' ? UNNAMED : label;
   const pressable = onPress !== undefined;
-  const accessibleName = pressable && pressLabel?.trim() ? pressLabel : name;
+  const pressName = pressable && pressLabel?.trim() ? pressLabel : name;
+  // A button's children are presentational and its own label wins, so a pressable tile says its marks in its name.
+  const accessibleName = pressable && status.length > 0
+    ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
+    : pressName;
   const common = {
     'aria-label': speaking ? `${accessibleName}, speaking` : accessibleName,
     ...(speaking && { [SPEAKING_ATTRIBUTE]: '' }),
@@ -278,12 +283,13 @@ export function MediaTile({
         {status.length > 0 && (
           <StatusChip>
             {status.map((key) => (
-              <Icon key={key} name={STATUS[key].icon} size="sm" label={STATUS[key].label} />
+              <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} />
             ))}
           </StatusChip>
         )}
       </Frame>
-      {action !== undefined && <ActionSlot>{action}</ActionSlot>}
+      {/* An action belongs to a screen or camera tile, where the label moves aside; an avatar tile has no room for one. */}
+      {action !== undefined && kind !== 'avatar' && <ActionSlot>{action}</ActionSlot>}
     </>
   );
   return pressable ? (

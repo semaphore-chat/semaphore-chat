@@ -206,4 +206,14 @@ describe('MediaTile (K3)', () => {
     );
     expect(container.querySelector('video')?.muted).toBe(true);
   });
+
+  it('a pressable tile says its status marks in its name (a button hides its children)', () => {
+    renderWithKit(<MediaTile kind="avatar" label="pri" status={['deafened']} onPress={() => {}} pressLabel="Show pri on stage" />);
+    expect(screen.getByRole('button', { name: 'Show pri on stage, deafened' })).toBeInTheDocument();
+  });
+
+  it('an avatar tile draws no action (no room over the avatar and its label)', () => {
+    renderWithKit(<MediaTile kind="avatar" label="pri" action={<button type="button">Ring</button>} />);
+    expect(screen.queryByRole('button', { name: 'Ring' })).toBeNull();
+  });
 });
