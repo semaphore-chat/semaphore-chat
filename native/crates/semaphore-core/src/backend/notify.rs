@@ -69,4 +69,25 @@ pub trait NotifyBackend: Send + Sync {
     ) -> BackendResult<()> {
         Err(unsupported("clearing channel notification levels"))
     }
+    /// `GET /api/push/vapid-public-key`: `public_key` is `None` when the instance has no push
+    /// configured.
+    async fn push_notifications_controller_get_vapid_public_key(
+        &self,
+    ) -> BackendResult<wire::VapidPublicKeyResponseDto> {
+        Err(unsupported("reading the push key"))
+    }
+    /// `POST /api/push/subscribe`: the device's Web Push subscription.
+    async fn push_notifications_controller_subscribe(
+        &self,
+        _body: wire::SubscribePushDto,
+    ) -> BackendResult<wire::SuccessMessageDto> {
+        Err(unsupported("subscribing to push"))
+    }
+    /// `DELETE /api/push/unsubscribe`.
+    async fn push_notifications_controller_unsubscribe(
+        &self,
+        _body: wire::UnsubscribePushDto,
+    ) -> BackendResult<wire::SuccessMessageDto> {
+        Err(unsupported("unsubscribing from push"))
+    }
 }

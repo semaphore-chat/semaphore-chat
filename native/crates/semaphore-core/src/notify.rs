@@ -21,9 +21,103 @@
 //! (a DM its own, a mention or thread reply the mention sound, a channel message the default);
 //! `mention` or `dm` is the user's choice for every kind.
 
+use crate::commands::notify::tag_for;
 use crate::model::{
-    Conversation, NotificationKind, NotificationSettings, NotifyLevel, NotifySound,
+    Conversation, MessageLink, NotificationKind, NotificationSettings, NotifyLevel, NotifySound,
+    OsNotification,
 };
+use serde_json::Value;
+
+/// The most a decrypted push payload may be. The backend's body is 100 characters (the web's
+/// `formatPushBody`), so this leaves room for the ids, the action token and the envelope, and
+/// bounds what a push service can hand the decoder. A longer one is dropped, not logged.
+pub const MAX_PUSH_PAYLOAD_BYTES: usize = 4096;
+
+/// One OS notification from a decrypted Web Push payload, or `None` when the bytes are not one.
+///
+/// The server encrypts this JSON to the device's subscription (`aes128gcm`, RFC 8291); a
+/// UnifiedPush connector decrypts it before the app sees it:
+///
+/// ```text
+/// {"title": "...", "body": "...", "tag": "<notificationId>",
+///  "data": {"notificationId": "...", "channelId": "...", "communityId": "...",
+///           "directMessageGroupId": "...", "type": "USER_MENTION",
+///           "markReadToken": "...", "messageId": "...", "parentMessageId": "..."}}
+/// ```
+///
+/// The ids may be `null` where they do not apply; `markReadToken` is for the PWA's action button
+/// and is ignored here. Nothing is trusted: malformed JSON, a payload over
+/// [`MAX_PUSH_PAYLOAD_BYTES`], a missing notification id, and no channel or DM all give `None`.
+/// The title and body are never logged.
+///
+/// The push carries no notification settings, so `sound` is [`decide`]'s choice by kind with the
+/// server's defaults: the receiving host must honour the user's sound-off setting, because the
+/// payload's kind-based sound ignores it.
+pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
+    if bytes.len() > MAX_PUSH_PAYLOAD_BYTES {
+        return None;
+    }
+    let payload: Value = serde_json::from_slice(bytes).ok()?;
+    let title = payload.get("title").and_then(Value::as_str)?;
+    let body = payload
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let data = payload.get("data")?;
+    let id = pushed_str(data, "notificationId")?;
+    let conversation = match (
+        pushed_str(data, "channelId"),
+        pushed_str(data, "directMessageGroupId"),
+    ) {
+        (Some(channel_id), _) => Conversation::Channel {
+            id: channel_id.to_owned(),
+        },
+        (None, Some(group_id)) => Conversation::DirectMessage {
+            id: group_id.to_owned(),
+        },
+        (None, None) => return None,
+    };
+    // One per conversation, as a socket notification's: a newer one replaces it.
+    let tag = tag_for(&conversation)?;
+    let kind = kind_from_push(data);
+    let sound = match kind {
+        NotificationKind::DirectMessage => NotifySound::Dm,
+        NotificationKind::Mention | NotificationKind::ThreadReply => NotifySound::Mention,
+        NotificationKind::ChannelMessage | NotificationKind::IncomingCall => NotifySound::Default,
+    };
+    Some(OsNotification {
+        id: id.to_owned(),
+        tag,
+        kind,
+        title: title.to_owned(),
+        body: body.to_owned(),
+        link: MessageLink {
+            community_id: pushed_str(data, "communityId").map(str::to_owned),
+            conversation,
+            message_id: pushed_str(data, "messageId").map(str::to_owned),
+        },
+        parent_message_id: pushed_str(data, "parentMessageId").map(str::to_owned),
+        sound: Some(sound),
+    })
+}
+
+/// A non-empty string field, or `None` for a missing, `null` or empty one.
+fn pushed_str<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
+    data.get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+}
+
+/// `data.type`, the Prisma `NotificationType`. Every value the backend has maps to its kind;
+/// wire-contract rule: an unknown type is a channel message.
+fn kind_from_push(data: &Value) -> NotificationKind {
+    match data.get("type").and_then(Value::as_str) {
+        Some("DIRECT_MESSAGE") => NotificationKind::DirectMessage,
+        Some("USER_MENTION" | "SPECIAL_MENTION") => NotificationKind::Mention,
+        Some("THREAD_REPLY") => NotificationKind::ThreadReply,
+        _ => NotificationKind::ChannelMessage,
+    }
+}
 
 /// What [`decide`] looks at.
 #[derive(Debug, Clone)]
@@ -528,5 +622,174 @@ mod tests {
         let settings = dnd(Some("13:30"), Some("14:30"), Some("Europe/Berlin"));
         assert!(dnd_active(&settings, july));
         assert!(!dnd_active(&settings, NOON_UTC));
+    }
+
+    // --- Push payloads (D8) ---
+
+    const PUSH_CHANNEL: &str = "00000000-0000-4000-8000-0000000000c7";
+    const PUSH_COMMUNITY: &str = "00000000-0000-4000-8000-0000000000a7";
+    const PUSH_DM: &str = "00000000-0000-4000-8000-0000000000d7";
+    const PUSH_NOTIFICATION: &str = "00000000-0000-4000-8000-0000000000f1";
+    const PUSH_MESSAGE: &str = "00000000-0000-4000-8000-0000000000f2";
+    const PUSH_PARENT: &str = "00000000-0000-4000-8000-0000000000f3";
+
+    fn push_payload(data: Value) -> Vec<u8> {
+        serde_json::json!({
+            "title": "Ada",
+            "body": "the message",
+            "tag": PUSH_NOTIFICATION,
+            "data": data,
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn channel_data(kind: &str) -> Value {
+        serde_json::json!({
+            "notificationId": PUSH_NOTIFICATION,
+            "channelId": PUSH_CHANNEL,
+            "communityId": PUSH_COMMUNITY,
+            "directMessageGroupId": null,
+            "type": kind,
+            "markReadToken": "token",
+            "messageId": PUSH_MESSAGE,
+            "parentMessageId": null,
+        })
+    }
+
+    #[test]
+    fn every_push_type_maps_to_its_notification_kind() {
+        let rows = [
+            ("USER_MENTION", Mention),
+            ("SPECIAL_MENTION", Mention),
+            ("DIRECT_MESSAGE", DirectMessage),
+            ("THREAD_REPLY", ThreadReply),
+            ("CHANNEL_MESSAGE", ChannelMessage),
+            // A type from a newer server, and a missing one.
+            ("NEW_TYPE_FROM_A_NEWER_SERVER", ChannelMessage),
+            ("", ChannelMessage),
+        ];
+        for (raw, expected) in rows {
+            let mut data = channel_data(raw);
+            if raw == "DIRECT_MESSAGE" {
+                data["channelId"] = Value::Null;
+                data["communityId"] = Value::Null;
+                data["directMessageGroupId"] = Value::String(PUSH_DM.into());
+            }
+            let notification = from_push_payload(&push_payload(data)).expect(raw);
+            assert_eq!(notification.kind, expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_direct_message_push_opens_the_dm_and_replaces_its_socket_notification() {
+        let data = serde_json::json!({
+            "notificationId": PUSH_NOTIFICATION,
+            "channelId": null,
+            "communityId": null,
+            "directMessageGroupId": PUSH_DM,
+            "type": "DIRECT_MESSAGE",
+            "markReadToken": "token",
+            "messageId": PUSH_MESSAGE,
+            "parentMessageId": null,
+        });
+        let notification = from_push_payload(&push_payload(data)).expect("a DM push");
+
+        assert_eq!(notification.id, PUSH_NOTIFICATION);
+        assert_eq!(notification.title, "Ada");
+        assert_eq!(notification.body, "the message");
+        assert_eq!(notification.kind, DirectMessage);
+        assert_eq!(
+            notification.link.conversation,
+            Conversation::DirectMessage { id: PUSH_DM.into() }
+        );
+        assert_eq!(notification.link.community_id, None);
+        assert_eq!(notification.link.message_id.as_deref(), Some(PUSH_MESSAGE));
+        assert_eq!(notification.parent_message_id, None);
+        assert_eq!(notification.sound, Some(NotifySound::Dm));
+        // `w2_raise` builds a socket notification of the same conversation with `tag_for`: the
+        // two must replace each other.
+        assert_eq!(
+            notification.tag,
+            tag_for(&Conversation::DirectMessage { id: PUSH_DM.into() }).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_thread_reply_push_keeps_the_channel_tag_and_the_parent() {
+        let mut data = channel_data("THREAD_REPLY");
+        data["parentMessageId"] = Value::String(PUSH_PARENT.into());
+        let notification = from_push_payload(&push_payload(data)).expect("a thread push");
+
+        assert_eq!(notification.kind, ThreadReply);
+        assert_eq!(notification.sound, Some(NotifySound::Mention));
+        assert_eq!(notification.parent_message_id.as_deref(), Some(PUSH_PARENT));
+        let conversation = Conversation::Channel {
+            id: PUSH_CHANNEL.into(),
+        };
+        assert_eq!(notification.link.conversation, conversation);
+        assert_eq!(
+            notification.link.community_id.as_deref(),
+            Some(PUSH_COMMUNITY)
+        );
+        assert_eq!(notification.tag, tag_for(&conversation).unwrap());
+    }
+
+    #[test]
+    fn a_channel_message_push_is_a_channel_message() {
+        let notification =
+            from_push_payload(&push_payload(channel_data("CHANNEL_MESSAGE"))).expect("a push");
+        assert_eq!(notification.kind, ChannelMessage);
+        assert_eq!(notification.sound, Some(NotifySound::Default));
+        assert_eq!(notification.parent_message_id, None);
+        assert_eq!(notification.tag, format!("channel:{PUSH_CHANNEL}"));
+    }
+
+    #[test]
+    fn a_payload_that_is_not_one_gives_nothing() {
+        assert!(from_push_payload(b"").is_none(), "empty");
+        assert!(from_push_payload(b"not json").is_none(), "not JSON");
+        assert!(from_push_payload(b"[]").is_none(), "not an object");
+        assert!(
+            from_push_payload(br#"{"body": "no title", "data": {}}"#).is_none(),
+            "no title"
+        );
+        assert!(
+            from_push_payload(br#"{"title": "a", "body": "b"}"#).is_none(),
+            "no data"
+        );
+
+        let mut no_notification = channel_data("CHANNEL_MESSAGE");
+        no_notification["notificationId"] = Value::Null;
+        assert!(
+            from_push_payload(&push_payload(no_notification)).is_none(),
+            "no notification id"
+        );
+
+        let mut empty_notification = channel_data("CHANNEL_MESSAGE");
+        empty_notification["notificationId"] = Value::String(String::new());
+        assert!(
+            from_push_payload(&push_payload(empty_notification)).is_none(),
+            "empty id"
+        );
+
+        let mut no_conversation = channel_data("CHANNEL_MESSAGE");
+        no_conversation["channelId"] = Value::Null;
+        assert!(
+            from_push_payload(&push_payload(no_conversation)).is_none(),
+            "no conversation"
+        );
+    }
+
+    #[test]
+    fn a_payload_over_the_cap_is_dropped_but_one_at_the_cap_is_not() {
+        let mut at_cap = push_payload(channel_data("CHANNEL_MESSAGE"));
+        at_cap.resize(MAX_PUSH_PAYLOAD_BYTES, b' ');
+        assert_eq!(at_cap.len(), MAX_PUSH_PAYLOAD_BYTES);
+        assert!(from_push_payload(&at_cap).is_some());
+
+        let mut over = at_cap;
+        over.push(b' ');
+        assert!(from_push_payload(&over).is_none());
     }
 }

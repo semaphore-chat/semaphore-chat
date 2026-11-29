@@ -135,4 +135,26 @@ impl NotifyBackend for HttpBackend {
         let channel_id = channel_id.as_str();
         rpc!(self, c => c.notifications_controller_delete_channel_override(channel_id))
     }
+
+    async fn push_notifications_controller_get_vapid_public_key(
+        &self,
+    ) -> BackendResult<wire::VapidPublicKeyResponseDto> {
+        rpc!(self, c => c.push_notifications_controller_get_vapid_public_key())
+    }
+
+    async fn push_notifications_controller_subscribe(
+        &self,
+        body: wire::SubscribePushDto,
+    ) -> BackendResult<wire::SuccessMessageDto> {
+        let body = &body;
+        rpc!(self, c => c.push_notifications_controller_subscribe(body))
+    }
+
+    async fn push_notifications_controller_unsubscribe(
+        &self,
+        body: wire::UnsubscribePushDto,
+    ) -> BackendResult<wire::SuccessMessageDto> {
+        let body = &body;
+        rpc!(self, c => c.push_notifications_controller_unsubscribe(body))
+    }
 }

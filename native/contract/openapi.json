@@ -5264,7 +5264,7 @@
             }
           }
         },
-        "summary": "Serve individual HLS segment (.ts file) for preview\nSegments are remuxed on-the-fly to standard MPEG-TS format\nfor HLS.js compatibility (LiveKit egress creates HDMV-style TS)",
+        "summary": "Serve individual HLS segment (.ts file) for preview\nSegments are remuxed on-the-fly to standard MPEG-TS format\nfor HLS.js compatibility",
         "tags": [
           "Livekit"
         ]
@@ -8368,6 +8368,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BulkPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Presence"
+        ]
+      }
+    },
+    "/api/presence/community/{communityId}": {
+      "get": {
+        "operationId": "PresenceController_getCommunityPresence",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityPresenceResponseDto"
                 }
               }
             }
@@ -15047,6 +15087,19 @@
       "UnreadCountDto": {
         "type": "object",
         "properties": {
+          "communityId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The community the channel belongs to; null for direct-message entries."
+          },
+          "channelType": {
+            "description": "The channel's type; absent for direct-message entries. Badges count TEXT channels only (as the classic sidebar shows them).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelType"
+              }
+            ]
+          },
           "unreadCount": {
             "type": "integer"
           },
@@ -15763,6 +15816,33 @@
         },
         "required": [
           "presence"
+        ]
+      },
+      "CommunityPresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "onlineUserIds": {
+            "description": "Ids of the community members who are online now.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "onlineCount": {
+            "type": "integer",
+            "example": 3,
+            "description": "onlineUserIds.length"
+          },
+          "memberCount": {
+            "type": "integer",
+            "example": 42,
+            "description": "Total members of the community."
+          }
+        },
+        "required": [
+          "onlineUserIds",
+          "onlineCount",
+          "memberCount"
         ]
       },
       "ChannelCapabilitiesDto": {
@@ -16606,6 +16686,10 @@
           "newDesign": {
             "type": "boolean"
           },
+          "loadRemoteContent": {
+            "type": "boolean",
+            "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -16624,6 +16708,7 @@
           "baseColor",
           "matchSystem",
           "newDesign",
+          "loadRemoteContent",
           "createdAt",
           "updatedAt"
         ]
@@ -16697,6 +16782,10 @@
           "newDesign": {
             "type": "boolean",
             "description": "Use the new design"
+          },
+          "loadRemoteContent": {
+            "type": "boolean",
+            "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)"
           }
         }
       },

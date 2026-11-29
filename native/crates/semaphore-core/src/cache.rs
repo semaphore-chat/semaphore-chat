@@ -457,6 +457,8 @@ mod tests {
     fn unread(count: i64) -> CacheValue {
         CacheValue::UnreadCounts(vec![wire::UnreadCountDto {
             channel_id: Some("a".into()),
+            channel_type: None,
+            community_id: None,
             direct_message_group_id: None,
             last_read_at: None,
             last_read_message_id: None,

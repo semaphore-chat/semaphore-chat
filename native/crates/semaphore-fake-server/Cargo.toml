@@ -14,6 +14,9 @@ jiff = { version = "0.2", default-features = false, features = ["serde", "std", 
 futures-util = "0.3"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# RFC 8291 (aes128gcm) Web Push: P-256 ECDH, HKDF-SHA256, AES-128-GCM (`push.rs`). Already in the
+# lock through rustls; the fake server is a dev tool, never linked by an app.
+ring = "0.17"
 # The appearance rules the fake mirrors from the backend (`appearance.rs`): core owns the accent
 # table and the nearest-accent distance, pinned to `shared/src/theme/accents.ts`.
 semaphore-core.workspace = true

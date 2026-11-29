@@ -1736,6 +1736,19 @@ pub mod types {
         pub id: ::std::string::String,
         pub name: ::std::string::String,
     }
+    ///`CommunityPresenceResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CommunityPresenceResponseDto {
+        ///Total members of the community.
+        #[serde(rename = "memberCount")]
+        pub member_count: i64,
+        ///onlineUserIds.length
+        #[serde(rename = "onlineCount")]
+        pub online_count: i64,
+        ///Ids of the community members who are online now.
+        #[serde(rename = "onlineUserIds")]
+        pub online_user_ids: ::std::vec::Vec<::std::string::String>,
+    }
     ///`CommunityResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CommunityResponseDto {
@@ -6744,6 +6757,20 @@ pub mod types {
             default
         )]
         pub channel_id: ::std::option::Option<::std::string::String>,
+        ///The channel's type; absent for direct-message entries. Badges count TEXT channels only (as the classic sidebar shows them).
+        #[serde(
+            rename = "channelType",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub channel_type: ::std::option::Option<semaphore_wire::enums::ChannelType>,
+        ///The community the channel belongs to; null for direct-message entries.
+        #[serde(
+            rename = "communityId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub community_id: ::std::option::Option<::std::string::String>,
         #[serde(
             rename = "directMessageGroupId",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -6858,6 +6885,13 @@ pub mod types {
         pub base_color: ::std::option::Option<UpdateAppearanceSettingsDtoBaseColor>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)
+        #[serde(
+            rename = "loadRemoteContent",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub load_remote_content: ::std::option::Option<bool>,
         ///Follow the operating system light/dark setting
         #[serde(
             rename = "matchSystem",
