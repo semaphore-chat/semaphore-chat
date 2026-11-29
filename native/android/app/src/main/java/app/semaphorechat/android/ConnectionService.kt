@@ -131,6 +131,10 @@ class ConnectionService : Service() {
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle(titleOf(host))
                 .setContentText(NotifyText.STAYS_CONNECTED)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText("${NotifyText.STAYS_CONNECTED}\n${NotifyText.INSTALL_DISTRIBUTOR}"),
+                )
                 .setOngoing(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

@@ -158,6 +158,10 @@ object SemaphoreHost {
     /** Whether going to the background leaves core connected now (for the device test). */
     val keepsConnected: Boolean get() = synchronized(lifecycle) { state.keepsConnected }
 
+    /** The User-Agent a push subscription's server sees, as the core sends for its own requests. */
+    fun userAgent(context: Context): String =
+        "Semaphore-Android/${versionName(context)} (Android ${Build.VERSION.RELEASE})"
+
     /** Short: `onStop` runs on the main thread. */
     private val FLUSH_BOUND_MS = 300u
 
@@ -186,7 +190,7 @@ object SemaphoreHost {
         val started = start(
             MobileConfig(
                 dataDir = File(base, "core").path,
-                userAgent = "Semaphore-Android/${versionName(app)} (Android ${Build.VERSION.RELEASE})",
+                userAgent = userAgent(app),
                 deviceName = deviceName(app),
                 appVersion = versionName(app),
             ),
@@ -201,7 +205,8 @@ object SemaphoreHost {
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
-        val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app)) {
+        val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
+            onPlaySound = { PrefsPushStore(app).playSound = it }) {
             images.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
@@ -217,6 +222,7 @@ object SemaphoreHost {
             lastCommunity = FileLastCommunity(File(base, "last-community")),
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
+            onSignedIn = { PushController.refresh(app) },
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.

@@ -50,6 +50,11 @@ class ConnectionServiceTest {
         val shown = ConnectionService.connectionNotification(app, "chat.example.org")
         assertEquals("Connected to chat.example.org", shown.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(NotifyText.STAYS_CONNECTED, shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // The expanded text says how to stop needing this connection at all.
+        assertEquals(
+            "${NotifyText.STAYS_CONNECTED}\n${NotifyText.INSTALL_DISTRIBUTOR}",
+            shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+        )
         assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
         val public = checkNotNull(shown.publicVersion) { "no public version" }
         assertEquals("Semaphore", public.extras.getString(Notification.EXTRA_TITLE))

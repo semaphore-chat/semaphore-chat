@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+     allowBackup is false already; this keeps the UnifiedPush connector's preference file out of
+     a device-to-device transfer too. It holds the distributor's registration and the Web Push
+     private key (sealed with an Android Keystore key, which does not transfer): on another
+     device it could not be decrypted and would only point at a subscription that device cannot
+     receive. The app's own push file names the endpoint and the server it belongs to and is
+     excluded for the same reason. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="unifiedpush.connector.xml" />
+        <exclude domain="sharedpref" path="push.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="unifiedpush.connector.xml" />
+        <exclude domain="sharedpref" path="push.xml" />
+    </device-transfer>
+</data-extraction-rules>

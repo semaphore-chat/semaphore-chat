@@ -104,10 +104,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         SemaphoreHost.foregrounded()
         // Visible: the one time a foreground service may be started. A cold start isn't signed in
-        // yet here; Screens starts it once the session is.
-        SemaphoreHost.current()?.model?.takeIf { it.store.session.value is SessionState.SignedIn }?.let {
-            ConnectionService.start(this, it.server)
-        }
+        // yet here; Screens runs the push decision once the session is.
+        PushController.refresh(this)
     }
 
     override fun onStop() {
@@ -270,16 +268,16 @@ private fun SignedInNotifications(model: AppModel) {
     val session by model.store.session.collectAsState()
     val signedIn = session is SessionState.SignedIn
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val startService = {
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ConnectionService.start(context, model.server)
+    val refresh = {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) PushController.refresh(context)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startService()
+        if (granted) refresh()
     }
     LaunchedEffect(signedIn) {
         if (!signedIn) return@LaunchedEffect
         val asked = NotificationPermission.of(context).maybeAsk { ask.launch(NotificationPermission.PERMISSION) }
-        if (!asked) startService()
+        if (!asked) refresh()
     }
 }
 

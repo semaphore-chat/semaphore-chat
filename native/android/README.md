@@ -193,6 +193,32 @@ image adds `x86_64-linux-android` itself (`Dockerfile.android`), and `ANDROID_AB
 ABIs cargo-ndk builds and `abiFilters` ships. The emulator's test passes `x86_64`
 (`native/scripts/android-device-test.sh`, below).
 
+## Push (UnifiedPush)
+
+Notifications arrive through any UnifiedPush distributor the user installed (ntfy or another),
+with no Play Services, no Firebase and no central service: the distributor gives the app a Web Push
+endpoint, the app registers it with the server through core's `push_subscribe`, and the server
+encrypts each notification to the connector's P-256 key (`aes128gcm`, RFC 8291).
+
+- `PushMode.decide` is pure: push only when signed in, notifications allowed, the server has a
+  VAPID key, a distributor is installed, the saved one is still installed, and the server accepted
+  the subscription. Anything else keeps `ConnectionService` (the socket) as delivery, so there is
+  no stretch with neither.
+- `PushRegistrar` registers idempotently on each foreground, subscribes endpoints (a cold
+  process's endpoint waits in SharedPreferences until the next start), replaces a changed endpoint
+  and unsubscribes the old one, and on sign-out unsubscribes before the session ends and then
+  unregisters from the distributor. Endpoints are logged by host only.
+- `SemaphorePushService` uses the connector's decrypted bytes through `from_push_payload` and posts
+  the same `NotificationPlan` as the socket (channel, lock-screen privacy, tap). It needs no core
+  and no network. The payload cannot carry the user's settings, so `CoreStore` caches
+  `notification_settings().play_sound` whenever it loads, and a sound-off user gets the push
+  silently.
+- `onUnregistered` only clears the endpoint: the socket service starts at the next foreground,
+  never from the background.
+- There is no sign-out screen in this build yet. `PushController.signOut` (and
+  `PushRegistrar.signOut`) is the path a sign-out will call before `core.signOut()`; the JVM test
+  covers it against the fake server.
+
 ## The instrumented test, on the emulator
 
 ```
