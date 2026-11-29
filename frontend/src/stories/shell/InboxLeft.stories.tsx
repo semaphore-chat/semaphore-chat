@@ -39,6 +39,7 @@ function Inbox({ mode = 'dark', tab: initialTab = 'all', view, rows = (tab) => r
                 rows={rows(tab)}
                 state={ready()}
                 now={NOW}
+                onNewMessage={noop}
                 markAll={tab === 'mentions' ? { onClick: noop, disabled: false, loading: false } : undefined}
                 {...view}
               />

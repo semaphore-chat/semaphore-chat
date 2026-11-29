@@ -8,7 +8,7 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, API_BASE, openSession, shot, sendSpans, deleteWorlds } from './fixtures';
-import { goTo, loungeWorld, type LoungeWorld } from './fixtures/lounge';
+import { goTo, loungeWorld, registerFreshUser, type LoungeWorld } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -127,6 +127,55 @@ test.describe('The Lounge inbox', () => {
       await expect(page).toHaveURL(hashUrl(`/direct-messages/${world.dmId}`), EVENTUAL);
       await expect(lounge(page)).toHaveCount(0, EVENTUAL);
       await expect(page.getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('New message: the header button opens the picker (Escape returns focus to it); picking a person creates the DM and opens its conversation', async ({
+    browser,
+    request,
+  }, testInfo) => {
+    const world = await inboxWorld(request);
+    const friend = await registerFreshUser(request);
+    const { context, page } = await openSession(browser, world.member, WIDE);
+    try {
+      await openInbox(page);
+      const opener = inbox(page).getByRole('button', { name: 'New message' });
+      await opener.click();
+      const sheet = page.getByRole('dialog', { name: 'New message' });
+      await expect(sheet).toBeVisible(EVENTUAL);
+      await expect(sheet.getByRole('button', { name: 'Message', exact: true })).toBeDisabled();
+      await shot(page, testInfo, 'i1b-new-message-idle');
+
+      // Focus returns to the opener on close.
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden(EVENTUAL);
+      await expect(opener).toBeFocused();
+
+      // The empty centre has its own opener.
+      await page.getByRole('button', { name: 'New message' }).last().click();
+      await expect(sheet).toBeVisible(EVENTUAL);
+      await sheet.getByRole('searchbox', { name: 'Find people' }).fill(friend.username);
+      // The row's name is its two lines: the display name (here the username), then its @username.
+      const row = sheet.getByRole('button', { name: `${friend.username} @${friend.username}`, exact: true });
+      await expect(row).toBeVisible(EVENTUAL);
+      await row.click();
+      await expect(sheet.getByRole('checkbox', { name: `Select ${friend.username}` })).toBeChecked();
+      await shot(page, testInfo, 'i1b-new-message-selected');
+      await sheet.getByRole('button', { name: 'Message', exact: true }).click();
+
+      // The conversation is the old shell's until I2b.
+      await expect(page).toHaveURL(/#\/direct-messages\/[A-Za-z0-9-]+$/, EVENTUAL);
+      await expect(sheet).toBeHidden(EVENTUAL);
+      await expect(page.getByText(friend.username).first()).toBeVisible(EVENTUAL);
+      const dms = (await (await request.get(`${API_BASE}/direct-messages`, { headers: { Authorization: `Bearer ${world.member.token}` } })).json()) as Array<{
+        id: string;
+        members: Array<{ user: { id: string } }>;
+      }>;
+      const created = dms.find((dm) => dm.members.some((m) => m.user.id === friend.id));
+      expect(created).toBeDefined();
+      expect(page.url()).toContain(`#/direct-messages/${created?.id}`);
     } finally {
       await context.close();
     }

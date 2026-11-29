@@ -250,6 +250,18 @@ describe('InboxLeft', () => {
     expect(await within(inbox()).findByText('Nothing here yet')).toBeInTheDocument();
   });
 
+  it('the header has a New message button that opens the picker; Escape returns focus to it', async () => {
+    serve();
+    const { user } = renderInbox();
+    await within(inbox()).findAllByRole('link');
+    const opener = within(inbox()).getByRole('button', { name: 'New message' });
+    await user.click(opener);
+    expect(await screen.findByRole('dialog', { name: 'New message' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it('a list that fails to load says so with Try again; the other tab still shows', async () => {
     serve({ notifications: 'error' });
     const { user } = renderInbox('/notifications');

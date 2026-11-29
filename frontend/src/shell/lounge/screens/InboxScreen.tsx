@@ -8,17 +8,20 @@
  * call bar's way back) is replaced by the conversation's own route, which the old shell shows (`legacyGroupRedirect`;
  * I2b removes it). The centre is mounted at every width (hidden on a phone), so the redirect runs at all of them.
  */
-import { useEffect, type JSX } from 'react';
+import { useCallback, useEffect, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ChatPane, Stack, Text } from '../../../kit';
+import { Button, ChatPane, Icon, Stack, Text } from '../../../kit';
 import { legacyGroupRedirect } from '../../../data/inbox';
 import { noteReplacing } from '../../routeMemory';
+import { NewDmSheetConnected } from '../pieces/inbox/NewDmSheet';
 import type { ThreeIslandsScreen } from '../screen';
 
 export function InboxHome(): JSX.Element | null {
   const { search } = useLocation();
   const navigate = useNavigate();
   const target = legacyGroupRedirect(search);
+  const [composing, setComposing] = useState(false);
+  const closeComposer = useCallback(() => setComposing(false), []);
 
   useEffect(() => {
     if (target === null) return;
@@ -30,11 +33,15 @@ export function InboxHome(): JSX.Element | null {
   return (
     <ChatPane
       state={
-        <Stack gap="xs">
+        <Stack gap="xs" align="start">
           <Text variant="title" as="h1">
             Your inbox
           </Text>
           <Text tone="secondary">Pick a conversation or a mention from the list.</Text>
+          <Button variant="soft" startIcon={<Icon name="Pencil" />} onClick={() => setComposing(true)}>
+            New message
+          </Button>
+          <NewDmSheetConnected open={composing} onClose={closeComposer} />
         </Stack>
       }
     />

@@ -57,3 +57,10 @@ export function dmTrailingLabel(dm: DmConversation): string | undefined {
 export function newMessages(count: number): string {
   return count === 1 ? '1 new message' : `${count} new messages`;
 }
+
+export const NEW_DM_TITLE = 'New message';
+
+/** The New message picker's primary button: one person is a message, two or more a group. Pure. */
+export function newDmActionLabel(count: number): string {
+  return count > 1 ? 'Create group' : 'Message';
+}

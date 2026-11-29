@@ -33,6 +33,12 @@ describe('InboxScreen', () => {
     expect(where()).toBe('/direct-messages');
   });
 
+  it('the centre has a New message button that opens the picker', async () => {
+    const { user } = setup('/direct-messages');
+    await user.click(screen.getByRole('button', { name: 'New message' }));
+    expect(await screen.findByRole('dialog', { name: 'New message' })).toBeInTheDocument();
+  });
+
   it('?group= (a notification, the call bar) opens the conversation route, with its highlight', async () => {
     setup('/direct-messages?group=dm-7&highlight=msg-3');
     await waitFor(() => expect(where()).toBe('/direct-messages/dm-7?highlight=msg-3'));
