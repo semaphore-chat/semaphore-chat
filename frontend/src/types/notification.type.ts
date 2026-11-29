@@ -20,6 +20,8 @@ export interface Notification {
   directMessageGroupId: string | null;
   communityId?: string | null;
   authorId: string;
+  /** Set when the message is a thread reply: its parent, whose thread a click opens. */
+  parentMessageId?: string | null;
   read: boolean;
   dismissed: boolean;
   createdAt: string;

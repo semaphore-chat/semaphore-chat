@@ -87,8 +87,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     // Navigate to the message with highlight
     const communityId = notification.communityId;
     if (communityId && notification.channelId && notification.messageId) {
+      // A reply (or a mention written in one) opens its thread at the parent:
+      // the reply itself is not in the channel's timeline.
+      const target = notification.parentMessageId ?? notification.messageId;
+      const query = notification.parentMessageId
+        ? `?highlight=${target}&thread=${target}`
+        : `?highlight=${target}`;
       navigate(
-        `/community/${communityId}/channel/${notification.channelId}?highlight=${notification.messageId}`
+        `/community/${communityId}/channel/${notification.channelId}${query}`
       );
     } else if (notification.directMessageGroupId) {
       navigate(
