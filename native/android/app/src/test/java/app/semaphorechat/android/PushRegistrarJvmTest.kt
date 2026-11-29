@@ -25,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -58,12 +59,18 @@ class PushRegistrarJvmTest {
     private class MemoryPushStore : PushStore {
         override var endpoint: String? = null
         override var endpointServer: String? = null
+        override var endpointPubKey: String? = null
+        override var endpointAuth: String? = null
+        override var owner: PushOwner? = null
         override var pending: PushEndpointKeys? = null
         override var playSound: Boolean = true
 
         override fun clear() {
             endpoint = null
             endpointServer = null
+            endpointPubKey = null
+            endpointAuth = null
+            owner = null
             pending = null
         }
     }
@@ -72,6 +79,7 @@ class PushRegistrarJvmTest {
         var saved: String? = null
         val registrations = mutableListOf<Pair<String, String>>()
         var unregistered = 0
+        var removed = 0
 
         override fun installed(): List<String> = installedPackages
         override fun saved(): String? = saved
@@ -83,6 +91,10 @@ class PushRegistrarJvmTest {
         }
         override fun unregister() {
             unregistered++
+        }
+        override fun removeSaved() {
+            removed++
+            saved = null
         }
     }
 
@@ -154,6 +166,7 @@ class PushRegistrarJvmTest {
             val core = host.core()
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in") { core.session() is SessionState.SignedIn }
+            val push = SemaphorePushCore(core)
 
             val logs = mutableListOf<String>()
             val store = MemoryPushStore()
@@ -166,7 +179,7 @@ class PushRegistrarJvmTest {
             )
 
             // Registering picks the only distributor and passes the server's VAPID key.
-            runBlocking { registrar.register(core, server!!) }
+            runBlocking { registrar.register(push, server!!) }
             assertEquals("org.example.distributor", distributor.saved)
             assertEquals(1, distributor.registrations.size)
             val (vapid, message) = distributor.registrations.single()
@@ -176,7 +189,7 @@ class PushRegistrarJvmTest {
 
             // A distributor endpoint: subscribed with its keys and remembered with its server.
             val first = keys()
-            runBlocking { registrar.onEndpoint(first, core, server!!) }
+            runBlocking { registrar.onEndpoint(first, push, server!!) }
             assertEquals(first.url, store.endpoint)
             assertEquals(server, store.endpointServer)
             assertNull(store.pending)
@@ -184,7 +197,7 @@ class PushRegistrarJvmTest {
 
             // A changed endpoint: the new one replaces the old, which is unsubscribed.
             val second = keys()
-            runBlocking { registrar.onEndpoint(second, core, server!!) }
+            runBlocking { registrar.onEndpoint(second, push, server!!) }
             assertEquals(second.url, store.endpoint)
             assertEquals(server, store.endpointServer)
             assertTrue("the changed endpoint is on the server", subscribed(second.url))
@@ -196,18 +209,32 @@ class PushRegistrarJvmTest {
             runBlocking { registrar.onEndpoint(third, core = null, server = null) }
             assertEquals(third, store.pending)
             assertEquals("a cold endpoint does not touch the accepted one", second.url, store.endpoint)
-            runBlocking { registrar.register(core, server!!) }
+            runBlocking { registrar.register(push, server!!) }
             assertEquals(third.url, store.endpoint)
             assertNull("the pending endpoint was subscribed", store.pending)
             assertTrue(subscribed(third.url))
             assertFalse("the endpoint it replaced was unsubscribed", subscribed(second.url))
+
+            // The server forgets a subscription (cleanup, revocation, another account): register
+            // posts the accepted endpoint again, and a re-delivered same endpoint is posted too.
+            control("push_clear", "{}")
+            assertFalse("the server forgot the endpoint", subscribed(third.url))
+            runBlocking { registrar.register(push, server!!) }
+            assertTrue("register re-posted the accepted endpoint", subscribed(third.url))
+            control("push_clear", "{}")
+            assertFalse("the server forgot it again", subscribed(third.url))
+            runBlocking { registrar.onEndpoint(third, push, server!!) }
+            assertTrue("an endpoint delivered again is posted again", subscribed(third.url))
+            assertEquals(third.url, store.endpoint)
+            assertEquals(third.pubKey, store.endpointPubKey)
+            assertEquals(third.auth, store.endpointAuth)
 
             // No log line carries the topic: only the endpoint's host.
             assertTrue("the host is logged", logs.any { it.contains("push.example.test") })
             assertFalse("the topic is never logged", logs.any { it.contains("/topic-") })
 
             // Signing out unsubscribes while the session still exists, then unregisters.
-            runBlocking { registrar.signOut(core) }
+            runBlocking { registrar.signOut(push) }
             assertEquals(1, distributor.unregistered)
             assertNull(store.endpoint)
             assertNull(store.pending)
@@ -224,11 +251,79 @@ class PushRegistrarJvmTest {
         val store = MemoryPushStore()
         store.endpoint = "https://push.example.test/topic-old"
         store.endpointServer = "https://chat.example.test"
+        store.endpointPubKey = "pub"
+        store.endpointAuth = "auth"
+        store.owner = PushOwner("https://chat.example.test", "me")
         store.pending = PushEndpointKeys("https://push.example.test/topic-new", "key", "auth")
-        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
-        registrar.registrationFailed("NETWORK")
+        val distributor = FakeDistributor(emptyList()).apply { saved = "org.example.distributor" }
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.registrationFailed("NETWORK") }
         assertNull(store.endpoint)
         assertNull(store.endpointServer)
+        assertNull(store.endpointPubKey)
+        assertNull(store.endpointAuth)
         assertNull(store.pending)
+        assertNull("nothing may post for a refused registration", store.owner)
+        assertEquals("another distributor may be chosen next time", 1, distributor.removed)
+    }
+
+    @Test
+    fun aSessionEndClearsTheOwnerAndUnregisters() {
+        val store = MemoryPushStore()
+        store.endpoint = "https://push.example.test/topic-old"
+        store.endpointServer = "https://chat.example.test"
+        store.endpointPubKey = "pub"
+        store.endpointAuth = "auth"
+        store.owner = PushOwner("https://chat.example.test", "me")
+        val distributor = FakeDistributor(emptyList())
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.sessionEnded() }
+        assertNull(store.owner)
+        assertNull(store.endpoint)
+        assertNull(store.endpointServer)
+        assertEquals(1, distributor.unregistered)
+    }
+
+    @Test
+    fun onlyOneInstalledDistributorIsSavedAutomatically() {
+        assertEquals("org.example.one", distributorToSave(listOf("org.example.one")))
+        assertNull("nothing to choose", distributorToSave(emptyList()))
+        assertNull("the user chooses", distributorToSave(listOf("org.example.one", "org.example.two")))
+    }
+
+    @Test
+    fun unregisteringDuringASubscribeLeavesNothingAccepted() {
+        val store = MemoryPushStore()
+        val endpoint = PushEndpointKeys("https://push.example.test/topic-race", "pub", "auth")
+        store.pending = endpoint
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val core = object : PushCore {
+            override suspend fun vapidKey(): String = "vapid"
+            override suspend fun subscribe(endpoint: PushEndpointKeys, userAgent: String) {
+                entered.countDown()
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            override suspend fun unsubscribe(endpoint: String) = Unit
+        }
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        val subscribing = Thread { runBlocking { registrar.onEndpoint(endpoint, core, "https://chat.example.test") } }
+        subscribing.start()
+        check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the subscribe never started" }
+        val unregistering = Thread { runBlocking { registrar.unregistered() } }
+        unregistering.start()
+        release.countDown()
+        subscribing.join(5_000)
+        unregistering.join(5_000)
+        assertNull("the unregister ran after the subscribe and cleared it", store.endpoint)
+        assertNull(store.pending)
+    }
+
+    @Test
+    fun aCoreFailureStatusIsReadFromItsMessage() {
+        assertEquals(410, httpStatus(CoreException.Failed("CLIENT_GONE (410): gone")))
+        assertEquals(404, httpStatus(CoreException.Failed("NOT_FOUND (404): not found")))
+        assertNull("no response: a network error", httpStatus(CoreException.Failed("CLIENT_UNREACHABLE (0): offline")))
+        assertNull(httpStatus(RuntimeException("no status")))
     }
 }

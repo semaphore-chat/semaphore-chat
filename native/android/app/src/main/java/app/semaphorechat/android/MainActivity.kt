@@ -65,6 +65,7 @@ import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import androidx.lifecycle.Lifecycle
 import java.time.ZoneId
+import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
 
@@ -103,6 +104,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SemaphoreHost.foregrounded()
+        // Several distributors installed and none chosen: the OS picker (or the current default)
+        // chooses one. One distributor is saved by PushRegistrar itself, and none means the socket.
+        if (runCatching { UnifiedPush.getDistributors(this) }.getOrDefault(emptyList()).size > 1) {
+            UnifiedPush.tryUseCurrentOrDefaultDistributor(this) { ok ->
+                if (ok) PushController.refresh(this)
+            }
+        }
         // Visible: the one time a foreground service may be started. A cold start isn't signed in
         // yet here; Screens runs the push decision once the session is.
         PushController.refresh(this)

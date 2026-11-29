@@ -44,6 +44,8 @@ class PushServiceRobolectricTest {
     fun freshState() {
         shadowOf(manager).setNotificationsEnabled(true)
         app.getSharedPreferences(PrefsPushStore.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        // A signed-in session owns the registration, as PushController sets it.
+        PrefsPushStore(app).owner = PushOwner("https://chat.example.test", "me")
         manager.cancelAll()
     }
 
@@ -91,6 +93,13 @@ class PushServiceRobolectricTest {
         val shown = checkNotNull(posted("dm:$group")) { "not posted" }
         assertEquals(NotifyChannels.DIRECT_MESSAGES, shown.channelId)
         assertEquals("New message", checkNotNull(shown.publicVersion).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test
+    fun aPushWithNoOwnerPostsNothing() {
+        PrefsPushStore(app).owner = null
+        service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
+        assertTrue("a push after the session ended is dropped", manager.activeNotifications.isEmpty())
     }
 
     @Test

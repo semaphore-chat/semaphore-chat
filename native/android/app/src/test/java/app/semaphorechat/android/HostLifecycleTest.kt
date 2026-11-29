@@ -74,4 +74,25 @@ class HostLifecycleTest {
         assertEquals(Action.None, state.foregrounded())
         assertEquals(Action.None, state.keepConnected(true))
     }
+
+    @Test
+    fun foregroundFollowsTheWindowAndNotTheService() {
+        assertTrue("before onStop", state.foreground)
+        state.backgrounded()
+        assertFalse(state.foreground)
+        state.foregrounded()
+        assertTrue(state.foreground)
+        state.keepConnected(true)
+        state.backgrounded()
+        assertFalse("the service keeps core connected, not the window", state.foreground)
+    }
+
+    @Test
+    fun aRefusalReevaluatesOnlyInTheForeground() {
+        var refreshes = 0
+        refreshAfterRefusal(foreground = false) { refreshes++ }
+        assertEquals("a background refusal waits for the next foreground", 0, refreshes)
+        refreshAfterRefusal(foreground = true) { refreshes++ }
+        assertEquals(1, refreshes)
+    }
 }

@@ -75,6 +75,8 @@ class AppModel(
     private val networks: NetworkWatch = NetworkWatch.None,
     /** A session just signed in on [server] (restored or new): the push decision has its origin. */
     private val onSignedIn: (String) -> Unit = {},
+    /** A signed-in session ended (not the signed-out read a cold start makes): forget its push. */
+    private val onSignedOut: () -> Unit = {},
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
 ) {
     val navigator = Navigator(Route.Start)
@@ -320,6 +322,7 @@ class AppModel(
                 }
                 val url = server
                 server = null
+                onSignedOut()
                 allOpenState.value = false
                 if (url == null) toConnect("", SESSION_ENDED) else scope.launch { refused(url) }
             }

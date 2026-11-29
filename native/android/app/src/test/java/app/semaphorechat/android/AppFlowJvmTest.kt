@@ -196,6 +196,7 @@ class AppFlowJvmTest {
         secrets: SecretStore,
         last: LastCommunity,
         networks: NetworkWatch = NetworkWatch.None,
+        onSignedOut: () -> Unit = {},
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -208,7 +209,16 @@ class AppFlowJvmTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val store = CoreStore(host.core(), scope, pipe.events)
-        return Run(host, AppModel(host.core(), store, scope, last, host.lastServer(), networks, networkDebounceMs = 100), scope, pipe)
+        return Run(
+            host,
+            AppModel(
+                host.core(), store, scope, last, host.lastServer(), networks,
+                onSignedOut = onSignedOut,
+                networkDebounceMs = 100,
+            ),
+            scope,
+            pipe,
+        )
     }
 
     private fun until(what: String, condition: () -> Boolean) {
@@ -536,6 +546,32 @@ class AppFlowJvmTest {
             val design = (channels.value as Load.Ready).value.text.first { it.name == "design" }
             model.openLink(MessageLink(lumen.id, Conversation.Channel(design.id), null))
             until("the tapped channel") { model.navigator.top == Route.Channel(lumen.id, design.id) }
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun aColdStartIsNotASessionEndButSigningOutIs() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val ends = AtomicInteger()
+        val run = launch(
+            Files.createTempDirectory("semaphore-flow-ended").toFile(),
+            MemorySecrets(),
+            MemoryLastCommunity(),
+            onSignedOut = { ends.incrementAndGet() },
+        )
+        try {
+            // The cold start's signed-out read is not an end; signing in does not end one either.
+            signInThroughModel(run.model, url)
+            assertEquals(0, ends.get())
+            assertTrue(run.host.core().session() is SessionState.SignedIn)
+
+            // The session ending (sign-out, a revoke, an expiry) is.
+            runBlocking { run.host.core().signOut() }
+            until("the session end") { ends.get() == 1 }
+            until("the signed-out screen") { run.model.navigator.top == Route.SignIn }
         } finally {
             run.close()
         }

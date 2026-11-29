@@ -158,6 +158,9 @@ object SemaphoreHost {
     /** Whether going to the background leaves core connected now (for the device test). */
     val keepsConnected: Boolean get() = synchronized(lifecycle) { state.keepsConnected }
 
+    /** Whether the app is in the foreground now (recorded by [foregrounded] and [backgroundedNow]). */
+    val inForeground: Boolean get() = synchronized(lifecycle) { state.foreground }
+
     /** The User-Agent a push subscription's server sees, as the core sends for its own requests. */
     fun userAgent(context: Context): String =
         "Semaphore-Android/${versionName(context)} (Android ${Build.VERSION.RELEASE})"
@@ -223,6 +226,7 @@ object SemaphoreHost {
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
             onSignedIn = { PushController.refresh(app) },
+            onSignedOut = { PushController.sessionEnded(app) },
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.

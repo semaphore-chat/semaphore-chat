@@ -203,18 +203,33 @@ encrypts each notification to the connector's P-256 key (`aes128gcm`, RFC 8291).
 - `PushMode.decide` is pure: push only when signed in, notifications allowed, the server has a
   VAPID key, a distributor is installed, the saved one is still installed, and the server accepted
   the subscription. Anything else keeps `ConnectionService` (the socket) as delivery, so there is
-  no stretch with neither.
+  no stretch with neither. With several distributors and none saved, `MainActivity` asks the
+  connector to use the current or default one; the registrar saves a distributor on its own only
+  when the device has exactly one.
 - `PushRegistrar` registers idempotently on each foreground, subscribes endpoints (a cold
   process's endpoint waits in SharedPreferences until the next start), replaces a changed endpoint
   and unsubscribes the old one, and on sign-out unsubscribes before the session ends and then
-  unregisters from the distributor. Endpoints are logged by host only.
+  unregisters from the distributor. It also keeps the accepted endpoint's keys and posts it again
+  on every foreground: the server forgets subscriptions (its own cleanup, a sign-out elsewhere, a
+  revocation), and its upsert re-assigns the endpoint to the signed-in user. A 4xx reply clears
+  the accepted endpoint so `PushMode` falls back to the socket; a network error keeps it for the
+  next foreground. Endpoints are logged by host only.
+- Push is delivered only while a signed-in session owns it: `PrefsPushStore` records the server
+  origin and user when `SignedIn` is seen, and `SemaphorePushService` drops a payload when there
+  is no owner. A real session end (not the signed-out read at a cold start) clears the owner, the
+  stored subscription and the connector's registration.
+- While the user is active on another connection, the server suppresses pushes (backend
+  presence), exactly as it does for the web PWA: push is the delivery for when no other client is
+  present, not a duplicate notification on every device.
 - `SemaphorePushService` uses the connector's decrypted bytes through `from_push_payload` and posts
   the same `NotificationPlan` as the socket (channel, lock-screen privacy, tap). It needs no core
   and no network. The payload cannot carry the user's settings, so `CoreStore` caches
   `notification_settings().play_sound` whenever it loads, and a sound-off user gets the push
   silently.
-- `onUnregistered` only clears the endpoint: the socket service starts at the next foreground,
-  never from the background.
+- `onUnregistered` and `onRegistrationFailed` clear the accepted endpoint; in the foreground
+  `PushController` re-evaluates delivery at once (which starts `ConnectionService`), and from the
+  background the socket starts at the next foreground. A failed registration also forgets the
+  saved distributor, so another one can be chosen next time.
 - There is no sign-out screen in this build yet. `PushController.signOut` (and
   `PushRegistrar.signOut`) is the path a sign-out will call before `core.signOut()`; the JVM test
   covers it against the fake server.
