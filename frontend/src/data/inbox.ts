@@ -6,16 +6,27 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useMemo } from 'react';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { directMessagesControllerFindUserDmGroupsOptions } from '../api-client/@tanstack/react-query.gen';
-import type { DmGroupResponseDto, NotificationDto, NotificationListResponseDto } from '../api-client/types.gen';
+import { useCallback, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import {
+  directMessagesControllerCreateDmGroupMutation,
+  directMessagesControllerFindUserDmGroupsOptions,
+  userControllerSearchUsersOptions,
+} from '../api-client/@tanstack/react-query.gen';
+import type {
+  DmGroupResponseDto,
+  NotificationDto,
+  NotificationListResponseDto,
+  UserControllerSearchUsersData,
+} from '../api-client/types.gen';
 import { VoiceSessionType } from '../contexts/VoiceContext';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useNotifications } from '../hooks/useNotifications';
+import { useDebounce } from '../hooks/useDebounce';
 import { useReadReceipts } from '../hooks/useReadReceipts';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { stripBidiOverrides } from '../utils/bidi';
+import { invalidateDmGroupQueries } from '../utils/queryInvalidation';
 import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
 import { spansToText } from '../utils/mentionParser';
 import { useBulkPresence } from './members';
@@ -262,4 +273,56 @@ export function useInboxMentions() {
     markAllRead: handleMarkAllAsRead,
     isMarkingAllRead,
   };
+}
+
+/** How long typing pauses before the people search runs (as the app's other searches). */
+export const NEW_DM_SEARCH_DELAY_MS = 300;
+const NEW_DM_SEARCH_LIMIT = 25;
+
+export type NewDmSearchStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+/**
+ * The "New message" people picker's data: a debounced search of the instance's people (you left out) and the
+ * create call. A conversation with one person is a 1:1, with two or more a group (as the old dialog). A create
+ * refreshes the conversation list; it resolves with the new conversation's id and rejects on failure, so the
+ * caller keeps its selection.
+ */
+export function useNewDm() {
+  const [text, setText] = useState('');
+  const query = text.trim();
+  const debounced = useDebounce(query, NEW_DM_SEARCH_DELAY_MS);
+  const { user } = useCurrentUser();
+  const search = useQuery({
+    // The generated spec marks `communityId` as required, but the backend treats it as optional (instance-wide).
+    ...userControllerSearchUsersOptions({ query: { q: debounced, limit: NEW_DM_SEARCH_LIMIT } as UserControllerSearchUsersData['query'] }),
+    enabled: debounced.length >= 1,
+  });
+  const me = user?.id;
+  const people = useMemo<DmPerson[]>(
+    () =>
+      (search.data ?? [])
+        .filter((found) => found.id !== me)
+        .map((found) => ({ id: found.id, name: personName(found), avatarFileId: found.avatarUrl ?? null })),
+    [search.data, me],
+  );
+  let status: NewDmSearchStatus;
+  if (query === '') status = 'idle';
+  else if (query !== debounced || search.isFetching) status = 'loading';
+  else status = search.isError ? 'error' : 'ready';
+
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    ...directMessagesControllerCreateDmGroupMutation(),
+    onSuccess: () => invalidateDmGroupQueries(queryClient),
+  });
+  const { mutateAsync } = mutation;
+  const create = useCallback(
+    async (userIds: readonly string[]): Promise<string> => {
+      const result = await mutateAsync({ body: { userIds: [...userIds], isGroup: userIds.length > 1 } });
+      return result.id;
+    },
+    [mutateAsync],
+  );
+  const retry = useCallback(() => void search.refetch(), [search]);
+  return { text, setText, status, people, retry, create, isCreating: mutation.isPending };
 }

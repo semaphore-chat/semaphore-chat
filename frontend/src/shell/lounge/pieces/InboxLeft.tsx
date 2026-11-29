@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } fr
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Button,
+  IconButton,
   LoadState,
   Skeleton,
   Stack,
@@ -40,6 +41,7 @@ import { useUnreadSummary, type InboxUnread } from '../../../data/unread';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
 import { DmRow, MentionRow } from './inbox/InboxRows';
+import { NewDmSheetConnected } from './inbox/NewDmSheet';
 import { combineLoads, EMPTY, INBOX_TABS, inboxRowHref, TAB_LABEL } from './inbox/inboxModel';
 
 function InboxSkeleton(): JSX.Element {
@@ -82,11 +84,13 @@ export interface InboxLeftViewProps {
   onActivate?(key: string): void;
   /** The row just chosen whose screen is still loading. */
   busyKey?: string | null;
+  /** The header's "New message" button; absent: none (a story without the picker). */
+  onNewMessage?(): void;
   /** The Mentions tab's "Mark all read"; absent elsewhere. */
   markAll?: { onClick(): void; disabled: boolean; loading: boolean };
 }
 
-export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, markAll }: InboxLeftViewProps): JSX.Element {
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, onNewMessage, markAll }: InboxLeftViewProps): JSX.Element {
   const tabsId = useId();
   const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
@@ -104,9 +108,14 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
 
   return (
     <Stack gap="md">
-      <Text variant="title" as="h2">
-        Inbox
-      </Text>
+      <Stack direction="row" gap="sm">
+        <Stack fill gap="xs">
+          <Text variant="title" as="h2">
+            Inbox
+          </Text>
+        </Stack>
+        {onNewMessage !== undefined && <IconButton icon="Pencil" label="New message" onClick={onNewMessage} />}
+      </Stack>
       {/* Equal thirds only on a phone: in the 288 px island of compact and wide, three equal tabs with counts
           would overflow (the longest label sets each third), while their natural widths fit. */}
       <Tabs id={tabsId} label="Inbox" variant="segmented" fullWidth={range === 'phone'} tabs={tabs} value={tab} onChange={(id) => onTab(id as InboxTab)} />
@@ -230,10 +239,14 @@ export function InboxLeft(): JSX.Element {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [busyKey, byKey]);
 
+  const [composing, setComposing] = useState(false);
+  const closeComposer = useCallback(() => setComposing(false), []);
   const onTab = useCallback((next: InboxTab) => navigate(inboxTabPath(next), { replace: true }), [navigate]);
 
   return (
+    <>
     <InboxLeftView
+      onNewMessage={() => setComposing(true)}
       tab={tab}
       onTab={onTab}
       counts={inbox}
@@ -249,5 +262,7 @@ export function InboxLeft(): JSX.Element {
           : undefined
       }
     />
+    <NewDmSheetConnected open={composing} onClose={closeComposer} />
+    </>
   );
 }
