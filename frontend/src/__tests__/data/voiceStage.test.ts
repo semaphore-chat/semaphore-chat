@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
-import { VoiceSessionType } from '../../contexts/VoiceContext';
+import { act, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import {
+  useVoice,
+  useVoiceDispatch,
+  VoiceActionType,
+  VoiceSessionType,
+} from '../../contexts/VoiceContext';
+import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { ChannelType } from '../../types/channel.type';
 import type { CallVideoTile, CallVideoTrack } from '../../data/callVideo';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
@@ -27,7 +34,9 @@ vi.mock('../../data/callVideo', () => ({
   useCallVideo: () => callVideo.current,
 }));
 
-const localMedia = vi.hoisted(() => ({ current: { videoTrack: null as CallVideoTrack | null } }));
+const localMedia = vi.hoisted(() => ({
+  current: { videoTrack: null as CallVideoTrack | null, isCameraEnabled: false },
+}));
 vi.mock('../../hooks/useLocalMediaState', () => ({
   useLocalMediaState: () => localMedia.current,
 }));
@@ -81,6 +90,7 @@ describe('roomMode', () => {
   const state = (over: Partial<Parameters<typeof roomMode>[0]> = {}) => ({
     contextType: VoiceSessionType.Channel,
     currentChannelId: 'ch-1',
+    connectingChannelId: null,
     isConnected: false,
     isConnecting: false,
     reconnect: null,
@@ -91,8 +101,17 @@ describe('roomMode', () => {
     expect(roomMode(state({ isConnected: true, currentChannelId: 'ch-1' }), 'ch-1', false)).toBe('inCall');
   });
 
-  it('in this room and connecting → joining', () => {
-    expect(roomMode(state({ isConnecting: true, currentChannelId: 'ch-1' }), 'ch-1', false)).toBe('joining');
+  it('a join in flight for this channel is joining before it connects', () => {
+    const { result } = renderHook(() => ({ state: useVoice(), ...useVoiceDispatch() }), {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(VoiceProvider, null, children),
+    });
+
+    act(() =>
+      result.current.dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId: 'ch-1' }),
+    );
+
+    expect(roomMode(result.current.state, 'ch-1', false)).toBe('joining');
+    expect(roomMode(result.current.state, 'ch-2', false)).toBe('prejoin');
   });
 
   it('in this room while reconnecting → joining', () => {
@@ -144,6 +163,7 @@ describe('stageTiles', () => {
     expect(grid.map((tile) => [tile.id, tile.kind])).toEqual([
       ['a:avatar', 'avatar'],
       ['b:avatar', 'avatar'],
+      ['me:avatar', 'avatar'],
     ]);
   });
 
@@ -156,9 +176,7 @@ describe('stageTiles', () => {
         },
       }),
     );
-    expect(grid).toEqual([
-      expect.objectContaining({ id: 'a:camera', kind: 'camera', watched: true, offered: false, track }),
-    ]);
+    expect(grid[0]).toMatchObject({ id: 'a:camera', kind: 'camera', watched: true, offered: false, track });
   });
 
   it('a published camera that is not watched is an offer on the avatar tile', () => {
@@ -200,6 +218,7 @@ describe('stageTiles', () => {
       ['me:screen', 'screen'],
       ['a:avatar', 'avatar'],
       ['b:avatar', 'avatar'],
+      ['me:avatar', 'avatar'],
     ]);
   });
 
@@ -217,14 +236,41 @@ describe('stageTiles', () => {
     expect(grid.every((tile) => tile.track === track)).toBe(true);
   });
 
-  it('a camera that is turned off makes neither a tile nor an offer', () => {
+  it('a camera that is turned off makes no camera tile and no offer', () => {
     const { grid } = stageTiles(
       stageInput({
         people: roomPeopleOf([person('me'), person('a')]),
         local: { camera: null, screen: null },
       }),
     );
-    expect(grid).toEqual([expect.objectContaining({ id: 'a:avatar', offered: false })]);
+    expect(grid).toEqual([
+      expect.objectContaining({ id: 'a:avatar', offered: false }),
+      expect.objectContaining({ id: 'me:avatar', offered: false }),
+    ]);
+  });
+
+  it('you appear as an avatar when your camera is off', () => {
+    const { grid } = stageTiles(
+      stageInput({
+        people: roomPeopleOf([person('a'), person('me', { deafened: true, serverMuted: true })], {
+          speaking: new Set(['me']),
+        }),
+      }),
+    );
+    expect(grid[grid.length - 1]).toEqual({
+      id: 'me:avatar',
+      kind: 'avatar',
+      identity: 'me',
+      name: 'me',
+      avatarFileId: 'avatar-me',
+      isLocal: true,
+      watched: false,
+      offered: false,
+      track: null,
+      speaking: true,
+      deafened: true,
+      serverMuted: true,
+    });
   });
 
   it('the focus is the tile with focusId while it exists', () => {
@@ -232,7 +278,7 @@ describe('stageTiles', () => {
       stageInput({ people: roomPeopleOf([person('me'), person('a'), person('b')]), focusId: 'b:avatar' }),
     );
     expect(focus).toMatchObject({ id: 'b:avatar' });
-    expect(strip.map((tile) => tile.id)).toEqual(['a:avatar']);
+    expect(strip.map((tile) => tile.id)).toEqual(['a:avatar', 'me:avatar']);
     expect(grid).toEqual([]);
   });
 
@@ -249,7 +295,7 @@ describe('stageTiles', () => {
       }),
     );
     expect(focus).toMatchObject({ id: 'b:screen' });
-    expect(strip.map((tile) => tile.id)).toEqual(['a:screen', 'a:avatar', 'b:avatar']);
+    expect(strip.map((tile) => tile.id)).toEqual(['a:screen', 'a:avatar', 'b:avatar', 'me:avatar']);
   });
 
   it('without any focus the grid is every tile and the strip is empty', () => {
@@ -258,7 +304,7 @@ describe('stageTiles', () => {
     );
     expect(focus).toBeNull();
     expect(strip).toEqual([]);
-    expect(grid.map((tile) => tile.id)).toEqual(['a:avatar']);
+    expect(grid.map((tile) => tile.id)).toEqual(['a:avatar', 'me:avatar']);
   });
 
   it('orders shares first, then people in room order, you last', () => {
@@ -295,10 +341,15 @@ describe('useVoiceStage', () => {
     const { room } = fakeRoom();
     const watch = vi.fn();
     const stopWatchingTile = vi.fn();
-    voice.state = { isConnected: true, room };
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'ch-1',
+      room,
+    };
     roomPeople.current = roomPeopleOf([person('me'), person('a')]);
     callVideo.current = { tiles: [], watch, stopWatching: vi.fn(), stopWatchingTile };
-    localMedia.current = { videoTrack: null };
+    localMedia.current = { videoTrack: null, isCameraEnabled: false };
 
     renderHook(() => useVoiceStage(loungeRoom));
 
@@ -309,16 +360,24 @@ describe('useVoiceStage', () => {
 
   it('unmount removes the room listeners', () => {
     const { room, on, off } = fakeRoom();
-    voice.state = { isConnected: true, room };
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'ch-1',
+      room,
+    };
     roomPeople.current = roomPeopleOf([person('me')]);
     callVideo.current = { tiles: [], watch: vi.fn(), stopWatching: vi.fn(), stopWatchingTile: vi.fn() };
-    localMedia.current = { videoTrack: null };
+    localMedia.current = { videoTrack: null, isCameraEnabled: false };
 
     const { unmount } = renderHook(() => useVoiceStage(loungeRoom));
 
     expect(on.mock.calls.map(([event]) => event)).toEqual([
       ROOM_EVENT.LocalTrackPublished,
       ROOM_EVENT.LocalTrackUnpublished,
+      ROOM_EVENT.LocalTrackSubscribed,
+      ROOM_EVENT.TrackMuted,
+      ROOM_EVENT.TrackUnmuted,
     ]);
     const added = on.mock.calls.map(([event, handler]) => [event, handler]);
     unmount();
@@ -328,15 +387,71 @@ describe('useVoiceStage', () => {
 
   it('your local screen share comes from the local participant publication', () => {
     const { room } = fakeRoom(track);
-    voice.state = { isConnected: true, room };
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'ch-1',
+      room,
+    };
     roomPeople.current = roomPeopleOf([person('me')]);
     callVideo.current = { tiles: [], watch: vi.fn(), stopWatching: vi.fn(), stopWatchingTile: vi.fn() };
-    localMedia.current = { videoTrack: null };
+    localMedia.current = { videoTrack: null, isCameraEnabled: false };
 
     const { result } = renderHook(() => useVoiceStage(loungeRoom));
 
     expect(result.current.grid).toEqual([
       expect.objectContaining({ id: 'me:screen', kind: 'screen', isLocal: true, watched: true, track }),
+      expect.objectContaining({ id: 'me:avatar', kind: 'avatar', isLocal: true }),
     ]);
+  });
+
+  it('a muted camera that still holds a track is no camera tile', () => {
+    const { room } = fakeRoom();
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'ch-1',
+      room,
+    };
+    roomPeople.current = roomPeopleOf([person('me')]);
+    callVideo.current = { tiles: [], watch: vi.fn(), stopWatching: vi.fn(), stopWatchingTile: vi.fn() };
+    localMedia.current = { videoTrack: track, isCameraEnabled: false };
+
+    const { result } = renderHook(() => useVoiceStage(loungeRoom));
+
+    expect(result.current.grid.map((tile) => [tile.id, tile.kind])).toEqual([['me:avatar', 'avatar']]);
+  });
+
+  it("another channel's call puts no media on this stage", () => {
+    const { room } = fakeRoom(track);
+    const watch = vi.fn();
+    const stopWatchingTile = vi.fn();
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'other',
+      room,
+    };
+    roomPeople.current = roomPeopleOf([person('me'), person('a')]);
+    callVideo.current = {
+      tiles: [remoteTile({ id: 'a:camera', identity: 'a', kind: 'camera', watched: true, track })],
+      watch,
+      stopWatching: vi.fn(),
+      stopWatchingTile,
+    };
+    localMedia.current = { videoTrack: track, isCameraEnabled: true };
+
+    const { result } = renderHook(() => useVoiceStage(loungeRoom));
+
+    expect(result.current.grid.map((tile) => [tile.id, tile.kind])).toEqual([
+      ['a:avatar', 'avatar'],
+      ['me:avatar', 'avatar'],
+    ]);
+    expect(result.current.focus).toBeNull();
+
+    result.current.watch({ identity: 'a', kind: 'camera' });
+    result.current.stopWatchingTile({ identity: 'a', kind: 'camera' });
+    expect(watch).not.toHaveBeenCalled();
+    expect(stopWatchingTile).not.toHaveBeenCalled();
   });
 });

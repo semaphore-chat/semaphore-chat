@@ -13,7 +13,7 @@
  * features/voice/livekitEvents).
  */
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import type { Track } from 'livekit-client';
+import type { Participant, Track, TrackPublication } from 'livekit-client';
 import { VoiceSessionType, type VoiceState } from '../contexts/VoiceContext';
 import type { Channel } from '../types/channel.type';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
@@ -25,17 +25,23 @@ import { useVoiceRoomPeople, type VoiceRoomPeople } from './voiceRoom';
 export type RoomMode = 'prejoin' | 'joining' | 'inCall' | 'rejoining';
 
 /**
- * Pure: which stage this channel gets. In this room is the same test the call
- * slot uses (a channel call that is connected or connecting); a reconnect keeps
+ * Pure: which stage this channel gets. A channel join still in flight for
+ * this channel is joining; once in this room is the same test the call slot
+ * uses (a channel call that is connected or connecting). A reconnect keeps
  * the call connected, so it reads as joining until it settles. A saved
  * connection being recovered into this channel, while not in it yet, is
  * rejoining.
  */
 export function roomMode(
-  state: Pick<VoiceState, 'contextType' | 'currentChannelId' | 'isConnected' | 'isConnecting' | 'reconnect'>,
+  state: Pick<
+    VoiceState,
+    'contextType' | 'currentChannelId' | 'connectingChannelId' | 'isConnected' | 'isConnecting' | 'reconnect'
+  >,
   channelId: string,
   recoveryPending: boolean,
 ): RoomMode {
+  const joining = state.isConnecting && state.connectingChannelId === channelId;
+  if (joining) return 'joining';
   const inRoom =
     state.contextType === VoiceSessionType.Channel &&
     state.currentChannelId === channelId &&
@@ -83,7 +89,8 @@ export interface StageTiles {
 /**
  * Pure: the stage's tiles. Remote shares first, then people in room order (a
  * watched camera with a track, else an avatar offering a published camera),
- * you last. Nothing here watches anything.
+ * you last — your camera when it is on, else your avatar (so a call always
+ * shows you, as in Discord). Nothing here watches anything.
  */
 export function stageTiles({ people, remote, local, youId, focusId }: StageTilesInput): StageTiles {
   const personById = new Map(people.people.map((person) => [person.id, person]));
@@ -168,6 +175,17 @@ export function stageTiles({ people, remote, local, youId, focusId }: StageTiles
       track: local.camera,
       speaking: speaking(youId),
     });
+  } else if (personById.has(youId)) {
+    mine.push({
+      id: `${youId}:avatar`,
+      kind: 'avatar',
+      ...base(youId),
+      isLocal: true,
+      watched: false,
+      offered: false,
+      track: null,
+      speaking: speaking(youId),
+    });
   }
 
   const tiles = [...screens, ...personTiles, ...mine];
@@ -194,9 +212,15 @@ export interface VoiceStage extends StageTiles {
 export function useVoiceStage(channel: Pick<Channel, 'id' | 'type'>): VoiceStage {
   const people = useVoiceRoomPeople(channel);
   const video = useCallVideo();
-  const { videoTrack } = useLocalMediaState();
+  const { videoTrack, isCameraEnabled } = useLocalMediaState();
   const { state } = useVoiceConnection();
-  const room = state.isConnected ? state.room : null;
+  // Only the room in front of the user may put media on this stage: a call in
+  // another channel (or a DM) keeps its tracks to itself.
+  const here =
+    state.contextType === VoiceSessionType.Channel &&
+    state.currentChannelId === channel.id &&
+    state.isConnected;
+  const room = here ? state.room : null;
   const [focusId, setFocus] = useState<string | null>(null);
 
   // A local publication changed in place; re-read the share below. Same events
@@ -205,11 +229,20 @@ export function useVoiceStage(channel: Pick<Channel, 'id' | 'type'>): VoiceStage
   useEffect(() => {
     if (!room) return;
     const bump = () => setLocalTrackVersion((version) => version + 1);
-    room.on(ROOM_EVENT.LocalTrackPublished, bump);
-    room.on(ROOM_EVENT.LocalTrackUnpublished, bump);
+    const bumpLocalMute = (_publication: TrackPublication, participant: Participant) => {
+      if (participant === room.localParticipant) bump();
+    };
+    const localEvents = [
+      ROOM_EVENT.LocalTrackPublished,
+      ROOM_EVENT.LocalTrackUnpublished,
+      ROOM_EVENT.LocalTrackSubscribed,
+    ] as const;
+    const muteEvents = [ROOM_EVENT.TrackMuted, ROOM_EVENT.TrackUnmuted] as const;
+    for (const event of localEvents) room.on(event, bump);
+    for (const event of muteEvents) room.on(event, bumpLocalMute);
     return () => {
-      room.off(ROOM_EVENT.LocalTrackPublished, bump);
-      room.off(ROOM_EVENT.LocalTrackUnpublished, bump);
+      for (const event of localEvents) room.off(event, bump);
+      for (const event of muteEvents) room.off(event, bumpLocalMute);
     };
   }, [room]);
 
@@ -222,23 +255,26 @@ export function useVoiceStage(channel: Pick<Channel, 'id' | 'type'>): VoiceStage
   }, [room, localTrackVersion]);
 
   const youId = people.localIdentity ?? '';
+  // Turning the camera off mutes its track but leaves it published, so the
+  // track alone is not "camera on".
+  const camera = isCameraEnabled ? videoTrack ?? null : null;
   const tiles = useMemo(
     () =>
       stageTiles({
         people,
-        remote: video,
-        local: { camera: videoTrack ?? null, screen: localScreen },
+        remote: here ? video : null,
+        local: here ? { camera, screen: localScreen } : { camera: null, screen: null },
         youId,
         focusId,
       }),
-    [people, video, videoTrack, localScreen, youId, focusId],
+    [here, people, video, camera, localScreen, youId, focusId],
   );
 
   return {
     ...tiles,
     people,
-    watch: video?.watch ?? NOOP_WATCH,
-    stopWatchingTile: video?.stopWatchingTile ?? NOOP_STOP_TILE,
+    watch: here ? video?.watch ?? NOOP_WATCH : NOOP_WATCH,
+    stopWatchingTile: here ? video?.stopWatchingTile ?? NOOP_STOP_TILE : NOOP_STOP_TILE,
     focusId,
     setFocus,
   };

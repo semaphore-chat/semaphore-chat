@@ -18,6 +18,7 @@ const initialState: VoiceState = {
   connectionError: null,
   contextType: null,
   currentChannelId: null,
+  connectingChannelId: null,
   channelName: null,
   communityId: null,
   isPrivate: null,
@@ -69,6 +70,7 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
       return {
         ...state,
         isConnecting: action.payload,
+        connectingChannelId: action.payload ? action.channelId ?? null : null,
         ...(action.payload ? { connectionError: null, lastEnded: null, joinFailure: null } : {}),
       };
     case VoiceActionType.SetConnected:
@@ -76,6 +78,7 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
         ...state,
         isConnected: true,
         isConnecting: false,
+        connectingChannelId: null,
         connectionError: null,
         reconnect: null,
         contextType: VoiceSessionType.Channel,
@@ -92,6 +95,7 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
         ...state,
         isConnected: true,
         isConnecting: false,
+        connectingChannelId: null,
         connectionError: null,
         reconnect: null,
         contextType: VoiceSessionType.Dm,
@@ -129,7 +133,7 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
     case VoiceActionType.SetReconnect:
       return { ...state, reconnect: action.payload };
     case VoiceActionType.SetConnectionError:
-      return { ...state, isConnecting: false, connectionError: action.payload };
+      return { ...state, isConnecting: false, connectingChannelId: null, connectionError: action.payload };
     case VoiceActionType.SetDeafened:
       return { ...state, isDeafened: action.payload };
     case VoiceActionType.SetShowVideoTiles:

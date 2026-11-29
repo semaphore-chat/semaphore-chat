@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   useVoice,
@@ -499,5 +499,52 @@ describe('VoiceContext reducer', () => {
     expect(screen.getByTestId('layout-mode')).toHaveTextContent('grid');
     expect(screen.getByTestId('pinned-tile-id')).toHaveTextContent('null');
     expect(screen.getByTestId('spotlight-tile-id')).toHaveTextContent('null');
+  });
+});
+
+describe('connectingChannelId', () => {
+  const channelPayload = {
+    channelId: 'ch-1',
+    channelName: 'General',
+    communityId: 'c1',
+    isPrivate: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const useBoth = () => ({ state: useVoice(), ...useVoiceDispatch() });
+  const wrapper = ({ children }: { children: React.ReactNode }) => <VoiceProvider>{children}</VoiceProvider>;
+
+  it('records the channel of a join in flight until it connects', () => {
+    const { result } = renderHook(useBoth, { wrapper });
+
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId: 'ch-1' }));
+    expect(result.current.state.connectingChannelId).toBe('ch-1');
+
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnected, payload: channelPayload }));
+    expect(result.current.state.connectingChannelId).toBeNull();
+  });
+
+  it('a DM join records no connecting channel', () => {
+    const { result } = renderHook(useBoth, { wrapper });
+
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnecting, payload: true }));
+    expect(result.current.state.connectingChannelId).toBeNull();
+  });
+
+  it('clears it on a connection error, a disconnect and a stopped connection', () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    const start = () =>
+      act(() => result.current.dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId: 'ch-1' }));
+
+    start();
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnectionError, payload: 'offline' }));
+    expect(result.current.state.connectingChannelId).toBeNull();
+
+    start();
+    act(() => result.current.dispatch({ type: VoiceActionType.SetDisconnected }));
+    expect(result.current.state.connectingChannelId).toBeNull();
+
+    start();
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnecting, payload: false }));
+    expect(result.current.state.connectingChannelId).toBeNull();
   });
 });
