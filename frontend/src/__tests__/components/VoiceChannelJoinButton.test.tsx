@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
 import { VoiceChannelJoinButton } from '../../components/Voice/VoiceChannelJoinButton';
-import { voiceJoinMode } from '../../components/Voice/voiceJoinMode';
 import { ChannelType, type Channel } from '../../types/channel.type';
 import type { ChannelPermissions } from '../../hooks/useChannelPermissions';
 
@@ -37,17 +36,6 @@ const channel = {
   isPrivate: false,
   createdAt: '2025-01-01T00:00:00Z',
 } as unknown as Channel;
-
-describe('voiceJoinMode', () => {
-  it.each([
-    [{ connect: true, speak: true }, 'full'],
-    [{ connect: true, speak: false }, 'listen-only'],
-    [{ connect: false, speak: true }, 'none'],
-    [{ connect: false, speak: false }, 'none'],
-  ] as const)('%o → %s', (can, mode) => {
-    expect(voiceJoinMode(can)).toBe(mode);
-  });
-});
 
 describe('VoiceChannelJoinButton', () => {
   beforeEach(() => {

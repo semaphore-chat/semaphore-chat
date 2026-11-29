@@ -178,6 +178,7 @@ function createMockDeps(overrides: Partial<{
       connectionError: null,
       contextType: VoiceSessionType.Channel,
       currentChannelId: 'channelId' in overrides ? (overrides.channelId ?? null) : 'ch-1',
+      connectingChannelId: null,
       channelName: 'General',
       communityId: 'c1',
       isPrivate: false,
@@ -238,7 +239,11 @@ describe('voiceActions', () => {
       const deps = createMockDeps();
       await joinVoiceChannel(params, deps);
 
-      expect(deps.dispatch).toHaveBeenCalledWith({ type: VoiceActionType.SetConnecting, payload: true });
+      expect(deps.dispatch).toHaveBeenCalledWith({
+        type: VoiceActionType.SetConnecting,
+        payload: true,
+        channelId: 'ch-1',
+      });
       expect(deps.dispatch).toHaveBeenCalledWith({
         type: VoiceActionType.SetConnected,
         payload: { channelId: 'ch-1', channelName: 'General', communityId: 'c1', isPrivate: false, createdAt: '2025-01-01' },

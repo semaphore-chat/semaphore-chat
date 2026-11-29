@@ -16,7 +16,7 @@ import { ServerEvents } from '@semaphore-chat/shared';
 import { voicePresenceControllerGetChannelPresenceOptions } from '../api-client/@tanstack/react-query.gen';
 import type { VoicePresenceUserDto } from '../api-client/types.gen';
 import { ChannelType, type Channel } from '../types/channel.type';
-import { useVoiceConnection } from '../hooks/useVoiceConnection';
+import { useVoiceConnection, type VoiceJoinOptions } from '../hooks/useVoiceConnection';
 import { useSpeaking } from '../hooks/useSpeaking';
 import { playSound, Sounds } from '../hooks/useSound';
 import { ROOM_EVENT } from '../features/voice/livekitEvents';
@@ -216,6 +216,8 @@ export function useJoinVoiceRoom(): (
   channel: Pick<Channel, 'id' | 'name' | 'communityId' | 'isPrivate' | 'createdAt'>,
   /** Defaults to the channel's own community. */
   communityId?: string,
+  /** Passed through to the join (muted, quiet rejoin). */
+  options?: VoiceJoinOptions,
 ) => Promise<JoinVoiceRoomOutcome> {
   const { state, actions } = useVoiceConnection();
   const { currentChannelId, isConnected } = state;
@@ -223,12 +225,12 @@ export function useJoinVoiceRoom(): (
   // One join at a time per caller: a second tap while the first runs does nothing.
   const joiningRef = useRef(false);
   return useCallback(
-    async (channel, communityId = channel.communityId) => {
+    async (channel, communityId = channel.communityId, options) => {
       if (currentChannelId === channel.id && isConnected) return 'alreadyHere';
       if (joiningRef.current) return 'busy';
       joiningRef.current = true;
       try {
-        await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt);
+        await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
         return 'joined';
       } catch (error) {
         logger.error('Failed to join voice channel:', error);
