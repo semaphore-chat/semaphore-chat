@@ -82,7 +82,8 @@ const rootStyle =
       containerType: 'inline-size',
       borderRadius: `${tokens.radius.card}px`,
       ...($press && {
-        // The whole tile is a button: drop the browser's button look.
+        // The whole tile is a button: drop the browser's button look (and sit like the block it replaces).
+        display: 'block',
         margin: 0,
         padding: 0,
         border: 0,
