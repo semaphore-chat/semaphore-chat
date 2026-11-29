@@ -171,8 +171,9 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
   let path: string | null = null;
   if (notification.communityId && notification.channelId) {
     const base = `/community/${notification.communityId}/channel/${notification.channelId}`;
-    if (thread && notification.parentMessageId) {
-      // As every thread jump in the chat: the channel at the parent, and its thread open.
+    if (notification.parentMessageId) {
+      // A thread reply, or any notification (a mention) about one: as every thread jump in the chat, the channel
+      // at the parent, and its thread open. The reply itself isn't in the channel's timeline.
       path = `${base}?highlight=${notification.parentMessageId}&thread=${notification.parentMessageId}`;
     } else if (thread) path = base; // the parent is gone; the reply isn't in the channel's timeline
     else if (notification.messageId) path = `${base}?highlight=${notification.messageId}`;

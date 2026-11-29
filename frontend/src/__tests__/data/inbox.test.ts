@@ -191,6 +191,15 @@ describe('mentions', () => {
     expect(toInboxMention(notification({ channelName: null, type: 'SPECIAL_MENTION' })).title).toBe('aiko mentioned everyone');
   });
 
+  it('an @mention written in a thread reply opens that thread too', () => {
+    const mention = toInboxMention(notification({ type: 'USER_MENTION', parentMessageId: 'p-1' }));
+    expect(mention.title).toBe('aiko in #general');
+    expect(mention.path).toBe('/community/c-1/channel/ch-1?highlight=p-1&thread=p-1');
+    expect(toInboxMention(notification({ type: 'SPECIAL_MENTION', parentMessageId: 'p-1' })).path).toBe(
+      '/community/c-1/channel/ch-1?highlight=p-1&thread=p-1',
+    );
+  });
+
   it('only @mentions carry the mention mark: thread replies and channel messages are rows, not mentions', () => {
     expect(toInboxMention(notification({ type: 'USER_MENTION' })).isMention).toBe(true);
     expect(toInboxMention(notification({ type: 'SPECIAL_MENTION' })).isMention).toBe(true);

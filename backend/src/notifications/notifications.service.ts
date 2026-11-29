@@ -572,6 +572,9 @@ export class NotificationsService {
       channelId: message.channelId ?? undefined,
       directMessageGroupId: message.directMessageGroupId ?? undefined,
       authorId: message.authorId,
+      // A mention written in a thread reply opens the thread (the reply is
+      // not in the channel's timeline), like THREAD_REPLY notifications.
+      parentMessageId: message.parentMessageId ?? undefined,
     });
   }
 
