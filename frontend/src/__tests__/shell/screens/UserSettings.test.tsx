@@ -1,0 +1,476 @@
+/**
+ * The new shell's user settings (#848 C4, U1a): the sections on the `settings` template, on the data hooks the old
+ * page shares, with the real SettingsFrame (its shell pieces are stand-ins, as in TemplateFrames.test).
+ */
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import { delay, http, HttpResponse } from 'msw';
+import { Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { nearestAccent } from '@semaphore-chat/shared';
+import { server } from '../../msw/server';
+import { createAppearanceSettings, renderWithProviders } from '../../test-utils';
+import { KitProvider } from '../../../kit';
+import { ToastRegion } from '../../../kit/display/ToastRegion';
+import { SettingsFrame } from '../../../shell/lounge/frame/SettingsFrame';
+import { userSettingsListScreen, userSettingsSectionScreen } from '../../../shell/lounge/screens/UserSettingsScreen';
+import { forgetSettingsReturn } from '../../../shell/lounge/screens/settings/sections';
+import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
+import { ThemeProvider, useTheme } from '../../../contexts/ThemeContext';
+import { useThemeSync } from '../../../hooks/useThemeSync';
+import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+
+vi.mock('../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
+vi.mock('../../../utils/logger', () => ({
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), log: vi.fn() },
+}));
+vi.mock('../../../shell/lounge/pieces/ShellDock', () => ({ ShellDockConnected: () => <div data-testid="dock" /> }));
+vi.mock('../../../shell/lounge/pieces/call/ShellCall', () => ({ ShellCall: () => <button type="button">Deafen</button> }));
+vi.mock('../../../shell/lounge/pieces/community/UserCard', () => ({ UserCardConnected: () => <p>your card</p> }));
+vi.mock('../../../shell/lounge/pieces/AllCommunitiesSheet', () => ({ AllCommunitiesSheetConnected: () => null }));
+vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
+  SignOutConfirmHost: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
+const permission = vi.hoisted(() => ({ isEnabled: true, isDenied: false, isSupported: true }));
+vi.mock('../../../hooks/useNotificationPermission', () => ({
+  useNotificationPermission: () => ({ ...permission, isRequesting: false, requestPermission: vi.fn(async () => 'granted') }),
+}));
+vi.mock('../../../hooks/usePushNotifications', () => ({
+  usePushNotifications: () => ({
+    isSupported: false,
+    isServerEnabled: false,
+    isSubscribed: false,
+    hasPermission: true,
+    isLoading: false,
+    error: null,
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+    toggle: vi.fn(),
+  }),
+}));
+vi.mock('../../../utils/pushSubscription', () => ({
+  isPushSupported: () => false,
+  hasNotificationPermission: () => false,
+  getCurrentPushSubscription: vi.fn(),
+  extractSubscriptionData: vi.fn(),
+}));
+
+const API = 'http://localhost:3000/api';
+
+const notificationRow = {
+  id: 'n-1',
+  userId: 'u-1',
+  desktopEnabled: true,
+  playSound: true,
+  soundType: 'default',
+  doNotDisturb: false,
+  dndStartTime: '22:00',
+  dndEndTime: '08:00',
+  defaultChannelLevel: 'mentions',
+  dmNotifications: true,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+const session = (id: string, isCurrent: boolean) => ({
+  id,
+  deviceName: id === 'this' ? 'Firefox on Linux' : `Chrome on ${id}`,
+  ipAddress: null,
+  lastUsedAt: new Date().toISOString(),
+  createdAt: '2026-01-01T00:00:00.000Z',
+  isCurrent,
+});
+
+let requests: { method: string; path: string; body?: unknown }[];
+let appearance: ReturnType<typeof createAppearanceSettings> | Record<string, unknown>;
+let failNotificationSave: boolean;
+const last = () => requests[requests.length - 1];
+
+beforeEach(() => {
+  requests = [];
+  appearance = createAppearanceSettings({ loadRemoteContent: true });
+  failNotificationSave = false;
+  permission.isEnabled = true;
+  permission.isDenied = false;
+  forgetRouteMemory();
+  forgetSettingsReturn();
+  mockViewport(WIDTH.wide);
+  let sessions = [session('this', true), session('Windows', false), session('Android', false)];
+  const record = async (request: Request, path: string) => {
+    const text = request.method === 'GET' || request.method === 'DELETE' ? '' : await request.text();
+    requests.push({ method: request.method, path, body: text ? JSON.parse(text) : undefined });
+  };
+  server.use(
+    http.get(`${API}/notifications/settings`, () => HttpResponse.json(notificationRow)),
+    http.put(`${API}/notifications/settings`, async ({ request }) => {
+      await record(request, 'notifications');
+      if (failNotificationSave) return HttpResponse.json({ message: 'nope' }, { status: 500 });
+      return HttpResponse.json(notificationRow);
+    }),
+    http.get(`${API}/appearance-settings`, () => HttpResponse.json(appearance)),
+    http.patch(`${API}/appearance-settings`, async ({ request }) => {
+      await record(request, 'appearance');
+      appearance = { ...appearance, ...(last()?.body as object) };
+      return HttpResponse.json(appearance);
+    }),
+    http.get(`${API}/auth/sessions`, () => HttpResponse.json(sessions)),
+    http.delete(`${API}/auth/sessions/:id`, async ({ request, params }) => {
+      await record(request, `sessions/${String(params.id)}`);
+      sessions = sessions.filter((entry) => entry.id !== params.id);
+      return HttpResponse.json({ message: 'Session revoked' });
+    }),
+    http.delete(`${API}/auth/sessions`, async ({ request }) => {
+      await record(request, 'sessions');
+      sessions = sessions.filter((entry) => entry.isCurrent);
+      return HttpResponse.json({ message: 'Signed out of 2 sessions', revokedCount: 2 });
+    }),
+  );
+});
+
+function Where(): React.JSX.Element {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+function Settings({ section }: { section: boolean }): React.JSX.Element {
+  const params = useParams();
+  const { pathname } = useLocation();
+  return (
+    <SettingsFrame
+      screen={section ? userSettingsSectionScreen : userSettingsListScreen}
+      params={params}
+      resetKey={pathname}
+      title={null}
+    />
+  );
+}
+
+/** What the old shell shows for the same account: its named accent (it renders the nearest one). */
+function ClassicProbe(): React.JSX.Element {
+  useThemeSync();
+  const { settings, matchSystem } = useTheme();
+  return <p data-testid="classic">{`${settings.accentColor} ${settings.baseColor} ${matchSystem ? 'system' : settings.mode}`}</p>;
+}
+
+function renderAt(path: string) {
+  return renderWithProviders(
+    <ThemeProvider>
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <Routes>
+          <Route path="/settings" element={<Settings section={false} />} />
+          <Route path="/settings/:section" element={<Settings section />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+        <ClassicProbe />
+        <ToastRegion />
+      </KitProvider>
+    </ThemeProvider>,
+    { routerProps: { initialEntries: [path] } },
+  );
+}
+
+const nav = () => screen.getByRole('navigation', { name: 'Settings sections' });
+const toast = () => document.querySelector<HTMLElement>('[data-kit-toast-region]');
+
+describe('User settings: the nav', () => {
+  it('lists the sections, Back first and the classic Voice & video last; the list path shows Notifications at wide', async () => {
+    renderAt('/settings');
+    await screen.findByRole('switch', { name: /Desktop notifications/ });
+    const rows = within(nav()).getAllByRole('button').map((row) => row.textContent);
+    expect(rows[0]).toContain('Back');
+    expect(rows.slice(1).map((text) => text?.split('Opens')[0])).toEqual([
+      'Notifications',
+      'Appearance',
+      'Privacy',
+      'Sessions',
+      'Voice & video',
+    ]);
+    expect(within(nav()).getByRole('button', { name: /^Notifications/ })).toHaveAttribute('aria-current');
+  });
+
+  it('a row opens its section; Voice & video opens the classic page', async () => {
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await within(nav()).findByRole('button', { name: /^Sessions/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions'));
+    expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeInTheDocument();
+    await user.click(within(nav()).getByRole('button', { name: /Voice & video/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/voice'));
+  });
+
+  it('on a server without the privacy setting there is no Privacy row, and its path shows the first section', async () => {
+    const { loadRemoteContent: _omit, ...old } = createAppearanceSettings();
+    appearance = old;
+    renderAt('/settings/privacy');
+    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+    await waitFor(() => expect(within(nav()).queryByRole('button', { name: /^Privacy/ })).toBeNull());
+  });
+
+  it('Back leaves settings to where they were opened from', async () => {
+    notePathname('/community/c-1/channel/ch-1');
+    notePathname('/settings/appearance');
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await within(nav()).findByRole('button', { name: /^Back/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1/channel/ch-1'));
+  });
+
+  it('entering from the old shell after an earlier visit goes Back home, not to the earlier path', async () => {
+    notePathname('/community/c-1/channel/ch-1');
+    notePathname('/settings/appearance');
+    const first = renderAt('/settings/appearance');
+    await screen.findByRole('heading', { name: 'Appearance' });
+    first.unmount();
+    // The old shell is not noted by the route memory: nothing came before this settings path.
+    forgetRouteMemory();
+    notePathname('/settings/appearance');
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await within(nav()).findByRole('button', { name: /^Back/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+  });
+
+  it('Back with nowhere to return to goes home; Escape at wide does the same', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await screen.findByRole('heading', { name: 'Appearance' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+  });
+
+  it('on a phone the list path shows only the list, with nothing chosen', async () => {
+    mockViewport(WIDTH.phone);
+    renderAt('/settings');
+    const row = await within(nav()).findByRole('button', { name: /^Notifications/ });
+    expect(row).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull();
+  });
+});
+
+describe('User settings: Notifications', () => {
+  it('a change pins the unsaved bar; Reset takes it away', async () => {
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
+    expect(await screen.findByText('1 unsaved change')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /All messages/ }));
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.queryByText(/unsaved/)).toBeNull();
+    expect(screen.getByRole('switch', { name: /Direct messages/ })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('Save sends the draft and takes the bar away, with a toast', async () => {
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Do Not Disturb/ }));
+    expect(screen.getByLabelText('From')).toHaveValue('22:00');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(screen.queryByText(/unsaved/)).toBeNull());
+    expect(requests).toEqual([expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ doNotDisturb: true }) })]);
+    await waitFor(() => expect(toast()).toHaveTextContent('Notification settings saved'));
+  });
+
+  it('a failed save keeps the bar and says so', async () => {
+    failNotificationSave = true;
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Notification sounds/ }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+  });
+
+  it('blocked notifications say so and turn the desktop switch off', async () => {
+    permission.isEnabled = false;
+    permission.isDenied = true;
+    renderAt('/settings/notifications');
+    expect(await screen.findByText(/blocked in this browser/)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Desktop notifications/ })).toBeDisabled();
+  });
+
+  it('the bar goes with the section: leaving it is only possible after Reset or Save', async () => {
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
+    await screen.findByText('1 unsaved change');
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    await user.click(within(nav()).getByRole('button', { name: /^Appearance/ }));
+    await screen.findByRole('heading', { name: 'Appearance' });
+    expect(screen.queryByText(/unsaved/)).toBeNull();
+  });
+
+  describe('unsaved changes block leaving', () => {
+    const careful = 'Careful — you have unsaved changes';
+    const dirty = async (path = '/settings/notifications') => {
+      notePathname('/community/c-1/channel/ch-1');
+      notePathname(path);
+      const view = renderAt(path);
+      await view.user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
+      await screen.findByText('1 unsaved change');
+      return view;
+    };
+
+    it('Escape stays, says so and focuses Save', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      expect(await screen.findByText(careful)).toBeInTheDocument();
+      expect(screen.getByTestId('where')).toHaveTextContent('/settings/notifications');
+      expect(screen.getByRole('button', { name: 'Save changes' })).toHaveFocus();
+    });
+
+    it('Back, a section row and Voice & video stay and say so', async () => {
+      const { user } = await dirty();
+      await user.click(within(nav()).getByRole('button', { name: /^Back/ }));
+      expect(await screen.findByText(careful)).toBeInTheDocument();
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await user.click(within(nav()).getByRole('button', { name: /Voice & video/ }));
+      expect(screen.getByTestId('where')).toHaveTextContent('/settings/notifications');
+      expect(screen.getByText(careful)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save changes' })).toHaveFocus();
+    });
+
+    it('after Reset, leaving works', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('button', { name: 'Reset' }));
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1/channel/ch-1'));
+    });
+
+    it('after Save, a section row works', async () => {
+      const { user } = await dirty();
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(screen.queryByText(/unsaved/)).toBeNull());
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions'));
+    });
+
+    it('a new edit after a flag starts over with the count', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('radio', { name: /All messages/ }));
+      expect(screen.getByText(careful)).toBeInTheDocument();
+    });
+  });
+
+  it('a "Couldn\'t save" goes when the draft is reset, and on the next edit', async () => {
+    failNotificationSave = true;
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Notification sounds/ }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText("Couldn't save. Try again.");
+    await user.click(screen.getByRole('switch', { name: /Direct messages/ }));
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText("Couldn't save. Try again.");
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    await user.click(screen.getByRole('switch', { name: /Direct messages/ }));
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
+  });
+
+  it('a retry after a load error shows the loading state, not the error', async () => {
+    server.use(http.get(`${API}/notifications/settings`, () => HttpResponse.json({ message: 'no' }, { status: 500 })));
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    // Still failing: the error comes back; meanwhile the section was loading.
+    server.use(
+      http.get(`${API}/notifications/settings`, async () => {
+        await delay(150);
+        return HttpResponse.json(notificationRow);
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Loading notification settings')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(await screen.findByRole('switch', { name: /Desktop notifications/ })).toBeInTheDocument();
+  });
+});
+
+describe('User settings: Appearance', () => {
+  it('a ready-made colour saves as its accent; the old shell shows that accent', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('purple'));
+    await user.click(await screen.findByRole('radio', { name: 'Rose' }));
+    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { accentColor: 'rose' } }));
+    expect(screen.getByTestId('classic')).toHaveTextContent('rose #f43f5e');
+    expect(screen.queryByText(/unsaved/)).toBeNull();
+  });
+
+  it('any other colour saves as the base colour; the old shell shows its nearest accent', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('purple'));
+    const hex = await screen.findByRole('textbox', { name: /Colour \(hex\)/ });
+    await user.clear(hex);
+    await user.type(hex, '#12345');
+    expect(screen.getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    await user.type(hex, '6');
+    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { baseColor: '#123456' } }));
+    expect(screen.getByTestId('classic')).toHaveTextContent(`${nearestAccent('#123456')} #123456`);
+  });
+
+  it('Match system turns the mode choice off; picking a mode turns it back on', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('dark'));
+    await user.click(await screen.findByRole('switch', { name: /Match system/ }));
+    await waitFor(() => expect(last()?.body).toEqual({ matchSystem: true }));
+    expect(screen.getByRole('radio', { name: 'Light' })).toBeDisabled();
+    await user.click(screen.getByRole('switch', { name: /Match system/ }));
+    await user.click(screen.getByRole('radio', { name: 'Light' }));
+    await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('light'));
+  });
+
+  it('with Match system on, the disabled mode radio shows the mode in effect (the device prefers dark)', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await screen.findByRole('radio', { name: 'Light' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Light' })).toBeChecked());
+    await user.click(screen.getByRole('switch', { name: /Match system/ }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked());
+    expect(screen.getByRole('radio', { name: 'Light' })).not.toBeChecked();
+  });
+
+  it('intensity keeps the app’s words', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await screen.findByRole('radio', { name: /Vibrant/ }));
+    await waitFor(() => expect(last()?.body).toEqual({ intensity: 'vibrant' }));
+  });
+});
+
+describe('User settings: Privacy', () => {
+  it('the switch saves at once', async () => {
+    const { user } = renderAt('/settings/privacy');
+    const toggle = await screen.findByRole('switch', { name: /Load pictures and previews from other sites/ });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { loadRemoteContent: false } }));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
+});
+
+describe('User settings: Sessions', () => {
+  it('lists this device apart from the others, and signs one out', async () => {
+    const { user } = renderAt('/settings/sessions');
+    expect(await screen.findByText('Firefox on Linux')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'This device' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign out of Chrome on Windows' }));
+    await waitFor(() => expect(screen.queryByText('Chrome on Windows')).toBeNull());
+    expect(requests).toEqual([{ method: 'DELETE', path: 'sessions/Windows', body: undefined }]);
+    await waitFor(() => expect(toast()).toHaveTextContent('Signed out of Chrome on Windows'));
+  });
+
+  it('signing out of all other devices asks first', async () => {
+    const { user } = renderAt('/settings/sessions');
+    await user.click(await screen.findByRole('button', { name: 'Sign out of all other devices' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out of all other devices?' });
+    expect(requests).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out others' }));
+    await waitFor(() => expect(screen.getByText('You are not signed in anywhere else.')).toBeInTheDocument());
+    expect(requests).toEqual([{ method: 'DELETE', path: 'sessions', body: undefined }]);
+    expect(screen.queryByRole('button', { name: 'Sign out of all other devices' })).toBeNull();
+  });
+});

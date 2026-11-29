@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 
@@ -152,6 +152,67 @@ describe('useNotificationSettingsForm', () => {
     const { result } = renderForm();
     await waitFor(() => expect(result.current.error).toBe(true));
     expect(result.current.loading).toBe(false);
+    // Try again asks the server again.
+    serve();
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    expect(result.current.error).toBe(false);
+  });
+
+  it('retrying is true while asking again after an error', async () => {
+    server.use(http.get(SETTINGS, () => HttpResponse.json({ message: 'nope' }, { status: 500 })));
+    const { result } = renderForm();
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.retrying).toBe(false);
+    server.use(
+      http.get(SETTINGS, async () => {
+        await delay(100);
+        return HttpResponse.json(row());
+      }),
+    );
+    act(() => result.current.retry());
+    // While asking again the section is never on its error: loading or retrying holds the skeleton.
+    await waitFor(() => expect(result.current.loading || result.current.retrying).toBe(true));
+    expect(result.current.error && !result.current.retrying).toBe(false);
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    expect(result.current.retrying).toBe(false);
+  });
+
+  it('an edit made while a save is in flight survives the refetch after it', async () => {
+    const state = serve();
+    server.use(
+      http.put(SETTINGS, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        await delay(100);
+        state.row = { ...state.row, ...body };
+        return HttpResponse.json(state.row);
+      }),
+    );
+    const { result } = renderForm();
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    act(() => result.current.change('dndStartTime', '21:15'));
+    let saving!: Promise<void>;
+    act(() => {
+      saving = result.current.save();
+    });
+    await waitFor(() => expect(result.current.saving).toBe(true));
+    act(() => result.current.change('dmNotifications', true));
+    await act(() => saving);
+    // The refetch after the save brings the server row; the later edit stays.
+    await waitFor(() => expect(result.current.saved?.dndStartTime).toBe('21:15'));
+    expect(result.current.values.dmNotifications).toBe(true);
+    expect(result.current.dirty).toBe(true);
+    expect(result.current.changes).toBe(1);
+  });
+
+  it('a clean draft follows a newer server row', async () => {
+    const state = serve();
+    const { result, queryClient } = renderForm();
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    state.row = { ...state.row, dndStartTime: '20:00' };
+    await act(() => queryClient.invalidateQueries({ queryKey: notificationsControllerGetSettingsQueryKey() }));
+    await waitFor(() => expect(result.current.values.dndStartTime).toBe('20:00'));
+    expect(result.current.dirty).toBe(false);
   });
 
   it('uses the generated cache key (shared with the chat header)', async () => {

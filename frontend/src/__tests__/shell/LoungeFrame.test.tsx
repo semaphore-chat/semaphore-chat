@@ -437,7 +437,7 @@ describe('route focus', () => {
 
   it('on entry from the old shell, focus goes to the row the user last activated on that route', async () => {
     rememberActivatedRow('/fx/community/c-1', 'ch-random');
-    renderFrame('/settings');
+    renderFrame('/friends');
     expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
 
     await go('/fx/community/c-1');
@@ -466,7 +466,7 @@ describe('route focus', () => {
   });
 
   it('on entry with nothing remembered, focus goes to the heading (the marker)', async () => {
-    renderFrame('/settings');
+    renderFrame('/friends');
     await go('/__lounge');
     const heading = await screen.findByRole('heading', { name: 'New design preview' });
     await waitFor(() => expect(heading).toHaveFocus());
@@ -477,7 +477,7 @@ describe('route focus', () => {
 describe('theme-color', () => {
   it("paints the ground while the new shell is shown, survives a change of the old palette, and gives the old colour back", async () => {
     const ground = derivePalette('#0d9488', 'light', 'vibrant').ground;
-    const view = renderFrame('/settings', { themeColor: '#101010' });
+    const view = renderFrame('/friends', { themeColor: '#101010' });
     expect(themeColor()).toBe('#101010');
 
     await go('/__lounge');
@@ -488,7 +488,7 @@ describe('theme-color', () => {
     view.setThemeColor('#202020');
     expect(themeColor()).toBe(ground);
 
-    await go('/settings');
+    await go('/friends');
     expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
     expect(themeColor()).toBe('#202020');
   });
@@ -517,7 +517,7 @@ describe('the global chrome while the new shell is shown', () => {
   });
 
   it('offline at an old-shell route: the old chip, as before', () => {
-    renderFrame('/settings', { connected: false });
+    renderFrame('/friends', { connected: false });
     expect(screen.getByText('Reconnecting...')).toBeInTheDocument();
     expect(screen.queryByText("You're offline. Reconnecting…")).toBeNull();
   });
@@ -533,7 +533,7 @@ describe('the global chrome while the new shell is shown', () => {
     expect(screen.getAllByText('Profile saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
     expect(document.querySelector('[class*="MuiSnackbar"]')).toBeNull();
 
-    await go('/settings');
+    await go('/friends');
     act(() => handles.show!('Back in the old design', 'info'));
     const old = await screen.findByText('Back in the old design');
     expect(old.closest('[class*="MuiSnackbar"]')).not.toBeNull();
@@ -546,7 +546,7 @@ describe('the global chrome while the new shell is shown', () => {
       Object.fromEntries(
         [...new Set(socket.on.mock.calls.map(([event]) => event))].map((event) => [event, socket.getHandlers(event).length]),
       );
-    renderFrame('/settings', { socket });
+    renderFrame('/friends', { socket });
     const classic = counts();
 
     await go('/fx/community/c-1');
@@ -578,22 +578,22 @@ describe('the shown shell', () => {
           </IncomingCallProvider>
         </VoiceProvider>
       </RoomContext.Provider>,
-      { routerProps: { initialEntries: ['/settings'] } },
+      { routerProps: { initialEntries: ['/friends'] } },
     );
     expect(readShownShellKind()).toBe('classic');
     await go('/__lounge');
     await screen.findByRole('heading', { name: 'New design preview' });
     expect(readShownShellKind()).toBe('lounge');
-    await go('/settings');
+    await go('/friends');
     expect(readShownShellKind()).toBe('classic');
     expect(seen).toContain('/__lounge:lounge');
-    expect(seen[seen.length - 1]).toBe('/settings:classic');
+    expect(seen[seen.length - 1]).toBe('/friends:classic');
   });
 });
 
 describe('a notice across a shell flip (I1)', () => {
   it('a notice showing in the old snackbar moves to a kit toast when the Lounge appears, shown once', async () => {
-    renderFrame('/settings');
+    renderFrame('/friends');
     act(() => handles.show!('Profile saved', 'success'));
     expect((await screen.findByText('Profile saved')).closest('[class*="MuiSnackbar"]')).not.toBeNull();
 
@@ -611,7 +611,7 @@ describe('a notice across a shell flip (I1)', () => {
     act(() => handles.show!("Couldn't save your profile", 'error'));
     await screen.findByText("Couldn't save your profile", { selector: '[data-kit-toast-region] *' });
 
-    await go('/settings');
+    await go('/friends');
     const old = await screen.findByText("Couldn't save your profile");
     const snackbarAlert = old.closest('[class*="MuiAlert-root"]');
     expect(snackbarAlert).not.toBeNull();
@@ -807,7 +807,7 @@ describe('the call across the templates (the real LoungeRoot)', () => {
       await go(path);
       await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
       if (path.includes('/room/')) await screen.findByTestId('lounge-stage-fixture-stage');
-      if (path.includes('/settings')) await screen.findByText('Back to the app');
+      if (path.includes('/friends')) await screen.findByText('Back to the app');
       if (path.endsWith('/notifications')) await screen.findByRole('switch', { name: /Mention sounds/ });
       expectCallControls(`${step} at ${width}px`, inStage);
     }

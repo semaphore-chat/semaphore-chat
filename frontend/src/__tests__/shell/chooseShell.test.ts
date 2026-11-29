@@ -22,6 +22,8 @@ import {
   LOUNGE_FIXTURE_PREFIX,
   LOUNGE_MARKER_PATH,
   LOUNGE_ROUTES,
+  USER_SETTINGS_PATH,
+  USER_SETTINGS_SECTION_PATH,
   loungeChatFixturePath,
   loungeCommunityFixturePath,
   type LoungeRoute,
@@ -66,7 +68,14 @@ describe('chooseShell', () => {
     }
   });
 
-  const REAL_SCREENS = ['/community/x-communityId', '/community/x-communityId/channel/x-channelId', INBOX_PATH, MENTIONS_PATH];
+  const REAL_SCREENS = [
+    '/community/x-communityId',
+    '/community/x-communityId/channel/x-channelId',
+    INBOX_PATH,
+    MENTIONS_PATH,
+    '/settings',
+    '/settings/x-section',
+  ];
 
   it('with the new design on, a route that is not registered is the old shell', () => {
     for (const width of WIDTHS) {
@@ -102,6 +111,18 @@ describe('chooseShell', () => {
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
     }
+  });
+
+  it('the user settings are the new shell at every width, except the old voice section (until U1b) and in Electron', () => {
+    for (const width of WIDTHS) {
+      for (const pathname of ['/settings', '/settings/notifications', '/settings/appearance', '/settings/sessions']) {
+        expect(chooseShell({ pathname, enabled: true, width }).kind, `${pathname} at ${width}`).toBe('lounge');
+        expect(chooseShell({ pathname, enabled: true, width, electron: true }).kind).toBe('classic');
+        expect(chooseShell({ pathname, enabled: false, width }).kind).toBe('classic');
+      }
+      expect(chooseShell({ pathname: '/settings/voice', enabled: true, width })).toEqual({ kind: 'classic' });
+    }
+    expect(CLASSIC_STATIC_PATHS).toContain('/settings/voice');
   });
 
   it("no Lounge route claims a path the old router gives to another route (every route of routes.tsx, and samples)", () => {
@@ -263,7 +284,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it('registers the fixtures, the community home, the channel chat and the inbox at every width', () => {
+  it('registers the fixtures, the community home, the channel chat, the user settings and the inbox at every width', () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -273,6 +294,8 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       LOUNGE_STAGE_FIXTURE_PATH,
       COMMUNITY_HOME_PATH,
       CHANNEL_CHAT_PATH,
+      USER_SETTINGS_PATH,
+      USER_SETTINGS_SECTION_PATH,
       INBOX_PATH,
       MENTIONS_PATH,
     ]);

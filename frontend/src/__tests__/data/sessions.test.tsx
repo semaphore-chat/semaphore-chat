@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 
@@ -157,5 +157,24 @@ describe('useSessions', () => {
     server.use(http.get(`${BASE}/auth/sessions`, () => HttpResponse.json({ message: 'nope' }, { status: 500 })));
     const { result } = render();
     await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.retrying).toBe(false);
+  });
+
+  it('retrying is true while asking again after an error', async () => {
+    server.use(http.get(`${BASE}/auth/sessions`, () => HttpResponse.json({ message: 'nope' }, { status: 500 })));
+    const { result } = render();
+    await waitFor(() => expect(result.current.error).toBe(true));
+    server.use(
+      http.get(`${BASE}/auth/sessions`, async () => {
+        await delay(100);
+        return HttpResponse.json([]);
+      }),
+    );
+    act(() => result.current.refetch());
+    // While asking again the section is never on its error: loading or retrying holds the skeleton.
+    await waitFor(() => expect(result.current.loading || result.current.retrying).toBe(true));
+    expect(result.current.error && !result.current.retrying).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe(false));
+    expect(result.current.retrying).toBe(false);
   });
 });
