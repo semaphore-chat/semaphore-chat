@@ -256,7 +256,27 @@ impl ConversationPane {
                     core.remove_upload(client_nonce, upload_id).await,
                 );
             }),
-            MessageListEvent::OpenThread { message_id } => self.open_thread(message_id, window, cx),
+            MessageListEvent::OpenThread {
+                message_id,
+                from_replies,
+            } => {
+                self.open_thread(message_id.clone(), window, cx);
+                // Where focus goes back to when the thread closes: this row's "N replies" button,
+                // or its "Reply in thread" action.
+                if which == Which::Main
+                    && let Some(thread) = &mut self.thread
+                    && thread.parent_id == message_id
+                {
+                    thread.opener = Some((
+                        message_id,
+                        if from_replies {
+                            super::side::ThreadOpener::Replies
+                        } else {
+                            super::side::ThreadOpener::Action
+                        },
+                    ));
+                }
+            }
             MessageListEvent::Reply { message_id } => {
                 let row = self
                     .rows_of(which)
@@ -346,7 +366,7 @@ impl ConversationPane {
             return;
         };
         let conversation = match which {
-            Which::Main | Which::Parent => self.conversation.clone(),
+            Which::Main => self.conversation.clone(),
             Which::Thread => self.conversation_of(Which::Thread),
         };
         let Some(conversation) = conversation else {

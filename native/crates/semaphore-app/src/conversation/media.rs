@@ -306,7 +306,7 @@ impl ConversationPane {
     /// The third-party media switch changed: every list on screen draws its pictures or its Load
     /// cards. New lists read it when made (`new_list`).
     pub(crate) fn media_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
-        let lists = [Which::Main, Which::Thread, Which::Parent]
+        let lists = [Which::Main, Which::Thread]
             .into_iter()
             .filter_map(|which| self.list_of(which));
         for list in lists {

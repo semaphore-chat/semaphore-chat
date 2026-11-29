@@ -191,6 +191,9 @@ pub struct Shell {
     pub pinned_count: u32,
     /// Pins, search or a thread, beside the messages. Set by the owner.
     pub(crate) side_panel: Option<AnyView>,
+    /// The panel covers the conversation on a phone (a thread, drawn by the conversation's
+    /// `ChatPane`): no drawer, and no channel header over it.
+    pub(crate) side_panel_covers_centre: bool,
     pub(crate) route_sidebar: Option<RouteSidebarSlot>,
     /// The channel header's notification level control. Set by the owner.
     pub(crate) header_accessory: Option<AnyView>,
@@ -236,6 +239,7 @@ impl Shell {
             update_banner: None,
             pinned_count: 0,
             side_panel: None,
+            side_panel_covers_centre: false,
             route_sidebar: None,
             header_accessory: None,
         };
@@ -276,6 +280,16 @@ impl Shell {
     /// Shows `panel` beside the messages (the right island at wide, a drawer below it, a
     /// full-screen layer on a phone), or closes it. While open it takes the members' place.
     pub fn set_side_panel(&mut self, panel: Option<AnyView>, cx: &mut Context<Self>) {
+        self.side_panel_covers_centre = false;
+        self.side_panel = panel;
+        cx.notify();
+    }
+
+    /// A thread: the right island at wide and the drawer at compact, as any panel; on a phone
+    /// the conversation's `ChatPane` covers the channel with it, so the shell draws no layer and
+    /// no channel header over it.
+    pub fn set_side_panel_over_chat(&mut self, panel: Option<AnyView>, cx: &mut Context<Self>) {
+        self.side_panel_covers_centre = panel.is_some();
         self.side_panel = panel;
         cx.notify();
     }

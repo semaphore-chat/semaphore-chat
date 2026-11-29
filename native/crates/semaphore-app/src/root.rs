@@ -1362,9 +1362,15 @@ impl AppRoot {
             return;
         };
         match event.clone() {
-            PaneEvent::SidePanel(panel) => {
+            PaneEvent::SidePanel { panel, over_chat } => {
                 if self.pane_side_panel(panel.is_some()) {
-                    shell.update(cx, |shell, cx| shell.set_side_panel(panel, cx));
+                    shell.update(cx, |shell, cx| {
+                        if over_chat {
+                            shell.set_side_panel_over_chat(panel, cx)
+                        } else {
+                            shell.set_side_panel(panel, cx)
+                        }
+                    });
                 }
             }
             PaneEvent::OpenDm { dm_id } => shell.update(cx, |shell, cx| {

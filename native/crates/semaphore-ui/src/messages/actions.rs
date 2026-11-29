@@ -242,11 +242,16 @@ fn focus_after_press(shared: &Rc<Shared>, seq: i64, window: &mut Window, cx: &mu
 }
 
 /// One of the toolbar's buttons: `message-action-<id>`, as rigs click it.
-fn tool_button(shared: &Rc<Shared>, row: &MessageRow, action: MessageAction) -> AnyElement {
+fn tool_button(
+    shared: &Rc<Shared>,
+    row: &MessageRow,
+    action: MessageAction,
+    cx: &mut App,
+) -> AnyElement {
     let seq = row.seq;
     let label = action.label_for(row, shared.permissions.get());
     let event_shared = shared.clone();
-    IconButton::new(
+    let button = IconButton::new(
         SharedString::from(format!("message-action-{}", action.id())),
         IconName::MoreHoriz,
         label,
@@ -256,9 +261,16 @@ fn tool_button(shared: &Rc<Shared>, row: &MessageRow, action: MessageAction) -> 
     .when(action == MessageAction::Delete, |button| {
         button.variant(IconButtonVariant::Danger)
     })
-    .selected(action == MessageAction::Unpin && row.pinned)
-    .on_click(move |_, window, cx| act(&event_shared, seq, action, window, cx))
-    .into_any_element()
+    .selected(action == MessageAction::Unpin && row.pinned);
+    // The thread action is where focus goes back to when the thread it opened closes.
+    let button = if action == MessageAction::Thread {
+        button.track_focus(&shared.thread_action_focus(seq, cx))
+    } else {
+        button
+    };
+    button
+        .on_click(move |_, window, cx| act(&event_shared, seq, action, window, cx))
+        .into_any_element()
 }
 
 /// `MessageTools`, for MessageRow's `actions`: the row's actions as IconButtons. While a delete is
@@ -270,6 +282,7 @@ pub(crate) fn toolbar_buttons(
     staged: bool,
     phone: bool,
     keyboard: bool,
+    cx: &mut App,
 ) -> Vec<AnyElement> {
     let permissions = shared.permissions.get();
     let mut actions = toolbar_actions(row, permissions);
@@ -348,7 +361,7 @@ pub(crate) fn toolbar_buttons(
     }
     actions
         .into_iter()
-        .map(|action| tool_button(shared, row, action))
+        .map(|action| tool_button(shared, row, action, cx))
         .collect()
 }
 

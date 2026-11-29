@@ -26,7 +26,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::composer::{Availability, Composer, ComposerConfig, DraftStore, MentionSource};
-use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, on_core_event};
+use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, WidthRange, on_core_event};
 use semaphore_ui::messages::{
     ListData, ListOptions, ListPermissions, ListStatus, MessageList, ReplyPreview, TimeFormat,
 };
@@ -60,8 +60,12 @@ pub type ServerUrl = Rc<dyn Fn() -> Option<String>>;
 /// What the pane asks of the app.
 #[derive(Clone)]
 pub enum PaneEvent {
-    /// Show this in the shell's side panel, or close it.
-    SidePanel(Option<AnyView>),
+    /// Show this in the shell's side panel, or close it. `over_chat` marks a thread, which fills
+    /// the conversation as a cover on a phone instead of a drawer.
+    SidePanel {
+        panel: Option<AnyView>,
+        over_chat: bool,
+    },
     /// Go to a channel: a jump or a link to a message elsewhere. Core has already opened it there.
     Navigate {
         community_id: String,
@@ -85,10 +89,8 @@ pub enum PaneEvent {
 pub enum Which {
     /// The conversation's own list.
     Main,
-    /// The thread pane's replies.
+    /// The thread pane's one list: the parent at row 0, then the replies.
     Thread,
-    /// The thread pane's one-row list: the message the thread answers.
-    Parent,
 }
 
 /// The web sends `typingStart` at most this often while keys keep coming.
@@ -299,6 +301,7 @@ impl ConversationPane {
         cx: &mut Context<Self>,
     ) {
         let changed = self.conversation.as_ref() != Some(&conversation);
+        let for_thread = conversation.clone();
         let unhidden = std::mem::replace(&mut self.hidden, false);
         let permissions_changed = self.channel.as_ref().map(|row| &row.permissions)
             != channel.as_ref().map(|row| &row.permissions)
@@ -327,6 +330,8 @@ impl ConversationPane {
                 self.apply_permissions(cx);
             }
         }
+        // A thread opened here takes the channel's name once its row is known.
+        self.refresh_thread_channel(&for_thread, cx);
         // The composer outlives the conversation: it takes this one's name ("Message #random").
         let placeholder = self.placeholder();
         if let Some(composer) = &self.composer {
@@ -373,7 +378,7 @@ impl ConversationPane {
 
     /// Hands every list what it may offer now.
     pub(crate) fn apply_permissions(&mut self, cx: &mut Context<Self>) {
-        for which in [Which::Main, Which::Thread, Which::Parent] {
+        for which in [Which::Main, Which::Thread] {
             let permissions = self.list_permissions(which);
             if let Some(list) = self.list_of(which) {
                 list.update(cx, |list, cx| list.set_permissions(permissions, cx));
@@ -384,25 +389,20 @@ impl ConversationPane {
     pub(crate) fn list_of(&self, which: Which) -> Option<Entity<MessageList>> {
         match which {
             Which::Main => self.list.clone(),
-            Which::Thread => self.thread.as_ref().map(|thread| thread.replies.clone()),
-            Which::Parent => self
-                .thread
-                .as_ref()
-                .map(|thread| thread.parent_list.clone()),
+            Which::Thread => self.thread.as_ref().map(|thread| thread.list.clone()),
         }
     }
 
-    /// The rows a list shows, as core sent them.
+    /// The rows a list shows, as core sent them. The thread's list holds its parent at row 0.
     pub(crate) fn rows_of(&self, which: Which) -> &[MessageRow] {
         match (which, &self.thread) {
             (Which::Main, _) => &self.rows,
             (Which::Thread, Some(thread)) => &thread.rows,
-            (Which::Parent, Some(thread)) => thread.parent_row.as_slice(),
-            _ => &[],
+            (Which::Thread, None) => &[],
         }
     }
 
-    /// The conversation a list's paging and holds go to. The parent's list has none of its own.
+    /// The conversation a list's paging and holds go to.
     fn conversation_of(&self, which: Which) -> Option<Conversation> {
         match which {
             Which::Main => self.conversation.clone(),
@@ -410,7 +410,6 @@ impl ConversationPane {
                 .thread
                 .as_ref()
                 .map(|thread| thread.conversation.clone()),
-            Which::Parent => None,
         }
     }
 
@@ -708,7 +707,7 @@ impl ConversationPane {
             } => {
                 self.refresh_composer(cx);
                 self.refresh_picker_emoji(cx);
-                for which in [Which::Main, Which::Thread, Which::Parent] {
+                for which in [Which::Main, Which::Thread] {
                     if let Some(list) = self.list_of(which) {
                         list.update(cx, |_, cx| cx.notify());
                     }
@@ -973,7 +972,7 @@ pub fn mime_for(name: &str) -> String {
 }
 
 impl Render for ConversationPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let notice = self.notice_element(cx);
         let picker = self.picker_element(cx);
         let composer = div()
@@ -982,12 +981,20 @@ impl Render for ConversationPane {
             .min_w_0()
             .children(notice)
             .children(self.composer.clone());
+        // A phone's thread is a cover over the channel: the channel stays mounted underneath,
+        // its scroll and its composer's draft kept, and nothing of it is painted or reachable.
+        let cover: Option<AnyView> = WidthRange::current(window)
+            .is_phone()
+            .then(|| self.thread.as_ref().map(|thread| thread.pane.clone()))
+            .flatten()
+            .map(Into::into);
         let pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
             .composer(composer)
             // Toasts sit at the foot of the messages, above the composer.
             .list_foot(semaphore_ui::kit::ToastAnchor::new())
             .when_some(self.list.clone(), |pane, list| pane.list(list))
+            .when_some(cover, |pane, thread| pane.cover(thread))
             // Files dropped anywhere on the conversation go to its composer, which is drawn as
             // the drop target (or says why they can't go) while they are over it.
             .when_some(self.composer.clone(), |pane, composer| {

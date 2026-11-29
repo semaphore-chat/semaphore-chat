@@ -383,6 +383,46 @@ fn a_side_panels_drawer_and_its_scrim_below_wide(cx: &mut TestAppContext) {
     }
 }
 
+/// A thread is the right island at wide, the drawer at compact, and on a phone the conversation's
+/// cover: the shell draws no layer for it and leaves the channel's header to the cover.
+#[gpui_kit::test]
+fn a_thread_is_the_island_the_drawer_or_the_phones_cover(cx: &mut TestAppContext) {
+    for width in WIDTHS {
+        let (view, cx, _, _) = shell(cx, width, general());
+        cx.update(|_, cx| {
+            let thread = cx.new(|_| Pins);
+            view.update(cx, |shell, cx| {
+                shell.set_side_panel_over_chat(Some(thread.into()), cx)
+            });
+        });
+        draw(cx);
+        assert_eq!(
+            has(cx, "side-panel"),
+            width >= 600.,
+            "the shell draws the panel beside the chat at {width}"
+        );
+        assert_eq!(
+            has(cx, "drawer-panel"),
+            (600. ..1200.).contains(&width),
+            "at {width}"
+        );
+        assert_eq!(
+            has(cx, "channel-header"),
+            width >= 600.,
+            "a phone's cover replaces the channel header at {width}"
+        );
+        if width < 600. {
+            // The shell would draw a full-window drawer for any other panel; a cover is the
+            // conversation's own.
+            assert!(!has(cx, "drawer-panel"), "no drawer on a phone's cover");
+        }
+    }
+    // Any other panel on a phone is still the full-window drawer, with the header above it.
+    let (view, cx, _, _) = shell(cx, 390., general());
+    open_pins(&view, cx);
+    assert!(has(cx, "drawer-panel"));
+}
+
 /// A panel with two controls that take focus, as pins' Close and a row.
 struct FocusPanel {
     root: FocusHandle,

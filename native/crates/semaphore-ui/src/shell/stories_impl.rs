@@ -3,7 +3,8 @@
 use super::fixtures::{Fake, Fixture, FixtureSource};
 use super::*;
 use crate::kit::{
-    Button as KitButton, ButtonSize, Paper, Variant, on_core_event as subscribe, spacing, text,
+    Button as KitButton, ButtonSize, Paper, Variant, WidthRange, on_core_event as subscribe,
+    spacing, text,
 };
 use crate::stories::{Story, StoryEnv};
 use semaphore_core::model::CommunityCaps;
@@ -192,6 +193,8 @@ pub(crate) struct Options {
     pub accessory: Option<AnyView>,
     pub content: Option<ContentSlot>,
     pub panel: Option<AnyView>,
+    /// A thread: on a phone the conversation's cover draws it instead of the shell.
+    pub panel_covers_centre: bool,
 }
 
 impl Default for Options {
@@ -214,6 +217,7 @@ impl Default for Options {
             accessory: None,
             content: None,
             panel: None,
+            panel_covers_centre: false,
         }
     }
 }
@@ -281,6 +285,7 @@ pub(crate) fn shell_view(
     let panel: Option<AnyView> = options
         .panel
         .or_else(|| side_panel.then(|| cx.new(|_| PlaceholderPanel).into()));
+    let panel_covers_centre = options.panel_covers_centre;
     let accessory: Option<AnyView> = options.accessory.or_else(|| {
         options
             .header_accessory
@@ -317,6 +322,7 @@ pub(crate) fn shell_view(
         shell.pinned_count = 1;
         shell.more_open = more_open;
         shell.side_panel = panel;
+        shell.side_panel_covers_centre = panel_covers_centre;
         shell
     })
     .into()
@@ -686,11 +692,26 @@ pub fn stories() -> Vec<Story> {
             with_toast(shell, cx)
         }),
         Story::new("shell-side-panel-thread", |env, window, cx| {
-            let panel = Some(crate::thread::stories::in_shell(window, cx));
+            let thread = crate::thread::stories::in_shell(window, cx);
+            let panel = Some(thread.clone());
+            let cover = thread;
+            // On a phone the thread is the conversation's cover, as the app draws it; the shell
+            // adds no drawer and no channel header.
+            let content: ContentSlot = Rc::new(move |props, window, cx| {
+                let pane = crate::kit::ChatPane::new("story-thread-host")
+                    .list(stub_rows(props, window, cx));
+                if WidthRange::current(window).is_phone() {
+                    pane.cover(cover.clone()).into_any_element()
+                } else {
+                    pane.into_any_element()
+                }
+            });
             shell_view(
                 env,
                 Options {
                     panel,
+                    content: Some(content),
+                    panel_covers_centre: true,
                     phone_content: true,
                     ..Options::default()
                 },
