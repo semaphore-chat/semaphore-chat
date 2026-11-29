@@ -351,6 +351,7 @@ impl Core {
             },
             base_color: base,
             intensity: patch.intensity.map(wire_intensity),
+            load_remote_content: None,
             match_system: patch.match_system,
             new_design: None,
             theme_mode: patch.mode.map(wire_mode),

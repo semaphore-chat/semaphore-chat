@@ -277,6 +277,15 @@ fn truncate(text: &str, graphemes: usize) -> String {
     out
 }
 
+/// A push endpoint's host, for logs. Its path is the subscription's secret, so the endpoint is
+/// never logged.
+fn push_host(endpoint: &str) -> String {
+    url::Url::parse(endpoint)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "an unknown host".to_owned())
+}
+
 fn dm_title(group: &wire::DmGroupResponseDto, me_id: &str) -> Option<String> {
     if let Some(name) = group.name.as_ref().filter(|name| !name.is_empty()) {
         return Some(name.clone());
@@ -1114,6 +1123,64 @@ impl Core {
         result.map(|_| ())
     }
 
+    /// The instance's VAPID public key, for the push subscription's `applicationServerKey`, or
+    /// `None` when push is not configured. `GET /api/push/vapid-public-key`.
+    ///
+    /// Works while suspended: [`Core::suspend`] parks the socket, and REST goes through the
+    /// backend directly, so no `resume` is needed first.
+    pub async fn push_vapid_key(&self) -> Result<Option<String>, CoreError> {
+        let (services, _) = self.begin("push notifications")?;
+        let response = services
+            .backend
+            .push_notifications_controller_get_vapid_public_key()
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        Ok(response.public_key)
+    }
+
+    /// Registers a UnifiedPush distributor's Web Push subscription with this server
+    /// (`POST /api/push/subscribe`). The server sends `aes128gcm` (RFC 8291) to it from now on;
+    /// `from_push_payload` turns what the distributor delivers into an `OsNotification`.
+    ///
+    /// Works while suspended, as [`Core::push_vapid_key`]: nothing here needs the socket.
+    pub async fn push_subscribe(
+        &self,
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+        user_agent: Option<String>,
+    ) -> Result<(), CoreError> {
+        let (services, _) = self.begin("push notifications")?;
+        if log::log_enabled!(log::Level::Debug) {
+            log::debug!("subscribing to push at {}", push_host(&endpoint));
+        }
+        services
+            .backend
+            .push_notifications_controller_subscribe(wire::SubscribePushDto {
+                endpoint,
+                keys: wire::PushSubscriptionKeys { auth, p256dh },
+                user_agent,
+            })
+            .await
+            .map(|_| ())
+            .map_err(|error| self.backend_failed(error))
+    }
+
+    /// Forgets a subscription (`DELETE /api/push/unsubscribe`), for a distributor that was
+    /// uninstalled or a topic that changed. Works while suspended, as [`Core::push_vapid_key`].
+    pub async fn push_unsubscribe(&self, endpoint: String) -> Result<(), CoreError> {
+        let (services, _) = self.begin("push notifications")?;
+        if log::log_enabled!(log::Level::Debug) {
+            log::debug!("unsubscribing from push at {}", push_host(&endpoint));
+        }
+        services
+            .backend
+            .push_notifications_controller_unsubscribe(wire::UnsubscribePushDto { endpoint })
+            .await
+            .map(|_| ())
+            .map_err(|error| self.backend_failed(error))
+    }
+
     /// The tray and dock badge: unread notifications, as the web's `useAppBadge`. 0 when signed
     /// out. `ViewKey::Badge` says when to read again.
     pub fn badge_count(&self) -> u32 {
@@ -1183,5 +1250,21 @@ mod truncate_tests {
             truncate(&format!("{family}{flag}e\u{301}"), 3),
             format!("{family}{flag}e\u{301}")
         );
+    }
+}
+
+#[cfg(test)]
+mod push_host_tests {
+    use super::push_host;
+
+    #[test]
+    fn only_the_host_reaches_a_log() {
+        assert_eq!(push_host("https://ntfy.sh/a-secret-topic"), "ntfy.sh");
+        assert_eq!(
+            push_host("https://push.example.com:8443/a/secret/topic"),
+            "push.example.com"
+        );
+        assert_eq!(push_host("not a URL"), "an unknown host");
+        assert_eq!(push_host(""), "an unknown host");
     }
 }
