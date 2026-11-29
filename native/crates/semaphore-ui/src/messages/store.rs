@@ -57,6 +57,11 @@ impl RowStore {
         self.index_of(seq).and_then(|ix| self.rows.get(ix))
     }
 
+    /// The row with this message id, if it is loaded. A reply's quote is drawn from it.
+    pub fn by_message_id(&self, id: &str) -> Option<&Arc<MessageRow>> {
+        self.rows.iter().find(|row| row.id.as_deref() == Some(id))
+    }
+
     /// The rows from `first` to `last` inclusive, skipping seqs no longer in the list.
     pub fn in_seq_range(&self, first: i64, last: i64) -> impl Iterator<Item = &Arc<MessageRow>> {
         let start = self.rows.partition_point(|row| row.seq < first);

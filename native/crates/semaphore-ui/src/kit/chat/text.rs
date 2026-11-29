@@ -554,13 +554,13 @@ impl MessageText {
     }
 }
 
-/// The platform's monospace, picked once from the installed fonts (`messages::palette::Fonts`).
+/// The platform's monospace, picked once from the installed fonts (`messages::fonts::Fonts`).
 fn code_font(cx: &App) -> SharedString {
     thread_local! {
         static CODE: OnceCell<SharedString> = const { OnceCell::new() };
     }
     CODE.with(|code| {
-        code.get_or_init(|| crate::messages::palette::Fonts::pick(cx).code)
+        code.get_or_init(|| crate::messages::fonts::Fonts::pick(cx).code)
             .clone()
     })
 }

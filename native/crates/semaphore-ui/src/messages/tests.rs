@@ -77,6 +77,47 @@ fn open_with_replies(
     (view, cx)
 }
 
+#[gpui_kit::test]
+fn a_loading_list_draws_the_kit_skeletons(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (_, cx) = cx.add_window_view(move |_, cx| {
+        MessageList::new(
+            ListData {
+                me_id: "me".into(),
+                rows: Vec::new(),
+                replies: HashMap::new(),
+                status: ListStatus::Loading,
+            },
+            Rc::new(NoMedia),
+            ListOptions::default(),
+            cx,
+        )
+    });
+    draw(cx);
+    let skeletons = cx.update(|window, _| window.find_all("message-skeleton-0").len());
+    assert_eq!(skeletons, 1);
+    assert!(
+        cx.update(|window, _| window.try_find("message-skeleton-11").is_some()),
+        "the twelfth skeleton row"
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_list_draws_the_empty_state(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (_, cx) = open_list(cx, Vec::new(), Rc::new(NoMedia));
+    let label = cx.update(|window, _| window.find("messages-empty").label().map(str::to_owned));
+    assert_eq!(
+        label.as_deref(),
+        Some("No messages yet. Start the conversation!")
+    );
+}
+
 fn setup(
     cx: &mut TestAppContext,
     first: i64,
@@ -137,8 +178,11 @@ fn selected(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, _| view.selected_text())
 }
 
-fn painted_highlights(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> usize {
-    let color = view.read_with(cx, |view, _| view.shared.palette.get().selection);
+fn painted_highlights(_view: &Entity<MessageList>, cx: &mut VisualTestContext) -> usize {
+    let color = cx.update(|_, cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.theme().colors.selection
+    });
     cx.update(|window, _| {
         let background: Background = color.into();
         window
@@ -1397,6 +1441,11 @@ fn has_label(label: &str, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| !window.find_all_by_label(label).is_empty())
 }
 
+/// Whether the list would draw the jump control (the kit piece lives outside the list).
+fn has_jump(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| super::jump_control(view, cx).is_some())
+}
+
 fn click_id(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
     use gpui_kit::test::TestWindowExt as _;
     let id = id.into();
@@ -1418,7 +1467,7 @@ fn a_detached_list_asks_for_newer_rows_and_offers_the_present(cx: &mut TestAppCo
     // At the live edge, the end of the rows is the end: nothing to ask for, no button.
     settle(cx);
     assert_eq!(count(&events, &MessageListEvent::LoadNewer), 0);
-    assert!(!has_label("Jump to present", cx));
+    assert!(!has_jump(&view, cx));
 
     view.update(cx, |view, cx| view.set_detached(true, cx));
     settle(cx);
@@ -1430,9 +1479,7 @@ fn a_detached_list_asks_for_newer_rows_and_offers_the_present(cx: &mut TestAppCo
         "once until rows arrive"
     );
 
-    assert!(has_label("Jump to present", cx));
-    click_id("jump-to-present", cx);
-    assert_eq!(count(&events, &MessageListEvent::JumpToPresent), 1);
+    assert!(has_jump(&view, cx));
 
     // Newer rows arriving at the end let it ask again.
     view.update(cx, |view, cx| {
@@ -1449,7 +1496,77 @@ fn a_detached_list_asks_for_newer_rows_and_offers_the_present(cx: &mut TestAppCo
 
     view.update(cx, |view, cx| view.set_detached(false, cx));
     settle(cx);
-    assert!(!has_label("Jump to present", cx));
+    assert!(!has_jump(&view, cx));
+}
+
+/// A pane around the list, as the app's `ChatPane` places the jump control beside it.
+struct PaneHarness {
+    list: Entity<MessageList>,
+}
+
+impl Render for PaneHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .child(self.list.clone())
+            .children(super::jump_control(&self.list, cx))
+    }
+}
+
+#[gpui_kit::test]
+fn jump_to_latest_shows_while_detached_and_pressing_it_asks_for_the_present(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (pane, cx) = cx.add_window_view(move |_, cx| {
+        let list = cx.new(|cx| {
+            MessageList::new(
+                ListData {
+                    me_id: "me".into(),
+                    rows: one_author(0, 30),
+                    replies: HashMap::new(),
+                    status: ListStatus::Ready,
+                },
+                Rc::new(NoMedia),
+                ListOptions {
+                    time: TimeFormat::fixed(NOW_MS),
+                    scrollbar: false,
+                    ..ListOptions::default()
+                },
+                cx,
+            )
+        });
+        PaneHarness { list }
+    });
+    let list = pane.read_with(cx, |pane, _| pane.list.clone());
+    let events = record_events(&list, cx);
+    draw(cx);
+    assert!(
+        !has_label("Jump to latest", cx),
+        "at the live edge there is nothing to jump to"
+    );
+
+    list.update(cx, |list, cx| list.set_detached(true, cx));
+    draw(cx);
+    assert!(has_label("Jump to latest", cx));
+    click_id("jump-to-present", cx);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|event| **event == MessageListEvent::JumpToPresent)
+            .count(),
+        1
+    );
+
+    list.update(cx, |list, cx| list.set_detached(false, cx));
+    draw(cx);
+    assert!(!has_label("Jump to latest", cx));
 }
 
 #[gpui_kit::test]
@@ -1478,6 +1595,40 @@ fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
         [MessageListEvent::OpenReply {
             message_id: "m-answered".into()
         }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
+    let sam = fixture::user("u-sam", "sam", None);
+    let url = "https://\u{0430}pple.com/";
+    let quoted = fixture::message(
+        1,
+        sam.clone(),
+        NOW_MS - 2_000,
+        Body::default().text("see ").link(url, url),
+    );
+    let quoted_id = quoted.id.clone().unwrap();
+    let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
+    reply.reply_to = Some(ReplyToView {
+        message_id: quoted_id,
+        author: sam.clone(),
+        text: format!("see {url}"),
+        deleted: false,
+    });
+    let replies = HashMap::from([(
+        2,
+        ReplyPreview {
+            author: "sam".into(),
+            text: format!("see {url}"),
+            deleted: false,
+        },
+    )]);
+    let (_view, cx) = open_with_replies(cx, vec![quoted, reply], replies, Rc::new(NoMedia));
+    settle(cx);
+    assert!(
+        has_label("Reply to sam: see https://xn--pple-43d.com/", cx),
+        "the quote reads the link as the message draws it"
     );
 }
 

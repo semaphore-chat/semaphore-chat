@@ -4,23 +4,24 @@ use super::actions::{
     ListPermissions, MessageAction, UnreadDivider, delete_is_removal, render_menu, render_sheet,
 };
 use super::announce;
+use super::fonts::Fonts;
 use super::format::TimeFormat;
 use super::media::{Media, MediaSource};
-use super::palette::{Fonts, Palette};
 use super::row::{Decor, ReplyPreview, Shared, render_empty, render_row, render_skeleton};
 use super::seen;
 use super::selection::{self, Motion, Pos, Selection, Unit, UnitDrag};
 use super::store::{RowChange, RowStore};
 use super::text;
-use crate::kit::{Button as KitButton, Dialog, TextField, live_node, text_state};
+use crate::kit::{Button as KitButton, Dialog, JumpToLatest, TextField, live_node, text_state};
+use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::AutoScroll;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ListOp, MessageRow, ReactionUsers, SendState, UnreadMarker};
+use semaphore_design::lounge::BREAKPOINT_PHONE;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -216,9 +217,6 @@ pub struct ListData {
 
 pub struct ListOptions {
     pub time: TimeFormat,
-    pub palette: Palette,
-    /// Draw in the app's theme as it is at each frame (`crate::theme::Sem`), instead of `palette`.
-    pub follow_theme: bool,
     /// Off for stories: the kit's scrollbar fades on a real clock, so with it two renders of the
     /// same frame differ, and T10 needs them identical.
     pub scrollbar: bool,
@@ -230,8 +228,6 @@ impl Default for ListOptions {
     fn default() -> Self {
         Self {
             time: TimeFormat::default(),
-            palette: Palette::dark(),
-            follow_theme: false,
             scrollbar: true,
             players: None,
         }
@@ -244,7 +240,6 @@ pub struct MessageList {
     focus: FocusHandle,
     status: ListStatus,
     scrollbar: bool,
-    follow_theme: bool,
     /// Room under the last row (`set_bottom_room`).
     bottom_room: Pixels,
     auto: AutoScroll,
@@ -303,6 +298,35 @@ impl RowStep {
             "end" => Self::Last,
             _ => return None,
         })
+    }
+}
+
+/// Quotes show links the way messages do: when the quoted message is loaded, its words come from
+/// its segments through `plain_text`, as the panels' previews do, so a link reads as its checked
+/// label. A quote whose message isn't loaded keeps core's plain text.
+fn resolve_quote_text(shared: &Shared) {
+    let rows = shared.rows.borrow();
+    let mut replies = shared.replies.borrow_mut();
+    for (seq, reply) in replies.iter_mut() {
+        if reply.deleted {
+            continue;
+        }
+        let Some(source) = rows.by_seq(*seq) else {
+            continue;
+        };
+        let Some(quoted) = source.reply_to.as_ref() else {
+            continue;
+        };
+        if quoted.deleted {
+            continue;
+        }
+        let Some(row) = rows.by_message_id(&quoted.message_id) else {
+            continue;
+        };
+        let text = text::plain_text(row);
+        if !text.is_empty() {
+            reply.text = text;
+        }
     }
 }
 
@@ -411,7 +435,6 @@ impl MessageList {
             prepared: RefCell::default(),
             visible: RefCell::new(BTreeMap::new()),
             selection: Cell::new(None),
-            palette: Cell::new(options.palette),
             fonts: Fonts::pick(cx),
             stills: RefCell::default(),
             me_id: data.me_id,
@@ -450,6 +473,7 @@ impl MessageList {
             focus_row: Cell::new(None),
             list_focus: list_focus.clone(),
         });
+        resolve_quote_text(&shared);
         let target = seen::own_latest(shared.rows.borrow().iter().map(|row| row.as_ref()));
         shared.seen.borrow_mut().retarget(target);
         let count = shared.rows.borrow().len();
@@ -470,7 +494,6 @@ impl MessageList {
             focus: list_focus,
             status: data.status,
             scrollbar: options.scrollbar,
-            follow_theme: options.follow_theme,
             bottom_room: px(8.),
             auto: AutoScroll::default(),
             dragging: false,
@@ -738,7 +761,6 @@ impl MessageList {
         let confirm_reason = reason.clone();
         Some(
             Dialog::new("remove-message-dialog", "Remove message")
-                .width(400.)
                 .on_close({
                     let view = cx.weak_entity();
                     move |_, cx| {
@@ -946,8 +968,14 @@ impl MessageList {
         self.detached
     }
 
+    /// Asks for the newest rows (`MessageListEvent::JumpToPresent`). The jump control calls it.
+    pub fn request_jump_to_present(&mut self, cx: &mut Context<Self>) {
+        cx.emit(MessageListEvent::JumpToPresent);
+    }
+
     pub fn set_replies(&mut self, replies: HashMap<i64, ReplyPreview>, cx: &mut Context<Self>) {
         *self.shared.replies.borrow_mut() = replies;
+        resolve_quote_text(&self.shared);
         self.list.remeasure();
         cx.notify();
     }
@@ -1039,6 +1067,7 @@ impl MessageList {
             self.scroll_to_latest();
         }
         self.retarget_seen();
+        resolve_quote_text(&self.shared);
         if announce {
             self.arm_announcement(cx);
         }
@@ -1548,6 +1577,19 @@ impl MessageList {
     }
 }
 
+/// The kit's `JumpToLatest` while the rows stop short of the newest, wired to the list's
+/// `JumpToPresent` event. A `ChatPane` places it (`ChatPane::jump`).
+pub fn jump_control(list: &Entity<MessageList>, cx: &App) -> Option<JumpToLatest> {
+    list.read(cx).is_detached().then(|| {
+        let list = list.downgrade();
+        JumpToLatest::new("jump-to-present", move |_, cx| {
+            if let Some(list) = list.upgrade() {
+                list.update(cx, |list, cx| list.request_jump_to_present(cx));
+            }
+        })
+    })
+}
+
 impl Render for MessageList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.shared.visible.borrow_mut().clear();
@@ -1571,21 +1613,8 @@ impl Render for MessageList {
         self.shared.stop.set(self.tab_stop());
         self.shared.list_players.next_frame();
         self.release_frozen_decor();
-        if self.follow_theme
-            && let Some(sem) = cx.try_global::<crate::theme::Sem>()
-        {
-            let palette = Palette::from_sem(sem);
-            let old = self.shared.palette.get();
-            if (old.text, old.background, old.primary)
-                != (palette.text, palette.background, palette.primary)
-            {
-                // The rows' text was shaped in the old colours.
-                self.shared.palette.set(palette);
-                self.shared.prepared.borrow_mut().clear();
-                self.list.remeasure();
-            }
-        }
-        let palette = self.shared.palette.get();
+        let sem = cx.sem();
+        let (ground, ink) = (sem.role.ground, sem.role.text);
 
         let root = div()
             .id("message-list")
@@ -1595,18 +1624,18 @@ impl Render for MessageList {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .bg(palette.background)
-            .text_color(palette.text)
+            .bg(ground)
+            .text_color(ink)
             .font_family(self.shared.fonts.body.clone());
 
         if self.status == ListStatus::Loading {
             return root
                 .pt(px(16.))
                 .overflow_hidden()
-                .children((0..SKELETON_ROWS).map(|_| render_skeleton(&palette)));
+                .children((0..SKELETON_ROWS).map(render_skeleton));
         }
         if self.shared.rows.borrow().is_empty() {
-            return root.child(render_empty(&palette));
+            return root.child(render_empty());
         }
 
         let width = f32::from(self.list.viewport_bounds().size.width);
@@ -1619,7 +1648,12 @@ impl Render for MessageList {
             .menu
             .and_then(|(seq, at)| Some((self.shared.rows.borrow().by_seq(seq)?.clone(), at)));
         let menu = menu_row.map(|(row, at)| {
-            if self.shared.phone.get() {
+            // The kit Sheet is a window-level modal and picks a bottom sheet by the window's
+            // width, so the list matches it: a narrow list in a wide window gets the pointer
+            // menu instead.
+            let phone =
+                self.shared.phone.get() && window.viewport_size().width < px(BREAKPOINT_PHONE);
+            if phone {
                 render_sheet(&self.shared, &row, cx).into_any_element()
             } else {
                 render_menu(&self.shared, &row, at, cx).into_any_element()
@@ -1702,9 +1736,6 @@ impl Render for MessageList {
                 .size_0(),
             )
             .when(self.scrollbar, |root| root.vertical_scrollbar(&self.list))
-            .when(self.detached, |root| {
-                root.child(render_jump_to_present(&palette, cx))
-            })
             .children(menu)
             .children(remove_dialog)
             // The polite region new messages are read from. A fresh node per announcement (the
@@ -1717,33 +1748,4 @@ impl Render for MessageList {
                 )
             }))
     }
-}
-
-/// The web's "You're viewing older messages" bar, reduced to its button.
-fn render_jump_to_present(palette: &Palette, cx: &mut Context<MessageList>) -> impl IntoElement {
-    div()
-        .absolute()
-        .bottom(px(12.))
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .id("jump-to-present")
-                .test_support()
-                .role(Role::Button)
-                .aria_label("Jump to present")
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .px(px(14.))
-                .py(px(6.))
-                .rounded(px(16.))
-                .bg(palette.primary)
-                .text_color(palette.background)
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Jump to present")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(MessageListEvent::JumpToPresent))),
-        )
 }

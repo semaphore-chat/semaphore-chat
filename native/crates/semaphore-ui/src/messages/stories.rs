@@ -1,7 +1,7 @@
 //! The list's stories, drawn by `rig-shot`. Each is a fixed set of rows at a fixed time.
 
 use super::actions::{ListPermissions, MessageAction};
-use super::fixture::{self, FixtureMedia, NOW_MS};
+use super::fixture::{self, Body, FixtureMedia, NOW_MS};
 use super::format::TimeFormat;
 use super::media::{MediaRef, MediaSource};
 use super::row::ReplyPreview;
@@ -11,7 +11,8 @@ use crate::stories::{Story, StoryEnv};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, MessageRow, ReactionUsers, SegKind, TextStyle, UnreadMarker,
+    AttachmentKind, AttachmentView, MessageRow, ReactionUsers, ReplyToView, SegKind, TextStyle,
+    UnreadMarker,
 };
 use semaphore_core::scenario::ScenarioViews;
 use std::collections::HashMap;
@@ -139,9 +140,6 @@ fn attachment_players(window: &mut Window, cx: &mut App) -> AnyView {
                 time: TimeFormat::fixed(NOW_MS),
                 scrollbar: false,
                 players: Some(players),
-                // The players draw in the app's theme; the rows follow it as the app's do.
-                follow_theme: true,
-                ..ListOptions::default()
             },
             cx,
         );
@@ -857,6 +855,42 @@ fn base_stories() -> Vec<Story> {
             StoryList {
                 status: ListStatus::Loading,
                 ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
+        Story::new("messages-quote-links", |_, _, cx| {
+            let sam = fixture::user("u-sam", "sam", None);
+            let url = "https://\u{0430}pple.com/";
+            let quoted = fixture::message(
+                1,
+                sam.clone(),
+                NOW_MS - 60_000,
+                Body::default().text("see ").link(url, url),
+            );
+            let quoted_id = quoted.id.clone().unwrap_or_default();
+            let mut reply = fixture::message(
+                2,
+                fixture::me(),
+                NOW_MS - 30_000,
+                Body::default().text("that host?"),
+            );
+            reply.reply_to = Some(ReplyToView {
+                message_id: quoted_id,
+                author: sam,
+                text: format!("see {url}"),
+                deleted: false,
+            });
+            let replies = HashMap::from([(
+                2,
+                ReplyPreview {
+                    author: "sam".into(),
+                    text: format!("see {url}"),
+                    deleted: false,
+                },
+            )]);
+            StoryList {
+                replies,
+                ..StoryList::new(vec![quoted, reply])
             }
             .view(cx)
         }),

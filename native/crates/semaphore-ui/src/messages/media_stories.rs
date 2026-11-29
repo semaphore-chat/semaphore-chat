@@ -254,7 +254,6 @@ impl MediaList {
                 Rc::new(StoryMedia::new()),
                 ListOptions {
                     time: TimeFormat::fixed(NOW_MS),
-                    follow_theme: true,
                     scrollbar: false,
                     ..ListOptions::default()
                 },
