@@ -194,7 +194,7 @@ const VoiceBody = () => (
     <Row label="An avatar image, and your own camera mirrored">
       <div style={grid}>
         <Tile kind="avatar" label="pri" avatarSrc={AVATAR} />
-        <Tile kind="camera" label="me (mirrored)" video hue={320} mirrored />
+        <Tile kind="camera" label="F me (mirrored)" video hue={320} mirrored />
       </div>
     </Row>
     <Row label="Narrow, 160 px: action, status and press">

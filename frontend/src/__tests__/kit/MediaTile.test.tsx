@@ -141,6 +141,8 @@ describe('MediaTile (K3)', () => {
       <MediaTile kind="screen" label="dropbear's screen" action={<Button onClick={onClick}>Watch dropbear's screen</Button>} />,
     );
     expect(screen.getByRole('group', { name: "dropbear's screen" })).toBeInTheDocument();
+    // The centre is the button's: the label is the corner chip.
+    expect(getComputedStyle(screen.getByText("dropbear's screen")).position).toBe('absolute');
     await user.click(screen.getByRole('button', { name: "Watch dropbear's screen" }));
     expect(onClick).toHaveBeenCalledTimes(1);
   });

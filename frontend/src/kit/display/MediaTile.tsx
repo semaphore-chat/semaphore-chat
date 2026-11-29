@@ -231,6 +231,8 @@ export function MediaTile({
 }: MediaTileProps): JSX.Element {
   const on = useSurface();
   const hasVideo = kind !== 'avatar' && videoRef !== undefined;
+  // With an action the centre belongs to the button, so the label moves to the corner chip, as over video.
+  const captioned = hasVideo || (kind !== 'avatar' && action !== undefined);
   const name = label.trim() === '' ? UNNAMED : label;
   const pressable = onPress !== undefined;
   const accessibleName = pressable && pressLabel?.trim() ? pressLabel : name;
@@ -246,9 +248,11 @@ export function MediaTile({
       <Frame $on={on}>
         {/* The frame is the stand-out fill of its layer; what is drawn on it (the avatar) sits one layer over. */}
         <SurfaceContext value={on === 'fill' ? 'surface' : 'fill'}>
-          {hasVideo ? (
+          {captioned ? (
             <>
-              <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
+              {hasVideo && (
+                <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
+              )}
               <Caption aria-hidden="true">{label}</Caption>
             </>
           ) : (
