@@ -640,8 +640,8 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);
       await expect(header(page, world.c2.name)).toBeVisible(EVENTUAL);
 
-      // The inbox is the old shell's Messages screen, with its bottom nav.
-      await goTo(page, '/direct-messages');
+      // The profile tab is the old shell's, with its bottom nav (the inbox is the Lounge's since C4 I1a).
+      await goTo(page, '/profile');
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
       await page.getByRole('button', { name: 'Home', exact: true }).click();
       await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);

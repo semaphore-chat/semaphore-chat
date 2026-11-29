@@ -1,0 +1,265 @@
+/**
+ * The inbox (design "Left island, inbox"): direct messages and mentions, as the new shell's left island reads
+ * them. The same queries and cache keys as the old shell (`DirectMessageList`, `NotificationList`), so the
+ * socket handlers keep both live and the two shells never disagree. The tab counts are not here: they come from
+ * `useUnreadSummary().inbox` (data/unread.ts), the one definition of the inbox count.
+ *
+ * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
+ */
+import { useMemo } from 'react';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { directMessagesControllerFindUserDmGroupsOptions } from '../api-client/@tanstack/react-query.gen';
+import type { DmGroupResponseDto, NotificationDto, NotificationListResponseDto } from '../api-client/types.gen';
+import { VoiceSessionType } from '../contexts/VoiceContext';
+import { useCurrentUser } from '../hooks/useCurrentUser';
+import { useNotifications } from '../hooks/useNotifications';
+import { useReadReceipts } from '../hooks/useReadReceipts';
+import { useVoiceConnection } from '../hooks/useVoiceConnection';
+import { stripBidiOverrides } from '../utils/bidi';
+import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
+import { spansToText } from '../utils/mentionParser';
+import { useBulkPresence } from './members';
+
+export type InboxTab = 'all' | 'messages' | 'mentions';
+
+/** The inbox's two paths: `/direct-messages` (All, or `?tab=messages`) and `/notifications` (Mentions). */
+export const INBOX_PATH = '/direct-messages';
+export const MENTIONS_PATH = '/notifications';
+export const INBOX_TAB_PARAM = 'tab';
+
+/** Which tab a location shows. Pure. */
+export function inboxTabFromLocation(pathname: string, search: string): InboxTab {
+  if (pathname.replace(/\/+$/, '') === MENTIONS_PATH) return 'mentions';
+  return new URLSearchParams(search).get(INBOX_TAB_PARAM) === 'messages' ? 'messages' : 'all';
+}
+
+/** The path (with its query) of a tab. Pure. */
+export function inboxTabPath(tab: InboxTab): string {
+  if (tab === 'mentions') return MENTIONS_PATH;
+  return tab === 'messages' ? `${INBOX_PATH}?${INBOX_TAB_PARAM}=messages` : INBOX_PATH;
+}
+
+/** The old shell's conversation route (the new shell's comes with I2b). */
+export function dmConversationPath(dmGroupId: string): string {
+  return `/direct-messages/${dmGroupId}`;
+}
+
+const ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * The old deep link `/direct-messages?group=<id>[&highlight=<message id>]` (notification clicks, the OS
+ * notification, the call bar's way back) as the conversation's own route, which the old shell shows. Null when the
+ * search names no conversation. Pure.
+ */
+export function legacyGroupRedirect(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const group = params.get('group');
+  if (group === null || !ID.test(group)) return null;
+  const highlight = params.get('highlight');
+  const query = highlight !== null && ID.test(highlight) ? `?highlight=${highlight}` : '';
+  return `${dmConversationPath(group)}${query}`;
+}
+
+/** A message's words on one line (mentions as "@name", as the chat's reply banner), without bidi overrides. Pure. */
+function plainText(spans: readonly unknown[] | undefined): string {
+  return stripBidiOverrides(spansToText((spans ?? []) as Parameters<typeof spansToText>[0]))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface DmPerson {
+  id: string;
+  name: string;
+  avatarFileId: string | null;
+}
+
+export interface DmConversation {
+  id: string;
+  /** Null while it cannot be told yet (the current user still loading): the row shows a skeleton line. */
+  name: string | null;
+  isGroup: boolean;
+  /** The other people, for the avatar (one for a 1:1). */
+  people: readonly DmPerson[];
+  /** The last message's words ("pri: squad up in 10" in a group, "Message" for one without words); null with none. */
+  preview: string | null;
+  /** When the last message was sent (else when the conversation was made), ISO. */
+  at: string;
+  unread: number;
+  /** A 1:1's other person is online; null for a group. */
+  online: boolean | null;
+  /** Your call is in this conversation. */
+  inCall: boolean;
+}
+
+const personName = (user: { username: string; displayName?: string | null }) => user.displayName || user.username;
+
+export interface DmConversationContext {
+  me: string | undefined;
+  unread: (id: string) => number;
+  online: (userId: string) => boolean;
+  callDmGroupId: string | null;
+}
+
+/** A DM group as an inbox row. Pure. */
+export function toDmConversation(group: DmGroupResponseDto, context: DmConversationContext): DmConversation {
+  const { me } = context;
+  const others = (group.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
+  const people = others.map((user) => ({ id: user.id, name: personName(user), avatarFileId: user.avatarUrl ?? null }));
+  let preview: string | null = null;
+  const last = group.lastMessage;
+  if (last) {
+    const words = plainText(last.spans) || 'Message';
+    const author = group.isGroup && last.authorId ? group.members.find((member) => member.user.id === last.authorId)?.user : undefined;
+    const prefix = author === undefined ? '' : author.id === me ? 'You: ' : `${personName(author)}: `;
+    preview = `${prefix}${words}`;
+  }
+  const other = getDmOtherUser(group, me);
+  return {
+    id: group.id,
+    name: getDmHeaderName(group, me) ?? null,
+    isGroup: group.isGroup,
+    people,
+    preview,
+    at: last?.sentAt ?? group.createdAt,
+    unread: context.unread(group.id),
+    online: group.isGroup || other === undefined ? null : context.online(other.id),
+    inCall: context.callDmGroupId === group.id,
+  };
+}
+
+export interface InboxMention {
+  id: string;
+  /** "aiko in #general", "aiko replied in #general", "aiko mentioned you". */
+  title: string;
+  /** The message's words, else what happened ("Mentioned you"). */
+  preview: string;
+  author: DmPerson | null;
+  at: string;
+  read: boolean;
+  /** An @mention (user or @everyone/@here): the only kinds the Mentions count includes and reading the channel clears. */
+  isMention: boolean;
+  /** The channel's route (its message jumped to, or its thread open); null when the notification names no channel. */
+  path: string | null;
+}
+
+const TYPE_LINE: Record<string, string> = {
+  USER_MENTION: 'Mentioned you',
+  SPECIAL_MENTION: 'Mentioned everyone',
+  CHANNEL_MESSAGE: 'New message',
+  THREAD_REPLY: 'Replied in a thread',
+};
+
+/**
+ * Whether a notification belongs on the Mentions tab: everything the old notifications page listed except direct
+ * messages, which are the Messages tab's (the inbox count counts a DM once, design F5). Pure.
+ */
+export function isMentionNotification(notification: NotificationDto): boolean {
+  return notification.type !== 'DIRECT_MESSAGE' && !notification.directMessageGroupId;
+}
+
+/** A notification as a Mentions row. Pure. */
+export function toInboxMention(notification: NotificationDto): InboxMention {
+  const author = notification.author
+    ? { id: notification.author.id, name: personName(notification.author), avatarFileId: notification.author.avatarUrl ?? null }
+    : null;
+  const who = author?.name ?? 'Someone';
+  const where = notification.channelName ? `#${notification.channelName}` : null;
+  const thread = notification.type === 'THREAD_REPLY';
+  let title: string;
+  if (where === null) title = `${who} ${(TYPE_LINE[notification.type] ?? 'Notification').toLowerCase()}`;
+  else title = thread ? `${who} replied in ${where}` : `${who} in ${where}`;
+  let path: string | null = null;
+  if (notification.communityId && notification.channelId) {
+    const base = `/community/${notification.communityId}/channel/${notification.channelId}`;
+    if (thread && notification.parentMessageId) {
+      // As every thread jump in the chat: the channel at the parent, and its thread open.
+      path = `${base}?highlight=${notification.parentMessageId}&thread=${notification.parentMessageId}`;
+    } else if (thread) path = base; // the parent is gone; the reply isn't in the channel's timeline
+    else if (notification.messageId) path = `${base}?highlight=${notification.messageId}`;
+    else path = base;
+  }
+  return {
+    id: notification.id,
+    title,
+    preview: plainText(notification.message?.spans) || (TYPE_LINE[notification.type] ?? 'Notification'),
+    author,
+    at: notification.createdAt,
+    read: notification.read,
+    isMention: notification.type === 'USER_MENTION' || notification.type === 'SPECIAL_MENTION',
+    path,
+  };
+}
+
+export type InboxRow = { kind: 'dm'; key: string; dm: DmConversation } | { kind: 'mention'; key: string; mention: InboxMention };
+
+/** The rows a tab shows, newest first (All merges both). Pure. */
+export function inboxRows(tab: InboxTab, dms: readonly DmConversation[], mentions: readonly InboxMention[]): InboxRow[] {
+  const dmRows: InboxRow[] = tab === 'mentions' ? [] : dms.map((dm) => ({ kind: 'dm', key: `dm:${dm.id}`, dm }));
+  const mentionRows: InboxRow[] =
+    tab === 'messages' ? [] : mentions.map((mention) => ({ kind: 'mention', key: `mention:${mention.id}`, mention }));
+  const at = (row: InboxRow) => Date.parse(row.kind === 'dm' ? row.dm.at : row.mention.at) || 0;
+  return [...dmRows, ...mentionRows].sort((a, b) => at(b) - at(a));
+}
+
+/**
+ * The time on a row, as Discord's lists show it: the clock today, "Yesterday", the day this year ("Nov 3"), else
+ * with the year. Pure.
+ */
+export function inboxTime(iso: string, now: Date, locale?: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(date, now)) return date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return 'Yesterday';
+  return date.toLocaleDateString(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+}
+
+/** Your conversations, newest first in the rows; live via the DM, message, read-receipt and presence handlers. */
+export function useDmConversations() {
+  const query = useQuery(directMessagesControllerFindUserDmGroupsOptions());
+  const { user } = useCurrentUser();
+  const { unreadCount } = useReadReceipts();
+  const presence = useBulkPresence((query.data?.length ?? 0) > 0);
+  const { state: voice } = useVoiceConnection();
+  const callDmGroupId = voice.isConnected && voice.contextType === VoiceSessionType.Dm ? (voice.currentDmGroupId ?? null) : null;
+  const me = user?.id;
+  const onlineMap = presence.data?.presence;
+  const conversations = useMemo(
+    () =>
+      (query.data ?? []).map((group) =>
+        toDmConversation(group, {
+          me,
+          unread: unreadCount,
+          online: (id) => onlineMap?.[id] === true,
+          callDmGroupId,
+        }),
+      ),
+    [query.data, me, unreadCount, onlineMap, callDmGroupId],
+  );
+  // The query itself, for a load face that keeps cached rows through a failed refetch (`useQueryLoadState`).
+  return { conversations, query: query as UseQueryResult<DmGroupResponseDto[]> };
+}
+
+/** The Mentions tab's rows (the notifications query of the old page, limit 50), and marking them read. */
+export function useInboxMentions() {
+  const { notifications, query, handleMarkAsRead, handleMarkAllAsRead, isMarkingAllRead } = useNotifications();
+  const mentions = useMemo(
+    () => (notifications as NotificationDto[]).filter(isMentionNotification).map(toInboxMention),
+    [notifications],
+  );
+  return {
+    mentions,
+    query: query as UseQueryResult<NotificationListResponseDto>,
+    hasUnread: mentions.some((mention) => !mention.read),
+    markRead: handleMarkAsRead,
+    markAllRead: handleMarkAllAsRead,
+    isMarkingAllRead,
+  };
+}

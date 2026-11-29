@@ -5,12 +5,16 @@
  * connected pieces, on the mock-ups' people and places (`fixtures/loungeCommunityHandlers.ts`). The call slot is
  * real (PR 7) and empty out of a call, so it has no row here; its own stories (call-bar--*, call-surface--*,
  * voice-notice-bar--*) show it. The `settings` and `stage` templates (C4 S1) render their hidden fixtures' descriptors.
+ * The inbox (C4 I1a) is the real `/direct-messages` and `/notifications` screen, on the Inbox mock-up's people.
  */
-import { useRef, type JSX } from 'react';
+import { useEffect, useRef, type JSX, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import type { LoungeChoice } from '../../shell/chooseShell';
 import {
+  INBOX_PATH,
   LOUNGE_ROUTES,
+  MENTIONS_PATH,
   LOUNGE_SETTINGS_FIXTURE_PATH,
   LOUNGE_SETTINGS_SECTION_FIXTURE_PATH,
   LOUNGE_STAGE_FIXTURE_PATH,
@@ -27,6 +31,7 @@ import { LOUNGE_COMMUNITY_ID, loungeCommunityHandlers } from '../fixtures/lounge
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
+import { loungeInboxHandlers } from '../fixtures/loungeInbox';
 
 const placeholderScreen = (phonePane: 'left' | 'centre'): ThreeIslandsScreen => ({
   template: 'threeIslands',
@@ -199,3 +204,38 @@ export const StageInCall = templateStory('dark', stageRoute, { communityId: LOUN
 
 /** `stage`, a room you are not in while your call is in Squad Up: every width keeps the call slot. */
 export const StageOtherRoomInCall = templateStory('dark', stageRoute, { communityId: LOUNGE_COMMUNITY_ID, channelId: 'vc-afk' }, true);
+
+/** Puts the story's router on `path` (the inbox's tab is in the URL), then shows the frame. */
+function AtPath({ path, children }: { path: string; children: ReactNode }): JSX.Element | null {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const here = `${pathname}${search}` === path;
+  // An effect, not a layout effect: react-router ignores a navigate() before its own effects have run.
+  useEffect(() => {
+    if (!here) navigate(path, { replace: true });
+  }, [here, navigate, path]);
+  return here ? <>{children}</> : null;
+}
+
+const inboxStory = (mode: ModeName, path: string, routePath: string) =>
+  defineComponent(
+    bigCommunityScenario,
+    () => (
+      <AtPath path={path}>
+        <Frame mode={mode} placeholders={false} choice={{ kind: 'lounge', route: fixtureRoute(routePath), params: {} }} />
+      </AtPath>
+    ),
+    { maxWidth: false, extraHandlers: [...loungeInboxHandlers, ...loungeCommunityHandlers] },
+  );
+
+/** The inbox (`/direct-messages`), All: the dock's Inbox current, conversations and mentions; compact and wide show the centre. */
+export const InboxAll = inboxStory('dark', INBOX_PATH, INBOX_PATH);
+
+/** The same, light. */
+export const InboxAllLight = inboxStory('light', INBOX_PATH, INBOX_PATH);
+
+/** Messages (`?tab=messages`). */
+export const InboxMessages = inboxStory('dark', `${INBOX_PATH}?tab=messages`, INBOX_PATH);
+
+/** `/notifications`: the inbox's Mentions tab. */
+export const InboxMentions = inboxStory('dark', MENTIONS_PATH, MENTIONS_PATH);
