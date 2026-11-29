@@ -100,6 +100,7 @@ export function RoomTile({
     tile: { name: tile.name, kind: tile.kind, track: tile.track, speaking: tile.speaking },
     status,
     mirrored: tile.isLocal && tile.kind === 'camera',
+    label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
   };
   if (tile.isLocal) return <VideoTile {...video} />;
   if (focused) {

@@ -77,6 +77,8 @@ export function RoomPreJoin({
               alignContent: 'safe center',
               width: '100%',
               maxHeight: '100%',
+              padding: 4,
+              boxSizing: 'border-box',
               overflowY: 'auto',
             }}
           >

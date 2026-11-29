@@ -13,9 +13,11 @@ export type VideoTileProps = {
   /** Your own camera: shown as in a mirror (the picture only). */
   mirrored?: boolean;
   status?: readonly MediaTileStatus[];
+  /** Instead of the tile's own words ("Your screen"). */
+  label?: string;
 } & MediaTileControl;
 
-export function VideoTile({ tile, mirrored, status, ...control }: VideoTileProps): JSX.Element {
+export function VideoTile({ tile, mirrored, status, label, ...control }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
   const attach = useCallback(
@@ -34,7 +36,7 @@ export function VideoTile({ tile, mirrored, status, ...control }: VideoTileProps
   return (
     <MediaTile
       kind={tile.kind}
-      label={tileLabel(tile)}
+      label={label ?? tileLabel(tile)}
       speaking={tile.speaking}
       videoRef={track ? attach : undefined}
       mirrored={mirrored}

@@ -8,7 +8,7 @@
  * are a fixed 160 px, scrolling sideways.
  */
 import { useState, type JSX, type ReactNode } from 'react';
-import { IconButton, Pill, Stack, StageLayout, Text } from '../../../../kit';
+import { IconButton, Pill, Stack, StageLayout, Text, useWidthRange } from '../../../../kit';
 import type { VoiceStage } from '../../../../data/voiceStage';
 import { RoomPeople } from './RoomPeople';
 import { RoomTile } from './RoomTile';
@@ -26,6 +26,9 @@ export interface RoomCallProps {
 /** The space between grid tiles. */
 const GAP = 12;
 
+/** Room around tiles for the speaking ring, which a scrolling box would clip. */
+const RING = 4;
+
 const FIT = { width: 'min(100cqw, calc(100cqh * 16 / 9))' } as const;
 
 export function hereLine(count: number): string {
@@ -36,7 +39,9 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
   const [open, setOpen] = useState(peopleOpen);
   const { focus, strip, grid, people } = stage;
   const count = people.count;
-  const cols = grid.length <= 1 ? 1 : grid.length <= 6 ? 2 : 3;
+  const phone = useWidthRange() === 'phone';
+  // A phone is tall and narrow: two columns, and the rows share the height. Elsewhere more columns as the room fills.
+  const cols = grid.length <= 1 ? 1 : phone || grid.length <= 6 ? 2 : 3;
   const rows = Math.max(1, Math.ceil(grid.length / cols));
 
   const header = (
@@ -72,7 +77,10 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
           gap: GAP,
           alignContent: 'safe center',
           // Wide enough for tiles as big as the stage's height allows, never wider than the stage.
-          width: `min(100cqw, calc((100cqh - ${(rows - 1) * GAP}px) * 16 / 9 * ${cols} / ${rows} + ${(cols - 1) * GAP}px))`,
+          width: `min(100cqw, calc((100cqh - ${(rows - 1) * GAP + 2 * RING}px) * 16 / 9 * ${cols} / ${rows} + ${(cols - 1) * GAP + 2 * RING}px))`,
+          // Room for the speaking ring, which the scrolling box would clip.
+          padding: RING,
+          boxSizing: 'border-box',
           maxHeight: '100%',
           overflowY: 'auto',
         }}
@@ -91,7 +99,8 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
       stage={stageBody}
       strip={
         strip.length > 0 ? (
-          <div data-testid="lounge-room-strip" style={{ display: 'contents' }}>
+          // Auto margins, not the strip's centring: a long strip scrolls from its first tile.
+          <div data-testid="lounge-room-strip" style={{ display: 'flex', gap: GAP, margin: '0 auto', padding: RING }}>
             {strip.map((tile) => (
               <div key={tile.id} style={{ flex: '0 0 160px', width: 160 }}>
                 <RoomTile tile={tile} stage={stage} />
