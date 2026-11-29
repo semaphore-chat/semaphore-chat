@@ -858,6 +858,7 @@ impl ConversationPane {
 mod tests {
     use super::*;
     use crate::conversation::OpenHow;
+    use crate::conversation::actions::last_editable;
     use crate::files::{AppMedia, FileStore, PreviewFetcher};
     use crate::runtime::{Activity, Exec};
     use gpui_kit::test::TestWindowExt as _;
@@ -1007,6 +1008,35 @@ mod tests {
         assert_eq!(retry_parent_target(true, &channel, "p"), None);
     }
 
+    /// Up in a thread's empty composer edits the user's newest reply, never the parent at row 0;
+    /// with no replies of theirs, the rule finds nothing however editable the parent looks.
+    #[test]
+    fn up_in_a_thread_edits_the_newest_reply_never_the_parent() {
+        let mut all = rows();
+        for row in &mut all {
+            row.mine = true;
+        }
+        assert_eq!(
+            last_editable(&all, true).and_then(|row| row.id.clone()),
+            Some("r2".to_owned()),
+            "the newest reply"
+        );
+        all[2].removed = true;
+        assert_eq!(
+            last_editable(&all, true).and_then(|row| row.id.clone()),
+            Some("r1".to_owned())
+        );
+        all[1].send_state = semaphore_core::model::SendState::Pending;
+        assert_eq!(last_editable(&all, true), None, "a pending reply waits");
+        // Row 0 is the parent: skipped in a thread, taken in the channel's own list.
+        assert_eq!(last_editable(&all[..1], true), None);
+        assert_eq!(
+            last_editable(&all[..1], false).and_then(|row| row.id.clone()),
+            Some("parent".to_owned())
+        );
+        assert_eq!(last_editable(&[], true), None, "no thread open");
+    }
+
     // ---- The pane itself, in a window: focus, Escape, and core's ops on a thread. ----
 
     struct FixedClock;
@@ -1026,7 +1056,9 @@ mod tests {
     struct PaneRig {
         window: AnyWindowHandle,
         pane: Entity<ConversationPane>,
-        /// The net runtime every `Exec` command needs, kept alive for the test.
+        /// The runtime `Exec` commands are queued on, kept alive for the test. It is a
+        /// current-thread runtime and nothing polls it, so no command ever runs and no other
+        /// thread ever wakes the test scheduler (a real one made the GPUI test nondeterministic).
         _runtime: tokio::runtime::Runtime,
         /// The other end of the media fetcher's wake-up channel.
         _arrived: async_channel::Receiver<()>,
@@ -1038,11 +1070,10 @@ mod tests {
             semaphore_ui::theme::init(cx);
             semaphore_ui::messages::init(cx);
         });
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
+        let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("net runtime");
+            .expect("the exec runtime");
         let core = Arc::new(Core::new(Arc::new(FixedClock), Arc::new(NoEvents)));
         let exec = Exec::new(runtime.handle().clone(), Arc::new(Activity::default()));
         let (arrived, arrived_rx) = async_channel::unbounded();
@@ -1192,29 +1223,6 @@ mod tests {
             rig.pane.read_with(cx, |pane, _| pane.side_panel_kind()),
             "none",
             "Escape closes the thread"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn up_in_a_thread_with_no_replies_edits_nothing(cx: &mut TestAppContext) {
-        let rig = pane_rig(cx, 900.);
-        let channel = channel();
-        let mut parent = row(1, "p");
-        parent.mine = true;
-        rig.start(cx, channel.clone(), vec![parent]);
-        rig.draw(cx);
-        rig.open_thread(cx, "p", channel);
-        rig.thread_ready(cx);
-        rig.draw(cx);
-        rig.draw(cx);
-
-        cx.simulate_keystrokes(rig.window, "up");
-        rig.draw(cx);
-        assert_eq!(
-            rig.pane
-                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
-            None,
-            "the parent is not the thread composer's to edit"
         );
     }
 

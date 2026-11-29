@@ -54,6 +54,19 @@ pub(crate) fn author_name(row: &MessageRow) -> String {
         .unwrap_or_else(|| row.author.username.clone())
 }
 
+/// Up in an empty composer: the newest row of mine that can be edited, reading from the bottom.
+/// In a thread row 0 is the channel's parent, which the thread's composer can't edit: `skip_parent`
+/// leaves it out, so a thread with no replies of mine gives nothing.
+pub(crate) fn last_editable(rows: &[MessageRow], skip_parent: bool) -> Option<&MessageRow> {
+    let rows = rows.get(if skip_parent { 1 } else { 0 }..)?;
+    rows.iter().rev().find(|row| {
+        row.mine
+            && !row.removed
+            && row.send_state == semaphore_core::model::SendState::Sent
+            && row.id.is_some()
+    })
+}
+
 impl ConversationPane {
     // ---- What the rig reads. ----
 
@@ -421,22 +434,9 @@ impl ConversationPane {
         cx.notify();
     }
 
-    /// Up in an empty composer: the newest message of mine that can be edited, in that list. In a
-    /// thread that is its replies: row 0 is the channel's parent, which this composer can't edit.
+    /// Up in an empty composer: the newest message of mine that can be edited, in that list.
     fn edit_last(&mut self, which: Which, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = match which {
-            Which::Thread => self.thread_rows(),
-            Which::Main => self.rows_of(Which::Main),
-        };
-        let newest = rows
-            .iter()
-            .rev()
-            .find(|row| {
-                row.mine
-                    && !row.removed
-                    && row.send_state == semaphore_core::model::SendState::Sent
-                    && row.id.is_some()
-            })
+        let newest = last_editable(self.rows_of(which), which == Which::Thread)
             .and_then(|row| row.id.clone());
         if let Some(message_id) = newest {
             self.start_edit(which, message_id, window, cx);
