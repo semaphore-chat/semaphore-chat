@@ -6,6 +6,8 @@
  * (canvas pictures, no LiveKit), so no call is needed.
  */
 import { useState, type JSX } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import { AppFrame, Island } from '../../kit';
 import type { CallVideo } from '../../data/callVideo';
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
@@ -49,7 +51,11 @@ function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {})
 }
 
 function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+  // The tiles read people's pictures through a query (none here: no file ids).
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
+    <QueryClientProvider client={client}>
+    <AvatarCacheProvider>
     <KitFrameStage mode={mode}>
       <AppFrame>
         {/* Takes the frame's height, as the stage template's centre does. */}
@@ -60,6 +66,8 @@ function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }):
         </div>
       </AppFrame>
     </KitFrameStage>
+    </AvatarCacheProvider>
+    </QueryClientProvider>
   );
 }
 

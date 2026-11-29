@@ -23,6 +23,9 @@ export interface RoomCallProps {
 }
 
 /** The biggest 16:9 box the stage (a size container) holds. */
+/** The space between grid tiles. */
+const GAP = 12;
+
 const FIT = { width: 'min(100cqw, calc(100cqh * 16 / 9))' } as const;
 
 export function hereLine(count: number): string {
@@ -33,6 +36,8 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
   const [open, setOpen] = useState(peopleOpen);
   const { focus, strip, grid, people } = stage;
   const count = people.count;
+  const cols = grid.length <= 1 ? 1 : grid.length <= 6 ? 2 : 3;
+  const rows = Math.max(1, Math.ceil(grid.length / cols));
 
   const header = (
     <>
@@ -63,10 +68,11 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
         data-testid="lounge-room-stage"
         style={{
           display: 'grid',
-          gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${grid.length > 4 ? 200 : 280}px), 1fr))`,
-          gap: 12,
-          alignContent: 'center',
-          width: '100%',
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gap: GAP,
+          alignContent: 'safe center',
+          // Wide enough for tiles as big as the stage's height allows, never wider than the stage.
+          width: `min(100cqw, calc((100cqh - ${(rows - 1) * GAP}px) * 16 / 9 * ${cols} / ${rows} + ${(cols - 1) * GAP}px))`,
           maxHeight: '100%',
           overflowY: 'auto',
         }}

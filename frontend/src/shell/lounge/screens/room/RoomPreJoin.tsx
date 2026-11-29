@@ -74,7 +74,7 @@ export function RoomPreJoin({
               gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 220px))',
               justifyContent: 'center',
               gap: 12,
-              alignContent: 'center',
+              alignContent: 'safe center',
               width: '100%',
               maxHeight: '100%',
               overflowY: 'auto',

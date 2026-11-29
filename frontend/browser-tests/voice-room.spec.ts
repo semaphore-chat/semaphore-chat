@@ -8,21 +8,21 @@ import { openStory } from './story.ts';
  */
 const WIDTHS = [360, 768, 1440];
 const IN_CALL = [
-  'shell-voice-room--call-grid-alone',
-  'shell-voice-room--call-grid',
-  'shell-voice-room--call-grid-of-nine',
-  'shell-voice-room--call-focused-share-with-strip',
-  'shell-voice-room--call-offered-share',
-  'shell-voice-room--call-own-camera-and-share',
-  'shell-voice-room--call-long-name',
+  'voice-room--call-grid-alone',
+  'voice-room--call-grid',
+  'voice-room--call-grid-of-nine',
+  'voice-room--call-focused-share-with-strip',
+  'voice-room--call-offered-share',
+  'voice-room--call-own-camera-and-share',
+  'voice-room--call-long-name',
 ];
 const PRE_JOIN = [
-  'shell-voice-room--pre-join-full',
-  'shell-voice-room--pre-join-listen-only',
-  'shell-voice-room--pre-join-none',
-  'shell-voice-room--pre-join-connected-elsewhere',
-  'shell-voice-room--pre-join-empty',
-  'shell-voice-room--pre-join-rejoining',
+  'voice-room--pre-join-full',
+  'voice-room--pre-join-listen-only',
+  'voice-room--pre-join-none',
+  'voice-room--pre-join-connected-elsewhere',
+  'voice-room--pre-join-empty',
+  'voice-room--pre-join-rejoining',
 ];
 
 async function problems(page: Page, controls: string): Promise<string[]> {
@@ -82,6 +82,6 @@ for (const width of WIDTHS) {
 }
 
 test('the grid of nine on a phone: the controls stay on screen and the grid scrolls inside the stage', async ({ page }) => {
-  await openStory(page, 'shell-voice-room--call-grid-of-nine', { width: 360, height: 640 });
+  await openStory(page, 'voice-room--call-grid-of-nine', { width: 360, height: 640 });
   await expect(page.getByRole('button', { name: 'Leave call' })).toBeInViewport();
 });
