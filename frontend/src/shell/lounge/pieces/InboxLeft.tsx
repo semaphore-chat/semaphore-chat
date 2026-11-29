@@ -1,10 +1,253 @@
 /**
- * PLACEHOLDER (PR 3) for `InboxLeft` (design §1 "Left island, inbox"; built with the inbox screen):
- * conversations, mentions and friends in the left island.
+ * The inbox's left island (design §1 "Left island, inbox"; the Inbox mock-up): the tabs All / Messages / Mentions
+ * with their counts, and one keyboard list of conversations and mentions, newest first.
+ *
+ * The tab is in the URL (`data/inbox`): `/direct-messages` is All, `?tab=messages` Messages, and `/notifications`
+ * Mentions (Discord's inbox has no notifications page: its Mentions tab is that page). A tab change replaces the
+ * entry, so Back leaves the inbox instead of walking its tabs.
+ *
+ * Data: `useDmConversations` and `useInboxMentions` (the old shell's queries and keys), the counts from
+ * `useUnreadSummary().inbox` (the one definition of the inbox count). A conversation opens the old shell's
+ * conversation route until the new one lands (I2b); a mention opens the channel's chat at the message and is marked
+ * read. Friends (I3) are not here yet.
  */
-import type { JSX } from 'react';
-import { Placeholder } from './Placeholder';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  Button,
+  LoadState,
+  Skeleton,
+  Stack,
+  Tabs,
+  Text,
+  tabElementId,
+  useListFocus,
+  useQueryLoadState,
+  useWidthRange,
+  type LoadController,
+  type TabItem,
+} from '../../../kit';
+import {
+  inboxRows,
+  inboxTabFromLocation,
+  inboxTabPath,
+  useDmConversations,
+  useInboxMentions,
+  type InboxRow,
+  type InboxTab,
+} from '../../../data/inbox';
+import { useUnreadSummary, type InboxUnread } from '../../../data/unread';
+import { useCurrentUser } from '../../../hooks/useCurrentUser';
+import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
+import { DmRow, MentionRow } from './inbox/InboxRows';
+import { combineLoads, EMPTY, INBOX_TABS, inboxRowHref, TAB_LABEL } from './inbox/inboxModel';
 
-export function InboxLeft(): JSX.Element | null {
-  return <Placeholder name="Inbox" />;
+function InboxSkeleton(): JSX.Element {
+  return (
+    <Stack gap="sm">
+      {Array.from({ length: 6 }, (_, i) => (
+        <Stack key={i} direction="row" gap="sm">
+          <Skeleton shape="circle" size="md" />
+          <Stack gap="xs" fill>
+            <Skeleton shape="text" lines={2} />
+          </Stack>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+/** Marks a row's link for RouteFocus (`data-lounge-row`), one stable ref per key. */
+function useRowMarkers(): (key: string) => (element: HTMLElement | null) => void {
+  const refs = useRef(new Map<string, (element: HTMLElement | null) => void>());
+  return useCallback((key: string) => {
+    let ref = refs.current.get(key);
+    if (!ref) {
+      ref = (element) => element?.setAttribute(LOUNGE_ROW_ATTRIBUTE, key);
+      refs.current.set(key, ref);
+    }
+    return ref;
+  }, []);
+}
+
+export interface InboxLeftViewProps {
+  tab: InboxTab;
+  onTab(tab: InboxTab): void;
+  counts: InboxUnread;
+  rows: readonly InboxRow[];
+  state: LoadController;
+  /** For the rows' times; tests and stories pin it. */
+  now: number;
+  /** A row was chosen (it navigates by its link), by its key. */
+  onActivate?(key: string): void;
+  /** The row just chosen whose screen is still loading. */
+  busyKey?: string | null;
+  /** The Mentions tab's "Mark all read"; absent elsewhere. */
+  markAll?: { onClick(): void; disabled: boolean; loading: boolean };
+}
+
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, markAll }: InboxLeftViewProps): JSX.Element {
+  const tabsId = useId();
+  const range = useWidthRange();
+  const panelId = `${tabsId}-panel`;
+  const tabs = useMemo<TabItem[]>(() => {
+    const count: Record<InboxTab, number> = { all: counts.total, messages: counts.directMessages, mentions: counts.mentions };
+    return INBOX_TABS.map((id) => ({ id, label: TAB_LABEL[id], count: count[id] > 0 ? count[id] : undefined, panelId }));
+  }, [counts, panelId]);
+  const focusRows = useMemo(
+    () => rows.map((row) => ({ id: row.key, label: row.kind === 'dm' ? (row.dm.name ?? 'Conversation') : row.mention.title, disabled: false })),
+    [rows],
+  );
+  const list = useListFocus({ rows: focusRows, selected: null, onSelect: onActivate });
+  const marker = useRowMarkers();
+  const empty = EMPTY[tab];
+
+  return (
+    <Stack gap="md">
+      <Text variant="title" as="h2">
+        Inbox
+      </Text>
+      {/* Equal thirds only on a phone: in the 288 px island of compact and wide, three equal tabs with counts
+          would overflow (the longest label sets each third), while their natural widths fit. */}
+      <Tabs id={tabsId} label="Inbox" variant="segmented" fullWidth={range === 'phone'} tabs={tabs} value={tab} onChange={(id) => onTab(id as InboxTab)} />
+      <div id={panelId} role="tabpanel" aria-labelledby={tabElementId(tabsId, tab)}>
+        <Stack gap="sm">
+          {markAll !== undefined && (
+            <div>
+              <Button variant="ghost" size="sm" onClick={markAll.onClick} disabled={markAll.disabled} loading={markAll.loading}>
+                Mark all read
+              </Button>
+            </div>
+          )}
+          <LoadState
+            state={state}
+            label={TAB_LABEL[tab]}
+            skeleton={<InboxSkeleton />}
+            empty={
+              <Stack gap="xs">
+                <Text variant="section" as="h3">
+                  {empty.title}
+                </Text>
+                <Text variant="meta" tone="secondary" as="p">
+                  {empty.body}
+                </Text>
+              </Stack>
+            }
+            errorTitle={tab === 'mentions' ? "Couldn't load mentions" : "Couldn't load your messages"}
+          >
+            <div {...list.listProps}>
+              {rows.map((row) =>
+                row.kind === 'dm' ? (
+                  <DmRow
+                    key={row.key}
+                    dm={row.dm}
+                    href={inboxRowHref(row)}
+                    focus={list.rowFocus(row.key)}
+                    marker={marker(row.key)}
+                    now={now}
+                    busy={row.key === busyKey}
+                  />
+                ) : (
+                  <MentionRow
+                    key={row.key}
+                    mention={row.mention}
+                    href={inboxRowHref(row)}
+                    focus={list.rowFocus(row.key)}
+                    marker={marker(row.key)}
+                    now={now}
+                    busy={row.key === busyKey}
+                  />
+                ),
+              )}
+            </div>
+          </LoadState>
+        </Stack>
+      </div>
+    </Stack>
+  );
+}
+
+const noDms = (data: unknown[]) => data.length === 0;
+
+/** The clock for the rows' times: once a minute, so "Yesterday" turns over at midnight. */
+function useMinuteClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+export function InboxLeft(): JSX.Element {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const tab = inboxTabFromLocation(pathname, search);
+  const { user } = useCurrentUser();
+  const { conversations, query: dmQuery } = useDmConversations();
+  const { mentions, query: mentionsQuery, hasUnread, markRead, markAllRead, isMarkingAllRead } = useInboxMentions();
+  const { inbox } = useUnreadSummary();
+  const now = useMinuteClock();
+
+  const dmLoad = useQueryLoadState(dmQuery, { notifyId: 'lounge-inbox-dms', resetKey: 'inbox', isEmpty: noDms });
+  const mentionsLoad = useQueryLoadState(mentionsQuery, {
+    notifyId: 'lounge-inbox-mentions',
+    resetKey: 'inbox',
+    isEmpty: () => false,
+  });
+  // A conversation's name leaves out the current user: until they load, the rows wait.
+  const dmState: LoadController = user === undefined && dmLoad.status !== 'error' ? { ...dmLoad, status: 'loading' } : dmLoad;
+
+  const rows = useMemo(
+    () => inboxRows(tab, conversations, mentions),
+    [tab, conversations, mentions],
+  );
+  const states = tab === 'all' ? [dmState, mentionsLoad] : tab === 'messages' ? [dmState] : [mentionsLoad];
+  const state = combineLoads(states, rows.length > 0);
+
+  // The row whose screen is loading, on the path it was tapped from (as the community's channel rows).
+  const [pending, setPending] = useState<{ path: string; key: string } | null>(null);
+  const busyKey = pending !== null && pending.path === pathname ? pending.key : null;
+  const byKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
+  const onActivate = useCallback(
+    (key: string) => {
+      const row = byKey.get(key);
+      if (row === undefined) return;
+      rememberActivatedRow(pathname, key);
+      if (row.kind === 'mention' && !row.mention.read) void markRead(row.mention.id);
+      if (inboxRowHref(row) !== undefined) setPending({ path: pathname, key });
+    },
+    [byKey, pathname, markRead],
+  );
+  useEffect(() => {
+    if (busyKey === null) return undefined;
+    const row = byKey.get(busyKey);
+    const href = row === undefined ? undefined : inboxRowHref(row);
+    const onHashChange = () => {
+      if (window.location.hash !== href) setPending(null);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [busyKey, byKey]);
+
+  const onTab = useCallback((next: InboxTab) => navigate(inboxTabPath(next), { replace: true }), [navigate]);
+
+  return (
+    <InboxLeftView
+      tab={tab}
+      onTab={onTab}
+      counts={inbox}
+      rows={rows}
+      state={state}
+      now={now}
+      onActivate={onActivate}
+      busyKey={busyKey}
+      markAll={
+        // Only over a list of mentions: an empty tab has nothing to mark.
+        tab === 'mentions' && mentions.length > 0
+          ? { onClick: () => void markAllRead(), disabled: !hasUnread || isMarkingAllRead, loading: isMarkingAllRead }
+          : undefined
+      }
+    />
+  );
 }

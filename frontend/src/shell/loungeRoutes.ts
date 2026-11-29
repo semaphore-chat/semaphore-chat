@@ -14,9 +14,10 @@
  *
  * Registered: the test fixtures (the marker, the community fixture, which
  * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
- * show the `settings` and `stage` templates around placeholders) and two real screens at every
- * width: the community home (`COMMUNITY_HOME_PATH`), a text channel's chat (`CHANNEL_CHAT_PATH`) and the user's settings
- * (`USER_SETTINGS_PATH`, `USER_SETTINGS_SECTION_PATH`). Every
+ * show the `settings` and `stage` templates around placeholders) and the real screens at every
+ * width: the community home (`COMMUNITY_HOME_PATH`), a text channel's chat (`CHANNEL_CHAT_PATH`) the inbox
+ * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab) and the user's settings (`USER_SETTINGS_PATH`,
+ * `USER_SETTINGS_SECTION_PATH`). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
  * shell's not-found page, and only a fixture's descriptor may set `links`.
  * A real (non-fixture) route is never the new shell in the desktop app
@@ -107,6 +108,15 @@ export const COMMUNITY_HOME_PATH = '/community/:communityId';
 export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
 
 /**
+ * The inbox (C4 I1a): conversations and mentions in the left island, All / Messages (`?tab=messages`) / Mentions.
+ * The dock's Inbox leads here. A conversation, `/direct-messages/:dmGroupId`, stays the old shell's until I2b.
+ */
+export const INBOX_PATH = '/direct-messages';
+
+/** The old notifications page, now the inbox's Mentions tab (as Discord's inbox). */
+export const MENTIONS_PATH = '/notifications';
+
+/**
  * The old shell's static routes that a registered pattern would also match (`/community/create` is
  * `/community/:communityId` with `communityId = 'create'`). `chooseShell` ranks them with the registered
  * routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
@@ -173,5 +183,15 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: USER_SETTINGS_SECTION_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/UserSettingsScreen').then((m) => ({ default: m.userSettingsSectionScreen })),
+  },
+  {
+    path: INBOX_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InboxScreen'),
+  },
+  {
+    path: MENTIONS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InboxScreen').then((m) => ({ default: m.mentionsScreen })),
   },
 ];
