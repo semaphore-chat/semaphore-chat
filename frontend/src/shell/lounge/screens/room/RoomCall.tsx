@@ -99,8 +99,11 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
       stage={stageBody}
       strip={
         strip.length > 0 ? (
-          // Auto margins, not the strip's centring: a long strip scrolls from its first tile.
-          <div data-testid="lounge-room-strip" style={{ display: 'flex', gap: GAP, margin: '0 auto', padding: RING }}>
+          // Centred while it fits; a long strip scrolls from its first tile (the strip's own centring would cut it).
+          <div
+            data-testid="lounge-room-strip"
+            style={{ display: 'flex', gap: GAP, justifyContent: 'safe center', width: '100%', overflowX: 'auto', padding: RING }}
+          >
             {strip.map((tile) => (
               <div key={tile.id} style={{ flex: '0 0 160px', width: 160 }}>
                 <RoomTile tile={tile} stage={stage} />
