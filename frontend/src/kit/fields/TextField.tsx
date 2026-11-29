@@ -1,4 +1,12 @@
-import { useId, type ChangeEvent, type FocusEventHandler, type JSX, type KeyboardEventHandler, type Ref } from 'react';
+import {
+  useId,
+  type ChangeEvent,
+  type FocusEventHandler,
+  type JSX,
+  type KeyboardEventHandler,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { Icon } from '../display/Icon';
 import type { IconName } from '../icons/generated';
 import { useSurface } from '../theme/onSurface';
@@ -26,6 +34,8 @@ export interface TextFieldProps {
   multiline?: boolean;
   rows?: number;
   startIcon?: IconName;
+  /** Rendered at the end of the field box, after the input: a trailing control such as PasswordField's reveal toggle. */
+  endAdornment?: ReactNode;
   name?: string;
   autoComplete?: string;
   maxLength?: number;
@@ -55,6 +65,7 @@ export function TextField({
   multiline = false,
   rows,
   startIcon,
+  endAdornment,
   name,
   autoComplete,
   maxLength,
@@ -101,6 +112,7 @@ export function TextField({
           startAdornment={
             startIcon === undefined ? undefined : <Icon name={startIcon} tone="secondary" />
           }
+          endAdornment={endAdornment}
           inputProps={{
             maxLength,
             'aria-invalid': invalid ? true : undefined,
