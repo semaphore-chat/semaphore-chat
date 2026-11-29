@@ -4,6 +4,7 @@
  * every story (the view holds its own state here); the connected sheet is in `lounge-frame--inbox-*`.
  */
 import { useState, type JSX } from 'react';
+import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import type { DmPerson, NewDmSearchStatus } from '../../data/inbox';
 import { NewDmSheet } from '../../shell/lounge/pieces/inbox/NewDmSheet';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -34,6 +35,7 @@ function Story({ mode = 'dark', query = 'a', status = 'ready', people = PEOPLE, 
   const [selected, setSelected] = useState<DmPerson[]>(() => PEOPLE.filter((p) => picked.includes(p.id)));
   return (
     <LoungePiecesFrame mode={mode} dock={() => <SampleDock />}>
+      <AvatarCacheProvider>
       <NewDmSheet
         open
         onClose={() => undefined}
@@ -47,6 +49,7 @@ function Story({ mode = 'dark', query = 'a', status = 'ready', people = PEOPLE, 
         creating={creating}
         onCreate={() => undefined}
       />
+      </AvatarCacheProvider>
     </LoungePiecesFrame>
   );
 }
