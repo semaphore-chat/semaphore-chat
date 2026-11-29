@@ -101,7 +101,7 @@ function MentionRowView({ mention, href, focus, marker, now, busy = false }: Men
       }
       trailing={
         <Trailing time={inboxTime(mention.at, new Date(now))}>
-          {unread && <Icon name="AtSign" size="sm" tone="accent" />}
+          {unread && mention.isMention && <Icon name="AtSign" size="sm" tone="accent" />}
         </Trailing>
       }
       href={href}

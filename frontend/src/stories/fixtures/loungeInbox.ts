@@ -61,6 +61,7 @@ const mention = (id: string, overrides: Partial<InboxMention>): InboxMention => 
   author: null,
   at: minutesAgo(0),
   read: false,
+  isMention: true,
   path: '/community/community-1/channel/ch-general?highlight=m',
   ...overrides,
 });
@@ -84,6 +85,8 @@ export const MENTIONS: InboxMention[] = [
     author: { id: 'u-samira', name: 'Samira', avatarFileId: null },
     at: minutesAgo(60 * 30),
     read: true,
+    isMention: false,
+    path: '/community/community-1/channel/ch-lfg?highlight=m-samira&thread=m-samira',
   }),
 ];
 

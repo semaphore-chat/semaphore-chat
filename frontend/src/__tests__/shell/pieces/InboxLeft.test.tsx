@@ -289,7 +289,7 @@ describe('inboxModel', () => {
 
   it('a row link: the conversation route, or the chat; none for a mention with no channel', () => {
     expect(inboxRowHref({ kind: 'dm', key: 'dm:1', dm: { id: '1' } as DmConversation })).toBe('#/direct-messages/1');
-    const mention = { id: 'n', title: '', preview: '', author: null, at: '', read: true };
+    const mention = { id: 'n', title: '', preview: '', author: null, at: '', read: true, isMention: true };
     expect(inboxRowHref({ kind: 'mention', key: 'm', mention: { ...mention, path: '/community/c/channel/ch' } })).toBe('#/community/c/channel/ch');
     expect(inboxRowHref({ kind: 'mention', key: 'm', mention: { ...mention, path: null } })).toBeUndefined();
   });

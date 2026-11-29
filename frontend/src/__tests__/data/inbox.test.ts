@@ -63,6 +63,7 @@ function notification(overrides: Partial<NotificationDto> = {}): NotificationDto
 describe('inbox tabs in the URL', () => {
   it('reads All, Messages and Mentions from the path and query', () => {
     expect(inboxTabFromLocation('/direct-messages', '')).toBe('all');
+    expect(inboxTabFromLocation('/notifications/', '')).toBe('mentions');
     expect(inboxTabFromLocation('/direct-messages', '?tab=messages')).toBe('messages');
     expect(inboxTabFromLocation('/direct-messages', '?tab=nonsense')).toBe('all');
     expect(inboxTabFromLocation('/notifications', '')).toBe('mentions');
@@ -175,6 +176,7 @@ describe('mentions', () => {
       author: { id: 'u-aiko', name: 'aiko', avatarFileId: null },
       at: AT,
       read: false,
+      isMention: true,
       path: '/community/c-1/channel/ch-1?highlight=msg-1',
     });
   });
@@ -182,9 +184,18 @@ describe('mentions', () => {
   it('a thread reply opens its thread; one with no channel name says what happened', () => {
     const reply = toInboxMention(notification({ type: 'THREAD_REPLY', parentMessageId: 'p-1' }));
     expect(reply.title).toBe('aiko replied in #general');
-    expect(reply.path).toBe('/community/c-1/channel/ch-1?thread=p-1');
+    expect(reply.path).toBe('/community/c-1/channel/ch-1?highlight=p-1&thread=p-1');
+    // The parent was deleted: the reply isn't in the channel's timeline, so just the channel.
+    expect(toInboxMention(notification({ type: 'THREAD_REPLY', parentMessageId: null })).path).toBe('/community/c-1/channel/ch-1');
     expect(toInboxMention(notification({ channelName: null })).title).toBe('aiko mentioned you');
     expect(toInboxMention(notification({ channelName: null, type: 'SPECIAL_MENTION' })).title).toBe('aiko mentioned everyone');
+  });
+
+  it('only @mentions carry the mention mark: thread replies and channel messages are rows, not mentions', () => {
+    expect(toInboxMention(notification({ type: 'USER_MENTION' })).isMention).toBe(true);
+    expect(toInboxMention(notification({ type: 'SPECIAL_MENTION' })).isMention).toBe(true);
+    expect(toInboxMention(notification({ type: 'THREAD_REPLY', parentMessageId: 'p-1' })).isMention).toBe(false);
+    expect(toInboxMention(notification({ type: 'CHANNEL_MESSAGE' })).isMention).toBe(false);
   });
 
   it('no author is "Someone"; no words is the type; no community or channel is no link', () => {

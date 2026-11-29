@@ -29,7 +29,7 @@ export const INBOX_TAB_PARAM = 'tab';
 
 /** Which tab a location shows. Pure. */
 export function inboxTabFromLocation(pathname: string, search: string): InboxTab {
-  if (pathname === MENTIONS_PATH) return 'mentions';
+  if (pathname.replace(/\/+$/, '') === MENTIONS_PATH) return 'mentions';
   return new URLSearchParams(search).get(INBOX_TAB_PARAM) === 'messages' ? 'messages' : 'all';
 }
 
@@ -136,6 +136,8 @@ export interface InboxMention {
   author: DmPerson | null;
   at: string;
   read: boolean;
+  /** An @mention (user or @everyone/@here): the only kinds the Mentions count includes and reading the channel clears. */
+  isMention: boolean;
   /** The channel's route (its message jumped to, or its thread open); null when the notification names no channel. */
   path: string | null;
 }
@@ -169,7 +171,10 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
   let path: string | null = null;
   if (notification.communityId && notification.channelId) {
     const base = `/community/${notification.communityId}/channel/${notification.channelId}`;
-    if (thread && notification.parentMessageId) path = `${base}?thread=${notification.parentMessageId}`;
+    if (thread && notification.parentMessageId) {
+      // As every thread jump in the chat: the channel at the parent, and its thread open.
+      path = `${base}?highlight=${notification.parentMessageId}&thread=${notification.parentMessageId}`;
+    } else if (thread) path = base; // the parent is gone; the reply isn't in the channel's timeline
     else if (notification.messageId) path = `${base}?highlight=${notification.messageId}`;
     else path = base;
   }
@@ -180,6 +185,7 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
     author,
     at: notification.createdAt,
     read: notification.read,
+    isMention: notification.type === 'USER_MENTION' || notification.type === 'SPECIAL_MENTION',
     path,
   };
 }
