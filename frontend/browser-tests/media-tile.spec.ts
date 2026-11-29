@@ -53,3 +53,11 @@ test('exactly one avatar is drawn at each size, and the name goes only in the sm
   expect(byTile[180].avatarWidth).toBeGreaterThan(byTile[160].avatarWidth);
   expect(byTile[220]).toMatchObject({ avatars: 1, label: true });
 });
+
+test('voice room tiles: nothing is cut off at 160 px, and the pressable tile fills the box', async ({ page }) => {
+  await openStory(page, 'kit-media-tile--voice-room', { width: 800, height: 1400 });
+  expect(await overflowing(page)).toEqual([]);
+  const pressable = await page.getByRole('button', { name: 'Show aiko on stage' }).boundingBox();
+  expect(pressable).not.toBeNull();
+  expect(Math.abs((pressable?.width ?? 0) / (pressable?.height ?? 1) - 16 / 9)).toBeLessThan(0.02);
+});

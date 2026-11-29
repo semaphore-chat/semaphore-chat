@@ -1,14 +1,33 @@
-import type { JSX } from 'react';
-import { styled } from '@mui/material/styles';
+import type { JSX, ReactNode } from 'react';
+import { styled, type CSSObject } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { SurfaceContext, standOutFill, tintBase, useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
 import { Avatar, type AvatarSize } from './Avatar';
+import { Icon, type IconProps } from './Icon';
+import { focusRing } from '../theme/states';
 import { UNNAMED } from './unnamed';
 import { SPEAKING_ATTRIBUTE, speakingRing } from './speaking';
 
-export interface MediaTileProps {
+/** What the tile can mark about its person: `deafened` (hears nobody) and `muted` (muted by the server). */
+export type MediaTileStatus = 'deafened' | 'muted';
+
+const STATUS: Record<MediaTileStatus, { icon: IconProps['name']; label: string }> = {
+  deafened: { icon: 'HeadphoneOff', label: 'Deafened' },
+  muted: { icon: 'MicOff', label: 'Server muted' },
+};
+
+/**
+ * One control per clickable surface: either the whole tile is the button (`onPress`, named by `pressLabel`), or
+ * one `action` button sits over a `screen` or `camera` tile (an `avatar` tile draws no action). Never both: a button
+ * cannot hold a button.
+ */
+export type MediaTileControl =
+  | { action?: ReactNode; onPress?: never; pressLabel?: never }
+  | { action?: never; onPress: () => void; pressLabel: string };
+
+interface MediaTileBaseProps {
   /** Whose tile or what it shows: the accessible name, the caption, and where an avatar tile's initials come from. */
   label: string;
   /** `screen` shows a shared screen whole; `camera` fills the box; `avatar` is the picture of someone with no video. */
@@ -22,7 +41,15 @@ export interface MediaTileProps {
    * in the callback, detach on `null`. (A ref object would not be told about the new element.)
    */
   videoRef?: (element: HTMLVideoElement | null) => void;
+  /** The person's picture, shown on an `avatar` tile (no video) in place of the initials. */
+  avatarSrc?: string;
+  /** Small marks in the top corner (deafened, server muted), each with an accessible label. */
+  status?: readonly MediaTileStatus[];
+  /** Mirror the video left to right: your own camera, as in a mirror. Picture only; the stream is untouched. */
+  mirrored?: boolean;
 }
+
+export type MediaTileProps = MediaTileBaseProps & MediaTileControl;
 
 /** The shape of video: width to height. */
 const RATIO = '16 / 9';
@@ -37,8 +64,15 @@ const FITS_XL = widthFor(stackHeight('xl', tokens.space.md));
 const FITS_LG = widthFor(stackHeight('lg', tokens.space.md));
 const FITS_MD = widthFor(stackHeight('md', tokens.space.sm));
 
-const Root = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $speaking: boolean }>(
-  ({ theme, $on, $speaking }) => {
+interface RootProps {
+  $on: Surface;
+  $speaking: boolean;
+  $press: boolean;
+}
+
+const rootStyle =
+  () =>
+  ({ theme, $on, $speaking, $press }: RootProps & { theme: Parameters<typeof kitTheme>[0] }): CSSObject => {
     const { palette } = kitTheme(theme);
     return {
       position: 'relative',
@@ -48,10 +82,26 @@ const Root = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface
       // The avatar tile fits its contents to the tile's own width (see FITS_*).
       containerType: 'inline-size',
       borderRadius: `${tokens.radius.card}px`,
+      ...($press && {
+        // The whole tile is a button: drop the browser's button look (and sit like the block it replaces).
+        display: 'block',
+        margin: 0,
+        padding: 0,
+        border: 0,
+        background: 'none',
+        font: 'inherit',
+        color: 'inherit',
+        textAlign: 'inherit',
+        cursor: 'pointer',
+        '&:focus-visible': focusRing(palette),
+      }),
       ...($speaking && { boxShadow: speakingRing(palette, tintBase(palette, $on)) }),
     };
-  },
-);
+  };
+
+const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(rootStyle());
+/** The same box as a `<button>`, when the whole tile is pressed. */
+const PressRoot = styled('button', { shouldForwardProp: transientProps })<RootProps>(rootStyle());
 
 /** Clips the picture to the rounded corners; the ring on the root is not clipped. */
 const Frame = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => {
@@ -67,14 +117,44 @@ const Frame = styled('div', { shouldForwardProp: transientProps })<{ $on: Surfac
   };
 });
 
-const Video = styled('video', { shouldForwardProp: transientProps })<{ $contain: boolean }>(({ $contain }) => ({
+const Video = styled('video', { shouldForwardProp: transientProps })<{ $contain: boolean; $mirrored: boolean }>(({ $contain, $mirrored }) => ({
   position: 'absolute',
   inset: 0,
   width: '100%',
   height: '100%',
   // A shared screen is shown whole; a camera fills the box.
   objectFit: $contain ? 'contain' : 'cover',
+  ...($mirrored && { transform: 'scaleX(-1)' }),
 }));
+
+/** The status marks: one opaque chip in the top-right corner, so it reads on any picture. */
+const StatusChip = styled('span')(({ theme }) => {
+  const { palette } = kitTheme(theme);
+  return {
+    position: 'absolute',
+    top: `${tokens.space.sm}px`,
+    right: `${tokens.space.sm}px`,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: `${tokens.space.xs}px`,
+    padding: `${tokens.space.xs}px`,
+    borderRadius: `${tokens.radius.sm}px`,
+    background: palette.surface,
+    color: palette.text,
+  };
+});
+
+/** Holds the action button over the tile, centred; only the button takes clicks. */
+const ActionSlot = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: `${tokens.space.sm}px`,
+  pointerEvents: 'none',
+  '& > *': { pointerEvents: 'auto', maxWidth: '100%' },
+});
 
 /** What shows without video: the avatar (for `avatar`) and the label, centred. Padding steps down in a small tile. */
 const Centre = styled('div')({
@@ -139,24 +219,46 @@ const Caption = styled('span')(({ theme }) => {
  * by `label` (and ", speaking"); the video inside is picture only. With no video it shows the label, and
  * for `avatar` a kit Avatar above it.
  */
-export function MediaTile({ label, kind, speaking = false, videoRef }: MediaTileProps): JSX.Element {
+export function MediaTile({
+  label,
+  kind,
+  speaking = false,
+  videoRef,
+  avatarSrc,
+  status = [],
+  mirrored = false,
+  action,
+  onPress,
+  pressLabel,
+}: MediaTileProps): JSX.Element {
   const on = useSurface();
   const hasVideo = kind !== 'avatar' && videoRef !== undefined;
+  // With an action the centre belongs to the button, so the label moves to the corner chip, as over video.
+  const captioned = hasVideo || (kind !== 'avatar' && action !== undefined);
   const name = label.trim() === '' ? UNNAMED : label;
-  return (
-    <Root
-      role="group"
-      aria-label={speaking ? `${name}, speaking` : name}
-      {...(speaking && { [SPEAKING_ATTRIBUTE]: '' })}
-      $on={on}
-      $speaking={speaking}
-    >
+  const pressable = onPress !== undefined;
+  const pressName = pressable && pressLabel?.trim() ? pressLabel : name;
+  // A button's children are presentational and its own label wins, so a pressable tile says its marks in its name.
+  const accessibleName = pressable && status.length > 0
+    ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
+    : pressName;
+  const common = {
+    'aria-label': speaking ? `${accessibleName}, speaking` : accessibleName,
+    ...(speaking && { [SPEAKING_ATTRIBUTE]: '' }),
+    $on: on,
+    $speaking: speaking,
+    $press: pressable,
+  };
+  const children = (
+    <>
       <Frame $on={on}>
         {/* The frame is the stand-out fill of its layer; what is drawn on it (the avatar) sits one layer over. */}
         <SurfaceContext value={on === 'fill' ? 'surface' : 'fill'}>
-          {hasVideo ? (
+          {captioned ? (
             <>
-              <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} />
+              {hasVideo && (
+                <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
+              )}
               <Caption aria-hidden="true">{label}</Caption>
             </>
           ) : (
@@ -164,13 +266,13 @@ export function MediaTile({ label, kind, speaking = false, videoRef }: MediaTile
               {kind === 'avatar' && (
                 <>
                   <AvatarStep $step="xl">
-                    <Avatar name={name} size="xl" decorative />
+                    <Avatar name={name} src={avatarSrc} size="xl" decorative />
                   </AvatarStep>
                   <AvatarStep $step="lg">
-                    <Avatar name={name} size="lg" decorative />
+                    <Avatar name={name} src={avatarSrc} size="lg" decorative />
                   </AvatarStep>
                   <AvatarStep $step="md">
-                    <Avatar name={name} size="md" decorative />
+                    <Avatar name={name} src={avatarSrc} size="md" decorative />
                   </AvatarStep>
                 </>
               )}
@@ -178,7 +280,25 @@ export function MediaTile({ label, kind, speaking = false, videoRef }: MediaTile
             </Centre>
           )}
         </SurfaceContext>
+        {status.length > 0 && (
+          <StatusChip>
+            {status.map((key) => (
+              <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} />
+            ))}
+          </StatusChip>
+        )}
       </Frame>
+      {/* An action belongs to a screen or camera tile, where the label moves aside; an avatar tile has no room for one. */}
+      {action !== undefined && kind !== 'avatar' && <ActionSlot>{action}</ActionSlot>}
+    </>
+  );
+  return pressable ? (
+    <PressRoot type="button" onClick={onPress} {...common}>
+      {children}
+    </PressRoot>
+  ) : (
+    <Root role="group" {...common}>
+      {children}
     </Root>
   );
 }
