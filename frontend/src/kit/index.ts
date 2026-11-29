@@ -33,7 +33,7 @@ export type { AvatarProps, AvatarSize, Presence } from './display/Avatar';
 export { AvatarStack } from './display/AvatarStack';
 export type { AvatarStackProps } from './display/AvatarStack';
 export { MediaTile } from './display/MediaTile';
-export type { MediaTileProps } from './display/MediaTile';
+export type { MediaTileControl, MediaTileProps, MediaTileStatus } from './display/MediaTile';
 export { Badge } from './display/Badge';
 export type { BadgeProps } from './display/Badge';
 export type { CountMeaning } from './display/countWords';

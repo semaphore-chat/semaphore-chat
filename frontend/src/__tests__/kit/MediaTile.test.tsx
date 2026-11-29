@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { screen } from '@testing-library/react';
+import { Button } from '../../kit';
 import { MediaTile } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { renderWithKit } from '../test-utils/renderWithKit';
@@ -132,5 +133,75 @@ describe('MediaTile (K3)', () => {
     const style = getComputedStyle(screen.getByRole('group', { name: 'pri' }));
     expect(style.aspectRatio.replace(/\s/g, '')).toBe('16/9');
     expect(style.borderRadius).toBe(`${tokens.radius.card}px`);
+  });
+
+  it('an action renders over the tile and is clickable; the tile stays a group', async () => {
+    const onClick = vi.fn();
+    const { user } = renderWithKit(
+      <MediaTile kind="screen" label="dropbear's screen" action={<Button onClick={onClick}>Watch dropbear's screen</Button>} />,
+    );
+    expect(screen.getByRole('group', { name: "dropbear's screen" })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: "Watch dropbear's screen" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('onPress makes the whole tile a button named by pressLabel', async () => {
+    const onPress = vi.fn();
+    const { user } = renderWithKit(<MediaTile kind="camera" label="pri" onPress={onPress} pressLabel="Show pri on stage" />);
+    expect(screen.queryByRole('group')).toBeNull();
+    const button = screen.getByRole('button', { name: 'Show pri on stage' });
+    await user.click(button);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(onPress).toHaveBeenCalledTimes(2);
+  });
+
+  it('a pressable tile that is speaking says so in its name', () => {
+    renderWithKit(<MediaTile kind="camera" label="pri" speaking onPress={() => undefined} pressLabel="Show pri on stage" />);
+    expect(screen.getByRole('button', { name: 'Show pri on stage, speaking' })).toBeInTheDocument();
+  });
+
+  it('action and onPress are mutually exclusive (a type error)', () => {
+    const compiles = () => (
+      <>
+        {/* @ts-expect-error a button cannot hold a button */}
+        <MediaTile kind="camera" label="x" action={<Button>a</Button>} onPress={() => undefined} pressLabel="p" />
+        {/* @ts-expect-error onPress needs pressLabel */}
+        <MediaTile kind="camera" label="x" onPress={() => undefined} />
+      </>
+    );
+    expect(typeof compiles).toBe('function');
+  });
+
+  it('status marks have accessible labels', () => {
+    renderWithKit(<MediaTile kind="avatar" label="pri" status={['deafened', 'muted']} />);
+    expect(screen.getByRole('img', { name: 'Deafened' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Server muted' })).toBeInTheDocument();
+  });
+
+  it('without status there are no marks', () => {
+    renderWithKit(<MediaTile kind="avatar" label="pri" />);
+    expect(screen.queryByRole('img', { name: 'Deafened' })).toBeNull();
+  });
+
+  it('an avatar tile shows the picture when given avatarSrc', () => {
+    const { container } = renderWithKit(<MediaTile kind="avatar" label="pri" avatarSrc="https://example.test/pri.png" />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.test/pri.png');
+  });
+
+  it('mirrored flips the video horizontally; otherwise it is untouched', () => {
+    const mirrored = renderWithKit(<MediaTile kind="camera" label="me" videoRef={() => undefined} mirrored />);
+    expect(getComputedStyle(mirrored.container.querySelector('video') as HTMLElement).transform).toBe('scaleX(-1)');
+    mirrored.unmount();
+    const plain = renderWithKit(<MediaTile kind="camera" label="me" videoRef={() => undefined} />);
+    expect(getComputedStyle(plain.container.querySelector('video') as HTMLElement).transform).not.toBe('scaleX(-1)');
+  });
+
+  it('every video stays muted, mirrored, pressable or not', () => {
+    const { container } = renderWithKit(
+      <MediaTile kind="camera" label="me" videoRef={() => undefined} mirrored onPress={() => undefined} pressLabel="Show me" />,
+    );
+    expect(container.querySelector('video')?.muted).toBe(true);
   });
 });

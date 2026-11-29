@@ -1,5 +1,5 @@
 import { useCallback, type JSX } from 'react';
-import { MediaTile, type MediaTileProps } from '../../kit';
+import { Button, MediaTile, type MediaTileProps } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage, Row } from '../fixtures/kitStory';
 
@@ -34,10 +34,12 @@ function useFakeStream(hue: number, text: string) {
   );
 }
 
-function Tile(props: Omit<MediaTileProps, 'videoRef'> & { video?: boolean; hue?: number }): JSX.Element {
+type TileProps = MediaTileProps extends infer P ? (P extends unknown ? Omit<P, 'videoRef'> : never) : never;
+
+function Tile(props: TileProps & { video?: boolean; hue?: number }): JSX.Element {
   const { video = false, hue = 260, ...rest } = props;
   const ref = useFakeStream(hue, rest.label);
-  return <MediaTile {...rest} videoRef={video ? ref : undefined} />;
+  return <MediaTile {...(rest as MediaTileProps)} videoRef={video ? ref : undefined} />;
 }
 
 const grid = {
@@ -161,3 +163,60 @@ export const PhonePair = () => (
   </KitStage>
 );
 
+
+const AVATAR = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#e07a5f"/><circle cx="32" cy="26" r="12" fill="#f4f1de"/><rect x="12" y="42" width="40" height="30" rx="16" fill="#f4f1de"/></svg>',
+)}`;
+
+const watch = (name: string) => <Button size="sm" variant="primary">{`Watch ${name}'s screen`}</Button>;
+
+const VoiceBody = () => (
+  <>
+    <Row label="An offered share (Watch action) and a watched share">
+      <div style={grid}>
+        <Tile kind="screen" label="dropbear's screen" action={watch('dropbear')} />
+        <Tile kind="screen" label="pri's screen" video hue={200} />
+      </div>
+    </Row>
+    <Row label="Pressable strip tiles: the whole tile shows that person on stage">
+      <div style={grid}>
+        <Tile kind="camera" label="aiko" video hue={30} onPress={() => undefined} pressLabel="Show aiko on stage" />
+        <Tile kind="avatar" label="kwam3" speaking onPress={() => undefined} pressLabel="Show kwam3 on stage" />
+      </div>
+    </Row>
+    <Row label="Deafened and server muted marks (avatar, and over video)">
+      <div style={grid}>
+        <Tile kind="avatar" label="dropbear" status={['deafened']} />
+        <Tile kind="avatar" label="pri" status={['muted']} />
+        <Tile kind="camera" label="aiko" video hue={140} status={['muted', 'deafened']} />
+      </div>
+    </Row>
+    <Row label="An avatar image, and your own camera mirrored">
+      <div style={grid}>
+        <Tile kind="avatar" label="pri" avatarSrc={AVATAR} />
+        <Tile kind="camera" label="me (mirrored)" video hue={320} mirrored />
+      </div>
+    </Row>
+    <Row label="Narrow, 160 px: action, status and press">
+      <div style={{ width: 160 }}>
+        <Tile kind="screen" label="dropbear's screen" action={<Button size="sm" variant="primary">Watch</Button>} status={['muted']} />
+      </div>
+      <div style={{ width: 160 }}>
+        <Tile kind="avatar" label="pri" avatarSrc={AVATAR} status={['deafened']} onPress={() => undefined} pressLabel="Show pri on stage" />
+      </div>
+    </Row>
+  </>
+);
+
+/** What the Lounge voice room needs: Watch action, pressable tiles, status marks, avatar image, mirrored camera, 160 px. */
+export const VoiceRoom = () => (
+  <KitStage mode="dark">
+    <VoiceBody />
+  </KitStage>
+);
+
+export const VoiceRoomLight = () => (
+  <KitStage mode="light">
+    <VoiceBody />
+  </KitStage>
+);
