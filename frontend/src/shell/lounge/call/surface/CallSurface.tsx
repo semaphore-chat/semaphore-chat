@@ -17,10 +17,11 @@
  * Starting a share, the camera and everything else of the call view are reached through the bar's room name (Open
  * call view); "See all" here opens it too, for the shares and cameras past the first rows.
  */
-import { useCallback, useRef, type JSX } from 'react';
-import { Button, Card, Icon, ListRow, MediaTile, Stack, useWidthRange } from '../../../../kit';
-import type { CallVideoTile, CallVideoTrack } from '../../../../data/callVideo';
+import type { JSX } from 'react';
+import { Button, Card, Icon, ListRow, Stack, useWidthRange } from '../../../../kit';
+import type { CallVideoTile } from '../../../../data/callVideo';
 import { OFFERED_ROWS, offeredSummary, tileLabel } from '../../pieces/call/callSurfaceText';
+import { VideoTile } from '../VideoTile';
 
 export interface CallSurfaceProps {
   tiles: readonly CallVideoTile[];
@@ -30,37 +31,6 @@ export interface CallSurfaceProps {
   onStopWatching(): void;
   onStopSharing(): void;
   onOpenCallView(): void;
-}
-
-/**
- * One watched tile: the video once its track has arrived, the label until then. The track is attached once per
- * `<video>` element and detached from that same element when the element goes (the tile unmounts or stops
- * showing video) or the track changes; a re-render with the same track touches nothing.
- */
-export function VideoTile({ tile }: { tile: CallVideoTile }): JSX.Element {
-  const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
-  const { track } = tile;
-  const attach = useCallback(
-    (element: HTMLVideoElement | null) => {
-      if (shown.current !== null) {
-        shown.current.track.detach(shown.current.element);
-        shown.current = null;
-      }
-      if (element !== null && track !== null) {
-        track.attach(element);
-        shown.current = { element, track };
-      }
-    },
-    [track],
-  );
-  return (
-    <MediaTile
-      kind={tile.kind}
-      label={tileLabel(tile)}
-      speaking={tile.speaking}
-      videoRef={track ? attach : undefined}
-    />
-  );
 }
 
 /** A tile you do not watch: who shares what, and Watch. */

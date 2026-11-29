@@ -1,0 +1,125 @@
+/**
+ * One tile of the voice room's stage (`StageTile`, from `data/voiceStage`):
+ *
+ * - a watched remote video or one of your own tracks is a `VideoTile` (your own camera mirrored);
+ * - a share or camera that is published but not watched is offered, with a "Watch" action that watches it and, for a
+ *   share, puts it on stage (nothing is received until someone presses it, as in the classic app);
+ * - a watched tile in the strip or the grid is pressable ("Show <name> on stage"); the focused remote one has
+ *   "Stop watching";
+ * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind.
+ */
+import type { JSX } from 'react';
+import { Button, MediaTile, type MediaTileStatus } from '../../../../kit';
+import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
+import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { VideoTile } from '../../call/VideoTile';
+
+export type RoomTileStage = Pick<VoiceStage, 'watch' | 'stopWatchingTile' | 'setFocus'>;
+
+export function marksOf(person: { deafened: boolean; serverMuted: boolean }): MediaTileStatus[] {
+  return [...(person.deafened ? (['deafened'] as const) : []), ...(person.serverMuted ? (['muted'] as const) : [])];
+}
+
+/** A person with no video: their picture (or initials), name and marks. */
+export function AvatarPersonTile({
+  name,
+  avatarFileId,
+  speaking = false,
+  deafened = false,
+  serverMuted = false,
+}: {
+  name: string;
+  avatarFileId: string | null;
+  speaking?: boolean;
+  deafened?: boolean;
+  serverMuted?: boolean;
+}): JSX.Element {
+  const { blobUrl } = useAuthenticatedImage(avatarFileId);
+  return (
+    <MediaTile
+      kind="avatar"
+      label={name}
+      speaking={speaking}
+      avatarSrc={blobUrl ?? undefined}
+      status={marksOf({ deafened, serverMuted })}
+    />
+  );
+}
+
+export function RoomTile({
+  tile,
+  stage,
+  focused = false,
+}: {
+  tile: StageTile;
+  stage: RoomTileStage;
+  /** This is the tile on stage (with "Stop watching"), not one of the strip or grid. */
+  focused?: boolean;
+}): JSX.Element {
+  const { watch, stopWatchingTile, setFocus } = stage;
+  const status = marksOf(tile);
+
+  if (tile.kind === 'avatar') {
+    return (
+      <AvatarPersonTile
+        name={tile.name}
+        avatarFileId={tile.avatarFileId}
+        speaking={tile.speaking}
+        deafened={tile.deafened}
+        serverMuted={tile.serverMuted}
+      />
+    );
+  }
+
+  const what = tile.kind === 'screen' ? 'screen' : 'camera';
+  if (tile.offered) {
+    return (
+      <MediaTile
+        kind={tile.kind}
+        label={tile.kind === 'screen' ? `${tile.name}'s screen` : tile.name}
+        speaking={tile.speaking}
+        status={status}
+        action={
+          <Button
+            variant="soft"
+            size="sm"
+            aria-label={`Watch ${tile.name}'s ${what}`}
+            onClick={() => {
+              watch({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
+              if (tile.kind === 'screen') setFocus(tile.id);
+            }}
+          >
+            Watch
+          </Button>
+        }
+      />
+    );
+  }
+
+  const video = {
+    tile: { name: tile.name, kind: tile.kind, track: tile.track, speaking: tile.speaking },
+    status,
+    mirrored: tile.isLocal && tile.kind === 'camera',
+  };
+  if (tile.isLocal) return <VideoTile {...video} />;
+  if (focused) {
+    return (
+      <VideoTile
+        {...video}
+        action={
+          <Button
+            variant="soft"
+            size="sm"
+            onClick={() => {
+              stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
+              setFocus(null);
+            }}
+          >
+            Stop watching
+          </Button>
+        }
+      />
+    );
+  }
+  return <VideoTile {...video} onPress={() => setFocus(tile.id)} pressLabel={`Show ${tile.name} on stage`} />;
+}
