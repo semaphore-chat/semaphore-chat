@@ -84,10 +84,10 @@ The server sends each notification as a Web Push message whose body is `aes128gc
 | Field | Meaning |
 |---|---|
 | `title`, `body` | What the notification shows. |
-| `tag` | The notification id: a newer notification with the same tag replaces the older one. |
+| `tag` | The notification id; a repeat delivery of the same notification replaces itself. The native client groups by conversation instead (`channel:<id>` / `dm:<id>`). |
 | `data.notificationId` | The `Notification.id`. |
 | `data.channelId`, `data.directMessageGroupId` | The conversation. One is `null`: a channel message or thread reply names the channel, a DM names the group. |
-| `data.communityId` | The channel's community, `null` for a DM. |
+| `data.communityId` | The channel's community; absent for a DM. |
 | `data.type` | The Prisma `NotificationType`: `DIRECT_MESSAGE`, `USER_MENTION`, `SPECIAL_MENTION`, `CHANNEL_MESSAGE` or `THREAD_REPLY`. |
 | `data.markReadToken` | Optional, for the PWA's "Mark as read" action button. Absent when the server has no JWT secret to mint one. |
 | `data.messageId`, `data.parentMessageId` | What a tap opens: the message, and the thread for a `THREAD_REPLY` (`parentMessageId` is `null` otherwise). |

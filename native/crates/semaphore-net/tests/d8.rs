@@ -11,13 +11,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::until;
 use ring::rand::SecureRandom as _;
-use ring::{agreement, rand};
+use ring::{aead, agreement, hmac, rand};
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{Conversation, NotificationKind, NotifySound, SessionState};
 use semaphore_core::notify::from_push_payload;
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::{Core, Services};
-use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
+use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
 use semaphore_net::socket::SocketConfig;
 use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
 use serde_json::{Value, json};
@@ -122,8 +122,8 @@ async fn control(server: &FakeServer, name: &str, body: Value) -> (u16, Value) {
 }
 
 /// A distributor's subscription keys: an uncompressed P-256 point and the 16-byte auth secret,
-/// base64url without padding.
-fn subscription_keys() -> (String, String) {
+/// base64url without padding, plus the private key a test decrypts with.
+fn subscription_keys() -> (String, String, agreement::EphemeralPrivateKey) {
     let rng = rand::SystemRandom::new();
     let private =
         agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng).expect("a P-256 key");
@@ -135,7 +135,79 @@ fn subscription_keys() -> (String, String) {
     (
         URL_SAFE_NO_PAD.encode(public.as_ref()),
         URL_SAFE_NO_PAD.encode(auth),
+        private,
     )
+}
+
+/// RFC 5869 `HKDF-Extract` with SHA-256.
+fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, salt), ikm).as_ref());
+    out
+}
+
+/// RFC 5869 `HKDF-Expand` with SHA-256.
+fn hkdf_expand(prk: &[u8], info: &[u8], length: usize) -> Vec<u8> {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, prk);
+    let mut out = Vec::with_capacity(length);
+    let mut previous: Vec<u8> = Vec::new();
+    let mut counter = 1u8;
+    while out.len() < length {
+        let mut input = previous;
+        input.extend_from_slice(info);
+        input.push(counter);
+        previous = hmac::sign(&key, &input).as_ref().to_vec();
+        let take = (length - out.len()).min(previous.len());
+        out.extend_from_slice(&previous[..take]);
+        counter = counter.wrapping_add(1);
+    }
+    out
+}
+
+/// RFC 8291 section 3.4 and RFC 8188 section 2: what a push service delivers, opened with the
+/// subscription's private key. `salt | rs | idlen | as_public | ciphertext`, where the ciphertext
+/// is one last record ending in the `0x02` padding delimiter.
+fn decrypt_push(
+    private: agreement::EphemeralPrivateKey,
+    ua_public: &[u8],
+    auth_secret: &[u8],
+    body: &[u8],
+) -> Vec<u8> {
+    assert!(body.len() > 21 + 65 + 16, "a truncated body");
+    let salt = &body[..16];
+    let rs = u32::from_be_bytes(body[16..20].try_into().expect("4 bytes"));
+    assert_eq!(rs, 4096, "rs is the backend's 4096");
+    let idlen = body[20] as usize;
+    assert_eq!(idlen, 65, "the keyid is the sender's public key");
+    let as_public = &body[21..21 + idlen];
+    let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, as_public);
+    let ecdh = agreement::agree_ephemeral(private, &peer, |secret| secret.to_vec())
+        .expect("the sender's public key is a P-256 point");
+
+    let mut auth_info = b"WebPush: info\0".to_vec();
+    auth_info.extend_from_slice(ua_public);
+    auth_info.extend_from_slice(as_public);
+    let prk_key = hkdf_extract(auth_secret, &ecdh);
+    let ikm = hkdf_expand(&prk_key, &auth_info, 32);
+    let prk = hkdf_extract(salt, &ikm);
+    let cek = hkdf_expand(&prk, b"Content-Encoding: aes128gcm\0", 16);
+    let nonce = hkdf_expand(&prk, b"Content-Encoding: nonce\0", 12);
+
+    let key = aead::LessSafeKey::new(
+        aead::UnboundKey::new(&aead::AES_128_GCM, &cek).expect("a 16-byte key"),
+    );
+    let nonce: [u8; 12] = nonce.try_into().expect("12 bytes");
+    let mut record = body[21 + idlen..].to_vec();
+    let opened = key
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::empty(),
+            &mut record,
+        )
+        .expect("the push authenticates with the subscription's key");
+    assert_eq!(opened.last(), Some(&0x02), "the last record's delimiter");
+    let len = opened.len();
+    opened[..len - 1].to_vec()
 }
 
 /// How many requests of this operation the server answered with this status.
@@ -167,7 +239,11 @@ async fn a_subscription_and_a_decrypted_push_payload_reach_the_notification_mode
     assert_eq!(bytes.len(), 65, "an uncompressed P-256 point");
     assert_eq!(bytes[0], 0x04);
 
-    let (p256dh, auth) = subscription_keys();
+    let (p256dh, auth, private) = subscription_keys();
+    let ua_public = private
+        .compute_public_key()
+        .expect("a generated key has a public key");
+    let auth_secret = URL_SAFE_NO_PAD.decode(&auth).expect("base64url");
     client
         .core
         .push_subscribe(
@@ -198,9 +274,17 @@ async fn a_subscription_and_a_decrypted_push_payload_reach_the_notification_mode
     )
     .await;
     assert_eq!(status, 200, "{message}");
-    let plaintext = URL_SAFE_NO_PAD
+    let ciphertext = URL_SAFE_NO_PAD
+        .decode(message["ciphertext"].as_str().expect("ciphertext"))
+        .expect("base64url");
+    let plaintext = decrypt_push(private, ua_public.as_ref(), &auth_secret, &ciphertext);
+    let expected = URL_SAFE_NO_PAD
         .decode(message["plaintext"].as_str().expect("plaintext"))
         .expect("base64url");
+    assert_eq!(
+        plaintext, expected,
+        "the device decrypts exactly the payload the fake built"
+    );
     let notification = from_push_payload(&plaintext).expect("a payload this build understands");
     assert_eq!(notification.id, "notification-1");
     assert_eq!(notification.kind, NotificationKind::Mention);
@@ -294,6 +378,90 @@ async fn a_subscription_and_a_decrypted_push_payload_reach_the_notification_mode
 }
 
 #[tokio::test]
+async fn each_users_push_goes_only_to_their_own_subscription() {
+    let server = server().await;
+    let me = signed_in(&server, "me").await;
+    let aiko_id = entity_uuid("u-aiko");
+    server.sign_in_as("aiko", &aiko_id);
+    let aiko = signed_in(&server, "aiko").await;
+
+    let mine = "https://push.example.com/mine";
+    let theirs = "https://push.example.com/theirs";
+    for (client, endpoint) in [(&me, mine), (&aiko, theirs)] {
+        let (p256dh, auth, _) = subscription_keys();
+        client
+            .core
+            .push_subscribe(endpoint.into(), p256dh, auth, None)
+            .await
+            .expect("the fake accepts the subscription");
+    }
+    assert_eq!(
+        answered(&server, "PushNotificationsController_subscribe", 201),
+        2
+    );
+
+    // The default target is the scenario's `me`, which has no subscription at aiko's endpoint.
+    let (status, message) = control(
+        &server,
+        "push_message",
+        json!({
+            "notificationId": "notification-1",
+            "channelId": "channel-13",
+            "endpoint": mine,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{message}");
+    assert_eq!(message["endpoint"], mine);
+
+    let (status, message) = control(
+        &server,
+        "push_message",
+        json!({
+            "notificationId": "notification-2",
+            "channelId": "channel-13",
+            "endpoint": theirs,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "me has no subscription at aiko's endpoint: {message}"
+    );
+
+    // Naming aiko reaches her subscription, and not mine.
+    let (status, message) = control(
+        &server,
+        "push_message",
+        json!({
+            "notificationId": "notification-3",
+            "channelId": "channel-13",
+            "userId": aiko_id.clone(),
+            "endpoint": theirs,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{message}");
+    assert_eq!(message["endpoint"], theirs);
+
+    let (status, message) = control(
+        &server,
+        "push_message",
+        json!({
+            "notificationId": "notification-4",
+            "channelId": "channel-13",
+            "userId": aiko_id.clone(),
+            "endpoint": mine,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "aiko has no subscription at my endpoint: {message}"
+    );
+}
+
+#[tokio::test]
 async fn the_push_commands_work_while_core_is_suspended() {
     let server = server().await;
     let client = signed_in(&server, "me").await;
@@ -308,7 +476,7 @@ async fn the_push_commands_work_while_core_is_suspended() {
         .expect("the fake has push configured");
     assert!(!key.is_empty());
 
-    let (p256dh, auth) = subscription_keys();
+    let (p256dh, auth, _) = subscription_keys();
     client
         .core
         .push_subscribe(ENDPOINT.into(), p256dh, auth, None)
@@ -352,7 +520,7 @@ async fn the_push_commands_need_a_signed_in_session() {
         "vapid key",
         client.core.push_vapid_key().await.expect_err("signed out"),
     );
-    let (p256dh, auth) = subscription_keys();
+    let (p256dh, auth, _) = subscription_keys();
     refused(
         "subscribe",
         client

@@ -8,7 +8,7 @@ use crate::{Inner, lock};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use base64::Engine as _;
@@ -43,14 +43,14 @@ async fn vapid_key(State(inner): State<Arc<Inner>>) -> Response {
 }
 
 /// `POST /api/push/subscribe`: `201` and `SuccessMessageDto`.
-async fn subscribe(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
+async fn subscribe(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes) -> Response {
     let dto = match typed::<SubscribePushDto>(&body) {
         Ok(dto) => dto,
         Err(response) => return response,
     };
-    let me = inner.scenario.me.id.clone();
+    let user_id = inner.user_of(super::bearer_token(&headers));
     lock(&inner.push).subscribe(Subscription {
-        user_id: me,
+        user_id,
         endpoint: dto.endpoint,
         p256dh: dto.keys.p256dh,
         auth: dto.keys.auth,
@@ -67,13 +67,13 @@ async fn subscribe(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
 
 /// `DELETE /api/push/unsubscribe`: `200` with the same body whether or not anything matched, as
 /// the backend's `deleteMany`.
-async fn unsubscribe(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
+async fn unsubscribe(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes) -> Response {
     let dto = match typed::<UnsubscribePushDto>(&body) {
         Ok(dto) => dto,
         Err(response) => return response,
     };
-    let me = inner.scenario.me.id.clone();
-    lock(&inner.push).unsubscribe(&me, &dto.endpoint);
+    let user_id = inner.user_of(super::bearer_token(&headers));
+    lock(&inner.push).unsubscribe(&user_id, &dto.endpoint);
     json_response(
         StatusCode::OK,
         json!({
@@ -84,8 +84,9 @@ async fn unsubscribe(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
 }
 
 /// `POST /__control/push_message`: encrypts a payload shaped like the backend's
-/// (`notifications.service.ts::sendPushNotification`) to the user's stored subscription, keeps
-/// both forms, and returns them:
+/// (`notifications.service.ts::sendPushNotification`) to a stored subscription, keeps both forms,
+/// and returns them. `userId` picks the subscriber, defaulting to the scenario's `me`; `endpoint`
+/// picks one of their subscriptions, defaulting to the last one registered:
 ///
 /// `{ "id", "endpoint", "ciphertext": base64url, "plaintext": base64url }`
 ///
@@ -103,9 +104,9 @@ pub(super) fn message_control(inner: &Arc<Inner>, request: &Value) -> Response {
         return invalid("channelId or directMessageGroupId is required");
     }
 
-    let me = inner.scenario.me.id.clone();
+    let user_id = field("userId").unwrap_or(&inner.scenario.me.id);
     let mut push = lock(&inner.push);
-    let Some(subscription) = push.subscription(&me, field("endpoint")).cloned() else {
+    let Some(subscription) = push.subscription(user_id, field("endpoint")).cloned() else {
         return invalid("no push subscription is stored for this user");
     };
 

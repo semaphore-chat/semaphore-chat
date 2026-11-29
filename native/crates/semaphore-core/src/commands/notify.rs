@@ -125,10 +125,13 @@ fn sound_to_wire(sound: NotifySound) -> NotificationSoundType {
 
 pub(crate) fn kind_from_wire(kind: &NotificationType) -> NotificationKind {
     match kind {
+        NotificationType::UserMention | NotificationType::SpecialMention => {
+            NotificationKind::Mention
+        }
         NotificationType::DirectMessage => NotificationKind::DirectMessage,
-        NotificationType::ChannelMessage => NotificationKind::ChannelMessage,
         NotificationType::ThreadReply => NotificationKind::ThreadReply,
-        _ => NotificationKind::Mention,
+        // The wire contract: a type this build doesn't know is a channel message.
+        _ => NotificationKind::ChannelMessage,
     }
 }
 
@@ -1250,6 +1253,37 @@ mod truncate_tests {
             truncate(&format!("{family}{flag}e\u{301}"), 3),
             format!("{family}{flag}e\u{301}")
         );
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::{NotificationType, kind_from_wire};
+    use crate::model::NotificationKind;
+
+    #[test]
+    fn every_wire_type_maps_to_its_notification_kind() {
+        let rows = [
+            (NotificationType::UserMention, NotificationKind::Mention),
+            (NotificationType::SpecialMention, NotificationKind::Mention),
+            (
+                NotificationType::DirectMessage,
+                NotificationKind::DirectMessage,
+            ),
+            (NotificationType::ThreadReply, NotificationKind::ThreadReply),
+            (
+                NotificationType::ChannelMessage,
+                NotificationKind::ChannelMessage,
+            ),
+            // The wire contract: a type from a newer server is a channel message.
+            (
+                NotificationType::Unknown("NEW_TYPE_FROM_A_NEWER_SERVER".into()),
+                NotificationKind::ChannelMessage,
+            ),
+        ];
+        for (wire, expected) in rows {
+            assert_eq!(kind_from_wire(&wire), expected, "{wire:?}");
+        }
     }
 }
 

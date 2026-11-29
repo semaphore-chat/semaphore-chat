@@ -112,12 +112,6 @@ pub fn decode_key(value: &str) -> Result<Vec<u8>, String> {
 /// The RFC 8291 `aes128gcm` body for `plaintext`, readable only with the subscription's private
 /// key: `salt | rs | idlen | as_public | ciphertext`.
 pub fn encrypt(ua_public: &[u8], auth_secret: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    if ua_public.len() != P256_PUBLIC_KEY || ua_public.first() != Some(&0x04) {
-        return Err("p256dh is not an uncompressed P-256 key".into());
-    }
-    if auth_secret.len() != AUTH_SECRET {
-        return Err("auth is not 16 bytes".into());
-    }
     let rng = rand::SystemRandom::new();
     let ephemeral = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng)
         .map_err(|_| "cannot generate the ephemeral key")?;
@@ -129,18 +123,53 @@ pub fn encrypt(ua_public: &[u8], auth_secret: &[u8], plaintext: &[u8]) -> Result
     let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, ua_public);
     let ecdh_secret = agreement::agree_ephemeral(ephemeral, &peer, |secret| secret.to_vec())
         .map_err(|_| "p256dh is not a P-256 point")?;
+    let mut salt = [0u8; 16];
+    rng.fill(&mut salt)
+        .map_err(|_| "cannot read the system random source")?;
+    encrypt_with(
+        &ecdh_secret,
+        ua_public,
+        &as_public,
+        auth_secret,
+        &salt,
+        plaintext,
+    )
+}
+
+/// The same body for caller-chosen inputs: the ECDH secret, the sender's public key and the salt.
+/// RFC 8291 Appendix A lists all of these, so a test can reproduce the RFC's example exactly.
+fn encrypt_with(
+    ecdh_secret: &[u8],
+    ua_public: &[u8],
+    as_public: &[u8],
+    auth_secret: &[u8],
+    salt: &[u8; 16],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if ua_public.len() != P256_PUBLIC_KEY || ua_public.first() != Some(&0x04) {
+        return Err("p256dh is not an uncompressed P-256 key".into());
+    }
+    if as_public.len() != P256_PUBLIC_KEY || as_public.first() != Some(&0x04) {
+        return Err("as_public is not an uncompressed P-256 key".into());
+    }
+    if auth_secret.len() != AUTH_SECRET {
+        return Err("auth is not 16 bytes".into());
+    }
+    if ecdh_secret.len() != 32 {
+        return Err("the ECDH secret is not 32 bytes".into());
+    }
+    if plaintext.len() + 17 > RECORD_SIZE as usize {
+        return Err("the payload does not fit one 4096-byte record".into());
+    }
 
     // RFC 8291: the key and nonce come from the auth secret and both public keys, then the salt.
     let mut auth_info = Vec::with_capacity(AUTH_INFO.len() + 2 * P256_PUBLIC_KEY);
     auth_info.extend_from_slice(AUTH_INFO);
     auth_info.extend_from_slice(ua_public);
-    auth_info.extend_from_slice(&as_public);
-    let prk_key = hkdf_extract(auth_secret, &ecdh_secret);
+    auth_info.extend_from_slice(as_public);
+    let prk_key = hkdf_extract(auth_secret, ecdh_secret);
     let ikm = hkdf_expand(&prk_key, &auth_info, 32);
-    let mut salt = [0u8; 16];
-    rng.fill(&mut salt)
-        .map_err(|_| "cannot read the system random source")?;
-    let prk = hkdf_extract(&salt, &ikm);
+    let prk = hkdf_extract(salt, &ikm);
     let cek = hkdf_expand(&prk, CEK_INFO, 16);
     let nonce = hkdf_expand(&prk, NONCE_INFO, 12);
 
@@ -161,10 +190,10 @@ pub fn encrypt(ua_public: &[u8], auth_secret: &[u8], plaintext: &[u8]) -> Result
     .map_err(|_| "cannot encrypt the payload")?;
 
     let mut body = Vec::with_capacity(16 + 4 + 1 + P256_PUBLIC_KEY + record.len());
-    body.extend_from_slice(&salt);
+    body.extend_from_slice(salt);
     body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
     body.push(as_public.len() as u8);
-    body.extend_from_slice(&as_public);
+    body.extend_from_slice(as_public);
     body.extend_from_slice(&record);
     Ok(body)
 }
@@ -255,7 +284,7 @@ mod tests {
         assert!(body.len() > 21 + P256_PUBLIC_KEY + 16, "a truncated body");
         let salt = &body[..16];
         let rs = u32::from_be_bytes(body[16..20].try_into().ok()?);
-        assert_eq!(rs, RECORD_SIZE, "the fake always pads to 4096");
+        assert_eq!(rs, RECORD_SIZE, "rs is the backend's 4096");
         let idlen = body[20] as usize;
         assert_eq!(
             idlen, P256_PUBLIC_KEY,
@@ -322,6 +351,83 @@ mod tests {
         assert_eq!(
             decrypt(&ecdh, &public, &auth, &body).expect("the subscription decrypts it"),
             plaintext
+        );
+    }
+
+    /// RFC 8291 Appendix A's inputs, intermediate values and final body, base64url without
+    /// padding (the RFC's whitespace removed).
+    #[test]
+    fn rfc8291_appendix_a_encrypts_to_the_appendix_body() {
+        let ua_public = decode_key(
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        )
+        .unwrap();
+        let as_public = decode_key(
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+        )
+        .unwrap();
+        let auth_secret = decode_key("BTBZMqHH6r4Tts7J_aSIgg").unwrap();
+        let salt: [u8; 16] = decode_key("DGv6ra1nlYgDCS1FRnbzlw")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let ecdh_secret = decode_key("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs").unwrap();
+
+        let body = encrypt_with(
+            &ecdh_secret,
+            &ua_public,
+            &as_public,
+            &auth_secret,
+            &salt,
+            b"When I grow up, I want to be a watermelon",
+        )
+        .expect("the RFC's inputs");
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(&body),
+            "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml\
+             mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT\
+             pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+        );
+
+        let prk_key = hkdf_extract(&auth_secret, &ecdh_secret);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(prk_key),
+            "Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k"
+        );
+        let mut auth_info = AUTH_INFO.to_vec();
+        auth_info.extend_from_slice(&ua_public);
+        auth_info.extend_from_slice(&as_public);
+        let ikm = hkdf_expand(&prk_key, &auth_info, 32);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(&ikm),
+            "S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg"
+        );
+        let prk = hkdf_extract(&salt, &ikm);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(prk),
+            "09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc"
+        );
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(hkdf_expand(&prk, CEK_INFO, 16)),
+            "oIhVW04MRdy2XN9CiKLxTg"
+        );
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(hkdf_expand(&prk, NONCE_INFO, 12)),
+            "4h_95klXJ5E_qnoN"
+        );
+    }
+
+    #[test]
+    fn encrypt_refuses_a_payload_that_does_not_fit_one_record() {
+        let (_, public, auth) = subscription();
+        let largest = vec![b'x'; RECORD_SIZE as usize - 17];
+        assert!(encrypt(&public, &auth, &largest).is_ok(), "exactly 4096");
+
+        let mut too_large = largest;
+        too_large.push(b'x');
+        assert_eq!(
+            encrypt(&public, &auth, &too_large).unwrap_err(),
+            "the payload does not fit one 4096-byte record"
         );
     }
 

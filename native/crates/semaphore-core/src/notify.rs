@@ -51,7 +51,8 @@ pub const MAX_PUSH_PAYLOAD_BYTES: usize = 4096;
 /// The title and body are never logged.
 ///
 /// The push carries no notification settings, so `sound` is [`decide`]'s choice by kind with the
-/// server's defaults; the host may still silence it.
+/// server's defaults: the receiving host must honour the user's sound-off setting, because the
+/// payload's kind-based sound ignores it.
 pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
     if bytes.len() > MAX_PUSH_PAYLOAD_BYTES {
         return None;
@@ -107,8 +108,8 @@ fn pushed_str<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// `data.type`, the Prisma `NotificationType`. Every value the backend has maps to its kind; a
-/// value this build doesn't know is a channel message, as [`decide`] treats a new type.
+/// `data.type`, the Prisma `NotificationType`. Every value the backend has maps to its kind;
+/// wire-contract rule: an unknown type is a channel message.
 fn kind_from_push(data: &Value) -> NotificationKind {
     match data.get("type").and_then(Value::as_str) {
         Some("DIRECT_MESSAGE") => NotificationKind::DirectMessage,
