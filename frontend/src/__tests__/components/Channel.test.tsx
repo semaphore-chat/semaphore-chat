@@ -185,7 +185,7 @@ describe('Channel', () => {
 
     await waitFor(() => {
       expect(mockJoinVoiceChannel).toHaveBeenCalledWith(
-        'vc-1', 'voice', 'c1', false, expect.any(String)
+        'vc-1', 'voice', 'c1', false, expect.any(String), undefined
       );
     });
   });

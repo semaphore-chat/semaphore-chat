@@ -313,7 +313,7 @@ describe('CommunityLeft (connected)', () => {
     serve();
     const { user } = renderLeft();
     await user.click(await screen.findByRole('button', { name: 'Join Squad Up' }));
-    expect(mocks.joinVoiceChannel).toHaveBeenCalledWith('vc-squad', 'Squad Up', 'c-1', false, CREATED);
+    expect(mocks.joinVoiceChannel).toHaveBeenCalledWith('vc-squad', 'Squad Up', 'c-1', false, CREATED, undefined);
     expect(location).toBe('/community/c-1');
   });
 

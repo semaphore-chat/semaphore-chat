@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useVoiceRecovery } from '../../hooks/useVoiceRecovery';
+import { useRecoveryPending, setRecoveryPending } from '../../data/voiceRecovery';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import type { SavedVoiceConnection } from '../../features/voice/voiceActions';
 
@@ -87,5 +88,56 @@ describe('useVoiceRecovery — whose connection', () => {
     mockSaved = { ...base };
     renderHook(() => useVoiceRecovery());
     await waitFor(() => expect(mockJoin).toHaveBeenCalled());
+  });
+});
+
+/** `Promise.withResolvers` is ES2024; the app targets ES2020. */
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('useVoiceRecovery — recovery pending', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setRecoveryPending(null);
+  });
+
+  it("pending from the attempt's start until it settles", async () => {
+    mockSaved = { ...base };
+    const attempt = deferred();
+    mockJoin.mockReturnValueOnce(attempt.promise);
+    const { result } = renderHook(() => ({
+      recovery: useVoiceRecovery(),
+      pending: useRecoveryPending('ch-1'),
+    }));
+
+    await waitFor(() => expect(mockJoin).toHaveBeenCalled());
+    expect(result.current.pending).toBe(true);
+    expect(result.current.recovery.isRecovering).toBe(true);
+
+    attempt.resolve();
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.recovery.isRecovering).toBe(false);
+  });
+
+  it('clears pending when the attempt fails', async () => {
+    mockSaved = { ...base };
+    const attempt = deferred();
+    mockJoin.mockReturnValueOnce(attempt.promise);
+    const { result } = renderHook(() => ({
+      recovery: useVoiceRecovery(),
+      pending: useRecoveryPending('ch-1'),
+    }));
+
+    await waitFor(() => expect(result.current.pending).toBe(true));
+    attempt.reject(new Error('nope'));
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.recovery.recoveryError).toBe('nope');
   });
 });

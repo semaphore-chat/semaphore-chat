@@ -185,7 +185,23 @@ describe('useJoinVoiceRoom', () => {
     const { result } = renderHook(() => useJoinVoiceRoom(), { wrapper });
 
     await expect(result.current(room)).resolves.toBe('joined');
-    expect(voice.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, room.createdAt);
+    expect(voice.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, room.createdAt, undefined);
+  });
+
+  it('join muted passes { startMuted: true }', async () => {
+    voice.joinVoiceChannel.mockResolvedValue(undefined);
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useJoinVoiceRoom(), { wrapper });
+
+    await expect(result.current(room, undefined, { startMuted: true })).resolves.toBe('joined');
+    expect(voice.joinVoiceChannel).toHaveBeenCalledWith(
+      'vc-1',
+      'Squad Up',
+      'c-1',
+      false,
+      room.createdAt,
+      { startMuted: true },
+    );
   });
 
   it('uses the given community over the channel’s own', async () => {
@@ -193,7 +209,7 @@ describe('useJoinVoiceRoom', () => {
     const { wrapper } = setup();
     const { result } = renderHook(() => useJoinVoiceRoom(), { wrapper });
     await result.current({ ...room, isPrivate: true }, 'c-route');
-    expect(voice.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-route', true, room.createdAt);
+    expect(voice.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-route', true, room.createdAt, undefined);
   });
 
   it('a second tap while the first join runs starts no second join', async () => {
