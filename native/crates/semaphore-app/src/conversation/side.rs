@@ -6,7 +6,7 @@ use gpui_kit::*;
 use semaphore_core::model::{Conversation, ListOp, LoadState, MessageRow, SearchScope, ViewKey};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::composer::{Composer, ComposerConfig, ComposerMode};
-use semaphore_ui::kit::on_core_event;
+use semaphore_ui::kit::{WidthRange, on_core_event};
 use semaphore_ui::messages::{ListStatus, MessageList};
 use semaphore_ui::panel::{
     PinsPanel, PinsPanelEvent, SearchPanel, SearchPanelEvent, SearchResults, SearchScopeChoice,
@@ -63,6 +63,8 @@ pub(crate) struct ThreadView {
     pub composer: Entity<Composer>,
     /// Every row in the list, in list order, as core sent them.
     pub rows: Vec<MessageRow>,
+    /// The channel's loaded rows had the parent when the thread opened (not a stand-in at row 0).
+    pub parent_loaded: bool,
     /// The server's reply count (`ThreadInfo`), for the separator under the parent.
     pub reply_count: u32,
     /// A reply to tint once it arrives (a jump to a thread reply).
@@ -143,6 +145,16 @@ pub(crate) fn replies_label(count: u32) -> String {
         1 => "1 reply".to_owned(),
         n => format!("{n} replies"),
     }
+}
+
+/// What a retry opens when the thread's parent is not loaded: the channel at the parent's
+/// message, so its rows land and [`ConversationPane::parent_changed`] fills row 0.
+fn retry_parent_target(
+    parent_loaded: bool,
+    in_conversation: &Conversation,
+    parent_id: &str,
+) -> Option<(Conversation, String)> {
+    (!parent_loaded).then(|| (in_conversation.clone(), parent_id.to_owned()))
 }
 
 /// Row 0 while the channel's rows don't have the parent yet: core's reply ops still need a row
@@ -580,7 +592,7 @@ impl ConversationPane {
         let pane = {
             let (list, input): (AnyView, AnyView) = (list.clone().into(), composer.clone().into());
             cx.new(|cx| {
-                let mut pane = ThreadPane::new(list, input);
+                let mut pane = ThreadPane::new(list, input, cx);
                 pane.set_info(info, cx);
                 pane.set_parent_loaded(parent_loaded, cx);
                 pane.set_channel(channel, cx);
@@ -602,6 +614,7 @@ impl ConversationPane {
             list,
             composer,
             rows: vec![parent],
+            parent_loaded,
             reply_count,
             flash: None,
             from_result: None,
@@ -610,6 +623,13 @@ impl ConversationPane {
         });
         self.apply_permissions(cx);
         self.sync_side(cx);
+        // A phone shows the thread as a cover: the caret goes into it, as into a screen.
+        if WidthRange::current(window).is_phone()
+            && let Some(thread) = &self.thread
+        {
+            let composer = thread.composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        }
         let core = self.core.clone();
         let opening = conversation.clone();
         self.exec.run(
@@ -690,6 +710,21 @@ impl ConversationPane {
             ThreadPaneEvent::Retry => {
                 self.core.retry_failed();
                 self.refresh_thread_info(&parent_id, cx);
+                // The replies come back from core's own retry; a parent the channel had not
+                // loaded needs the channel opened at it, which sends its rows and fills row 0.
+                let target = self.thread.as_ref().and_then(|thread| {
+                    retry_parent_target(
+                        thread.parent_loaded,
+                        &thread.in_conversation,
+                        &thread.parent_id,
+                    )
+                });
+                if let Some((conversation, message_id)) = target {
+                    let core = self.core.clone();
+                    self.command("loading the original message", window, cx, async move {
+                        core.open_conversation_at(conversation, message_id).await
+                    });
+                }
             }
             ThreadPaneEvent::Close => self.close_thread(window, cx),
         }
@@ -793,6 +828,7 @@ impl ConversationPane {
         };
         parent.seq = THREAD_PARENT_SEQ;
         if thread.rows.first() == Some(&parent) {
+            thread.parent_loaded = true;
             thread
                 .pane
                 .update(cx, |pane, cx| pane.set_parent_loaded(true, cx));
@@ -810,6 +846,7 @@ impl ConversationPane {
                 first.clone_from(&parent);
             }
         }
+        thread.parent_loaded = true;
         thread
             .pane
             .update(cx, |pane, cx| pane.set_parent_loaded(true, cx));
@@ -820,7 +857,20 @@ impl ConversationPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::OpenHow;
+    use crate::files::{AppMedia, FileStore, PreviewFetcher};
+    use crate::runtime::{Activity, Exec};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, size,
+    };
+    use semaphore_core::model::ThreadInfo;
+    use semaphore_core::platform::{Clock, EventSink};
+    use semaphore_ui::messages::TimeFormat;
+    use std::cell::RefCell;
     use std::prelude::rust_2024::test;
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn row(seq: i64, id: &str) -> MessageRow {
         MessageRow {
@@ -945,5 +995,308 @@ mod tests {
         assert_eq!(replies_label(0), "No replies yet");
         assert_eq!(replies_label(1), "1 reply");
         assert_eq!(replies_label(7), "7 replies");
+    }
+
+    #[test]
+    fn a_retry_with_the_parent_missing_opens_the_channel_at_it() {
+        let channel = Conversation::Channel { id: "ch".into() };
+        assert_eq!(
+            retry_parent_target(false, &channel, "p"),
+            Some((channel.clone(), "p".to_owned()))
+        );
+        assert_eq!(retry_parent_target(true, &channel, "p"), None);
+    }
+
+    // ---- The pane itself, in a window: focus, Escape, and core's ops on a thread. ----
+
+    struct FixedClock;
+
+    impl Clock for FixedClock {
+        fn now_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    struct NoEvents;
+
+    impl EventSink for NoEvents {
+        fn on_event(&self, _: CoreEvent) {}
+    }
+
+    struct PaneRig {
+        window: AnyWindowHandle,
+        pane: Entity<ConversationPane>,
+        /// The net runtime every `Exec` command needs, kept alive for the test.
+        _runtime: tokio::runtime::Runtime,
+        /// The other end of the media fetcher's wake-up channel.
+        _arrived: async_channel::Receiver<()>,
+    }
+
+    fn pane_rig(cx: &mut TestAppContext, width: f32) -> PaneRig {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            semaphore_ui::theme::init(cx);
+            semaphore_ui::messages::init(cx);
+        });
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("net runtime");
+        let core = Arc::new(Core::new(Arc::new(FixedClock), Arc::new(NoEvents)));
+        let exec = Exec::new(runtime.handle().clone(), Arc::new(Activity::default()));
+        let (arrived, arrived_rx) = async_channel::unbounded();
+        let media = Rc::new(AppMedia {
+            core: core.clone(),
+            exec: exec.clone(),
+            store: Arc::new(FileStore::default()),
+            previews: Arc::new(PreviewFetcher::new(false)),
+            arrived,
+            community: RefCell::new(None),
+        });
+        let open_attachment: super::super::OpenAttachment = Rc::new(|_, _: OpenHow, _, _| {});
+        let server_url: super::super::ServerUrl = Rc::new(|| None);
+        let (window, pane) = cx.update(|cx| {
+            let mut made = None;
+            let handle = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(width), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let pane = cx.new(|cx| {
+                        ConversationPane::new(
+                            core.clone(),
+                            exec.clone(),
+                            TimeFormat::fixed(0),
+                            false,
+                            media.clone(),
+                            None,
+                            open_attachment.clone(),
+                            server_url.clone(),
+                            window,
+                            cx,
+                        )
+                    });
+                    made = Some(pane.clone());
+                    pane
+                },
+            )
+            .expect("window");
+            (handle.0, made.expect("built"))
+        });
+        PaneRig {
+            window,
+            pane,
+            _runtime: runtime,
+            _arrived: arrived_rx,
+        }
+    }
+
+    impl PaneRig {
+        fn draw(&self, cx: &mut TestAppContext) {
+            cx.update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+            })
+            .expect("window");
+            cx.run_until_parked();
+        }
+
+        fn start(
+            &self,
+            cx: &mut TestAppContext,
+            conversation: Conversation,
+            rows: Vec<MessageRow>,
+        ) {
+            self.pane.update(cx, |pane, _| {
+                pane.conversation = Some(conversation);
+                pane.rows = rows;
+            });
+        }
+
+        fn open_thread(&self, cx: &mut TestAppContext, parent_id: &str, channel: Conversation) {
+            cx.update_window(self.window, |_, window, cx| {
+                self.pane.update(cx, |pane, cx| {
+                    pane.open_thread_in(parent_id.to_owned(), channel, window, cx)
+                });
+            })
+            .expect("window");
+        }
+
+        fn send_core(&self, cx: &mut TestAppContext, event: CoreEvent) {
+            self.pane.update(cx, |pane, cx| pane.on_core(&event, cx));
+        }
+
+        /// The thread's info is core's (Loading without a server): make it ready so the list and
+        /// the composer are the ones a loaded thread draws.
+        fn thread_ready(&self, cx: &mut TestAppContext) {
+            let pane = self
+                .pane
+                .read_with(cx, |pane, _| {
+                    pane.thread.as_ref().map(|thread| thread.pane.clone())
+                })
+                .expect("the thread is open");
+            pane.update(cx, |pane, cx| {
+                pane.set_info(
+                    ThreadInfo {
+                        state: LoadState::Ready,
+                        ..ThreadInfo::default()
+                    },
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn channel() -> Conversation {
+        Conversation::Channel { id: "ch".into() }
+    }
+
+    fn thread_conversation() -> Conversation {
+        Conversation::Thread {
+            parent_message_id: "p".into(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_phone_thread_takes_the_caret_and_escape_closes_it(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 390.);
+        let channel = channel();
+        rig.start(cx, channel.clone(), vec![row(1, "p")]);
+        rig.draw(cx);
+        rig.open_thread(cx, "p", channel);
+        rig.thread_ready(cx);
+        rig.draw(cx);
+        rig.draw(cx);
+        let focused = cx
+            .update_window(rig.window, |_, window, cx| {
+                rig.pane
+                    .read(cx)
+                    .thread
+                    .as_ref()
+                    .expect("the thread is open")
+                    .pane
+                    .read(cx)
+                    .has_focus(window, cx)
+            })
+            .expect("window");
+        assert!(focused, "the thread's composer has the caret on a phone");
+
+        cx.simulate_keystrokes(rig.window, "escape");
+        rig.draw(cx);
+        assert_eq!(
+            rig.pane.read_with(cx, |pane, _| pane.side_panel_kind()),
+            "none",
+            "Escape closes the thread"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn up_in_a_thread_with_no_replies_edits_nothing(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let channel = channel();
+        let mut parent = row(1, "p");
+        parent.mine = true;
+        rig.start(cx, channel.clone(), vec![parent]);
+        rig.draw(cx);
+        rig.open_thread(cx, "p", channel);
+        rig.thread_ready(cx);
+        rig.draw(cx);
+        rig.draw(cx);
+
+        cx.simulate_keystrokes(rig.window, "up");
+        rig.draw(cx);
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None,
+            "the parent is not the thread composer's to edit"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_follows_reply_ops_and_the_parents_changes(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let channel = channel();
+        rig.start(cx, channel.clone(), vec![row(1, "p")]);
+        rig.draw(cx);
+        rig.open_thread(cx, "p", channel.clone());
+        rig.draw(cx);
+
+        // Core resets the thread to its replies...
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: thread_conversation(),
+                ops: vec![ListOp::Reset {
+                    rows: vec![row(10, "r1"), row(11, "r2")],
+                }],
+            },
+        );
+        // ...and the channel's rows change above, below, and at the parent.
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: channel.clone(),
+                ops: vec![ListOp::Insert {
+                    index: 0,
+                    rows: vec![row(2, "zero")],
+                }],
+            },
+        );
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: channel.clone(),
+                ops: vec![ListOp::Insert {
+                    index: 2,
+                    rows: vec![row(3, "last")],
+                }],
+            },
+        );
+        let mut edited = row(1, "p");
+        edited.display = "edited parent".into();
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: channel,
+                ops: vec![ListOp::Replace {
+                    index: 1,
+                    rows: vec![edited],
+                }],
+            },
+        );
+        rig.draw(cx);
+
+        let (rows, seq, display, replies) = rig.pane.read_with(cx, |pane, _| {
+            let thread = pane.thread.as_ref().expect("the thread is open");
+            (
+                thread
+                    .rows
+                    .iter()
+                    .map(|row| row.id.clone().unwrap_or_default())
+                    .collect::<Vec<_>>(),
+                thread.rows[0].seq,
+                thread.rows[0].display.clone(),
+                pane.thread_rows().len(),
+            )
+        });
+        assert_eq!(rows, ["p", "r1", "r2"], "the parent stays row 0");
+        assert_eq!(seq, THREAD_PARENT_SEQ);
+        assert_eq!(display, "edited parent");
+        assert_eq!(replies, 2);
+        let list = rig
+            .pane
+            .read_with(cx, |pane, _| pane.thread_list().cloned())
+            .expect("the thread's list");
+        assert_eq!(list.read_with(cx, |list, _| list.row_count()), 3);
+        assert_eq!(
+            list.read_with(cx, |list, _| list.separator_after()),
+            Some((THREAD_PARENT_SEQ, "2 replies".to_owned()))
+        );
     }
 }

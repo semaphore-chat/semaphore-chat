@@ -421,10 +421,14 @@ impl ConversationPane {
         cx.notify();
     }
 
-    /// Up in an empty composer: the newest message of mine that can be edited, in that list.
+    /// Up in an empty composer: the newest message of mine that can be edited, in that list. In a
+    /// thread that is its replies: row 0 is the channel's parent, which this composer can't edit.
     fn edit_last(&mut self, which: Which, window: &mut Window, cx: &mut Context<Self>) {
-        let newest = self
-            .rows_of(which)
+        let rows = match which {
+            Which::Thread => self.thread_rows(),
+            Which::Main => self.rows_of(Which::Main),
+        };
+        let newest = rows
             .iter()
             .rev()
             .find(|row| {

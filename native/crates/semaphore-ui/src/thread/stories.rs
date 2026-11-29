@@ -130,7 +130,7 @@ fn pane(
     let list = list(parent_row(), reply_rows, count, cx);
     let composer = composer(window, cx);
     let pane = cx.new(|cx| {
-        let mut pane = ThreadPane::new(list, composer);
+        let mut pane = ThreadPane::new(list, composer, cx);
         pane.set_channel(Some("#general".into()), cx);
         pane.set_info(info, cx);
         pane
@@ -145,7 +145,7 @@ pub(crate) fn in_shell(window: &mut Window, cx: &mut App) -> AnyView {
     let list = list(parent_row(), reply_rows, count, cx);
     let composer = composer(window, cx);
     cx.new(|cx| {
-        let mut pane = ThreadPane::new(list, composer);
+        let mut pane = ThreadPane::new(list, composer, cx);
         pane.set_channel(Some("#general".into()), cx);
         pane.set_info(ready(true, count), cx);
         pane
@@ -198,6 +198,20 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("thread-loading", |_, window, cx| {
             pane(ThreadInfo::default(), Vec::new(), window, cx)
+        }),
+        // The replies and the composer stay while the channel's copy of the parent is missing.
+        Story::new("thread-parent-not-loaded", |_, window, cx| {
+            let count = replies().len() as u32;
+            let list = list(parent_row(), replies(), count, cx);
+            let composer = composer(window, cx);
+            let pane = cx.new(|cx| {
+                let mut pane = ThreadPane::new(list, composer, cx);
+                pane.set_channel(Some("#general".into()), cx);
+                pane.set_info(ready(true, count), cx);
+                pane.set_parent_loaded(false, cx);
+                pane
+            });
+            framed(pane.into(), cx)
         }),
         Story::new("thread-missing-parent", |_, window, cx| {
             pane(failed("NOT_FOUND"), Vec::new(), window, cx)

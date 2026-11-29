@@ -45,17 +45,25 @@ pub struct ThreadPane {
     parent_loaded: bool,
     /// "#general", for the heading's "in #general" and Back's name. None until known.
     channel: Option<SharedString>,
+    /// The pane's own handle, so the app can tell whether the caret is in it (a phone's cover).
+    focus: FocusHandle,
 }
 
 impl ThreadPane {
-    pub fn new(list: AnyView, composer: AnyView) -> Self {
+    pub fn new(list: AnyView, composer: AnyView, cx: &mut Context<Self>) -> Self {
         Self {
             list,
             composer,
             info: ThreadInfo::default(),
             parent_loaded: true,
             channel: None,
+            focus: cx.focus_handle(),
         }
+    }
+
+    /// Whether the caret is on something in this pane (its list, its composer, its buttons).
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     /// `Core::thread_info`, read again on `ViewChanged { Thread }`.
@@ -64,9 +72,9 @@ impl ThreadPane {
         cx.notify();
     }
 
-    /// Whether the parent's row is known. False shows the parent error in the list's place:
-    /// core reads the message through the channel's rows, so a jump into a channel still loading
-    /// has no parent to draw for a moment.
+    /// Whether the parent's row is known. False shows the parent error as a placeholder over the
+    /// list, which keeps the replies and the composer: core reads the message through the
+    /// channel's rows, so a jump into a channel still loading has no parent to draw for a moment.
     pub fn set_parent_loaded(&mut self, loaded: bool, cx: &mut Context<Self>) {
         if self.parent_loaded != loaded {
             self.parent_loaded = loaded;
@@ -248,19 +256,6 @@ impl ThreadPane {
                     }))
                     .into_any_element(),
             ),
-            LoadState::Ready if !self.parent_loaded => Some(
-                div()
-                    .id("thread-parent-error")
-                    .test_support()
-                    .child(error_block(
-                        "thread-parent-retry",
-                        "Couldn't load the original message",
-                        "Check your connection and try again.",
-                        cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
-                        cx,
-                    ))
-                    .into_any_element(),
-            ),
             LoadState::Ready => None,
         }
     }
@@ -275,9 +270,33 @@ impl Render for ThreadPane {
         let (canvas, paper) = (sem.background_default, sem.paper);
         let state = self.state(cx);
         let interactive = state.is_none();
+        let parent_missing = interactive && !self.parent_loaded;
         let mut pane = ChatPane::new("thread-chat").header(self.header(touch, cx));
         pane = match state {
             Some(state) => pane.state(state),
+            // A parent the channel has not loaded yet is a row-shaped placeholder over the list:
+            // the replies and the composer stay there, whatever the parent is doing.
+            None if parent_missing => pane.list(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("thread-parent-error")
+                            .test_support()
+                            .flex_shrink_0()
+                            .child(error_block(
+                                "thread-parent-retry",
+                                "Couldn't load the original message",
+                                "Check your connection and try again.",
+                                cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
+                                cx,
+                            )),
+                    )
+                    .child(div().flex_1().min_h_0().child(self.list.clone())),
+            ),
             None => pane.list(self.list.clone()),
         };
         if interactive {
@@ -300,6 +319,7 @@ impl Render for ThreadPane {
             .flex_col()
             .overflow_hidden()
             .bg(canvas)
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(pane)
     }

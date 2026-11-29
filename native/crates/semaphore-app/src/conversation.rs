@@ -988,6 +988,17 @@ impl Render for ConversationPane {
             .then(|| self.thread.as_ref().map(|thread| thread.pane.clone()))
             .flatten()
             .map(Into::into);
+        // A phone's thread is the screen: whenever the cover is up and the caret is not in it
+        // (a width change into phone width left it in the channel), it goes to the composer.
+        let focus_thread = self.thread.as_ref().and_then(|thread| {
+            (WidthRange::current(window).is_phone() && !thread.pane.read(cx).has_focus(window, cx))
+                .then(|| thread.composer.clone())
+        });
+        if let Some(composer) = focus_thread {
+            window.defer(cx, move |window, cx| {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            });
+        }
         let pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
             .composer(composer)

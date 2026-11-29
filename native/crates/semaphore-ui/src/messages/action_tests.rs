@@ -452,6 +452,37 @@ fn closing_a_thread_with_no_replies_gives_focus_to_its_reply_action(cx: &mut Tes
     assert!(focused, "the \"Reply in thread\" action takes focus back");
 }
 
+/// On a phone the toolbar is one "More actions" button, not "Reply in thread" (that lives in the
+/// sheet): closing a thread opened from the action gives focus to the row itself, which is drawn.
+#[gpui_kit::test]
+fn closing_a_thread_at_a_phone_width_with_the_pointer_focuses_the_row(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    cx.simulate_resize(size(px(390.), px(800.)));
+    draw(cx);
+    draw(cx);
+    let at = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 3, byte: 1 }))
+        .expect("row 3 is painted");
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    draw(cx);
+    let message_id = id(3);
+    view.update_in(cx, |list, window, cx| {
+        assert!(list.focus_thread_opener(&message_id, false, window, cx));
+    });
+    draw(cx);
+    draw(cx);
+    let handle = view
+        .read_with(cx, |view, _| {
+            view.shared.row_focus.borrow().get(&3).cloned()
+        })
+        .expect("the row has a focus handle");
+    let focused = cx.update(|window, _| handle.is_focused(window));
+    assert!(
+        focused,
+        "the row takes focus: the action is in a sheet, not a button"
+    );
+}
+
 #[gpui_kit::test]
 fn hovering_a_reaction_asks_who_reacted_once(cx: &mut TestAppContext) {
     let (view, cx, events) = open(cx);

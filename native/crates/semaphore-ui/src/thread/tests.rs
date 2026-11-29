@@ -52,7 +52,7 @@ fn rig(cx: &mut TestAppContext, info: ThreadInfo, width: f32) -> Rig {
                 let slot = |cx: &mut App| -> AnyView { cx.new(|_| Slot).into() };
                 let (list, composer) = (slot(cx), slot(cx));
                 let pane = cx.new(|cx| {
-                    let mut pane = ThreadPane::new(list, composer);
+                    let mut pane = ThreadPane::new(list, composer, cx);
                     pane.set_channel(Some("#general".into()), cx);
                     pane.set_info(info, cx);
                     pane
@@ -178,7 +178,11 @@ fn a_parent_the_channel_has_not_loaded_is_an_error_not_an_empty_row(cx: &mut Tes
             .update(cx, |pane, cx| pane.set_parent_loaded(false, cx))
     });
     assert!(rig.has(cx, "thread-parent-error"));
-    assert!(!rig.has(cx, "thread-composer"), "nothing to reply to yet");
+    assert!(rig.has(cx, "thread-chat"), "the list is beside the error");
+    assert!(
+        rig.has(cx, "thread-composer"),
+        "the replies stay replyable while the parent loads"
+    );
     rig.with(cx, |window, cx| window.click("thread-parent-retry", cx));
     assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Retry]);
 }
@@ -297,7 +301,7 @@ fn escape_rig(cx: &mut TestAppContext, with_composer: bool) -> EscapeRig {
                     cx.new(|_| Slot).into()
                 };
                 let pane = cx.new(|cx| {
-                    let mut pane = ThreadPane::new(replies.clone().into(), input);
+                    let mut pane = ThreadPane::new(replies.clone().into(), input, cx);
                     pane.set_channel(Some("#general".into()), cx);
                     pane.set_info(ready(true, 1), cx);
                     pane

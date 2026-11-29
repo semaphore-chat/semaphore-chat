@@ -627,9 +627,18 @@ impl MessageList {
             let rows = self.shared.rows.borrow();
             rows.iter()
                 .find(|row| row.id.as_deref() == Some(message_id))
-                .map(|row| (row.seq, row.reply_count))
+                .map(|row| {
+                    let permissions = self.shared.permissions.get();
+                    // The toolbar's "Reply in thread" is what takes focus back: at a phone's
+                    // width with the pointer it is a sheet, which the button doesn't open.
+                    let drawn = permissions.threads
+                        && super::actions::message_actions(row, permissions)
+                            .contains(&MessageAction::Thread)
+                        && !(self.shared.phone.get() && !window.last_input_was_keyboard());
+                    (row.seq, row.reply_count, drawn)
+                })
         };
-        let Some((seq, reply_count)) = found else {
+        let Some((seq, reply_count, action)) = found else {
             return false;
         };
         if let Some(ix) = self.shared.rows.borrow().index_of(seq) {
@@ -638,7 +647,6 @@ impl MessageList {
         self.shared.roving.set(Some(seq));
         self.sync_focusable_row(cx);
         let footer = reply_count > 0 && self.shared.thread_footers.get();
-        let action = self.shared.permissions.get().threads;
         let use_footer = (from_replies && footer) || (!from_replies && !action && footer);
         let handle = if use_footer {
             self.shared.thread_footer_focus(seq, cx)
@@ -647,6 +655,9 @@ impl MessageList {
             self.shared.opener_for.set(Some(seq));
             self.shared.thread_action_focus(seq, cx)
         } else {
+            // Neither control is drawn: the row takes focus, and `recover_focus` keeps it there
+            // if the frame is yet to draw the row's handle.
+            self.shared.focus_row.set(Some(seq));
             self.shared.row_focus(seq, cx).handle
         };
         window.focus(&handle, cx);
