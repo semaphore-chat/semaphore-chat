@@ -14,6 +14,8 @@ import { LAST_COMMUNITY_KEY, rememberLastCommunity, readLastCommunity } from '..
 import { STORAGE_KEY } from '../../theme/constants';
 import { knownVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { createTestQueryClient } from '../test-utils';
+import { forgetSettingsReturn, noteSettingsEntry, settingsReturnPath } from '../../shell/lounge/screens/settings/sections';
+import { forgetRouteMemory, notePathname } from '../../shell/routeMemory';
 
 beforeEach(() => {
   localStorage.clear();
@@ -61,6 +63,17 @@ describe('clearShellSessionState', () => {
     expect(knownVoiceChannels().has('v-1')).toBe(true);
     clearShellSessionState(createTestQueryClient());
     expect(knownVoiceChannels().size).toBe(0);
+  });
+
+  it("forgets where user settings were opened from, so the next user's Back does not use it", () => {
+    forgetRouteMemory();
+    forgetSettingsReturn();
+    notePathname('/community/c-1/channel/ch-1');
+    notePathname('/settings/appearance');
+    noteSettingsEntry();
+    expect(settingsReturnPath()).toBe('/community/c-1/channel/ch-1');
+    clearShellSessionState(createTestQueryClient());
+    expect(settingsReturnPath()).toBe('/');
   });
 
   it('keeps the preview on a page load that finds no session (a link opened before signing in)', () => {

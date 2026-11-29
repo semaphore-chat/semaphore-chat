@@ -28,6 +28,8 @@ export interface AppearanceSettings {
   /** The chosen mode (what "Light" / "Dark" shows), whether or not "match system" overrides it. */
   mode: ModeName;
   matchSystem: boolean;
+  /** The mode in effect: the OS preference while "match system" is on, the chosen mode otherwise. */
+  effectiveMode: ModeName;
   /** Lower-case `#rrggbb`. */
   baseColor: string;
   intensity: IntensityName;
@@ -47,11 +49,12 @@ export interface AppearanceSettings {
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server and both shells see one set of settings.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
+  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
     useTheme();
   return {
     mode: settings.mode,
     matchSystem,
+    effectiveMode,
     baseColor,
     intensity: settings.intensity,
     setMode,

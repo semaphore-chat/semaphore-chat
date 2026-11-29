@@ -12,7 +12,7 @@ import { useEffect, startTransition, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { usePrivacySettings } from '../../../data/privacySettings';
-import type { LoungeParams, LoungeScreenProps, SettingsScreen } from '../screen';
+import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { AppearanceSection } from './settings/AppearanceSection';
 import { PrivacySection } from './settings/PrivacySection';
@@ -28,10 +28,18 @@ import {
   userSettingsPath,
 } from './settings/sections';
 
-/** Leaves settings to where they were opened from. */
+/**
+ * Leaves settings to where they were opened from. With unsaved changes in a section's footer it stays and flags the
+ * footer instead, as Discord's settings do.
+ */
 function useLeaveSettings(): () => void {
   const navigate = useNavigate();
+  const { hasFooter, flagFooter } = useSettingsChrome();
   return () => {
+    if (hasFooter) {
+      flagFooter();
+      return;
+    }
     const to = settingsReturnPath();
     forgetSettingsReturn();
     startTransition(() => void navigate(to));
@@ -40,7 +48,13 @@ function useLeaveSettings(): () => void {
 
 function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
   const navigate = useNavigate();
+  const { hasFooter, flagFooter } = useSettingsChrome();
   const leave = useLeaveSettings();
+  /** Goes to a settings path, unless unsaved changes hold the section. */
+  const go = (to: string) => {
+    if (hasFooter) flagFooter();
+    else startTransition(() => void navigate(to));
+  };
   const { supported: privacy } = usePrivacySettings();
   const phone = useWidthRange() === 'phone';
   // After the frame noted this path (its layout effect), so the path before it is where settings were opened from.
@@ -62,14 +76,14 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
           primary={section.name}
           selected={chosen && section.id === current.id}
           chevron={phone}
-          onClick={() => startTransition(() => void navigate(userSettingsPath(section.id)))}
+          onClick={() => go(userSettingsPath(section.id))}
         />
       ))}
       <ListRow
         primary="Voice & video"
         secondary="Opens the classic settings for now"
         trailing={<Icon name="ExternalLink" size="sm" tone="secondary" />}
-        onClick={() => startTransition(() => void navigate(CLASSIC_VOICE_SETTINGS_PATH))}
+        onClick={() => go(CLASSIC_VOICE_SETTINGS_PATH)}
       />
     </Stack>
   );

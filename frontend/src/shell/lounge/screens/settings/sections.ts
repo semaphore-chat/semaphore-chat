@@ -44,12 +44,13 @@ const isSettingsPath = (path: string) => path === USER_SETTINGS_PATH || path.sta
 let returnPath: string | null = null;
 
 /**
- * Notes where settings were opened from: the Lounge path shown before the first settings path. Called on every
+ * Notes where settings were opened from: the Lounge path shown before the first settings path (none, from the old shell or a cold start, forgets an earlier one). Called on every
  * settings render; a move between sections keeps it.
  */
 export function noteSettingsEntry(): void {
   const previous = previousPathname();
-  if (previous !== null && !isSettingsPath(previous)) returnPath = previous;
+  if (previous === null) returnPath = null;
+  else if (!isSettingsPath(previous)) returnPath = previous;
 }
 
 /** Where Back leaves settings to: where they were opened from, else home (a cold start, or from the old shell). */

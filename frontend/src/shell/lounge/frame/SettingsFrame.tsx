@@ -61,13 +61,29 @@ const SettingsBody = memo(function SettingsBody({
   const [footerFor, setFooterFor] = useState<string | null>(null);
   const [footerTarget, setFooterTarget] = useState<HTMLElement | null>(null);
   const footerShown = footerFor === resetKey;
+  const [flagged, setFlagged] = useState(false);
   const showFooter = useCallback(() => {
     setFooterFor(resetKey);
-    return () => setFooterFor((current) => (current === resetKey ? null : current));
+    return () => {
+      setFooterFor((current) => (current === resetKey ? null : current));
+      setFlagged(false);
+    };
   }, [resetKey]);
+  const flagFooter = useCallback(() => {
+    setFlagged(true);
+    // The Save button is the footer's last one; it is there already (the footer is showing).
+    const buttons = footerTarget?.querySelectorAll<HTMLButtonElement>('button:not([disabled])');
+    buttons?.[buttons.length - 1]?.focus();
+  }, [footerTarget]);
   const chrome = useMemo<SettingsChrome>(
-    () => ({ showFooter, footerTarget: footerShown ? footerTarget : null }),
-    [showFooter, footerShown, footerTarget],
+    () => ({
+      showFooter,
+      footerTarget: footerShown ? footerTarget : null,
+      hasFooter: footerShown,
+      footerFlagged: footerShown && flagged,
+      flagFooter,
+    }),
+    [showFooter, footerShown, footerTarget, flagged, flagFooter],
   );
   const backTo = screen.phoneBackTo(params);
   const onBack = useCallback(() => {

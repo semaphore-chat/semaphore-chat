@@ -5,7 +5,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { nearestAccent } from '@semaphore-chat/shared';
 import { server } from '../../msw/server';
@@ -220,6 +220,20 @@ describe('User settings: the nav', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1/channel/ch-1'));
   });
 
+  it('entering from the old shell after an earlier visit goes Back home, not to the earlier path', async () => {
+    notePathname('/community/c-1/channel/ch-1');
+    notePathname('/settings/appearance');
+    const first = renderAt('/settings/appearance');
+    await screen.findByRole('heading', { name: 'Appearance' });
+    first.unmount();
+    // The old shell is not noted by the route memory: nothing came before this settings path.
+    forgetRouteMemory();
+    notePathname('/settings/appearance');
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await within(nav()).findByRole('button', { name: /^Back/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+  });
+
   it('Back with nowhere to return to goes home; Escape at wide does the same', async () => {
     const { user } = renderAt('/settings/appearance');
     await screen.findByRole('heading', { name: 'Appearance' });
@@ -275,13 +289,106 @@ describe('User settings: Notifications', () => {
     expect(screen.getByRole('switch', { name: /Desktop notifications/ })).toBeDisabled();
   });
 
-  it('the bar goes with the section', async () => {
+  it('the bar goes with the section: leaving it is only possible after Reset or Save', async () => {
     const { user } = renderAt('/settings/notifications');
     await user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
     await screen.findByText('1 unsaved change');
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
     await user.click(within(nav()).getByRole('button', { name: /^Appearance/ }));
     await screen.findByRole('heading', { name: 'Appearance' });
     expect(screen.queryByText(/unsaved/)).toBeNull();
+  });
+
+  describe('unsaved changes block leaving', () => {
+    const careful = 'Careful — you have unsaved changes';
+    const dirty = async (path = '/settings/notifications') => {
+      notePathname('/community/c-1/channel/ch-1');
+      notePathname(path);
+      const view = renderAt(path);
+      await view.user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
+      await screen.findByText('1 unsaved change');
+      return view;
+    };
+
+    it('Escape stays, says so and focuses Save', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      expect(await screen.findByText(careful)).toBeInTheDocument();
+      expect(screen.getByTestId('where')).toHaveTextContent('/settings/notifications');
+      expect(screen.getByRole('button', { name: 'Save changes' })).toHaveFocus();
+    });
+
+    it('Back, a section row and Voice & video stay and say so', async () => {
+      const { user } = await dirty();
+      await user.click(within(nav()).getByRole('button', { name: /^Back/ }));
+      expect(await screen.findByText(careful)).toBeInTheDocument();
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await user.click(within(nav()).getByRole('button', { name: /Voice & video/ }));
+      expect(screen.getByTestId('where')).toHaveTextContent('/settings/notifications');
+      expect(screen.getByText(careful)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save changes' })).toHaveFocus();
+    });
+
+    it('after Reset, leaving works', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('button', { name: 'Reset' }));
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1/channel/ch-1'));
+    });
+
+    it('after Save, a section row works', async () => {
+      const { user } = await dirty();
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(screen.queryByText(/unsaved/)).toBeNull());
+      await user.click(within(nav()).getByRole('button', { name: /^Sessions/ }));
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions'));
+    });
+
+    it('a new edit after a flag starts over with the count', async () => {
+      const { user } = await dirty();
+      await user.keyboard('{Escape}');
+      await screen.findByText(careful);
+      await user.click(screen.getByRole('radio', { name: /All messages/ }));
+      expect(screen.getByText(careful)).toBeInTheDocument();
+    });
+  });
+
+  it('a "Couldn\'t save" goes when the draft is reset, and on the next edit', async () => {
+    failNotificationSave = true;
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('switch', { name: /Notification sounds/ }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText("Couldn't save. Try again.");
+    await user.click(screen.getByRole('switch', { name: /Direct messages/ }));
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText("Couldn't save. Try again.");
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    await user.click(screen.getByRole('switch', { name: /Direct messages/ }));
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
+  });
+
+  it('a retry after a load error shows the loading state, not the error', async () => {
+    server.use(http.get(`${API}/notifications/settings`, () => HttpResponse.json({ message: 'no' }, { status: 500 })));
+    const { user } = renderAt('/settings/notifications');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    // Still failing: the error comes back; meanwhile the section was loading.
+    server.use(
+      http.get(`${API}/notifications/settings`, async () => {
+        await delay(150);
+        return HttpResponse.json(notificationRow);
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Loading notification settings')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(await screen.findByRole('switch', { name: /Desktop notifications/ })).toBeInTheDocument();
   });
 });
 
@@ -316,6 +423,15 @@ describe('User settings: Appearance', () => {
     await user.click(screen.getByRole('switch', { name: /Match system/ }));
     await user.click(screen.getByRole('radio', { name: 'Light' }));
     await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('light'));
+  });
+
+  it('with Match system on, the disabled mode radio shows the mode in effect (the device prefers dark)', async () => {
+    const { user } = renderAt('/settings/appearance');
+    await user.click(await screen.findByRole('radio', { name: 'Light' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Light' })).toBeChecked());
+    await user.click(screen.getByRole('switch', { name: /Match system/ }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked());
+    expect(screen.getByRole('radio', { name: 'Light' })).not.toBeChecked();
   });
 
   it('intensity keeps the app’s words', async () => {

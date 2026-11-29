@@ -36,7 +36,7 @@ export function AppearanceSection(): JSX.Element {
           label="Mode"
           labelHidden
           orientation="horizontal"
-          value={appearance.mode}
+          value={appearance.matchSystem ? appearance.effectiveMode : appearance.mode}
           onChange={(value) => appearance.setMode(value as AppearanceSettings['mode'])}
           options={MODE_OPTIONS}
           disabled={appearance.matchSystem}

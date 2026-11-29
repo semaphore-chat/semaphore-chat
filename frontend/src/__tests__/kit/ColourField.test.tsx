@@ -86,14 +86,50 @@ describe('ColourField', () => {
     expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
     await user.type(field, '3');
-    // #123 is a colour: #112233.
-    expect(onChange).toHaveBeenLastCalledWith('#112233');
+    // #123 is a colour (#112233) but may be on its way to six digits: not yet.
+    expect(onChange).not.toHaveBeenCalled();
     await user.type(field, '456');
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith('#123456');
     expect(field).toHaveValue('#123456');
     expect(screen.queryByText('Enter a colour like #8e75ff.')).toBeNull();
     // No swatch is that colour.
     for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+  });
+
+  it('typing six digits calls onChange once; the shorthand waits for blur or Enter', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.clear(field);
+    await user.type(field, '#abcdef');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('#abcdef');
+    onChange.mockClear();
+    await user.clear(field);
+    await user.type(field, '#abc');
+    expect(onChange).not.toHaveBeenCalled();
+    await user.tab();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('#aabbcc');
+    onChange.mockClear();
+    await user.clear(field);
+    await user.type(field, '#123{Enter}');
+    expect(onChange).toHaveBeenCalledWith('#112233');
+  });
+
+  it('blurring an invalid or unchanged text calls nothing', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.type(field, '{Backspace}');
+    await user.tab();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(field);
+    await user.tab();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('an empty field is not an error', async () => {

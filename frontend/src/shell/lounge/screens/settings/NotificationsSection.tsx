@@ -3,7 +3,7 @@
  * are a draft: the unsaved-changes bar (`useSettingsFooter`) holds Reset and Save, as the old page's sticky bar. The
  * browser permission, background push and the tests act at once: they are this device's, not the saved settings.
  */
-import { useState, type JSX } from 'react';
+import { useCallback, useEffect, useState, type JSX } from 'react';
 import { Alert, Button, Icon, RadioGroup, SelectField, Stack, Switch, Text, TextField, useToasts } from '../../../../kit';
 import { useNotificationSettingsForm, useTestPush, type NotificationSettingsValues } from '../../../../data/notificationSettings';
 import { useNotificationPermission } from '../../../../hooks/useNotificationPermission';
@@ -12,7 +12,7 @@ import { playSound, Sounds, type SoundName } from '../../../../hooks/useSound';
 import { showNotification } from '../../../../utils/notifications';
 import { isElectron } from '../../../../utils/platform';
 import { logger } from '../../../../utils/logger';
-import { useSettingsFooter } from '../../screen';
+import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
 
 const SOUNDS: Record<NotificationSettingsValues['soundType'], SoundName> = {
@@ -42,7 +42,20 @@ export function NotificationsSection(): JSX.Element {
   const push = usePushNotifications();
   const testPush = useTestPush();
   const [saveFailed, setSaveFailed] = useState(false);
-  const { values, change } = form;
+  const { values, change: changeValue } = form;
+  // The next edit starts over: an earlier "Couldn't save" no longer describes the draft.
+  const change = useCallback(
+    (...args: Parameters<typeof changeValue>) => {
+      setSaveFailed(false);
+      changeValue(...args);
+    },
+    [changeValue],
+  );
+  // Reset, or a refetch that made the draft clean: nothing is left to fail.
+  useEffect(() => {
+    if (!form.dirty) setSaveFailed(false);
+  }, [form.dirty]);
+  const { footerFlagged } = useSettingsChrome();
 
   const save = async () => {
     setSaveFailed(false);
@@ -58,8 +71,12 @@ export function NotificationsSection(): JSX.Element {
   const footer = useSettingsFooter(
     form.dirty ? (
       <>
-        <Text tone={saveFailed ? 'danger' : 'secondary'}>
-          {saveFailed ? "Couldn't save. Try again." : unsavedText(form.changes)}
+        <Text tone={saveFailed || footerFlagged ? 'danger' : 'secondary'}>
+          {saveFailed
+            ? "Couldn't save. Try again."
+            : footerFlagged
+              ? 'Careful — you have unsaved changes'
+              : unsavedText(form.changes)}
         </Text>
         <Button variant="ghost" onClick={form.reset} disabled={form.saving}>
           Reset
@@ -71,7 +88,7 @@ export function NotificationsSection(): JSX.Element {
     ) : null,
   );
 
-  if (form.loading) return <SectionSkeleton title="Notifications" label="Loading notification settings" />;
+  if (form.loading || form.retrying) return <SectionSkeleton title="Notifications" label="Loading notification settings" />;
   if (form.error)
     return (
       <Stack gap="md">

@@ -16,7 +16,7 @@ function lastActive(session: SessionInfo): string {
 }
 
 export function SessionsSection(): JSX.Element {
-  const { sessions, otherCount, loading, error, refetch, revoke, revokeOthers } = useSessions();
+  const { sessions, otherCount, loading, error, retrying, refetch, revoke, revokeOthers } = useSessions();
   const toasts = useToasts();
   const [revoking, setRevoking] = useState<string | null>(null);
   const others = useConfirmDestructive({
@@ -44,7 +44,7 @@ export function SessionsSection(): JSX.Element {
   };
 
   const description = 'Every device signed in to your account. Sign out of any you do not recognise.';
-  if (loading) return <SectionSkeleton title="Sessions" label="Loading sessions" rows={3} />;
+  if (loading || retrying) return <SectionSkeleton title="Sessions" label="Loading sessions" rows={3} />;
   if (error)
     return (
       <Stack gap="lg">

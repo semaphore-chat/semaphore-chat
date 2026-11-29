@@ -1,4 +1,4 @@
-import { useId, type ChangeEvent, type JSX, type KeyboardEventHandler, type Ref } from 'react';
+import { useId, type ChangeEvent, type FocusEventHandler, type JSX, type KeyboardEventHandler, type Ref } from 'react';
 import { Icon } from '../display/Icon';
 import type { IconName } from '../icons/generated';
 import { useSurface } from '../theme/onSurface';
@@ -30,6 +30,7 @@ export interface TextFieldProps {
   autoComplete?: string;
   maxLength?: number;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onBlur?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   ref?: Ref<HTMLInputElement | HTMLTextAreaElement>;
   id?: string;
 }
@@ -58,6 +59,7 @@ export function TextField({
   autoComplete,
   maxLength,
   onKeyDown,
+  onBlur,
   ref,
   id,
 }: TextFieldProps): JSX.Element {
@@ -87,6 +89,7 @@ export function TextField({
             onChange(event.target.value)
           }
           onKeyDown={onKeyDown}
+          onBlur={onBlur}
           placeholder={placeholder}
           disabled={disabled}
           type={type}

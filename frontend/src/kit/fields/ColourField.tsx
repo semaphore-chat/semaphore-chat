@@ -101,9 +101,11 @@ function inkOn(colour: string): string {
   return readableBackground(colour, INKS)?.ink ?? INKS[1];
 }
 
+const FULL_HEX = /^#?[0-9a-f]{6}$/i;
+
 /**
  * A colour: a row of ready-made swatches (native radios, so arrows move between them) and a hex field for any other.
- * Controlled by `value`. The field keeps what is typed until it is a valid colour, then calls `onChange`; a value from
+ * Controlled by `value`. The field keeps what is typed and calls `onChange` once it is six digits, or on blur or Enter for a valid shorthand (`#abc`); a value from
  * outside (a swatch, a reset) replaces the text.
  */
 export function ColourField({
@@ -123,6 +125,10 @@ export function ColourField({
     setText((typed) => (parseHex(typed) === current ? typed : current));
   }, [current]);
   const typedColour = parseHex(text);
+  /** Blur or Enter: a valid colour (the three-digit shorthand too) that differs from the current one is the choice. */
+  const commitText = () => {
+    if (typedColour && typedColour !== current) onChange(typedColour);
+  };
 
   return (
     <Root role="group" aria-labelledby={labelId}>
@@ -156,8 +162,14 @@ export function ColourField({
         value={text}
         onChange={(next) => {
           setText(next);
+          // Only a full six digits while typing: "#abc" may be on its way to "#abcdef".
+          if (!FULL_HEX.test(next.trim())) return;
           const parsed = parseHex(next);
           if (parsed && parsed !== current) onChange(parsed);
+        }}
+        onBlur={commitText}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commitText();
         }}
         placeholder="#8e75ff"
         helper={helper}
