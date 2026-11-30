@@ -29,7 +29,6 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/notifications',
   '/friends',
   '/settings',
-  '/settings/voice',
   '/settings/:section',
   '/admin',
   '/admin/users',

@@ -9,6 +9,8 @@ import { logger } from '../utils/logger';
 import { dmVoicePresenceControllerDeclineDmVoiceCall } from '../api-client/sdk.gen';
 
 export interface IncomingCallPrompt {
+  /** The DM group the call rings for. */
+  dmGroupId: string;
   callerName: string;
   /** The caller's avatar file id (an authenticated file), or null. */
   callerAvatarFileId: string | null;
@@ -27,6 +29,7 @@ export function useIncomingCallPrompt(): IncomingCallPrompt | null {
     return null;
   }
   return {
+    dmGroupId: incomingCall.dmGroupId,
     callerName: incomingCall.callerName,
     callerAvatarFileId: incomingCall.callerAvatar,
     groupName: incomingCall.dmGroupName,

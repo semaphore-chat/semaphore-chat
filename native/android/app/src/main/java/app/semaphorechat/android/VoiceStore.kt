@@ -10,6 +10,8 @@ package app.semaphorechat.android
 import android.content.Context
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.VideoSurface
+import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallStatus
@@ -39,7 +41,9 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.LocalShare
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceEnded
 import uniffi.semaphore.VoiceJoinMode
@@ -66,6 +70,11 @@ interface VoiceCore {
 
     suspend fun setDeafened(deafened: Boolean)
 
+    /** Subscribes the tiles on screen and pauses the rest. */
+    fun setVideoDemands(demands: List<VideoDemand>)
+
+    suspend fun setCamera(on: Boolean)
+
     suspend fun refreshPresence()
 }
 
@@ -85,6 +94,10 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override suspend fun setDeafened(deafened: Boolean) = core.setDeafened(deafened)
 
+    override fun setVideoDemands(demands: List<VideoDemand>) = core.setVideoDemands(demands)
+
+    override suspend fun setCamera(on: Boolean) = core.setCamera(on)
+
     override suspend fun refreshPresence() = core.refreshVoicePresence()
 }
 
@@ -94,11 +107,14 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
  */
 interface CallPlatform {
     /** Starts the service and returns whether a start was issued (Android may refuse one). */
-    suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean
+    suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean
 
     suspend fun stop()
 
     suspend fun updateMuted(muted: Boolean)
+
+    /** The camera went on or off: the service's foreground type follows it. */
+    suspend fun updateCamera(cameraOn: Boolean)
 
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
@@ -106,9 +122,10 @@ interface CallPlatform {
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
-            override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean) = false
+            override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean) = false
             override suspend fun stop() = Unit
             override suspend fun updateMuted(muted: Boolean) = Unit
+            override suspend fun updateCamera(cameraOn: Boolean) = Unit
             override val micDowngraded: StateFlow<Boolean> = MutableStateFlow(false)
         }
     }
@@ -117,14 +134,17 @@ interface CallPlatform {
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
-    override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean =
-        withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted) }
+    override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean =
+        withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn) }
 
     // All three go through the main thread one at a time (the store awaits each), so a start, a
     // stop and a mute update cannot reorder.
     override suspend fun stop() = withContext(UiDispatcher) { CallService.stop(context) }
 
     override suspend fun updateMuted(muted: Boolean) = withContext(UiDispatcher) { CallService.update(context, muted) }
+
+    override suspend fun updateCamera(cameraOn: Boolean) =
+        withContext(UiDispatcher) { CallService.updateCamera(context, cameraOn) }
 
     override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
 }
@@ -172,6 +192,7 @@ data class EndedCall(val model: CallEndedModel, val room: VoiceRoomRef, val opti
 
 /** The permissions a join asks for: the mic always, Bluetooth where the OS has it (API 31+). */
 const val VOICE_RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+const val VOICE_CAMERA = "android.permission.CAMERA"
 const val VOICE_BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
 
 fun voicePermissions(sdk: Int): List<String> =
@@ -217,6 +238,34 @@ fun micButtonAction(micAllowed: Boolean, permanentlyDenied: Boolean): MicButtonA
     micAllowed -> MicButtonAction.Mute
     permanentlyDenied -> MicButtonAction.OpenSettings
     else -> MicButtonAction.Ask
+}
+
+/** What the device says about the camera: whether it is granted, and whether the system will ask. */
+data class CameraPermissionState(val granted: Boolean, val permanentlyDenied: Boolean)
+
+/**
+ * What the camera button press does: off while published, on once allowed, asked for until the
+ * system stops asking, then Settings. The mic button's rule, for the camera ([MicButtonAction]).
+ */
+enum class CameraButtonAction { TurnOff, TurnOn, Ask, OpenSettings }
+
+fun cameraButtonAction(cameraOn: Boolean, permissions: CameraPermissionState): CameraButtonAction = when {
+    cameraOn -> CameraButtonAction.TurnOff
+    permissions.granted -> CameraButtonAction.TurnOn
+    permissions.permanentlyDenied -> CameraButtonAction.OpenSettings
+    else -> CameraButtonAction.Ask
+}
+
+/** What the app remembers about refused camera requests; the mic's [MicDenial] transitions. */
+data class CameraDenial(val asked: Boolean = false, val permanent: Boolean = false)
+
+fun cameraDenialOnRequest(state: CameraDenial, granted: Boolean): CameraDenial =
+    if (granted) state else state.copy(asked = true)
+
+fun cameraDenialOnAnswer(state: CameraDenial, granted: Boolean, showRationale: Boolean): CameraDenial = when {
+    granted -> CameraDenial()
+    state.asked && !showRationale -> state.copy(permanent = true)
+    else -> state
 }
 
 /** What a join button press does. */
@@ -274,6 +323,8 @@ fun voiceCallModel(
     roomName: String,
     output: AudioOutputKind? = null,
     micAllowed: Boolean = true,
+    cameraAllowed: Boolean = true,
+    videoSurface: (identity: String, self: Boolean) -> VideoSurface? = { _, _ -> null },
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
@@ -286,6 +337,8 @@ fun voiceCallModel(
                 muted = participant.muted,
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
+                cameraTrack = participant.camera?.trackSid,
+                video = if (participant.camera != null) videoSurface(participant.user.id, participant.isSelf) else null,
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -300,6 +353,8 @@ fun voiceCallModel(
         error = view.error,
         output = output,
         micAllowed = micAllowed,
+        cameraOn = view.local.camera == LocalShare.On,
+        cameraAllowed = cameraAllowed,
     )
 }
 
@@ -358,6 +413,10 @@ class VoiceStore(
     private val outputs: VoiceOutputs = VoiceOutputs.None,
     private val voiceHost: VoiceHost = VoiceHost(scope) { },
     dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
+    private val cameraAllowed: () -> Boolean = { true },
+    /** A person's camera frames by identity; null when their track is not subscribed yet. */
+    private val videoSurface: (String, Boolean) -> VideoSurface? = { _, _ -> null },
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
 ) {
@@ -396,6 +455,9 @@ class VoiceStore(
     /** The mic button asked for the permission in a listen-only call. */
     private var pendingMic = false
 
+    /** The camera button asked for the CAMERA permission; the answer turns the camera on. */
+    private var pendingCamera = false
+
     /** The ended notice the user dismissed: a re-read of the same view does not bring it back. */
     private var dismissed: EndedCall? = null
 
@@ -406,6 +468,12 @@ class VoiceStore(
 
     /** What the last read said the notification should show (so it is updated only on changes). */
     private var notifiedMuted: Boolean? = null
+
+    /** What the last read said the camera was, for the service's foreground type. */
+    private var notifiedCamera: Boolean? = null
+
+    /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
+    private var lastDemands: List<VideoDemand> = emptyList()
 
     /** Whether the last read saw a call up: only then does losing it stop the service. */
     private var inCall = false
@@ -474,6 +542,50 @@ class VoiceStore(
     /** The mic button of a listen-only call asked for the microphone permission. */
     fun requestMic() {
         work.launch { pendingMic = true }
+    }
+
+    /** The camera button asked for the CAMERA permission (see [cameraButtonAction]). */
+    fun requestCamera() {
+        work.launch { pendingCamera = true }
+    }
+
+    /** The CAMERA dialog answered: the pending camera request turns the camera on when granted. */
+    fun cameraPermissionResult(granted: Boolean) {
+        work.launch {
+            val wanted = pendingCamera
+            pendingCamera = false
+            if (wanted && granted) setCamera(true)
+        }
+    }
+
+    /** Turns the camera on or off, as core reports what it is now. */
+    fun toggleCamera() {
+        work.launch { setCamera(core.view().local.camera != LocalShare.On) }
+    }
+
+    private suspend fun setCamera(on: Boolean) {
+        runCatching { core.setCamera(on) }
+        refresh()
+    }
+
+    /**
+     * The tiles on screen: core subscribes exactly these tracks, and pauses every other video
+     * track. The grid calls this on layout and scroll; an unchanged set is not sent again.
+     */
+    fun setVideoDemands(tiles: List<VideoTileRequest>) {
+        work.launch {
+            val demands = tiles.map {
+                VideoDemand(
+                    trackSid = it.trackSid,
+                    widthPx = it.widthPx.toUInt(),
+                    heightPx = it.heightPx.toUInt(),
+                    focused = it.focused,
+                )
+            }
+            if (demands == lastDemands) return@launch
+            lastDemands = demands
+            runCatching { core.setVideoDemands(demands) }
+        }
     }
 
     /**
@@ -607,9 +719,14 @@ class VoiceStore(
         }
     }
 
-    /** The app came to the foreground: a service start it had to put off is made now. */
+    /**
+     * The app came to the foreground: a service start it had to put off is made now, and the call
+     * is read again, so a permission changed in Settings shows at once (the camera button's label).
+     */
     fun foregrounded() {
         work.launch {
+            if (callState.value == null) return@launch
+            runCatching { refresh() }
             val start = deferredStart ?: return@launch
             deferredStart = null
             if (callState.value != null) startService(start.room, start.micAllowed, start.muted)
@@ -649,6 +766,8 @@ class VoiceStore(
             joinErrorState.value = null
             pendingJoinMuted = null
             pendingMic = false
+            pendingCamera = false
+            lastDemands = emptyList()
             currentRoom = null
             refresh()
         }
@@ -664,7 +783,8 @@ class VoiceStore(
             return
         }
         deferredStart = null
-        if (platform.start(room, micAllowed, muted)) serviceUp = true
+        // The camera as it is now: a restart for the mic must not drop the camera type.
+        if (platform.start(room, micAllowed, muted, cameraOn = notifiedCamera == true)) serviceUp = true
     }
 
     /** The mic permission came in a listen-only call: the service takes the mic type and the mic goes on. */
@@ -702,7 +822,14 @@ class VoiceStore(
         }
         // A room that lets us only listen has no mic to ask the permission for.
         val micAllowed = lastMicAllowed || !view.local.maySpeak
-        callState.value = voiceCallModel(view, callRoomName, output, micAllowed)
+        callState.value = voiceCallModel(
+            view,
+            callRoomName,
+            output,
+            micAllowed,
+            cameraAllowed = cameraAllowed(),
+            videoSurface = videoSurface,
+        )
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
             inCall = false
@@ -714,6 +841,8 @@ class VoiceStore(
             endedState.value = ended?.takeIf { it != dismissed }
             currentRoom = null
             notifiedMuted = null
+            notifiedCamera = null
+            lastDemands = emptyList()
         } else {
             inCall = true
             dismissed = null
@@ -721,6 +850,13 @@ class VoiceStore(
             if (muted != notifiedMuted) {
                 notifiedMuted = muted
                 platform.updateMuted(muted)
+            }
+            val cameraOn = view.local.camera == LocalShare.On
+            if (cameraOn != notifiedCamera) {
+                // The service starts with the camera off; only a change after the first read is news.
+                val changed = notifiedCamera != null
+                notifiedCamera = cameraOn
+                if (changed) platform.updateCamera(cameraOn)
             }
             if (room != null) currentRoom = room
         }

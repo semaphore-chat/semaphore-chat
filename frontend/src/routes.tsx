@@ -68,9 +68,6 @@ export const AppRoutes: React.FC = () => (
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="friends" element={<FriendsPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        {/* Static, so the new shell's /settings/:section never takes it (CLASSIC_STATIC_PATHS): until U1b its
-            "Voice & video" row opens the old page here. */}
-        <Route path="settings/voice" element={<SettingsPage section="voice" />} />
         <Route path="settings/:section" element={<SettingsPage />} />
 
         {/* Admin routes with dedicated layout */}

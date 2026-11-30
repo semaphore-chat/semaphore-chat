@@ -1,7 +1,7 @@
 /**
  * The stage's voice settings (`shell/lounge/screens/room/RoomVoiceSettings`): the device pickers, the permission
  * line and Allow microphone while labels are hidden, the microphone meter with its sensitivity mark (none when
- * listen-only), the way to the classic settings, a disconnected previous device, long names, and light. The phone
+ * listen-only), the way to Voice & video, a disconnected previous device, long names, and light. The phone
  * Sheet is the same panel in the room's overlay.
  */
 import type { JSX } from 'react';
@@ -68,7 +68,7 @@ function Panel({
   );
 }
 
-/** Microphones, speakers and a camera, with the meter above the classic-settings row. */
+/** Microphones, speakers and a camera, with the meter above the more-settings row. */
 export const Full = () => <Panel />;
 export const FullLight = () => <Panel mode="light" />;
 /** A browser without `setSinkId` (Safari, Firefox): no Speakers picker. */

@@ -1044,9 +1044,14 @@ export async function toggleCameraUnified(deps: VoiceActionDeps) {
   logger.info('[Voice] Toggling camera:', isCurrentlyEnabled, '->', newState);
 
   try {
+    // No camera chosen in this call yet: the one saved outside it (the settings page's picker) is the one to open.
+    // 'default' is that picker's "System default", so it leaves the browser's own choice.
+    const savedCamera = getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY)?.videoInputDeviceId;
+    const videoInputId =
+      selectedVideoInputId ?? (savedCamera !== undefined && savedCamera !== 'default' ? savedCamera : undefined);
     const videoCaptureOptions: VideoCaptureOptions | undefined = newState
       ? {
-          deviceId: selectedVideoInputId ? { ideal: selectedVideoInputId } : undefined,
+          deviceId: videoInputId ? { ideal: videoInputId } : undefined,
           // VideoResolution takes plain numbers; livekit-client converts them
           // to ideal constraints when building getUserMedia constraints.
           resolution: {

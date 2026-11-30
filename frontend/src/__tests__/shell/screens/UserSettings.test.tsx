@@ -38,6 +38,10 @@ vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
   SignOutConfirmHost: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
+// The voice section is its own test (VoiceVideoSection.test): here it only has to be the section the row opens.
+vi.mock('../../../shell/lounge/screens/settings/VoiceVideoSection', () => ({
+  VoiceVideoSection: () => <h2>Voice &amp; video</h2>,
+}));
 const permission = vi.hoisted(() => ({ isEnabled: true, isDenied: false, isSupported: true }));
 vi.mock('../../../hooks/useNotificationPermission', () => ({
   useNotificationPermission: () => ({ ...permission, isRequesting: false, requestPermission: vi.fn(async () => 'granted') }),
@@ -180,28 +184,23 @@ const nav = () => screen.getByRole('navigation', { name: 'Settings sections' });
 const toast = () => document.querySelector<HTMLElement>('[data-kit-toast-region]');
 
 describe('User settings: the nav', () => {
-  it('lists the sections, Back first and the classic Voice & video last; the list path shows Notifications at wide', async () => {
+  it('lists the sections in the old page’s order, Back first; the list path shows Notifications at wide', async () => {
     renderAt('/settings');
     await screen.findByRole('switch', { name: /Desktop notifications/ });
     const rows = within(nav()).getAllByRole('button').map((row) => row.textContent);
     expect(rows[0]).toContain('Back');
-    expect(rows.slice(1).map((text) => text?.split('Opens')[0])).toEqual([
-      'Notifications',
-      'Appearance',
-      'Privacy',
-      'Sessions',
-      'Voice & video',
-    ]);
+    expect(rows.slice(1)).toEqual(['Notifications', 'Voice & video', 'Appearance', 'Privacy', 'Sessions']);
     expect(within(nav()).getByRole('button', { name: /^Notifications/ })).toHaveAttribute('aria-current');
   });
 
-  it('a row opens its section; Voice & video opens the classic page', async () => {
+  it('a row opens its section, Voice & video included', async () => {
     const { user } = renderAt('/settings/notifications');
     await user.click(await within(nav()).findByRole('button', { name: /^Sessions/ }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions'));
     expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeInTheDocument();
     await user.click(within(nav()).getByRole('button', { name: /Voice & video/ }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/voice'));
+    expect(await screen.findByRole('heading', { name: 'Voice & video' })).toBeInTheDocument();
   });
 
   it('on a server without the privacy setting there is no Privacy row, and its path shows the first section', async () => {

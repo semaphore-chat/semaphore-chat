@@ -13,9 +13,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';
-import { voicePresenceControllerGetChannelPresenceOptions } from '../api-client/@tanstack/react-query.gen';
+import {
+  dmVoicePresenceControllerGetDmPresenceOptions,
+  voicePresenceControllerGetChannelPresenceOptions,
+} from '../api-client/@tanstack/react-query.gen';
 import type { VoicePresenceUserDto } from '../api-client/types.gen';
 import { ChannelType, type Channel } from '../types/channel.type';
+import { VoiceSessionType } from '../contexts/VoiceContext';
 import { useVoiceConnection, type VoiceJoinOptions } from '../hooks/useVoiceConnection';
 import { useSpeaking } from '../hooks/useSpeaking';
 import { playSound, Sounds } from '../hooks/useSound';
@@ -25,6 +29,7 @@ import { useServerEvent } from '../socket-hub/useServerEvent';
 import { logger } from '../utils/logger';
 import type { QueryStatus } from './channels';
 import { getPendingVoiceJoin, setPendingVoiceJoin } from './voiceJoin';
+import type { CallPlaceRef } from './callPlace';
 
 export interface VoiceRoomPerson {
   id: string;
@@ -81,25 +86,45 @@ function readDeafened(participant: LiveKitParticipantLike): boolean {
   return false;
 }
 
-export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): VoiceRoomPeople {
+/**
+ * Who is in a call: a channel's room or a DM group's, from LiveKit when you are
+ * in it and from the matching server presence otherwise.
+ */
+export function useCallPeople(place: CallPlaceRef): VoiceRoomPeople {
   const { state: voiceState } = useVoiceConnection();
   const { speakingMap } = useSpeaking();
   const [livekitParticipants, setLivekitParticipants] = useState<VoicePresenceUserDto[]>([]);
 
-  const youAreHere = voiceState.currentChannelId === channel.id && voiceState.isConnected;
-  const isVoice = channel.type === ChannelType.VOICE;
+  const youAreHere =
+    place.kind === 'channel'
+      ? voiceState.currentChannelId === place.channel.id && voiceState.isConnected
+      : voiceState.contextType === VoiceSessionType.Dm &&
+        voiceState.currentDmGroupId === place.dmGroupId &&
+        voiceState.isConnected;
+  const isVoice = place.kind === 'channel' && place.channel.type === ChannelType.VOICE;
 
-  // The server's presence, only when NOT in this room (LiveKit is the source there).
-  const {
-    data: backendPresence,
-    status: backendStatus,
-    isLoading: backendLoading,
-    error: backendError,
-  } = useQuery({
-    ...voicePresenceControllerGetChannelPresenceOptions({ path: { channelId: channel.id } }),
-    enabled: isVoice && !youAreHere,
+  // The server's presence, only when NOT in this call (LiveKit is the source
+  // there). One query is enabled; the other is a disabled placeholder so the
+  // response type stays one shape per source.
+  const channelPresence = useQuery({
+    ...voicePresenceControllerGetChannelPresenceOptions({
+      path: { channelId: place.kind === 'channel' ? place.channel.id : '' },
+    }),
+    enabled: place.kind === 'channel' && isVoice && !youAreHere,
     refetchInterval: 120_000,
   });
+  const dmPresence = useQuery({
+    ...dmVoicePresenceControllerGetDmPresenceOptions({
+      path: { dmGroupId: place.kind === 'dm' ? place.dmGroupId : '' },
+    }),
+    enabled: place.kind === 'dm' && !youAreHere,
+    refetchInterval: 120_000,
+  });
+  const presence = place.kind === 'channel' ? channelPresence : dmPresence;
+  const backendPresence = presence.data;
+  const backendStatus = presence.status;
+  const backendLoading = presence.isLoading;
+  const backendError = presence.error;
 
   // In this room: the participants straight from LiveKit.
   useEffect(() => {
@@ -171,9 +196,10 @@ export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): Voice
     };
   }, [youAreHere, voiceState.room]);
 
-  // Server mute for the LiveKit list comes from the socket (LiveKit metadata lacks it).
+  // Server mute for the LiveKit list comes from the channel socket (LiveKit
+  // metadata lacks it; a DM has no server mute, so it listens for nothing).
   useServerEvent(ServerEvents.VOICE_CHANNEL_USER_UPDATED, (payload) => {
-    if (!youAreHere || payload.channelId !== channel.id) return;
+    if (place.kind !== 'channel' || !youAreHere || payload.channelId !== place.channel.id) return;
     setLivekitParticipants((prev) =>
       prev.map((p) => (p.id === payload.userId ? { ...p, isServerMuted: payload.user.isServerMuted ?? false } : p)),
     );
@@ -203,6 +229,11 @@ export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): Voice
     isLoading: !youAreHere && backendLoading,
     error: youAreHere ? null : backendError,
   };
+}
+
+/** A channel's room: `useCallPeople` with the channel as the place. */
+export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): VoiceRoomPeople {
+  return useCallPeople({ kind: 'channel', channel });
 }
 
 /** `busy`: a join is still running (a double tap, or another join path holds the single slot). */

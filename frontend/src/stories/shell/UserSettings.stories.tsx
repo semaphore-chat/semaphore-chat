@@ -154,7 +154,7 @@ function Frame({
   );
 }
 
-/** The list path: a phone shows the sections (Back first, the classic Voice & video last); wider, Notifications beside it. */
+/** The list path: a phone shows the sections (Back first); wider, Notifications beside it. */
 export const List = settingsStory(null);
 
 /** The list, light. */
@@ -183,6 +183,9 @@ export const NotificationsLoading = settingsStory('notifications', { handlers: [
 
 /** Notifications that failed to load. */
 export const NotificationsError = settingsStory('notifications', { handlers: [failing('/api/notifications/settings')] });
+
+/** Voice & video as the nav row opens it: the devices the browser lists, and nothing opened until asked. */
+export const Voice = settingsStory('voice');
 
 /** Appearance: mode, match system, the colour (swatches and hex) and the intensity. */
 export const Appearance = settingsStory('appearance');

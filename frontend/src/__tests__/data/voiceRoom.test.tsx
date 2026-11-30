@@ -35,8 +35,9 @@ vi.mock('../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { useVoiceRoomPeople, useJoinVoiceRoom, toVoiceRoomPerson } from '../../data/voiceRoom';
+import { useCallPeople, useVoiceRoomPeople, useJoinVoiceRoom, toVoiceRoomPerson } from '../../data/voiceRoom';
 import { handleVoiceUserJoined } from '../../socket-hub/handlers/voiceHandlers';
+import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { SpeakingContext } from '../../contexts/SpeakingContextDef';
 import { logger } from '../../utils/logger';
 
@@ -175,6 +176,92 @@ describe('useVoiceRoomPeople', () => {
   it('maps the presence DTO to a person (display name, else username)', () => {
     expect(toVoiceRoomPerson({ ...presenceUser('u-9', 'X'), displayName: undefined, avatarUrl: undefined }).name).toBe('x');
     expect(toVoiceRoomPerson({ ...presenceUser('u-9', 'X'), avatarUrl: undefined }).avatarFileId).toBeNull();
+  });
+});
+
+describe('useCallPeople — a DM', () => {
+  const dm = { kind: 'dm' as const, dmGroupId: 'dm-1' };
+
+  it('reads the DM presence when you are not in its call', async () => {
+    const channelPresence = vi.fn(() => HttpResponse.json({ channelId: 'vc-1', users: [], count: 0 }));
+    server.use(
+      http.get(`${BASE}/api/channels/vc-1/voice-presence`, channelPresence),
+      http.get(`${BASE}/api/dm-groups/dm-1/voice-presence`, () =>
+        HttpResponse.json({
+          dmGroupId: 'dm-1',
+          users: [presenceUser('u-1', 'Dropbear'), presenceUser('u-2', 'Pri')],
+          count: 2,
+        }),
+      ),
+    );
+    // In a channel call, not this DM's.
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Channel,
+      currentChannelId: 'vc-1',
+      room: null,
+    };
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useCallPeople(dm), { wrapper });
+
+    expect(result.current.status).toBe('pending');
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current.youAreHere).toBe(false);
+    expect(result.current.count).toBe(2);
+    expect(result.current.people.map((p) => p.name)).toEqual(['Dropbear', 'Pri']);
+    // The channel query is the disabled placeholder, not a second source.
+    expect(channelPresence).not.toHaveBeenCalled();
+  });
+
+  it('reads LiveKit when you are in the DM call, and gets no server mute from the channel socket', async () => {
+    const dmPresence = vi.fn(() => HttpResponse.json({ dmGroupId: 'dm-1', users: [], count: 0 }));
+    server.use(http.get(`${BASE}/api/dm-groups/dm-1/voice-presence`, dmPresence));
+    const lk = fakeRoom({ identity: 'me', name: 'Me' }, [
+      { identity: 'u-1', name: 'Dropbear', metadata: JSON.stringify({ isDeafened: true }) },
+    ]);
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Dm,
+      currentDmGroupId: 'dm-1',
+      room: lk,
+    };
+    const { wrapper, eventBus } = setup(new Map([['u-1', true], ['me', false]]));
+    const { result } = renderHook(() => useCallPeople(dm), { wrapper });
+
+    await waitFor(() => expect(result.current.people).toHaveLength(2));
+    expect(result.current.youAreHere).toBe(true);
+    expect(result.current.localIdentity).toBe('me');
+    expect(result.current.people[1]).toMatchObject({ id: 'u-1', deafened: true, serverMuted: false });
+    expect([...result.current.speaking]).toEqual(['u-1']);
+    expect(dmPresence).not.toHaveBeenCalled();
+
+    // A channel's server-mute event never changes a DM participant.
+    act(() => {
+      eventBus.emit(ServerEvents.VOICE_CHANNEL_USER_UPDATED, {
+        channelId: 'vc-1',
+        userId: 'u-1',
+        user: { id: 'u-1', isServerMuted: true },
+      } as never);
+    });
+    expect(result.current.people[1].serverMuted).toBe(false);
+  });
+
+  it('is not here for another DM', async () => {
+    server.use(
+      http.get(`${BASE}/api/dm-groups/dm-1/voice-presence`, () =>
+        HttpResponse.json({ dmGroupId: 'dm-1', users: [], count: 0 }),
+      ),
+    );
+    voice.state = {
+      isConnected: true,
+      contextType: VoiceSessionType.Dm,
+      currentDmGroupId: 'dm-2',
+      room: null,
+    };
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useCallPeople(dm), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current.youAreHere).toBe(false);
   });
 });
 

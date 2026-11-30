@@ -41,6 +41,10 @@ data class VoiceCallModel(
      * because the permission was refused: the mic button then asks for it.
      */
     val micAllowed: Boolean = true,
+    /** Our camera is published (`VoiceView.local.camera`). */
+    val cameraOn: Boolean = false,
+    /** The device gives the app the CAMERA permission: the camera button can turn it on. */
+    val cameraAllowed: Boolean = true,
 )
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
@@ -75,6 +79,19 @@ fun micButtonLabel(model: VoiceCallModel): String = when {
     model.muted -> "Unmute"
     else -> "Mute"
 }
+
+/** The camera button's name while the device has not given the app the CAMERA permission. */
+const val CAMERA_PERMISSION_LABEL = "Allow the camera to turn on"
+
+/** The camera button's accessible name: "Turn off camera" only while it is published. */
+fun cameraButtonLabel(model: VoiceCallModel): String = when {
+    model.cameraOn -> "Turn off camera"
+    !model.cameraAllowed -> CAMERA_PERMISSION_LABEL
+    else -> "Turn on camera"
+}
+
+/** The camera button's state, as TalkBack reads it. */
+fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" else "Off"
 
 /**
  * The line under the room's name: a mic that is still live while deafened gets the desktop bar's
@@ -146,6 +163,8 @@ fun showMicSettingsAlert(model: PrejoinModel): Boolean = model.micDenied && mode
 const val MIC_OFF_ALERT = "Microphone access is off, so you'll join to listen."
 const val MIC_SETTINGS_TITLE = "Microphone access is off"
 const val MIC_SETTINGS_TEXT = "To speak in calls, allow the microphone for Semaphore in Settings."
+const val CAMERA_SETTINGS_TITLE = "Camera access is off"
+const val CAMERA_SETTINGS_TEXT = "To turn your camera on in calls, allow the camera for Semaphore in Settings."
 
 /** "You're in “X”. Joining moves you here." */
 fun elsewhereNote(room: String): String = "You're in “$room”. Joining moves you here."

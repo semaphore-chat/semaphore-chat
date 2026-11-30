@@ -6,8 +6,7 @@
      FOREGROUND_SERVICE with its specialUse type for ConnectionService, which keeps the chat
      connection open in the background (no Play Services push: F-Droid only). Files are picked through the system's photo picker and document picker, which
      need no storage permission; an opened file is shared read-only through the FileProvider. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -18,21 +17,16 @@
          and the wake and Wi-Fi locks the call holds. BLUETOOTH is the pre-12 name of the connect
          permission; 12+ apps ask for BLUETOOTH_CONNECT. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-
-    <!-- The LiveKit SDK's manifest asks for the camera for video; video comes in a later PR, so
-         the permission is removed until then. Its media-projection permission and screen capture
-         service stay: they are video too, but inert while nothing shares a screen. -->
-    <uses-permission
-        android:name="android.permission.CAMERA"
-        tools:node="remove" />
 
     <application
         android:name=".SemaphoreApp"
@@ -66,11 +60,12 @@
 
         <!-- Keeps a call alive while the app is not on screen. Its own lifetime and start rule
              (the join UI), separate from ConnectionService; microphone and media playback for a
-             call with the mic, media playback alone for a listen-only join. -->
+             call with the mic (media playback alone for a listen-only join), plus the camera while
+             it is published. -->
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="camera|microphone|mediaPlayback" />
 
         <!-- The connector's PushService: the distributor binds this (same app only) with the
              PUSH_EVENT action and hands over endpoints and decrypted messages. A push arrives

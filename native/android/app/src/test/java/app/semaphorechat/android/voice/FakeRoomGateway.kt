@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.voice
 
+import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -19,6 +20,18 @@ class FakeRoomGateway : RoomGateway {
         private set
     /** Every [setMicrophoneEnabled] call, in order. */
     val mic = mutableListOf<Boolean>()
+    /** Every [setCameraEnabled] call, in order. */
+    val cameras = mutableListOf<Boolean>()
+
+    /** Why the camera cannot be used, as [cameraUnavailable] answers; null when it can. */
+    var cameraUnavailable: String? = null
+
+    /**
+     * Our camera publication. Like the SDK, turning the camera off keeps it, muted, rather than
+     * unpublishing it.
+     */
+    var localCamera: FakeVideo? = null
+        private set
 
     /** How many connects to refuse before one succeeds. */
     var failConnects = 0
@@ -48,10 +61,38 @@ class FakeRoomGateway : RoomGateway {
         }
     }
 
+    /**
+     * A video publication. [desired] is false until [subscribe], as with auto-subscribe off;
+     * [subscribes] counts the calls, since each one is a message to the server in the SDK.
+     */
+    class FakeVideo(
+        override val sid: String,
+        override val camera: Boolean = true,
+        override val width: Int = 640,
+        override val height: Int = 360,
+        desired: Boolean = false,
+    ) : RoomGateway.VideoPublication {
+        override var desired = desired
+            private set
+        override var muted = false
+        var subscribes = 0
+            private set
+
+        override val subscribed: Boolean get() = desired
+
+        override fun subscribe() {
+            subscribes++
+            desired = true
+        }
+
+        override fun surface(): VideoSurface? = null
+    }
+
     private class FakeParticipant(val identity: String, var name: String) {
         var muted = false
         var quality = ConnectionQuality.UNKNOWN
         val tracks = mutableListOf<FakeTrack>()
+        val video = mutableListOf<FakeVideo>()
     }
 
     /** Puts someone in the room, as presence would. Emits nothing: tests choose their events. */
@@ -69,6 +110,27 @@ class FakeRoomGateway : RoomGateway {
         participant.tracks += track
         emit(RoomGateway.Event.TrackSubscribed(identity, track))
         return track
+    }
+
+    /** Publishes a video track from [identity] and tells the engine about it. */
+    fun publishVideo(
+        identity: String,
+        sid: String = "video-$identity",
+        camera: Boolean = true,
+        width: Int = 640,
+        height: Int = 360,
+    ): FakeVideo {
+        val participant = participants.getOrPut(identity) { FakeParticipant(identity, identity) }
+        val video = FakeVideo(sid, camera, width, height)
+        participant.video += video
+        emit(RoomGateway.Event.VideoPublished(identity, sid))
+        return video
+    }
+
+    /** Mutes or unmutes [identity]'s video track [sid], and tells the engine as the SDK does. */
+    fun muteVideo(identity: String, sid: String, muted: Boolean) {
+        participants.getValue(identity).video.first { it.sid == sid }.muted = muted
+        emit(RoomGateway.Event.MutedChanged(identity, muted))
     }
 
     fun setSpeaking(identities: Set<String>) {
@@ -129,6 +191,15 @@ class FakeRoomGateway : RoomGateway {
         )
     }
 
+    override suspend fun setCameraEnabled(on: Boolean) {
+        cameras += on
+        val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
+        camera.muted = !on
+        emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
+    }
+
+    override fun cameraUnavailable(): String? = cameraUnavailable
+
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         if (failMic > 0) {
             failMic--
@@ -151,8 +222,10 @@ class FakeRoomGateway : RoomGateway {
                 muted = participant.muted,
                 quality = participant.quality,
                 audioTracks = participant.tracks.toList(),
+                videoTracks = participant.video.toList(),
             )
         },
+        localCamera = localCamera?.takeIf { !it.muted },
     )
 }
 

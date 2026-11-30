@@ -20,6 +20,7 @@ import {
 } from '../features/voice/livekitEvents';
 import { setVoiceReconnectCanceller } from '../features/voice/reconnectControl';
 import { definitiveRejoinFailure, errorMessageOf } from '../features/voice/voiceEndReason';
+import type { DmVoiceJoinOutcome } from './useVoiceConnection';
 
 interface ResyncJoinOptions {
   startMuted?: boolean;
@@ -35,7 +36,12 @@ interface ResyncActions {
     createdAt: string,
     options?: ResyncJoinOptions,
   ) => Promise<boolean | void>;
-  joinDmVoice: (dmGroupId: string, dmGroupName: string, options?: ResyncJoinOptions) => Promise<void>;
+  /** The outcome is ignored: a rejoin only cares that the attempt settled. */
+  joinDmVoice: (
+    dmGroupId: string,
+    dmGroupName: string,
+    options?: ResyncJoinOptions,
+  ) => Promise<DmVoiceJoinOutcome>;
   /** End the call without a hang-up and record why (no REST leave). */
   endVoiceSession: (reason: VoiceEndReason, error?: string | null) => Promise<void>;
 }

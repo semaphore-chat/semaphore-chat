@@ -101,12 +101,18 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     // BackHandler: an open Sheet takes the system Back (design/behaviour/overlay-stack, rule 20).
     implementation("androidx.activity:activity-compose:1.9.3")
+    // VideoTile hosts LiveKit's TextureViewRenderer. Compile only: the app ships the SDK, and the
+    // kit's stories render tiles without a room. The stories still need the class at test time.
+    compileOnly("io.livekit:livekit-android:2.31.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     // 1.60.0: the newest Roborazzi built with Kotlin 2.0 (2.0.21, as this build) and Compose 1.7
     // (this BOM). 1.61.0 and later are built with Kotlin 2.3, whose metadata Kotlin 2.0 cannot
     // read; moving past it means bumping Kotlin and the Compose compiler plugin first.
+    testImplementation("io.livekit:livekit-android:2.31.0") {
+        exclude(group = "net.java.dev.jna")
+    }
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.60.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.60.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
