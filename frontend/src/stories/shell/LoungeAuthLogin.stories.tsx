@@ -1,0 +1,137 @@
+/**
+ * The Lounge's sign-in screen (shell/lounge/auth/LoginScreen.tsx) on the real kit: the default
+ * form, every sign-out explanation, every failed sign-in's message, registration closed, password
+ * reset off, a long instance name, and the light theme.
+ *
+ * The failure stories drive a real failed submit (the mock server refuses it), so the alert is the
+ * one the app shows, not a fixture.
+ */
+import { useEffect } from 'react';
+import { http, HttpResponse, type HttpHandler } from 'msw';
+import type { PublicSettingsResponseDto } from '../../api-client/types.gen';
+import { LoginScreen } from '../../shell/lounge/auth/LoginScreen';
+import type { LoginLocationState } from '../../data/auth';
+import type { ModeName } from '../../theme/derive/derivePalette';
+import type { LadleStoryComponent } from '../fixtures/screenStory';
+import { PublicShell } from '../fixtures/PublicShell';
+import { KitFrameStage } from '../fixtures/kitStory';
+import { makeHandlers } from '../fixtures/handlers';
+import { bigCommunityScenario } from '../fixtures/scenarios';
+
+const SETTINGS: PublicSettingsResponseDto = {
+  name: bigCommunityScenario.instanceName,
+  registrationMode: 'INVITE_ONLY',
+  maxFileSizeBytes: 25 * 1024 * 1024,
+  gifSearchEnabled: false,
+  passwordResetEnabled: true,
+  desktopBrowserLogin: true,
+};
+
+const publicSettings = (overrides: Partial<PublicSettingsResponseDto>): HttpHandler =>
+  http.get('/api/instance/settings/public', () =>
+    HttpResponse.json({ ...SETTINGS, ...overrides } satisfies PublicSettingsResponseDto),
+  );
+
+const loginRefused = (status: number): HttpHandler =>
+  http.post('/api/auth/login', () =>
+    HttpResponse.json({ statusCode: status, message: 'refused' }, { status }),
+  );
+
+const loginUnreachable: HttpHandler = http.post('/api/auth/login', () => HttpResponse.error());
+
+/** Fills the form once it is on the page and submits it, as a person would; the story shows the answer. */
+function FillAndSubmitOnMount({ username, password }: { username: string; password: string }): null {
+  useEffect(() => {
+    let cancelled = false;
+    const started = Date.now();
+    const attempt = () => {
+      if (cancelled) return;
+      const user = document.querySelector<HTMLInputElement>('input[name="username"]');
+      const secret = document.querySelector<HTMLInputElement>('input[name="password"]');
+      const submit = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === 'Sign in',
+      );
+      if (user && secret && submit) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        for (const [input, value] of [[user, username], [secret, password]] as const) {
+          setter?.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        window.setTimeout(() => submit.click(), 50);
+        return;
+      }
+      if (Date.now() - started < 4000) window.setTimeout(attempt, 100);
+    };
+    attempt();
+    return () => {
+      cancelled = true;
+    };
+  }, [username, password]);
+  return null;
+}
+
+interface StoryOptions {
+  mode?: ModeName;
+  state?: LoginLocationState;
+  settings?: Partial<PublicSettingsResponseDto>;
+  login?: HttpHandler;
+  /** Fills and submits the form on mount: the failed-sign-in stories. */
+  fill?: { username: string; password: string };
+}
+
+function story({ mode = 'dark', state, settings, login, fill }: StoryOptions = {}): LadleStoryComponent {
+  const Screen: LadleStoryComponent = () => (
+    <PublicShell path="/login" state={state}>
+      <KitFrameStage mode={mode}>
+        <LoginScreen />
+      </KitFrameStage>
+      {fill && <FillAndSubmitOnMount username={fill.username} password={fill.password} />}
+    </PublicShell>
+  );
+  Screen.msw = [
+    ...(login ? [login] : []),
+    ...(settings ? [publicSettings(settings)] : []),
+    ...makeHandlers(bigCommunityScenario),
+  ];
+  return Screen;
+}
+
+const WRONG = { username: 'testuser', password: 'not-the-password' };
+
+/** The form as it opens: the server's name, username, password, sign in, forgot, register. */
+export const LoungeSignIn = story();
+
+/** Signed out because the password was changed (a reset, or by an admin). */
+export const SignedOutPasswordChanged = story({ state: { signOutReason: 'PASSWORD_CHANGED' } });
+
+/** Signed out because an admin banned the account. */
+export const SignedOutAccountBanned = story({ state: { signOutReason: 'ACCOUNT_BANNED' } });
+
+/** Signed out because an admin deleted the account. */
+export const SignedOutAccountDeleted = story({ state: { signOutReason: 'ACCOUNT_DELETED' } });
+
+/** A wrong username or password. */
+export const WrongPassword = story({ login: loginRefused(401), fill: WRONG });
+
+/** Too many attempts. */
+export const TooManyAttempts = story({ login: loginRefused(429), fill: WRONG });
+
+/** The request never reached the server. */
+export const ServerUnreachable = story({ login: loginUnreachable, fill: WRONG });
+
+/** The server failed. */
+export const ServerError = story({ login: loginRefused(500), fill: WRONG });
+
+/** Registration is closed on this server: no "Need an account? Register". */
+export const RegistrationClosed = story({ settings: { registrationMode: 'CLOSED' } });
+
+/** Password reset is off: no "Forgot your password?". */
+export const PasswordResetOff = story({ settings: { passwordResetEnabled: false } });
+
+/** A long instance name: the brand wraps inside the column. */
+export const LongInstanceName = story({
+  settings: { name: 'The Very Long Instance Name Of A Community That Will Not Fit On One Line' },
+});
+
+/** The screen in the light theme. */
+export const Light = story({ mode: 'light' });

@@ -194,4 +194,18 @@ test.describe('Shell switch', () => {
       }
     });
   }
+
+  test('/login without the preview loads none of the Lounge sign-in chunk', async ({ browser }) => {
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const page = await context.newPage();
+    const urls = recordRequests(page);
+    try {
+      await page.goto('/#/login');
+      await expect(page.locator('#username')).toBeVisible();
+      await expect(page.locator('[data-lounge-auth]')).toHaveCount(0);
+      expect(urls.filter((url) => /\/src\/shell\/lounge\/auth\/|\/assets\/LoungeAuth/.test(url))).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
 });

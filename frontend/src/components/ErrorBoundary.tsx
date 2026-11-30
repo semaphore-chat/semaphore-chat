@@ -12,6 +12,8 @@ interface Props {
    */
   fallback?: ReactNode | ((error: Error | undefined, reset: () => void) => ReactNode);
   onReset?: () => void;
+  /** Called once, when a render error is caught (never on later renders). */
+  onError?: (error: Error) => void;
 }
 
 interface State {
@@ -42,6 +44,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     logger.error('ErrorBoundary caught an error:', error, errorInfo);
+    this.props.onError?.(error);
   }
 
   handleReset = () => {

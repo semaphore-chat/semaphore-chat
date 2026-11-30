@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useVoiceConnection } from "./useVoiceConnection";
 import { isSigningOut, signOutSession, subscribeSigningOut } from "../utils/signOutSession";
-import type { LoginLocationState } from "../pages/LoginPage";
+import type { LoginLocationState } from "../data/auth";
 
 /**
  * The app's logout flow (signOutSession): leave voice, call the logout

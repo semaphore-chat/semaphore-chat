@@ -6,7 +6,7 @@ import { getElectronRefreshToken, markServerSignOutOwed } from "./tokenService";
 import { isElectron } from "./platform";
 import { endLocalSession } from "./endLocalSession";
 import { requestServerLogout } from "./serverSignOut";
-import type { LoginLocationState } from "../pages/LoginPage";
+import type { LoginLocationState } from "../data/auth";
 
 export interface SignOutSessionOptions {
   queryClient: QueryClient;
