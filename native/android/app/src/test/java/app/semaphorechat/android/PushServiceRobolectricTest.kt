@@ -32,7 +32,7 @@ import org.unifiedpush.android.connector.data.PushMessage
  * channel and the private/public versions, and a message that was not decrypted (or is not a
  * payload) posts nothing. A user with sound off gets the same notification silently.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class PushServiceRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()

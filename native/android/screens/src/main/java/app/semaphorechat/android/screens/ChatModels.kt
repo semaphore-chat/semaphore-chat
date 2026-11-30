@@ -123,7 +123,44 @@ data class ChatHeaderModel(
     val icon: ChannelIcon = ChannelIcon.Hash,
     val community: String = "",
     val dm: DmHeaderModel? = null,
+    /** A DM's call, for the header's call buttons and the prompt under it; null for a channel. */
+    val call: DmCallModel? = null,
 )
+
+/**
+ * A DM's call as its conversation shows it (the web's `dmCallMode`, without the recovery and
+ * "someone is in it" states the app can't read yet): in it, joining it, ringing you, or nothing.
+ */
+enum class DmCallMode { Idle, Ringing, Joining, InCall }
+
+/**
+ * Pure, in the web's order: in (or joining) this DM's call first, then its ring, then nothing.
+ * [joiningHere] is a join on its way to this DM's room, or the call there still connecting.
+ */
+fun dmCallMode(inHere: Boolean, joiningHere: Boolean, ringingHere: Boolean): DmCallMode = when {
+    joiningHere -> DmCallMode.Joining
+    inHere -> DmCallMode.InCall
+    ringingHere -> DmCallMode.Ringing
+    else -> DmCallMode.Idle
+}
+
+/**
+ * [mode], who is calling while it rings ([caller]), and the call you are in elsewhere, when you
+ * are: joining this one moves you from it.
+ */
+data class DmCallModel(
+    val mode: DmCallMode = DmCallMode.Idle,
+    val caller: String? = null,
+    val isGroup: Boolean = false,
+    val elsewhere: String? = null,
+)
+
+/** The call buttons' names (TalkBack reads them; the header shows only icons). */
+object DmCallText {
+    const val VOICE = "Start voice call"
+    const val VIDEO = "Start video call"
+    const val OPEN = "Open call"
+}
 
 /** The composer's shared numbers: `semaphore_design::chat` (the app's tests check they agree). */
 object ComposerCaps {

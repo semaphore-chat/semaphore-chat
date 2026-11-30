@@ -1,0 +1,355 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.IncomingCallView
+import uniffi.semaphore.PushedCallRing
+import uniffi.semaphore.ViewKey
+
+/** How long a ring lasts at most, as core's `RING_MS` (`model/calls.rs`). */
+const val RING_MS = 30_000L
+
+/**
+ * A DM call ringing for this user, as the app shows it: from core's [IncomingCallView] (the socket's
+ * ring, or a push core took in) or straight from a push's [PushedCallRing] when no core runs.
+ * [expiresAtMs] is on the wall clock; [declineToken] is the push's, when one came.
+ */
+data class Ring(
+    val dmGroupId: String,
+    /** The group's name as the DM list shows it, or the caller's name. */
+    val name: String,
+    val callerId: String,
+    val callerName: String,
+    val isGroup: Boolean,
+    val startedAtMs: Long,
+    val expiresAtMs: Long,
+    val declineToken: String? = null,
+) {
+    /** The push ring core takes in, for a ring the app learned of without core (a cold start). */
+    fun toPushed(): PushedCallRing = PushedCallRing(
+        dmGroupId = dmGroupId,
+        callerId = callerId,
+        callerName = callerName,
+        isGroup = isGroup,
+        startedAtMs = startedAtMs.toULong(),
+        expiresAtMs = expiresAtMs.toULong(),
+        declineToken = declineToken,
+    )
+
+    companion object {
+        fun of(view: IncomingCallView, declineToken: String?): Ring = Ring(
+            dmGroupId = view.dmGroupId,
+            name = view.groupName,
+            callerId = view.caller.id,
+            callerName = view.caller.displayName?.takeIf { it.isNotBlank() } ?: view.caller.username,
+            isGroup = view.isGroup,
+            startedAtMs = view.startedAtMs.toLong(),
+            expiresAtMs = view.expiresAtMs.toLong(),
+            declineToken = declineToken,
+        )
+
+        fun of(push: PushedCallRing): Ring = Ring(
+            dmGroupId = push.dmGroupId,
+            name = push.callerName,
+            callerId = push.callerId,
+            callerName = push.callerName,
+            isGroup = push.isGroup,
+            startedAtMs = push.startedAtMs.toLong(),
+            expiresAtMs = push.expiresAtMs.toLong(),
+            declineToken = push.declineToken,
+        )
+    }
+}
+
+/**
+ * How long a ring has left, from its expiry on the server's clock: never more than [RING_MS], so
+ * a phone whose clock runs behind can't ring longer; 0 when it is over (a late push).
+ */
+fun ringRemainingMs(expiresAtMs: Long, nowMs: Long): Long = (expiresAtMs - nowMs).coerceIn(0L, RING_MS)
+
+/** Where a ring shows: in the app while it is on screen, else as the call notification. */
+enum class RingPlace { None, InApp, Notification }
+
+fun ringPlace(ringing: Boolean, foreground: Boolean): RingPlace = when {
+    !ringing -> RingPlace.None
+    foreground -> RingPlace.InApp
+    else -> RingPlace.Notification
+}
+
+/** What [IncomingCallController] drives: the notification and the in-app ringer. */
+interface RingOutputs {
+    /** Posts (or replaces) the ring's call notification; [inCall] picks the quiet channel. */
+    fun showNotification(ring: Ring, remainingMs: Long, inCall: Boolean)
+
+    fun withdrawNotification(dmGroupId: String)
+
+    /** Rings in the app: the ringtone and vibration, or one short buzz while in another call. */
+    fun startRinger(inCall: Boolean)
+
+    fun stopRinger()
+}
+
+/**
+ * One ring at a time, in one place. Core decides whether a call rings (and stops it on decline,
+ * answer, the caller giving up, a cancel push or sign-out); this decides where it shows:
+ *
+ * - the app on screen: the in-app prompt ([ring]) and [RingOutputs.startRinger], no notification
+ *   (the web skips its OS notification while a window is visible too);
+ * - the app in the background: the call notification, whose channel rings until it is withdrawn.
+ *
+ * Going between the two mid-ring moves the ring. Core has no timers, so this calls [expire] at the
+ * ring's expiry. Pure Kotlin over [RingOutputs] and a clock, so the JVM test drives it; every call
+ * comes on [dispatcher], one at a time.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class IncomingCallController(
+    private val outputs: RingOutputs,
+    scope: CoroutineScope,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val expire: () -> Unit = {},
+    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+) {
+    private val work = scope + dispatcher
+    private val ringState = MutableStateFlow<Ring?>(null)
+
+    /** The ring the in-app prompt draws, while the app is where it shows. */
+    val ring: StateFlow<Ring?> = ringState.asStateFlow()
+
+    private var current: Ring? = null
+    private var place = RingPlace.None
+    private var placedInCall = false
+    private var expiry: Pair<Long, Job>? = null
+
+    /** The ring core holds now, whether the app is on screen, and whether another call is up. */
+    fun update(ring: Ring?, foreground: Boolean, inCall: Boolean) {
+        work.launch { apply(ring, foreground, inCall) }
+    }
+
+    private fun apply(ring: Ring?, foreground: Boolean, inCall: Boolean) {
+        val previous = current
+        val next = ringPlace(ring != null, foreground)
+        // What was shown, and is not what shows now, goes first.
+        if (previous != null && place == RingPlace.Notification &&
+            (next != RingPlace.Notification || previous.dmGroupId != ring?.dmGroupId)
+        ) {
+            outputs.withdrawNotification(previous.dmGroupId)
+        }
+        if (place == RingPlace.InApp && (next != RingPlace.InApp || placedInCall != inCall)) {
+            outputs.stopRinger()
+        }
+        when (next) {
+            RingPlace.None -> Unit
+            RingPlace.InApp -> {
+                // A notification for this ring that this didn't post (the push service's, from a
+                // process with no core) goes too, now the app shows the ring.
+                val withdrawn = previous?.dmGroupId == ring!!.dmGroupId && place == RingPlace.Notification
+                if (place != RingPlace.InApp && !withdrawn) outputs.withdrawNotification(ring.dmGroupId)
+                if (place != RingPlace.InApp || placedInCall != inCall) outputs.startRinger(inCall)
+            }
+            RingPlace.Notification -> if (place != RingPlace.Notification || previous != ring || placedInCall != inCall) {
+                outputs.showNotification(ring!!, ringRemainingMs(ring.expiresAtMs, clockMs()), inCall)
+            }
+        }
+        current = ring
+        place = next
+        placedInCall = inCall
+        ringState.value = if (next == RingPlace.InApp) ring else null
+        schedule(ring?.expiresAtMs)
+    }
+
+    private fun schedule(at: Long?) {
+        if (at == expiry?.first) return
+        expiry?.second?.cancel()
+        expiry = null
+        if (at == null) return
+        expiry = at to work.launch {
+            delay((at - clockMs()).coerceAtLeast(0L))
+            expiry = null
+            expire()
+        }
+    }
+}
+
+/**
+ * Decline tokens from ring pushes, by DM group, for the call notification's Decline button: in a
+ * process that has died meanwhile, the token is all that can decline. Process-wide, as the push
+ * service and the session both reach it.
+ */
+object RingTokens {
+    private val tokens = ConcurrentHashMap<String, String>()
+
+    fun put(dmGroupId: String, token: String?) {
+        if (token == null) tokens.remove(dmGroupId) else tokens[dmGroupId] = token
+    }
+
+    fun get(dmGroupId: String): String? = tokens[dmGroupId]
+
+    fun clear() = tokens.clear()
+}
+
+/**
+ * The DM groups whose call notification is up, so the full-screen ring screen closes when its
+ * ring stops (withdrawn, timed out, cancelled, answered elsewhere).
+ */
+object ActiveRings {
+    private val rings = MutableStateFlow<Set<String>>(emptySet())
+    val shown: StateFlow<Set<String>> = rings.asStateFlow()
+
+    fun shown(dmGroupId: String) = rings.update { it + dmGroupId }
+
+    fun gone(dmGroupId: String) = rings.update { it - dmGroupId }
+}
+
+/**
+ * The in-app ring: the phone's ringtone, looping (API 28+), with the ring vibration, as the
+ * phone's ringer mode allows (silent: neither; vibrate: the buzz only). In another call it is one
+ * short buzz, so the ring doesn't sound into that call. The app's own play-sound setting is for
+ * messages, not calls.
+ */
+class Ringer(context: Context) {
+    private val app = context.applicationContext
+    private var ringtone: Ringtone? = null
+    private var vibrating = false
+
+    fun start(inCall: Boolean) {
+        stop()
+        val audio = app.getSystemService(AudioManager::class.java)
+        val mode = audio?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        val vibrator = app.getSystemService(Vibrator::class.java)?.takeIf { it.hasVibrator() }
+        if (inCall) {
+            if (mode != AudioManager.RINGER_MODE_SILENT) {
+                runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(CALL_WAITING_BUZZ, -1)) }
+            }
+            return
+        }
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            ringtone = runCatching {
+                RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+                    audioAttributes = RING_ATTRIBUTES
+                    if (Build.VERSION.SDK_INT >= 28) isLooping = true
+                    play()
+                }
+            }.onFailure { Log.w(TAG, "no ringtone: ${it.javaClass.simpleName}") }.getOrNull()
+        }
+        if (mode != AudioManager.RINGER_MODE_SILENT && vibrator != null) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(VibrationEffect.createWaveform(RING_VIBRATION, 0), RING_ATTRIBUTES)
+                vibrating = true
+            }
+        }
+    }
+
+    fun stop() {
+        ringtone?.let { runCatching { it.stop() } }
+        ringtone = null
+        if (vibrating) {
+            runCatching { app.getSystemService(Vibrator::class.java)?.cancel() }
+            vibrating = false
+        }
+    }
+
+    companion object {
+        private const val TAG = "SemaphoreRing"
+
+        /** A phone ring's rhythm: a second on, a second off. */
+        val RING_VIBRATION = longArrayOf(0, 1_000, 1_000)
+
+        /** Two short buzzes, once: a call waiting. */
+        val CALL_WAITING_BUZZ = longArrayOf(0, 150, 120, 150)
+
+        val RING_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+    }
+}
+
+/** [RingOutputs] over the call notification and the [Ringer]. */
+class AndroidRingOutputs(private val context: Context) : RingOutputs {
+    private val ringer = Ringer(context)
+
+    override fun showNotification(ring: Ring, remainingMs: Long, inCall: Boolean) {
+        IncomingCallNotification.show(context, ring, remainingMs, inCall)
+    }
+
+    override fun withdrawNotification(dmGroupId: String) = IncomingCallNotification.withdraw(context, dmGroupId)
+
+    override fun startRinger(inCall: Boolean) = ringer.start(inCall)
+
+    override fun stopRinger() = ringer.stop()
+}
+
+/**
+ * The session's ring: reads core's incoming call whenever it changes, and hands it to the
+ * [IncomingCallController] with whether the app is on screen and whether another call is up.
+ */
+class IncomingCalls(
+    private val read: () -> IncomingCallView?,
+    events: Flow<CoreEvent>,
+    calls: StateFlow<*>,
+    private val callRoom: () -> CallRoomRef?,
+    scope: CoroutineScope,
+    outputs: RingOutputs,
+    expire: () -> Unit,
+    @Volatile private var foreground: Boolean,
+) {
+    val controller = IncomingCallController(outputs, scope, expire = expire)
+
+    /** The ring the in-app prompt draws. */
+    val ring: StateFlow<Ring?> get() = controller.ring
+
+    init {
+        scope.launch {
+            events.filterIsInstance<CoreEvent.ViewChanged>()
+                .filter { it.view == ViewKey.IncomingCall }
+                .collect { refresh() }
+        }
+        scope.launch { calls.collect { refresh() } }
+        refresh()
+    }
+
+    fun setForeground(on: Boolean) {
+        foreground = on
+        refresh()
+    }
+
+    fun refresh() {
+        val view = runCatching { read() }.getOrNull()
+        val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
+        val room = callRoom()
+        val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
+        controller.update(ring, foreground, inCall)
+    }
+}

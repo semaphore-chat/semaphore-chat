@@ -96,6 +96,11 @@ fun VoiceCallScreen(
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
+            callingLine(model)?.let {
+                Box(Modifier.padding(top = Tokens.Space.Sm).semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Text(it, tone = TextTone.Secondary)
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = Tokens.Space.Md)) {
                 if (model.participants.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -160,6 +165,13 @@ private fun CallTitle(model: VoiceCallModel) {
             }
         }
     }
+}
+
+/** "Calling Priya…" while a DM call you are in has nobody else in it yet. */
+fun callingLine(model: VoiceCallModel): String? {
+    val waiting = model.waitingFor?.takeIf { it.isNotBlank() } ?: return null
+    if (model.status != CallStatus.Connected || model.participants.any { !it.self }) return null
+    return "Calling $waiting…"
 }
 
 @Composable

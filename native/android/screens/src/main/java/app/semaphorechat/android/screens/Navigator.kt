@@ -26,6 +26,8 @@ sealed interface Route {
     data object Inbox : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
+    /** A DM's call, while you are in it (or joining it): full screen on a phone, as the web opens it. Back returns to the DM. */
+    data class DmCall(val dmGroupId: String) : Route
 }
 
 /**

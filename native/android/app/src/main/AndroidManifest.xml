@@ -30,6 +30,11 @@
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A DM call's ring: the full-screen ring screen on a locked or idle phone (Android 14 lets
+         calling apps keep it; the app checks canUseFullScreenIntent and rings as a heads-up when it
+         is denied), and the in-app ring's vibration. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <application
@@ -50,6 +55,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The full-screen ring the call notification opens on a locked or idle phone: over the
+             lock screen, but only the ring (Answer unlocks first). Its own task, out of recents. -->
+        <activity
+            android:name=".IncomingCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="app.semaphorechat.android.ring" />
+
+        <!-- The call notification's Decline: same app only, works without opening the app. -->
+        <receiver
+            android:name=".CallActionReceiver"
+            android:exported="false" />
 
         <!-- Keeps the socket open while the app is in the background, so notifications arrive.
              Started only from the visible activity, never at boot; its notification can stop it. -->

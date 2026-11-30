@@ -23,10 +23,14 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import uniffi.semaphore.CoreException
-import uniffi.semaphore.OsNotification
+import uniffi.semaphore.CallCancelReason
+import uniffi.semaphore.PushPayload
+import uniffi.semaphore.PushedCallCancel
+import uniffi.semaphore.PushedCallRing
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SessionState
-import uniffi.semaphore.fromPushPayload
+import uniffi.semaphore.VoiceRoom
+import uniffi.semaphore.parsePush
 
 /**
  * What delivers notifications, from the state of the app and the device. [Push] once a
@@ -633,14 +637,56 @@ class SemaphorePushService : PushService() {
             Log.i(TAG, "dropped an undecrypted push")
             return
         }
-        val notification: OsNotification = fromPushPayload(message.content) ?: run {
-            Log.i(TAG, "dropped a push payload this build does not understand")
+        when (val payload = parsePush(message.content)) {
+            null -> Log.i(TAG, "dropped a push payload this build does not understand")
+            is PushPayload.Message -> {
+                // The payload has no settings: honour the user's sound-off from the last run that
+                // saw core's notification settings. Silence is the same plan AndroidNotifier posts.
+                val notification = payload.notification
+                val shown = if (PrefsPushStore(this).playSound) notification else notification.copy(sound = null)
+                notifier.show(shown)
+            }
+            is PushPayload.CallRing -> ring(payload.ring)
+            is PushPayload.CallCancel -> cancel(payload.cancel)
+        }
+    }
+
+    /**
+     * A DM call's ring (#1001). With a signed-in session, core takes it in (it may have missed the
+     * socket's while suspended, or have it already) and the session's ring shows it, in the app or
+     * as the call notification. With none (a process the push started), the call notification is
+     * posted here, from the payload alone. Its decline token is kept for the Decline button.
+     */
+    private fun ring(ring: PushedCallRing) {
+        RingTokens.put(ring.dmGroupId, ring.declineToken)
+        val core = SemaphoreHost.current()?.host?.core()
+        if (core != null && core.session() is SessionState.SignedIn) {
+            core.pushIncomingCall(ring)
+            Log.i(TAG, "handed a call ring to core")
             return
         }
-        // The payload has no settings: honour the user's sound-off from the last run that saw
-        // core's notification settings. Silence is the same plan AndroidNotifier already posts.
-        val shown = if (PrefsPushStore(this).playSound) notification else notification.copy(sound = null)
-        notifier.show(shown)
+        val shown = Ring.of(ring)
+        val remaining = ringRemainingMs(shown.expiresAtMs, System.currentTimeMillis())
+        if (remaining <= 0) {
+            Log.i(TAG, "dropped a call ring that is over")
+            return
+        }
+        IncomingCallNotification.show(this, shown, remaining, inCall = false)
+    }
+
+    /**
+     * A DM call's cancel: the ring stops wherever it shows. A call that ended without this user
+     * leaves "Missed call from X", unless this device is in that call.
+     */
+    private fun cancel(cancel: PushedCallCancel) {
+        val core = SemaphoreHost.current()?.host?.core()
+        core?.pushCallCancelled(cancel.dmGroupId)
+        IncomingCallNotification.withdraw(this, cancel.dmGroupId)
+        RingTokens.put(cancel.dmGroupId, null)
+        val inThatCall = (core?.voice()?.room as? VoiceRoom.Dm)?.dmGroupId == cancel.dmGroupId
+        if (cancel.reason == CallCancelReason.ENDED && !inThatCall) {
+            IncomingCallNotification.showMissed(this, cancel.dmGroupId, cancel.callerName)
+        }
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

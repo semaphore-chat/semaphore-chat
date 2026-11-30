@@ -319,6 +319,7 @@ gradle_status=0
   -Pandroid.testInstrumentationRunnerArguments.server="http://10.0.2.2:$FAKE_PORT" \
   -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
   -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
+  -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \
   -Pandroid.testInstrumentationRunnerArguments.bulkChannel="$(entity cc-lfg)" \
   -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \
   -Pandroid.testInstrumentationRunnerArguments.tlsSha256="$tls_sha" \
