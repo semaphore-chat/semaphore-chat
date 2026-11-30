@@ -580,7 +580,9 @@ conversation's profile island, the preview in Settings > Profile.
 **Do not use it when** you show a person in a list or a header. Use an Avatar.
 Do not use it for a community's banner.
 
-The banner is 3:1 and the picture covers it (it is cropped, never stretched).
+The banner is 3:1, but never taller than a third of a small dialog's width, so
+in a wide island it is a wider strip. The picture covers it (it is cropped,
+never stretched).
 With no banner picture it is the person's colour (`personColour`), or the
 neutral fill without one. The avatar is `xl`, ringed in the colour of what the
 cover sits on. Put the name and handle under the cover: the banner names

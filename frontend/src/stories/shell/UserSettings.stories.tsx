@@ -17,6 +17,7 @@ import { RoomContext } from '../../contexts/RoomContextDef';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
+import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
@@ -154,14 +155,24 @@ function Frame({
   );
 }
 
+/** Your profile with an avatar and a banner, so Remove shows for both. */
+const withPictures = http.get('/api/users/profile', () =>
+  HttpResponse.json({
+    ...bigCommunityScenario.me,
+    avatarUrl: avatarFileId(bigCommunityScenario.me.id, bigCommunityScenario.me.displayName ?? bigCommunityScenario.me.username),
+    bannerUrl: bannerFileId(bigCommunityScenario.me.id),
+    bio: 'Bass, synths and too many cables.\nAsk me about modular.',
+  }),
+);
+
 /** Settings > Profile (#848 C4, U2): the live preview, the picture pickers and the fields. */
-export const Profile = settingsStory('profile');
+export const Profile = settingsStory('profile', { handlers: [withPictures] });
 
 /** Profile, light. */
-export const ProfileLight = settingsStory('profile', { mode: 'light' });
+export const ProfileLight = settingsStory('profile', { mode: 'light', handlers: [withPictures] });
 
 /** A removed banner: the preview shows the person's colour, and the unsaved-changes bar holds Reset and Save. */
-export const ProfileUnsaved = settingsStory('profile', { click: { selector: 'button', text: 'Remove banner' } });
+export const ProfileUnsaved = settingsStory('profile', { handlers: [withPictures], click: { selector: 'button', text: 'Remove banner' } });
 
 /** No avatar, banner, status or bio yet: initials, the colour banner, empty fields and no Remove buttons. */
 export const ProfileEmpty = settingsStory('profile', {

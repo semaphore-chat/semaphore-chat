@@ -13,7 +13,7 @@ export interface ProfileCoverProps {
   colour?: string;
   /** The avatar picture. */
   avatarSrc?: string;
-  /** The banner picture, drawn to cover the banner (cropped to its 3:1 shape). */
+  /** The banner picture, drawn to cover the banner (cropped to its shape: 3:1, wider in a wide island). */
   bannerSrc?: string;
   presence?: Presence;
 }
@@ -33,6 +33,9 @@ const Banner = styled('div', { shouldForwardProp: transientProps })<{ $colour: s
   return {
     aspectRatio: '3 / 1',
     width: '100%',
+    // In a wide island (Settings > Profile's preview) the banner stays a strip instead of a wall: never taller than a
+    // 3:1 banner a small dialog wide.
+    maxHeight: `${tokens.layout.dialogSm / 3}px`,
     borderRadius: `${tokens.radius.card}px`,
     overflow: 'hidden',
     background: $colour ?? palette.fill,
