@@ -209,6 +209,10 @@ dependencies {
     // The voice engine's tests drive their own dispatcher and clock.
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    // The hosts' tests: their sheets as a reader presses them (the same rule as the kit's tests).
+    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // The instrumented test (src/androidTest): JUnit on the device, and the runner that gives it
     // InstrumentationRegistry (its arguments come from `adb shell am instrument -e`).

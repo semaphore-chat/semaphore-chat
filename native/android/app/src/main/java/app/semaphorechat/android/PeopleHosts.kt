@@ -11,12 +11,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.DmDetailsActions
 import app.semaphorechat.android.screens.DmDetailsSheet
 import app.semaphorechat.android.screens.LeaveGroupDialog
 import app.semaphorechat.android.screens.PeoplePickerActions
 import app.semaphorechat.android.screens.PeoplePickerSheet
+import kotlinx.coroutines.launch
 
 /** Which of a conversation's sheets is open. Kept across a rotation (an enum saves as it is). */
 enum class DmSheet { None, Details, AddPeople }
@@ -26,13 +29,16 @@ enum class DmSheet { None, Details, AddPeople }
 fun PeoplePickerHost(store: PeoplePickerStore, onClose: () -> Unit, onDone: (String) -> Unit) {
     DisposableEffect(store) { onDispose { store.close() } }
     val picker by store.model.collectOnMain()
+    val ui = rememberCoroutineScope()
     val actions = remember(store) {
         PeoplePickerActions(
             onQuery = store::setQuery,
             onToggle = store::toggle,
             onRetry = store::retry,
-            onSubmit = { store.submit(onDone) },
-            onClose = onClose,
+            // The callback runs on the store's Default scope: hop to the UI before writing its state.
+            onSubmit = { store.submit { id -> ui.launch(UiDispatcher) { onDone(id) } } },
+            // A create that reached the server must not be cancelled by closing the sheet.
+            onClose = { if (!store.model.value.submitting) onClose() },
         )
     }
     PeoplePickerSheet(open = true, mode = store.mode, model = picker, actions = actions)
@@ -63,6 +69,7 @@ fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmShee
     val details = remember(dms, dmId) { model.details(dmId) }
     val leave = remember(dmId) { model.leaveStore() }
     val phase by leave.phase.collectOnMain()
+    val ui = rememberCoroutineScope()
     if (details != null && sheet == DmSheet.Details) {
         DmDetailsSheet(
             open = true,
@@ -84,8 +91,9 @@ fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmShee
             name = details.name,
             onConfirm = {
                 leave.confirm(dmId) {
-                    onSheet(DmSheet.None)
+                    // The callback runs on the store's Default scope; the sheet's state is the UI's.
                     model.leftDm(dmId)
+                    ui.launch(UiDispatcher) { onSheet(DmSheet.None) }
                 }
             },
             onCancel = leave::cancel,

@@ -2,11 +2,17 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.semaphorechat.android.kit.stories.StoryPalettes
@@ -21,7 +27,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DialogTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val palette = StoryPalettes.palette("#8E75FF", "dark", "minimal")
 
@@ -90,6 +96,37 @@ class DialogTest {
         compose.onNodeWithText("Couldn't leave the group. Try again.").assertExists()
         compose.onNodeWithText("Leave group").performClick()
         assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun backClosesTheOpenDialogNotTheSheetItWasClosedUnder() {
+        var open by mutableStateOf(false)
+        var sheetClosed = 0
+        var cancelled = 0
+        lateinit var owner: OnBackPressedDispatcherOwner
+        compose.setContent {
+            owner = checkNotNull(LocalOnBackPressedDispatcherOwner.current) { "no Back dispatcher owner" }
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    // Composition order as DmSheetsHost has it: the dialog is in the tree, closed,
+                    // before the details sheet opens over it.
+                    ConfirmDialog(
+                        open = open,
+                        title = "Leave Launch crew?",
+                        description = "You'll stop getting its messages.",
+                        confirmLabel = "Leave group",
+                        onConfirm = {},
+                        onCancel = { cancelled++ },
+                    )
+                    Sheet(open = true, onClose = { sheetClosed++ }, title = "Priya") {}
+                }
+            }
+        }
+        compose.runOnIdle { open = true }
+        compose.runOnIdle { owner.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals("the open dialog took Back", 1, cancelled)
+        assertEquals("the sheet under it kept it", 0, sheetClosed)
     }
 
     @Test

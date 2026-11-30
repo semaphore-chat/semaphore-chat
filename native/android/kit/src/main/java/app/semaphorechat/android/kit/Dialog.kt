@@ -57,10 +57,12 @@ fun Dialog(
     content: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
-    BackHandler(enabled = open, onBack = onClose)
+    // Only while open: a closed dialog must not hold a Back callback under a sheet that opens
+    // after it (the newest callback wins, so the sheet would take Back from the open dialog).
+    if (open) BackHandler(onBack = onClose)
     if (!open) return
     val palette = Kit.palette
-    Box(modifier = modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -71,6 +73,7 @@ fun Dialog(
         val shape = RoundedCornerShape(Tokens.Radius.Island)
         Column(
             modifier = Modifier
+                .safeDrawingPadding()
                 .padding(horizontal = Tokens.Space.Lg)
                 .widthIn(max = DIALOG_WIDTH)
                 .fillMaxWidth()

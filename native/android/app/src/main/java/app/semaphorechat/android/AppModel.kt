@@ -431,8 +431,11 @@ class AppModel(
     /** A conversation was made (or already was): its chat over the inbox, so Back returns to the list. */
     fun createdDm(id: String) = openDm(id)
 
-    /** A group was left: its chat goes, Back's place is the inbox. */
-    fun leftDm(id: String) = navigator.closeDm(id)
+    /** A group was left: its notification goes, its chat goes, Back's place is the inbox. */
+    fun leftDm(id: String) {
+        store.withdrawDmNotifications(id)
+        navigator.closeDm(id)
+    }
 
     /**
      * A mention row: marked read, then its channel over the inbox, so Back returns to the list (as
@@ -489,7 +492,10 @@ class AppModel(
 
     private fun go(link: MessageLink) {
         (link.conversation as? Conversation.DirectMessage)?.let { dm ->
-            openDm(dm.id)
+            // A conversation the loaded inbox no longer lists was left elsewhere: the tap goes to
+            // the inbox, not a chat that cannot load. Before the list has loaded, open it as asked.
+            val listed = (store.inbox.state.value.dms as? Load.Ready)?.value
+            if (listed != null && listed.none { it.id == dm.id }) openInbox() else openDm(dm.id)
             return
         }
         val channel = link.conversation as? Conversation.Channel

@@ -25,6 +25,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.semaphore.OsNotification
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -64,6 +65,19 @@ class PeopleFlowJvmTest {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
+    /** Core's notifications as CoreStore hands them on: what was shown, and what was withdrawn. */
+    private class RecordingNotifier : Notifier {
+        val withdrawn = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        override fun show(notification: OsNotification) = Unit
+
+        override fun withdraw(tag: String) {
+            withdrawn += tag
+        }
+
+        override fun clearAll() = Unit
+    }
+
     private val timeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 15_000
 
     private fun until(what: String, condition: () -> Boolean) {
@@ -99,7 +113,8 @@ class PeopleFlowJvmTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val core = host.core()
-        val store = CoreStore(core, scope, pipe.events)
+        val notifier = RecordingNotifier()
+        val store = CoreStore(core, scope, pipe.events, notifier)
         val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
         try {
             runBlocking { core.signIn(url, "me", "pw") }
@@ -202,6 +217,7 @@ class PeopleFlowJvmTest {
             assertEquals(LeavePhase.Idle, leave.phase.value)
             assertEquals("cancel left nothing", 1, dmRows(store).count { it.id == groupId })
             leave.ask()
+            notifier.withdrawn.clear()
             var left = false
             leave.confirm(groupId) {
                 model.leftDm(groupId)
@@ -210,6 +226,7 @@ class PeopleFlowJvmTest {
             until("the group left") { left }
             assertEquals(LeavePhase.Idle, leave.phase.value)
             assertEquals(listOf<Route>(Route.Inbox), model.navigator.stack.value)
+            assertTrue("the left conversation's notification went", notifier.withdrawn.contains("dm:$groupId"))
             until("the group gone from the inbox") { dmRows(store).none { it.id == groupId } }
             assertTrue(store.session.value is SessionState.SignedIn)
         } finally {
