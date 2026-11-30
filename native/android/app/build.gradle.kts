@@ -67,8 +67,8 @@ android {
  * The notices the bundled dependencies must travel with, as one text asset
  * (`assets/open_source_licences.txt`): the fonts' SIL Open Font License (design/fonts), the
  * icons' licence (design/icons), and the Apache-2.0 libraries the Android build bundles (the
- * UnifiedPush connector and Tink, in src/main/licences). An "Open source licences" screen can
- * show it later.
+ * UnifiedPush connector, Tink and LiveKit, in src/main/licences). An "Open source licences"
+ * screen can show it later.
  */
 abstract class OpenSourceLicences : DefaultTask() {
     @get:InputFiles
@@ -80,10 +80,11 @@ abstract class OpenSourceLicences : DefaultTask() {
     @TaskAction
     fun write() {
         val text = notices.files.sortedBy { it.path }.joinToString("\n\n") { file ->
-            val title = when (file.parentFile.name) {
-                "fonts" -> "Fonts: Figtree and Bricolage Grotesque"
-                "icons" -> "Icons: Lucide"
-                "licences" -> "UnifiedPush connector and Tink (Apache-2.0)"
+            val title = when {
+                file.parentFile.name == "fonts" -> "Fonts: Figtree and Bricolage Grotesque"
+                file.parentFile.name == "icons" -> "Icons: Lucide"
+                file.name.startsWith("unifiedpush") -> "UnifiedPush connector and Tink (Apache-2.0)"
+                file.name.startsWith("livekit") -> "LiveKit Android SDK (Apache-2.0)"
                 else -> file.parentFile.name
             }
             "$title\n${"=".repeat(title.length)}\n\n${file.readText().trim()}"
@@ -98,6 +99,7 @@ val openSourceLicences by tasks.registering(OpenSourceLicences::class) {
         layout.projectDirectory.file("../../../design/fonts/LICENSE-OFL.txt"),
         layout.projectDirectory.file("../../../design/icons/LICENSE"),
         layout.projectDirectory.file("src/main/licences/unifiedpush-connector-and-tink-license.txt"),
+        layout.projectDirectory.file("src/main/licences/livekit-license.txt"),
     )
     output.set(layout.buildDirectory.file("generated/licenceAssets/open_source_licences.txt"))
 }
@@ -174,8 +176,15 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     // The UniFFI Kotlin bindings call the Rust library through JNA; the @aar variant is the one
-    // that ships Android's own JNA .so with the app.
-    implementation("net.java.dev.jna:jna:5.15.0@aar")
+    // that ships Android's own JNA .so with the app. It is also the version LiveKit's FFI module
+    // asks for; its own JNA is excluded from the LiveKit dependency below so this one is what
+    // ships.
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // LiveKit: the room, the WebRTC tracks and the audio routing of a voice call. Its manifest
+    // adds CAMERA for video, which AndroidManifest.xml removes until video lands.
+    implementation("io.livekit:livekit-android:2.31.0") {
+        exclude(group = "net.java.dev.jna")
+    }
     // The generated bindings' `suspend` functions (SemaphoreCore.drive and the async commands)
     // are written against kotlinx.coroutines. Compose brings it in transitively; declared here
     // because the bindings need it.
@@ -196,7 +205,9 @@ dependencies {
     // above leaves out. Robolectric runs FileOpener and AttachmentLoader against Android's own
     // FileProvider, Intent and LruCache (same version as the kit's tests).
     testImplementation("junit:junit:4.13.2")
-    testImplementation("net.java.dev.jna:jna:5.15.0")
+    testImplementation("net.java.dev.jna:jna:5.19.1")
+    // The voice engine's tests drive their own dispatcher and clock.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
 
     // The instrumented test (src/androidTest): JUnit on the device, and the runner that gives it
