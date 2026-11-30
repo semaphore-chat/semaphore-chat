@@ -182,7 +182,6 @@ fn only_third_party_rs_calls_gif_or_link_image() {
         ("actions.rs", include_str!("actions.rs")),
         ("format.rs", include_str!("format.rs")),
         ("media.rs", include_str!("media.rs")),
-        ("palette.rs", include_str!("palette.rs")),
         ("row.rs", include_str!("row.rs")),
         ("seen.rs", include_str!("seen.rs")),
         ("selection.rs", include_str!("selection.rs")),

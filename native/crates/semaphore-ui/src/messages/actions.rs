@@ -4,16 +4,18 @@
 //! Which actions a row offers is a pure function of the row and the list's [`ListPermissions`], so
 //! the toolbar, the right-click menu and the phone sheet always agree.
 
-use super::palette::*;
 use super::row::{Shared, clickable};
 use super::view::MessageList;
 use crate::emoji::QUICK_REACTIONS;
-use crate::kit::{Icon, IconButton, IconButtonVariant};
+use crate::kit::{
+    IconButton, IconButtonVariant, Menu, MenuEntry, MenuItem, Sheet, SheetCloseReason,
+};
+use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{MessageRow, ReactionUsers, SendState};
-use semaphore_design::lounge::{TEXT_BODY_STRONG, TEXT_SMALL};
+use semaphore_design::lounge::{CONTROL_LG, TEXT_BODY_STRONG, TEXT_SMALL};
 use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::rc::Rc;
 
@@ -270,6 +272,7 @@ pub(crate) fn toolbar_buttons(
     staged: bool,
     phone: bool,
     keyboard: bool,
+    cx: &App,
 ) -> Vec<AnyElement> {
     let permissions = shared.permissions.get();
     let mut actions = toolbar_actions(row, permissions);
@@ -298,7 +301,7 @@ pub(crate) fn toolbar_buttons(
                 .child(
                     crate::kit::overlays::type_text(TEXT_SMALL, "Delete?")
                         .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
-                        .text_color(shared.palette.get().error),
+                        .text_color(cx.sem().role.danger),
                 )
                 .into_any_element(),
             IconButton::new(
@@ -352,181 +355,120 @@ pub(crate) fn toolbar_buttons(
         .collect()
 }
 
-fn menu_item(
-    shared: &Rc<Shared>,
-    row: &MessageRow,
-    action: MessageAction,
-    touch: bool,
-) -> impl IntoElement {
-    let palette = shared.palette.get();
+/// The menu's rows for a message: the same actions, in the same order, with a divider between
+/// groups. A phone's rows take touch height.
+fn menu_entries(shared: &Rc<Shared>, row: &MessageRow, touch: bool) -> Vec<MenuEntry> {
+    let permissions = shared.permissions.get();
     let seq = row.seq;
-    let label = action.label_for(row, shared.permissions.get());
-    let color = if action.destructive() {
-        palette.error
-    } else {
-        palette.text
-    };
-    let event_shared = shared.clone();
-    clickable(SharedString::from(format!("message-menu-{}", action.id())))
-        .test_support()
-        .role(Role::MenuItem)
-        .aria_label(label)
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .min_h(px(if touch { 48. } else { 36. }))
-        .px(px(16.))
-        .hover(move |style| style.bg(palette.hover))
-        .on_click(move |_, window, cx| act(&event_shared, seq, action, window, cx))
-        .child(
-            Icon::lounge(action.icon())
-                .size(20.)
-                .color(if action.destructive() {
-                    palette.error
-                } else {
-                    palette.text_secondary
-                }),
-        )
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(color)
-                .child(label),
-        )
-}
-
-fn menu_items(shared: &Rc<Shared>, row: &MessageRow, touch: bool) -> Vec<AnyElement> {
-    let palette = shared.palette.get();
-    let mut items = Vec::new();
+    let mut entries = Vec::new();
     let mut last_group = None;
-    for action in message_actions(row, shared.permissions.get()) {
+    for action in message_actions(row, permissions) {
         if last_group.is_some_and(|group| group != action.group()) {
-            items.push(
-                div()
-                    .my(px(4.))
-                    .h(px(1.))
-                    .bg(palette.divider)
-                    .into_any_element(),
-            );
+            entries.push(MenuEntry::divider(format!(
+                "message-menu-divider-{}",
+                action.group()
+            )));
         }
         last_group = Some(action.group());
-        items.push(menu_item(shared, row, action, touch).into_any_element());
+        let label = action.label_for(row, permissions);
+        let event_shared = shared.clone();
+        let mut item = MenuItem::new(
+            format!("message-menu-{}", action.id()),
+            label,
+            move |window, cx| act(&event_shared, seq, action, window, cx),
+        )
+        .lounge_icon(action.icon());
+        if touch {
+            item = item.min_height(CONTROL_LG);
+        }
+        if action.destructive() {
+            item = item.destructive();
+        }
+        entries.push(item.into());
     }
-    items
+    entries
 }
 
-/// `MessageContextMenu`: at the pointer, closed by a press outside it or Escape.
+/// The owner's close for a menu or sheet: the list stops drawing it.
+fn close_menu(cx: &mut Context<MessageList>) -> impl Fn(&mut Window, &mut App) + 'static {
+    let view = cx.weak_entity();
+    move |_, cx| {
+        view.update(cx, |list, cx| list.close_menu(cx)).ok();
+    }
+}
+
+/// `MessageContextMenu`: the kit `Menu` at the pointer, closed by a press outside it or Escape.
 pub(crate) fn render_menu(
     shared: &Rc<Shared>,
     row: &MessageRow,
     position: Point<Pixels>,
     cx: &mut Context<MessageList>,
 ) -> impl IntoElement {
-    let palette = shared.palette.get();
+    let closed = close_menu(cx);
+    let menu = Menu::new("Message actions", menu_entries(shared, row, false))
+        .id("message-menu")
+        .on_close(move |_, window, cx| closed(window, cx));
     deferred(
-        anchored().position(position).snap_to_window().child(
-            div()
-                .id("message-menu")
-                .test_support()
-                .role(Role::Menu)
-                .aria_label("Message actions")
-                .min_w(px(200.))
-                .py(px(8.))
-                .rounded(px(4.))
-                .bg(palette.paper)
-                .border_1()
-                .border_color(palette.divider)
-                .shadow_lg()
-                .occlude()
-                .on_mouse_down_out(cx.listener(|list, _, _, cx| list.close_menu(cx)))
-                .children(menu_items(shared, row, false)),
-        ),
+        anchored()
+            .position(position)
+            .snap_to_window()
+            .child(div().occlude().child(menu)),
     )
     .with_priority(1)
 }
 
-/// `MessageActionsSheet`: from the bottom on a phone, quick reactions above the actions.
+/// `MessageActionsSheet`: the kit `Sheet` on a phone, quick reactions above the actions.
 pub(crate) fn render_sheet(
     shared: &Rc<Shared>,
     row: &MessageRow,
     cx: &mut Context<MessageList>,
 ) -> impl IntoElement {
-    let palette = shared.palette.get();
     let seq = row.seq;
+    let hover = cx.sem().action_hover;
     let react = shared.permissions.get().react
         && message_actions(row, shared.permissions.get()).contains(&MessageAction::React);
-    let quick = react.then(|| {
-        div()
-            .flex()
-            .justify_between()
-            .px(px(12.))
-            .py(px(8.))
-            .children(QUICK_REACTIONS.iter().enumerate().map(|(ix, emoji)| {
-                let emoji = (*emoji).to_owned();
-                let event_shared = shared.clone();
-                clickable(("quick-reaction", ix))
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(format!("React with {emoji}"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(40.))
-                    .rounded_full()
-                    .bg(palette.hover)
-                    .text_size(px(22.))
-                    .on_click({
-                        let emoji = emoji.clone();
-                        move |_, _, cx| {
-                            let view = event_shared.view.borrow().clone();
-                            let emoji = emoji.clone();
-                            view.update(cx, |list, cx| list.quick_react(seq, emoji, cx))
-                                .ok();
-                        }
-                    })
-                    .child(emoji)
-            }))
-    });
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .id("message-sheet-scrim")
-                .test_support()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(hsla(0., 0., 0., 0.5))
-                .on_click(cx.listener(|list, _, _, cx| list.close_menu(cx))),
-        )
-        .child(
-            div()
-                .id("message-sheet")
-                .test_support()
-                .role(Role::Menu)
-                .aria_label("Message actions")
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .pt(px(8.))
-                .pb(px(16.))
-                .rounded_t(px(12.))
-                .bg(palette.paper)
-                .occlude()
-                .child(
-                    div()
-                        .mx_auto()
-                        .mb(px(8.))
-                        .w(px(32.))
-                        .h(px(4.))
+    let quick =
+        react.then(|| {
+            div().flex().justify_between().pb(px(8.)).children(
+                QUICK_REACTIONS.iter().enumerate().map(|(ix, emoji)| {
+                    let emoji = (*emoji).to_owned();
+                    let event_shared = shared.clone();
+                    clickable(("quick-reaction", ix))
+                        .test_support()
+                        .role(Role::Button)
+                        .aria_label(format!("React with {emoji}"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(40.))
                         .rounded_full()
-                        .bg(palette.divider),
-                )
-                .children(quick)
-                .children(menu_items(shared, row, true)),
-        )
+                        .bg(hover)
+                        .text_size(px(22.))
+                        .on_click({
+                            let emoji = emoji.clone();
+                            move |_, _, cx| {
+                                let view = event_shared.view.borrow().clone();
+                                let emoji = emoji.clone();
+                                view.update(cx, |list, cx| list.quick_react(seq, emoji, cx))
+                                    .ok();
+                            }
+                        })
+                        .child(emoji)
+                }),
+            )
+        });
+    let close = close_menu(cx);
+    let closed = close_menu(cx);
+    let menu = Menu::new("Message actions", menu_entries(shared, row, true))
+        .id("message-sheet-menu")
+        .inline()
+        .on_close(move |_, window, cx| closed(window, cx));
+    let mut sheet = Sheet::new("message-sheet", "Message actions")
+        .on_request_close(move |_: SheetCloseReason, window, cx| close(window, cx));
+    if let Some(quick) = quick {
+        sheet = sheet.body(quick);
+    }
+    sheet.body(menu)
 }
 
 #[cfg(test)]

@@ -379,7 +379,7 @@ pub(crate) fn tone_chip(label: impl Into<SharedString>, color: Hsla) -> crate::k
 /// Monospace text, for shortcodes and invite codes.
 pub(crate) fn mono(content: impl Into<SharedString>, cx: &App) -> Div {
     text(Variant::Body2, content)
-        .font_family(crate::messages::palette::Fonts::pick(cx).code)
+        .font_family(crate::messages::fonts::Fonts::pick(cx).code)
         .text_color(cx.sem().text_primary)
 }
 

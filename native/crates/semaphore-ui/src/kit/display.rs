@@ -11,7 +11,7 @@ use super::controls::{Button, ButtonSize, IconButton};
 use super::live::LiveElement as _;
 use super::surface::{Surface, SurfaceScope, rail_fill, stand_out_fill, tint_base};
 use super::{icon_path, lounge_icon_path};
-use crate::theme::color::hsla_of;
+use crate::theme::color::{alpha, hsla_of};
 use crate::theme::{FONT_FAMILY, Sem, SemTheme};
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
@@ -20,8 +20,8 @@ use gpui_kit::*;
 use semaphore_design::lounge::{
     self as tokens, AVATAR_LG, AVATAR_MD, AVATAR_SM, AVATAR_XL, AVATAR_XS, BORDER_HAIRLINE,
     BORDER_SELECTED, CONTROL_LG, CONTROL_MD, CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, ICON_XL,
-    ICON_XS, MOTION_SLOW_MS, RADIUS_CARD, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XS, STATE_DISABLED, TextStyle,
+    ICON_XS, MOTION_SLOW_MS, RADIUS_CARD, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_3XL, SPACE_LG,
+    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, TextStyle,
 };
 use semaphore_design::{Icon as IconName, LoungeIcon, Rgba as Token, readable_background};
 use std::f32::consts::TAU;
@@ -1553,6 +1553,82 @@ impl RenderOnce for LinearProgress {
                 .into_any_element(),
         };
         track.child(bar)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Empty state
+
+/// The web's `EmptyState`: a large icon in an accent-tinted circle over a title and a line that
+/// says how to start. Fills the region it is given and centres its content.
+#[derive(IntoElement)]
+pub struct EmptyState {
+    id: ElementId,
+    icon: LoungeIcon,
+    title: SharedString,
+    description: SharedString,
+}
+
+impl EmptyState {
+    pub fn new(
+        id: impl Into<ElementId>,
+        icon: LoungeIcon,
+        title: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            title: title.into(),
+            description: description.into(),
+        }
+    }
+}
+
+impl RenderOnce for EmptyState {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let sem = cx.sem();
+        let accent = sem.roles.accent;
+        // The web's 120 px circle, tinted with the accent (lighter in light mode).
+        let circle = hsla_of(alpha(accent, if sem.is_dark { 0.2 } else { 0.1 }));
+        let name = format!("{}. {}", self.title, self.description);
+        div()
+            .id(self.id)
+            .test_support()
+            .role(Role::Group)
+            .aria_label(name)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .py(px(SPACE_3XL))
+            .px(px(SPACE_XL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(120.))
+                    .mb(px(SPACE_XL))
+                    .rounded(px(RADIUS_FULL))
+                    .bg(circle)
+                    .child(
+                        Icon::lounge(self.icon)
+                            .size(64.)
+                            .color(hsla_of(alpha(sem.roles.accent_text, 0.7))),
+                    ),
+            )
+            .child(
+                super::overlays::type_text(tokens::TEXT_TITLE, self.title)
+                    .text_color(sem.role.text)
+                    .mb(px(SPACE_SM)),
+            )
+            .child(
+                super::overlays::type_text(tokens::TEXT_BODY, self.description)
+                    .text_color(sem.role.text_secondary)
+                    .text_center(),
+            )
     }
 }
 
