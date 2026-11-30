@@ -16,6 +16,7 @@ import { useVoiceNotice } from '../../../../data/voiceNotice';
 import { useCallVideo } from '../../../../data/callVideo';
 import { useTouchFirst } from '../../../../data/touchFirst';
 import { CallBar } from './CallBar';
+import { VoiceDebugHost } from './VoiceDebugHost';
 import { VoiceNoticeBar } from './VoiceNoticeBar';
 import { CallSurfaceSummary } from './CallSurfaceSummary';
 
@@ -53,24 +54,27 @@ export function ShellCall(): JSX.Element | null {
     // Always the same tree in a call, so the bar (and a hold running on its mic) is never remounted when the
     // surface comes or goes.
     return (
-      <CallStack
-        bar={<CallBar model={model} />}
-        surface={
-          showSurface ? (
-            <Suspense fallback={null}>
-              <CallSurface
-                tiles={video.tiles}
-                sharingScreen={model.sharingScreen}
-                onWatch={video.watch}
-                onStopWatching={video.stopWatching}
-                onStopSharing={model.actions.stopSharing}
-                onOpenCallView={model.actions.openCallView}
-              />
-            </Suspense>
-          ) : undefined
-        }
-        summary={showSurface ? <CallSurfaceSummary tiles={video.tiles} sharingScreen={model.sharingScreen} onStopSharing={model.actions.stopSharing} /> : undefined}
-      />
+      <>
+        <CallStack
+          bar={<CallBar model={model} />}
+          surface={
+            showSurface ? (
+              <Suspense fallback={null}>
+                <CallSurface
+                  tiles={video.tiles}
+                  sharingScreen={model.sharingScreen}
+                  onWatch={video.watch}
+                  onStopWatching={video.stopWatching}
+                  onStopSharing={model.actions.stopSharing}
+                  onOpenCallView={model.actions.openCallView}
+                />
+              </Suspense>
+            ) : undefined
+          }
+          summary={showSurface ? <CallSurfaceSummary tiles={video.tiles} sharingScreen={model.sharingScreen} onStopSharing={model.actions.stopSharing} /> : undefined}
+        />
+        <VoiceDebugHost inCall />
+      </>
     );
   }
   if (notice && !notice.joining) return <VoiceNoticeBar notice={notice} />;

@@ -11,6 +11,7 @@ import { useState, type JSX } from 'react';
 import { Button, SignalBars, Stack, Text } from '../../../../kit';
 import type { QualityInfo } from '../../../../features/voice/connectionQuality';
 import { useConnectionQuality, useConnectionStats, type ConnectionStats } from '../../../../data/connectionQuality';
+import { openVoiceDebugSheet } from '../../../../data/voiceDebugSheet';
 import { RoomOverlay } from './RoomOverlay';
 
 export interface RoomConnectionViewProps {
@@ -21,6 +22,8 @@ export interface RoomConnectionViewProps {
   anchor: HTMLElement | null;
   onOpen(anchor: HTMLElement): void;
   onClose(): void;
+  /** The panel's "Open debug panel": the call's debug sheet (V2f). Absent: no button (stories that only show the stats). */
+  onOpenDebug?: () => void;
 }
 
 /** What the bars measure; the value is the quality in words ("Connection: Good"). */
@@ -33,6 +36,7 @@ export function RoomConnectionView({
   anchor,
   onOpen,
   onClose,
+  onOpenDebug,
 }: RoomConnectionViewProps): JSX.Element {
   return (
     // The large button is the 48 px touch target; its side padding is pulled back so the header keeps the room.
@@ -56,6 +60,11 @@ export function RoomConnectionView({
           <Text variant="bodyStrong">{`${LABEL}: ${info.label}`}</Text>
           <Text tone="secondary">{stats.pingMs === null ? 'Ping: —' : `Ping: ${stats.pingMs} ms`}</Text>
           <Text tone="secondary">{stats.route === null ? 'Route: —' : `Route: ${stats.route}`}</Text>
+          {onOpenDebug !== undefined && (
+            <Button variant="soft" size="sm" onClick={onOpenDebug}>
+              Open debug panel
+            </Button>
+          )}
         </Stack>
       </RoomOverlay>
     </span>
@@ -78,6 +87,10 @@ export function RoomConnection(): JSX.Element {
         setOpen(true);
       }}
       onClose={() => setOpen(false)}
+      onOpenDebug={() => {
+        setOpen(false);
+        openVoiceDebugSheet();
+      }}
     />
   );
 }

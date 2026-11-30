@@ -198,6 +198,7 @@ function Connection({
           setOpen(true);
         }}
         onClose={() => setOpen(false)}
+        onOpenDebug={() => undefined}
       />
     </span>
   );
