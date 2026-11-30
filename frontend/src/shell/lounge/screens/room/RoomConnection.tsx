@@ -61,7 +61,7 @@ export function RoomConnectionView({
           <Text tone="secondary">{stats.pingMs === null ? 'Ping: —' : `Ping: ${stats.pingMs} ms`}</Text>
           <Text tone="secondary">{stats.route === null ? 'Route: —' : `Route: ${stats.route}`}</Text>
           {onOpenDebug !== undefined && (
-            <Button variant="ghost" size="sm" onClick={onOpenDebug}>
+            <Button variant="soft" size="sm" onClick={onOpenDebug}>
               Open debug panel
             </Button>
           )}

@@ -6,7 +6,7 @@
  * `RoomDebugSheetView` is the arrangement (stories feed it a fake snapshot); `RoomDebugSheet` reads the call through
  * `useVoiceDebug` while it is open. It is loaded lazily by the call slot (`ShellCall`), so it is its own chunk.
  */
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import {
   Button,
   Sheet,
@@ -39,23 +39,9 @@ const YOU_COLUMNS: TableColumn[] = [
   { id: 'value', header: 'Value' },
 ];
 
-const PEOPLE_COLUMNS: TableColumn[] = [
-  { id: 'person', header: 'Person' },
-  { id: 'mic', header: 'Mic' },
-  { id: 'subscription', header: 'Subscription' },
-  { id: 'track', header: 'Track' },
-  { id: 'muted', header: 'Muted' },
-  { id: 'audio', header: 'Audio elements' },
-  { id: 'volume', header: 'Volume' },
-  { id: 'bitrate', header: 'Bitrate' },
-  { id: 'level', header: 'Level' },
-  { id: 'energy', header: 'Energy' },
-  { id: 'packets', header: 'Packets' },
-  { id: 'jitter', header: 'Jitter' },
-  { id: 'rtt', header: 'RTT' },
-  { id: 'quality', header: 'Quality' },
-  { id: 'health', header: 'Health' },
-  { id: 'action', header: 'Action' },
+const PERSON_COLUMNS: TableColumn[] = [
+  { id: 'field', header: 'Field' },
+  { id: 'value', header: 'Value' },
 ];
 
 const LOG_COLUMNS: TableColumn[] = [
@@ -87,60 +73,44 @@ const HEALTH_TONE: Record<VoiceDebugHealthSeverity, 'default' | 'accent' | 'dang
   error: 'danger',
 };
 
-function peopleRows(remotes: VoiceDebugRemote[], onResubscribe: (identity: string) => void): TableRow[] {
-  return remotes.map((remote) => ({
-    id: remote.identity,
-    cells: {
-      person: (
-        <Stack gap="xs">
-          <Text variant="bodyStrong">{remote.name}</Text>
-          <Text variant="small" tone="secondary">
-            {remote.identity}
-          </Text>
-        </Stack>
-      ),
-      mic: remote.micPublished ? 'Published' : 'No mic',
-      subscription: remote.subscription ?? '—',
-      track: yesNo(remote.micPublished ? remote.hasTrack : null),
-      muted: yesNo(remote.muted),
-      audio: remote.micPublished ? String(remote.attachedElements) : '—',
-      volume: fixed(remote.volume, 2),
-      bitrate: remote.bitrateKbps === null ? '—' : `${Math.round(remote.bitrateKbps)} kbps`,
-      level: fixed(remote.audioLevel, 3),
-      energy: fixed(remote.energy, 2),
-      packets: (
-        <span data-testid={`voice-debug-packets-${remote.identity}`}>
-          {`${remote.packetsReceived ?? '—'} received, ${remote.packetsLost} lost`}
-        </span>
-      ),
-      jitter: remote.jitterMs === null ? '—' : `${remote.jitterMs} ms`,
-      rtt: remote.rttMs === null ? '—' : `${remote.rttMs} ms`,
-      quality: remote.quality,
-      health: (
-        <Text variant="small" tone={HEALTH_TONE[remote.health.severity]}>
-          {remote.health.label}
-        </Text>
-      ),
-      action: (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Resubscribe mic, ${remote.name}`}
-          disabled={!remote.micPublished}
-          onClick={() => onResubscribe(remote.identity)}
-        >
-          Resubscribe mic
-        </Button>
-      ),
-    },
-  }));
+/** One person's numbers as a Field/Value table: sixteen columns would not fit a phone, and a tall table reads. */
+function personRows(remote: VoiceDebugRemote): TableRow[] {
+  const row = (id: string, field: string, value: ReactNode): TableRow => ({ id, cells: { field, value } });
+  return [
+    row('mic', 'Mic', remote.micPublished ? 'Published' : 'No mic'),
+    row('subscription', 'Subscription', remote.subscription ?? '—'),
+    row('track', 'Track', yesNo(remote.micPublished ? remote.hasTrack : null)),
+    row('muted', 'Muted', yesNo(remote.muted)),
+    row('audio', 'Audio elements', remote.micPublished ? String(remote.attachedElements) : '—'),
+    row('volume', 'Volume', fixed(remote.volume, 2)),
+    row('bitrate', 'Bitrate', remote.bitrateKbps === null ? '—' : `${Math.round(remote.bitrateKbps)} kbps`),
+    row('level', 'Level', fixed(remote.audioLevel, 3)),
+    row('energy', 'Energy', fixed(remote.energy, 2)),
+    row(
+      'packets',
+      'Packets',
+      <span data-testid={`voice-debug-packets-${remote.identity}`}>
+        {`${remote.packetsReceived ?? '—'} received, ${remote.packetsLost} lost`}
+      </span>,
+    ),
+    row('jitter', 'Jitter', remote.jitterMs === null ? '—' : `${remote.jitterMs} ms`),
+    row('rtt', 'RTT', remote.rttMs === null ? '—' : `${remote.rttMs} ms`),
+    row('quality', 'Quality', remote.quality),
+    row(
+      'health',
+      'Health',
+      <Text variant="small" tone={HEALTH_TONE[remote.health.severity]}>
+        {remote.health.label}
+      </Text>,
+    ),
+  ];
 }
 
 function logRows(snapshot: VoiceDebugSnapshot): TableRow[] {
   return [...snapshot.events].reverse().map((event) => ({
     id: String(event.id),
     cells: {
-      time: formatTime(event.timestamp),
+      time: <span style={{ whiteSpace: 'nowrap' }}>{formatTime(event.timestamp)}</span>,
       category: event.category,
       event: event.message,
     },
@@ -205,36 +175,58 @@ export function RoomDebugSheetView({
           <Table label="You" columns={YOU_COLUMNS} rows={youRows} />
         </Stack>
 
-        <Stack gap="sm">
+        <Stack gap="md">
           <Text variant="section" as="h3">
             {`People (${snapshot.remotes.length})`}
           </Text>
-          <Table
-            label="People"
-            columns={PEOPLE_COLUMNS}
-            rows={peopleRows(snapshot.remotes, onResubscribe)}
-            empty="No other participants in the room."
-          />
+          {snapshot.remotes.length === 0 && <Text tone="secondary">No other participants in the room.</Text>}
+          {snapshot.remotes.map((remote) => (
+            <Stack key={remote.identity} gap="xs">
+              <Stack gap="xs" direction="row" wrap>
+                <div style={{ minWidth: 0, flex: '1 1 12rem' }}>
+                  <Text variant="bodyStrong">{remote.name}</Text>
+                  <Text variant="small" tone="secondary">
+                    <span style={{ overflowWrap: 'anywhere' }}>{remote.identity}</span>
+                  </Text>
+                </div>
+                <Button
+                  variant="soft"
+                  size="sm"
+                  aria-label={`Resubscribe mic, ${remote.name}`}
+                  disabled={!remote.micPublished}
+                  onClick={() => onResubscribe(remote.identity)}
+                >
+                  Resubscribe mic
+                </Button>
+              </Stack>
+              <Table label={`${remote.name}, inbound audio`} columns={PERSON_COLUMNS} rows={personRows(remote)} />
+            </Stack>
+          ))}
         </Stack>
 
         <Stack gap="sm">
           <Stack gap="xs" direction="row" wrap>
-            <Button variant="ghost" size="sm" onClick={onPause}>
+            <div style={{ flex: '1 1 8rem' }}>
+              <Text variant="section" as="h3">
+                {`Event log (${snapshot.events.length})`}
+              </Text>
+            </div>
+            <Button variant="soft" size="sm" onClick={onPause}>
               {snapshot.paused ? 'Resume' : 'Pause'}
             </Button>
-            <Button variant="ghost" size="sm" onClick={onClear}>
+            <Button variant="soft" size="sm" onClick={onClear}>
               Clear
             </Button>
           </Stack>
-          <Text variant="section" as="h3">
-            {`Event log (${snapshot.events.length})`}
-          </Text>
-          <Table
-            label="Event log"
-            columns={LOG_COLUMNS}
-            rows={logRows(snapshot)}
-            empty="No events yet — connection events will appear here."
-          />
+          {/* The log scrolls inside its own box, newest first, so a long one does not bury the sheet's buttons. */}
+          <div style={{ maxHeight: 320, overflowY: 'auto' }} data-testid="voice-debug-log">
+            <Table
+              label="Event log"
+              columns={LOG_COLUMNS}
+              rows={logRows(snapshot)}
+              empty="No events yet — connection events will appear here."
+            />
+          </div>
         </Stack>
       </Stack>
     </Sheet>

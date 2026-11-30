@@ -92,10 +92,10 @@ const snapshot = (overrides: Partial<VoiceDebugSnapshot> = {}): VoiceDebugSnapsh
   ...overrides,
 });
 
-function Sheet({ state }: { state: VoiceDebugSnapshot }): JSX.Element {
+function Sheet({ state, mode = 'dark' }: { state: VoiceDebugSnapshot; mode?: 'dark' | 'light' }): JSX.Element {
   const [open, setOpen] = useState(true);
   return (
-    <KitStage>
+    <KitStage mode={mode}>
       <RoomDebugSheetView
         open={open}
         snapshot={state}
@@ -146,3 +146,29 @@ export const EmptyLog = () => <Sheet state={snapshot({ events: [] })} />;
 
 /** A long log: it scrolls inside the sheet, newest first, and Pause freezes it. */
 export const LongLog = () => <Sheet state={snapshot({ events: LONG_EVENTS })} />;
+
+/** Light theme. */
+export const ConnectedLight = () => <Sheet state={snapshot()} mode="light" />;
+
+/** A long, unbroken identity and a long name: they wrap inside the row instead of widening the sheet. */
+export const LongIdentity = () => (
+  <Sheet
+    state={snapshot({
+      remotes: [
+        remote('u-0190a7c2-5d3e-7b1f-9a44-c0ffee1234567890-with-a-very-long-suffix', 'A person with a very long display name indeed', {
+          packetsReceived: 123456789,
+          bitrateKbps: 1234.56,
+          energy: 98765.4321,
+        }),
+      ],
+    })}
+  />
+);
+
+/** Nobody else in the room, so the long log is on screen: it scrolls in its own box, with Pause and Clear above it. */
+export const AloneLongLog = () => <Sheet state={snapshot({ remotes: [], events: LONG_EVENTS })} />;
+
+/** The log paused: the button reads Resume. */
+export const AlonePausedLight = () => (
+  <Sheet state={snapshot({ remotes: [], events: LONG_EVENTS, paused: true })} mode="light" />
+);
