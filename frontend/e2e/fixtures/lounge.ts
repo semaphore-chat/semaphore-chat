@@ -14,6 +14,8 @@ import { waitForRemoteAudioElements, type Participant } from './voice.fixture';
 declare global {
   interface Window {
     __gumCount?: number;
+    /** getUserMedia calls that asked for a camera (or any video constraint). */
+    __gumVideoCount?: number;
     __probeAudios?: HTMLAudioElement[];
   }
 }
@@ -25,14 +27,20 @@ declare global {
  */
 export const NEW_SHELL_REQUEST = /\/src\/shell\/lounge\/|\/assets\/(LoungeRoot|MarkerScreen|kit)-|\/src\/kit\/|bricolage|figtree/i;
 
-/** Counts getUserMedia calls on this page (a probe for the test only). Pass to `addInitScript`. */
+/**
+ * Counts getUserMedia calls on this page (a probe for the test only), and separately those that asked for video.
+ * Pass to `addInitScript` or `page.evaluate`.
+ */
 export function countGetUserMedia(): void {
   const md = navigator.mediaDevices;
   if (!md?.getUserMedia) return;
   const original = md.getUserMedia.bind(md);
   window.__gumCount = 0;
+  window.__gumVideoCount = 0;
   md.getUserMedia = (constraints?: MediaStreamConstraints) => {
     window.__gumCount = (window.__gumCount ?? 0) + 1;
+    const video = constraints?.video;
+    if (video !== undefined && video !== false) window.__gumVideoCount = (window.__gumVideoCount ?? 0) + 1;
     return original(constraints);
   };
 }

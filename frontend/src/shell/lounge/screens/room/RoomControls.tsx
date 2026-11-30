@@ -1,7 +1,7 @@
 /**
  * The voice room's own call controls, on the stage's controls row: mic, Deafen, the camera, sharing a screen, the
- * soundboard, and Leave. While mounted, the stage tells the frame to leave its call bar out (`useStageCallControls`),
- * so these are the call's controls in that room; unmount or a crash brings the bar back.
+ * soundboard, voice settings, and Leave. While mounted, the stage tells the frame to leave its call bar out
+ * (`useStageCallControls`), so these are the call's controls in that room; unmount or a crash brings the bar back.
  *
  * `RoomControlsView` is the arrangement (a fake model drives it in the stories); `RoomControls` reads the call:
  * the same model the call bar renders (`useCallBarModel`), the camera and share toggles of the voice connection, and
@@ -10,7 +10,8 @@
  * soundboard shows for any community channel call (`soundboardAvailable`), as classic's does.
  *
  * On a phone the row is five 48 px controls — mic, Deafen, camera, More, Leave — and More is a Sheet of the actions
- * that do not fit (Share, the soundboard, and V2c's room settings when they arrive).
+ * that do not fit (Share, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
+ * `RoomOverlay`: a Popover beside the cog (after the soundboard), a Sheet on a phone or a touch-first device.
  */
 import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
 import { Icon, IconButton, ListRow, Sheet, Spinner, Stack, Text, useWidthRange, type IconName } from '../../../../kit';
@@ -26,6 +27,7 @@ import { hasElectronFeature, isWayland } from '../../../../utils/platform';
 import { MicControl } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
+import { RoomVoiceSettings } from './RoomVoiceSettings';
 
 export interface RoomToggle {
   on: boolean;
@@ -34,6 +36,12 @@ export interface RoomToggle {
 
 /** The soundboard as the row shows it: the Soundboard button opens the overlay the room renders. */
 export interface RoomSoundboardControl {
+  open: boolean;
+  onOpen(anchor: HTMLElement): void;
+}
+
+/** Voice settings as the row shows it: the cog opens the overlay the room renders. */
+export interface RoomVoiceSettingsControl {
   open: boolean;
   onOpen(anchor: HTMLElement): void;
 }
@@ -55,7 +63,9 @@ export interface RoomControlsViewProps {
   share?: RoomToggle;
   /** Absent: no soundboard in this call. */
   soundboard?: RoomSoundboardControl;
-  /** On a phone: the actions in More, in order (Share, Soundboard). */
+  /** Absent: no voice settings here. */
+  voiceSettings?: RoomVoiceSettingsControl;
+  /** On a phone: the actions in More, in order (Share, Soundboard, Voice settings). */
   more?: readonly RoomMoreAction[];
   /** Start with More open (stories and tests). */
   moreOpen?: boolean;
@@ -68,6 +78,7 @@ export function RoomControlsView({
   camera,
   share,
   soundboard,
+  voiceSettings,
   more,
   moreOpen = false,
   micRef,
@@ -139,6 +150,14 @@ export function RoomControlsView({
           onClick={(event) => soundboard.onOpen(event.currentTarget)}
         />
       )}
+      {voiceSettings && !phone && (
+        <IconButton
+          icon="Settings"
+          label="Voice settings"
+          aria-expanded={voiceSettings.open}
+          onClick={(event) => voiceSettings.onOpen(event.currentTarget)}
+        />
+      )}
       {phone && (
         <IconButton
           icon="Ellipsis"
@@ -203,6 +222,8 @@ export function RoomControls(): JSX.Element {
   const micRef = useRef<HTMLButtonElement>(null);
   const [soundboardAnchor, setSoundboardAnchor] = useState<HTMLElement | null>(null);
   const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const canGetDisplay =
     typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   // The call view replaces the pre-join when the join lands: the Join button unmounts, focus falls to the
@@ -229,6 +250,10 @@ export function RoomControls(): JSX.Element {
     setSoundboardAnchor(anchor);
     setSoundboardOpen(true);
   };
+  const openSettings = (anchor: HTMLElement | null) => {
+    setSettingsAnchor(anchor);
+    setSettingsOpen(true);
+  };
   const more: RoomMoreAction[] = [
     ...(share
       ? [
@@ -250,6 +275,12 @@ export function RoomControls(): JSX.Element {
           },
         ]
       : []),
+    {
+      id: 'voice-settings',
+      label: 'Voice settings',
+      icon: 'Settings' as const,
+      onSelect: () => openSettings(null),
+    },
   ];
   return (
     <>
@@ -273,6 +304,7 @@ export function RoomControls(): JSX.Element {
               }
             : undefined
         }
+        voiceSettings={{ open: settingsOpen, onOpen: openSettings }}
         more={more}
       />
       {communityId !== null && (
@@ -285,6 +317,18 @@ export function RoomControls(): JSX.Element {
           <RoomSoundboard communityId={communityId} open={soundboardOpen} />
         </RoomOverlay>
       )}
+      <RoomOverlay
+        open={settingsOpen}
+        anchor={settingsAnchor}
+        title="Voice settings"
+        onClose={() => setSettingsOpen(false)}
+      >
+        <RoomVoiceSettings
+          open={settingsOpen}
+          connected={model !== null && model.phase === 'connected'}
+          camera={canVideo}
+        />
+      </RoomOverlay>
     </>
   );
 }
