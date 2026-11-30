@@ -174,6 +174,8 @@ describe('DmCallPrompt', () => {
   it('a count beyond the listed people wins', () => {
     renderWithKit(<DmCallPrompt mode="available" people={FACES.slice(0, 2)} count={9} />);
     expect(screen.getByText('9 in the call')).toBeInTheDocument();
+    // The "+N" counts the people not listed too: 2 faces of 9.
+    expect(screen.getByText('+7')).toBeInTheDocument();
   });
 
   it('ringing: "{caller} is calling…" with Join and Decline', async () => {
@@ -199,10 +201,12 @@ describe('DmCallPrompt', () => {
     renderWithKit(<DmCallPrompt mode="available" people={FACES.slice(0, 2)} elsewhere="Movie Night" />);
     expect(screen.getByText('Joining moves you from Movie Night')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Join call' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Join call' })).toHaveAccessibleDescription('Joining moves you from Movie Night');
   });
 
   it('says nothing about moving when you are in no other call', () => {
     renderWithKit(<DmCallPrompt mode="available" people={FACES.slice(0, 2)} />);
     expect(screen.queryByText(/moves you/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join call' })).toHaveAccessibleDescription('');
   });
 });

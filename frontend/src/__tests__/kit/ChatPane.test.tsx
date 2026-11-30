@@ -143,6 +143,37 @@ describe('ChatPane', () => {
       expect(sep).toHaveAttribute('aria-valuenow', '75');
     });
 
+    it('reports a drag once, when it ends, and a cancelled drag goes back', () => {
+      const onCallRatio = vi.fn();
+      renderWithKit(pane({ callRatio: 0.5, onCallRatio }));
+      const sep = screen.getByRole('separator');
+      const call = screen.getByTestId('chat-pane-call');
+      const below = call.parentElement as HTMLElement;
+      below.getBoundingClientRect = () => ({ top: 0, height: 516, bottom: 516, left: 0, right: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) });
+      sep.getBoundingClientRect = () => ({ top: 250, height: 16, bottom: 266, left: 0, right: 100, width: 100, x: 0, y: 250, toJSON: () => ({}) });
+      // Grabbed on the separator's centre (258); the area less the separator is 500 px.
+      fireEvent.pointerDown(sep, { pointerId: 1, button: 0, clientY: 258 });
+      fireEvent.pointerMove(sep, { pointerId: 1, clientY: 300 });
+      fireEvent.pointerMove(sep, { pointerId: 1, clientY: 350 });
+      fireEvent.pointerMove(sep, { pointerId: 1, clientY: 308 });
+      expect(onCallRatio).not.toHaveBeenCalled();
+      expect(sep).toHaveAttribute('aria-valuenow', '60');
+      fireEvent.pointerUp(sep, { pointerId: 1 });
+      expect(onCallRatio).toHaveBeenCalledTimes(1);
+      expect(onCallRatio).toHaveBeenCalledWith(0.6);
+
+      onCallRatio.mockClear();
+      fireEvent.pointerDown(sep, { pointerId: 2, button: 0, clientY: 258 });
+      fireEvent.pointerMove(sep, { pointerId: 2, clientY: 400 });
+      fireEvent.pointerCancel(sep, { pointerId: 2 });
+      expect(onCallRatio).not.toHaveBeenCalled();
+      expect(sep).toHaveAttribute('aria-valuenow', '60');
+      // A press and release that moved nothing is no change.
+      fireEvent.pointerDown(sep, { pointerId: 3, button: 0, clientY: 258 });
+      fireEvent.pointerUp(sep, { pointerId: 3 });
+      expect(onCallRatio).not.toHaveBeenCalled();
+    });
+
     it('clamps a ratio given to it, and follows a changed one', () => {
       const { rerender } = renderWithKit(pane({ callRatio: 0.95 }));
       expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '75');

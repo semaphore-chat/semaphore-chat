@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEventHandler, type RefObject, type JSX, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type DragEventHandler, type RefObject, type JSX, type KeyboardEvent, type ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { visuallyHidden } from '../theme/a11y';
@@ -116,6 +116,7 @@ const CallBox = styled('div', { shouldForwardProp: transientProps })<{ $full: bo
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
+  outline: 'none',
   // A full call covers the conversation, which keeps its layout (and scroll) underneath.
   ...($full && { position: 'absolute', inset: 0 }),
   '&[hidden]': { display: 'none' },
@@ -168,6 +169,7 @@ const Head = styled('div')({ flex: '0 0 auto', minWidth: 0, padding: `${tokens.s
 /** The list region: the positioned container the floating parts place themselves in. */
 const ListRegion = styled('div')({
   position: 'relative',
+  outline: 'none',
   flex: '1 1 auto',
   minHeight: 0,
   minWidth: 0,
@@ -196,22 +198,31 @@ const Live = styled('div')({ ...visuallyHidden });
 
 /**
  * The call's separator: draggable with a pointer, and Up/Down move it in 5% steps (Home and End to the limits).
- * `ratio` is the call's share of `area`, the box it divides.
+ * `ratio` is the call's share of `area`, the box it divides (less the separator's own height). During a drag
+ * `onChange` follows the pointer (the pane's own look) and `onCommit` fires once, when the drag ends with a changed
+ * ratio; a cancelled drag goes back to where it began. A key press changes and commits at once.
  */
 function CallSeparator({
   ratio,
   area,
   onChange,
+  onCommit,
 }: {
   ratio: number;
   area: RefObject<HTMLDivElement | null>;
   onChange(ratio: number): void;
+  onCommit(ratio: number): void;
 }): JSX.Element {
   const [dragging, setDragging] = useState(false);
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    const box = area.current?.getBoundingClientRect();
-    if (!box || box.height <= 0) return;
-    onChange(clampCallRatio((event.clientY - box.top) / box.height));
+  // What a drag needs, taken once at pointerdown: the pane's box, where in the separator it was grabbed, the start.
+  const drag = useRef<{ top: number; height: number; offset: number; start: number; last: number } | null>(null);
+  const end = (commit: boolean) => {
+    const d = drag.current;
+    drag.current = null;
+    setDragging(false);
+    if (d === null) return;
+    if (!commit) onChange(d.start);
+    else if (d.last !== d.start) onCommit(d.last);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const next =
@@ -226,7 +237,9 @@ function CallSeparator({
               : null;
     if (next === null) return;
     event.preventDefault();
-    onChange(clampCallRatio(Math.round(next * 100) / 100));
+    const clamped = clampCallRatio(Math.round(next * 100) / 100);
+    onChange(clamped);
+    onCommit(clamped);
   };
   return (
     <Separator
@@ -243,19 +256,35 @@ function CallSeparator({
       onKeyDown={onKeyDown}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
+        const box = area.current?.getBoundingClientRect();
+        if (!box || box.height <= SEPARATOR_HIT) return;
+        const mine = event.currentTarget.getBoundingClientRect();
+        drag.current = {
+          top: box.top,
+          height: box.height,
+          // Where in the separator it was taken, from its centre: the separator does not jump to the pointer.
+          offset: event.clientY - (mine.top + mine.height / 2),
+          start: ratio,
+          last: ratio,
+        };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         setDragging(true);
         event.preventDefault();
       }}
       onPointerMove={(event) => {
-        if (dragging) move(event);
+        const d = drag.current;
+        if (d === null) return;
+        const next = clampCallRatio((event.clientY - d.offset - d.top - SEPARATOR_HIT / 2) / (d.height - SEPARATOR_HIT));
+        if (next === d.last) return;
+        d.last = next;
+        onChange(next);
       }}
       onPointerUp={(event) => {
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-        setDragging(false);
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        end(true);
       }}
-      onPointerCancel={() => setDragging(false)}
-      onLostPointerCapture={() => setDragging(false)}
+      onPointerCancel={() => end(false)}
+      onLostPointerCapture={() => end(true)}
     />
   );
 }
@@ -295,15 +324,51 @@ export function ChatPane({
   const hasCall = call !== undefined;
   const split = hasCall && callSize === 'split';
   const full = hasCall && callSize === 'full';
-  const change = (next: number) => {
-    setHeld(next);
-    onCallRatio?.(next);
-  };
+  // A drag only moves the pane's own ratio; the caller hears of it once, when it ends (or at each key press).
+  const change = (next: number) => setHeld(next);
+  const commit = (next: number) => onCallRatio?.(next);
+
+  // Focus: when the region it is in is about to become inert or hidden, it goes somewhere that stays (see below).
+  const callBox = useRef<HTMLDivElement>(null);
+  const conversationBox = useRef<HTMLDivElement>(null);
+  const listRegion = useRef<HTMLDivElement>(null);
+  const lastRegion = useRef<'call' | 'conversation' | null>(null);
+  const lastConversation = useRef<HTMLElement | null>(null);
+  const sizeBefore = useRef(callSize);
   // Thousandths, so the two tracks keep their proportion whatever the pane's height (fr sums under 1 would not fill).
   const rows = split ? `minmax(0, ${Math.round(ratio * 1000)}fr) auto minmax(0, ${Math.round((1 - ratio) * 1000)}fr)` : undefined;
+  useLayoutEffect(() => {
+    const before = sizeBefore.current;
+    sizeBefore.current = callSize;
+    if (before === callSize) return;
+    const active = document.activeElement;
+    const lost = (box: HTMLElement | null) => active === null || active === document.body || (box !== null && box.contains(active));
+    if (callSize === 'full' && lastRegion.current === 'conversation' && lost(conversationBox.current)) {
+      // The conversation goes inert (its last focused element is remembered): park the focus on the call.
+      callBox.current?.focus({ preventScroll: true });
+    } else if (callSize === 'hidden' && lastRegion.current === 'call' && lost(callBox.current)) {
+      // The call goes: the focus goes to the conversation's composer, or its list.
+      const target =
+        conversationBox.current?.querySelector<HTMLElement>('textarea, input, [contenteditable="true"]') ?? listRegion.current;
+      target?.focus({ preventScroll: true });
+    } else if (before === 'full' && (active === callBox.current || active === document.body)) {
+      // Back from full: the conversation element the focus was on, if it is still there.
+      const back = lastConversation.current;
+      if (back?.isConnected && conversationBox.current?.contains(back)) back.focus({ preventScroll: true });
+    }
+  }, [callSize]);
+
   const conversation = (
-    <Conversation inert={full || undefined} data-chat-pane-call-covered={full || undefined}>
-      <ListRegion>
+    <Conversation
+      ref={conversationBox}
+      inert={full || undefined}
+      data-chat-pane-call-covered={full || undefined}
+      onFocus={(event) => {
+        lastRegion.current = 'conversation';
+        lastConversation.current = event.target as HTMLElement;
+      }}
+    >
+      <ListRegion ref={listRegion} tabIndex={hasCall ? -1 : undefined}>
         {state !== undefined ? <State>{state}</State> : list}
         {typing !== undefined && <Typing>{typing}</Typing>}
         {jump}
@@ -335,11 +400,16 @@ export function ChatPane({
               data-chat-pane-call={callSize}
               data-testid="chat-pane-call"
               $full={full}
+              ref={callBox}
+              tabIndex={-1}
+              onFocus={() => {
+                lastRegion.current = 'call';
+              }}
             >
               {call}
             </CallBox>
           )}
-          {split && <CallSeparator ratio={ratio} area={area} onChange={change} />}
+          {split && <CallSeparator ratio={ratio} area={area} onChange={change} onCommit={commit} />}
           {conversation}
         </Below>
       </Base>

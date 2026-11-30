@@ -47,6 +47,8 @@ export interface ButtonProps {
   'aria-haspopup'?: AriaAttributes['aria-haspopup'];
   'aria-controls'?: AriaAttributes['aria-controls'];
   'aria-pressed'?: AriaAttributes['aria-pressed'];
+  /** The id of an element that describes the button (a hint beside it). */
+  'aria-describedby'?: AriaAttributes['aria-describedby'];
   children: ReactNode;
 }
 
@@ -174,13 +176,14 @@ export function Button({
   'aria-haspopup': ariaHaspopup,
   'aria-controls': ariaControls,
   'aria-pressed': ariaPressed,
+  'aria-describedby': ariaDescribedBy,
   children,
 }: ButtonProps): JSX.Element {
   const on = useSurface();
   // Inside a message row Tab skips (chat/rowTabScope): not a Tab stop. Elsewhere its natural one.
   const tabIndex = useRowTabIndex();
   const busy = loading && !disabled;
-  const describedBy = useDescribedBy(undefined);
+  const describedBy = useDescribedBy(ariaDescribedBy);
   // Disabled wins over loading: a disabled button shows no spinner.
   const spinnerInIconSlot = busy && startIcon !== undefined;
   const spinnerOverLabel = busy && startIcon === undefined;

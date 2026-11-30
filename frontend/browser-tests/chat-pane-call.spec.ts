@@ -136,3 +136,34 @@ test('split at 390 px: no sideways scroll, and the separator is at least 16 px t
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
   expect((await separator(page).boundingBox())!.height).toBeGreaterThanOrEqual(16);
 });
+
+const activeName = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    return { body: el === document.body, label: el?.getAttribute('aria-label') ?? el?.textContent?.trim() ?? '', inert: !!el?.closest('[inert],[hidden]') };
+  });
+
+test('focus: the call going hidden moves a focused call button to the composer, not to the body', async ({ page }) => {
+  await openStory(page, 'kit-chat-pane--call-size-keys', DESKTOP);
+  await page.getByRole('button', { name: 'Mute' }).focus();
+  await page.keyboard.press('Alt+3');
+  await expect(page.getByTestId('chat-pane-call')).toBeHidden();
+  const now = await activeName(page);
+  expect(now.body).toBe(false);
+  expect(now.inert).toBe(false);
+  await expect(page.getByLabel('Message aiko')).toBeFocused();
+});
+
+test('focus: full parks the focus on the call, and going back restores the conversation element', async ({ page }) => {
+  await openStory(page, 'kit-chat-pane--call-size-keys', DESKTOP);
+  const composer = page.getByLabel('Message aiko');
+  await composer.focus();
+  await page.keyboard.press('Alt+2');
+  await expect(composer).toBeHidden();
+  const parked = await activeName(page);
+  expect(parked.body).toBe(false);
+  expect(parked.inert).toBe(false);
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('chat-pane-call');
+  await page.keyboard.press('Alt+1');
+  await expect(composer).toBeFocused();
+});

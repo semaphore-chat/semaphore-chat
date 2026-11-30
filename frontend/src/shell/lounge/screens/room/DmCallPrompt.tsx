@@ -8,7 +8,7 @@
  * - `rejoining`: "Rejoining…" with nothing to press (the connection is being recovered);
  * - `elsewhere`: while you are in another call, Join says what it does: "Joining moves you from {name}".
  */
-import type { JSX } from 'react';
+import { useId, type JSX } from 'react';
 import { AvatarStack, Button, Card, Spinner, Stack, Text } from '../../../../kit';
 
 export interface DmCallPromptPerson {
@@ -49,6 +49,7 @@ export function DmCallPrompt({
   onJoin,
   onDecline,
 }: DmCallPromptProps): JSX.Element {
+  const hintId = useId();
   if (mode === 'rejoining') {
     return (
       <Card padding="md">
@@ -68,7 +69,7 @@ export function DmCallPrompt({
       {/* One row where it fits (who, then the buttons at the end); on a phone the buttons wrap under the text. */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
         <div style={{ flex: '1 1 220px', minWidth: 0, display: 'flex', alignItems: 'center', gap: 12 }}>
-          {people.length > 0 && <AvatarStack people={people} max={FACES} size="md" />}
+          {people.length > 0 && <AvatarStack people={people} max={FACES} size="md" total={count} />}
           <Stack fill gap="xs">
             <Text variant="bodyStrong" as="p" truncate>
               {headline}
@@ -79,14 +80,16 @@ export function DmCallPrompt({
               </Text>
             )}
             {elsewhere !== null && (
-              <Text variant="meta" tone="secondary">
-                {`Joining moves you from ${elsewhere}`}
-              </Text>
+              <span id={hintId}>
+                <Text variant="meta" tone="secondary">
+                  {`Joining moves you from ${elsewhere}`}
+                </Text>
+              </span>
             )}
           </Stack>
         </div>
         <Stack direction="row" gap="sm" wrap>
-          <Button variant="primary" onClick={onJoin}>
+          <Button variant="primary" onClick={onJoin} aria-describedby={elsewhere !== null ? hintId : undefined}>
             Join call
           </Button>
           {ringing && (

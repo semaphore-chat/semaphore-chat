@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AttachmentTile,
   ChatPane,
@@ -143,6 +143,15 @@ export const CoveredLight = () => (
 
 /** What a call puts in the slot: two tiles on its stage, filling the box it is given. */
 const CallStage = () => (
+  <>
+    <button type="button" style={{ alignSelf: 'flex-start', margin: 8 }}>
+      Mute
+    </button>
+    <CallTiles />
+  </>
+);
+
+const CallTiles = () => (
   <div
     style={{
       flex: 1,
@@ -165,8 +174,29 @@ const CallStage = () => (
 );
 
 /** The size and the ratio are state, as a screen keeps them (the ratio saved by the caller). */
-const CallPane = ({ size = 'split', ratio = 0.5, long = false }: { size?: ChatPaneCallSize; ratio?: number; long?: boolean }) => {
+const CallPane = ({
+  size: initialSize = 'split',
+  ratio = 0.5,
+  long = false,
+  keys = false,
+}: {
+  size?: ChatPaneCallSize;
+  ratio?: number;
+  long?: boolean;
+  /** Alt+1, Alt+2, Alt+3 set split, full, hidden (the browser test changes the size while the focus is in the pane). */
+  keys?: boolean;
+}) => {
   const [callRatio, setCallRatio] = useState(ratio);
+  const [size, setSize] = useState<ChatPaneCallSize>(initialSize);
+  useEffect(() => {
+    if (!keys) return undefined;
+    const on = (event: KeyboardEvent) => {
+      const next = ({ Digit1: 'split', Digit2: 'full', Digit3: 'hidden' } as const)[event.code as 'Digit1'];
+      if (event.altKey && next !== undefined) setSize(next);
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [keys]);
   return (
     <div style={{ width: 720, maxWidth: '100%', height: 640 }}>
       <Island as="div" padding="none" scroll>
@@ -238,6 +268,12 @@ export const CallFull = () => (
 export const CallFullLight = () => (
   <OnPalette palette={PALETTES[1]}>
     <CallPane size="full" />
+  </OnPalette>
+);
+/** The size changes by Alt+1, Alt+2, Alt+3 (split, full, hidden): the focus moves with it. */
+export const CallSizeKeys = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane keys />
   </OnPalette>
 );
 /** The call hidden: the pane is the conversation alone (the screen shows its own strip). */

@@ -8,6 +8,7 @@ import { Avatar, type AvatarSize } from './Avatar';
 import { Icon, type IconProps } from './Icon';
 import { focusRing } from '../theme/states';
 import { UNNAMED } from './unnamed';
+import { NOTE_PULSE_MIN } from './absentNote';
 import { SPEAKING_ATTRIBUTE, speakingRing } from './speaking';
 
 /** What the tile can mark about its person: `deafened` (hears nobody) and `muted` (muted by the server). */
@@ -192,11 +193,15 @@ const Centre = styled('div', { shouldForwardProp: transientProps })<{ $absent?: 
  * One avatar per step, one shown: xl, then lg, then md as the tile narrows. (CSS cannot change an Avatar's size,
  * so each is drawn and the others are `display: none`: hidden ones are also out of the accessibility tree.)
  */
-const AvatarStep = styled('span', { shouldForwardProp: transientProps })<{ $step: 'xl' | 'lg' | 'md'; $absent?: boolean }>(({ $step, $absent }) => ({
+const AvatarStep = styled('span', { shouldForwardProp: transientProps })<{ $step: 'xl' | 'lg' | 'md'; $absent?: boolean; $pulse?: boolean }>(({ $step, $absent, $pulse }) => ({
   ...($absent
     ? {
         opacity: ABSENT_OPACITY,
         filter: 'grayscale(1)',
+        ...($pulse && {
+          animation: `${breathe} 1.6s ease-in-out infinite`,
+          '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+        }),
         display: $step === 'lg' ? 'inline-flex' : 'none',
         [`@container (max-width: ${ABSENT_LG - 1}px)`]: { display: 'none' },
       }
@@ -210,7 +215,10 @@ const AvatarStep = styled('span', { shouldForwardProp: transientProps })<{ $step
 /** Greyed back: someone who is not in the call. The note under the name keeps full strength. */
 const ABSENT_OPACITY = 0.7;
 
-const pulse = keyframes({ '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.45 } });
+/** The greyed avatar of someone being called breathes between its resting dim and full. */
+const breathe = keyframes({ '0%, 100%': { opacity: ABSENT_OPACITY }, '50%': { opacity: 1 } });
+
+const pulse = keyframes({ '0%, 100%': { opacity: 1 }, '50%': { opacity: NOTE_PULSE_MIN } });
 
 /** The line under an absent person's name ("Calling…"); it pulses while someone is being called. */
 const Note = styled('span', { shouldForwardProp: transientProps })<{ $pulse: boolean }>(({ theme, $pulse }) => {
@@ -337,13 +345,13 @@ export function MediaTile({
             <Centre $absent={absentOn}>
               {kind === 'avatar' && (
                 <>
-                  <AvatarStep $step="xl" $absent={absentOn}>
+                  <AvatarStep $step="xl" $absent={absentOn} $pulse={absentOn && absent.pulse === true}>
                     <Avatar name={name} src={avatarSrc} size="xl" decorative />
                   </AvatarStep>
-                  <AvatarStep $step="lg" $absent={absentOn}>
+                  <AvatarStep $step="lg" $absent={absentOn} $pulse={absentOn && absent.pulse === true}>
                     <Avatar name={name} src={avatarSrc} size="lg" decorative />
                   </AvatarStep>
-                  <AvatarStep $step="md" $absent={absentOn}>
+                  <AvatarStep $step="md" $absent={absentOn} $pulse={absentOn && absent.pulse === true}>
                     <Avatar name={name} src={avatarSrc} size="md" decorative />
                   </AvatarStep>
                 </>
