@@ -1,7 +1,7 @@
 /**
- * The voice room's controls row (`RoomControlsView`): mic, Deafen, camera, Share, the soundboard and Leave on a
- * wider layout; on a phone five 48 px controls (mic, Deafen, camera, More, Leave) with Share and the soundboard in
- * the More Sheet, whose rows close it and open their feature.
+ * The voice room's controls row (`RoomControlsView`): mic, Deafen, camera, Share, the soundboard, voice settings and
+ * Leave on a wider layout; on a phone five 48 px controls (mic, Deafen, camera, More, Leave) with Share, the
+ * soundboard and voice settings in the More Sheet, whose rows close it and open their feature.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -12,7 +12,12 @@ vi.mock('../../../kit', async (importOriginal) => ({
   useWidthRange: () => layout.range,
 }));
 
-import { RoomControlsView, type RoomMoreAction, type RoomSoundboardControl } from '../../../shell/lounge/screens/room/RoomControls';
+import {
+  RoomControlsView,
+  type RoomMoreAction,
+  type RoomSoundboardControl,
+  type RoomVoiceSettingsControl,
+} from '../../../shell/lounge/screens/room/RoomControls';
 import { fakeCallBarModel } from '../../../stories/fixtures/callBarFixtures';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
@@ -21,17 +26,24 @@ const noop = () => undefined;
 function setup(extra: {
   share?: boolean;
   soundboard?: boolean;
+  settings?: boolean;
   more?: RoomMoreAction[];
 } = {}) {
   const share = extra.share === false ? undefined : { on: false, toggle: vi.fn() };
   const openSoundboard = vi.fn<(anchor: HTMLElement | null) => void>();
   const soundboard: RoomSoundboardControl | undefined =
     extra.soundboard === false ? undefined : { open: false, onOpen: openSoundboard };
+  const openSettings = vi.fn<(anchor: HTMLElement) => void>();
+  const voiceSettings: RoomVoiceSettingsControl | undefined =
+    extra.settings === false ? undefined : { open: false, onOpen: openSettings };
   const more =
     extra.more ??
     [
       ...(share ? [{ id: 'share', label: 'Share your screen', icon: 'ScreenShare' as const, onSelect: share.toggle }] : []),
       ...(soundboard ? [{ id: 'soundboard', label: 'Soundboard', icon: 'Music' as const, onSelect: () => openSoundboard(null) }] : []),
+      ...(voiceSettings
+        ? [{ id: 'voice-settings', label: 'Voice settings', icon: 'Settings' as const, onSelect: () => openSettings(document.body) }]
+        : []),
     ];
   const result = renderWithKit(
     <RoomControlsView
@@ -39,10 +51,11 @@ function setup(extra: {
       camera={{ on: false, toggle: noop }}
       share={share}
       soundboard={soundboard}
+      voiceSettings={voiceSettings}
       more={more}
     />,
   );
-  return { ...result, share, soundboard, openSoundboard };
+  return { ...result, share, soundboard, openSoundboard, voiceSettings, openSettings };
 }
 
 beforeEach(() => {
@@ -50,7 +63,7 @@ beforeEach(() => {
 });
 
 describe('RoomControlsView on a wider layout', () => {
-  it('is mic, Deafen, camera, Share, Soundboard and Leave, in that order', () => {
+  it('is mic, Deafen, camera, Share, Soundboard, Voice settings and Leave, in that order', () => {
     setup();
     const controls = screen.getByTestId('lounge-room-controls');
     expect(within(controls).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
@@ -59,8 +72,21 @@ describe('RoomControlsView on a wider layout', () => {
       'Turn camera on',
       'Share your screen',
       'Open soundboard',
+      'Voice settings',
       'Leave call',
     ]);
+  });
+
+  it('opens voice settings anchored to the cog', async () => {
+    const { user, openSettings } = setup();
+    const button = screen.getByRole('button', { name: 'Voice settings' });
+    await user.click(button);
+    expect(openSettings).toHaveBeenCalledWith(button);
+  });
+
+  it('leaves voice settings out when the room has none', () => {
+    setup({ settings: false });
+    expect(screen.queryByRole('button', { name: 'Voice settings' })).toBeNull();
   });
 
   it('opens the soundboard anchored to its button', async () => {
@@ -93,8 +119,8 @@ describe('RoomControlsView on a phone', () => {
       'Leave call',
     ]);
     for (const button of buttons) expect(button).toHaveStyle({ height: '48px' });
-    // Share and the soundboard are in More, not in the row.
-    expect(screen.queryByRole('button', { name: /Share your screen|Open soundboard/ })).toBeNull();
+    // Share, the soundboard and voice settings are in More, not in the row.
+    expect(screen.queryByRole('button', { name: /Share your screen|Open soundboard|Voice settings/ })).toBeNull();
   });
 
   it('More lists the actions that do not fit; a row closes it and opens its feature', async () => {
@@ -102,11 +128,21 @@ describe('RoomControlsView on a phone', () => {
     await user.click(screen.getByRole('button', { name: 'More' }));
     const sheet = await screen.findByRole('dialog', { name: 'More' });
     expect(within(sheet).getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Voice settings' })).toBeInTheDocument();
     const soundboard = within(sheet).getByRole('button', { name: 'Soundboard' });
     await user.click(soundboard);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
     expect(openSoundboard).toHaveBeenCalledTimes(1);
     expect(openSoundboard).toHaveBeenCalledWith(null);
+  });
+
+  it('the More row for voice settings closes More first', async () => {
+    const { user, openSettings } = setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('button', { name: 'Voice settings' }));
+    expect(screen.getByRole('dialog', { name: 'More' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
+    await waitFor(() => expect(openSettings).toHaveBeenCalledTimes(1));
   });
 
   it('the More row runs its action once the Sheet has closed', async () => {

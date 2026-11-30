@@ -45,6 +45,10 @@
  *        grow (the clip is audible), and the board stays open for the next press.
  *   V17. at 390, A opens More, then Soundboard, and plays a sound: the call is untouched (same Room and <audio>
  *        elements, no new getUserMedia) and B receives the clip.
+ *   V18. at 1440, A switches the microphone in the stage's Voice settings: the live capture track swaps (its device
+ *        and label change) with no token request and no rejoin, and B still hears A.
+ *   V19. opening Voice settings in a call asks for no camera (no getUserMedia with video), and its microphone meter
+ *        moves above 0 from the fake mic.
  *   V23. in a call on the stage, the header's connection control shows the local quality (at least two bars) and its
  *        panel shows a ping in milliseconds and the route (Direct or Relay).
  *
@@ -62,6 +66,8 @@ import {
   expectNoAudioGrowth,
   getSoundboardInbound,
   getSoundboardTrackState,
+  getLocalMicDeviceId,
+  listAudioInputs,
   moderatorMute,
   seedSoundboardSound,
   setMicEnabled,
@@ -145,6 +151,21 @@ async function channelIdByName(p: Participant, communityId: string, name: string
 
 /** The stage's own call controls (mute, deafen, camera, share, Leave). */
 const roomControls = (page: Page) => page.getByTestId('lounge-room-controls');
+
+/** The label of the published mic capture track (the device's name). */
+const micTrackLabel = (p: Participant) =>
+  p.page.evaluate(() => {
+    const lp = (window.__lkRoom as unknown as {
+      localParticipant?: {
+        trackPublications: Map<string, { source?: string; track?: { mediaStreamTrack?: { label?: string } } }>;
+      };
+    } | null)?.localParticipant;
+    if (!lp) return null;
+    for (const [, pub] of lp.trackPublications) {
+      if (pub.source === 'microphone' && pub.track?.mediaStreamTrack) return pub.track.mediaStreamTrack.label ?? null;
+    }
+    return null;
+  });
 /** The call's controls on screen: the room's own on its stage, else the frame's call bar. */
 const callControls = (page: Page) =>
   page.locator('[data-testid="lounge-room-controls"], [data-testid="lounge-call-bar"]');
@@ -1134,6 +1155,120 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // The board was opened from the stage's controls, not from the call: the call itself is the one tagged.
     await expectCallUntouched(a, before, 'A after playing a sound from More');
     await expectCallUntouched(b, onB, 'B after A played a sound from More');
+  });
+
+  test('V18: at 1440, switching the microphone in Voice settings swaps the live track; B still hears A', async () => {
+    test.setTimeout(240_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect
+      .poll(() => getLocalMicDeviceId(a), { timeout: 15_000, message: 'the mic was never published' })
+      .not.toBeNull();
+
+    // Need >=2 distinct real inputs to switch between (default is not a second device); if the browser exposes one,
+    // skip with a reason rather than fail — the picker wiring is unit-tested (RoomVoiceSettings.test.tsx).
+    const inputs = await listAudioInputs(a);
+    const distinct = inputs.filter((input) => input.deviceId && input.deviceId !== 'default');
+    test.skip(
+      distinct.length < 2,
+      `Need >=2 distinct audio inputs to switch between; this env has ${distinct.length}. ` +
+        '(The switch wiring is covered by RoomVoiceSettings.test.tsx.)',
+    );
+
+    const beforeDevice = await getLocalMicDeviceId(a);
+    const beforeLabel = await micTrackLabel(a);
+    const target = distinct.find((input) => input.deviceId !== beforeDevice) ?? distinct[0];
+
+    // A switch is not a rejoin: count token requests from here on.
+    const tokens: string[] = [];
+    await a.page.route(
+      (url) => /\/api\/livekit\/(token|dm-token)$/.test(url.pathname),
+      async (route) => {
+        tokens.push(route.request().url());
+        await route.continue();
+      },
+    );
+
+    await roomControls(a.page).getByRole('button', { name: 'Voice settings' }).click();
+    const panel = a.page.getByRole('dialog', { name: 'Voice settings' });
+    await expect(panel).toBeVisible({ timeout: 20_000 });
+    await panel.getByRole('combobox', { name: 'Microphone' }).click();
+    // Pick by the option's own text (the device label), skipping the disabled "disconnected" entry if one is
+    // listed: two devices may share a label in some environments.
+    const optionIndex = await a.page.evaluate((label) => {
+      const options = Array.from(document.querySelectorAll('[role="option"]'));
+      return options.findIndex(
+        (option) => option.textContent?.trim() === label && option.getAttribute('aria-disabled') !== 'true',
+      );
+    }, target.label);
+    expect(optionIndex, `an option named ${target.label}`).toBeGreaterThanOrEqual(0);
+    await a.page.getByRole('option').nth(optionIndex).click();
+
+    // The active capture track is the chosen device now: a new track, same call.
+    await expect
+      .poll(() => getLocalMicDeviceId(a), {
+        timeout: 10_000,
+        message: 'the published mic device did not change after the switch',
+      })
+      .toBe(target.deviceId);
+    // The capture track is a new one: the published track's label (the device's name) changed.
+    const afterLabel = await micTrackLabel(a);
+    expect(afterLabel, 'the published track has a label').toBeTruthy();
+    expect(afterLabel).not.toBe(beforeLabel);
+    expect(await a.page.evaluate(() => window.__lkRoom?.state ?? 'none')).toBe('connected');
+    expect(tokens, 'no token request for a device switch').toEqual([]);
+
+    // The meter follows the restarted track on the same publication (RoomEvent.ActiveDeviceChanged).
+    const meter = panel.getByRole('meter', { name: 'Microphone level' });
+    await expect
+      .poll(async () => Number((await meter.getAttribute('aria-valuenow')) ?? 0), {
+        timeout: 20_000,
+        message: 'the microphone meter never rose above 0 after the device switch',
+      })
+      .toBeGreaterThan(0);
+
+    // B keeps hearing A: the switch replaced the capture, not the call.
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V19: opening Voice settings asks for no camera, and its meter moves with the fake mic', async () => {
+    test.setTimeout(240_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await a.page.evaluate(countGetUserMedia);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    const before = await a.page.evaluate(() => ({
+      gum: window.__gumCount ?? -1,
+      video: window.__gumVideoCount ?? -1,
+    }));
+    expect(before.gum, 'getUserMedia probe installed').toBeGreaterThan(0);
+
+    await roomControls(a.page).getByRole('button', { name: 'Voice settings' }).click();
+    const panel = a.page.getByRole('dialog', { name: 'Voice settings' });
+    await expect(panel).toBeVisible({ timeout: 20_000 });
+
+    // The meter reads the published mic, so it moves with what the call sends.
+    const meter = panel.getByRole('meter', { name: 'Microphone level' });
+    await expect
+      .poll(async () => Number((await meter.getAttribute('aria-valuenow')) ?? 0), {
+        timeout: 20_000,
+        message: 'the microphone meter never rose above 0',
+      })
+      .toBeGreaterThan(0);
+
+    const after = await a.page.evaluate(() => ({
+      gum: window.__gumCount ?? -1,
+      video: window.__gumVideoCount ?? -1,
+    }));
+    expect(after.video, 'opening settings asked for no camera').toBe(before.video);
+    expect(after.gum, 'opening settings opened no device at all').toBe(before.gum);
   });
 
   test('V23: the stage header reports the connection quality, and its panel a ping and the route', async () => {

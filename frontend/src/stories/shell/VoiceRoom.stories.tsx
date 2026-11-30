@@ -19,6 +19,7 @@ import { RoomConnectionView } from '../../shell/lounge/screens/room/RoomConnecti
 import { RoomControlsView, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
+import { RoomVoiceSettingsView, type RoomVoiceSettingsViewProps } from '../../shell/lounge/screens/room/RoomVoiceSettings';
 import type { SoundboardSound } from '../../data/soundboard';
 import { RoomPreJoin, type RoomPreJoinProps } from '../../shell/lounge/screens/room/RoomPreJoin';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -146,6 +147,10 @@ interface CallProps {
   soundboard?: boolean;
   /** The soundboard Popover open above its button (tablet and desktop). */
   boardOpen?: boolean;
+  /** The voice settings cog after the soundboard. */
+  voiceSettings?: boolean;
+  /** The voice settings Popover open above its cog (tablet and desktop). */
+  settingsOpen?: boolean;
   more?: readonly RoomMoreAction[];
   moreOpen?: boolean;
   /** The header's connection control; the default is a good, direct connection. */
@@ -198,6 +203,34 @@ function Connection({
   );
 }
 
+const SETTINGS_DEVICES: RoomVoiceSettingsViewProps = {
+  inputs: [
+    { deviceId: 'mic-1', label: 'Microphone 1 (Fake Audio Input 1)' },
+    { deviceId: 'mic-2', label: 'Microphone 2 (Fake Audio Input 2)' },
+  ],
+  outputs: [
+    { deviceId: 'speaker-1', label: 'Speakers 1 (Fake Audio Output 1)' },
+    { deviceId: 'speaker-2', label: 'Speakers 2 (Fake Audio Output 2)' },
+  ],
+  cameras: [
+    { deviceId: 'camera-1', label: 'Camera 1 (Fake Video Input 1)' },
+    { deviceId: 'camera-2', label: 'Camera 2 (Fake Video Input 2)' },
+  ],
+  selected: { input: 'mic-2', output: 'speaker-1', camera: 'camera-1' },
+  outputSupported: true,
+  labelled: true,
+  connected: true,
+  camera: true,
+  canSpeak: true,
+  micLevel: 46,
+  threshold: 24,
+  onAllowMicrophone: noop,
+  onSelectInput: noop,
+  onSelectOutput: noop,
+  onSelectCamera: noop,
+  onMoreSettings: noop,
+};
+
 const SHARE = fakeTile({
   watched: true,
   track: canvasTrack('#2B4C7E', "dropbear's screen"),
@@ -217,15 +250,21 @@ function Call({
   cameraOn = camera,
   soundboard = false,
   boardOpen = false,
+  voiceSettings = false,
+  settingsOpen = false,
   more,
   moreOpen = false,
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
   const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
+  const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (boardOpen) setBoardAnchor(document.querySelector<HTMLElement>('[aria-label="Open soundboard"]'));
   }, [boardOpen]);
+  useEffect(() => {
+    if (settingsOpen) setSettingsAnchor(document.querySelector<HTMLElement>('[aria-label="Voice settings"]'));
+  }, [settingsOpen]);
   const roomPeople = peopleOf(people, {
     youAreHere: true,
     speaking: new Set(speaking),
@@ -261,6 +300,7 @@ function Call({
               camera={{ on: cameraOn, toggle: noop }}
               share={{ on: share, toggle: noop }}
               soundboard={soundboard ? { open: false, onOpen: noop } : undefined}
+              voiceSettings={voiceSettings || settingsOpen ? { open: settingsOpen, onOpen: noop } : undefined}
               more={more}
               moreOpen={moreOpen}
             />
@@ -269,6 +309,11 @@ function Call({
         {boardOpen && (
           <RoomOverlay open anchor={boardAnchor} title="Soundboard" onClose={noop}>
             <RoomSoundboardView status="ready" sounds={BOARD_SOUNDS} play={noop} retry={noop} />
+          </RoomOverlay>
+        )}
+        {settingsOpen && (
+          <RoomOverlay open anchor={settingsAnchor} title="Voice settings" onClose={noop}>
+            <RoomVoiceSettingsView {...SETTINGS_DEVICES} />
           </RoomOverlay>
         )}
       </>
@@ -407,6 +452,22 @@ ControlsSoundboardOpen.meta = { viewports: ['tablet', 'desktop'] };
 export const ControlsSoundboardOpenLight = () => <Call mode="light" people={SHARE_PEOPLE} soundboard boardOpen />;
 ControlsSoundboardOpenLight.meta = { viewports: ['desktop'] };
 
+/** The cog after the soundboard, on a wider layout. */
+export const ControlsVoiceSettings = () => <Call people={SHARE_PEOPLE} soundboard voiceSettings />;
+ControlsVoiceSettings.meta = { viewports: ['tablet', 'desktop'] };
+export const ControlsVoiceSettingsLight = () => (
+  <Call mode="light" people={SHARE_PEOPLE} soundboard voiceSettings />
+);
+ControlsVoiceSettingsLight.meta = { viewports: ['desktop'] };
+
+/** Voice settings open above its cog: the pickers, the meter and the way to the classic settings. */
+export const ControlsVoiceSettingsOpen = () => <Call people={SHARE_PEOPLE} soundboard settingsOpen />;
+ControlsVoiceSettingsOpen.meta = { viewports: ['tablet', 'desktop'] };
+export const ControlsVoiceSettingsOpenLight = () => (
+  <Call mode="light" people={SHARE_PEOPLE} soundboard settingsOpen />
+);
+ControlsVoiceSettingsOpenLight.meta = { viewports: ['desktop'] };
+
 const MORE: readonly RoomMoreAction[] = [
   {
     id: 'share',
@@ -415,13 +476,14 @@ const MORE: readonly RoomMoreAction[] = [
     onSelect: noop,
   },
   { id: 'soundboard', label: 'Soundboard', icon: 'Music', onSelect: noop },
+  { id: 'voice-settings', label: 'Voice settings', icon: 'Settings', onSelect: noop },
 ];
 
 /** On a phone: Mic, Deafen, camera, More and Leave, five 48 px controls (More closed). */
 export const CallPhoneControls = () => <Call people={SHARE_PEOPLE} more={MORE} />;
 CallPhoneControls.meta = { viewports: ['phone'] };
 
-/** The phone More Sheet: the actions that do not fit (Share, Soundboard). */
+/** The phone More Sheet: the actions that do not fit (Share, Soundboard, Voice settings). */
 export const CallPhoneMore = () => <Call people={SHARE_PEOPLE} more={MORE} moreOpen />;
 CallPhoneMore.meta = { viewports: ['phone'] };
 export const CallPhoneMoreLight = () => <Call mode="light" people={SHARE_PEOPLE} more={MORE} moreOpen />;
