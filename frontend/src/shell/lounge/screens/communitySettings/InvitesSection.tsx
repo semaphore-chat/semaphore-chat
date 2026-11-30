@@ -173,7 +173,10 @@ export function InvitesSection({ communityId, deleteAny }: { communityId: string
   const { remove } = useDeleteInvite();
   const { user } = useCurrentUser();
   const copy = useCopyInvite();
-  const phone = useWidthRange() === 'phone';
+  const range = useWidthRange();
+  const phone = range === 'phone';
+  // The table needs the wide content island; a phone's and compact's are too narrow for five columns: rows there.
+  const asRows = range !== 'wide';
   const [creating, setCreating] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const confirm = useConfirmDestructive({
@@ -229,7 +232,7 @@ export function InvitesSection({ communityId, deleteAny }: { communityId: string
     );
   } else if (invites.length === 0) {
     body = <Text tone="secondary">No invites yet. Create one to bring people in.</Text>;
-  } else if (phone) {
+  } else if (asRows) {
     body = (
       <Stack gap="xs">
         {invites.map((invite) => (

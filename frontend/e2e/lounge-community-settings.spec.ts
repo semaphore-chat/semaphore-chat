@@ -65,8 +65,9 @@ test.describe('The Lounge community settings', () => {
       const saved = await request.get(`${API_BASE}/community/${world.c1.id}`, { headers: auth(world.owner.token) });
       expect((await saved.json()).name).toBe(renamed);
 
+      // Back to where settings were opened from: the community (at wide its home shows its first channel).
       await nav(page).getByRole('button', { name: `Back to ${renamed}` }).click();
-      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}$`), EVENTUAL);
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}(/channel/[^/]+)?$`), EVENTUAL);
       await expect(leftIsland(page).getByRole('heading', { name: renamed, level: 2 })).toBeVisible(EVENTUAL);
     } finally {
       await context.close();
@@ -81,7 +82,7 @@ test.describe('The Lounge community settings', () => {
       await page.getByRole('button', { name: 'Create invite' }).click();
       const dialog = page.getByRole('dialog', { name: 'Create an invite' });
       await dialog.getByRole('combobox', { name: 'Max number of uses' }).click();
-      await page.getByRole('option', { name: '5 uses' }).click();
+      await page.getByRole('option', { name: '5 uses', exact: true }).click();
       await dialog.getByRole('button', { name: 'Create invite' }).click();
       const created = page.getByRole('dialog', { name: 'Your invite link' });
       await expect(created).toContainText('/#/join/', EVENTUAL);
