@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   muted: new Set<string>(),
   canServerMute: false,
   presence: { users: [] } as { users: Array<{ id: string; canModerate?: boolean }> },
+  presenceQuery: vi.fn(),
   openProfile: vi.fn(),
 }));
 
@@ -41,7 +42,7 @@ vi.mock('../../contexts/UserProfileContext', () => ({
 vi.mock('../../api-client/@tanstack/react-query.gen', () => ({
   voicePresenceControllerGetChannelPresenceOptions: (options: unknown) => ({
     queryKey: ['test-presence', options],
-    queryFn: () => Promise.resolve(m.presence),
+    queryFn: () => m.presenceQuery(),
   }),
 }));
 
@@ -64,8 +65,8 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-function renderMenu(identity = 'u-1') {
-  return renderHook(() => useVoiceUserMenu(identity, 'c-1'), { wrapper });
+function renderMenu(identity = 'u-1', communityId: string | null = 'c-1') {
+  return renderHook(() => useVoiceUserMenu(identity, communityId), { wrapper });
 }
 
 beforeEach(() => {
@@ -74,6 +75,7 @@ beforeEach(() => {
   m.muted = new Set();
   m.canServerMute = false;
   m.presence = { users: [] };
+  m.presenceQuery.mockImplementation(() => Promise.resolve(m.presence));
   m.state = { currentChannelId: 'vc-1' };
   m.room = { localParticipant: { identity: 'me' } };
 });
@@ -156,6 +158,23 @@ describe('useVoiceUserMenu', () => {
     expect(ok).toBe(false);
     expect(result.current.muteFailed).toBe(true);
     expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('a DM call (no community) offers no server mute and reads no channel presence', async () => {
+    m.canServerMute = true;
+    m.presence = { users: [{ id: 'u-1', canModerate: true }] };
+    const { result } = renderMenu('u-1', null);
+
+    expect(result.current.canServerMute).toBe(false);
+    expect(useCanPerformAction).toHaveBeenCalledWith('COMMUNITY', undefined, 'MUTE_PARTICIPANT');
+    expect(m.presenceQuery).not.toHaveBeenCalled();
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.toggleServerMute();
+    });
+    expect(ok).toBe(false);
+    expect(livekitControllerMuteParticipant).not.toHaveBeenCalled();
   });
 
   it('does nothing outside a channel call', async () => {

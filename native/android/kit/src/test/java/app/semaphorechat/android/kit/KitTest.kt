@@ -3,6 +3,9 @@
 package app.semaphorechat.android.kit
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,7 +30,12 @@ import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.stories.StoryPalettes
+import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.voice.CallControlButton
+import app.semaphorechat.android.kit.voice.VIDEO_BADGES_TAG
+import app.semaphorechat.android.kit.voice.VideoTile
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.gridBucket
 import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -224,6 +232,68 @@ class KitTest {
         compose.onNodeWithContentDescription("Mute").assertHasClickAction().assertIsEnabled()
         compose.onNodeWithContentDescription("Muted").assertIsNotEnabled()
     }
+
+    @Test
+    fun aVideoTileShowsTheMuteMarksOverTheVideoAndAnAvatarTileDoesNotDoubleThem() {
+        var person by androidx.compose.runtime.mutableStateOf(
+            VoiceParticipant("u-1", "Priya Raman", muted = true, video = FakeVideoSurface),
+        )
+        var paused by androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Box(Modifier.size(200.dp)) { VideoTile(person, gridBucket(1), person.video, paused = paused) }
+            }
+        }
+        compose.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Priya Raman, muted").assertExists()
+
+        person = person.copy(muted = false)
+        compose.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).assertDoesNotExist()
+
+        person = person.copy(serverMuted = true, deafened = true, speaking = true)
+        compose.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Priya Raman, speaking, muted by a moderator, deafened").assertExists()
+
+        // Paused: the avatar tile, whose marks hang on the avatar, not in the video pill.
+        paused = true
+        compose.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aVideoTileGivenANewTrackAttachesANewRendererThatIsInTheViewTree() {
+        class Recording : app.semaphorechat.android.kit.voice.VideoSurface {
+            val attached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
+            val detached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
+            override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+                attached += renderer
+            }
+
+            override fun detach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+                detached += renderer
+            }
+        }
+        val first = Recording()
+        val second = Recording()
+        var surface by androidx.compose.runtime.mutableStateOf<app.semaphorechat.android.kit.voice.VideoSurface>(first)
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Box(Modifier.size(200.dp)) { VideoTile(VoiceParticipant("u-1", "Priya Raman"), gridBucket(1), surface) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, first.attached.size)
+        assertEquals(true, first.attached[0].parent != null)
+
+        surface = second
+        compose.waitForIdle()
+        assertEquals(1, second.attached.size)
+        // The old track's renderer was detached, and the new one is a different view that is in the tree.
+        assertEquals(1, first.detached.size)
+        assertEquals(false, second.attached[0] === first.attached[0])
+        assertEquals(true, second.attached[0].parent != null)
+        assertEquals(true, first.attached[0].parent == null)
+    }
+
 }
 
 @androidx.compose.runtime.Composable

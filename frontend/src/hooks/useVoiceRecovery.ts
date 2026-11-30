@@ -4,6 +4,7 @@ import { useVoiceConnection } from './useVoiceConnection';
 import { useQuery } from '@tanstack/react-query';
 import { userControllerGetProfileOptions, livekitControllerGetConnectionInfoOptions } from '../api-client/@tanstack/react-query.gen';
 import { getSavedConnection, clearSavedConnection } from '../features/voice/voiceActions';
+import { dmPlaceKey } from '../data/callPlace';
 import { setRecoveryPending } from '../data/voiceRecovery';
 import { logger } from '../utils/logger';
 
@@ -59,7 +60,11 @@ export function useVoiceRecovery() {
       setIsRecovering(true);
       setRecoveryError(null);
       setRecoveryPending(
-        savedConnection.contextType === VoiceSessionType.Channel ? (savedConnection.channelId ?? null) : null,
+        savedConnection.contextType === VoiceSessionType.Channel
+          ? (savedConnection.channelId ?? null)
+          : savedConnection.dmGroupId
+            ? dmPlaceKey(savedConnection.dmGroupId)
+            : null,
       );
 
       try {

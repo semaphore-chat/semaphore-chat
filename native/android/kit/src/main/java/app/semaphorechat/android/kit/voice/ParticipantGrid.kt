@@ -17,7 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,11 +85,15 @@ fun ParticipantTile(
  * The room's people as tiles ([gridBucket]): 1 to 12 and more at phone width. The tiles split the
  * height between them, within the bucket's limits; the last row is centred; a room too big for
  * the height scrolls rather than cutting tiles off.
+ *
+ * A person with a camera draws as a [VideoTile]; the tiles on screen are reported through
+ * [onVideoTiles] (physical pixels), so core subscribes those tracks and pauses the rest.
  */
 @Composable
 fun ParticipantGrid(
     people: List<VoiceParticipant>,
     modifier: Modifier = Modifier,
+    onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
 ) {
     val bucket = gridBucket(people.size)
     val gap = Tokens.Space.Sm
@@ -99,10 +105,31 @@ fun ParticipantGrid(
         val tileHeight = ideal.coerceIn(bucket.minTile, bucket.maxTile)
         val needed = tileHeight * rows.size + gap * (rows.size - 1)
         val scroll = needed > maxHeight
+        val scrollState = rememberScrollState()
+        val density = LocalDensity.current
+        val tileWidthPx = with(density) { tileWidth.roundToPx() }
+        val tileHeightPx = with(density) { tileHeight.roundToPx() }
+        val gapPx = with(density) { gap.roundToPx() }
+        val viewportPx = with(density) { maxHeight.roundToPx() }
+        val offset = if (scroll) scrollState.value else 0
+        val demands = rows.flatMapIndexed { rowIndex, row ->
+            val top = rowIndex * (tileHeightPx + gapPx) - offset
+            val visible = top < viewportPx && top + tileHeightPx > 0
+            if (!visible) {
+                emptyList()
+            } else {
+                row.mapNotNull { person ->
+                    person.cameraTrack?.let { sid ->
+                        VideoTileRequest(sid, tileWidthPx, tileHeightPx)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(demands) { onVideoTiles(demands) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),
+                .then(if (scroll) Modifier.verticalScroll(scrollState) else Modifier.fillMaxSize()),
             verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
         ) {
             rows.forEach { row ->
@@ -112,7 +139,12 @@ fun ParticipantGrid(
                 ) {
                     row.forEach { person ->
                         key(person.id) {
-                            ParticipantTile(person, bucket, Modifier.width(tileWidth).height(tileHeight))
+                            val tile = Modifier.width(tileWidth).height(tileHeight)
+                            if (person.video != null) {
+                                VideoTile(person, bucket, person.video, tile, mirror = person.self)
+                            } else {
+                                ParticipantTile(person, bucket, tile)
+                            }
                         }
                     }
                 }

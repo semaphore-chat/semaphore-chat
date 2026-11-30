@@ -7,7 +7,9 @@
 
 package app.semaphorechat.android
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -63,6 +65,14 @@ object SemaphoreHost {
          */
         fun subscribedAudioTracks(identity: String): Int =
             gateway.snapshot().participants.firstOrNull { it.identity == identity }?.audioTracks?.size ?: 0
+
+        /**
+         * How many of [identity]'s video tracks are subscribed (the device test asserts a tile on
+         * screen made the engine subscribe the demo's camera).
+         */
+        fun subscribedVideoTracks(identity: String): Int =
+            gateway.snapshot().participants.firstOrNull { it.identity == identity }
+                ?.videoTracks?.count { it.subscribed } ?: 0
 
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
@@ -254,6 +264,18 @@ object SemaphoreHost {
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
+            cameraAllowed = {
+                app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            },
+            videoSurface = { identity, self ->
+                val snapshot = gateway.snapshot()
+                if (self) {
+                    snapshot.localCamera?.surface()
+                } else {
+                    snapshot.participants.firstOrNull { it.identity == identity }
+                        ?.videoTracks?.firstOrNull { it.camera }?.surface()
+                }
+            },
         )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
             onPlaySound = { PrefsPushStore(app).playSound = it }) {

@@ -49,7 +49,9 @@ class CallServiceRobolectricTest {
     private class FakeControls : CallControls {
         val leaves = mutableListOf<Unit>()
         val mutes = mutableListOf<Boolean>()
+        val cameras = mutableListOf<Boolean>()
         var muted = false
+        var cameraOn = false
 
         /** A server that refuses the unmute: core stays muted. */
         var refuseUnmute = false
@@ -60,6 +62,12 @@ class CallServiceRobolectricTest {
         override suspend fun leave() {
             leaves += Unit
             leaveGate?.await()
+        }
+
+        override suspend fun setCamera(on: Boolean): Boolean? {
+            cameras += on
+            cameraOn = on
+            return cameraOn
         }
 
         override suspend fun toggleMute(): Boolean? {
@@ -81,6 +89,14 @@ class CallServiceRobolectricTest {
         }
     }
 
+    /** Refuses a foreground type with the camera in it, as a system that denies the camera would. */
+    private class NoCameraTypeService : CallService() {
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            if (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA != 0) throw SecurityException("no camera")
+            super.startForegroundCompat(id, notification, type)
+        }
+    }
+
     @Before
     fun setUp() {
         CallService.resetForTest()
@@ -95,14 +111,20 @@ class CallServiceRobolectricTest {
         SemaphoreHost.inCall(false)
     }
 
-    private fun startIntent(micAllowed: Boolean = true, muted: Boolean = false) =
+    private fun startIntent(micAllowed: Boolean = true, muted: Boolean = false, cameraOn: Boolean = false) =
         Intent(app, CallService::class.java)
             .putExtra(CallService.EXTRA_ROOM, "Design standup")
             .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
             .putExtra(CallService.EXTRA_MUTED, muted)
+            .putExtra(CallService.EXTRA_CAMERA, cameraOn)
 
     private fun actionIntent(action: String) =
         Intent(app, CallService::class.java).setAction(action)
+
+    private fun cameraIntent(cameraOn: Boolean) =
+        Intent(app, CallService::class.java)
+            .setAction(CallService.ACTION_UPDATE)
+            .putExtra(CallService.EXTRA_CAMERA, cameraOn)
 
     private fun build(): CallService =
         Robolectric.buildService(CallService::class.java, startIntent()).create().get()
@@ -151,6 +173,129 @@ class CallServiceRobolectricTest {
         val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
         assertTrue(
             shown.actions.none { it.title.toString() == app.getString(R.string.call_mute) },
+        )
+    }
+
+    @Test
+    fun cameraAddsAndDropsItsForegroundType() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        assertEquals(base, foregroundType(service))
+
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+        assertEquals(
+            "the camera type joins the mic's while it is on",
+            base or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+            foregroundType(service),
+        )
+
+        service.onStartCommand(cameraIntent(false), 0, 3)
+        idle()
+        assertEquals("turning it off drops the type", base, foregroundType(service))
+        assertTrue("the call stays up", CallService.running)
+    }
+
+    @Test
+    fun aRestartWhileTheCameraIsOnKeepsTheCameraType() {
+        val service = build()
+        service.onStartCommand(startIntent(micAllowed = false), 0, 1)
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+        // The mic permission came in: the store starts the service again, and says the camera is on.
+        val restart = checkNotNull(
+            run {
+                CallService.start(app, "Design standup", micAllowed = true, muted = false, cameraOn = true)
+                shadowOf(app).nextStartedService
+            },
+        )
+        assertTrue(restart.getBooleanExtra(CallService.EXTRA_CAMERA, false))
+        service.onStartCommand(restart, 0, 3)
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+            foregroundType(service),
+        )
+    }
+
+    @Test
+    fun aRefusedCameraTypeTurnsTheCameraOffThroughCore() {
+        val service = Robolectric.buildService(NoCameraTypeService::class.java, startIntent()).create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        controls.cameraOn = true
+
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+
+        assertEquals("core is told, so the camera, the button and the service agree", listOf(false), controls.cameras)
+        assertEquals(
+            "the call stays up with the type it had",
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
+        )
+        assertTrue(CallService.running)
+        assertEquals(listOf<String>(), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+    }
+
+    @Test
+    fun theNotificationSaysTheCameraIsOnAndOffersToTurnItOff() {
+        val on = CallNotification.build(app, "Design standup", micAllowed = true, muted = false, cameraOn = true)
+        assertTrue(on.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Camera on"))
+        val public = checkNotNull(on.publicVersion)
+        assertTrue(
+            "the lock screen says it too",
+            public.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Camera on"),
+        )
+        assertFalse("and still no room name", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("Design"))
+        assertEquals(listOf(app.getString(R.string.call_camera_off)), cameraActions(on))
+        // The call style keeps the hang-up and one more action: the camera's, while it is on.
+        assertEquals(2, on.actions.size)
+        assertNull(muteLabel(on))
+
+        val off = CallNotification.build(app, "Design standup", micAllowed = true, muted = false, cameraOn = false)
+        assertFalse(off.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Camera"))
+        assertEquals(listOf<String>(), cameraActions(off))
+        assertEquals("mute is back with the camera off", app.getString(R.string.call_mute), muteLabel(off))
+    }
+
+    @Test
+    fun theCameraOffActionTurnsTheCameraOffThroughCore() {
+        val service = build()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        controls.cameraOn = true
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        val action = shown.actions.first { it.title.toString() == app.getString(R.string.call_camera_off) }
+        assertEquals(CallService.ACTION_CAMERA_OFF, shadowOf(action.actionIntent).savedIntent.action)
+
+        service.onStartCommand(actionIntent(CallService.ACTION_CAMERA_OFF), 0, 2)
+        idle()
+
+        assertEquals(listOf(false), controls.cameras)
+        assertEquals(
+            "the camera type goes",
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
+        )
+        assertEquals(listOf<String>(), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+        assertTrue("the call stays up", CallService.running)
+    }
+
+    private fun cameraActions(notification: Notification): List<String> =
+        notification.actions.orEmpty().map { it.title.toString() }
+            .filter { it == app.getString(R.string.call_camera_off) }
+
+    @Test
+    fun cameraWithListenOnlyUsesCameraAndMediaPlayback() {
+        val service = build()
+        service.onStartCommand(startIntent(micAllowed = false), 0, 1)
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
         )
     }
 
