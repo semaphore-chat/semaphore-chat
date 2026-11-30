@@ -51,9 +51,12 @@ export function LoginScreen(): JSX.Element {
       title="Sign in"
       footer={
         registrationOpen ? (
-          <Button variant="text" onClick={() => navigate('/register')}>
-            Need an account? Register
-          </Button>
+          // A column of its own: the button spans the card and centres its text, like "Forgot your password?".
+          <Stack gap="xs">
+            <Button variant="text" onClick={() => navigate('/register')}>
+              Need an account? Register
+            </Button>
+          </Stack>
         ) : undefined
       }
     >
