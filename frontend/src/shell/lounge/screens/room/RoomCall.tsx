@@ -3,26 +3,33 @@
  * button), the stage (the focused tile, or a grid when nothing is focused), the strip (the rest), the People Sheet and
  * the controls. Presentational: the stage comes from `useVoiceStage` and the controls are a slot, so stories feed fakes.
  *
+ * Every person has a menu: a People row's "More options" button opens it anchored there (the visible keyboard path),
+ * a right-click on their tile opens it at the cursor with the tile as its opener, and the focused share's Volume
+ * button is its own small popover.
+ *
  * Sizing: one tile alone, and the focused tile, take the biggest 16:9 box the stage holds (the stage is a size
  * container); several tiles share a grid that scrolls inside the stage rather than cutting tiles off. Strip tiles
  * are a fixed 160 px, scrolling sideways.
  */
-import { useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react';
 import { IconButton, Pill, Stack, StageLayout, Text, useWidthRange } from '../../../../kit';
-import type { VoiceStage } from '../../../../data/voiceStage';
+import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
+import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { RoomPeople } from './RoomPeople';
 import { RoomTile } from './RoomTile';
+import { RoomUserMenu } from './RoomUserMenu';
 
 export interface RoomCallProps {
   name: string;
   stage: VoiceStage;
   /** The room's controls (`RoomControls`). */
   controls: ReactNode;
+  /** The community the room belongs to: the server-mute permission and the profile. */
+  communityId: string;
   /** Start with the People Sheet open (stories). */
   peopleOpen?: boolean;
 }
 
-/** The biggest 16:9 box the stage (a size container) holds. */
 /** The space between grid tiles. */
 const GAP = 12;
 
@@ -35,14 +42,83 @@ export function hereLine(count: number): string {
   return count === 0 ? "Nobody's here yet" : `${count} here`;
 }
 
-export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCallProps): JSX.Element {
+interface MenuTarget {
+  identity: string;
+  name: string;
+  avatarFileId: string | null;
+  deafened: boolean;
+  /** The row button, or the tile (its wrapper) the right-click opened on: focus returns here. */
+  anchor: HTMLElement | null;
+  /** A right-click at the cursor; absent for a People row. */
+  point?: { x: number; y: number };
+}
+
+/**
+ * One stage tile and the element its menu is anchored to (the wrapper, so focus
+ * returns to the tile the right-click opened on).
+ */
+function TileSlot({
+  tile,
+  stage,
+  focused = false,
+  style,
+  testId,
+  onOpenMenu,
+}: {
+  tile: StageTile;
+  stage: VoiceStage;
+  focused?: boolean;
+  style?: CSSProperties;
+  testId?: string;
+  onOpenMenu(tile: StageTile, at: { x: number; y: number }, anchor: HTMLElement | null): void;
+}): JSX.Element {
+  const opener = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={opener} style={style} data-testid={testId}>
+      <RoomTile
+        tile={tile}
+        stage={stage}
+        focused={focused}
+        onOpenActions={(at) =>
+          onOpenMenu(tile, at, opener.current?.querySelector<HTMLElement>('button,[tabindex]') ?? opener.current)
+        }
+      />
+    </div>
+  );
+}
+
+export function RoomCall({ name, stage, controls, communityId, peopleOpen = false }: RoomCallProps): JSX.Element {
   const [open, setOpen] = useState(peopleOpen);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
   const { focus, strip, grid, people } = stage;
   const count = people.count;
   const phone = useWidthRange() === 'phone';
+  // The menu belongs to someone still here: a person who leaves takes it with them.
+  const menuOpen = menu !== null && people.people.some((person) => person.id === menu.identity);
+  useEffect(() => {
+    if (menu && !people.people.some((person) => person.id === menu.identity)) setMenu(null);
+  }, [menu, people.people]);
   // A phone is tall and narrow: two columns, and the rows share the height. Elsewhere more columns as the room fills.
   const cols = grid.length <= 1 ? 1 : phone || grid.length <= 6 ? 2 : 3;
   const rows = Math.max(1, Math.ceil(grid.length / cols));
+
+  const openRowMenu = (person: VoiceRoomPerson, anchor: HTMLElement) =>
+    setMenu({
+      identity: person.id,
+      name: person.name,
+      avatarFileId: person.avatarFileId,
+      deafened: person.deafened,
+      anchor,
+    });
+  const openTileMenu = (tile: StageTile, at: { x: number; y: number }, anchor: HTMLElement | null) =>
+    setMenu({
+      identity: tile.identity,
+      name: tile.name,
+      avatarFileId: tile.avatarFileId,
+      deafened: tile.deafened,
+      anchor,
+      point: at,
+    });
 
   const header = (
     <>
@@ -61,13 +137,16 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
 
   const stageBody =
     focus !== null ? (
-      <div data-testid="lounge-room-stage" style={FIT}>
-        <RoomTile tile={focus} stage={stage} focused />
-      </div>
+      <TileSlot
+        tile={focus}
+        stage={stage}
+        focused
+        style={FIT}
+        testId="lounge-room-stage"
+        onOpenMenu={openTileMenu}
+      />
     ) : grid.length === 1 ? (
-      <div data-testid="lounge-room-stage" style={FIT}>
-        <RoomTile tile={grid[0]} stage={stage} />
-      </div>
+      <TileSlot tile={grid[0]} stage={stage} style={FIT} testId="lounge-room-stage" onOpenMenu={openTileMenu} />
     ) : (
       <div
         data-testid="lounge-room-stage"
@@ -86,37 +165,57 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
         }}
       >
         {grid.map((tile) => (
-          <RoomTile key={tile.id} tile={tile} stage={stage} />
+          <TileSlot key={tile.id} tile={tile} stage={stage} style={{ minWidth: 0 }} onOpenMenu={openTileMenu} />
         ))}
       </div>
     );
 
   return (
-    <StageLayout
-      inIsland
-      stageLabel={name}
-      header={header}
-      stage={stageBody}
-      strip={
-        strip.length > 0 ? (
-          // Centred while it fits; a long strip scrolls from its first tile (the strip's own centring would cut it).
-          <div
-            data-testid="lounge-room-strip"
-            style={{ display: 'flex', gap: GAP, justifyContent: 'safe center', width: '100%', overflowX: 'auto', padding: RING }}
-          >
-            {strip.map((tile) => (
-              <div key={tile.id} style={{ flex: '0 0 160px', width: 160 }}>
-                <RoomTile tile={tile} stage={stage} />
-              </div>
-            ))}
-          </div>
-        ) : undefined
-      }
-      controls={controls}
-      side={<RoomPeople people={people.people} speaking={people.speaking} />}
-      sideLabel="People"
-      sideOpen={open}
-      onSideClose={() => setOpen(false)}
-    />
+    <>
+      <StageLayout
+        inIsland
+        stageLabel={name}
+        header={header}
+        stage={stageBody}
+        strip={
+          strip.length > 0 ? (
+            // Centred while it fits; a long strip scrolls from its first tile (the strip's own centring would cut it).
+            <div
+              data-testid="lounge-room-strip"
+              style={{ display: 'flex', gap: GAP, justifyContent: 'safe center', width: '100%', overflowX: 'auto', padding: RING }}
+            >
+              {strip.map((tile) => (
+                <TileSlot
+                  key={tile.id}
+                  tile={tile}
+                  stage={stage}
+                  style={{ flex: '0 0 160px', width: 160 }}
+                  onOpenMenu={openTileMenu}
+                />
+              ))}
+            </div>
+          ) : undefined
+        }
+        controls={controls}
+        side={<RoomPeople people={people.people} speaking={people.speaking} onOpenMenu={openRowMenu} />}
+        sideLabel="People"
+        sideOpen={open}
+        onSideClose={() => setOpen(false)}
+      />
+      {menuOpen && menu !== null && (
+        <RoomUserMenu
+          key={`${menu.identity}:${menu.point ? 'point' : 'anchor'}`}
+          open
+          identity={menu.identity}
+          name={menu.name}
+          avatarFileId={menu.avatarFileId}
+          communityId={communityId}
+          deafened={menu.deafened}
+          anchor={menu.anchor}
+          point={menu.point}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
   );
 }

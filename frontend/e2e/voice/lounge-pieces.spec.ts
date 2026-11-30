@@ -49,13 +49,19 @@
  *        and label change) with no token request and no rejoin, and B still hears A.
  *   V19. opening Voice settings in a call asks for no camera (no getUserMedia with video), and its microphone meter
  *        moves above 0 from the fake mic.
+ *   V20. the People menu sets B to 50% (B's mic track on A reads about 0.5); "Mute for me" makes it 0, a reload
+ *        keeps 0, and unmuting restores 0.5. B's own publication is untouched.
+ *   V21. a moderator (the admin, whose instance role passes the community MUTE_PARTICIPANT check) server-mutes B
+ *        from the People menu: B's mic is off and its bar says so, A's tile is marked; Server unmute clears both.
+ *   V22. a focused share's volume control is there only when the share has audio; with audio it sets that track's
+ *        volume. Headless Chromium's fake display capture usually has no audio, so that run asserts the absent case.
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
  *
  * Requires the real-LiveKit stack: scripts/run-voice-e2e.sh lounge-pieces
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   launchParticipant,
   joinVoiceChannel,
@@ -175,6 +181,61 @@ const publishes = (p: Participant, source: 'screen_share' | 'camera') =>
       ?.localParticipant;
     return lp ? [...lp.trackPublications.values()].some((pub) => pub.source === wanted) : false;
   }, source);
+
+/** The name the Lounge shows for a remote participant (LiveKit's name, else the identity). */
+const remoteName = (viewer: Participant, identity: string) =>
+  viewer.page.evaluate((id) => {
+    const participant = window.__lkRoom?.remoteParticipants.get(id) as { name?: string; identity?: string } | undefined;
+    return participant ? participant.name || participant.identity : null;
+  }, identity);
+
+/** The volume A's remote audio track for `identity` has, for that source (what A hears). */
+const remoteAudioVolume = (viewer: Participant, identity: string, source: 'microphone' | 'screen_share_audio') =>
+  viewer.page.evaluate(
+    ({ id, src }) => {
+      type Publication = {
+        source?: string;
+        track?: { getVolume?: () => number; attachedElements?: HTMLMediaElement[] };
+      };
+      const room = window.__lkRoom as unknown as {
+        remoteParticipants: Map<string, { audioTrackPublications: Map<string, Publication> }>;
+      } | null;
+      const participant = room?.remoteParticipants.get(id);
+      if (!participant) return null;
+      for (const publication of participant.audioTrackPublications.values()) {
+        if (publication.source !== src) continue;
+        return publication.track?.getVolume?.() ?? publication.track?.attachedElements?.[0]?.volume ?? null;
+      }
+      return null;
+    },
+    { id: identity, src: source },
+  );
+
+/** Opens a person's menu from their People row (opening the People Sheet first when it is closed). */
+async function openMemberMenu(page: Page, name: string) {
+  const people = page.getByRole('dialog', { name: 'People' });
+  if ((await people.count()) === 0) {
+    await page.getByRole('button', { name: /^Show people, \d+$/ }).click();
+  }
+  await people.getByRole('button', { name: `More options for ${name}` }).click();
+  const menu = page.getByRole('dialog', { name: `Options for ${name}` });
+  await expect(menu).toBeVisible({ timeout: 20_000 });
+  return menu;
+}
+
+/** Sets a kit Slider (a native range input) the way a drag does: the native setter, then input/change. */
+async function setSlider(scope: Locator, name: string, value: number): Promise<void> {
+  await scope.getByRole('slider', { name }).evaluate(
+    (element, next) => {
+      const input = element as HTMLInputElement;
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      set?.call(input, String(next));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    value,
+  );
+}
 
 /** A on the Lounge fixture at phone width, in the call it already joined. */
 async function toLounge(p: Participant): Promise<void> {
@@ -1267,5 +1328,148 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     }));
     expect(after.video, 'opening settings asked for no camera').toBe(before.video);
     expect(after.gum, 'opening settings opened no device at all').toBe(before.gum);
+  });
+
+  // ---- V2d: per-person volume and the voice user menu ------------------------------------------------
+
+  test("V20: the People menu sets B's volume; mute, reload and unmute agree", async () => {
+    test.setTimeout(300_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+
+    const bName = await remoteName(a, b.identity);
+    expect(bName, 'B is on A\'s stage').toBeTruthy();
+
+    let menu = await openMemberMenu(a.page, bName!);
+    await setSlider(menu, 'User volume', 50);
+    await expect
+      .poll(() => remoteAudioVolume(a, b.identity, 'microphone'), { ...POLL, message: "A hears B at 50%" })
+      .toBeCloseTo(0.5, 1);
+
+    await menu.getByRole('checkbox', { name: 'Mute for me' }).click();
+    await expect
+      .poll(() => remoteAudioVolume(a, b.identity, 'microphone'), { ...POLL, message: '"Mute for me" is 0' })
+      .toBe(0);
+
+    // A reload keeps the muted value (the stored volume is re-applied on resubscribe) ...
+    await a.page.reload();
+    await expect.poll(() => state(a), { timeout: 60_000, message: 'A recovers into the call' }).toBe('connected');
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect
+      .poll(() => remoteAudioVolume(a, b.identity, 'microphone'), { ...POLL, message: 'the reload keeps 0' })
+      .toBe(0);
+
+    // ... and unmuting restores what the mute replaced.
+    menu = await openMemberMenu(a.page, bName!);
+    await expect(menu.getByRole('checkbox', { name: 'Mute for me' }), 'the menu shows the stored mute').toBeChecked();
+    await menu.getByRole('checkbox', { name: 'Mute for me' }).click();
+    await expect
+      .poll(() => remoteAudioVolume(a, b.identity, 'microphone'), { ...POLL, message: 'unmute restores 50%' })
+      .toBeCloseTo(0.5, 1);
+
+    // Nothing of B's own publication changed: A's per-person volume is what A hears.
+    expect(
+      await b.page.evaluate(() => {
+        const lp = window.__lkRoom?.localParticipant;
+        if (!lp) return false;
+        return [...lp.trackPublications.values()].some(
+          (publication) => publication.source === 'microphone' && !publication.isMuted && !!publication.track,
+        );
+      }),
+      "B's mic publication is untouched",
+    ).toBe(true);
+  });
+
+  test('V21: a moderator server-mutes B from the People menu; B is blocked and A marks the tile; unmute clears both', async () => {
+    test.setTimeout(300_000);
+    a = await launchParticipant(ADMIN_USER, 'sample-c.wav');
+    a.page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    await joinVoiceChannel(b, CH);
+    const communityId = await testCommunityId(a);
+    const channelId = await channelIdByName(a, communityId, CH);
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await a.page.goto(`/#${channelRoute(communityId, channelId)}?design=lounge`);
+    await expect(a.page.getByTestId('lounge-room-prejoin')).toBeVisible({ timeout: 20_000 });
+    await a.page.getByRole('button', { name: 'Join room', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A joins from the stage' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    a.channelId = channelId;
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await waitForAudioFlow(b, a);
+
+    const bName = await remoteName(a, b.identity);
+    expect(bName, "B is on A's stage").toBeTruthy();
+    let menu = await openMemberMenu(a.page, bName!);
+    const serverMute = menu.getByRole('button', { name: 'Server mute' });
+    await expect(serverMute).toBeVisible({ timeout: 20_000 });
+    await serverMute.click();
+
+    await expect.poll(() => micOn(b), { ...POLL, message: 'the server mute blocks B' }).toBe(false);
+    await expect(b.page.getByText('Server Muted — contact a moderator')).toHaveCount(1, POLL);
+    const stage = a.page.getByTestId('lounge-room-stage');
+    await expect(stage.getByLabel('Server muted')).toBeVisible(POLL);
+
+    menu = await openMemberMenu(a.page, bName!);
+    await menu.getByRole('button', { name: 'Server unmute' }).click();
+    await expect(b.page.getByText('Server Muted — contact a moderator')).toHaveCount(0, POLL);
+    await expect(stage.getByLabel('Server muted')).toHaveCount(0, POLL);
+  });
+
+  test('V22: the focused share volume is there only with share audio, and sets that track', async () => {
+    test.setTimeout(300_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+
+    const started = await startScreenShare(b, { audio: true });
+    expect.soft(started, "headless screen capture started B's share").toBe(true);
+    if (!started) return;
+    const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
+    await expect(watch).toBeVisible({ timeout: 20_000 });
+    await watch.click();
+    const stage = a.page.getByTestId('lounge-room-stage');
+    const volume = stage.getByRole('button', { name: /^Stream volume for / });
+
+    // A share with audio appears a little after the tile: give the publication up to 5 s before deciding.
+    await expect
+      .poll(async () => (await countScreenShareAudio(a)).published, { timeout: 5_000 })
+      .toBeGreaterThan(0)
+      .catch(() => {});
+    const audio = await countScreenShareAudio(a);
+    // Headless Chromium's fake display capture has no capturable audio, so the share publishes none and only
+    // the absent case is reachable here.
+    if (audio.published === 0) {
+      // eslint-disable-next-line no-console -- says which V22 branch ran in the CI log
+      console.log('V22 branch: absent (no ScreenShareAudio publication)');
+      test.info().annotations.push({
+        type: 'headless screen share audio',
+        description: 'no ScreenShareAudio publication; asserted the control is absent',
+      });
+      const resampled = await countScreenShareAudio(a);
+      expect(resampled.published, 'a second sample still sees no ScreenShareAudio publication').toBe(0);
+      await expect(volume).toHaveCount(0);
+      return;
+    }
+
+    // eslint-disable-next-line no-console -- says which V22 branch ran in the CI log
+    console.log(`V22 branch: present (${audio.published} ScreenShareAudio publication(s))`);
+    await expect(volume).toBeVisible(POLL);
+    await volume.click();
+    const panel = a.page.getByRole('dialog', { name: /^Stream volume for / });
+    await expect(panel.getByRole('slider', { name: 'Stream volume' })).toBeVisible(POLL);
+    await setSlider(panel, 'Stream volume', 30);
+    await expect
+      .poll(() => remoteAudioVolume(a, b.identity, 'screen_share_audio'), { ...POLL, message: "A hears B's share at 30%" })
+      .toBeCloseTo(0.3, 1);
   });
 });

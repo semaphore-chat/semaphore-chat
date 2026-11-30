@@ -8,3 +8,10 @@ export const useRoom = () => {
   }
   return context;
 };
+
+/**
+ * The room, or null outside a RoomProvider. For hooks shared by surfaces that
+ * also render standalone (the Lounge's stage stories and tests, a room menu on
+ * a page without a call).
+ */
+export const useOptionalRoom = () => useContext(RoomContext);
