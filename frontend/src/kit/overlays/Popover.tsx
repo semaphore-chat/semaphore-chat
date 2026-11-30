@@ -1,4 +1,4 @@
-import { useEffect, useRef, type JSX, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, type JSX, type ReactNode, type RefObject } from 'react';
 import Fade from '@mui/material/Fade';
 import Popper from '@mui/material/Popper';
 import { styled } from '@mui/material/styles';
@@ -14,6 +14,11 @@ export interface PopoverProps {
   open: boolean;
   /** The element the popover opens from; focus returns to it on close. */
   anchor: HTMLElement | null;
+  /**
+   * Opens at this point instead of beside `anchor` (a right-click: the cursor, in viewport coordinates). `anchor`
+   * is still the popover's opener for focus.
+   */
+  point?: { x: number; y: number };
   onClose: () => void;
   /** Names the panel for assistive technology. */
   label: string;
@@ -57,7 +62,8 @@ function FocusIn({ panel }: { panel: RefObject<HTMLDivElement | null> }): null {
  * to the first control inside (or the panel); Escape, or a press outside the
  * panel and its anchor, calls `onClose` (the stack decides both); on close,
  * focus returns to the anchor. Placement flips to the other side and shifts to
- * stay in the viewport.
+ * stay in the viewport. With `point` it opens at that viewport point instead
+ * (a right-click at the cursor); `anchor` is still the opener.
  *
  * Other layers can open from inside it (a Menu, a SelectField list, a Dialog):
  * they are owned by it in the stack, so a press or an Escape in them belongs to
@@ -70,6 +76,7 @@ function FocusIn({ panel }: { panel: RefObject<HTMLDivElement | null> }): null {
 export function Popover({
   open,
   anchor,
+  point,
   onClose,
   label,
   children,
@@ -87,17 +94,28 @@ export function Popover({
     opener: anchor,
     onRequestClose: () => onClose(),
   });
+  // A point is a zero-size virtual anchor at the cursor; the element is still the opener, so focus returns to it.
+  const anchorEl = useMemo(
+    () =>
+      point === undefined
+        ? anchor
+        : {
+            getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0),
+          },
+    [anchor, point],
+  );
 
   return (
     <Popper
       open={open && anchor !== null && !forcedClosed}
-      anchorEl={anchor}
+      anchorEl={anchorEl}
       container={container}
       placement={placement}
       transition
       role={undefined}
       modifiers={[
-        { name: 'offset', options: { offset: [0, ANCHOR_GAP] } },
+        // A point needs no gap: the menu's corner sits at the cursor.
+        ...(point === undefined ? [{ name: 'offset', options: { offset: [0, ANCHOR_GAP] } }] : []),
         { name: 'preventOverflow', options: { padding: tokens.layout.gutter } },
       ]}
       sx={(theme) => ({ zIndex: layerIndex(theme, 'panel') })}

@@ -106,6 +106,29 @@ describe('Popover', () => {
   });
 });
 
+describe('Popover at a point', () => {
+  function AtPoint({ point }: { point: { x: number; y: number } }) {
+    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    return (
+      <>
+        <Button ref={setAnchor}>Open at cursor</Button>
+        <Popover open anchor={anchor} point={point} onClose={() => undefined} label="Actions">
+          <span>Watch</span>
+        </Popover>
+      </>
+    );
+  }
+
+  it('opens at the viewport point, not beside the anchor', () => {
+    renderWithKit(<AtPoint point={{ x: 120, y: 90 }} />);
+    const dialog = screen.getByRole('dialog', { name: 'Actions' });
+    const popper = dialog.closest('[data-popper-placement]') as HTMLElement;
+    expect(popper).not.toBeNull();
+    expect(popper.style.transform).toContain('120px');
+    expect(popper.style.transform).toContain('90px');
+  });
+});
+
 describe('Popover holding other overlays', () => {
   function WithSelect({ onClose }: { onClose: () => void }) {
     const [open, setOpen] = useState(false);

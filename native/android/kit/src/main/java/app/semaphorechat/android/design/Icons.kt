@@ -70,6 +70,16 @@ object Icons {
             ),
         )
     }
+    val VolumeX: ImageVector by lazy {
+        strokeIcon(
+            name = "VolumeX",
+            paths = listOf(
+                "M 11 4.702 a 0.7 0.7 0 0 0 -1.203 -0.498 L 6.413 7.587 A 1.4 1.4 0 0 1 5.416 8 H 3 a 1 1 0 0 0 -1 1 v 6 a 1 1 0 0 0 1 1 h 2.416 a 1.4 1.4 0 0 1 0.997 0.413 l 3.383 3.384 A 0.7 0.7 0 0 0 11 19.298 z",
+                "m 16.5 14.5 5 -5",
+                "m 16.5 9.5 5 5",
+            ),
+        )
+    }
     val Mic: ImageVector by lazy {
         strokeIcon(
             name = "Mic",
@@ -614,6 +624,24 @@ object Icons {
                 "M 21 16 V 3 a 1 1 0 0 0 -1.28 -0.96 l -10 2.917 a 1 1 0 0 0 -0.72 0.96 V 19",
                 "M15 16 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
                 "M3 19 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+            ),
+        )
+    }
+    val Bug: ImageVector by lazy {
+        strokeIcon(
+            name = "Bug",
+            paths = listOf(
+                "M 12 20 v -9",
+                "M 14 7 a 4 4 0 0 1 4 4 v 3 a 6 6 0 0 1 -12 0 v -3 a 4 4 0 0 1 4 -4 z",
+                "M 14.12 3.88 16 2",
+                "M 21 21 a 4 4 0 0 0 -3.81 -4",
+                "M 21 5 a 4 4 0 0 1 -3.55 3.97",
+                "M 22 13 h -4",
+                "M 3 21 a 4 4 0 0 1 3.81 -4",
+                "M 3 5 a 4 4 0 0 0 3.55 3.97",
+                "M 6 13 H 2",
+                "m 8 2 1.88 1.88",
+                "M 9 7.13 V 6 a 3 3 0 1 1 6 0 v 1.13",
             ),
         )
     }

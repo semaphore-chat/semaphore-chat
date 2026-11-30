@@ -1,7 +1,8 @@
-import { useCallback, type JSX } from 'react';
-import { Button, MediaTile, type MediaTileProps } from '../../kit';
+import { useCallback, useState, type JSX } from 'react';
+import { Button, MediaTile, Menu, type MediaTileProps } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage, Row } from '../fixtures/kitStory';
+import { useAnchor } from './useAnchor';
 
 /** A moving picture to stand in for a stream: a canvas drawn once and captured as a MediaStream. */
 function useFakeStream(hue: number, text: string) {
@@ -218,5 +219,38 @@ export const VoiceRoom = () => (
 export const VoiceRoomLight = () => (
   <KitStage mode="light">
     <VoiceBody />
+  </KitStage>
+);
+
+function OpenActionsHarness() {
+  const [anchor, ref] = useAnchor();
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <>
+      <div ref={ref} style={{ width: 320 }}>
+        <MediaTile kind="camera" label="dropbear" status={['muted']} onOpenActions={setPoint} />
+      </div>
+      <Menu
+        open={point !== null}
+        anchor={anchor}
+        point={point ?? undefined}
+        onClose={() => setPoint(null)}
+        label="Tile actions"
+        items={[
+          { id: 'watch', label: 'Watch screen', onSelect: () => undefined },
+          { id: 'pin', label: 'Pin to stage', onSelect: () => undefined },
+          { id: 'mute', label: 'Mute for me', tone: 'danger', onSelect: () => undefined },
+        ]}
+      />
+    </>
+  );
+}
+
+/** A right-click on the tile opens the kit's actions menu at the cursor (the browser's own menu stays hidden). */
+export const OpenActions = () => (
+  <KitStage mode="dark">
+    <Row label="Right-click the tile: the actions menu opens at the cursor">
+      <OpenActionsHarness />
+    </Row>
   </KitStage>
 );

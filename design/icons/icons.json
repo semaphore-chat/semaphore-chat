@@ -4,6 +4,7 @@
     "Inbox": "inbox",
     "Hash": "hash",
     "Volume2": "volume-2",
+    "VolumeX": "volume-x",
     "Mic": "mic",
     "MicOff": "mic-off",
     "Headphones": "headphones",
@@ -62,6 +63,7 @@
     "Megaphone": "megaphone",
     "Play": "play",
     "Download": "download",
-    "Music": "music"
+    "Music": "music",
+    "Bug": "bug"
   }
 }

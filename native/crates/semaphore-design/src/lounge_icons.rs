@@ -12,6 +12,7 @@ pub enum LoungeIcon {
     Inbox,
     Hash,
     Volume2,
+    VolumeX,
     Mic,
     MicOff,
     Headphones,
@@ -71,14 +72,16 @@ pub enum LoungeIcon {
     Play,
     Download,
     Music,
+    Bug,
 }
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 62] = [
+    pub const ALL: [LoungeIcon; 64] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
+        LoungeIcon::VolumeX,
         LoungeIcon::Mic,
         LoungeIcon::MicOff,
         LoungeIcon::Headphones,
@@ -138,6 +141,7 @@ impl LoungeIcon {
         LoungeIcon::Play,
         LoungeIcon::Download,
         LoungeIcon::Music,
+        LoungeIcon::Bug,
     ];
 
     /// The icon's name in `design/icons/icons.json` (`Mic`).
@@ -146,6 +150,7 @@ impl LoungeIcon {
             Self::Inbox => "Inbox",
             Self::Hash => "Hash",
             Self::Volume2 => "Volume2",
+            Self::VolumeX => "VolumeX",
             Self::Mic => "Mic",
             Self::MicOff => "MicOff",
             Self::Headphones => "Headphones",
@@ -205,6 +210,7 @@ impl LoungeIcon {
             Self::Play => "Play",
             Self::Download => "Download",
             Self::Music => "Music",
+            Self::Bug => "Bug",
         }
     }
 
@@ -214,6 +220,7 @@ impl LoungeIcon {
             Self::Inbox => "lucide/inbox.svg",
             Self::Hash => "lucide/hash.svg",
             Self::Volume2 => "lucide/volume-2.svg",
+            Self::VolumeX => "lucide/volume-x.svg",
             Self::Mic => "lucide/mic.svg",
             Self::MicOff => "lucide/mic-off.svg",
             Self::Headphones => "lucide/headphones.svg",
@@ -273,6 +280,7 @@ impl LoungeIcon {
             Self::Play => "lucide/play.svg",
             Self::Download => "lucide/download.svg",
             Self::Music => "lucide/music.svg",
+            Self::Bug => "lucide/bug.svg",
         }
     }
 
@@ -282,6 +290,7 @@ impl LoungeIcon {
             Self::Inbox => include_bytes!("../assets/lucide/inbox.svg"),
             Self::Hash => include_bytes!("../assets/lucide/hash.svg"),
             Self::Volume2 => include_bytes!("../assets/lucide/volume-2.svg"),
+            Self::VolumeX => include_bytes!("../assets/lucide/volume-x.svg"),
             Self::Mic => include_bytes!("../assets/lucide/mic.svg"),
             Self::MicOff => include_bytes!("../assets/lucide/mic-off.svg"),
             Self::Headphones => include_bytes!("../assets/lucide/headphones.svg"),
@@ -341,6 +350,7 @@ impl LoungeIcon {
             Self::Play => include_bytes!("../assets/lucide/play.svg"),
             Self::Download => include_bytes!("../assets/lucide/download.svg"),
             Self::Music => include_bytes!("../assets/lucide/music.svg"),
+            Self::Bug => include_bytes!("../assets/lucide/bug.svg"),
         }
     }
 }

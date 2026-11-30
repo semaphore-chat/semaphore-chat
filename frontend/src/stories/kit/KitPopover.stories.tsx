@@ -89,6 +89,55 @@ function PopoverInDialog() {
   );
 }
 
+/** A Popover opened at a viewport point (a right-click at the cursor), not beside its control. */
+function AtPointHarness({ corner = false }: { corner?: boolean }) {
+  const [anchor, ref] = useAnchor();
+  const [open, setOpen] = useState(true);
+  // `corner` puts the point 12 px inside the viewport's bottom-right corner: the panel must flip up and shift left.
+  const point = corner ? { x: window.innerWidth - 12, y: window.innerHeight - 12 } : { x: 360, y: 220 };
+  return (
+    <>
+      <div>
+        <Button ref={ref} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          Open at the cursor
+        </Button>
+      </div>
+      <Popover
+        open={open}
+        anchor={anchor}
+        point={point}
+        onClose={() => setOpen(false)}
+        label="Tile actions"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space.sm, width: 200 }}>
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            Watch screen
+          </Button>
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            Pin to stage
+          </Button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** The panel sits at the point given, wherever its opener is. */
+export const AtPoint = () => (
+  <KitStage mode="dark">
+    <PageBehind />
+    <AtPointHarness />
+  </KitStage>
+);
+
+/** A point at the viewport's bottom-right corner: the panel flips above it and stays inside the viewport. */
+export const AtPointCorner = () => (
+  <KitStage mode="dark">
+    <PageBehind />
+    <AtPointHarness corner />
+  </KitStage>
+);
+
 /** A Popover opened from a control inside a Dialog: it renders in the Dialog and takes focus. */
 export const InsideDialog = () => (
   <KitStage mode="dark">

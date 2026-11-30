@@ -42,6 +42,34 @@ const GIFS: PickerGridSection[] = [
   },
 ];
 
+const LABELLED: PickerGridSection[] = [
+  {
+    id: 'reactions',
+    title: 'Reactions',
+    items: [
+      { id: 'thumbs', label: 'Thumbs up', glyph: '👍' },
+      { id: 'heart', label: 'Heart', glyph: '❤️' },
+      { id: 'tada', label: 'Celebrate', glyph: '🎉' },
+      { id: 'laugh', label: 'Laughing', glyph: '😂' },
+      { id: 'thinking', label: 'Thinking', glyph: '🤔' },
+      { id: 'cry', label: 'Crying', glyph: '😭' },
+      { id: 'fire', label: 'Fire', glyph: '🔥' },
+      { id: 'eyes', label: 'Eyes', glyph: '👀' },
+      { id: 'rocket', label: 'Rocket', glyph: '🚀' },
+      { id: 'sob', label: 'Sobbing loudly', glyph: '😩' },
+    ],
+  },
+  {
+    id: 'custom',
+    title: 'Custom',
+    items: [
+      { id: 'c1', label: ':party_parrot:', src: square('#FF8FB8', 'pp') },
+      { id: 'c2', label: ':blobwave:', src: square('#6FB1F5', 'bw') },
+      { id: 'c3', label: ':catjam:', src: square('#5FD49A', 'cj') },
+    ],
+  },
+];
+
 const Body = (): JSX.Element => (
   <>
     <Row label="Emoji: recently used, custom pictures, a built-in section">
@@ -84,3 +112,24 @@ export const Narrow320 = () => (
   </OnPalette>
 );
 Narrow320.meta = { viewports: ['phone'] };
+
+/** Labelled cells: the glyph over a one-line name, for choices that need their names read. */
+export const Labelled = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <Row label="Labelled: a glyph or picture over a name cut to one line">
+      <ChatColumn width={400}>
+        <PickerGrid label="Reactions" variant="labelled" sections={LABELLED} onPick={noop} />
+      </ChatColumn>
+    </Row>
+  </OnPalette>
+);
+
+export const LabelledLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <Row label="Labelled: a glyph or picture over a name cut to one line">
+      <ChatColumn width={400}>
+        <PickerGrid label="Reactions" variant="labelled" sections={LABELLED} onPick={noop} />
+      </ChatColumn>
+    </Row>
+  </OnPalette>
+);
