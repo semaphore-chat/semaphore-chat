@@ -131,4 +131,10 @@ describe('AvatarStack speaking (K6)', () => {
     renderWithKit(<AvatarStack people={crew} />);
     expect(getComputedStyle(screen.getByRole('img')).isolation).toBe('isolate');
   });
+
+  it('total counts people beyond those listed: the +N and the name', () => {
+    renderWithKit(<AvatarStack people={[{ name: 'aiko' }, { name: 'pri' }]} max={2} total={9} />);
+    expect(screen.getByText('+7')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'aiko, pri and 7 more' })).toBeInTheDocument();
+  });
 });

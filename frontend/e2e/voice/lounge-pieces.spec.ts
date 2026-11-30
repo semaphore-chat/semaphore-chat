@@ -55,7 +55,10 @@
  *   V22. a focused share's volume control is there only when the share has audio; with audio it sets that track's
  *        volume. Headless Chromium's fake display capture usually has no audio, so that run asserts the absent case.
  *   V23. in a call on the stage, the header's connection control shows the local quality (at least two bars) and its
- *        panel shows a ping in milliseconds and the route (Direct or Relay).
+ *        panel shows a ping in milliseconds and the route (Direct or Relay);
+ *   V24. Ctrl+Shift+D on the stage, and on a Lounge chat route during the call, opens the voice debug sheet: B's
+ *        microphone is subscribed with packets rising, Export downloads JSON containing B's identity, Escape closes
+ *        it, and the call is untouched (the stage's connection panel also has Open debug panel).
  *   V25. from a text chat at 1440 and the phone community list at 390, a card's Join opens the room's stage with one
  *        token request, and an enabled Join never shows while it joins;
  *   V26. a failed card join shows the notice once on the stage's pre-join; Retry joins.
@@ -66,6 +69,7 @@
  * Requires the real-LiveKit stack: scripts/run-voice-e2e.sh lounge-pieces
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import {
   launchParticipant,
   joinVoiceChannel,
@@ -1632,5 +1636,68 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(panel).toBeVisible({ timeout: 10_000 });
     await expect(panel).toContainText(/Ping: \d+ ms/, { timeout: 10_000 });
     await expect(panel).toContainText(/Route: (Direct|Relay)/, { timeout: 10_000 });
+  });
+
+  test('V24: Ctrl+Shift+D opens the voice debug sheet on the stage and in a chat, Export downloads it, Escape closes it', async () => {
+    test.setTimeout(300_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    const before = await tagCall(a, b);
+    const onB = await tagCall(b, a);
+
+    // The card's join opened the stage.
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+
+    // The stage's own controls replace the call bar, so the shortcut is mounted by the frame there.
+    await a.page.keyboard.press('Control+Shift+KeyD');
+    const sheet = a.page.getByRole('dialog', { name: 'Voice debug' });
+    await expect(sheet).toBeVisible({ timeout: 20_000 });
+
+    // B's row: the mic is subscribed and its inbound packets rise between two reads.
+    const bRow = sheet.getByRole('region', { name: /, inbound audio$/ });
+    await expect(bRow).toContainText('subscribed', { timeout: 15_000 });
+    const packets = sheet.getByTestId(`voice-debug-packets-${b.identity}`);
+    const packetsOf = async () => {
+      const text = (await packets.textContent()) ?? '';
+      return Number(/^(\d+)/.exec(text)?.[1] ?? -1);
+    };
+    await expect
+      .poll(packetsOf, { timeout: 20_000, message: `${b.name}'s inbound packets never arrived` })
+      .toBeGreaterThan(0);
+    const seen = await packetsOf();
+    await expect
+      .poll(packetsOf, { timeout: 20_000, message: `${b.name}'s inbound packets never rose` })
+      .toBeGreaterThan(seen);
+
+    // Export: one JSON download, naming B.
+    const [download] = await Promise.all([
+      a.page.waitForEvent('download', { timeout: 30_000 }),
+      sheet.getByRole('button', { name: 'Export' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^voice-diagnostics-\d+\.json$/);
+    const downloaded = await download.path();
+    expect(downloaded, 'the diagnostics download has a file').toBeTruthy();
+    const diagnostics = await readFile(downloaded!, 'utf8');
+    expect(diagnostics).toContain(b.identity);
+
+    await a.page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden({ timeout: 10_000 });
+    await expectCallUntouched(a, before, 'A after the debug sheet on the stage');
+    await expectCallUntouched(b, onB, 'B after A opened the debug sheet');
+
+    // Anywhere in the Lounge: the same shortcut in a text channel's chat keeps the call and opens the same sheet.
+    await shell(a.page).getByRole('navigation', { name: 'Community', exact: true }).getByRole('link').first().click();
+    await expect(a.page.getByRole('textbox', { name: /^Message #/ })).toBeVisible({ timeout: 20_000 });
+    await a.page.keyboard.press('Control+Shift+KeyD');
+    const chatSheet = a.page.getByRole('dialog', { name: 'Voice debug' });
+    await expect(chatSheet).toBeVisible({ timeout: 20_000 });
+    await expect(chatSheet.getByRole('region', { name: /, inbound audio$/ })).toContainText('subscribed');
+    await a.page.keyboard.press('Escape');
+    await expect(chatSheet).toBeHidden({ timeout: 10_000 });
+    await expectCallUntouched(a, before, 'the chat with the debug sheet');
+    await expectCallUntouched(b, onB, 'the chat with the debug sheet (on B)');
+    await waitForAudioFlow(b, a);
   });
 });

@@ -14,6 +14,8 @@ export interface AvatarStackProps {
   size?: AvatarSize;
   /** The group's accessible name; default the shown names and "and N more". */
   label?: string;
+  /** How many people there are in all, when `people` lists only some: the "+N" and the name count the rest. */
+  total?: number;
 }
 
 const DEFAULT_MAX = 3;
@@ -87,14 +89,14 @@ const More = styled('span', { shouldForwardProp: transientProps })<SizeProps>(({
  * `group` whose children are all hidden is skipped by some screen readers);
  * the avatars inside are decorative.
  */
-export function AvatarStack({ people, max = DEFAULT_MAX, size = 'sm', label }: AvatarStackProps): JSX.Element | null {
+export function AvatarStack({ people, max = DEFAULT_MAX, size = 'sm', label, total }: AvatarStackProps): JSX.Element | null {
   const on = useSurface();
   if (people.length === 0) {
     return null;
   }
   const limit = Number.isNaN(max) ? DEFAULT_MAX : Math.max(0, Math.floor(max));
   const shown = people.slice(0, limit);
-  const extra = people.length - shown.length;
+  const extra = Math.max(people.length, Math.floor(total ?? 0)) - shown.length;
   const names = shown.map((person) => (person.name.trim() === '' ? UNNAMED : person.name));
   const list = joinNames(names);
   const who =
