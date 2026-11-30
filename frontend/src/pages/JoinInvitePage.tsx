@@ -14,11 +14,13 @@ import {
 import { styled } from "@mui/system";
 import { useParams, useNavigate } from "react-router-dom";
 import {
-  getAccessToken,
-  refreshSession,
   setAccessToken,
   storeElectronRefreshToken,
 } from "../utils/tokenService";
+import {
+  inviteFailureMessage,
+  useHasSession,
+} from "../data/auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   inviteControllerGetPublicInviteOptions,
@@ -26,25 +28,6 @@ import {
   userControllerRegisterMutation,
   authControllerLoginMutation,
 } from "../api-client/@tanstack/react-query.gen";
-import { ErrorCode } from "@semaphore-chat/shared";
-
-/** Why the server refused an invite code, for the join screen. */
-function inviteFailureMessage(error: unknown): string {
-  const code =
-    typeof error === "object" && error !== null && "errorCode" in error
-      ? error.errorCode
-      : undefined;
-  switch (code) {
-    case ErrorCode.INVITE_EXPIRED:
-      return "This invite has expired.";
-    case ErrorCode.INVITE_EXHAUSTED:
-      return "This invite has reached its maximum number of uses.";
-    case ErrorCode.INVITE_DISABLED:
-      return "This invite has been disabled.";
-    default:
-      return "This invite link is invalid or has expired.";
-  }
-}
 
 const FormContainer = styled(Box)({
   display: "flex",
@@ -92,19 +75,8 @@ const JoinInvitePage: React.FC = () => {
   } = useMutation(inviteControllerAcceptInviteMutation());
 
   // A session may exist from an earlier page (token in memory) or from the
-  // refresh cookie after opening the link directly: ask once, quietly.
-  const [signedIn, setSignedIn] = useState(() => !!getAccessToken());
-
-  useEffect(() => {
-    if (signedIn) return;
-    let cancelled = false;
-    refreshSession().then((result) => {
-      if (!cancelled && result.status === "refreshed") setSignedIn(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [signedIn]);
+  // refresh cookie after opening the link directly: data/auth asks once, quietly.
+  const signedIn = useHasSession();
 
   useEffect(() => {
     if (!inviteCode) {

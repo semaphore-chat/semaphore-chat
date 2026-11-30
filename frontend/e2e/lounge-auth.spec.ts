@@ -216,3 +216,97 @@ test.describe('The Lounge reset-password screen', () => {
     }
   });
 });
+
+test.describe('The Lounge invite screen', () => {
+  test('a signed-out visitor registers through the invite code in the link', async ({
+    browser,
+    request,
+  }, testInfo) => {
+    const { accessToken } = await loginViaApi(request, TEST_USER);
+    const invite = await request.post(`${API_BASE}/invite`, {
+      data: { maxUses: 1, communityIds: [] },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!invite.ok()) {
+      throw new Error(`POST /invite: ${invite.status()} ${await invite.text()}`);
+    }
+    const { code } = (await invite.json()) as { code: string };
+
+    const { context, page } = await signedOutPage(browser);
+    const username = `jng${Date.now().toString(36)}`;
+    try {
+      await page.goto(`/#/join/${code}?design=lounge`);
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      await expect(page.getByText(`You've been invited by @${TEST_USER.username}`)).toBeVisible();
+      await expect(page.locator('input[name="code"]')).toHaveCount(0);
+      await shot(page, testInfo, '1-lounge-invite-signed-out');
+
+      await page.locator('input[name="username"]').fill(username);
+      await page.locator('input[name="email"]').fill(`${username}@test.local`);
+      await page.locator('input[name="password"]').fill('Lounge123!@#');
+      await page.locator('input[name="confirmPassword"]').fill('Lounge123!@#');
+      await page.getByRole('button', { name: 'Join the community' }).click();
+
+      await expect(page).toHaveURL(/#\/$/);
+      await expect.poll(() => isAuthenticated(page)).toBe(true);
+      await shot(page, testInfo, '2-registered-through-the-invite');
+    } finally {
+      await context.close();
+      await request.delete(`${API_BASE}/invite/${code}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    }
+  });
+
+  test('a signed-in member accepts the invite and lands home', async ({ browser, request }, testInfo) => {
+    const { accessToken } = await loginViaApi(request, TEST_USER);
+    const invite = await request.post(`${API_BASE}/invite`, {
+      data: { maxUses: 1, communityIds: [] },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!invite.ok()) {
+      throw new Error(`POST /invite: ${invite.status()} ${await invite.text()}`);
+    }
+    const { code } = (await invite.json()) as { code: string };
+
+    // A context with the API sign-in's cookies (the setup project's storage
+    // state carries only the access cookie, and the page's session check needs
+    // the refresh cookie to restore a session on a direct visit).
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      storageState: await request.storageState(),
+    });
+    const page = await context.newPage();
+    try {
+      await page.goto(`/#/join/${code}?design=lounge`);
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      const accept = page.getByRole('button', { name: 'Accept invite' });
+      await expect(accept).toBeVisible();
+      await expect(page.locator('input[name="username"]')).toHaveCount(0);
+      await shot(page, testInfo, '3-lounge-invite-signed-in');
+
+      await accept.click();
+      await expect(page).toHaveURL(/#\/$/);
+      await shot(page, testInfo, '4-invite-accepted');
+    } finally {
+      await context.close();
+      await request.delete(`${API_BASE}/invite/${code}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    }
+  });
+
+  test('an invalid code shows the invalid state and a way home', async ({ browser }, testInfo) => {
+    const { context, page } = await signedOutPage(browser);
+    try {
+      await page.goto('/#/join/not-a-real-code?design=lounge');
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      await expect(page.getByText('This invite is invalid or has expired')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Go to Semaphore' })).toBeVisible();
+      await expect(page.locator('input[name="username"]')).toHaveCount(0);
+      await shot(page, testInfo, '5-invalid-invite');
+    } finally {
+      await context.close();
+    }
+  });
+});
