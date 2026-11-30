@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   clear: vi.fn(),
   speaking: new Map<string, boolean>(),
   captureDiagnostics: vi.fn(),
+  actions: null as null | { forceResubscribeMic: (identity: string) => void },
 }));
 
 vi.mock('../../hooks/useVoiceConnection', () => ({
@@ -27,15 +28,18 @@ vi.mock('../../hooks/useVoiceEventLogDef', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useVoiceEventLogDef')>()),
   useVoiceEventLog: () => ({ events: m.events, clear: m.clear }),
 }));
+vi.mock('../../hooks/useTrackSubscription', () => ({
+  useTrackSubscriptionActions: () => m.actions,
+}));
 vi.mock('../../features/voice/voiceDiagnostics', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/voice/voiceDiagnostics')>()),
   captureDiagnostics: (...args: unknown[]) => m.captureDiagnostics(...args),
 }));
 
 import {
+  EMPTY_VOICE_DEBUG,
   exportDiagnostics,
   readVoiceDebugSnapshot,
-  resubscribeMic,
   useVoiceDebug,
   VOICE_DEBUG_POLL_MS,
 } from '../../data/voiceDebug';
@@ -141,6 +145,7 @@ beforeEach(() => {
   m.events = [];
   m.speaking = new Map();
   m.room = null;
+  m.actions = null;
 });
 
 describe('readVoiceDebugSnapshot', () => {
@@ -284,6 +289,138 @@ describe('useVoiceDebug', () => {
     expect(m.clear).toHaveBeenCalled();
     expect(result.current.snapshot.events).toEqual([]);
   });
+
+  it('stops polling when the sheet closes and after unmount', async () => {
+    const remote = fakeRemote({ identity: 'u-b', bytes: 1_000 });
+    const stats = vi.spyOn(remote.trackPublications.get('mic')!.track, 'getRTCStatsReport');
+    m.room = fakeRoom([remote]);
+
+    const { rerender, unmount } = renderHook(({ open }: { open: boolean }) => useVoiceDebug(open), {
+      initialProps: { open: true },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(stats).toHaveBeenCalledTimes(1);
+
+    rerender({ open: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_DEBUG_POLL_MS * 3);
+    });
+    expect(stats).toHaveBeenCalledTimes(1);
+
+    rerender({ open: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(stats).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_DEBUG_POLL_MS * 3);
+    });
+    expect(stats).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts fresh when reopened: no frozen log, no snapshot from the closed sheet', async () => {
+    m.room = fakeRoom();
+    m.events = [{ id: 1, timestamp: 1, severity: 'info', category: 'connection', message: 'Room connected' }];
+
+    const { result, rerender } = renderHook(({ open }: { open: boolean }) => useVoiceDebug(open), {
+      initialProps: { open: true },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    act(() => result.current.togglePause());
+    expect(result.current.snapshot.paused).toBe(true);
+
+    rerender({ open: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.snapshot).toEqual({ ...EMPTY_VOICE_DEBUG });
+
+    m.events = [
+      ...m.events,
+      { id: 2, timestamp: 2, severity: 'info', category: 'participant', message: 'u-b joined' },
+    ];
+    rerender({ open: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.snapshot.paused).toBe(false);
+    expect(result.current.snapshot.events).toHaveLength(2);
+  });
+
+  it('exports the live log even while paused', async () => {
+    const createObjectURL = vi.fn(() => 'blob:live');
+    URL.createObjectURL = createObjectURL as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    m.captureDiagnostics.mockResolvedValue({
+      capturedAt: 1,
+      remotes: [],
+    } as unknown as DiagnosticsSnapshot);
+    m.room = fakeRoom();
+    m.events = [{ id: 1, timestamp: 1, severity: 'info', category: 'connection', message: 'Room connected' }];
+
+    const { result, rerender } = renderHook(() => useVoiceDebug(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    act(() => result.current.togglePause());
+    m.events = [
+      ...m.events,
+      { id: 2, timestamp: 2, severity: 'info', category: 'participant', message: 'u-b joined' },
+    ];
+    // The log's provider re-renders on an appended event; Export still takes that live buffer.
+    rerender();
+
+    await act(async () => {
+      await result.current.exportDiagnostics();
+    });
+
+    const calls = m.captureDiagnostics.mock.calls;
+    const [, exportedEvents] = calls[calls.length - 1] as [unknown, VoiceEventEntry[]];
+    expect(exportedEvents.map((entry) => entry.id)).toEqual([1, 2]);
+    // The view is still frozen at what Pause captured.
+    expect(result.current.snapshot.events).toHaveLength(1);
+    click.mockRestore();
+  });
+
+  it('does not start a second tick while the stats read is slow', async () => {
+    const remote = fakeRemote({ identity: 'u-b', bytes: 1_000 });
+    const pub = remote.trackPublications.get('mic')!;
+    const stats = vi.fn(
+      () =>
+        new Promise<RTCStatsReport>((resolve) => {
+          setTimeout(() => resolve(statsReport(2_000)), 2_500);
+        }),
+    );
+    pub.track.getRTCStatsReport = stats;
+    m.room = fakeRoom([remote]);
+
+    renderHook(() => useVoiceDebug(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(stats).toHaveBeenCalledTimes(1);
+  });
+
+  it('resubscribes through the shared TrackSubscription actions', async () => {
+    const forceResubscribeMic = vi.fn();
+    m.actions = { forceResubscribeMic };
+    m.room = fakeRoom();
+
+    const { result } = renderHook(() => useVoiceDebug(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.resubscribeMic('u-b')).toBe(true);
+    expect(forceResubscribeMic).toHaveBeenCalledWith('u-b');
+  });
 });
 
 describe('exportDiagnostics', () => {
@@ -329,19 +466,5 @@ describe('exportDiagnostics', () => {
     m.captureDiagnostics.mockRejectedValue(new Error('no room'));
     await expect(exportDiagnostics(null, [])).resolves.toBeNull();
     expect(click).not.toHaveBeenCalled();
-  });
-});
-
-describe('resubscribeMic', () => {
-  it('toggles the microphone publication false→true so a fresh subscribe is sent', () => {
-    const room = fakeRoom();
-    const pub = room.remoteParticipants.get('u-b')!.trackPublications.get('mic')!;
-
-    expect(resubscribeMic(room as unknown as Room, 'u-b')).toBe(true);
-    expect(pub.setSubscribed.mock.calls).toEqual([[false], [true]]);
-  });
-
-  it('does nothing for an identity that is not in the room', () => {
-    expect(resubscribeMic(fakeRoom() as unknown as Room, 'u-gone')).toBe(false);
   });
 });

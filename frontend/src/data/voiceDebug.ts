@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LocalTrackPublication, RemoteParticipant, RemoteTrackPublication, Room } from 'livekit-client';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { useSpeaking } from '../hooks/useSpeaking';
+import { useTrackSubscriptionActions } from '../hooks/useTrackSubscription';
 import { useVoiceEventLog, type VoiceEventEntry } from '../hooks/useVoiceEventLogDef';
 import {
   captureDiagnostics,
@@ -87,9 +88,9 @@ export interface VoiceDebugSnapshot {
   room: VoiceDebugRoom | null;
   mic: VoiceDebugMic;
   remotes: VoiceDebugRemote[];
-  /** The event log's newest-last buffer (paused: the frozen copy). */
+  /** The event log's newest-last buffer (paused: the frozen view of it). */
   events: VoiceEventEntry[];
-  /** The log is frozen: Export and the log show the events from when Pause was pressed. */
+  /** The view is frozen: the log shows the events from when Pause was pressed; Export still takes the live log. */
   paused: boolean;
 }
 
@@ -103,7 +104,7 @@ export const EMPTY_VOICE_DEBUG: VoiceDebugSnapshot = {
 
 export interface VoiceDebug {
   snapshot: VoiceDebugSnapshot;
-  /** Freeze the event log (the snapshot keeps the events from now); call again to resume. */
+  /** Freeze the view's event log (the snapshot keeps the events from now); call again to resume. */
   togglePause(): void;
   clearLog(): void;
   /** Download `captureDiagnostics` JSON, as the classic panel does (and copy it, best-effort). Null on failure. */
@@ -293,26 +294,6 @@ export async function exportDiagnostics(
   }
 }
 
-/**
- * Force a fresh subscription to `identity`'s microphone: toggle the SDK's subscribed flag false→true so a new
- * SUBSCRIBE message goes to the SFU even when the client believes it is already subscribed (the classic panel's
- * Force resubscribe). Returns whether a microphone publication was found.
- */
-export function resubscribeMic(room: Room | null, identity: string): boolean {
-  const participant = room?.remoteParticipants.get(identity);
-  if (!participant) return false;
-  let found = false;
-  for (const [, pub] of participant.trackPublications) {
-    if (pub.source !== TRACK_SOURCE.Microphone) continue;
-    const remote = pub as RemoteTrackPublication;
-    if (typeof remote.setSubscribed !== 'function') continue;
-    if (remote.isSubscribed) remote.setSubscribed(false);
-    remote.setSubscribed(true);
-    found = true;
-  }
-  return found;
-}
-
 /** A microphone analyser for the level meter, reused across refreshes while the same media track is live. */
 interface MicMeter {
   track: MediaStreamTrack;
@@ -362,43 +343,54 @@ function sampleMicLevel(meter: { current: MicMeter | null }, track: MediaStreamT
 
 /**
  * The debug sheet's data: a snapshot refreshed once a second while `open`, and not at all while it is closed. The
- * event log is live (through the always-mounted provider) and freezes on Pause.
+ * event log is live (through the always-mounted provider); Pause freezes only the view, and Export always takes the
+ * live log.
  */
 export function useVoiceDebug(open: boolean): VoiceDebug {
   const { state } = useVoiceConnection();
   const room = state.room ?? null;
   const log = useVoiceEventLog();
   const { speakingMap } = useSpeaking();
+  const actions = useTrackSubscriptionActions();
 
   const [snapshot, setSnapshot] = useState<VoiceDebugSnapshot>(EMPTY_VOICE_DEBUG);
   const pausedRef = useRef<VoiceEventEntry[] | null>(null);
   const eventsRef = useRef<VoiceEventEntry[]>(log?.events ?? []);
   const speakingRef = useRef<ReadonlyMap<string, boolean>>(speakingMap);
-  const previousRef = useRef(new Map<string, VoiceDebugByteSample>());
   const meterRef = useRef<MicMeter | null>(null);
 
   eventsRef.current = log?.events ?? [];
   speakingRef.current = speakingMap;
 
-  const build = useCallback(async (): Promise<VoiceDebugSnapshot> => {
-    const level = sampleMicLevel(meterRef, localMicTrack(room));
-    return readVoiceDebugSnapshot({
-      room,
-      events: pausedRef.current ?? eventsRef.current,
-      paused: pausedRef.current !== null,
-      speaking: speakingRef.current,
-      level,
-      previous: previousRef.current,
-    });
-  }, [room]);
+  const build = useCallback(
+    async (previous: Map<string, VoiceDebugByteSample>): Promise<VoiceDebugSnapshot> => {
+      const level = sampleMicLevel(meterRef, localMicTrack(room));
+      return readVoiceDebugSnapshot({
+        room,
+        events: pausedRef.current ?? eventsRef.current,
+        paused: pausedRef.current !== null,
+        speaking: speakingRef.current,
+        level,
+        previous,
+      });
+    },
+    [room],
+  );
 
   useEffect(() => {
     if (!open || !room) return;
     let live = true;
-    const previous = previousRef.current;
+    let running = false;
+    const previous = new Map<string, VoiceDebugByteSample>();
     const tick = async () => {
-      const next = await build();
-      if (live) setSnapshot(next);
+      if (running) return;
+      running = true;
+      try {
+        const next = await build(previous);
+        if (live) setSnapshot(next);
+      } finally {
+        running = false;
+      }
     };
     void tick();
     const timer = setInterval(() => void tick(), VOICE_DEBUG_POLL_MS);
@@ -409,7 +401,9 @@ export function useVoiceDebug(open: boolean): VoiceDebug {
         void meterRef.current.context.close().catch(() => undefined);
         meterRef.current = null;
       }
-      previous.clear();
+      // A reopened sheet starts fresh: no frozen log, no snapshot from the closed one.
+      pausedRef.current = null;
+      setSnapshot(EMPTY_VOICE_DEBUG);
     };
   }, [open, room, build]);
 
@@ -430,11 +424,17 @@ export function useVoiceDebug(open: boolean): VoiceDebug {
   }, [log]);
 
   const exportNow = useCallback(
-    () => exportDiagnostics(room, pausedRef.current ?? eventsRef.current),
+    () => exportDiagnostics(room, eventsRef.current),
     [room],
   );
 
-  const resubscribe = useCallback((identity: string) => resubscribeMic(room, identity), [room]);
+  const resubscribe = useCallback(
+    (identity: string) => {
+      actions?.forceResubscribeMic(identity);
+      return true;
+    },
+    [actions],
+  );
 
   return {
     snapshot,
