@@ -114,8 +114,16 @@ data class ChatModel(
     val connection: ChatConnection = ChatConnection.Live,
 )
 
-/** The channel screen's header. */
-data class ChatHeaderModel(val name: String, val icon: ChannelIcon = ChannelIcon.Hash, val community: String = "")
+/**
+ * The chat screen's header: a channel's (its icon, name and community), or with [dm] a
+ * conversation's (its people's avatars, its name, and "Online" or "3 members").
+ */
+data class ChatHeaderModel(
+    val name: String,
+    val icon: ChannelIcon = ChannelIcon.Hash,
+    val community: String = "",
+    val dm: DmHeaderModel? = null,
+)
 
 /** The composer's shared numbers: `semaphore_design::chat` (the app's tests check they agree). */
 object ComposerCaps {

@@ -39,7 +39,7 @@ import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.RemovalCause
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.ViewKey
 
@@ -90,7 +90,7 @@ sealed interface CoreNotice {
  * nothing.
  */
 class CoreStore(
-    private val core: SemaphoreCore,
+    private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     events: ReceiveChannel<CoreEvent>,
     /** Where core's notifications are shown and withdrawn (AndroidNotifier in the app). */
@@ -126,6 +126,9 @@ class CoreStore(
     val appearance: StateFlow<Appearance> = appearanceState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
+
+    /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
+    val inbox = InboxStore(core, scope)
 
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
@@ -185,6 +188,19 @@ class CoreStore(
         return synchronized(composers) {
             composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope) }
         }
+    }
+
+    /** A conversation's composer, with the draft left in it: no mentions, nothing to gate posting. */
+    fun dmComposer(dmId: String): ComposerStore {
+        val conversation = Conversation.DirectMessage(dmId)
+        return synchronized(composers) {
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope) }
+        }
+    }
+
+    /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
+    fun watchInbox() {
+        if (inbox.watch()) refresh()
     }
 
     /** How many lists are kept now (for the tests). */
@@ -266,11 +282,23 @@ class CoreStore(
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         communityState.value = readCommunities()
+        // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
+        // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any
+        // other view the inbox does not show, re-reads nothing.
+        val requested = burst.any { it is Input.Refresh || it is Input.Retry }
+        val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
+        inbox.refresh(
+            signedIn = session is SessionState.SignedIn,
+            meId = (session as? SessionState.SignedIn)?.me?.id,
+            counts = requested || ViewKey.Rail in views || ViewKey.Session in views,
+            dms = requested || ViewKey.DirectMessages in views,
+            notifications = requested || ViewKey.Notifications in views,
+        )
         // Only some communities' channels changed: re-read those; anything else, all of them.
         val only = events.map { event ->
             ((event as? CoreEvent.ViewChanged)?.view as? ViewKey.Channels)?.communityId
         }
-        val everything = burst.any { it is Input.Refresh || it is Input.Retry } || only.any { it == null }
+        val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
     }

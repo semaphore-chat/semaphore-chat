@@ -22,6 +22,10 @@ sealed interface Route {
     data class Channel(val communityId: String, val channelId: String) : Route
     /** A voice channel's call, while you are in it (or joining it). Back leaves the screen, not the call. */
     data class Voice(val communityId: String, val channelId: String) : Route
+    /** The inbox: direct messages and mentions (the web's `/direct-messages`), a place like a community. */
+    data object Inbox : Route
+    /** A direct message or group conversation, over the inbox (Back returns there). */
+    data class Dm(val id: String) : Route
 }
 
 /**
@@ -74,6 +78,22 @@ class Navigator(initial: Route = Route.Start) {
     fun openCommunity(id: String) {
         reset(Route.Community(id))
     }
+
+    /** Opens the inbox from the dock: a place of its own, so its stack starts afresh, as a community's. */
+    fun openInbox() {
+        reset(Route.Inbox)
+    }
+
+    /** A conversation from the inbox (or a notification): over the inbox, so Back goes there. */
+    fun openDm(id: String) {
+        routes.update { stack ->
+            val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
+            if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id)
+        }
+    }
+
+    /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
+    val inInbox: Boolean get() = routes.value.first() == Route.Inbox
 
     /** The community shown, if a community or one of its channels is on top. */
     val community: String?

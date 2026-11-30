@@ -4,9 +4,11 @@ The native Android client (epic #848): a Jetpack Compose app over the client cor
 `native/crates/semaphore-core`. The app loads one native library, `libsemaphore_mobile.so`
 (`native/crates/semaphore-mobile`), which carries the core's UniFFI surface
 (`native/crates/semaphore-ffi`) and the real transports behind it (`native/crates/semaphore-net`).
-So far it connects to a server, signs in (and restores the session next start), shows the
-communities and their channels, and reads a text channel: its messages, paged back to the start,
-with live messages, the typing line and "Jump to latest". Writing comes next (D6 part 2).
+It connects to a server, signs in (and restores the session next start), shows the communities
+and their channels, reads and writes in a text channel (attachments, mentions, live messages,
+the typing line and "Jump to latest"), notifies (UnifiedPush, or a connection service), joins voice
+with video and screen share, and has the inbox: direct messages and group conversations beside the
+mentions (All / Messages / Mentions), each conversation a chat over the inbox (D10 PR 1).
 
 The app is licensed AGPL-3.0-only, like the rest of the workspace: see `LICENSE.md` at the
 repository root.
@@ -283,6 +285,11 @@ without knowing anything about Docker.
   in Keystore-sealed files, and a second start with the same directory and a new store restores
   the session;
 - the two TLS checks described under [TLS](#tls).
+
+`DeviceDmTest` covers the inbox through the real activity and screens: the dock's Inbox with its
+count, a live DM landing in the list, its row opening the conversation, a reply from its composer,
+Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
+opens that conversation over the inbox.
 
 What it does not cover: a real device (the emulator has no hardware-backed Keystore, so the key is
 software-backed there), screen behaviour, and a privately installed CA.

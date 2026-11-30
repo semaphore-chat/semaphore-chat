@@ -33,6 +33,9 @@ import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.StackPerson
+import app.semaphorechat.android.kit.TabItem
+import app.semaphorechat.android.kit.Tabs
+import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.AvatarShape
 import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
@@ -440,6 +443,44 @@ val KIT_STORIES: List<Story> = listOf(
             Dock("Communities", end = {
                 IconButton(Icons.LayoutGrid, label = "All communities", onClick = none, variant = IconButtonVariant.Soft)
             }) {}
+            // The Inbox first, as the place shown, with its count (the web's ShellDock).
+            Dock("Communities", start = {
+                IconButton(Icons.Inbox, label = "Inbox", onClick = none, variant = IconButtonVariant.Primary, badge = 7, current = true)
+                DockDivider()
+            }, end = {
+                DockDivider()
+                IconButton(Icons.LayoutGrid, label = "All communities", onClick = none, variant = IconButtonVariant.Soft)
+            }) {
+                DockItem("Couch Co-op", "c-couch", none, newMessages = true)
+                DockItem("Lumen Studio", "c-lumen", none, mentions = 1)
+            }
+        }
+    },
+    Story("kit-tabs") {
+        val inbox = listOf(TabItem("all", "All", 7), TabItem("messages", "Messages", 5), TabItem("mentions", "Mentions", 2))
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(Tokens.Space.Md),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+        ) {
+            Section("Segmented, full width (the phone inbox)") {
+                Tabs(inbox, "all", {}, "Inbox", variant = TabsVariant.Segmented, fullWidth = true)
+                Tabs(inbox, "mentions", {}, "Inbox", variant = TabsVariant.Segmented, fullWidth = true)
+            }
+            Section("Segmented, natural widths, no counts") {
+                Tabs(inbox.map { it.copy(count = null) }, "messages", {}, "Inbox", variant = TabsVariant.Segmented)
+            }
+            Section("Underline") {
+                Tabs(inbox, "all", {}, "Inbox")
+                Tabs(
+                    listOf(TabItem("a", "Overview"), TabItem("b", "Members", 1200), TabItem("c", "Disabled", enabled = false)),
+                    "b",
+                    {},
+                    "Settings",
+                )
+            }
+            Section("On a card") {
+                Card { Tabs(inbox, "messages", {}, "Inbox", variant = TabsVariant.Segmented, fullWidth = true) }
+            }
         }
     },
     Story("kit-sheet") {

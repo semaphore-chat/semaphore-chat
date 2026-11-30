@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
+import app.semaphorechat.android.screens.InboxTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.Route
@@ -391,6 +392,37 @@ class AppModel(
     /** A text channel's composer, with its unsent draft. */
     fun composer(communityId: String, channelId: String): ComposerStore = store.composer(communityId, channelId)
 
+    /** The dock's Inbox: the inbox as the place shown (its lists start loading). */
+    fun openInbox() {
+        store.watchInbox()
+        navigator.openInbox()
+    }
+
+    fun setInboxTab(tab: InboxTab) = store.inbox.setTab(tab)
+
+    /** A conversation from the inbox: its chat over the inbox. */
+    fun openDm(id: String) {
+        store.watchInbox()
+        navigator.openDm(id)
+    }
+
+    /**
+     * A mention row: marked read, then its channel over the inbox, so Back returns to the list (as
+     * Discord's inbox). A mention that names no channel stays on the inbox.
+     */
+    fun openMention(id: String) {
+        val link = store.inbox.openMention(id) ?: return
+        val channel = link.conversation as? Conversation.Channel ?: return
+        val community = link.communityId ?: return
+        navigator.push(Route.Channel(community, channel.id))
+    }
+
+    /** A conversation's chat: its list, kept as a channel's is. */
+    fun dmChat(id: String): ConversationStore = store.conversation(Conversation.DirectMessage(id))
+
+    /** A conversation's composer, with its unsent draft. */
+    fun dmComposer(id: String): ComposerStore = store.dmComposer(id)
+
     /** A tapped #channel mention: opens it when it is a text channel of the community shown. */
     fun openMentionedChannel(channelId: String) {
         val community = navigator.community ?: return
@@ -413,7 +445,7 @@ class AppModel(
 
     /**
      * A tapped notification: its channel, over its community's home (Back goes there). A DM opens
-     * the Lounge's home (no DM screen before D10); a thread reply's link is its channel. A tap that
+     * its conversation over the inbox; a thread reply's link is its channel. A tap that
      * started the app waits for the restore it started — and only that one: signed out, or on the
      * sign-in screen, there is no session for it (it is a notification of an ended one).
      */
@@ -428,6 +460,10 @@ class AppModel(
     private fun dropPendingLink() = synchronized(linkLock) { pendingLink = null }
 
     private fun go(link: MessageLink) {
+        (link.conversation as? Conversation.DirectMessage)?.let { dm ->
+            openDm(dm.id)
+            return
+        }
         val channel = link.conversation as? Conversation.Channel
         val community = link.communityId
         if (channel == null || community == null) {
