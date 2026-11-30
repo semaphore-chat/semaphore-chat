@@ -103,13 +103,13 @@ describe('the invite lookup', () => {
     );
     const { user } = renderJoin();
 
-    expect(await screen.findByText('This invite is invalid or has expired')).toBeInTheDocument();
+    expect(await screen.findByText('This invite link is invalid or has expired.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Username')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Go to Semaphore' }));
     expect(screen.getByTestId('here')).toHaveTextContent('/|');
   });
 
-  it('an expired invite is the same invalid state', async () => {
+  it('an expired invite says it expired', async () => {
     server.use(
       inviteLookup(
         { statusCode: 404, message: 'This invite has expired.', errorCode: ErrorCode.INVITE_EXPIRED },
@@ -118,19 +118,43 @@ describe('the invite lookup', () => {
     );
     renderJoin();
 
-    expect(await screen.findByText('This invite is invalid or has expired')).toBeInTheDocument();
+    expect(await screen.findByText('This invite has expired.')).toBeInTheDocument();
+  });
+
+  it('an exhausted invite says it ran out of uses', async () => {
+    server.use(
+      inviteLookup(
+        {
+          statusCode: 404,
+          message: 'This invite has reached its maximum number of uses.',
+          errorCode: ErrorCode.INVITE_EXHAUSTED,
+        },
+        404,
+      ),
+    );
+    renderJoin();
+
+    expect(
+      await screen.findByText('This invite has reached its maximum number of uses.'),
+    ).toBeInTheDocument();
   });
 
   it.each([
-    ['disabled', { disabled: true }],
-    ['used up', { uses: 10, maxUses: 10 }],
-    ['past its expiry', { validUntil: '2000-01-01T00:00:00.000Z' }],
-  ])('an invite that is %s is unusable even when the server answers', async (_label, overrides) => {
-    server.use(inviteLookup({ ...usableInvite, ...overrides }));
-    renderJoin();
+    ['disabled', { disabled: true }, 'This invite has been disabled.'],
+    [
+      'used up',
+      { uses: 10, maxUses: 10 },
+      'This invite has reached its maximum number of uses.',
+    ],
+  ])(
+    'an invite that is %s is unusable even when the server answers',
+    async (_label, overrides, reason) => {
+      server.use(inviteLookup({ ...usableInvite, ...overrides }));
+      renderJoin();
 
-    expect(await screen.findByText('This invite is invalid or has expired')).toBeInTheDocument();
-  });
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+    },
+  );
 });
 
 describe('signed in', () => {

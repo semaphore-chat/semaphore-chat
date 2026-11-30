@@ -17,7 +17,10 @@ import {
   setAccessToken,
   storeElectronRefreshToken,
 } from "../utils/tokenService";
-import { useHasSession } from "../data/auth";
+import {
+  inviteFailureMessage,
+  useHasSession,
+} from "../data/auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   inviteControllerGetPublicInviteOptions,
@@ -25,25 +28,6 @@ import {
   userControllerRegisterMutation,
   authControllerLoginMutation,
 } from "../api-client/@tanstack/react-query.gen";
-import { ErrorCode } from "@semaphore-chat/shared";
-
-/** Why the server refused an invite code, for the join screen. */
-function inviteFailureMessage(error: unknown): string {
-  const code =
-    typeof error === "object" && error !== null && "errorCode" in error
-      ? error.errorCode
-      : undefined;
-  switch (code) {
-    case ErrorCode.INVITE_EXPIRED:
-      return "This invite has expired.";
-    case ErrorCode.INVITE_EXHAUSTED:
-      return "This invite has reached its maximum number of uses.";
-    case ErrorCode.INVITE_DISABLED:
-      return "This invite has been disabled.";
-    default:
-      return "This invite link is invalid or has expired.";
-  }
-}
 
 const FormContainer = styled(Box)({
   display: "flex",

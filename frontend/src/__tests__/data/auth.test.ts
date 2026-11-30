@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
+import { ErrorCode } from '@semaphore-chat/shared';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 import { authErrorKind, isResetTokenShape, registrationErrorMessage, useAcceptInvite, useForgotPassword, useHasSession, useInvite, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type AcceptInvite, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
@@ -420,44 +421,71 @@ function renderInvite(code: string | undefined) {
 }
 
 describe('useInvite', () => {
-  it('hands back a usable invite', async () => {
+  it('hands back a usable invite, with no reason against it', async () => {
     server.use(http.get(publicInviteUrl, () => HttpResponse.json(usableInvite)));
     const { result } = renderInvite('abc123');
 
     await waitFor(() => expect(result.current.pending).toBe(false));
     expect(result.current.invite).toMatchObject({ code: 'abc123', uses: 2, maxUses: 10 });
     expect(result.current.unusable).toBe(false);
+    expect(result.current.reason).toBeNull();
   });
 
-  it('a refused code is unusable', async () => {
+  it.each([
+    [ErrorCode.INVITE_NOT_FOUND, 'This invite link is invalid or has expired.'],
+    [ErrorCode.INVITE_EXPIRED, 'This invite has expired.'],
+    [ErrorCode.INVITE_EXHAUSTED, 'This invite has reached its maximum number of uses.'],
+    [ErrorCode.INVITE_DISABLED, 'This invite has been disabled.'],
+  ])('a refused code (%s) is unusable and says why', async (errorCode, reason) => {
     server.use(
       http.get(publicInviteUrl, () =>
-        HttpResponse.json({ statusCode: 404, message: 'This invite has expired.' }, { status: 404 }),
+        HttpResponse.json({ statusCode: 404, errorCode, message: reason }, { status: 404 }),
       ),
     );
     const { result } = renderInvite('abc123');
 
     await waitFor(() => expect(result.current.unusable).toBe(true));
     expect(result.current.invite).toBeUndefined();
+    expect(result.current.reason).toBe(reason);
   });
 
-  it.each([
-    ['disabled', { disabled: true }],
-    ['expired', { validUntil: '2000-01-01T00:00:00.000Z' }],
-    ['used up', { uses: 10, maxUses: 10 }],
-  ])('an invite that is %s is unusable even when the server still answers', async (_label, overrides) => {
-    server.use(http.get(publicInviteUrl, () => HttpResponse.json({ ...usableInvite, ...overrides })));
+  it('an unknown refusal falls back to the generic reason', async () => {
+    server.use(
+      http.get(publicInviteUrl, () =>
+        HttpResponse.json({ statusCode: 404, message: 'Gone.' }, { status: 404 }),
+      ),
+    );
     const { result } = renderInvite('abc123');
 
     await waitFor(() => expect(result.current.unusable).toBe(true));
-    expect(result.current.invite).toBeUndefined();
+    expect(result.current.reason).toBe('This invite link is invalid or has expired.');
   });
+
+  it.each([
+    ['disabled', { disabled: true }, 'This invite has been disabled.'],
+    [
+      'used up',
+      { uses: 10, maxUses: 10 },
+      'This invite has reached its maximum number of uses.',
+    ],
+  ])(
+    'an invite that is %s is unusable even when the server still answers',
+    async (_label, overrides, reason) => {
+      server.use(http.get(publicInviteUrl, () => HttpResponse.json({ ...usableInvite, ...overrides })));
+      const { result } = renderInvite('abc123');
+
+      await waitFor(() => expect(result.current.unusable).toBe(true));
+      expect(result.current.invite).toBeUndefined();
+      expect(result.current.reason).toBe(reason);
+    },
+  );
 
   it('no code asks the server nothing and is unusable', () => {
     const { result } = renderInvite(undefined);
 
     expect(result.current.unusable).toBe(true);
     expect(result.current.pending).toBe(false);
+    expect(result.current.reason).toBeNull();
   });
 });
 

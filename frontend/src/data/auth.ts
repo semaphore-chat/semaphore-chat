@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
+  ErrorCode,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
@@ -227,15 +228,34 @@ export function useRegister(): Register {
   };
 }
 
+/** Why the server refused an invite code, for the join screen. */
+export function inviteFailureMessage(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'errorCode' in error
+      ? error.errorCode
+      : undefined;
+  switch (code) {
+    case ErrorCode.INVITE_EXPIRED:
+      return 'This invite has expired.';
+    case ErrorCode.INVITE_EXHAUSTED:
+      return 'This invite has reached its maximum number of uses.';
+    case ErrorCode.INVITE_DISABLED:
+      return 'This invite has been disabled.';
+    default:
+      return 'This invite link is invalid or has expired.';
+  }
+}
+
 /**
- * Whether the server would let this code be used: not disabled, not past its
- * expiry, and not out of uses. The public lookup already answers 404 for each
- * of those; this keeps a cached answer from offering a spent invite.
+ * Why an invite the server still answered cannot be used: out of uses or turned
+ * off. Expiry is the server's to report (it answers 404 for it).
  */
-function isUsableInvite(invite: PublicInviteDto): boolean {
-  if (invite.disabled) return false;
-  if (invite.maxUses !== null && invite.uses >= invite.maxUses) return false;
-  return !invite.validUntil || new Date(invite.validUntil) > new Date();
+function unusableInviteReason(invite: PublicInviteDto): string | null {
+  if (invite.maxUses !== null && invite.uses >= invite.maxUses) {
+    return 'This invite has reached its maximum number of uses.';
+  }
+  if (invite.disabled) return 'This invite has been disabled.';
+  return null;
 }
 
 /** The public invite for a code, or that the code cannot be used. */
@@ -246,19 +266,25 @@ export interface InviteState {
   pending: boolean;
   /** No code, or the server refused it, or the invite can no longer be used. */
   unusable: boolean;
+  /** Why the code cannot be used, as far as the server or the invite says. */
+  reason: string | null;
 }
 
 /** The public lookup the classic join page makes, headless. */
 export function useInvite(code: string | undefined): InviteState {
-  const { data, isPending } = useQuery({
+  const { data, isPending, error } = useQuery({
     ...inviteControllerGetPublicInviteOptions({ path: { code: code ?? '' } }),
     enabled: !!code,
+    // Uses and disabled can change while the page is open; never trust a cached answer.
+    staleTime: 0,
   });
-  const usable = data !== undefined && isUsableInvite(data);
+  const unusableReason = data !== undefined ? unusableInviteReason(data) : null;
+  const usable = data !== undefined && unusableReason === null;
   return {
     invite: usable ? data : undefined,
     pending: !!code && isPending,
     unusable: !code || (!isPending && !usable),
+    reason: error !== null ? inviteFailureMessage(error) : unusableReason,
   };
 }
 

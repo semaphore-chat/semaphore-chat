@@ -40,7 +40,7 @@ export function JoinInviteScreen(): JSX.Element {
   const { inviteCode } = useParams<{ inviteCode: string }>();
   const navigate = useNavigate();
   const settings = usePublicSettings();
-  const { invite, pending, unusable } = useInvite(inviteCode);
+  const { invite, pending, unusable, reason } = useInvite(inviteCode);
   const signedIn = useHasSession();
   const accept = useAcceptInvite();
 
@@ -68,7 +68,7 @@ export function JoinInviteScreen(): JSX.Element {
     return (
       <SingleColumn
         title="Invite invalid"
-        lead="This invite is invalid or has expired"
+        lead={reason ?? 'This invite is invalid or has expired'}
         footer={
           <Stack gap="xs">
             <Button variant="text" onClick={() => navigate('/')}>
@@ -149,7 +149,7 @@ export function JoinInviteScreen(): JSX.Element {
             variant="text"
             onClick={() =>
               navigate('/login', {
-                state: { returnTo: `/join/${inviteCode}` } satisfies LoginLocationState,
+                state: { returnTo: `/join/${encodeURIComponent(inviteCode)}` } satisfies LoginLocationState,
               })
             }
           >
