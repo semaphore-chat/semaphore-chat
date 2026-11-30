@@ -323,6 +323,17 @@ describe('in the call', () => {
     expect(screen.getByText("You're here")).toBeInTheDocument();
   });
 
+  it("shows the local connection's quality in the header", () => {
+    const localParticipant = { connectionQuality: 'good', on: vi.fn(), off: vi.fn() };
+    m.state = {
+      ...voiceState({ ...IN_ROOM }),
+      room: { state: 'connected', localParticipant, on: vi.fn(), off: vi.fn() },
+    };
+    renderRoom();
+    expect(screen.getByTestId('lounge-connection-quality')).toHaveAttribute('data-bars', '2');
+    expect(screen.getByRole('button', { name: 'Connection: Good' })).toBeInTheDocument();
+  });
+
   it('leaving the stage detaches every <video> it attached; the watch state is unchanged', () => {
     const share = track();
     const cam = track();
