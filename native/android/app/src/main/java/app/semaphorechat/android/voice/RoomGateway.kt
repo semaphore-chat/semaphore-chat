@@ -40,6 +40,7 @@ interface RoomGateway {
         data class VideoUnpublished(val identity: String, val sid: String) : Event
         data class ActiveSpeakersChanged(val identities: Set<String>) : Event
         data class ConnectionQualityChanged(val identity: String, val quality: ConnectionQuality) : Event
+        /** A track was muted or unmuted: a mic, or a camera or screen share turned off or on. */
         data class MutedChanged(val identity: String, val muted: Boolean) : Event
         data class LocalPermissionsChanged(val permissions: Permissions) : Event
     }
@@ -64,7 +65,7 @@ interface RoomGateway {
 
     /**
      * One published video track, camera or screen. It exists before it is subscribed: core asks
-     * for a tile's frames through [setWanted], and a tile draws it through [surface] once it is.
+     * for a tile's frames through [subscribe], and a tile draws it through [surface] once it is.
      */
     interface VideoPublication {
         val sid: String
@@ -77,11 +78,17 @@ interface RoomGateway {
         /** Whether its frames are subscribed and could be drawn. */
         val subscribed: Boolean
 
-        /** Asks the server for this track's frames (or stops them). */
-        fun setWanted(on: Boolean)
+        /**
+         * Whether the publisher muted it. Turning a camera off mutes its publication rather than
+         * unpublishing it, and the last frame stays on the renderer: a muted track must not be drawn.
+         */
+        val muted: Boolean
 
-        /** Enables or pauses the frames, once subscribed. */
-        fun setEnabled(on: Boolean)
+        /** Whether we have asked for its frames (the SDK's `isDesired`). */
+        val desired: Boolean
+
+        /** Subscribes this track's frames. Every call sends the server an update: call it once. */
+        fun subscribe()
 
         /** A surface for a tile to draw, or null until the track is subscribed. */
         fun surface(): VideoSurface?

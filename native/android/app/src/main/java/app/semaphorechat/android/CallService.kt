@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.semaphore.LocalShare
 import uniffi.semaphore.SemaphoreCore
 
 /**
@@ -42,6 +43,13 @@ interface CallControls {
      * mute made in the app shows in its answer, not in a local guess.
      */
     suspend fun toggleMute(): Boolean?
+
+    /**
+     * Sets the camera and returns whether core has it on afterwards, or null when there is no
+     * core to ask. The notification's "Turn off camera", and the service's answer to a system
+     * that refused the camera foreground type.
+     */
+    suspend fun setCamera(on: Boolean): Boolean?
 }
 
 /** [CallControls] over the generated [SemaphoreCore]. */
@@ -56,6 +64,12 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
         runCatching { core.setMuted(!muted) }
         return runCatching { core.voice().muted }.getOrNull()
     }
+
+    override suspend fun setCamera(on: Boolean): Boolean? {
+        val core = core() ?: return null
+        runCatching { core.setCamera(on) }
+        return runCatching { core.voice().local.camera == LocalShare.On }.getOrNull()
+    }
 }
 
 /**
@@ -65,7 +79,7 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
  * listen-only join (or a denied `RECORD_AUDIO`) is `mediaPlayback` alone.
  *
  * Its notification's Leave action leaves the call and stops it; its Mute/Unmute action toggles
- * core's mute. The app stops it with [ACTION_STOP] when the call is over elsewhere. While it
+ * core's mute, and "Turn off camera" (while the camera is on) turns the camera off. The app stops it with [ACTION_STOP] when the call is over elsewhere. While it
  * runs, [SemaphoreHost.inCall] leaves core connected when the app goes to the background.
  *
  * A foreground service may run without `POST_NOTIFICATIONS` (its notification is not shown, but
@@ -111,6 +125,20 @@ open class CallService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_CAMERA_OFF -> {
+                if (cameraOn) {
+                    scope.launch {
+                        // Core is the truth: the service follows what it holds, not a local guess.
+                        controls.setCamera(false)?.let { state ->
+                            if (state != cameraOn) {
+                                cameraOn = state
+                                if (running) refreshForeground() else refreshNotification()
+                            }
+                        }
+                    }
+                }
+                return START_NOT_STICKY
+            }
             ACTION_UPDATE -> {
                 muted = intent?.getBooleanExtra(EXTRA_MUTED, muted) ?: muted
                 cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, cameraOn) ?: cameraOn
@@ -143,44 +171,68 @@ open class CallService : Service() {
     }
 
     /**
-     * Enters the foreground with the mic type when there is a mic; if the system refuses that
-     * type (the mic was taken away between the check and now), it falls back to media playback
-     * alone and records the downgrade. False only when even that fails: no foreground.
+     * Enters the foreground with the type the call has. If the system refuses it, the camera type
+     * goes first (see [dropCamera]); if it still refuses, the mic type goes: it falls back to
+     * media playback alone and records the downgrade. False only when even that fails: no
+     * foreground.
      */
     private fun enterForeground(): Boolean {
         try {
             startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
             return true
         } catch (failed: RuntimeException) {
-            if (!micAllowed) {
-                Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
-                return false
+            if (cameraOn) {
+                dropCamera(failed)
+                try {
+                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
+                    return true
+                } catch (failedAgain: RuntimeException) {
+                    return enterListenOnly(failedAgain)
+                }
             }
-            micAllowed = false
-            downgraded.value = true
-            Log.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
-            return try {
-                startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, cameraOn))
-                true
-            } catch (failedAgain: RuntimeException) {
-                Log.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
-                false
-            }
+            return enterListenOnly(failed)
+        }
+    }
+
+    private fun enterListenOnly(failed: RuntimeException): Boolean {
+        if (!micAllowed) {
+            Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+            return false
+        }
+        micAllowed = false
+        downgraded.value = true
+        Log.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
+        return try {
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, false))
+            true
+        } catch (failedAgain: RuntimeException) {
+            Log.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
+            false
         }
     }
 
     /**
+     * The system refused the camera type: the call is not allowed to hold the camera. Turns the
+     * camera off through core, so the camera, the button and the service agree, instead of
+     * leaving a camera that publishes under a service that may not use it.
+     */
+    private fun dropCamera(failed: RuntimeException) {
+        cameraOn = false
+        Log.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName}); turning the camera off")
+        scope.launch { controls.setCamera(false) }
+    }
+
+    /**
      * Re-enters the foreground with the type the call has now, after the camera changed. A refused
-     * camera type drops it and keeps the call up with the type it had; Android only lets the type
-     * change through another `startForeground`.
+     * camera type turns the camera off and keeps the call up with the type it had; Android only
+     * lets the type change through another `startForeground`.
      */
     private fun refreshForeground() {
         try {
             startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
         } catch (failed: RuntimeException) {
             if (cameraOn) {
-                cameraOn = false
-                Log.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName})")
+                dropCamera(failed)
                 runCatching {
                     startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
                 }
@@ -195,7 +247,7 @@ open class CallService : Service() {
         ServiceCompat.startForeground(this, id, notification, type)
     }
 
-    private fun notification() = CallNotification.build(this, room, micAllowed, muted)
+    private fun notification() = CallNotification.build(this, room, micAllowed, muted, cameraOn)
 
     private fun refreshNotification() {
         runCatching {
@@ -228,6 +280,7 @@ open class CallService : Service() {
 
         const val ACTION_LEAVE = "app.semaphorechat.android.action.CALL_LEAVE"
         const val ACTION_TOGGLE_MUTE = "app.semaphorechat.android.action.CALL_TOGGLE_MUTE"
+        const val ACTION_CAMERA_OFF = "app.semaphorechat.android.action.CALL_CAMERA_OFF"
         const val ACTION_UPDATE = "app.semaphorechat.android.action.CALL_UPDATE"
         const val ACTION_STOP = "app.semaphorechat.android.action.CALL_STOP"
 
@@ -287,11 +340,19 @@ open class CallService : Service() {
         }
 
         /**
-         * Starts it for [room] and returns whether a start was issued. Call only while the app is visible (Android refuses a foreground
-         * service started from the background). No notification-permission check: the service
+         * Starts it for [room] and returns whether a start was issued. [cameraOn] is the camera
+         * as it is now: a restart (the mic permission came in) must keep the camera type. Call
+         * only while the app is visible (Android refuses a foreground service started from the
+         * background). No notification-permission check: the service
          * runs either way; the notification is what the permission hides.
          */
-        fun start(context: Context, room: String, micAllowed: Boolean, muted: Boolean = false): Boolean {
+        fun start(
+            context: Context,
+            room: String,
+            micAllowed: Boolean,
+            muted: Boolean = false,
+            cameraOn: Boolean = false,
+        ): Boolean {
             starting = true
             try {
                 ContextCompat.startForegroundService(
@@ -299,7 +360,8 @@ open class CallService : Service() {
                     Intent(context, CallService::class.java)
                         .putExtra(EXTRA_ROOM, room)
                         .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
-                        .putExtra(EXTRA_MUTED, muted),
+                        .putExtra(EXTRA_MUTED, muted)
+                        .putExtra(EXTRA_CAMERA, cameraOn),
                 )
                 return true
             } catch (refused: IllegalStateException) {

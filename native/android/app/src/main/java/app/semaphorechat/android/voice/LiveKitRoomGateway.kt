@@ -64,7 +64,7 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
     private val tracks = ConcurrentHashMap<String, Pair<String, RoomGateway.AudioTrack>>()
 
     /** One surface per video track, so a report does not hand the UI a new one every time. */
-    private val surfaces = ConcurrentHashMap<VideoTrack, VideoSurface>()
+    private val surfaces = SurfaceCache<VideoTrack, VideoSurface>()
 
     private val speakers = ConcurrentHashMap.newKeySet<String>()
     private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
@@ -129,7 +129,10 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
                         .mapNotNull(::videoPublication),
                 )
             },
-            localCamera = local.getTrackPublication(Track.Source.CAMERA)?.let(::videoPublication),
+            // A camera turned off is still published, but muted: it is not our camera any more.
+            localCamera = local.getTrackPublication(Track.Source.CAMERA)
+                ?.takeIf { !it.muted }
+                ?.let(::videoPublication),
         )
     }
 
@@ -142,15 +145,14 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             override val width: Int = publication.dimensions?.width ?: 0
             override val height: Int = publication.dimensions?.height ?: 0
             override val subscribed: Boolean get() = publication.track is VideoTrack
+            override val muted: Boolean get() = publication.muted
+            override val desired: Boolean
+                get() = (publication as? RemoteTrackPublication)?.isDesired ?: true
 
-            override fun setWanted(on: Boolean) {
-                (publication as? RemoteTrackPublication)?.setSubscribed(on)
-                setEnabled(on)
-            }
-
-            override fun setEnabled(on: Boolean) {
-                (publication as? RemoteTrackPublication)?.setEnabled(on)
-                (publication.track as? VideoTrack)?.enabled = on
+            // Adaptive stream pauses a track whose renderer is detached, so there is no
+            // enable/disable here: it is a no-op under adaptive stream.
+            override fun subscribe() {
+                (publication as? RemoteTrackPublication)?.setSubscribed(true)
             }
 
             override fun surface(): VideoSurface? =
@@ -196,6 +198,7 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             }
             is RoomEvent.TrackUnsubscribed -> {
                 tracks.remove(event.publications.sid)
+                (event.track as? VideoTrack)?.let(surfaces::remove)
                 if (event.track is VideoTrack) {
                     send(
                         RoomGateway.Event.VideoUnpublished(
@@ -224,6 +227,7 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             }
             is RoomEvent.TrackUnpublished -> {
                 if (event.publication.kind == Track.Kind.VIDEO) {
+                    (event.publication.track as? VideoTrack)?.let(surfaces::remove)
                     send(
                         RoomGateway.Event.VideoUnpublished(
                             event.participant.identity?.value ?: "",

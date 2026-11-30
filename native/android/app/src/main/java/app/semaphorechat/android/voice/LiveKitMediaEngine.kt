@@ -95,6 +95,12 @@ class LiveKitMediaEngine(
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
+    /**
+     * What [applyVideoDemands] last acted on: the demands and the video tracks there were. The
+     * SDK sends the server an update for every subscribe, so a speaker event must not repeat it.
+     */
+    private var appliedVideo: Pair<List<VideoDemand>, Set<String>>? = null
+
     private val volumes = mutableMapOf<String, UInt>()
     private val screenShareVolumes = mutableMapOf<String, UInt>()
 
@@ -128,6 +134,7 @@ class LiveKitMediaEngine(
         lastReport = null
         cameraOn = false
         videoDemands = emptyList()
+        appliedVideo = null
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -161,6 +168,7 @@ class LiveKitMediaEngine(
         lastReport = null
         cameraOn = false
         videoDemands = emptyList()
+        appliedVideo = null
         gateway.disconnect()
     }
 
@@ -204,7 +212,7 @@ class LiveKitMediaEngine(
         }
     }
 
-    /** Subscribes the tiles on screen and pauses every other video track. */
+    /** Subscribes the tiles on screen; the rest are left to adaptive stream (see [applyVideoDemands]). */
     override fun setVideoDemands(demands: List<VideoDemand>) {
         launchEngine("the video demands could not be set") {
             videoDemands = demands
@@ -343,17 +351,24 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * Wants the tracks the tiles ask for and pauses the rest: an undemanded track is unsubscribed
-     * and disabled at the SFU, so it costs no downlink and no decode. Tracks that arrive late get
-     * this from [onEvent] like the audio settings.
+     * Subscribes a demanded track that is not subscribed yet. An undemanded track is left as it
+     * is, as the desktop engine does: its renderer is detached when its tile is off screen, and
+     * adaptive stream pauses a track with no renderer, so it costs no downlink and no decode.
+     * Unsubscribing it would be a round trip each way for nothing.
+     *
+     * Runs only when the demands or the set of video tracks changed: every subscribe sends the
+     * server an update, so it must not repeat for a speaker event. Tracks that arrive late are a
+     * change of that set.
      */
-    private fun applyVideoDemands() {
+    private fun applyVideoDemands(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
+        val tracks = snapshot.participants.flatMapTo(mutableSetOf()) { p -> p.videoTracks.map { it.sid } }
+        val key = videoDemands to tracks
+        if (key == appliedVideo) return
+        appliedVideo = key
         val wanted = videoDemands.mapTo(mutableSetOf()) { it.trackSid }
-        for (participant in gateway.snapshot().participants) {
+        for (participant in snapshot.participants) {
             for (track in participant.videoTracks) {
-                val on = track.sid in wanted
-                track.setWanted(on)
-                track.setEnabled(on)
+                if (track.sid in wanted && !track.desired) track.subscribe()
             }
         }
     }
@@ -379,6 +394,7 @@ class LiveKitMediaEngine(
     private suspend fun restore() {
         syncMic()
         applyAudio()
+        appliedVideo = null
         applyVideoDemands()
         if (cameraOn) gateway.setCameraEnabled(true)
     }
@@ -428,8 +444,9 @@ class LiveKitMediaEngine(
                 speaking = participant.speaking,
                 muted = participant.muted,
                 deafened = false,
-                camera = participant.videoTracks.firstOrNull { it.camera }?.cameraView(),
-                screenShare = participant.videoTracks.firstOrNull { !it.camera }?.cameraView(),
+                // A muted track is a camera (or share) turned off: its last frame must not show.
+                camera = participant.videoTracks.firstOrNull { it.camera && !it.muted }?.cameraView(),
+                screenShare = participant.videoTracks.firstOrNull { !it.camera && !it.muted }?.cameraView(),
                 screenShareAudio = participant.audioTracks.any { it.screenShareAudio },
                 quality = participant.quality,
                 serverMuted = false,

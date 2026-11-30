@@ -41,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
+import uniffi.semaphore.LocalShare
 import uniffi.semaphore.VoiceStatus
 
 /**
@@ -78,6 +79,9 @@ class DeviceVoiceTest {
 
         /** How long our camera may take to reach the server once the button is pressed. */
         const val CAMERA_WAIT_MS = 20_000L
+
+        /** How long the demo's subscription must hold. */
+        const val SUBSCRIBED_STABLE_MS = 2_000L
     }
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -131,6 +135,17 @@ class DeviceVoiceTest {
             compose.waitUntil(DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
+            // It stays subscribed: nothing in the engine may unsubscribe a tile that is on screen
+            // (every subscribe call is also a message to the server), so check for a while.
+            val stable = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
+            while (System.currentTimeMillis() < stable) {
+                assertTrue(
+                    "the demo's camera stays subscribed while its tile is on screen",
+                    session.subscribedVideoTracks(demo) >= 1,
+                )
+                Thread.sleep(250)
+            }
+
             // The publish side: our microphone, unmuted, as the server sees it.
             val mic = awaitPublishedMic()
             assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
@@ -180,6 +195,20 @@ class DeviceVoiceTest {
                 )
             }
             assertFalse("turning the camera on publishes it unmuted", camera!!.optBoolean("muted", true))
+
+            // Off: the SDK mutes the publication, it does not unpublish it. The server must say so
+            // (or have no camera track), or other people would see our last frame.
+            compose.waitUntilAtLeastOneExists(hasContentDescription("Turn off camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn off camera")).performClick()
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().local.camera != LocalShare.On }
+            val offDeadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var off = false
+            while (System.currentTimeMillis() < offDeadline && !off) {
+                val track = LiveKitAdmin.cameraTrack(waitForServerParticipant(identity))
+                off = track == null || track.optBoolean("muted", false)
+                if (!off) Thread.sleep(250)
+            }
+            assertTrue("LiveKit sees our camera muted or gone after turning it off", off)
         } finally {
             leaveAndClose(scenario)
         }

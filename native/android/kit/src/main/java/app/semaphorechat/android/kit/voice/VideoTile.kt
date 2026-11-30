@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,11 +76,6 @@ fun VideoTile(
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
     val context = LocalContext.current
-    val renderer = remember(video) { TextureViewRenderer(context) }
-    DisposableEffect(video, renderer) {
-        video.attach(renderer)
-        onDispose { video.detach(renderer) }
-    }
     Box(
         modifier = modifier
             .clip(shape)
@@ -96,11 +92,20 @@ fun VideoTile(
                 .size(Tokens.Icon.Xl)
                 .alpha(Tokens.State.Disabled),
         )
-        AndroidView(
-            factory = { renderer },
-            modifier = Modifier.fillMaxSize(),
-            update = { it.setMirror(mirror) },
-        )
+        // Keyed by the track: a new track gets a new renderer and a new view node, since the old
+        // renderer was released by detach and an AndroidView keeps the view its factory made.
+        key(video) {
+            val renderer = remember { TextureViewRenderer(context) }
+            DisposableEffect(renderer) {
+                video.attach(renderer)
+                onDispose { video.detach(renderer) }
+            }
+            AndroidView(
+                factory = { renderer },
+                modifier = Modifier.fillMaxSize(),
+                update = { it.setMirror(mirror) },
+            )
+        }
         val badges = person.badges()
         if (badges.isNotEmpty()) {
             // An opaque pill (the name strip's fill) so the marks read over any video.

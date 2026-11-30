@@ -258,6 +258,42 @@ class KitTest {
         paused = true
         compose.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
+
+    @Test
+    fun aVideoTileGivenANewTrackAttachesANewRendererThatIsInTheViewTree() {
+        class Recording : app.semaphorechat.android.kit.voice.VideoSurface {
+            val attached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
+            val detached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
+            override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+                attached += renderer
+            }
+
+            override fun detach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+                detached += renderer
+            }
+        }
+        val first = Recording()
+        val second = Recording()
+        var surface by androidx.compose.runtime.mutableStateOf<app.semaphorechat.android.kit.voice.VideoSurface>(first)
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Box(Modifier.size(200.dp)) { VideoTile(VoiceParticipant("u-1", "Priya Raman"), gridBucket(1), surface) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, first.attached.size)
+        assertEquals(true, first.attached[0].parent != null)
+
+        surface = second
+        compose.waitForIdle()
+        assertEquals(1, second.attached.size)
+        // The old track's renderer was detached, and the new one is a different view that is in the tree.
+        assertEquals(1, first.detached.size)
+        assertEquals(false, second.attached[0] === first.attached[0])
+        assertEquals(true, second.attached[0].parent != null)
+        assertEquals(true, first.attached[0].parent == null)
+    }
+
 }
 
 @androidx.compose.runtime.Composable

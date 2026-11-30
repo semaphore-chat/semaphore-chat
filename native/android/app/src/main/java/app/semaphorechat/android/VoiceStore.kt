@@ -107,7 +107,7 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
  */
 interface CallPlatform {
     /** Starts the service and returns whether a start was issued (Android may refuse one). */
-    suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean
+    suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean
 
     suspend fun stop()
 
@@ -122,7 +122,7 @@ interface CallPlatform {
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
-            override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean) = false
+            override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean) = false
             override suspend fun stop() = Unit
             override suspend fun updateMuted(muted: Boolean) = Unit
             override suspend fun updateCamera(cameraOn: Boolean) = Unit
@@ -134,8 +134,8 @@ interface CallPlatform {
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
-    override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean =
-        withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted) }
+    override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean =
+        withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn) }
 
     // All three go through the main thread one at a time (the store awaits each), so a start, a
     // stop and a mute update cannot reorder.
@@ -783,7 +783,8 @@ class VoiceStore(
             return
         }
         deferredStart = null
-        if (platform.start(room, micAllowed, muted)) serviceUp = true
+        // The camera as it is now: a restart for the mic must not drop the camera type.
+        if (platform.start(room, micAllowed, muted, cameraOn = notifiedCamera == true)) serviceUp = true
     }
 
     /** The mic permission came in a listen-only call: the service takes the mic type and the mic goes on. */

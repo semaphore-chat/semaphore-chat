@@ -26,7 +26,10 @@ class FakeRoomGateway : RoomGateway {
     /** Why the camera cannot be used, as [cameraUnavailable] answers; null when it can. */
     var cameraUnavailable: String? = null
 
-    /** Our published camera, while [setCameraEnabled] has it on. */
+    /**
+     * Our camera publication. Like the SDK, turning the camera off keeps it, muted, rather than
+     * unpublishing it.
+     */
     var localCamera: FakeVideo? = null
         private set
 
@@ -58,29 +61,28 @@ class FakeRoomGateway : RoomGateway {
         }
     }
 
-    /** A video publication: whether a tile wants it, whether it is subscribed and enabled. */
+    /**
+     * A video publication. [desired] is false until [subscribe], as with auto-subscribe off;
+     * [subscribes] counts the calls, since each one is a message to the server in the SDK.
+     */
     class FakeVideo(
         override val sid: String,
         override val camera: Boolean = true,
         override val width: Int = 640,
         override val height: Int = 360,
+        desired: Boolean = false,
     ) : RoomGateway.VideoPublication {
-        var wanted = false
+        override var desired = desired
             private set
-        var enabled = true
-            private set
-        var hasSurface = false
+        override var muted = false
+        var subscribes = 0
             private set
 
-        override val subscribed: Boolean get() = wanted
+        override val subscribed: Boolean get() = desired
 
-        override fun setWanted(on: Boolean) {
-            wanted = on
-            if (on) hasSurface = true
-        }
-
-        override fun setEnabled(on: Boolean) {
-            enabled = on
+        override fun subscribe() {
+            subscribes++
+            desired = true
         }
 
         override fun surface(): VideoSurface? = null
@@ -123,6 +125,12 @@ class FakeRoomGateway : RoomGateway {
         participant.video += video
         emit(RoomGateway.Event.VideoPublished(identity, sid))
         return video
+    }
+
+    /** Mutes or unmutes [identity]'s video track [sid], and tells the engine as the SDK does. */
+    fun muteVideo(identity: String, sid: String, muted: Boolean) {
+        participants.getValue(identity).video.first { it.sid == sid }.muted = muted
+        emit(RoomGateway.Event.MutedChanged(identity, muted))
     }
 
     fun setSpeaking(identities: Set<String>) {
@@ -185,7 +193,9 @@ class FakeRoomGateway : RoomGateway {
 
     override suspend fun setCameraEnabled(on: Boolean) {
         cameras += on
-        localCamera = if (on) FakeVideo("local-camera") else null
+        val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
+        camera.muted = !on
+        emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
     }
 
     override fun cameraUnavailable(): String? = cameraUnavailable
@@ -215,7 +225,7 @@ class FakeRoomGateway : RoomGateway {
                 videoTracks = participant.video.toList(),
             )
         },
-        localCamera = localCamera,
+        localCamera = localCamera?.takeIf { !it.muted },
     )
 }
 

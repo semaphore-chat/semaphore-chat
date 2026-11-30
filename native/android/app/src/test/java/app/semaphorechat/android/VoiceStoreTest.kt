@@ -114,11 +114,15 @@ class VoiceStoreTest {
         val updates = mutableListOf<Boolean>()
         val cameraUpdates = mutableListOf<Boolean>()
 
+        /** The camera state each start was told about. */
+        val startCameras = mutableListOf<Boolean>()
+
         /** False: Android refused the start. */
         var accepts = true
 
-        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean {
+        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean {
             log += "start"
+            startCameras += cameraOn
             starts += Triple(room, micAllowed, muted)
             return accepts
         }
@@ -685,6 +689,30 @@ class VoiceStoreTest {
         assertEquals(false, core.mutes.last())
         assertTrue(voice.call.value!!.micAllowed)
         assertFalse(voice.call.value!!.muted)
+    }
+
+    @Test
+    fun theServiceRestartForTheMicKeepsTheCamera() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.pressJoin(muted = false, permissions = firstTime)
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        assertEquals("the first start: camera off", listOf(false), platform.startCameras)
+
+        voice.toggleCamera()
+        runCurrent()
+        assertEquals(true, voice.call.value?.cameraOn)
+
+        voice.requestMic()
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals("the restart tells the service the camera is on", true, platform.startCameras.last())
     }
 
     @Test
