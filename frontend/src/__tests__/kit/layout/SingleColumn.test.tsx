@@ -54,8 +54,9 @@ describe('SingleColumn', () => {
     expect(screen.getByRole('main')).toHaveAttribute('data-width', 'wide');
   });
 
-  it('marks the column as the toast anchor', () => {
+  it('marks the visible scroll region as the toast anchor, not the column inside it', () => {
     renderWithKit(<SignIn />);
-    expect(screen.getByRole('main')).toHaveAttribute('data-kit-toast-anchor', '');
+    expect(screen.getByRole('main')).not.toHaveAttribute('data-kit-toast-anchor');
+    expect(screen.getByRole('main').parentElement).toHaveAttribute('data-kit-toast-anchor', '');
   });
 });

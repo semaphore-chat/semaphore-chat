@@ -68,9 +68,10 @@ export function PasswordField({
       endAdornment={
         <IconButton
           icon={visible ? 'EyeOff' : 'Eye'}
-          label={visible ? 'Hide password' : 'Show password'}
+          label="Show password"
           size="sm"
           selected={visible}
+          disabled={disabled}
           aria-controls={inputId}
           onClick={() => setVisible((shown) => !shown)}
         />

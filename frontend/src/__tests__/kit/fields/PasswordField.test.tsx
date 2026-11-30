@@ -45,7 +45,8 @@ describe('PasswordField', () => {
     await user.click(show);
 
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
-    const hide = screen.getByRole('button', { name: 'Hide password' });
+    // A toggle keeps its name; aria-pressed says whether the password is shown.
+    const hide = screen.getByRole('button', { name: 'Show password' });
     expect(hide).toHaveAttribute('aria-pressed', 'true');
     expect(hide).toHaveAttribute('aria-controls', input.id);
 
@@ -89,6 +90,7 @@ describe('PasswordField', () => {
     );
     const input = screen.getByLabelText('Password');
     expect(input).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeDisabled();
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('That password is not right')).toBeInTheDocument();
     expect(screen.queryByText('At least 12 characters')).toBeNull();

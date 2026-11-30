@@ -77,11 +77,12 @@ export function SingleColumn({
   const titleId = useId();
   return (
     <AppFrame>
-      <Scroll>
+      {/* The anchor is the visible region, not the column inside it: a tall card (or the keyboard up) would put
+          the column's bottom off-screen, and toasts with it. */}
+      <Scroll data-kit-toast-anchor="">
         <Column
           $width={width}
           data-width={width}
-          data-kit-toast-anchor=""
           aria-labelledby={titleId}
         >
           <Card padding="lg">

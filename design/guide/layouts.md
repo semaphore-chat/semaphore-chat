@@ -555,8 +555,11 @@ phone's side margin, so the card is full width there less 16 px a side.
 `width` picks the cap: `form` is 400 px, for one short form; `wide` is 560 px,
 for a form with a second column of short text beside it or a few fields more.
 The column carries `data-width` and is the screen's `main`, named by its `h1`,
-which `title` supplies. `data-kit-toast-anchor` sits on the card's column, so
-toasts appear at the bottom centre of the card.
+which `title` supplies. `data-kit-toast-anchor` sits on the scrolling region, so
+toasts appear at the bottom centre of the visible area even when the card is
+taller than it (or the keyboard is up). The region scrolls with the controls in
+it; keep long plain text out of `children`, since a keyboard reaches it only by
+tabbing to a control past it.
 
 - **`brand`** is above the title, in the heading text style: a wordmark, or the
   instance's name.
