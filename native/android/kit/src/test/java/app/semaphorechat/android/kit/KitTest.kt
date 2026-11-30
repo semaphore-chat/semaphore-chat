@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -231,6 +232,40 @@ class KitTest {
         // must still be able to press the first and must hear the second as disabled.
         compose.onNodeWithContentDescription("Mute").assertHasClickAction().assertIsEnabled()
         compose.onNodeWithContentDescription("Muted").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aTabKeepsATouchSizedPressArea() {
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Tabs(
+                    listOf(TabItem("all", "All", 7)),
+                    "all",
+                    {},
+                    "Inbox",
+                    variant = TabsVariant.Segmented,
+                    fullWidth = true,
+                )
+            }
+        }
+        // The pill draws at 40 dp but the tab, and so its press area, is a finger's 48 dp.
+        compose.onNodeWithContentDescription("All, 7").assertTouchHeightIsEqualTo(48.dp)
+    }
+
+    @Test
+    fun aTabsRowIsNamedAndADisabledTabSaysSo() {
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Tabs(
+                    listOf(TabItem("a", "Overview"), TabItem("b", "Members", 1200), TabItem("c", "Disabled", enabled = false)),
+                    "a",
+                    {},
+                    "Settings",
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Settings").assertExists()
+        compose.onNodeWithContentDescription("Disabled").assertIsNotEnabled()
     }
 
     @Test

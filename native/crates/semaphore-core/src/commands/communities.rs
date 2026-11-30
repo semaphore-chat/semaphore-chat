@@ -196,6 +196,29 @@ impl Core {
         })
     }
 
+    /// The mentions of this user waiting in text channels, every community's (the web's inbox
+    /// count, `inboxUnread`, beside `RailCounts::dm_unread`). Read from the unread counts, so a
+    /// community whose channels aren't loaded counts too, and a DM's notification is not counted
+    /// again. Zero until they load; `ViewKey::Rail` says when to read again.
+    pub fn inbox_mentions(&self) -> u32 {
+        self.write(|state, _| {
+            let unread_key = keys::op(keys::UNREAD);
+            state.ensure_query(unread_key.clone());
+            state
+                .cache
+                .unread_counts(&unread_key)
+                .into_iter()
+                .flatten()
+                .filter(|count| {
+                    count.direct_message_group_id.is_none() && count.channel_id.is_some()
+                })
+                // An entry without a type (one the socket inserted) counts, as on the web.
+                .filter(|count| !matches!(count.channel_type, Some(ChannelType::Voice)))
+                .map(|count| count.mention_count.max(0) as u32)
+                .sum()
+        })
+    }
+
     /// The rail's counters. Zero until they load; `ViewKey::Rail` says when to read again.
     pub fn rail_counts(&self) -> RailCounts {
         self.write(|state, _| {

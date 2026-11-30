@@ -210,7 +210,8 @@ fun talkingLine(names: List<String>): String = when {
 /**
  * Overlapping avatars with a "+N" after [max] (the web kit's `AvatarStack`). Each sits in a ring
  * of the surface behind; a speaker wears the speaking ring and doesn't overlap its neighbours.
- * One accessible name for the group, [label] or the names shown and "and N more".
+ * One accessible name for the group, [label] or the names shown and "and N more"; [decorative]
+ * hides it from accessibility when the group's name is already beside it.
  */
 @Composable
 fun AvatarStack(
@@ -219,6 +220,7 @@ fun AvatarStack(
     max: Int = 3,
     size: AvatarSize = AvatarSize.Sm,
     label: String? = null,
+    decorative: Boolean = false,
 ) {
     if (people.isEmpty()) return
     val palette = Kit.palette
@@ -244,7 +246,13 @@ fun AvatarStack(
     )
     val raised = shown.map { it.speaking } + listOfNotNull(if (extra > 0) false else null)
     Layout(
-        modifier = modifier.clearAndSetSemantics { contentDescription = name },
+        modifier = modifier.then(
+            if (decorative) {
+                Modifier.clearAndSetSemantics { }
+            } else {
+                Modifier.clearAndSetSemantics { contentDescription = name }
+            },
+        ),
         content = {
             shown.forEach { person ->
                 Box(if (person.speaking) Modifier else Modifier.ring(behind)) {
