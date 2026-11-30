@@ -75,11 +75,19 @@ export async function tagCall(p: Participant, remote: Participant): Promise<{ gu
   });
 }
 
-/** The call is the one tagged: same Room, connected, no new getUserMedia, the same <audio> elements, none paused. */
+/**
+ * The call is the one tagged: same Room, connected, no new getUserMedia, the same <audio> elements, none paused.
+ *
+ * `audioElementReplaced`: a remote participant reloaded and came back as a new LiveKit session, with a new track
+ * SID. Its `<audio>` element is then necessarily a new one; what must not change is the call (the Room, no
+ * getUserMedia on this page, one element per remote track, all playing), so only the element identity is not
+ * compared.
+ */
 export async function expectCallUntouched(
   p: Participant,
   before: { gum: number; audioCount: number },
   step: string,
+  opts: { audioElementReplaced?: boolean } = {},
 ): Promise<void> {
   const now = await p.page.evaluate(() => ({
     probe: (window.__lkRoom as unknown as Record<string, unknown> | null)?.__probe ?? null,
@@ -93,12 +101,17 @@ export async function expectCallUntouched(
     })(),
     anyPaused: Array.from(document.querySelectorAll('audio')).some((el) => el.paused),
   }));
-  expect(now, step).toEqual({
+  // The element identity is not compared at all when it is expected to differ (the remote is a new session).
+  const compared =
+    opts.audioElementReplaced === true
+      ? { probe: now.probe, state: now.state, gum: now.gum, audioCount: now.audioCount, anyPaused: now.anyPaused }
+      : now;
+  expect(compared, step).toEqual({
     probe: 'shell-switch',
     state: 'connected',
     gum: before.gum,
     audioCount: before.audioCount,
-    sameAudio: true,
+    ...(opts.audioElementReplaced === true ? {} : { sameAudio: true }),
     anyPaused: false,
   });
 }
