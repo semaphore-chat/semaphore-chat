@@ -10,7 +10,9 @@ package app.semaphorechat.android
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -28,7 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -50,20 +54,30 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.kit.voice.AudioOutputSheet
+import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
+import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
+import app.semaphorechat.android.screens.VoiceCallScreen
+import app.semaphorechat.android.screens.busy
+import app.semaphorechat.android.screens.callStatusLine
+import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
@@ -188,6 +202,13 @@ private fun AppRoot() {
 @Composable
 private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
     val stack by model.navigator.stack.collectOnMain()
+    val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
+    val call by voice.call.collectOnMain()
+    val ended by voice.ended.collectOnMain()
+    val prejoin by voice.prejoin.collectOnMain()
+    val joinError by voice.joinError.collectOnMain()
+    val downgraded by voice.micDowngraded.collectOnMain()
+    val context = LocalContext.current
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
     BackHandler(enabled = stack.size > 1) { model.back() }
@@ -199,9 +220,32 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
     }
     SignedInNotifications(model)
+    // The join a sheet button asked for, waiting on the microphone (and Bluetooth) permission.
+    var pendingMuted by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        // A request made only for Bluetooth leaves the microphone out of the result: read the
+        // device rather than the map.
+        val mic = context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true
+        if (mic) voice.joinPrejoin(pendingMuted, micAllowed = true) else voice.micDenied()
+    }
+    val onJoin: (Boolean) -> Unit = join@{ muted ->
+        val sheet = prejoin ?: return@join
+        when {
+            // Listening only (a text-only role, a timed-out microphone, or the permission refused).
+            sheet.micDenied || sheet.mode == JoinMode.ListenOnly ->
+                voice.joinPrejoin(muted = true, micAllowed = false)
+            context.voicePermissionsGranted() -> voice.joinPrejoin(muted, micAllowed = true)
+            else -> {
+                pendingMuted = muted
+                permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
+            }
+        }
+    }
+    var audioOpen by remember { mutableStateOf(false) }
 
     Box {
-        when (val route = stack.last()) {
+        val route = stack.last()
+        when (route) {
             Route.Start -> {
                 val start by model.start.collectOnMain()
                 StartScreen(start, onRetry = model::retryRestore, onOtherServer = model::useAnotherServer)
@@ -250,6 +294,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenChannel = model::openChannel,
                     onRetry = model.store::retry,
                     onOpenWeb = { model.server?.let(openWeb) },
+                    onJoinVoice = { communityId, channelId ->
+                        model.openVoicePrejoin(communityId, channelId, micDenied = !context.voiceMicGranted())
+                    },
                 )
             }
             is Route.Channel -> {
@@ -262,16 +309,70 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // its own remembered state and effects.
                 key(route.channelId) { ChannelChat(model, links, route.communityId, route.channelId, ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName)) }
             }
-        }
-        notice?.let {
-            Box(
-                Modifier.fillMaxWidth().safeDrawingPadding().padding(Tokens.Space.Md).align(Alignment.TopCenter),
-            ) {
-                Alert(AlertSeverity.Warning, it, onClose = { notice = null })
+            is Route.Voice -> call?.let { current ->
+                VoiceCallScreen(
+                    current,
+                    onMute = voice::toggleMute,
+                    onDeafen = voice::toggleDeafen,
+                    onOutput = { audioOpen = true },
+                    onLeave = voice::leave,
+                )
             }
         }
+        Column(
+            modifier = Modifier.fillMaxWidth().safeDrawingPadding().padding(Tokens.Space.Md).align(Alignment.TopCenter),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+        ) {
+            val current = call
+            if (callBarVisible(route, current) && current != null) {
+                CallBar(
+                    roomName = current.roomName,
+                    status = callStatusLine(current.status, current.reconnectAttempt),
+                    muted = micOff(current),
+                    deafened = current.deafened,
+                    onMute = voice::toggleMute,
+                    onDeafen = voice::toggleDeafen,
+                    onLeave = voice::leave,
+                    busy = current.status.busy(),
+                    onOpen = model::openCurrentCall,
+                )
+            }
+            // The mic foreground type was refused after the service started: the call listens.
+            if (current != null && downgraded) {
+                Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
+            }
+            if (route !is Route.Voice) {
+                ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
+            }
+            notice?.let { Alert(AlertSeverity.Warning, it, onClose = { notice = null }) }
+        }
+    }
+
+    // The overlays, after the content so they draw above it: the outputs of the call on screen,
+    // then the pre-join sheet.
+    if (audioOpen && call != null) {
+        AudioOutputSheet(
+            open = true,
+            options = remember(call) { voice.audioOutputs() },
+            selectedId = voice.selectedOutputId(),
+            onSelect = voice::selectOutput,
+            onClose = { audioOpen = false },
+        )
+    }
+    Sheet(open = prejoin != null, onClose = voice::dismissPrejoin, title = prejoin?.roomName.orEmpty()) {
+        joinError?.let { Alert(AlertSeverity.Danger, it, onClose = voice::dismissJoinError) }
+        prejoin?.let { PrejoinContent(it, onJoin = onJoin) }
     }
 }
+
+/** `RECORD_AUDIO` is granted (the microphone can be used now). */
+private fun Context.voiceMicGranted(): Boolean =
+    checkSelfPermission(VOICE_RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+/** The microphone, and Bluetooth routing on API 31+ where the permission exists. */
+private fun Context.voicePermissionsGranted(): Boolean =
+    voiceMicGranted() &&
+        (Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
 
 /**
  * Once a session is signed in: asks for `POST_NOTIFICATIONS` the first time (API 33+), and starts

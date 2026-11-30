@@ -123,6 +123,7 @@ fun LoungeScreen(
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
     onOpenWeb: () -> Unit,
+    onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -130,7 +131,7 @@ fun LoungeScreen(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                Pane(communities, home, onOpenChannel, onRetry, onOpenWeb)
+                Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
             }
             CommunityDock(communities, home?.community?.id, onOpenCommunity, onOpenAll)
         }
@@ -153,10 +154,11 @@ private fun Pane(
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
     onOpenWeb: () -> Unit,
+    onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -188,7 +190,12 @@ private fun NoCommunities(onOpenWeb: () -> Unit) {
 
 /** The web's `CommunityLeft` on a phone: the header card, "Channels", then "Voice rooms". */
 @Composable
-private fun CommunityHome(home: CommunityHomeModel, onOpenChannel: (String) -> Unit, onRetry: () -> Unit) {
+private fun CommunityHome(
+    home: CommunityHomeModel,
+    onOpenChannel: (String) -> Unit,
+    onRetry: () -> Unit,
+    onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
+) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
             Card(modifier = Modifier.padding(bottom = Tokens.Space.Sm)) {
@@ -232,7 +239,9 @@ private fun CommunityHome(home: CommunityHomeModel, onOpenChannel: (String) -> U
                 items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel) }
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
-                    items(voice, key = { "v-${it.id}" }) { room -> VoiceRoomCard(room) }
+                    items(voice, key = { "v-${it.id}" }) { room ->
+                        VoiceRoomCard(room, onJoin = onJoinVoice?.let { join -> { join(home.community.id, room.id) } })
+                    }
                 }
             }
         }

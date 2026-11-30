@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+     Debug only: the device test's LiveKit (native/scripts/lk-stack.sh) speaks ws:// to an address
+     the test run picks. rustls-platform-verifier ships a network security config whose base is
+     cleartext-refusing (it lists the certificate authorities' HTTP CRL hosts), and a network
+     security config overrides android:usesCleartextTraffic; this replaces it in debug builds only.
+     The Rust core's HTTP client is not governed by it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
