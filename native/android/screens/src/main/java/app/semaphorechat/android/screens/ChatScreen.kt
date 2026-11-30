@@ -26,6 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -69,6 +72,8 @@ import app.semaphorechat.android.kit.chat.JumpToLatest
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.MessageQuoteItem
 import app.semaphorechat.android.kit.chat.MessageRow
+import app.semaphorechat.android.kit.chat.ReactionChip
+import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
 import app.semaphorechat.android.kit.chat.FileTile
@@ -167,6 +172,24 @@ class ChatActions(
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
     val onRemoveUpload: (String, ULong) -> Unit = { _, _ -> },
+    /** Toggles the reader's reaction: the message id and the reaction's key. */
+    val onReact: (String, String) -> Unit = { _, _ -> },
+    /** Copy puts a message's words on the clipboard. */
+    val onCopy: (String) -> Unit = {},
+    /** Deletes a message, once the sheet's question was answered. */
+    val onDelete: (String) -> Unit = {},
+    val onPin: (String) -> Unit = {},
+    val onUnpin: (String) -> Unit = {},
+    /** Who reacted: the message id, and the reaction whose group comes first (null: the message's order). */
+    val onShowPeople: (String, String?) -> Unit = { _, _ -> },
+    val onHidePeople: () -> Unit = {},
+    /** The failed-action line was dismissed. */
+    val onDismissProblem: () -> Unit = {},
+    /**
+     * The hook for the full emoji picker (a later PR): given, the actions sheet shows "More
+     * reactions" and calls it with the message id; null, the button is not drawn.
+     */
+    val onMoreReactions: ((String) -> Unit)? = null,
 )
 
 /**
@@ -187,7 +210,24 @@ fun ChatScreen(
     composer: ComposerModel = ComposerModel(),
     attaching: Boolean = false,
     onAttachingChange: (Boolean) -> Unit = {},
+    /** The message whose actions are open at the start (a story's; the screen keeps it after). */
+    initialActionsFor: Long? = null,
+    /** Delete's question is showing at the start (a story's). */
+    initialConfirming: Boolean = false,
 ) {
+    // The message whose actions are open, by its row key, and whether Delete's question shows.
+    var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
+    var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
+    val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
+    val actionModel = actionMessage?.let { messageActions(it, chat.rights) }
+    // The message went (deleted, or its window reset) or lost every action: close the sheet.
+    val stale = actionKey != null && (actionMessage == null || actionModel == null)
+    LaunchedEffect(stale) {
+        if (stale) {
+            actionKey = null
+            confirming = false
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -202,10 +242,11 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState)
+                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it }
                     }
                 }
             }
+            chat.actionProblem?.let { ActionProblem(it, actions.onDismissProblem) }
             TypingLine(chat.typing)
             val scope = rememberCoroutineScope()
             // Sending needs the list loaded: the pending row is what carries the text once sent.
@@ -218,6 +259,19 @@ fun ChatScreen(
         }
     }
     AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
+    MessageActionsSheet(
+        actionMessage,
+        actionModel,
+        chat.quickReactions,
+        confirming,
+        onConfirmingChange = { confirming = it },
+        onClose = {
+            actionKey = null
+            confirming = false
+        },
+        actions,
+    )
+    ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
     }
 }
 
@@ -395,6 +449,7 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
+    onMessageActions: (Long) -> Unit,
 ) {
     val entries = remember(chat.messages, format) { chatEntries(chat.messages, format).asReversed() }
     val scope = rememberCoroutineScope()
@@ -440,7 +495,7 @@ private fun ChatList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions)
+                    is ChatEntry.Message -> MessageItem(entry, format, actions, onMessageActions)
                 }
             }
             item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
@@ -461,7 +516,7 @@ private fun ChatList(
 }
 
 @Composable
-private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: ChatActions) {
+private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: ChatActions, onMessageActions: (Long) -> Unit) {
     val message = entry.message
     MessageRow(
         author = message.author,
@@ -487,7 +542,39 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
         onMention = { target -> if (target is MentionTarget.Channel) actions.onOpenChannel(target.id) },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
+        reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->
+            {
+                ReactionRow {
+                    list.forEach { reaction ->
+                        ReactionChip(
+                            emoji = reaction.emoji,
+                            label = reaction.label,
+                            count = reaction.count,
+                            mine = reaction.mine,
+                            busy = reaction.busy,
+                            onToggle = { actions.onReact(message.id!!, reaction.key) },
+                            onShowPeople = { actions.onShowPeople(message.id!!, reaction.key) },
+                        )
+                    }
+                }
+            }
+        },
+        onLongPress = { onMessageActions(message.key) },
     )
+}
+
+/** Why the last reaction, delete or pin failed: a polite line above the composer, with Dismiss. */
+@Composable
+private fun ActionProblem(text: String, onDismiss: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        Icon(Icons.CircleAlert, size = IconSize.Sm, colour = app.semaphorechat.android.kit.Kit.palette.danger)
+        Box(Modifier.weight(1f)) { Text(text, variant = TextVariant.Small, tone = TextTone.Danger) }
+        IconButton(Icons.X, label = MessageActionText.DISMISS, onClick = onDismiss, size = ButtonSize.Sm)
+    }
 }
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */

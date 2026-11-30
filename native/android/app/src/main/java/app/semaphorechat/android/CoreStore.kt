@@ -178,8 +178,8 @@ class CoreStore(
      * A conversation's list, kept current by core's list changes from here on. Created before the
      * conversation is opened, so the reset core sends on opening lands in it.
      */
-    fun conversation(conversation: Conversation): ConversationStore = synchronized(conversations) {
-        conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, onCollector = ::onCollector) }
+    fun conversation(conversation: Conversation, communityId: String? = null): ConversationStore = synchronized(conversations) {
+        conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, communityId = communityId, onCollector = ::onCollector) }
     }
 
     /** A channel's composer, with the draft left in it. */

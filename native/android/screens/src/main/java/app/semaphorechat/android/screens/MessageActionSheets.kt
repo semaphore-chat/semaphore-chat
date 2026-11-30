@@ -1,0 +1,191 @@
+// Semaphore Chat's Android screens. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Avatar
+import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Sheet
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.personColour
+import app.semaphorechat.android.kit.IconButtonVariant
+
+/**
+ * A message's actions (the web Lounge's `MessageActionsSheet`, opened by a long press): the quick
+ * reactions on top, then Copy, Pin or Unpin, See reactions and Delete, as [model] allows. Delete
+ * asks first, as a second step of this sheet ([confirming]): "Delete message?" with Delete and
+ * Cancel. Reply and Edit are not here yet; the full emoji picker is behind "More reactions",
+ * which shows only when [ChatActions.onMoreReactions] is given.
+ */
+@Composable
+internal fun MessageActionsSheet(
+    message: ChatMessage?,
+    model: MessageActionsModel?,
+    quickReactions: List<String>,
+    confirming: Boolean,
+    onConfirmingChange: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    actions: ChatActions,
+) {
+    val open = message != null && model != null
+    // Back in the question goes back to the actions, not out of the sheet.
+    val close = if (confirming) ({ onConfirmingChange(false) }) else onClose
+    val title = when {
+        message == null -> MessageActionText.TITLE
+        confirming -> MessageActionText.CONFIRM_TITLE
+        message.author.isNotBlank() -> MessageActionText.title(message.author)
+        else -> MessageActionText.TITLE
+    }
+    Sheet(open = open, onClose = close, title = title) {
+        if (message == null || model == null) return@Sheet
+        val id = message.id
+        if (confirming) {
+            DeleteQuestion(message, onCancel = { onConfirmingChange(false) }) {
+                onClose()
+                if (id != null) actions.onDelete(id)
+            }
+            return@Sheet
+        }
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+        ) {
+            if (model.canReact && id != null) {
+                QuickReactions(message, quickReactions.take(MessageActionText.QUICK_SHOWN), actions.onMoreReactions?.let { more -> { onClose(); more(id) } }) { emoji ->
+                    onClose()
+                    actions.onReact(id, emoji)
+                }
+            }
+            Column {
+                if (model.canCopy) {
+                    ActionRow(MessageActionText.COPY, Icons.Copy) {
+                        onClose()
+                        actions.onCopy(message.copyText)
+                    }
+                }
+                when (model.pin) {
+                    PinAction.Pin -> ActionRow(MessageActionText.PIN, Icons.Pin) {
+                        onClose()
+                        if (id != null) actions.onPin(id)
+                    }
+                    PinAction.Unpin -> ActionRow(MessageActionText.UNPIN, Icons.PinOff) {
+                        onClose()
+                        if (id != null) actions.onUnpin(id)
+                    }
+                    null -> Unit
+                }
+                if (model.seeReactions && id != null) {
+                    ActionRow(MessageActionText.SEE_REACTIONS, Icons.Smile) {
+                        onClose()
+                        actions.onShowPeople(id, null)
+                    }
+                }
+                if (model.canDelete) {
+                    ActionRow(MessageActionText.DELETE, Icons.Trash2, danger = true) { onConfirmingChange(true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(label: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+    ListRow(
+        label,
+        leading = { Icon(icon, size = IconSize.Md, colour = if (danger) Kit.palette.danger else LocalContentColor.current) },
+        onClick = onClick,
+    )
+}
+
+/** The reaction buttons: pressed for a reaction the reader already has on this message. */
+@Composable
+private fun QuickReactions(message: ChatMessage, emoji: List<String>, onMore: (() -> Unit)?, onPick: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+        emoji.forEach { one ->
+            val mine = message.reactions.any { it.key == one && it.mine }
+            Button(
+                one,
+                onClick = { onPick(one) },
+                modifier = Modifier.weight(1f).semantics {
+                    contentDescription = MessageActionText.react(MessageActionText.emojiName(one))
+                    selected = mine
+                },
+                variant = if (mine) ButtonVariant.Soft else ButtonVariant.Ghost,
+                size = ButtonSize.Sm,
+            )
+        }
+        if (onMore != null) {
+            IconButton(Icons.SmilePlus, label = MessageActionText.MORE_REACTIONS, onClick = onMore, variant = IconButtonVariant.Ghost)
+        }
+    }
+}
+
+/** The second step of Delete: the question, with Delete (danger) and Cancel. */
+@Composable
+private fun ColumnScope.DeleteQuestion(message: ChatMessage, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    Text(
+        if (message.replyCount > 0) MessageActionText.confirmReplies(message.replyCount) else MessageActionText.CONFIRM_LINE,
+        tone = TextTone.Secondary,
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.End)) {
+        Button(MessageActionText.CANCEL, onClick = onCancel, variant = ButtonVariant.Soft)
+        Button(MessageActionText.CONFIRM_DELETE, onClick = onConfirm, variant = ButtonVariant.Danger)
+    }
+}
+
+/**
+ * Who reacted (the web's `ReactionPeopleSheet`): one group for each reaction, the asked one first,
+ * its people by name and then "and N more". Read-only.
+ */
+@Composable
+internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Unit) {
+    Sheet(open = people != null, onClose = onClose, title = MessageActionText.REACTIONS_TITLE) {
+        if (people == null) return@Sheet
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+        ) {
+            if (people.groups.isEmpty()) Text("No reactions.", tone = TextTone.Secondary)
+            people.groups.forEach { group ->
+                Column {
+                    Text("${group.emoji} · ${group.count}", variant = TextVariant.Section, heading = true)
+                    group.people.forEach { person ->
+                        ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true) })
+                    }
+                    if (group.more > 0) Text(MessageActionText.more(group.more), tone = TextTone.Secondary)
+                }
+            }
+        }
+    }
+}

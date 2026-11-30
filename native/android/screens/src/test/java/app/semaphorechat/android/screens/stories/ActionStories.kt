@@ -1,0 +1,125 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens.stories
+
+import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.screens.ChannelIcon
+import app.semaphorechat.android.screens.ChatActions
+import app.semaphorechat.android.screens.ChatFace
+import app.semaphorechat.android.screens.ChatFormat
+import app.semaphorechat.android.screens.ChatHeaderModel
+import app.semaphorechat.android.screens.ChatMessage
+import app.semaphorechat.android.screens.ChatModel
+import app.semaphorechat.android.screens.ChatScreen
+import app.semaphorechat.android.screens.DmHeaderModel
+import app.semaphorechat.android.screens.DmPerson
+import app.semaphorechat.android.screens.MessageRights
+import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPeopleGroup
+import app.semaphorechat.android.screens.ReactionPeopleModel
+import app.semaphorechat.android.screens.ReactionPerson
+
+private const val NOW = 1_789_763_400_000L
+private const val MINUTE = 60_000L
+private val FORMAT = ChatFormat.fixed(NOW)
+private val HEADER = ChatHeaderModel("design", ChannelIcon.Hash, "Lumen Studio")
+private val QUICK = listOf("👍", "👎", "❤️", "😂", "😮", "😢")
+
+private fun reaction(emoji: String, count: Int, mine: Boolean = false, busy: Boolean = false, key: String = emoji) =
+    ReactionModel(key, emoji, emoji, count, mine, busy)
+
+private fun message(key: Long, author: String, authorId: String, minutesAgo: Long, words: String, mine: Boolean = false) =
+    ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, listOf(ChatPiece(words)), mine = mine, copyText = words)
+
+/** Three messages: a teammate's with reactions (one the reader's), the reader's own, and a teammate's plain one. */
+private val THREAD: List<ChatMessage> = listOf(
+    message(1, "Priya Raman", "u-priya", 20, "Has anyone looked at the new brief yet?").copy(
+        reactions = listOf(reaction("👍", 3, mine = true), reaction("😂", 1)),
+    ),
+    message(2, "You", "u-me", 10, "On it, give me ten minutes.", mine = true).copy(
+        reactions = listOf(reaction("❤️", 2)),
+    ),
+    message(3, "Sam", "u-sam", 2, "Great, thanks."),
+)
+
+private fun ready(messages: List<ChatMessage>, rights: MessageRights = MessageRights(), people: ReactionPeopleModel? = null, problem: String? = null) =
+    ChatModel(face = ChatFace.Ready, messages = messages, atStart = true, rights = rights, quickReactions = QUICK, people = people, actionProblem = problem)
+
+@Composable
+private fun Chat(
+    chat: ChatModel,
+    header: ChatHeaderModel = HEADER,
+    actionsFor: Long? = null,
+    confirming: Boolean = false,
+    moreHook: Boolean = false,
+) {
+    WithImages {
+        ChatScreen(
+            header,
+            chat,
+            FORMAT,
+            if (moreHook) ChatActions(onMoreReactions = {}) else ChatActions(),
+            initialActionsFor = actionsFor,
+            initialConfirming = confirming,
+        )
+    }
+}
+
+private val DM_HEADER = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(DmPerson("u-priya", "Priya Raman")), online = true))
+
+private val MODERATOR = MessageRights(pin = true, unpin = true, removeAny = true)
+
+private val PEOPLE = ReactionPeopleModel(
+    "m1",
+    listOf(
+        ReactionPeopleGroup("👍", "👍", "👍", 18, listOf(ReactionPerson("u-me", "You"), ReactionPerson("u-sam", "Sam"), ReactionPerson("u-noor", "Noor")), more = 15),
+        ReactionPeopleGroup("😂", "😂", "😂", 1, listOf(ReactionPerson("u-ivan", "Ivan with a display name far too long for one phone line")), more = 0),
+    ),
+)
+
+val ACTION_STORIES: List<Story> = listOf(
+    Story("screen-reactions") {
+        Chat(
+            ready(
+                listOf(
+                    THREAD[0].copy(
+                        reactions = listOf(
+                            reaction("👍", 3, mine = true),
+                            reaction("😂", 1),
+                            reaction("🎉", 1200),
+                            reaction("😮", 12),
+                            reaction("😢", 7, busy = true),
+                            reaction("🔥", 2),
+                            reaction("❓", 4, key = "custom:e1").copy(label = "Custom emoji"),
+                            reaction("🙏", 999),
+                            reaction("👏", 5, mine = true),
+                        ),
+                    ),
+                    THREAD[1],
+                    THREAD[2],
+                ),
+            ),
+        )
+    },
+    Story("screen-actions-own") { Chat(ready(THREAD), actionsFor = 2) },
+    Story("screen-actions-other") { Chat(ready(THREAD), actionsFor = 1) },
+    Story("screen-actions-moderator") { Chat(ready(THREAD, MODERATOR), actionsFor = 3) },
+    Story("screen-actions-unpin") { Chat(ready(THREAD.map { if (it.key == 3L) it.copy(pinned = true) else it }, MODERATOR), actionsFor = 3) },
+    Story("screen-actions-dm") {
+        Chat(ready(THREAD, MessageRights(inDm = true)), DM_HEADER, actionsFor = 2)
+    },
+    Story("screen-actions-dm-other") {
+        Chat(ready(THREAD, MessageRights(inDm = true)), DM_HEADER, actionsFor = 1)
+    },
+    Story("screen-actions-read-only") { Chat(ready(THREAD, MessageRights(canReact = false)), actionsFor = 3) },
+    Story("screen-actions-more-hook") { Chat(ready(THREAD), actionsFor = 1, moreHook = true) },
+    Story("screen-actions-delete-confirm") { Chat(ready(THREAD), actionsFor = 2, confirming = true) },
+    Story("screen-actions-delete-replies") {
+        Chat(ready(THREAD.map { if (it.key == 2L) it.copy(replyCount = 3) else it }), actionsFor = 2, confirming = true)
+    },
+    Story("screen-reaction-people") { Chat(ready(THREAD, people = PEOPLE)) },
+    Story("screen-actions-problem") { Chat(ready(THREAD, problem = "Couldn't delete the message. Try again.")) },
+)

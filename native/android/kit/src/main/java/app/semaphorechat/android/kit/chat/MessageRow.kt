@@ -8,6 +8,7 @@
 package app.semaphorechat.android.kit.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
@@ -56,6 +60,8 @@ object ChatKitText {
     const val REMOVED = "Message removed"
     const val RETRY = "Retry"
     const val DELETE = "Delete"
+    /** The row's long press, as the custom action TalkBack lists. */
+    const val MESSAGE_ACTIONS = "Message actions"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -64,7 +70,7 @@ object ChatKitText {
  * name and time on one line, the words under them. A [continued] row (same author, close in time)
  * drops the avatar and the header. [mentioned] tints it and draws the mention rail. A pending row
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
- * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [extras] are lines for what this
+ * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
  * build does not draw yet.
  */
 @Composable
@@ -87,6 +93,8 @@ fun MessageRow(
     onMention: (MentionTarget) -> Unit = {},
     onRetry: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    reactions: (@Composable () -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -97,6 +105,19 @@ fun MessageRow(
         modifier = modifier
             .fillMaxWidth()
             .background(background, RoundedCornerShape(Tokens.Radius.Md))
+            .then(
+                if (onLongPress != null) {
+                    // A long press opens the message's actions; TalkBack gets the same as a custom
+                    // action, so the row stays a set of separate nodes (its heading, its links).
+                    Modifier
+                        .pointerInput(onLongPress) { detectTapGestures(onLongPress = { onLongPress() }) }
+                        .semantics {
+                            customActions = listOf(CustomAccessibilityAction(ChatKitText.MESSAGE_ACTIONS) { onLongPress(); true })
+                        }
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (mentioned) {
                     Modifier.drawBehind {
@@ -148,6 +169,7 @@ fun MessageRow(
                 attachments?.invoke()
                 extras.forEach { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
             }
+            if (!removed) reactions?.invoke()
             if (replyCount > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     Icon(Icons.MessageSquare, size = IconSize.Xs)

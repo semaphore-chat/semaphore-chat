@@ -9,6 +9,8 @@ package app.semaphorechat.android
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -66,6 +68,7 @@ import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CameraSettingsSheet
 import app.semaphorechat.android.screens.ChatScreen
@@ -421,7 +424,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     ConversationChat(
                         model,
                         links,
-                        remember(route.channelId) { model.chat(route.channelId) },
+                        remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
                         ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName),
                     )
@@ -694,10 +697,25 @@ private fun ConversationChat(model: AppModel, links: LinkOpener, chat: Conversat
             },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
+            onReact = chat::react,
+            onCopy = { text ->
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("message", text))
+                // Android 13 and later show their own "Copied" confirmation.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(context, MessageActionText.COPIED, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDelete = chat::delete,
+            onPin = chat::pin,
+            onUnpin = chat::unpin,
+            onShowPeople = chat::showPeople,
+            onHidePeople = chat::hidePeople,
+            onDismissProblem = chat::dismissProblem,
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalAttachmentImages provides session.images) {
-        ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching) { attaching = it }
+        ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it })
     }
 }
