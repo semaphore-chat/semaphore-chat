@@ -11,13 +11,17 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.PinAction
+import app.semaphorechat.android.screens.QUICK_REACTIONS
 import app.semaphorechat.android.screens.messageActions
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +35,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -99,7 +105,19 @@ class MessageActionsFlowJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val core = host.core()
-            val store = CoreStore(core, scope, pipe.events)
+            var toggleGate = CompletableDeferred<Unit>()
+            var gateToggles = false
+            var refuseToggles = false
+            val toggleCalls = AtomicInteger()
+            val gated = object : SemaphoreCoreInterface by core {
+                override suspend fun toggleReaction(messageId: String, emoji: String) {
+                    toggleCalls.incrementAndGet()
+                    if (gateToggles) toggleGate.await()
+                    if (refuseToggles) throw CoreException.Failed("refused")
+                    core.toggleReaction(messageId, emoji)
+                }
+            }
+            val store = CoreStore(gated, scope, pipe.events)
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in and the socket") { core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED }
             until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channelId } } }
@@ -109,14 +127,14 @@ class MessageActionsFlowJvmTest {
             val composer = store.composer(communityId, channelId)
             chat.open()
             until("the first page") { chat.state.value.face == ChatFace.Ready }
-            assertEquals("the quick reactions come from core's catalogue", 6, chat.state.value.quickReactions.size)
+            assertEquals("the quick reactions are the web's six", 6, QUICK_REACTIONS.size)
 
             control("advance_clock", """{"ms":1}""")
             control("post_as", """{"channelId":"$channelId","authorId":"$authorId","text":"React to this","broadcast":true}""")
             fun theirs() = chat.state.value.messages.lastOrNull { words(it) == "React to this" }
             until("their message") { theirs() != null }
             val target = theirs()!!
-            val thumbs = chat.state.value.quickReactions.first()
+            val thumbs = QUICK_REACTIONS.first().emoji
 
             // What the sheet would offer: react and copy; someone else's message is not deletable by a reader without rights.
             val before = messageActions(target, chat.state.value.rights)!!
@@ -126,6 +144,7 @@ class MessageActionsFlowJvmTest {
             // React: the chip appears (core shows it at once) with my highlight, then reconciles with the server.
             chat.react(target.id!!, thumbs)
             until("my reaction on the chip") { theirs()!!.reactions.singleOrNull()?.let { it.key == thumbs && it.mine && it.count == 1 } == true }
+            assertEquals("the chip is named by core's emoji label", "thumbs up", theirs()!!.reactions.single().label)
             until("the toggle settled") { theirs()!!.reactions.none { it.busy } }
             assertNull("no problem said", chat.state.value.actionProblem)
 
@@ -168,6 +187,44 @@ class MessageActionsFlowJvmTest {
             until("the message unpinned") { !theirs()!!.pinned }
             assertFalse(theirs()!!.pinned)
             assertNull(chat.state.value.actionProblem)
+
+            // A chip to watch: the reaction is on before the gated toggles below.
+            val heart = "❤️"
+            chat.react(target.id!!, thumbs)
+            until("the reaction back") {
+                theirs()!!.reactions.any { it.key == thumbs && it.mine } &&
+                    chat.state.value.messages.none { m -> m.reactions.any { it.busy } }
+            }
+
+            // Two quick taps make one toggle and leave the chip busy until it returns.
+            gateToggles = true
+            toggleCalls.set(0)
+            chat.react(target.id!!, thumbs)
+            chat.react(target.id!!, thumbs)
+            until("the gated toggle started") { toggleCalls.get() == 1 }
+            assertTrue("the chip is busy meanwhile", theirs()!!.reactions.any { it.key == thumbs && it.busy })
+            toggleGate.complete(Unit)
+            until("the gated toggle settled") { theirs()!!.reactions.none { it.key == thumbs } }
+            assertEquals("two quick taps make one toggle", 1, toggleCalls.get())
+
+            // A refused toggle clears the busy chip and says why. Another reaction, so the
+            // previous toggle's token cannot stand in the way.
+            gateToggles = false
+            chat.react(target.id!!, heart)
+            until("the heart on") {
+                theirs()!!.reactions.any { it.key == heart && it.mine } &&
+                    chat.state.value.messages.none { m -> m.reactions.any { it.busy } }
+            }
+            toggleGate = CompletableDeferred()
+            gateToggles = true
+            refuseToggles = true
+            toggleCalls.set(0)
+            chat.react(target.id!!, heart)
+            until("the refused toggle started") { toggleCalls.get() == 1 }
+            assertTrue("busy while the refusal is on its way", theirs()!!.reactions.any { it.key == heart && it.busy })
+            toggleGate.complete(Unit)
+            until("the problem said") { chat.state.value.actionProblem == MessageActionText.COULDNT_REACT }
+            assertTrue("no chip stays busy", chat.state.value.messages.none { m -> m.reactions.any { it.busy } })
         } finally {
             pipe.close()
             scope.cancel()

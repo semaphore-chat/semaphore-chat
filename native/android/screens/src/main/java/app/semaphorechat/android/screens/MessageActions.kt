@@ -47,6 +47,23 @@ fun messageActions(message: ChatMessage, rights: MessageRights): MessageActionsM
     return model.takeIf { it.any }
 }
 
+/** One of the actions sheet's quick reactions: the character shown and its spoken name. */
+data class QuickReaction(val emoji: String, val name: String)
+
+/**
+ * The quick reactions the phone actions sheet offers, as the web Lounge's phone sheet does
+ * (`frontend/src/shell/lounge/screens/chat/MessageActionsSheet.tsx` `QUICK_REACTIONS`): the web's
+ * six, not core's catalogue. Core is unchanged.
+ */
+val QUICK_REACTIONS: List<QuickReaction> = listOf(
+    QuickReaction("👍", "thumbs up"),
+    QuickReaction("❤️", "heart"),
+    QuickReaction("😂", "laughing"),
+    QuickReaction("😮", "surprised"),
+    QuickReaction("😢", "sad"),
+    QuickReaction("🎉", "party"),
+)
+
 /** The actions sheet's texts, shared with the tests (the web's labels). */
 object MessageActionText {
     const val TITLE = "Message"
@@ -69,21 +86,7 @@ object MessageActionText {
     fun more(count: Int) = "and $count more"
     const val DISMISS = "Dismiss"
     const val COULDNT_REACT = "Couldn't update the reaction. Try again."
+    const val CANNOT_REACT = "You can't react in this channel"
     const val COULDNT_DELETE = "Couldn't delete the message. Try again."
     const val COULDNT_PIN = "Couldn't update the pin. Try again."
-    const val QUICK_SHOWN = 6
-
-    /** What a quick reaction is called, for the button's name ("React with thumbs up"). */
-    fun emojiName(emoji: String): String = when (emoji) {
-        "👍" -> "thumbs up"
-        "👎" -> "thumbs down"
-        "❤️" -> "heart"
-        "😂" -> "laughing"
-        "😮" -> "surprised"
-        "😢" -> "sad"
-        "😡" -> "angry"
-        "👏" -> "clapping"
-        "🎉" -> "party"
-        else -> emoji
-    }
 }

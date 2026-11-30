@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -31,9 +33,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.semaphorechat.android.design.Tokens
@@ -77,10 +80,12 @@ object ReactionText {
 
 /**
  * One reaction under a message (the web kit's `ReactionChip`): the emoji and how many reacted with
- * it, a toggle that is pressed when it is the reader's, drawn in the accent with a ring so it does
- * not rest on colour alone. A tap calls [onToggle]; a long press calls [onShowPeople] (who reacted).
- * [busy] ignores taps while a toggle is on its way. Named "Laugh reaction, 4" ([ReactionText.name]);
- * [label] is what the reaction is in words, never only the emoji.
+ * it, a toggle that is on when it is the reader's, drawn in the accent with a ring so it does not
+ * rest on colour alone. A tap calls [onToggle]; a long press calls [onShowPeople] (who reacted).
+ * [busy] ignores taps while a toggle is on its way. [unavailable] means the reader may not react
+ * here: a tap calls [onUnavailable] instead. Named "Laugh reaction, 4" ([ReactionText.name]);
+ * [label] is what the reaction is in words, never only the emoji. The control takes the 48 dp hit
+ * area while the drawn chip stays the 32 dp control.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -92,7 +97,9 @@ fun ReactionChip(
     modifier: Modifier = Modifier,
     mine: Boolean = false,
     busy: Boolean = false,
+    unavailable: Boolean = false,
     onShowPeople: (() -> Unit)? = null,
+    onUnavailable: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -101,36 +108,44 @@ fun ReactionChip(
     val background = pressedColour(interaction, resting, Tokens.State.Pressed)
     val ink = if (mine) palette.accentText else palette.textSecondary
     val type = kitTextStyle(TextVariant.Meta).copy(fontWeight = Tokens.Text.BodyStrong.weight, color = ink)
-    Row(
+    Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 contentDescription = ReactionText.name(label, count)
                 role = Role.Switch
-                selected = mine
-                if (mine) stateDescription = ReactionText.MINE
-                if (busy) stateDescription = "Busy"
+                toggleableState = ToggleableState(mine)
+                stateDescription = listOfNotNull(
+                    if (mine) ReactionText.MINE else null,
+                    if (busy) "Busy" else null,
+                ).joinToString(", ")
                 if (onShowPeople != null) onLongClick(label = "Show who reacted") { onShowPeople(); true }
             }
-            .height(Tokens.Control.Sm)
-            .focusRing(interaction, CircleShape)
-            .clip(CircleShape)
-            .alpha(if (busy) Tokens.State.Disabled else 1f)
-            .background(background)
-            // Mine is a ring as well as a tint.
-            .border(Tokens.Border.Selected, if (mine) palette.accent else Color.Transparent, CircleShape)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = !busy || onShowPeople != null,
-                onClick = { if (!busy) onToggle() },
+                enabled = !busy || onShowPeople != null || unavailable,
+                onClick = { if (unavailable) onUnavailable?.invoke() else if (!busy) onToggle() },
                 onLongClick = onShowPeople,
-            )
-            .padding(start = Tokens.Space.Sm, end = Tokens.Space.Md),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-        verticalAlignment = Alignment.CenterVertically,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        BasicText(emoji, style = type.copy(fontSize = Tokens.Icon.Md.value.sp, fontWeight = FontWeight.Normal))
-        BasicText(ReactionText.drawn(count), style = type)
+        Row(
+            modifier = Modifier
+                .height(Tokens.Control.Sm)
+                .focusRing(interaction, CircleShape)
+                .clip(CircleShape)
+                .alpha(if (busy) Tokens.State.Disabled else 1f)
+                .background(background)
+                // Mine is a ring as well as a tint.
+                .border(Tokens.Border.Selected, if (mine) palette.accent else Color.Transparent, CircleShape)
+                .padding(start = Tokens.Space.Sm, end = Tokens.Space.Md),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(emoji, style = type.copy(fontSize = Tokens.Icon.Md.value.sp, fontWeight = FontWeight.Normal))
+            BasicText(ReactionText.drawn(count), style = type)
+        }
     }
 }
 

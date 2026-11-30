@@ -183,6 +183,8 @@ class ChatActions(
     /** Who reacted: the message id, and the reaction whose group comes first (null: the message's order). */
     val onShowPeople: (String, String?) -> Unit = { _, _ -> },
     val onHidePeople: () -> Unit = {},
+    /** A chip the reader may not toggle here was tapped: say why above the composer. */
+    val onCannotReact: () -> Unit = {},
     /** The failed-action line was dismissed. */
     val onDismissProblem: () -> Unit = {},
     /**
@@ -262,7 +264,6 @@ fun ChatScreen(
     MessageActionsSheet(
         actionMessage,
         actionModel,
-        chat.quickReactions,
         confirming,
         onConfirmingChange = { confirming = it },
         onClose = {
@@ -495,7 +496,7 @@ private fun ChatList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, onMessageActions)
+                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions)
                 }
             }
             item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
@@ -516,7 +517,7 @@ private fun ChatList(
 }
 
 @Composable
-private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: ChatActions, onMessageActions: (Long) -> Unit) {
+private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: ChatActions, rights: MessageRights, onMessageActions: (Long) -> Unit) {
     val message = entry.message
     MessageRow(
         author = message.author,
@@ -552,6 +553,8 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
                             count = reaction.count,
                             mine = reaction.mine,
                             busy = reaction.busy,
+                            unavailable = !rights.canReact,
+                            onUnavailable = actions.onCannotReact,
                             onToggle = { actions.onReact(message.id!!, reaction.key) },
                             onShowPeople = { actions.onShowPeople(message.id!!, reaction.key) },
                         )
@@ -559,7 +562,9 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
                 }
             }
         },
-        onLongPress = { onMessageActions(message.key) },
+        // Only a message with something to offer long-presses to actions; TalkBack gets no custom
+        // action for one without.
+        onLongPress = messageActions(message, rights)?.let { { onMessageActions(message.key) } },
     )
 }
 

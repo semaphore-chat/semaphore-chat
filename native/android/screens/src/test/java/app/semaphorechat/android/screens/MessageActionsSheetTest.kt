@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
@@ -17,8 +18,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.STORY_THEMES
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -26,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * The actions sheet and the reaction chips as the screen drives them: a long press (or TalkBack's
@@ -39,7 +43,6 @@ class MessageActionsSheetTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val thumbs = "👍"
-    private val quick = listOf(thumbs, "❤️")
 
     private fun message(key: Long, words: String, mine: Boolean, reactions: List<ReactionModel> = emptyList()) = ChatMessage(
         key, "m$key", if (mine) "u-me" else "u-ann", if (mine) "You" else "Ann", 1_789_763_400_000L,
@@ -52,6 +55,7 @@ class MessageActionsSheetTest {
         val deleted = mutableListOf<String>()
         val pinned = mutableListOf<String>()
         val people = mutableListOf<Pair<String, String?>>()
+        var cannotReact = 0
     }
 
     private fun show(chat: ChatModel, calls: Calls, more: Boolean = false) {
@@ -68,6 +72,7 @@ class MessageActionsSheetTest {
                             onDelete = { calls.deleted += it },
                             onPin = { calls.pinned += it },
                             onShowPeople = { id, first -> calls.people += id to first },
+                            onCannotReact = { calls.cannotReact++ },
                             onMoreReactions = if (more) ({}) else null,
                         ),
                     )
@@ -77,7 +82,7 @@ class MessageActionsSheetTest {
     }
 
     private fun ready(vararg messages: ChatMessage, rights: MessageRights = MessageRights()) =
-        ChatModel(face = ChatFace.Ready, messages = messages.toList(), atStart = true, rights = rights, quickReactions = quick)
+        ChatModel(face = ChatFace.Ready, messages = messages.toList(), atStart = true, rights = rights)
 
     @Test
     fun aLongPressOpensTheSheetAndAQuickReactionToggles() {
@@ -127,6 +132,9 @@ class MessageActionsSheetTest {
         rule.onNodeWithText(MessageActionText.DELETE).assertExists()
         assertTrue(calls.deleted.isEmpty())
         rule.onNodeWithText(MessageActionText.DELETE).performClick()
+        rule.onNodeWithText(MessageActionText.CONFIRM_TITLE).assertExists()
+        // Past the double-tap window, Delete answers the question.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300))
         rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
         assertEquals(listOf("m2"), calls.deleted)
         rule.onNodeWithText(MessageActionText.CONFIRM_TITLE).assertDoesNotExist()
@@ -154,24 +162,72 @@ class MessageActionsSheetTest {
     @Test
     fun aChipTogglesAndItsLongPressAsksWhoReacted() {
         val calls = Calls()
-        val reactions = listOf(ReactionModel(thumbs, thumbs, thumbs, 3, mine = true), ReactionModel("❤️", "❤️", "❤️", 1, mine = false))
+        val reactions = listOf(ReactionModel(thumbs, thumbs, "thumbs up", 3, mine = true), ReactionModel("❤️", "❤️", "heart", 1, mine = false))
         show(ready(message(1, "reacted", mine = false, reactions)), calls)
-        rule.onNodeWithContentDescription("$thumbs reaction, 3").performClick()
+        rule.onNodeWithContentDescription("thumbs up reaction, 3").performClick()
         assertEquals(listOf("m1" to thumbs), calls.reacted)
-        rule.onNodeWithContentDescription("❤️ reaction, 1").performTouchInput { longClick() }
+        rule.onNodeWithContentDescription("heart reaction, 1").performTouchInput { longClick() }
         assertEquals(listOf("m1" to "❤️"), calls.people)
+        // The chip's long press does not also open the message's actions.
+        rule.onNodeWithText("Message from Ann").assertDoesNotExist()
         // The chip says it is the reader's.
-        val state = rule.onNodeWithContentDescription("$thumbs reaction, 3").fetchSemanticsNode().config
+        val state = rule.onNodeWithContentDescription("thumbs up reaction, 3").fetchSemanticsNode().config
+        assertEquals(ToggleableState.On, state.getOrNull(SemanticsProperties.ToggleableState))
         assertEquals("You reacted", state.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun aChipTheReaderMayNotPressSaysSoInsteadOfToggling() {
+        val calls = Calls()
+        val reactions = listOf(ReactionModel(thumbs, thumbs, "thumbs up", 3, mine = false), ReactionModel("❤️", "❤️", "heart", 1, mine = false))
+        show(ready(message(1, "read only", mine = false, reactions), rights = MessageRights(canReact = false)), calls)
+        rule.onNodeWithContentDescription("thumbs up reaction, 3").performClick()
+        assertTrue("no toggle where the reader may not react", calls.reacted.isEmpty())
+        assertEquals(1, calls.cannotReact)
+        // Who reacted is still readable.
+        rule.onNodeWithContentDescription("heart reaction, 1").performTouchInput { longClick() }
+        assertEquals(listOf("m1" to "❤️"), calls.people)
     }
 
     @Test
     fun aBusyChipIgnoresTaps() {
         val calls = Calls()
-        val busy = listOf(ReactionModel(thumbs, thumbs, thumbs, 1, mine = true, busy = true))
+        val busy = listOf(ReactionModel(thumbs, thumbs, "thumbs up", 1, mine = true, busy = true))
         show(ready(message(1, "busy", mine = false, busy)), calls)
-        rule.onNodeWithContentDescription("$thumbs reaction, 1").performClick()
+        rule.onNodeWithContentDescription("thumbs up reaction, 1").performClick()
         assertTrue(calls.reacted.isEmpty())
+        val state = rule.onNodeWithContentDescription("thumbs up reaction, 1").fetchSemanticsNode().config
+        assertEquals(ToggleableState.On, state.getOrNull(SemanticsProperties.ToggleableState))
+        assertEquals("You reacted, Busy", state.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun aDoubleTapOnDeleteCannotAnswerTheQuestion() {
+        val calls = Calls()
+        show(ready(message(2, "mine", mine = true)), calls)
+        rule.onNodeWithText("mine").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.DELETE).performClick()
+        rule.onNodeWithText(MessageActionText.CONFIRM_TITLE).assertExists()
+        // The second tap of a double tap lands inside the double-tap window: it is ignored.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+        rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
+        assertTrue("nothing deleted by the double tap", calls.deleted.isEmpty())
+        rule.onNodeWithText(MessageActionText.CONFIRM_TITLE).assertExists()
+        // Past the window, a tap answers the question.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300))
+        rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
+        assertEquals(listOf("m2"), calls.deleted)
+    }
+
+    @Test
+    fun aFailedRowsButtonsDoNotOpenTheActions() {
+        val calls = Calls()
+        val failed = message(4, "oops", mine = true).copy(id = null, state = MessageState.Failed("Not sent"), clientNonce = "n4")
+        show(ready(failed), calls)
+        rule.onNodeWithText(ChatKitText.RETRY).performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.title("You")).assertDoesNotExist()
+        rule.onNodeWithText(ChatKitText.DELETE).performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.title("You")).assertDoesNotExist()
     }
 
     @Test

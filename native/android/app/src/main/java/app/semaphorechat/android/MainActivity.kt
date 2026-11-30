@@ -711,6 +711,7 @@ private fun ConversationChat(model: AppModel, links: LinkOpener, chat: Conversat
             onUnpin = chat::unpin,
             onShowPeople = chat::showPeople,
             onHidePeople = chat::hidePeople,
+            onCannotReact = chat::cannotReact,
             onDismissProblem = chat::dismissProblem,
         )
     }

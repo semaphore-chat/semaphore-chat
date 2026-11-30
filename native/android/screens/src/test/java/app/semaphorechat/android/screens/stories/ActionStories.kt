@@ -26,10 +26,18 @@ private const val NOW = 1_789_763_400_000L
 private const val MINUTE = 60_000L
 private val FORMAT = ChatFormat.fixed(NOW)
 private val HEADER = ChatHeaderModel("design", ChannelIcon.Hash, "Lumen Studio")
-private val QUICK = listOf("👍", "👎", "❤️", "😂", "😮", "😢")
 
-private fun reaction(emoji: String, count: Int, mine: Boolean = false, busy: Boolean = false, key: String = emoji) =
-    ReactionModel(key, emoji, emoji, count, mine, busy)
+private val EMOJI_NAMES = mapOf(
+    "👍" to "thumbs up",
+    "❤️" to "heart",
+    "😂" to "laughing",
+    "😮" to "surprised",
+    "😢" to "sad",
+    "🎉" to "party",
+)
+
+private fun reaction(emoji: String, count: Int, mine: Boolean = false, busy: Boolean = false, key: String = emoji, label: String = EMOJI_NAMES[emoji] ?: emoji) =
+    ReactionModel(key, emoji, label, count, mine, busy)
 
 private fun message(key: Long, author: String, authorId: String, minutesAgo: Long, words: String, mine: Boolean = false) =
     ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, listOf(ChatPiece(words)), mine = mine, copyText = words)
@@ -46,7 +54,7 @@ private val THREAD: List<ChatMessage> = listOf(
 )
 
 private fun ready(messages: List<ChatMessage>, rights: MessageRights = MessageRights(), people: ReactionPeopleModel? = null, problem: String? = null) =
-    ChatModel(face = ChatFace.Ready, messages = messages, atStart = true, rights = rights, quickReactions = QUICK, people = people, actionProblem = problem)
+    ChatModel(face = ChatFace.Ready, messages = messages, atStart = true, rights = rights, people = people, actionProblem = problem)
 
 @Composable
 private fun Chat(

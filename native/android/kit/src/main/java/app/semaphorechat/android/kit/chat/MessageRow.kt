@@ -8,7 +8,9 @@
 package app.semaphorechat.android.kit.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -73,6 +75,7 @@ object ChatKitText {
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
  * build does not draw yet.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageRow(
     author: String,
@@ -109,8 +112,16 @@ fun MessageRow(
                 if (onLongPress != null) {
                     // A long press opens the message's actions; TalkBack gets the same as a custom
                     // action, so the row stays a set of separate nodes (its heading, its links).
+                    // combinedClickable, not a bare pointerInput: a child that is itself
+                    // clickable (a chip, Retry, Delete) takes the press, so only the row's own
+                    // area opens the actions.
                     Modifier
-                        .pointerInput(onLongPress) { detectTapGestures(onLongPress = { onLongPress() }) }
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                            onLongClick = onLongPress,
+                        )
                         .semantics {
                             customActions = listOf(CustomAccessibilityAction(ChatKitText.MESSAGE_ACTIONS) { onLongPress(); true })
                         }

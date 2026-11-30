@@ -163,8 +163,6 @@ data class ChatModel(
     val jump: JumpLabel? = null,
     val connection: ChatConnection = ChatConnection.Live,
     val rights: MessageRights = MessageRights(),
-    /** The quick reactions the actions sheet offers, in order (the FFI's catalogue). */
-    val quickReactions: List<String> = emptyList(),
     /** Who reacted, while that sheet is open. */
     val people: ReactionPeopleModel? = null,
     /** Why the last reaction, delete or pin failed, until dismissed or the next action. */

@@ -107,11 +107,18 @@ class MessageActionsTest {
     @Test
     fun theWordsAreTheWebs() {
         assertEquals("Message from Ann", MessageActionText.title("Ann"))
-        assertEquals("React with thumbs up", MessageActionText.react(MessageActionText.emojiName("👍")))
+        assertEquals("React with thumbs up", MessageActionText.react(QUICK_REACTIONS.first().name))
         assertEquals("This message has 1 thread reply. Deleting it will also delete all replies.", MessageActionText.confirmReplies(1))
         assertEquals("This message has 3 thread replies. Deleting it will also delete all replies.", MessageActionText.confirmReplies(3))
         assertEquals("and 15 more", MessageActionText.more(15))
-        // An emoji with no name says itself.
-        assertEquals("🦄", MessageActionText.emojiName("🦄"))
+    }
+
+    @Test
+    fun theQuickReactionsAreTheWebsPhoneSheet() {
+        assertEquals(
+            listOf("thumbs up", "heart", "laughing", "surprised", "sad", "party"),
+            QUICK_REACTIONS.map { it.name },
+        )
+        assertEquals(listOf("👍", "❤️", "😂", "😮", "😢", "🎉"), QUICK_REACTIONS.map { it.emoji })
     }
 }

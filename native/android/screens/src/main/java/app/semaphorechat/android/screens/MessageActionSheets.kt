@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Modifier
@@ -22,6 +23,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import android.os.SystemClock
+import android.view.ViewConfiguration
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Avatar
@@ -52,7 +55,6 @@ import app.semaphorechat.android.kit.IconButtonVariant
 internal fun MessageActionsSheet(
     message: ChatMessage?,
     model: MessageActionsModel?,
-    quickReactions: List<String>,
     confirming: Boolean,
     onConfirmingChange: (Boolean) -> Unit,
     onClose: () -> Unit,
@@ -61,6 +63,9 @@ internal fun MessageActionsSheet(
     val open = message != null && model != null
     // Back in the question goes back to the actions, not out of the sheet.
     val close = if (confirming) ({ onConfirmingChange(false) }) else onClose
+    // When the question appeared: its Delete ignores a tap until the double-tap window has passed,
+    // so a second tap on the first Delete can't answer it.
+    val confirmShownAt = remember(confirming) { if (confirming) SystemClock.uptimeMillis() else 0L }
     val title = when {
         message == null -> MessageActionText.TITLE
         confirming -> MessageActionText.CONFIRM_TITLE
@@ -71,7 +76,7 @@ internal fun MessageActionsSheet(
         if (message == null || model == null) return@Sheet
         val id = message.id
         if (confirming) {
-            DeleteQuestion(message, onCancel = { onConfirmingChange(false) }) {
+            DeleteQuestion(message, confirmShownAt, onCancel = { onConfirmingChange(false) }) {
                 onClose()
                 if (id != null) actions.onDelete(id)
             }
@@ -82,7 +87,7 @@ internal fun MessageActionsSheet(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {
             if (model.canReact && id != null) {
-                QuickReactions(message, quickReactions.take(MessageActionText.QUICK_SHOWN), actions.onMoreReactions?.let { more -> { onClose(); more(id) } }) { emoji ->
+                QuickReactions(message, QUICK_REACTIONS, actions.onMoreReactions?.let { more -> { onClose(); more(id) } }) { emoji ->
                     onClose()
                     actions.onReact(id, emoji)
                 }
@@ -130,15 +135,15 @@ private fun ActionRow(label: String, icon: ImageVector, danger: Boolean = false,
 
 /** The reaction buttons: pressed for a reaction the reader already has on this message. */
 @Composable
-private fun QuickReactions(message: ChatMessage, emoji: List<String>, onMore: (() -> Unit)?, onPick: (String) -> Unit) {
+private fun QuickReactions(message: ChatMessage, reactions: List<QuickReaction>, onMore: (() -> Unit)?, onPick: (String) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
-        emoji.forEach { one ->
-            val mine = message.reactions.any { it.key == one && it.mine }
+        reactions.forEach { reaction ->
+            val mine = message.reactions.any { it.key == reaction.emoji && it.mine }
             Button(
-                one,
-                onClick = { onPick(one) },
+                reaction.emoji,
+                onClick = { onPick(reaction.emoji) },
                 modifier = Modifier.weight(1f).semantics {
-                    contentDescription = MessageActionText.react(MessageActionText.emojiName(one))
+                    contentDescription = MessageActionText.react(reaction.name)
                     selected = mine
                 },
                 variant = if (mine) ButtonVariant.Soft else ButtonVariant.Ghost,
@@ -151,16 +156,23 @@ private fun QuickReactions(message: ChatMessage, emoji: List<String>, onMore: ((
     }
 }
 
-/** The second step of Delete: the question, with Delete (danger) and Cancel. */
+/** The second step of Delete: the question, with Delete (danger) first and Cancel at the end edge. */
 @Composable
-private fun ColumnScope.DeleteQuestion(message: ChatMessage, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun ColumnScope.DeleteQuestion(message: ChatMessage, confirmShownAt: Long, onCancel: () -> Unit, onConfirm: () -> Unit) {
     Text(
         if (message.replyCount > 0) MessageActionText.confirmReplies(message.replyCount) else MessageActionText.CONFIRM_LINE,
         tone = TextTone.Secondary,
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.End)) {
+        Button(
+            MessageActionText.CONFIRM_DELETE,
+            onClick = {
+                // The tap that opened the question (a double tap on Delete) must not answer it.
+                if (SystemClock.uptimeMillis() - confirmShownAt >= ViewConfiguration.getDoubleTapTimeout()) onConfirm()
+            },
+            variant = ButtonVariant.Danger,
+        )
         Button(MessageActionText.CANCEL, onClick = onCancel, variant = ButtonVariant.Soft)
-        Button(MessageActionText.CONFIRM_DELETE, onClick = onConfirm, variant = ButtonVariant.Danger)
     }
 }
 
