@@ -65,6 +65,22 @@ vi.mock('../../data/communities', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useCommunity: (id: string) => ({ community: { id, name: `Community ${id}`, avatarFileId: null }, status: 'success', error: null, refetch: () => undefined }),
 }));
+// The voice room fixture looks its channel up in the community's list.
+vi.mock('../../data/channels', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useCommunityChannels: () => ({
+    all: [
+      { id: 'vc-1', name: 'Squad Up', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'vc-2', name: 'Movie Night', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    text: [],
+    voice: [],
+    status: 'success',
+    isLoading: false,
+    error: null,
+    refetch: () => undefined,
+  }),
+}));
 vi.mock('../../shell/lounge/pieces/community/CommunityLeft', async () => {
   const { useEffect: useMountEffect } = await import('react');
   return {
@@ -774,18 +790,23 @@ describe('the settings template: a phone\'s Back', () => {
 describe('the call across the templates (the real LoungeRoot)', () => {
   const CALL = { channelId: 'vc-1', channelName: 'Squad Up', communityId: 'c-1', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' };
 
-  /** The call's bar on screen: once, in the frame's call slot or (your call's room) in the room's own controls. */
+  /**
+   * The call's controls on screen, once: the frame's call bar in its slot, or (your call's room) the room's own
+   * controls in the main, with the bar's slot left out.
+   */
   function expectCallControls(step: string, inStage: boolean) {
     const bars = screen.queryAllByRole('region', { name: 'Call in Squad Up' });
-    expect(bars, step).toHaveLength(1);
-    const slot = bars[0].closest('[data-slot="call-bar"]');
     if (inStage) {
-      expect(slot, step).toBeNull();
-      expect(screen.getByRole('main'), step).toContainElement(bars[0]);
+      expect(bars, step).toHaveLength(0);
       expect(document.querySelector('[data-slot="call-bar"]'), step).toBeNull();
-    } else {
-      expect(slot, step).not.toBeNull();
+      const controls = screen.getByTestId('lounge-room-controls');
+      expect(screen.getByRole('main'), step).toContainElement(controls);
+      expect(within(controls).getByRole('button', { name: 'Leave call' }), step).toBeInTheDocument();
+      return;
     }
+    expect(screen.queryByTestId('lounge-room-controls'), step).toBeNull();
+    expect(bars, step).toHaveLength(1);
+    expect(bars[0].closest('[data-slot="call-bar"]'), step).not.toBeNull();
     expect(within(bars[0]).getByRole('button', { name: 'Leave call' }), step).toBeInTheDocument();
   }
 
@@ -805,11 +826,13 @@ describe('the call across the templates (the real LoungeRoot)', () => {
     ];
     for (const [path, step, inStage] of steps) {
       await go(path);
-      await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
-      if (path.includes('/room/')) await screen.findByTestId('lounge-stage-fixture-stage');
+      if (path.endsWith('/vc-2')) await screen.findByTestId('lounge-room-prejoin');
+      if (inStage) await screen.findByTestId('lounge-room-controls');
+      else await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
       if (path.includes('/friends')) await screen.findByText('Back to the app');
       if (path.endsWith('/notifications')) await screen.findByRole('switch', { name: /Mention sounds/ });
       expectCallControls(`${step} at ${width}px`, inStage);
+      if (path.endsWith('/vc-2')) expect(screen.getByText(/Joining moves you from/)).toBeInTheDocument();
     }
     expect(consoleError).not.toHaveBeenCalled();
   });
