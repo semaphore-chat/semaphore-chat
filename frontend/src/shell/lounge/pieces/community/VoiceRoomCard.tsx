@@ -94,17 +94,15 @@ function VoiceRoomCardView({
         primary={name}
         href={href}
         leading={<Icon name="Volume2" tone="secondary" />}
-        trailing={
-          <>
-            {youAreHere && (
-              <Pill tone="accent" size="sm">
-                You're here
-              </Pill>
-            )}
-            {action}
-          </>
-        }
+        trailing={action}
       />
+      {youAreHere && (
+        <Stack direction="row" gap="sm">
+          <Pill tone="accent" size="sm">
+            You're here
+          </Pill>
+        </Stack>
+      )}
       {people.length > 0 ? (
         <Stack direction="row" gap="sm">
           <AvatarStack people={stack} size="sm" />
