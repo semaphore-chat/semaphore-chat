@@ -92,6 +92,14 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun aCallWithoutTheMicPermissionOffersToAllowIt() {
+        val listening = VoiceCallModel("Lounge", CallStatus.Connected, emptyList(), muted = true, micAllowed = false)
+        assertEquals("Allow the microphone to speak", micButtonLabel(listening))
+        assertEquals("a moderator's mute still wins", "Muted by a moderator", micButtonLabel(listening.copy(serverMuted = true)))
+        assertEquals("Unmute", micButtonLabel(listening.copy(micAllowed = true)))
+    }
+
+    @Test
     fun descriptionSaysEverythingTrue() {
         assertEquals("Priya", VoiceParticipant("a", "Priya").description())
         assertEquals("You, speaking", VoiceParticipant("a", "Priya", self = true, speaking = true).description())
@@ -149,11 +157,12 @@ class VoiceModelsTest {
             prejoinNote(base.copy(mode = JoinMode.ListenOnly, timedOutUntil = "6:12 PM")),
         )
         assertEquals("You can listen but not speak here", prejoinNote(base.copy(mode = JoinMode.ListenOnly)))
-        assertEquals(
-            "Microphone access is off, so you'll join to listen. You can allow it in Settings.",
-            prejoinNote(base.copy(micDenied = true)),
-        )
+        assertNull("the mic-off line is an alert with an action now", prejoinNote(base.copy(micDenied = true)))
         assertNull(prejoinNote(base.copy(mode = JoinMode.None, micDenied = true)))
+        assertEquals(true, showMicSettingsAlert(base.copy(micDenied = true)))
+        assertEquals(false, showMicSettingsAlert(base))
+        assertEquals("a room that only listens has nothing to allow", false, showMicSettingsAlert(base.copy(mode = JoinMode.ListenOnly, micDenied = true)))
+        assertEquals(false, showMicSettingsAlert(base.copy(mode = JoinMode.None, micDenied = true)))
         assertEquals("You're in “Gaming”. Joining moves you here.", elsewhereNote("Gaming"))
     }
 

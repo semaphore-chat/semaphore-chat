@@ -37,6 +37,7 @@ import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.SpinnerSize
 import app.semaphorechat.android.kit.SurfacePadding
@@ -176,7 +177,11 @@ private fun CallControls(
  * the note under them. Nothing joins by itself: the only join is a press.
  */
 @Composable
-fun ColumnScope.PrejoinContent(model: PrejoinModel, onJoin: (muted: Boolean) -> Unit) {
+fun ColumnScope.PrejoinContent(
+    model: PrejoinModel,
+    onJoin: (muted: Boolean) -> Unit,
+    onOpenSettings: () -> Unit = {},
+) {
     prejoinCountLine(model.people)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
     model.people?.takeIf { it.isNotEmpty() }?.let { people ->
         Column(Modifier.fillMaxWidth().heightIn(max = 152.dp).verticalScroll(rememberScrollState())) {
@@ -209,6 +214,9 @@ fun ColumnScope.PrejoinContent(model: PrejoinModel, onJoin: (muted: Boolean) -> 
                 enabled = model.joiningMuted == null || model.joiningMuted == action.muted,
             )
         }
+        if (showMicSettingsAlert(model)) {
+            Alert(AlertSeverity.Info, MIC_OFF_ALERT, action = AlertAction("Open settings", onOpenSettings))
+        }
         prejoinNote(model)?.let {
             Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
         }
@@ -237,4 +245,19 @@ fun CallEndedNotice(
         onClose = onDismiss,
         modifier = modifier,
     )
+}
+
+/**
+ * "Microphone access is off": shown when the mic button is pressed in a call whose permission the
+ * system will not ask for again. Open settings goes to the app's page there.
+ */
+@Composable
+fun MicSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -> Unit) {
+    Sheet(open = open, onClose = onClose, title = MIC_SETTINGS_TITLE) {
+        Text(MIC_SETTINGS_TEXT, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Button(label = "Open settings", onClick = onOpenSettings, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+            Button(label = "Not now", onClick = onClose, variant = ButtonVariant.Soft, size = ButtonSize.Lg, fullWidth = true)
+        }
+    }
 }

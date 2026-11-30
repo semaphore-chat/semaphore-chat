@@ -1,0 +1,336 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.LoungeText
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import org.junit.runner.RunWith
+import uniffi.semaphore.VoiceStatus
+
+/**
+ * A real voice call on the emulator: the app joins a voice channel through core's LiveKit engine
+ * against the `native/scripts/lk-stack.sh` LiveKit server that
+ * `native/scripts/android-device-test.sh` starts, while a second participant publishes audio into
+ * the same room with `livekit-cli`. The fake server (next to the emulator) mints real tokens for
+ * that server; the room is the voice channel's id.
+ *
+ * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
+ * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
+ *
+ * Publishing needs an audio capture device. When the emulator has none, our MICROPHONE track
+ * never reaches the server within [MIC_WAIT_MS] and the tests are skipped (an assumption that
+ * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
+ * proved nothing about publishing must not look green.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class DeviceVoiceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    // `RECORD_AUDIO` and `BLUETOOTH_CONNECT` are granted by native/scripts/android-device-test.sh
+    // (`adb shell pm grant`) before Gradle installs over its APK, so the join takes the
+    // no-permission-dialog branch the app has when the user has already allowed them.
+
+    private companion object {
+        /** How long our microphone track may take to reach the server once the call is up. */
+        const val MIC_WAIT_MS = 20_000L
+    }
+
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val arguments = InstrumentationRegistry.getArguments()
+
+    private val room = arguments.getString("voiceChannel").orEmpty()
+    private val identity = arguments.getString("voiceIdentity").orEmpty()
+    private val demo = arguments.getString("voiceDemo") ?: "demo"
+    private val liveKit = LiveKitAdmin(
+        arguments.getString("livekitUrl").orEmpty(),
+        arguments.getString("livekitKey").orEmpty(),
+        arguments.getString("livekitSecret").orEmpty(),
+    )
+
+    @Before
+    fun freshStart() {
+        // The engine's own errors are read from logcat below: only this test's.
+        shell("logcat -c")
+        // The prompt would cover the screens this drives: it counts as asked already.
+        context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(NotificationPermission.ASKED, true).commit()
+        // A core of this class's own, with no session left by another test: the sign-in goes
+        // through the screens, and the Lounge opens on the first community (Squad Up's).
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach {
+            File(context.noBackupFilesDir, it).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun joinsRealRoomPublishesAndSubscribes() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            assertEquals(VoiceStatus.CONNECTED, core.voice().status)
+
+            // The second participant is in the room, and the app sees them (the engine subscribed
+            // the room's participants: the demo publishes a microphone track).
+            compose.waitUntil(DeviceSignIn.timeoutMs) {
+                core.voice().participants.any { it.identity == demo }
+            }
+            assertNotNull("LiveKit has our participant", waitForServerParticipant(identity))
+            awaitDemoMic()
+
+            // The subscribe side: the engine holds the demo participant's audio track, subscribed.
+            val session = checkNotNull(SemaphoreHost.current())
+            compose.waitUntil(DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
+            assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
+
+            // The publish side: our microphone, unmuted, as the server sees it.
+            val mic = awaitPublishedMic()
+            assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
+    @Test
+    fun muteVisibleToServer() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            awaitPublishedMic()
+
+            compose.onNode(hasContentDescription("Mute")).performClick()
+            // The control says "Muted" as its state and offers "Unmute" once core holds the mute.
+            compose.waitUntilAtLeastOneExists(mutedControl, DeviceSignIn.timeoutMs)
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().muted }
+            compose.onNode(hasContentDescription("Unmute")).assertExists()
+
+            // The publication is muted at the server, not only in the app's state.
+            val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var muted = false
+            while (System.currentTimeMillis() < deadline && !muted) {
+                muted = LiveKitAdmin.micTrack(waitForServerParticipant(identity))?.optBoolean("muted", false) == true
+                if (!muted) Thread.sleep(250)
+            }
+            assertTrue("LiveKit sees our microphone muted", muted)
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
+    /** Signs in, opens Couch Co-op, joins Squad Up's call and waits for the call screen. */
+    private fun joinSquadUp(server: String): ActivityScenario<MainActivity> {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        compose.waitUntilAtLeastOneExists(hasText(LoungeText.VOICE), DeviceSignIn.timeoutMs)
+        compose.waitUntilAtLeastOneExists(hasText("Squad Up"), DeviceSignIn.timeoutMs)
+        // The first voice room's Join button (Squad Up is above AFK).
+        compose.onAllNodes(hasText("Join") and hasClickAction())[0].performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Join voice"), DeviceSignIn.timeoutMs)
+        compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Connected"), DeviceSignIn.timeoutMs)
+        return scenario
+    }
+
+    /** Leaves through the call screen, checks the service stopped, then closes the activity. */
+    private fun leaveAndClose(scenario: ActivityScenario<MainActivity>) {
+        compose.onNode(hasContentDescription("Leave call")).performClick()
+        compose.waitUntil(DeviceSignIn.timeoutMs) { !CallService.running }
+        val core = SemaphoreHost.current()?.host?.core()
+        if (core != null) {
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.DISCONNECTED }
+        }
+        closeAndAwaitDetach(scenario)
+    }
+
+    private fun waitForServerParticipant(who: String): JSONObject? {
+        val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val found = liveKit.participants(room).firstOrNull { it.optString("identity") == who }
+            if (found != null) return found
+            Thread.sleep(250)
+        }
+        return null
+    }
+
+    /**
+     * Waits, bounded, for the demo participant's MICROPHONE track on the server. The failure says
+     * what LiveKit listed (every participant and its tracks), so a CI failure is diagnosable.
+     */
+    private fun awaitDemoMic() {
+        val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val demoParticipant = liveKit.participants(room).firstOrNull { it.optString("identity") == demo }
+            if (LiveKitAdmin.micTrack(demoParticipant) != null) return
+            Thread.sleep(250)
+        }
+        fail(
+            "the demo participant publishes audio: no MICROPHONE track for '$demo' within ${DeviceSignIn.timeoutMs / 1000}s. " +
+                "LiveKit lists in room $room: ${liveKit.describe(room)}",
+        )
+    }
+
+    /**
+     * Waits, bounded, for our MICROPHONE track to be on the server and returns it. Without one the
+     * emulator has no capture device (or the publish failed): the test is skipped with that
+     * reason and the engine's own error lines, never passed.
+     */
+    private fun awaitPublishedMic(): JSONObject {
+        val deadline = System.currentTimeMillis() + MIC_WAIT_MS
+        while (System.currentTimeMillis() < deadline) {
+            LiveKitAdmin.micTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
+                ?.let { return it }
+            Thread.sleep(250)
+        }
+        assumeTrue(
+            "no MICROPHONE track from $identity reached LiveKit in ${MIC_WAIT_MS / 1000}s: the emulator has no audio " +
+                "capture device, or the publish failed. Engine errors: ${engineErrors()}",
+            false,
+        )
+        error("unreachable: the assumption above always fails")
+    }
+
+    /** The engine's own error lines (the tag `SemaphoreVoice`), as the device logged them. */
+    private fun engineErrors(): String = shell("logcat -d -s SemaphoreVoice:E").trim().ifEmpty { "none logged" }
+
+    /** Runs a device shell command and returns its output (read to the end, so it has finished). */
+    private fun shell(command: String): String {
+        val pfd: ParcelFileDescriptor = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
+    }
+
+    /** The mic control after a mute: its state description is "Muted". */
+    private val mutedControl = SemanticsMatcher("muted microphone") {
+        it.config.getOrNull(SemanticsProperties.StateDescription) == "Muted"
+    }
+
+    private fun requireArgument(name: String): String {
+        val value = arguments.getString(name)
+        assumeTrue("native/scripts/android-device-test.sh passes -e $name", value != null)
+        return value!!
+    }
+
+    /**
+     * Closes the activity and returns only once its window has detached, as DeviceFlowTest does:
+     * the next compose query must not reach the old layout.
+     */
+    private fun closeAndAwaitDetach(scenario: ActivityScenario<MainActivity>) {
+        val detached = java.util.concurrent.CountDownLatch(1)
+        scenario.onActivity { activity ->
+            activity.window.decorView.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) = Unit
+                override fun onViewDetachedFromWindow(v: android.view.View) = detached.countDown()
+            })
+        }
+        scenario.close()
+        check(detached.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "the closed activity's window was never detached" }
+    }
+}
+
+/**
+ * LiveKit's own view of a room, through the Twirp API on the server's HTTP port: who is in it and
+ * whether their microphone is muted. An admin token is signed with the stack's key (HS256), as
+ * `lk room participants list` does.
+ */
+private class LiveKitAdmin(private val url: String, private val key: String, private val secret: String) {
+    private val http = url.replaceFirst("ws://", "http://").replaceFirst("wss://", "https://").trimEnd('/')
+
+    fun participants(room: String): List<JSONObject> {
+        val body = JSONObject().put("room", room).toString()
+        val connection = (URL("$http/twirp/livekit.RoomService/ListParticipants").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer ${adminToken(room)}")
+        }
+        try {
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
+            val array = JSONObject(text).optJSONArray("participants") ?: JSONArray()
+            return (0 until array.length()).map { array.getJSONObject(it) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** What the server lists, for a failure message: each participant, its state and its tracks. */
+    fun describe(room: String): String = runCatching {
+        participants(room).joinToString("; ", prefix = "[", postfix = "]") { p ->
+            val tracks = p.optJSONArray("tracks") ?: JSONArray()
+            val listed = (0 until tracks.length()).joinToString(",") {
+                val t = tracks.getJSONObject(it)
+                "${t.optString("source")}:${t.optString("type")}${if (t.optBoolean("muted", false)) "(muted)" else ""}"
+            }
+            "${p.optString("identity")} ${p.optString("state")} tracks=[$listed]"
+        }
+    }.getOrElse { "unreadable: $it" }
+
+    private fun adminToken(room: String): String {
+        val now = System.currentTimeMillis() / 1000
+        val header = base64("""{"alg":"HS256","typ":"JWT"}""")
+        val claims = base64(
+            """{"iss":"$key","sub":"device-voice-test","nbf":${now - 10},"exp":${now + 300},"video":{"room":"$room","roomAdmin":true}}""",
+        )
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.toByteArray(), "HmacSHA256")) }
+        val signature = Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal("$header.$claims".toByteArray()))
+        return "$header.$claims.$signature"
+    }
+
+    private fun base64(text: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
+
+    companion object {
+        /** The participant's microphone publication, or null when they have not published one. */
+        fun micTrack(participant: JSONObject?): JSONObject? {
+            val tracks = participant?.optJSONArray("tracks") ?: return null
+            return (0 until tracks.length()).map { tracks.getJSONObject(it) }
+                .firstOrNull { it.optString("source") == "MICROPHONE" }
+        }
+    }
+}

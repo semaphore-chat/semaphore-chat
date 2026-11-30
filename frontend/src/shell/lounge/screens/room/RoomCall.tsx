@@ -24,6 +24,8 @@ export interface RoomCallProps {
   stage: VoiceStage;
   /** The room's controls (`RoomControls`). */
   controls: ReactNode;
+  /** The header's connection control (`RoomConnection`); absent in stories that do not show it. */
+  connection?: ReactNode;
   /** The community the room belongs to: the server-mute permission and the profile. */
   communityId: string;
   /** Start with the People Sheet open (stories). */
@@ -87,7 +89,7 @@ function TileSlot({
   );
 }
 
-export function RoomCall({ name, stage, controls, communityId, peopleOpen = false }: RoomCallProps): JSX.Element {
+export function RoomCall({ name, stage, controls, connection, communityId, peopleOpen = false }: RoomCallProps): JSX.Element {
   const [open, setOpen] = useState(peopleOpen);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const { focus, strip, grid, people } = stage;
@@ -131,6 +133,7 @@ export function RoomCall({ name, stage, controls, communityId, peopleOpen = fals
         </Text>
       </Stack>
       {people.youAreHere && <Pill tone="accent">{"You're here"}</Pill>}
+      {connection}
       <IconButton icon="Users" label={`Show people, ${count}`} onClick={() => setOpen(true)} />
     </>
   );

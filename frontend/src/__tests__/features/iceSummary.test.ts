@@ -7,7 +7,7 @@ const report = (stats: Stat[]) => new Map(stats.map((s) => [s.id, s])) as unknow
 
 const directUdp = report([
   { id: 'T1', type: 'transport', selectedCandidatePairId: 'CP1' },
-  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded' },
+  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded', currentRoundTripTime: 0.042 },
   { id: 'CP2', type: 'candidate-pair', localCandidateId: 'L2', remoteCandidateId: 'R1', state: 'failed' },
   { id: 'L1', type: 'local-candidate', candidateType: 'srflx', protocol: 'udp' },
   { id: 'L2', type: 'local-candidate', candidateType: 'host', protocol: 'udp' },
@@ -21,18 +21,31 @@ const relayedTls = report([
   { id: 'R1', type: 'remote-candidate', candidateType: 'host', protocol: 'udp' },
 ]);
 
+// Firefox leaves currentRoundTripTime off the candidate pair and reports it per stream instead.
+const firefoxRtt = report([
+  { id: 'T1', type: 'transport', selectedCandidatePairId: 'CP1' },
+  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded' },
+  { id: 'L1', type: 'local-candidate', candidateType: 'srflx', protocol: 'udp' },
+  { id: 'R1', type: 'remote-candidate', candidateType: 'host', protocol: 'udp' },
+  { id: 'RIR1', type: 'remote-inbound-rtp', kind: 'audio', roundTripTime: 0.0374 },
+]);
+
 describe('summarizeIceStats', () => {
   it('reads the selected pair from the transport', () => {
     expect(summarizeIceStats(directUdp)).toEqual({
-      selected: { localType: 'srflx', remoteType: 'host', protocol: 'udp', relayProtocol: undefined },
+      selected: { localType: 'srflx', remoteType: 'host', protocol: 'udp', relayProtocol: undefined, rttMs: 42 },
       localCandidateTypes: ['srflx', 'host'],
     });
   });
 
   it('falls back to the nominated, succeeded pair, and reports a TURN relay over TLS', () => {
     const summary = summarizeIceStats(relayedTls);
-    expect(summary?.selected).toEqual({ localType: 'relay', remoteType: 'host', protocol: 'udp', relayProtocol: 'tls' });
+    expect(summary?.selected).toEqual({ localType: 'relay', remoteType: 'host', protocol: 'udp', relayProtocol: 'tls', rttMs: undefined });
     expect(summary?.localCandidateTypes).toContain('relay');
+  });
+
+  it("falls back to the transport's remote-inbound-rtp when the pair has no round-trip time (Firefox)", () => {
+    expect(summarizeIceStats(firefoxRtt)?.selected?.rttMs).toBe(37);
   });
 
   it('has no selected pair when ICE never connected', () => {

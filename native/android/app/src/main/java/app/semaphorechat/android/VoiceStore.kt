@@ -1,0 +1,728 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.Context
+import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.JoinAction
+import app.semaphorechat.android.screens.JoinMode
+import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.voice.AudioOutput
+import app.semaphorechat.android.voice.AudioOutputs
+import java.text.DateFormat
+import java.util.Date
+import app.semaphorechat.android.kit.UiDispatcher
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.launch
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.ViewKey
+import uniffi.semaphore.VoiceEnded
+import uniffi.semaphore.VoiceJoinMode
+import uniffi.semaphore.VoiceJoinOptions
+import uniffi.semaphore.VoicePreJoinView
+import uniffi.semaphore.VoiceRoom
+import uniffi.semaphore.VoiceStatus
+import uniffi.semaphore.VoiceView
+
+/**
+ * The voice commands the store makes: core in the app, a fake in `VoiceStoreTest`. A tiny surface,
+ * so the join, leave and retry rules are a JVM test without the FFI or a room.
+ */
+interface VoiceCore {
+    fun view(): VoiceView
+
+    fun prejoin(communityId: String, channelId: String): VoicePreJoinView
+
+    suspend fun join(channelId: String, options: VoiceJoinOptions)
+
+    suspend fun leave()
+
+    suspend fun setMuted(muted: Boolean)
+
+    suspend fun setDeafened(deafened: Boolean)
+
+    suspend fun refreshPresence()
+}
+
+/** [VoiceCore] over the generated [SemaphoreCore]. */
+class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
+    override fun view(): VoiceView = core.voice()
+
+    override fun prejoin(communityId: String, channelId: String): VoicePreJoinView =
+        core.voicePrejoin(communityId, channelId)
+
+    override suspend fun join(channelId: String, options: VoiceJoinOptions) =
+        core.joinVoiceWith(channelId, options)
+
+    override suspend fun leave() = core.leaveVoice()
+
+    override suspend fun setMuted(muted: Boolean) = core.setMuted(muted)
+
+    override suspend fun setDeafened(deafened: Boolean) = core.setDeafened(deafened)
+
+    override suspend fun refreshPresence() = core.refreshVoicePresence()
+}
+
+/**
+ * What a call needs from Android: the foreground service that keeps it alive, and what the system
+ * said about the microphone. The app's is [AndroidCallPlatform]; the tests' is a fake.
+ */
+interface CallPlatform {
+    /** Starts the service and returns whether a start was issued (Android may refuse one). */
+    suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean
+
+    suspend fun stop()
+
+    suspend fun updateMuted(muted: Boolean)
+
+    /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
+    val micDowngraded: StateFlow<Boolean>
+
+    companion object {
+        /** A platform with no call service: the tests that do not start one. */
+        val None = object : CallPlatform {
+            override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean) = false
+            override suspend fun stop() = Unit
+            override suspend fun updateMuted(muted: Boolean) = Unit
+            override val micDowngraded: StateFlow<Boolean> = MutableStateFlow(false)
+        }
+    }
+}
+
+/** [CallPlatform] over [CallService] and this process (the app's one). */
+class AndroidCallPlatform(private val context: Context) : CallPlatform {
+    /** On the main thread, while the activity is visible (the store calls it from the join press). */
+    override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean =
+        withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted) }
+
+    // All three go through the main thread one at a time (the store awaits each), so a start, a
+    // stop and a mute update cannot reorder.
+    override suspend fun stop() = withContext(UiDispatcher) { CallService.stop(context) }
+
+    override suspend fun updateMuted(muted: Boolean) = withContext(UiDispatcher) { CallService.update(context, muted) }
+
+    override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
+}
+
+/**
+ * Where a call's audio can play ([AudioOutputs] over the room's own audio handler), behind
+ * functions so the store's tests need no SDK.
+ */
+class VoiceOutputs(
+    private val availableDevices: () -> List<AudioOutput>,
+    private val selectedDevice: () -> AudioOutput?,
+    private val choose: (AudioOutput) -> Unit,
+) {
+    fun available(): List<AudioOutputOption> =
+        availableDevices().map { AudioOutputOption(outputId(it.kind), it.kind.toKit(), it.label) }
+
+    fun selectedId(): String? = selectedDevice()?.kind?.let(::outputId)
+
+    fun select(id: String) {
+        availableDevices().firstOrNull { outputId(it.kind) == id }?.let(choose)
+    }
+
+    companion object {
+        val None = VoiceOutputs({ emptyList() }, { null }, {})
+
+        fun of(outputs: AudioOutputs?): VoiceOutputs =
+            if (outputs == null) None else VoiceOutputs(outputs::available, outputs::selected, outputs::select)
+    }
+}
+
+private fun outputId(kind: app.semaphorechat.android.voice.AudioOutputKind): String = kind.name.lowercase()
+
+private fun app.semaphorechat.android.voice.AudioOutputKind.toKit(): AudioOutputKind = when (this) {
+    app.semaphorechat.android.voice.AudioOutputKind.BLUETOOTH -> AudioOutputKind.Bluetooth
+    app.semaphorechat.android.voice.AudioOutputKind.WIRED -> AudioOutputKind.Wired
+    app.semaphorechat.android.voice.AudioOutputKind.SPEAKER -> AudioOutputKind.Speaker
+    app.semaphorechat.android.voice.AudioOutputKind.EARPIECE -> AudioOutputKind.Earpiece
+}
+
+/** A room the app knows by its two ids: a channel's community and the channel. */
+data class VoiceRoomRef(val communityId: String?, val channelId: String)
+
+/** The call that ended on its own, with what core needs to join it again. */
+data class EndedCall(val model: CallEndedModel, val room: VoiceRoomRef, val options: VoiceJoinOptions)
+
+/** The permissions a join asks for: the mic always, Bluetooth where the OS has it (API 31+). */
+const val VOICE_RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+const val VOICE_BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
+
+fun voicePermissions(sdk: Int): List<String> =
+    listOf(VOICE_RECORD_AUDIO) + if (sdk >= 31) listOf(VOICE_BLUETOOTH_CONNECT) else emptyList()
+
+/**
+ * What the device says about the permissions a join asks for. [permanentlyDenied] is the
+ * microphone's: it was asked before and the system will no longer show its dialog.
+ */
+data class VoicePermissionState(
+    val micGranted: Boolean,
+    val bluetoothGranted: Boolean,
+    val permanentlyDenied: Boolean,
+) {
+    /** The sheet offers only "Join to listen": the mic is off and the system won't ask again. */
+    val micDenied: Boolean get() = !micGranted && permanentlyDenied
+}
+
+/**
+ * What the app remembers about refused microphone requests, kept in prefs. [asked]: a request was
+ * made while the mic was not granted. [permanent]: the system showed its dialog (or would not)
+ * and `shouldShowRequestPermissionRationale` was false right after the refusal, so it will not
+ * ask again. Dismissing the dialog with Back is not that, so it does not set [permanent].
+ */
+data class MicDenial(val asked: Boolean = false, val permanent: Boolean = false)
+
+/** The app is about to request the mic: only a request made while it is not granted counts as asked. */
+fun micDenialOnRequest(state: MicDenial, micGranted: Boolean): MicDenial =
+    if (micGranted) state else state.copy(asked = true)
+
+/** The dialog answered. Granted clears everything; a refusal with no rationale left is permanent. */
+fun micDenialOnAnswer(state: MicDenial, micGranted: Boolean, showRationale: Boolean): MicDenial = when {
+    micGranted -> MicDenial()
+    state.asked && !showRationale -> state.copy(permanent = true)
+    else -> state
+}
+
+/** What the mic button of a call does. */
+enum class MicButtonAction { Mute, Ask, OpenSettings }
+
+/** A call with a mic mutes; one without asks, or points to Settings when the system will not ask. */
+fun micButtonAction(micAllowed: Boolean, permanentlyDenied: Boolean): MicButtonAction = when {
+    micAllowed -> MicButtonAction.Mute
+    permanentlyDenied -> MicButtonAction.OpenSettings
+    else -> MicButtonAction.Ask
+}
+
+/** What a join button press does. */
+sealed interface VoiceJoinDecision {
+    /** Join now; the permissions are as wanted. */
+    data class Join(val muted: Boolean, val micAllowed: Boolean) : VoiceJoinDecision
+
+    /** Ask for the permissions first; the answer comes back through [VoiceStore.permissionResult]. */
+    data object RequestPermissions : VoiceJoinDecision
+
+    /** Join listening only (muted, no microphone): the room only lets us listen, or the mic was refused for good. */
+    data object ListenOnly : VoiceJoinDecision
+}
+
+/**
+ * The one decision a pressed join button makes. A room that only lets you listen, or a microphone
+ * the system will not ask about again, joins listening only. Otherwise the permissions are asked
+ * for until the microphone and (on API 31+) Bluetooth are granted; a refused Bluetooth changes
+ * nothing after the ask, since the system routes the audio as it would for a phone call, and the
+ * answer comes back through [VoiceStore.permissionResult] rather than asking again.
+ */
+fun voiceJoinDecision(mode: JoinMode, permissions: VoicePermissionState, muted: Boolean): VoiceJoinDecision = when {
+    mode == JoinMode.ListenOnly -> VoiceJoinDecision.ListenOnly
+    permissions.micGranted && permissions.bluetoothGranted -> VoiceJoinDecision.Join(muted, micAllowed = true)
+    permissions.micGranted || !permissions.permanentlyDenied -> VoiceJoinDecision.RequestPermissions
+    else -> VoiceJoinDecision.ListenOnly
+}
+
+/** The call bar shows on every screen but the call's own, while a call is up. */
+fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean = call != null && route !is Route.Voice
+
+fun callStatus(status: VoiceStatus): CallStatus = when (status) {
+    VoiceStatus.DISCONNECTED -> CallStatus.Disconnected
+    VoiceStatus.CONNECTING -> CallStatus.Connecting
+    VoiceStatus.CONNECTED -> CallStatus.Connected
+    VoiceStatus.RECONNECTING -> CallStatus.Reconnecting
+}
+
+private fun joinMode(mode: VoiceJoinMode): JoinMode = when (mode) {
+    VoiceJoinMode.NONE -> JoinMode.None
+    VoiceJoinMode.LISTEN_ONLY -> JoinMode.ListenOnly
+    VoiceJoinMode.FULL -> JoinMode.Full
+}
+
+private fun personName(displayName: String?, username: String): String =
+    displayName?.takeIf { it.isNotBlank() } ?: username
+
+/**
+ * Core's call as the in-call screen draws it (the adapter PR 4a's models were waiting for). Null
+ * when no call is up: a disconnected view, or one with no room yet. Self comes first, as the
+ * grid and the "speaking" line expect.
+ */
+fun voiceCallModel(
+    view: VoiceView,
+    roomName: String,
+    output: AudioOutputKind? = null,
+    micAllowed: Boolean = true,
+): VoiceCallModel? {
+    if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
+    val participants = view.participants
+        .map { participant ->
+            VoiceParticipant(
+                id = participant.user.id,
+                name = personName(participant.user.displayName, participant.user.username),
+                self = participant.isSelf,
+                speaking = participant.speaking,
+                muted = participant.muted,
+                deafened = participant.deafened,
+                serverMuted = participant.serverMuted,
+            )
+        }
+        .sortedBy { if (it.self) 0 else 1 }
+    return VoiceCallModel(
+        roomName = roomName,
+        status = callStatus(view.status),
+        participants = participants,
+        muted = view.muted,
+        deafened = view.deafened,
+        serverMuted = view.serverMuted,
+        reconnectAttempt = view.reconnectAttempt?.toInt(),
+        error = view.error,
+        output = output,
+        micAllowed = micAllowed,
+    )
+}
+
+/** The call that ended, as the notice draws it; the room's name is the one the app last knew. */
+fun voiceEndedModel(ended: VoiceEnded, roomName: String): CallEndedModel =
+    CallEndedModel(roomName = roomName, whileReconnecting = ended.whileReconnecting)
+
+/** The room ids core names for a call (a channel call; DM calls have no Android screen yet). */
+fun voiceRoomRef(room: VoiceRoom, communityId: String?): VoiceRoomRef? = when (room) {
+    is VoiceRoom.Channel -> VoiceRoomRef(room.communityId ?: communityId, room.channelId)
+    is VoiceRoom.Dm -> null
+}
+
+/**
+ * Core's pre-join as the sheet draws it. [people] is `null` until the presence read has come
+ * back; `users` is what it holds meanwhile (the fake server and the server agree it is empty).
+ */
+fun prejoinModel(
+    view: VoicePreJoinView,
+    micDenied: Boolean,
+    time: (Long) -> String = { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) },
+): PrejoinModel {
+    val loaded = when (view.state) {
+        LoadState.Ready, is LoadState.Failed -> true
+        LoadState.Loading -> false
+    }
+    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username)) } else null
+    return PrejoinModel(
+        roomName = view.channelName,
+        people = people,
+        mode = joinMode(view.mode),
+        micDenied = micDenied,
+        timedOutUntil = view.timedOutUntilMs?.let(time),
+        elsewhere = view.connectedElsewhere,
+    )
+}
+
+/**
+ * The app's voice state over core: this call, the pre-join sheet, the call that ended, and the
+ * controls that drive core. Core's `ViewChanged(Voice)` re-reads its view; every command re-reads
+ * after it returns, so the screens and the notification agree with core at once.
+ *
+ * Core is the truth: mute, deafen, the join mode and the call's end are all read back from it
+ * rather than guessed here.
+ *
+ * Threads: the store's state is touched only on [dispatcher], one thread at a time. Public
+ * methods launch onto it instead of mutating inline, so the UI (main), core's events and the
+ * call service's callbacks never race on it. The flows it exposes are safe to read anywhere.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class VoiceStore(
+    private val core: VoiceCore,
+    events: Flow<CoreEvent>,
+    scope: CoroutineScope,
+    private val platform: CallPlatform = CallPlatform.None,
+    private val outputs: VoiceOutputs = VoiceOutputs.None,
+    private val voiceHost: VoiceHost = VoiceHost(scope) { },
+    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    /** Whether the app is visible: a foreground service may be started only then. */
+    private val inForeground: () -> Boolean = { true },
+) {
+    private val work: CoroutineScope = scope + dispatcher
+
+    private val callState = MutableStateFlow<VoiceCallModel?>(null)
+    private val endedState = MutableStateFlow<EndedCall?>(null)
+    private val prejoinState = MutableStateFlow<PrejoinModel?>(null)
+    private val joinErrorState = MutableStateFlow<String?>(null)
+
+    val call: StateFlow<VoiceCallModel?> = callState.asStateFlow()
+    val ended: StateFlow<EndedCall?> = endedState.asStateFlow()
+
+    /** The sheet's model, or null while it is closed (or the join it started is on its way). */
+    val prejoin: StateFlow<PrejoinModel?> = prejoinState.asStateFlow()
+    val joinError: StateFlow<String?> = joinErrorState.asStateFlow()
+    val micDowngraded: StateFlow<Boolean> get() = platform.micDowngraded
+
+    /** Where a joined (or retried) call opens: the app pushes `Route.Voice`. */
+    @Volatile
+    var onJoined: (VoiceRoomRef) -> Unit = {}
+
+    private var prejoinRoom: VoiceRoomRef? = null
+
+    @Volatile
+    private var currentRoom: VoiceRoomRef? = null
+
+    /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
+    private var callRoomName = ""
+    private var lastMicAllowed = true
+    private var joining = false
+
+    /** The join a sheet button asked for, waiting on the permission dialog (survives a rotation). */
+    private var pendingJoinMuted: Boolean? = null
+
+    /** The mic button asked for the permission in a listen-only call. */
+    private var pendingMic = false
+
+    /** The ended notice the user dismissed: a re-read of the same view does not bring it back. */
+    private var dismissed: EndedCall? = null
+
+    /** A service start the app was not visible for: made at the next foreground, if the call is up. */
+    private var deferredStart: ServiceStart? = null
+
+    private data class ServiceStart(val room: String, val micAllowed: Boolean, val muted: Boolean)
+
+    /** What the last read said the notification should show (so it is updated only on changes). */
+    private var notifiedMuted: Boolean? = null
+
+    /** Whether the last read saw a call up: only then does losing it stop the service. */
+    private var inCall = false
+
+    /** Whether a [CallService] start was issued for the current call (stopped once, when it goes). */
+    private var serviceUp = false
+
+    init {
+        voiceHost.follow(events, { core.view().status })
+        work.launch {
+            events.filterIsInstance<CoreEvent.ViewChanged>()
+                .filter { it.view == ViewKey.Voice }
+                .collect { refresh() }
+        }
+        work.launch { refresh() }
+    }
+
+    /** The room the app is in, for the call bar to open and for a retry. */
+    fun currentRoom(): VoiceRoomRef? = currentRoom
+
+    /**
+     * Opens the pre-join sheet for a voice channel, reading core's pre-join now. [micDenied] is
+     * [VoicePermissionState.micDenied]: false until the system says it won't ask again, so a
+     * first call offers the full join and asks on the press.
+     */
+    fun openPrejoin(communityId: String, channelId: String, micDenied: Boolean) {
+        work.launch {
+            joinErrorState.value = null
+            prejoinRoom = VoiceRoomRef(communityId, channelId)
+            val view = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
+            prejoinState.value = prejoinModel(view, micDenied)
+        }
+    }
+
+    /** The sheet closed. A join already on its way still finishes and opens the call. */
+    fun dismissPrejoin() {
+        work.launch {
+            if (joining) return@launch
+            prejoinState.value = null
+            prejoinRoom = null
+            joinErrorState.value = null
+        }
+    }
+
+    /**
+     * A join button was pressed: decides with [voiceJoinDecision] and, for a join, starts it.
+     * Returns the decision; [VoiceJoinDecision.RequestPermissions] means the caller shows the
+     * permission dialog (the choice is kept here until [permissionResult]).
+     */
+    fun pressJoin(muted: Boolean, permissions: VoicePermissionState): VoiceJoinDecision {
+        val sheet = prejoinState.value
+        val decision = voiceJoinDecision(sheet?.mode ?: JoinMode.None, permissions, muted)
+        when (decision) {
+            is VoiceJoinDecision.Join -> joinPrejoin(decision.muted, decision.micAllowed)
+            VoiceJoinDecision.ListenOnly -> joinPrejoin(muted = true, micAllowed = false)
+            VoiceJoinDecision.RequestPermissions -> requestJoin(muted)
+        }
+        return decision
+    }
+
+    /** Keeps the join the pressed button asked for while the permission dialog is up. */
+    fun requestJoin(muted: Boolean) {
+        work.launch { pendingJoinMuted = muted }
+    }
+
+    /** The mic button of a listen-only call asked for the microphone permission. */
+    fun requestMic() {
+        work.launch { pendingMic = true }
+    }
+
+    /**
+     * The permission dialog answered. A pending join starts: with the mic when [micGranted],
+     * listening only otherwise. A pending mic request turns the mic on when granted. An answer
+     * with nothing pending (a dialog the store did not ask for) does nothing.
+     */
+    fun permissionResult(micGranted: Boolean) {
+        work.launch {
+            val muted = pendingJoinMuted
+            if (muted != null) {
+                pendingJoinMuted = null
+                if (micGranted) join(muted, micAllowed = true) else join(muted = true, micAllowed = false)
+                return@launch
+            }
+            if (pendingMic) {
+                pendingMic = false
+                if (micGranted) enableMic()
+            }
+        }
+    }
+
+    /** The join a sheet button starts. */
+    fun joinPrejoin(muted: Boolean, micAllowed: Boolean) {
+        work.launch { join(muted, micAllowed) }
+    }
+
+    private suspend fun join(muted: Boolean, micAllowed: Boolean) {
+        val room = prejoinRoom ?: return
+        if (joining) return
+        joining = true
+        val name = prejoinState.value?.roomName.orEmpty()
+        joinErrorState.value = null
+        endedState.value = null
+        dismissed = null
+        prejoinState.value = prejoinState.value?.copy(joiningMuted = muted)
+        val previous = callRoomName to lastMicAllowed
+        callRoomName = name
+        lastMicAllowed = micAllowed
+        // The service first, from the press (the app is visible), so the call is kept alive and
+        // core stays connected for the whole connect.
+        startService(name, micAllowed, muted)
+        val result = runCatching { core.join(room.channelId, VoiceJoinOptions(muted = muted, deafened = false)) }
+        joining = false
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            callRoomName = previous.first
+            lastMicAllowed = previous.second
+            joinErrorState.value = failure.message ?: "Couldn't join the call."
+            prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
+            refresh()
+            // Another call may still be up (the join failed before leaving it): keep its service.
+            if (callState.value == null) stopService()
+            return
+        }
+        currentRoom = room
+        prejoinState.value = null
+        prejoinRoom = null
+        notifiedMuted = null
+        refresh()
+        // The call ended before this read: no service and no call screen for a call that is gone.
+        if (callState.value == null) {
+            stopService()
+            return
+        }
+        onJoined(room)
+    }
+
+    /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. */
+    fun toggleMute() {
+        work.launch {
+            val view = core.view()
+            if (!view.muted && view.serverMuted) return@launch
+            runCatching { core.setMuted(!view.muted) }
+            refresh()
+        }
+    }
+
+    /** Deafen or undeafen: core mutes the mic with it, and the server hears of it too. */
+    fun toggleDeafen() {
+        work.launch {
+            val deafened = core.view().deafened
+            runCatching { core.setDeafened(!deafened) }
+            refresh()
+        }
+    }
+
+    /** Leave the call: core leaves the room, and the call service stops with it. */
+    fun leave() {
+        work.launch {
+            prejoinState.value = null
+            prejoinRoom = null
+            deferredStart = null
+            runCatching { core.leave() }
+            refresh()
+            stopService()
+        }
+    }
+
+    /** Retry a call that ended on its own, as core said it was left (same mute, same deafen). */
+    fun retry() {
+        work.launch {
+            val ended = endedState.value ?: return@launch
+            endedState.value = null
+            dismissed = null
+            joinErrorState.value = null
+            if (joining) return@launch
+            joining = true
+            val previousName = callRoomName
+            callRoomName = ended.model.roomName
+            // Only while the app is visible; in the background it waits for the next foreground.
+            startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
+            val result = runCatching { core.join(ended.room.channelId, ended.options) }
+            joining = false
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                callRoomName = previousName
+                joinErrorState.value = failure.message ?: "Couldn't join the call."
+                refresh()
+                if (callState.value == null) stopService()
+                return@launch
+            }
+            currentRoom = ended.room
+            notifiedMuted = null
+            refresh()
+            if (callState.value == null) {
+                stopService()
+                return@launch
+            }
+            onJoined(ended.room)
+        }
+    }
+
+    /** The app came to the foreground: a service start it had to put off is made now. */
+    fun foregrounded() {
+        work.launch {
+            val start = deferredStart ?: return@launch
+            deferredStart = null
+            if (callState.value != null) startService(start.room, start.micAllowed, start.muted)
+        }
+    }
+
+    fun dismissEnded() {
+        work.launch {
+            dismissed = endedState.value ?: dismissed
+            endedState.value = null
+        }
+    }
+
+    fun dismissJoinError() {
+        work.launch { joinErrorState.value = null }
+    }
+
+    /** The outputs the phone offers now (an empty list while the room's audio handler is idle). */
+    fun audioOutputs(): List<AudioOutputOption> = outputs.available()
+
+    fun selectedOutputId(): String? = outputs.selectedId()
+
+    fun selectOutput(option: AudioOutputOption) {
+        outputs.select(option.id)
+        // The read of core's view is an FFI call: not on the caller's (main) thread.
+        work.launch { refresh() }
+    }
+
+    /** The signed-in session ended: no call outlives it. */
+    fun sessionEnded() {
+        work.launch {
+            stopService()
+            prejoinState.value = null
+            prejoinRoom = null
+            endedState.value = null
+            dismissed = null
+            joinErrorState.value = null
+            pendingJoinMuted = null
+            pendingMic = false
+            currentRoom = null
+            refresh()
+        }
+    }
+
+    /**
+     * Starts [CallService] for the call, while the app is visible; otherwise the start waits for
+     * [foregrounded]. [serviceUp] is true only once a start was issued.
+     */
+    private suspend fun startService(room: String, micAllowed: Boolean, muted: Boolean) {
+        if (!inForeground()) {
+            deferredStart = ServiceStart(room, micAllowed, muted)
+            return
+        }
+        deferredStart = null
+        if (platform.start(room, micAllowed, muted)) serviceUp = true
+    }
+
+    /** The mic permission came in a listen-only call: the service takes the mic type and the mic goes on. */
+    private suspend fun enableMic() {
+        if (callState.value == null) return
+        lastMicAllowed = true
+        startService(callRoomName, micAllowed = true, muted = false)
+        runCatching { core.setMuted(false) }
+        refresh()
+    }
+
+    /** Stops [CallService] once: a call ending sees several reads, and it stops once. */
+    private suspend fun stopService() {
+        deferredStart = null
+        if (!serviceUp) return
+        serviceUp = false
+        platform.stop()
+    }
+
+    /**
+     * Reads core's view, the call in it and the call that ended, and stops the service once no
+     * call is up. The notification follows the mute core holds.
+     */
+    private suspend fun refresh() {
+        val view = core.view()
+        val communityId = currentRoom?.communityId
+        val room = view.room?.let { voiceRoomRef(it, communityId) }
+        val output = outputs.selectedId()?.let { id ->
+            when (id) {
+                "bluetooth" -> AudioOutputKind.Bluetooth
+                "wired" -> AudioOutputKind.Wired
+                "earpiece" -> AudioOutputKind.Earpiece
+                else -> AudioOutputKind.Speaker
+            }
+        }
+        // A room that lets us only listen has no mic to ask the permission for.
+        val micAllowed = lastMicAllowed || !view.local.maySpeak
+        callState.value = voiceCallModel(view, callRoomName, output, micAllowed)
+        if (view.status == VoiceStatus.DISCONNECTED) {
+            if (inCall) stopService()
+            inCall = false
+            val ended = view.ended?.let { ended ->
+                val ref = voiceRoomRef(ended.room, communityId) ?: return@let null
+                EndedCall(voiceEndedModel(ended, callRoomName), ref, ended.options)
+            }
+            // A notice the user dismissed stays dismissed while core still holds the same ending.
+            endedState.value = ended?.takeIf { it != dismissed }
+            currentRoom = null
+            notifiedMuted = null
+        } else {
+            inCall = true
+            dismissed = null
+            val muted = view.muted
+            if (muted != notifiedMuted) {
+                notifiedMuted = muted
+                platform.updateMuted(muted)
+            }
+            if (room != null) currentRoom = room
+        }
+    }
+}

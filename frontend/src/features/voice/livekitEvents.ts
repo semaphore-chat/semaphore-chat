@@ -113,6 +113,8 @@ export const PARTICIPANT_EVENT = {
     'participantPermissionsChanged' satisfies `${ParticipantEvent.ParticipantPermissionsChanged}`,
   LocalTrackPublished: 'localTrackPublished' satisfies `${ParticipantEvent.LocalTrackPublished}`,
   LocalTrackUnpublished: 'localTrackUnpublished' satisfies `${ParticipantEvent.LocalTrackUnpublished}`,
+  ConnectionQualityChanged:
+    'connectionQualityChanged' satisfies `${ParticipantEvent.ConnectionQualityChanged}`,
 } as const;
 
 // ---- Publish permissions (protobuf `TrackSource`, numeric) ----

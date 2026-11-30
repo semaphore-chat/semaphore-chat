@@ -23,12 +23,21 @@ import type { Channel } from '../../../../types/channel.type';
 import type { LoungeScreenProps } from '../../screen';
 import { useRouteChannel } from '../chat/channelTitle';
 import { RoomCall } from './RoomCall';
+import { RoomConnection } from './RoomConnection';
 import { RoomControls } from './RoomControls';
 import { RoomPreJoin } from './RoomPreJoin';
 
 function ConnectedCall({ channel, communityId, joining }: { channel: Channel; communityId: string; joining: boolean }): JSX.Element {
   const stage = useVoiceStage(channel);
-  return <RoomCall name={channel.name} stage={stage} controls={<RoomControls joining={joining} />} communityId={communityId} />;
+  return (
+    <RoomCall
+      name={channel.name}
+      stage={stage}
+      controls={<RoomControls joining={joining} />}
+      connection={<RoomConnection />}
+      communityId={communityId}
+    />
+  );
 }
 
 function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channel; communityId: string; rejoining: boolean }): JSX.Element {

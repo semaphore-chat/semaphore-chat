@@ -251,11 +251,11 @@ open class CallService : Service() {
         }
 
         /**
-         * Starts it for [room]. Call only while the app is visible (Android refuses a foreground
+         * Starts it for [room] and returns whether a start was issued. Call only while the app is visible (Android refuses a foreground
          * service started from the background). No notification-permission check: the service
          * runs either way; the notification is what the permission hides.
          */
-        fun start(context: Context, room: String, micAllowed: Boolean, muted: Boolean = false) {
+        fun start(context: Context, room: String, micAllowed: Boolean, muted: Boolean = false): Boolean {
             starting = true
             try {
                 ContextCompat.startForegroundService(
@@ -265,9 +265,11 @@ open class CallService : Service() {
                         .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
                         .putExtra(EXTRA_MUTED, muted),
                 )
+                return true
             } catch (refused: IllegalStateException) {
                 starting = false
                 Log.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+                return false
             }
         }
 

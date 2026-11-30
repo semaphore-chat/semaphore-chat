@@ -4,7 +4,22 @@
 #   native/scripts/lk-stack.sh up [<udp ports, default 200>]
 #   native/scripts/lk-stack.sh down
 #   native/scripts/lk-stack.sh url           # ws:// address, reachable from containers and the host
+#   native/scripts/lk-stack.sh key           # the API key tokens are signed with
+#   native/scripts/lk-stack.sh secret        # its secret (the device test mints an admin token)
+#   native/scripts/lk-stack.sh join-demo <room> [<identity, default demo>]
+#                                            # a participant publishing call-tone.ogg as its mic,
+#                                            # left joined until down
 #   native/scripts/lk-stack.sh measure <publishers> <subscribers>
+#
+# LK_STACK_NAME names the containers (default native-spike-livekit); the Android device test sets
+# a per-checkout one so parallel checkouts do not remove each other's server.
+#
+# native/fixtures/media/call-tone.ogg is a generated 5-minute mono 48 kHz Opus tone (440 Hz sine,
+# ~6 kb/s, ~210 KB). To regenerate it, from the repository root:
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/native/fixtures/media:/out" --entrypoint ffmpeg \
+#     linuxserver/ffmpeg:version-7.1-cli -hide_banner -y \
+#     -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=300" \
+#     -ac 1 -c:a libopus -b:a 6k -application voip /out/call-tone.ogg
 #
 # Why not the voice-e2e compose stack: it brings up the whole app, and its host overlay
 # publishes fixed ports. A rig that only needs media gets this instead. Nothing is
@@ -45,7 +60,28 @@ up() {
   return 1
 }
 
-down() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+down() { docker rm -f "$NAME" "$NAME-demo" >/dev/null 2>&1 || true; }
+
+# A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
+# microphone and keeps the room, and the five-minute tone outlasts a device test.
+join-demo() {
+  local room="${1:?room}" who="${2:-demo}"
+  docker rm -f "$NAME-demo" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME-demo" --network semaphore-test \
+    -v "$ROOT/native/fixtures/media:/fixtures:ro" "$CLI_IMAGE" \
+    --url "ws://$NAME:7880" --api-key "$KEY" --api-secret "$SECRET" \
+    room join --identity "$who" --publish /fixtures/call-tone.ogg "$room" >/dev/null
+  # Joined means it is in the room before the caller's test looks for it; a CLI that exits (a
+  # missing file, a refused join) is reported now, not as a test timeout later.
+  for _ in $(seq 1 40); do
+    docker logs "$NAME-demo" 2>&1 | grep -q 'connected to room' && return 0
+    docker ps --filter "name=$NAME-demo" --format '{{.Names}}' | grep -q . || break
+    sleep 0.25
+  done
+  docker logs "$NAME-demo" >&2 || true
+  echo "lk-stack: the demo participant did not join $room" >&2
+  return 1
+}
 
 lk() {
   docker run --rm --network semaphore-test "$CLI_IMAGE" \
@@ -108,6 +144,9 @@ case "${1:-}" in
   up) shift; up "$@" ;;
   down) down ;;
   url) echo "ws://$(ip_of):7880" ;;
+  key) echo "$KEY" ;;
+  secret) echo "$SECRET" ;;
+  join-demo) shift; join-demo "$@" ;;
   measure) shift; measure "$@" ;;
-  *) sed -n '2,6p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac

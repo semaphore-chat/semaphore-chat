@@ -36,6 +36,11 @@ data class VoiceCallModel(
     val error: String? = null,
     /** Where audio plays now; `null` hides nothing, it only picks the output button's name. */
     val output: AudioOutputKind? = null,
+    /**
+     * The device lets the call use the microphone. False for a call joined listening only
+     * because the permission was refused: the mic button then asks for it.
+     */
+    val micAllowed: Boolean = true,
 )
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
@@ -60,9 +65,13 @@ data class PrejoinModel(
 /** The mic is off: a moderator muted you, or you muted yourself. Deafening does not mute it. */
 fun micOff(model: VoiceCallModel): Boolean = model.muted || model.serverMuted
 
+/** The mic button's name while the call has no microphone permission: pressing asks for it. */
+const val MIC_PERMISSION_LABEL = "Allow the microphone to speak"
+
 /** The mic button's accessible name: "Unmute" only where a press turns the mic back on. */
 fun micButtonLabel(model: VoiceCallModel): String = when {
     model.serverMuted -> "Muted by a moderator"
+    !model.micAllowed -> MIC_PERMISSION_LABEL
     model.muted -> "Unmute"
     else -> "Mute"
 }
@@ -128,9 +137,15 @@ fun prejoinNote(model: PrejoinModel): String? = when {
     model.mode == JoinMode.ListenOnly -> model.timedOutUntil
         ?.let { "You can listen, but you can't speak until $it" }
         ?: "You can listen but not speak here"
-    model.micDenied -> "Microphone access is off, so you'll join to listen. You can allow it in Settings."
     else -> null
 }
+
+/** The pre-join shows the way to Settings: the mic is off for good and the room would let us speak. */
+fun showMicSettingsAlert(model: PrejoinModel): Boolean = model.micDenied && model.mode == JoinMode.Full
+
+const val MIC_OFF_ALERT = "Microphone access is off, so you'll join to listen."
+const val MIC_SETTINGS_TITLE = "Microphone access is off"
+const val MIC_SETTINGS_TEXT = "To speak in calls, allow the microphone for Semaphore in Settings."
 
 /** "You're in “X”. Joining moves you here." */
 fun elsewhereNote(room: String): String = "You're in “$room”. Joining moves you here."

@@ -1,0 +1,766 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.JoinMode
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.MIC_PERMISSION_LABEL
+import app.semaphorechat.android.screens.joinActions
+import app.semaphorechat.android.screens.micButtonLabel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.LocalMediaView
+import uniffi.semaphore.LocalShare
+import uniffi.semaphore.ParticipantView
+import uniffi.semaphore.ReplayState
+import uniffi.semaphore.UserView
+import uniffi.semaphore.ViewKey
+import uniffi.semaphore.VoiceEnded
+import uniffi.semaphore.VoiceJoinMode
+import uniffi.semaphore.VoiceJoinOptions
+import uniffi.semaphore.VoicePreJoinView
+import uniffi.semaphore.VoiceRoom
+import uniffi.semaphore.VoiceStatus
+import uniffi.semaphore.VoiceView
+
+/**
+ * The FFI → screen-model adapter, the pre-join's permission branches, leaving, retrying a call
+ * that ended, and when the call bar shows: all over a fake core and a fake call service, so the
+ * rules run without the FFI, a LiveKit room or Android.
+ */
+class VoiceStoreTest {
+    private val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 16)
+
+    private class FakeVoiceCore(
+        var view: VoiceView = connected(),
+        var prejoin: VoicePreJoinView = prejoinView(),
+        val log: MutableList<String> = mutableListOf(),
+    ) : VoiceCore {
+        /** Set to make the next join throw, or to end the call as it returns. */
+        var joinFails: String? = null
+        var endsDuringJoin: VoiceView? = null
+        val joins = mutableListOf<Pair<String, VoiceJoinOptions>>()
+        var leaves = 0
+        val mutes = mutableListOf<Boolean>()
+        val deafens = mutableListOf<Boolean>()
+
+        override fun view(): VoiceView = view
+
+        override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = prejoin
+
+        override suspend fun join(channelId: String, options: VoiceJoinOptions) {
+            log += "join"
+            joins += channelId to options
+            joinFails?.let { throw IllegalStateException(it) }
+            view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
+        }
+
+        override suspend fun leave() {
+            leaves++
+            view = disconnected()
+        }
+
+        override suspend fun setMuted(muted: Boolean) {
+            mutes += muted
+            view = view.copy(muted = muted)
+        }
+
+        override suspend fun setDeafened(deafened: Boolean) {
+            deafens += deafened
+            view = view.copy(deafened = deafened, muted = deafened || view.muted)
+        }
+
+        override suspend fun refreshPresence() = Unit
+    }
+
+    private class FakePlatform(val log: MutableList<String> = mutableListOf()) : CallPlatform {
+        val starts = mutableListOf<Triple<String, Boolean, Boolean>>()
+        var stops = 0
+        val updates = mutableListOf<Boolean>()
+
+        /** False: Android refused the start. */
+        var accepts = true
+
+        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean {
+            log += "start"
+            starts += Triple(room, micAllowed, muted)
+            return accepts
+        }
+
+        override suspend fun stop() {
+            log += "stop"
+            stops++
+        }
+
+        override suspend fun updateMuted(muted: Boolean) {
+            updates += muted
+        }
+
+        override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
+
+    private fun TestScope.voice(
+        core: FakeVoiceCore = FakeVoiceCore(),
+        platform: FakePlatform = FakePlatform(),
+        inForeground: () -> Boolean = { true },
+    ): VoiceStore = VoiceStore(
+        core = core,
+        events = events,
+        scope = backgroundScope,
+        platform = platform,
+        voiceHost = VoiceHost(backgroundScope) { },
+        dispatcher = StandardTestDispatcher(testScheduler),
+        inForeground = inForeground,
+    )
+
+    /** Opens the sheet for Squad Up and presses Join voice (mic granted), as the app does. */
+    private fun TestScope.joinSquad(voice: VoiceStore, muted: Boolean = false, micAllowed: Boolean = true) {
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted, micAllowed)
+        runCurrent()
+    }
+
+    private val allGranted = VoicePermissionState(micGranted = true, bluetoothGranted = true, permanentlyDenied = false)
+    private val firstTime = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = false)
+    private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
+
+    // ----- the adapter ---------------------------------------------------------------------
+
+    @Test
+    fun eachCoreStatusBecomesTheScreensStatus() {
+        assertEquals(CallStatus.Disconnected, callStatus(VoiceStatus.DISCONNECTED))
+        assertEquals(CallStatus.Connecting, callStatus(VoiceStatus.CONNECTING))
+        assertEquals(CallStatus.Connected, callStatus(VoiceStatus.CONNECTED))
+        assertEquals(CallStatus.Reconnecting, callStatus(VoiceStatus.RECONNECTING))
+        assertNull("no call to draw", voiceCallModel(disconnected(), "Squad Up"))
+        assertNull("no room yet", voiceCallModel(connected().copy(room = null), "Squad Up"))
+    }
+
+    @Test
+    fun theCallCarriesItsStatusReconnectAttemptAndError() {
+        val model = voiceCallModel(connected(reconnectAttempt = 3u, error = "Lost the network"), "Squad Up")
+        assertNotNull(model)
+        assertEquals(CallStatus.Connected, model!!.status)
+        assertEquals(3, model.reconnectAttempt)
+        assertEquals("Lost the network", model.error)
+        assertEquals("Squad Up", model.roomName)
+    }
+
+    @Test
+    fun selfComesFirstInTheParticipants() {
+        val model = voiceCallModel(
+            connected(
+                participants = listOf(
+                    participant("u-2", "Sam", self = false),
+                    participant("u-1", "Ada", self = true, speaking = true),
+                    participant("u-3", "Kit", self = false, muted = true, serverMuted = true),
+                ),
+            ),
+            "Squad Up",
+        )
+        assertEquals(listOf("Ada", "Sam", "Kit"), model!!.participants.map { it.name })
+        assertTrue(model.participants.first().self)
+        assertTrue(model.participants.first().speaking)
+        assertTrue(model.participants.last().serverMuted)
+    }
+
+    @Test
+    fun theEndedCallBecomesTheNotice() {
+        val ended = VoiceEnded(
+            room = VoiceRoom.Channel("vc-squad", "c-couch"),
+            whileReconnecting = true,
+            error = "gone",
+            options = VoiceJoinOptions(muted = true, deafened = false),
+        )
+        assertEquals("Lost connection to voice and could not reconnect", app.semaphorechat.android.screens.callEndedTitle(voiceEndedModel(ended, "Squad Up")))
+        assertTrue(voiceEndedModel(ended, "Squad Up").whileReconnecting)
+    }
+
+    @Test
+    fun thePrejoinMapsTheUsersModeAndNotes() {
+        val model = prejoinModel(prejoinView(), micDenied = false, time = { "6:12 PM" })
+        assertEquals("Squad Up", model.roomName)
+        assertEquals(listOf("Priya", "sam"), model.people!!.map { it.name })
+        assertEquals(JoinMode.Full, model.mode)
+        val timedOut = prejoinModel(prejoinView(mode = VoiceJoinMode.LISTEN_ONLY, timedOutUntilMs = 1L), micDenied = false, time = { "6:12 PM" })
+        assertEquals(JoinMode.ListenOnly, timedOut.mode)
+        assertEquals("6:12 PM", timedOut.timedOutUntil)
+        val loading = prejoinModel(prejoinView(state = LoadState.Loading), micDenied = false)
+        assertNull(loading.people)
+    }
+
+    // ----- the join's permission branches --------------------------------------------------
+
+    @Test
+    fun thePermissionsAreTheMicAlwaysAndBluetoothFrom31() {
+        assertEquals(listOf(VOICE_RECORD_AUDIO), voicePermissions(30))
+        assertEquals(listOf(VOICE_RECORD_AUDIO, VOICE_BLUETOOTH_CONNECT), voicePermissions(31))
+        assertEquals(listOf(VOICE_RECORD_AUDIO, VOICE_BLUETOOTH_CONNECT), voicePermissions(34))
+    }
+
+    @Test
+    fun theDecisionJoinsWhenGrantedAsksWhenNotAndListensWhenRefusedForGood() {
+        val full = JoinMode.Full
+        assertEquals(VoiceJoinDecision.Join(muted = false, micAllowed = true), voiceJoinDecision(full, allGranted, muted = false))
+        assertEquals(VoiceJoinDecision.Join(muted = true, micAllowed = true), voiceJoinDecision(full, allGranted, muted = true))
+        assertEquals(VoiceJoinDecision.RequestPermissions, voiceJoinDecision(full, firstTime, muted = false))
+        assertEquals(VoiceJoinDecision.RequestPermissions, voiceJoinDecision(full, firstTime, muted = true))
+        // Mic granted, Bluetooth not (API 31+): asked for it once more; the answer joins.
+        assertEquals(
+            VoiceJoinDecision.RequestPermissions,
+            voiceJoinDecision(full, allGranted.copy(bluetoothGranted = false), muted = false),
+        )
+        // Refused before and the system will not show the dialog again: listen only, no dialog.
+        assertEquals(VoiceJoinDecision.ListenOnly, voiceJoinDecision(full, neverAsk, muted = false))
+        // A room that only lets us listen never asks, whatever the permissions say.
+        assertEquals(VoiceJoinDecision.ListenOnly, voiceJoinDecision(JoinMode.ListenOnly, allGranted, muted = false))
+        assertEquals(VoiceJoinDecision.ListenOnly, voiceJoinDecision(JoinMode.ListenOnly, firstTime, muted = false))
+    }
+
+    @Test
+    fun theSheetOffersListeningOnlyWhenTheSystemWillNotAskAgain() {
+        assertFalse("first time", firstTime.micDenied)
+        assertTrue(neverAsk.micDenied)
+        assertFalse("granted", allGranted.micDenied)
+    }
+
+    @Test
+    fun theDenialStateMovesOnRequestAndAnswer() {
+        val fresh = MicDenial()
+        assertEquals("a request while granted is not an ask", fresh, micDenialOnRequest(fresh, micGranted = true))
+        val asked = micDenialOnRequest(fresh, micGranted = false)
+        assertEquals(MicDenial(asked = true), asked)
+        // First refusal: the system can show the dialog again (rationale true), or the user
+        // dismissed it with Back on Android 11+ (rationale still true): not permanent.
+        assertEquals(asked, micDenialOnAnswer(asked, micGranted = false, showRationale = true))
+        // Refused with no rationale left: permanent.
+        assertEquals(MicDenial(asked = true, permanent = true), micDenialOnAnswer(asked, micGranted = false, showRationale = false))
+        // An answer with no request of ours (never asked) cannot make it permanent.
+        assertEquals(fresh, micDenialOnAnswer(fresh, micGranted = false, showRationale = false))
+        // Granted clears it, even from permanent (the user allowed it in Settings).
+        assertEquals(fresh, micDenialOnAnswer(MicDenial(asked = true, permanent = true), micGranted = true, showRationale = false))
+    }
+
+    @Test
+    fun theMicButtonMutesAsksOrOpensSettings() {
+        assertEquals(MicButtonAction.Mute, micButtonAction(micAllowed = true, permanentlyDenied = false))
+        assertEquals(MicButtonAction.Mute, micButtonAction(micAllowed = true, permanentlyDenied = true))
+        assertEquals(MicButtonAction.Ask, micButtonAction(micAllowed = false, permanentlyDenied = false))
+        assertEquals("never a dead button: Settings", MicButtonAction.OpenSettings, micButtonAction(micAllowed = false, permanentlyDenied = true))
+    }
+
+    @Test
+    fun firstTimeTheSheetOffersJoinVoiceAndJoinMutedAndPressingOneRequestsThePermission() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        // What MainActivity opens the sheet with on a first run: not denied.
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = firstTime.micDenied)
+        runCurrent()
+        val sheet = voice.prejoin.value!!
+        assertEquals(listOf("Join voice", "Join muted"), joinActions(sheet.mode, sheet.micDenied).map { it.label })
+
+        val decision = voice.pressJoin(muted = true, permissions = firstTime)
+        runCurrent()
+        assertEquals(VoiceJoinDecision.RequestPermissions, decision)
+        assertTrue("nothing joined before the answer", core.joins.isEmpty())
+        assertTrue(platform.starts.isEmpty())
+
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = true, deafened = false)), core.joins)
+        assertEquals(listOf(Triple("Squad Up", true, true)), platform.starts)
+    }
+
+    @Test
+    fun pressingJoinWithTheMicGrantedJoinsAtOnceAsPressed() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        assertEquals(VoiceJoinDecision.Join(false, true), voice.pressJoin(muted = false, permissions = allGranted))
+        runCurrent()
+        assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = false, deafened = false)), core.joins)
+        assertEquals(listOf(Triple("Squad Up", true, false)), platform.starts)
+        assertEquals("vc-squad", voice.currentRoom()?.channelId)
+    }
+
+    @Test
+    fun theMicRefusedAfterTheDialogJoinsListenOnly() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        val joined = mutableListOf<VoiceRoomRef>()
+        voice.onJoined = { joined += it }
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.pressJoin(muted = false, permissions = firstTime)
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+
+        assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = true, deafened = false)), core.joins)
+        assertEquals(listOf(Triple("Squad Up", false, true)), platform.starts)
+        assertNull(voice.prejoin.value)
+        assertEquals(listOf(VoiceRoomRef("c-couch", "vc-squad")), joined)
+        assertEquals(CallStatus.Connected, voice.call.value?.status)
+        assertFalse("no mic: the call model says so", voice.call.value!!.micAllowed)
+    }
+
+    @Test
+    fun refusedForGoodTheJoinListensWithoutADialog() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = true)
+        runCurrent()
+        assertEquals("Join to listen", joinActions(voice.prejoin.value!!.mode, voice.prejoin.value!!.micDenied).single().label)
+        assertEquals(VoiceJoinDecision.ListenOnly, voice.pressJoin(muted = false, permissions = neverAsk))
+        runCurrent()
+        assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = true, deafened = false)), core.joins)
+    }
+
+    @Test
+    fun theChosenMuteSurvivesTheActivityBeingRecreatedDuringTheDialog() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        // "Join muted" pressed: the dialog opens; the activity (and its Compose state) is rebuilt.
+        voice.requestJoin(muted = true)
+        runCurrent()
+        // The new activity's launcher callback only knows the answer.
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = true, deafened = false)), core.joins)
+
+        // An answer nobody asked for joins nothing.
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals(1, core.joins.size)
+    }
+
+    // ----- the call service around a join ---------------------------------------------------
+
+    @Test
+    fun theServiceStartsBeforeTheNetworkJoin() = runTest {
+        val log = mutableListOf<String>()
+        val core = FakeVoiceCore(log = log)
+        val platform = FakePlatform(log)
+        joinSquad(voice(core, platform))
+        assertEquals(listOf("start", "join"), log.filter { it == "start" || it == "join" })
+    }
+
+    @Test
+    fun aFailedJoinStopsTheServiceAndKeepsTheSheetWithAnError() = runTest {
+        val log = mutableListOf<String>()
+        val core = FakeVoiceCore(view = disconnected(), log = log).apply { joinFails = "no route" }
+        val platform = FakePlatform(log)
+        val voice = voice(core, platform)
+        val joined = mutableListOf<VoiceRoomRef>()
+        voice.onJoined = { joined += it }
+        joinSquad(voice)
+
+        assertEquals(listOf("start", "join", "stop"), log)
+        assertEquals("no route", voice.joinError.value)
+        assertNotNull("the sheet stays for another try", voice.prejoin.value)
+        assertTrue(joined.isEmpty())
+    }
+
+    @Test
+    fun aStartAndroidRefusedIsNotStoppedLater() = runTest {
+        val platform = FakePlatform().apply { accepts = false }
+        val voice = voice(FakeVoiceCore(), platform)
+        joinSquad(voice)
+        voice.leave()
+        runCurrent()
+        assertEquals("no service was started, so none is stopped", 0, platform.stops)
+    }
+
+    @Test
+    fun aRetryInTheBackgroundWaitsForTheNextForeground() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        var foreground = true
+        val voice = voice(core, platform) { foreground }
+        joinSquad(voice)
+        val options = VoiceJoinOptions(muted = false, deafened = false)
+        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(1, platform.starts.size)
+
+        foreground = false
+        voice.retry()
+        runCurrent()
+        assertEquals("the join went ahead", 2, core.joins.size)
+        assertEquals("but no service start from the background", 1, platform.starts.size)
+
+        foreground = true
+        voice.foregrounded()
+        runCurrent()
+        assertEquals(2, platform.starts.size)
+        assertEquals(Triple("Squad Up", true, false), platform.starts.last())
+    }
+
+    @Test
+    fun aDeferredStartIsDroppedWhenTheCallEndedMeanwhile() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        var foreground = true
+        val voice = voice(core, platform) { foreground }
+        joinSquad(voice)
+        val options = VoiceJoinOptions(muted = false, deafened = false)
+        val endedView = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))
+        core.view = endedView
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        foreground = false
+        voice.retry()
+        runCurrent()
+        core.view = endedView
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        foreground = true
+        voice.foregrounded()
+        runCurrent()
+        assertEquals(1, platform.starts.size)
+    }
+
+    @Test
+    fun aCallThatEndsBeforeThePostJoinReadLeavesNoServiceAndNoCallScreen() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        val joined = mutableListOf<VoiceRoomRef>()
+        voice.onJoined = { joined += it }
+        core.endsDuringJoin = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Channel("vc-squad", "c-couch"), whileReconnecting = false, error = "kicked",
+                options = VoiceJoinOptions(muted = false, deafened = false),
+            ),
+        )
+        joinSquad(voice)
+
+        assertTrue("no Route.Voice for a call that is gone", joined.isEmpty())
+        assertEquals(1, platform.starts.size)
+        assertEquals("the service started for it is stopped", 1, platform.stops)
+        assertNull(voice.call.value)
+        assertNotNull("the notice says what happened", voice.ended.value)
+    }
+
+    // ----- the call's room name, the ended notice, the mic permission -----------------------
+
+    @Test
+    fun theCallBarKeepsTheCallsRoomWhenAnotherRoomsSheetOpens() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        joinSquad(voice)
+        assertEquals("Squad Up", voice.call.value?.roomName)
+
+        core.prejoin = prejoinView().copy(channelName = "AFK", channelId = "vc-afk")
+        voice.openPrejoin("c-couch", "vc-afk", micDenied = false)
+        runCurrent()
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        assertEquals("AFK", voice.prejoin.value?.roomName)
+        assertEquals("the call is still Squad Up", "Squad Up", voice.call.value?.roomName)
+    }
+
+    @Test
+    fun aDismissedEndedNoticeStaysDismissedAcrossReads() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        joinSquad(voice)
+        core.view = disconnected(
+            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), true, "gone", VoiceJoinOptions(muted = false, deafened = false)),
+        )
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertNotNull(voice.ended.value)
+
+        voice.dismissEnded()
+        runCurrent()
+        assertNull(voice.ended.value)
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertNull("the same ending does not come back", voice.ended.value)
+    }
+
+    @Test
+    fun aListenOnlyCallOffersToAllowTheMicAndThenSpeaks() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.pressJoin(muted = false, permissions = firstTime)
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        val listening = voice.call.value!!
+        assertFalse(listening.micAllowed)
+        assertEquals(MIC_PERMISSION_LABEL, micButtonLabel(listening))
+        assertEquals("Allow the microphone to speak", micButtonLabel(listening))
+
+        // The button asks; a refusal changes nothing.
+        voice.requestMic()
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        assertFalse(voice.call.value!!.micAllowed)
+        assertEquals(1, platform.starts.size)
+
+        // Granted: the service restarts with the mic type, and the mic goes on.
+        voice.requestMic()
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals(Triple("Squad Up", true, false), platform.starts.last())
+        assertEquals(false, core.mutes.last())
+        assertTrue(voice.call.value!!.micAllowed)
+        assertFalse(voice.call.value!!.muted)
+    }
+
+    @Test
+    fun aRoomThatOnlyLetsUsListenNeverOffersToAllowTheMic() = runTest {
+        val core = FakeVoiceCore().apply { endsDuringJoin = connected().let { it.copy(local = it.local.copy(maySpeak = false)) } }
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = true, micAllowed = false)
+        runCurrent()
+        assertTrue(voice.call.value!!.micAllowed)
+    }
+
+    // ----- leaving, and a call that ended --------------------------------------------------
+
+    @Test
+    fun leavingStopsTheServiceAndLeavesCore() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        assertEquals(0, platform.stops)
+
+        voice.leave()
+        runCurrent()
+        assertEquals(1, core.leaves)
+        assertEquals(1, platform.stops)
+        assertNull(voice.call.value)
+    }
+
+    @Test
+    fun aCallThatEndedOnItsOwnShowsTheNoticeAndRetryRejoinsAsItWasLeft() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        val joined = mutableListOf<VoiceRoomRef>()
+        voice.onJoined = { joined += it }
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        val options = VoiceJoinOptions(muted = true, deafened = false)
+        core.view = disconnected(
+            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), whileReconnecting = true, error = "dropped", options = options),
+        )
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        val ended = voice.ended.value
+        assertNotNull(ended)
+        assertEquals("Squad Up", ended!!.model.roomName)
+        assertTrue(ended.model.whileReconnecting)
+        assertEquals(1, platform.stops)
+
+        voice.retry()
+        runCurrent()
+        assertNull(voice.ended.value)
+        assertEquals("vc-squad" to options, core.joins.last())
+        assertEquals(Triple("Squad Up", true, true), platform.starts.last())
+        assertEquals(VoiceRoomRef("c-couch", "vc-squad"), joined.last())
+        assertEquals(CallStatus.Connected, voice.call.value?.status)
+    }
+
+    @Test
+    fun muteAndDeafenGoToCoreAndTheNotification() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+
+        voice.toggleMute()
+        runCurrent()
+        assertEquals(listOf(true), core.mutes)
+        assertTrue(voice.call.value!!.muted)
+        assertEquals(true, platform.updates.last())
+
+        voice.toggleDeafen()
+        runCurrent()
+        assertEquals(listOf(true), core.deafens)
+        assertTrue(voice.call.value!!.deafened)
+    }
+
+    // ----- the route and the bar -----------------------------------------------------------
+
+    @Test
+    fun theCallBarShowsOnOtherRoutesOnlyWhileACallIsUp() {
+        assertFalse("no call", callBarVisible(Route.Community("c-couch"), null))
+        val call = voiceCallModel(connected(), "Squad Up")!!
+        assertFalse("the call's own screen has its controls", callBarVisible(Route.Voice("c-couch", "vc-squad"), call))
+        assertTrue(callBarVisible(Route.Community("c-couch"), call))
+        assertTrue(callBarVisible(Route.Channel("c-couch", "cc-general"), call))
+    }
+
+    @Test
+    fun backingOutOfTheCallScreenKeepsTheCall() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        val navigator = app.semaphorechat.android.screens.Navigator(Route.Community("c-couch"))
+        navigator.push(Route.Voice("c-couch", "vc-squad"))
+        assertEquals(Route.Voice("c-couch", "vc-squad"), navigator.top)
+        assertEquals("the call's community is still the one shown", "c-couch", navigator.community)
+
+        assertTrue(navigator.pop())
+        assertEquals(Route.Community("c-couch"), navigator.top)
+        assertEquals(0, core.leaves)
+        assertNotNull("Back is not Leave", voice.call.value)
+    }
+
+    @Test
+    fun theRoomNameSurvivesIntoTheCall() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        assertEquals("Squad Up", voice.call.value?.roomName)
+    }
+}
+
+// ----- views the fake core hands the store ------------------------------------------------
+
+private fun disconnected(ended: VoiceEnded? = null) = VoiceView(
+    status = VoiceStatus.DISCONNECTED,
+    channelId = null,
+    room = null,
+    muted = false,
+    deafened = false,
+    participants = emptyList(),
+    reconnectAttempt = null,
+    error = null,
+    local = media(),
+    serverMuted = false,
+    replay = ReplayState.Off,
+    replayAudioWaitUntilMs = null,
+    replayRetryAtMs = null,
+    ended = ended,
+)
+
+private fun connected(
+    muted: Boolean = false,
+    deafened: Boolean = false,
+    participants: List<ParticipantView> = emptyList(),
+    reconnectAttempt: UInt? = null,
+    error: String? = null,
+) = VoiceView(
+    status = VoiceStatus.CONNECTED,
+    channelId = "vc-squad",
+    room = VoiceRoom.Channel("vc-squad", "c-couch"),
+    muted = muted,
+    deafened = deafened,
+    participants = participants,
+    reconnectAttempt = reconnectAttempt,
+    error = error,
+    local = media(),
+    serverMuted = false,
+    replay = ReplayState.Off,
+    replayAudioWaitUntilMs = null,
+    replayRetryAtMs = null,
+    ended = null,
+)
+
+private fun media() = LocalMediaView(
+    camera = LocalShare.Off,
+    screen = LocalShare.Off,
+    screenAudio = LocalShare.Off,
+    mayCamera = false,
+    mayShare = false,
+    maySpeak = true,
+    screenTracks = null,
+    soundboard = null,
+)
+
+private fun participant(
+    id: String,
+    name: String,
+    self: Boolean = false,
+    speaking: Boolean = false,
+    muted: Boolean = false,
+    serverMuted: Boolean = false,
+) = ParticipantView(
+    identity = id,
+    user = UserView(id = id, username = name, displayName = name, avatarFileId = null),
+    isSelf = self,
+    speaking = speaking,
+    muted = muted,
+    deafened = false,
+    camera = null,
+    screenShare = null,
+    screenShareAudio = false,
+    quality = uniffi.semaphore.ConnectionQuality.UNKNOWN,
+    serverMuted = serverMuted,
+    volumePercent = 100u,
+    screenShareVolumePercent = 100u,
+)
+
+private fun prejoinView(
+    state: LoadState = LoadState.Ready,
+    mode: VoiceJoinMode = VoiceJoinMode.FULL,
+    timedOutUntilMs: Long? = null,
+) = VoicePreJoinView(
+    state = state,
+    channelId = "vc-squad",
+    communityId = "c-couch",
+    channelName = "Squad Up",
+    users = listOf(
+        UserView("u-priya", "pri", "Priya", null),
+        UserView("u-sam", "sam", null, null),
+    ),
+    mode = mode,
+    timedOutUntilMs = timedOutUntilMs,
+    connectedElsewhere = null,
+    muted = false,
+    deafened = false,
+)
