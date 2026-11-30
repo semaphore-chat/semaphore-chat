@@ -66,7 +66,6 @@ import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.ConnectScreen
-import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.PrejoinContent
@@ -220,25 +219,27 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
     }
     SignedInNotifications(model)
-    // The join a sheet button asked for, waiting on the microphone (and Bluetooth) permission.
-    var pendingMuted by remember { mutableStateOf(false) }
+    // The permission dialog. The join (or mic) it was asked for is kept in `voice`, which outlives
+    // this activity: a rotation during the dialog still joins as the button said.
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         // A request made only for Bluetooth leaves the microphone out of the result: read the
         // device rather than the map.
-        val mic = context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true
-        if (mic) voice.joinPrejoin(pendingMuted, micAllowed = true) else voice.micDenied()
+        voice.permissionResult(context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true)
     }
-    val onJoin: (Boolean) -> Unit = join@{ muted ->
-        val sheet = prejoin ?: return@join
-        when {
-            // Listening only (a text-only role, a timed-out microphone, or the permission refused).
-            sheet.micDenied || sheet.mode == JoinMode.ListenOnly ->
-                voice.joinPrejoin(muted = true, micAllowed = false)
-            context.voicePermissionsGranted() -> voice.joinPrejoin(muted, micAllowed = true)
-            else -> {
-                pendingMuted = muted
-                permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
-            }
+    val askPermissions = {
+        VoicePermissionPrefs.markAsked(context)
+        permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
+    }
+    val onJoin: (Boolean) -> Unit = { muted ->
+        if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
+    }
+    // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
+    val onMute: () -> Unit = {
+        if (call?.micAllowed == false) {
+            voice.requestMic()
+            askPermissions()
+        } else {
+            voice.toggleMute()
         }
     }
     var audioOpen by remember { mutableStateOf(false) }
@@ -295,7 +296,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onRetry = model.store::retry,
                     onOpenWeb = { model.server?.let(openWeb) },
                     onJoinVoice = { communityId, channelId ->
-                        model.openVoicePrejoin(communityId, channelId, micDenied = !context.voiceMicGranted())
+                        model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                     },
                 )
             }
@@ -312,7 +313,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             is Route.Voice -> call?.let { current ->
                 VoiceCallScreen(
                     current,
-                    onMute = voice::toggleMute,
+                    onMute = onMute,
                     onDeafen = voice::toggleDeafen,
                     onOutput = { audioOpen = true },
                     onLeave = voice::leave,
@@ -330,7 +331,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     status = callStatusLine(current.status, current.reconnectAttempt),
                     muted = micOff(current),
                     deafened = current.deafened,
-                    onMute = voice::toggleMute,
+                    onMute = onMute,
                     onDeafen = voice::toggleDeafen,
                     onLeave = voice::leave,
                     busy = current.status.busy(),
@@ -369,10 +370,32 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
 private fun Context.voiceMicGranted(): Boolean =
     checkSelfPermission(VOICE_RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-/** The microphone, and Bluetooth routing on API 31+ where the permission exists. */
-private fun Context.voicePermissionsGranted(): Boolean =
-    voiceMicGranted() &&
-        (Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
+/** What the device says about the voice permissions now (see [VoicePermissionState]). */
+private fun Context.voicePermissionState(): VoicePermissionState {
+    val mic = voiceMicGranted()
+    val bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    val rationale = findActivity()?.shouldShowRequestPermissionRationale(VOICE_RECORD_AUDIO) == true
+    return VoicePermissionState(mic, bluetooth, micPermanentlyDenied(mic, VoicePermissionPrefs.asked(this), rationale))
+}
+
+private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Whether the app has asked for the microphone before: with the rationale flag, "never ask again". */
+private object VoicePermissionPrefs {
+    private const val FILE = "voice_permissions"
+    private const val ASKED = "mic_asked"
+
+    fun asked(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(ASKED, false)
+
+    fun markAsked(context: Context) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(ASKED, true).apply()
+    }
+}
 
 /**
  * Once a session is signed in: asks for `POST_NOTIFICATIONS` the first time (API 33+), and starts

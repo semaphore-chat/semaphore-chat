@@ -11,6 +11,16 @@
 #                                            # left joined until down
 #   native/scripts/lk-stack.sh measure <publishers> <subscribers>
 #
+# LK_STACK_NAME names the containers (default native-spike-livekit); the Android device test sets
+# a per-checkout one so parallel checkouts do not remove each other's server.
+#
+# native/fixtures/media/call-tone.ogg is a generated 5-minute mono 48 kHz Opus tone (440 Hz sine,
+# ~6 kb/s, ~210 KB). To regenerate it, from the repository root:
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/native/fixtures/media:/out" --entrypoint ffmpeg \
+#     linuxserver/ffmpeg:version-7.1-cli -hide_banner -y \
+#     -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=300" \
+#     -ac 1 -c:a libopus -b:a 6k -application voip /out/call-tone.ogg
+#
 # Why not the voice-e2e compose stack: it brings up the whole app, and its host overlay
 # publishes fixed ports. A rig that only needs media gets this instead. Nothing is
 # published: a host binary reaches the container's semaphore-test address directly, which

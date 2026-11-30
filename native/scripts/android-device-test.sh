@@ -89,6 +89,9 @@ if [ "${1:-}" != --inner ]; then
   # containers only, and down removes them; no network is created or removed.
   LK_STACK="$NATIVE_DIR/scripts/lk-stack.sh"
   lk_up=0
+  # Named per checkout, like the emulator's container, so a run in another checkout (which
+  # starts and removes its own LiveKit) never removes this one's.
+  export LK_STACK_NAME="native-android-lk-$checkout"
   voice_room="$(entity_uuid vc-squad)"
   remove_container() {
     docker rm -f "$container" >/dev/null 2>&1 || true
@@ -105,10 +108,11 @@ if [ "${1:-}" != --inner ]; then
   # Started before the emulator container, so the fake server can sign tokens for it from the
   # start, and the call has someone publishing audio to subscribe to.
   echo "android-device-test: LiveKit on semaphore-test ..." >&2
+  # Set before the start, so the EXIT trap downs it after a failed or interrupted `up`.
+  lk_up=1
   lk_url="$(bash "$LK_STACK" up 40)"
   lk_key="$(bash "$LK_STACK" key)"
   lk_secret="$(bash "$LK_STACK" secret)"
-  lk_up=1
   bash "$LK_STACK" join-demo "$voice_room" demo
 
   # --device /dev/kvm: the emulator accelerates in hardware, as it does in CI. --group-add: the

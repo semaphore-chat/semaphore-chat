@@ -92,6 +92,14 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun aCallWithoutTheMicPermissionOffersToAllowIt() {
+        val listening = VoiceCallModel("Lounge", CallStatus.Connected, emptyList(), muted = true, micAllowed = false)
+        assertEquals("Allow the microphone to speak", micButtonLabel(listening))
+        assertEquals("a moderator's mute still wins", "Muted by a moderator", micButtonLabel(listening.copy(serverMuted = true)))
+        assertEquals("Unmute", micButtonLabel(listening.copy(micAllowed = true)))
+    }
+
+    @Test
     fun descriptionSaysEverythingTrue() {
         assertEquals("Priya", VoiceParticipant("a", "Priya").description())
         assertEquals("You, speaking", VoiceParticipant("a", "Priya", self = true, speaking = true).description())

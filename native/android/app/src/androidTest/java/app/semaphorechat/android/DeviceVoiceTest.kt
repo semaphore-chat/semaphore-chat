@@ -52,9 +52,10 @@ import uniffi.semaphore.VoiceStatus
  * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
  * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
  *
- * The emulator runs with `-no-audio`: when it has no capture device the microphone cannot publish.
- * The tests then assert the same clean failure instead of skipping: the call connects, the mute
- * still reaches core and the UI, and the engine logs why the mic could not start.
+ * Publishing needs an audio capture device. When the emulator has none, our MICROPHONE track
+ * never reaches the server within [MIC_WAIT_MS] and the tests are skipped (an assumption that
+ * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
+ * proved nothing about publishing must not look green.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -65,6 +66,11 @@ class DeviceVoiceTest {
     // `RECORD_AUDIO` and `BLUETOOTH_CONNECT` are granted by native/scripts/android-device-test.sh
     // (`adb shell pm grant`) before Gradle installs over its APK, so the join takes the
     // no-permission-dialog branch the app has when the user has already allowed them.
+
+    private companion object {
+        /** How long our microphone track may take to reach the server once the call is up. */
+        const val MIC_WAIT_MS = 20_000L
+    }
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val arguments = InstrumentationRegistry.getArguments()
@@ -80,6 +86,8 @@ class DeviceVoiceTest {
 
     @Before
     fun freshStart() {
+        // The engine's own errors are read from logcat below: only this test's.
+        shell("logcat -c")
         // The prompt would cover the screens this drives: it counts as asked already.
         context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
@@ -107,20 +115,17 @@ class DeviceVoiceTest {
             compose.waitUntil(DeviceSignIn.timeoutMs) {
                 core.voice().participants.any { it.identity == demo }
             }
-            val fromServer = waitForServerParticipant(identity)
-            assertNotNull("LiveKit has our participant", fromServer)
+            assertNotNull("LiveKit has our participant", waitForServerParticipant(identity))
+            assertTrue("the demo participant publishes audio", LiveKitAdmin.micTrack(waitForServerParticipant(demo)) != null)
 
-            val mic = LiveKitAdmin.micTrack(fromServer)
-            if (mic != null) {
-                assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
-                assertTrue("the demo participant publishes audio", LiveKitAdmin.micTrack(waitForServerParticipant(demo)) != null)
-            } else {
-                // No capture device on the emulator: the publish was attempted and the engine
-                // reported why, and the call is still a working listen-only call.
-                assertTrue("the room lets us publish", core.voice().local.maySpeak)
-                val errors = engineErrors()
-                assertTrue("the engine reported the mic failure cleanly, not a crash: $errors", errors.contains("mic") || errors.contains("audio"))
-            }
+            // The subscribe side: the engine holds the demo participant's audio track, subscribed.
+            val session = checkNotNull(SemaphoreHost.current())
+            compose.waitUntil(DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
+            assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
+
+            // The publish side: our microphone, unmuted, as the server sees it.
+            val mic = awaitPublishedMic()
+            assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
         } finally {
             leaveAndClose(scenario)
         }
@@ -135,7 +140,7 @@ class DeviceVoiceTest {
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
             compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
-            val mic = LiveKitAdmin.micTrack(waitForServerParticipant(identity))
+            awaitPublishedMic()
 
             compose.onNode(hasContentDescription("Mute")).performClick()
             // The control says "Muted" as its state and offers "Unmute" once core holds the mute.
@@ -143,21 +148,14 @@ class DeviceVoiceTest {
             compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().muted }
             compose.onNode(hasContentDescription("Unmute")).assertExists()
 
-            if (mic != null) {
-                // The publication is muted at the server, not only in the app's state.
-                val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
-                var muted = false
-                while (System.currentTimeMillis() < deadline && !muted) {
-                    muted = LiveKitAdmin.micTrack(waitForServerParticipant(identity))?.optBoolean("muted", false) == true
-                    if (!muted) Thread.sleep(250)
-                }
-                assertTrue("LiveKit sees our microphone muted", muted)
-            } else {
-                // No capture device: there is no publication to mute. The state the server would
-                // have been told is still core's, and the engine's failure was reported, not fatal.
-                assertTrue("the room lets us publish", core.voice().local.maySpeak)
-                assertTrue("the engine reported the mic failure cleanly", engineErrors().contains("mic") || engineErrors().contains("audio"))
+            // The publication is muted at the server, not only in the app's state.
+            val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var muted = false
+            while (System.currentTimeMillis() < deadline && !muted) {
+                muted = LiveKitAdmin.micTrack(waitForServerParticipant(identity))?.optBoolean("muted", false) == true
+                if (!muted) Thread.sleep(250)
             }
+            assertTrue("LiveKit sees our microphone muted", muted)
         } finally {
             leaveAndClose(scenario)
         }
@@ -198,10 +196,32 @@ class DeviceVoiceTest {
         return null
     }
 
+    /**
+     * Waits, bounded, for our MICROPHONE track to be on the server and returns it. Without one the
+     * emulator has no capture device (or the publish failed): the test is skipped with that
+     * reason and the engine's own error lines, never passed.
+     */
+    private fun awaitPublishedMic(): JSONObject {
+        val deadline = System.currentTimeMillis() + MIC_WAIT_MS
+        while (System.currentTimeMillis() < deadline) {
+            LiveKitAdmin.micTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
+                ?.let { return it }
+            Thread.sleep(250)
+        }
+        assumeTrue(
+            "no MICROPHONE track from $identity reached LiveKit in ${MIC_WAIT_MS / 1000}s: the emulator has no audio " +
+                "capture device, or the publish failed. Engine errors: ${engineErrors()}",
+            false,
+        )
+        error("unreachable: the assumption above always fails")
+    }
+
     /** The engine's own error lines (the tag `SemaphoreVoice`), as the device logged them. */
-    private fun engineErrors(): String {
-        val pfd: ParcelFileDescriptor =
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d -s SemaphoreVoice:E")
+    private fun engineErrors(): String = shell("logcat -d -s SemaphoreVoice:E").trim().ifEmpty { "none logged" }
+
+    /** Runs a device shell command and returns its output (read to the end, so it has finished). */
+    private fun shell(command: String): String {
+        val pfd: ParcelFileDescriptor = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
     }
 

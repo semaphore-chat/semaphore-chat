@@ -57,6 +57,13 @@ object SemaphoreHost {
         val voice: VoiceStore,
         private val gateway: LiveKitRoomGateway,
     ) {
+        /**
+         * How many remote audio tracks of [identity] the room has subscribed (the engine's own
+         * view: the device test asserts a call hears the other participant).
+         */
+        fun subscribedAudioTracks(identity: String): Int =
+            gateway.snapshot().participants.firstOrNull { it.identity == identity }?.audioTracks?.size ?: 0
+
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
@@ -116,7 +123,10 @@ object SemaphoreHost {
     fun foregrounded() {
         val resume = synchronized(lifecycle) {
             if (state.foregrounded() == HostLifecycle.Action.Resume) session else null
-        } ?: return
+        }
+        // A call service start put off while in the background is made now, while visible.
+        session?.voice?.foregrounded()
+        if (resume == null) return
         resume.host.core().resume()
         // The views went stale while the socket was closed; read them again.
         resume.model.store.refresh()
@@ -243,6 +253,7 @@ object SemaphoreHost {
             platform = AndroidCallPlatform(app),
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
+            inForeground = { SemaphoreHost.inForeground },
         )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
             onPlaySound = { PrefsPushStore(app).playSound = it }) {

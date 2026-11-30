@@ -36,6 +36,11 @@ data class VoiceCallModel(
     val error: String? = null,
     /** Where audio plays now; `null` hides nothing, it only picks the output button's name. */
     val output: AudioOutputKind? = null,
+    /**
+     * The device lets the call use the microphone. False for a call joined listening only
+     * because the permission was refused: the mic button then asks for it.
+     */
+    val micAllowed: Boolean = true,
 )
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
@@ -60,9 +65,13 @@ data class PrejoinModel(
 /** The mic is off: a moderator muted you, or you muted yourself. Deafening does not mute it. */
 fun micOff(model: VoiceCallModel): Boolean = model.muted || model.serverMuted
 
+/** The mic button's name while the call has no microphone permission: pressing asks for it. */
+const val MIC_PERMISSION_LABEL = "Allow the microphone to speak"
+
 /** The mic button's accessible name: "Unmute" only where a press turns the mic back on. */
 fun micButtonLabel(model: VoiceCallModel): String = when {
     model.serverMuted -> "Muted by a moderator"
+    !model.micAllowed -> MIC_PERMISSION_LABEL
     model.muted -> "Unmute"
     else -> "Mute"
 }
