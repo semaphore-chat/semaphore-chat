@@ -149,7 +149,7 @@ export function JoinInviteScreen(): JSX.Element {
             variant="text"
             onClick={() =>
               navigate('/login', {
-                state: { returnTo: `/join/${encodeURIComponent(inviteCode)}` } satisfies LoginLocationState,
+                state: { returnTo: `/join/${encodeURIComponent(inviteCode ?? "")}` } satisfies LoginLocationState,
               })
             }
           >
