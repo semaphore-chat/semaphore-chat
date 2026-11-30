@@ -27,8 +27,11 @@ async function tabTo(page: Page, name: string, max = 30): Promise<number> {
 test.describe('community-left @keyboard', () => {
   test('the channel list is one Tab stop; arrows, Home, End and typeahead move in it; Tab leaves it', async ({ page }) => {
     await openStory(page, 'community-left--five-channels', TABLET);
-    const links = island(page).getByRole('link');
-    expect(await links.evaluateAll((all) => all.filter((a) => (a as HTMLElement).tabIndex === 0).length)).toBe(1);
+    const islandLinks = island(page).getByRole('link');
+    // One Tab stop among the channel rows' links (the room cards' name links are separate stops, below the list).
+    expect(
+      await islandLinks.evaluateAll((all) => all.filter((a) => a.hasAttribute('data-lounge-row') && a.tabIndex === 0).length),
+    ).toBe(1);
     await tabTo(page, 'Couch Co-op, community menu');
     await page.keyboard.press('Tab');
     // The selected channel is the Tab stop
@@ -42,13 +45,19 @@ test.describe('community-left @keyboard', () => {
     await page.keyboard.press('c');
     expect(await focusedText(page)).toMatch(/^clips, unread, 2 mentions/);
     await page.keyboard.press('Tab');
-    // Next stop after the list: the first voice card's button
+    // Next stop after the list: the first voice card's name link, then its button.
+    expect(await focusedText(page)).toBe('Squad Up');
+    await page.keyboard.press('Tab');
     expect(await focusedName(page)).toBe('Leave Squad Up');
   });
 
-  test('voice cards: Leave and Join are reached with Tab', async ({ page }) => {
+  test('voice cards: the name link, Leave and Join are reached with Tab', async ({ page }) => {
     await openStory(page, 'community-left--default', TABLET);
-    await tabTo(page, 'Leave Squad Up');
+    await tabTo(page, 'Squad Up');
+    await page.keyboard.press('Tab');
+    expect(await focusedName(page)).toBe('Leave Squad Up');
+    await page.keyboard.press('Tab');
+    expect(await focusedText(page)).toBe('AFK');
     await page.keyboard.press('Tab');
     expect(await focusedName(page)).toBe('Join AFK');
   });

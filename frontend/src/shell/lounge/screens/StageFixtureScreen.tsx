@@ -12,6 +12,7 @@ import { lazy, type JSX } from 'react';
 import type { LoungeParams, LoungeScreenProps, StageScreen } from '../screen';
 import { useVoice } from '../../../contexts/VoiceContext';
 import { roomMode } from '../../../data/voiceStage';
+import { usePendingVoiceJoin } from '../../../data/voiceJoin';
 import { useRecoveryPending } from '../../../data/voiceRecovery';
 import { useRouteChannel } from './chat/channelTitle';
 import { FIXTURE_LINKS } from './fixtureLinks';
@@ -22,7 +23,7 @@ const VoiceRoom = lazy(() => import('./room/VoiceRoom'));
 function useShowsCall(params: LoungeParams): boolean {
   const state = useVoice();
   const channelId = params.channelId ?? '';
-  const mode = roomMode(state, channelId, useRecoveryPending(channelId));
+  const mode = roomMode(state, channelId, useRecoveryPending(channelId), usePendingVoiceJoin());
   return mode === 'joining' || mode === 'inCall';
 }
 

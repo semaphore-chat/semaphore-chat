@@ -17,10 +17,9 @@
  *
  * Then, on the room cards of the left island (A joins from a card, B classic):
  *
- *   V1. joining from a card stays on the screen and outlines the card; the server lists A; audio both ways
- *       (on the fixture and on the real community home `/community/:id`, PR 9b);
- *   V3. Leave from the card and from the bar both end the call;
- *   V4. a failed join shows once, in the voice notice; Retry joins;
+ *   V1. joining from a card opens the room's stage (its controls, the frame's call bar gone); the server lists A;
+ *       audio both ways (on the fixture and on the real community home `/community/:id`, PR 9b);
+ *   V3. Leave from the card (at 1440, where the island stays beside the stage) and from the stage both end the call;
  *   V6. the call survives moving between communities in the Lounge (dock and sheet), on the fixture and on the
  *       real community home;
  *   V7. signing out mid-call from the account menu leaves the call;
@@ -31,8 +30,8 @@
  *   V10. on the real channel route at 1440 px, a cold arrival is the stage's pre-join (B listed), and Join room is the
  *        only join: one token request, one getUserMedia, the server lists A, audio both ways, the stage's controls
  *        present and the frame's call bar gone (V1d);
- *   V11. arriving on the room you are already in never joins again: Open call view is the stage, with no new token,
- *        the same Room probe, the same getUserMedia count and the same <audio> elements;
+ *   V11. arriving on the room you are already in (through the room card's name link) never joins again: the stage,
+ *        with no new token, the same Room probe, the same getUserMedia count and the same <audio> elements;
  *   V12. the walk — stage, a text chat, the stage (Open call view), settings, Back, then the stage at 820, 390 and
  *        1440 px — keeps the call on both sides, audio both ways and the call's controls on screen exactly once;
  *   V13. a share continues: B's share watched on the stage decodes there, in the chat's call surface and after a
@@ -60,6 +59,9 @@
  *   V24. Ctrl+Shift+D on the stage, and on a Lounge chat route during the call, opens the voice debug sheet: B's
  *        microphone is subscribed with packets rising, Export downloads JSON containing B's identity, Escape closes
  *        it, and the call is untouched (the stage's connection panel also has Open debug panel).
+ *   V25. from a text chat at 1440 and the phone community list at 390, a card's Join opens the room's stage with one
+ *        token request, and an enabled Join never shows while it joins;
+ *   V26. a failed card join shows the notice once on the stage's pre-join; Retry joins.
  *   V27. B is in a DM call; A opens the conversation in the Lounge, sees who is in it and joins: connected, audio both
  *        ways, the old shell's conversation taking over while the call runs.
  *   V28. A starts the call from the Lounge's conversation; the ring reaches B in the Lounge elsewhere, and the
@@ -104,6 +106,7 @@ import {
   expectCallUntouched,
   goTo,
   joinFromRoomCard,
+  loungePath,
   loungeUrl,
   openFixture,
   tagCall,
@@ -117,6 +120,13 @@ const CH = 'voice-lounge';
 const ROOM2 = 'voice-lounge-2';
 const PHONE = { width: 390, height: 844 };
 const POLL = { timeout: 15_000 };
+
+declare global {
+  interface Window {
+    /** The stage-Join sampler (V25), installed by `startEnabledJoinSampler`. */
+    __stopJoinSampler?: () => boolean[];
+  }
+}
 /** The browser's own console line for a request that failed with one of these statuses. */
 const failedRequest = (...statuses: number[]) =>
   `^Failed to load resource: the server responded with a status of (${statuses.join('|')})`;
@@ -139,6 +149,61 @@ async function testCommunityId(p: Participant): Promise<string> {
   expect(community, 'the seeded Test Community').toBeDefined();
   return community!.id;
 }
+/**
+ * Samples whether a stage join control ("Join room", "Join muted", "Listen in") is enabled, every 20 ms, from the
+ * card's own Join press (armed by a capture-phase click on "Join <room>") until stopped. The cards' own Join is not
+ * one of them: the stage's pre-join is what must never flash an enabled Join while a join runs, and nothing before
+ * the press can belong to this join (the previous screen's pre-join may still be up).
+ */
+async function startEnabledJoinSampler(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const stageNames = /^(Join room|Join muted|Listen in)$/;
+    const samples: boolean[] = [];
+    let armed = false;
+    const sample = () => {
+      if (!armed) return;
+      for (const button of document.querySelectorAll<HTMLButtonElement>('button')) {
+        if (stageNames.test((button.textContent ?? '').trim()) && !button.disabled) {
+          samples.push(true);
+          return;
+        }
+      }
+      samples.push(false);
+    };
+    document.addEventListener(
+      'click',
+      (e) => {
+        if ((e.target as Element).closest('button[aria-label^="Join "]')) armed = true;
+      },
+      { capture: true },
+    );
+    const timer = setInterval(sample, 20);
+    window.__stopJoinSampler = () => {
+      clearInterval(timer);
+      sample();
+      return samples;
+    };
+  });
+}
+
+/** Stops the sampler and returns every sample (true = an enabled stage Join was on screen). */
+async function enabledJoinSamples(page: Page): Promise<boolean[]> {
+  return page.evaluate(() => window.__stopJoinSampler?.() ?? []);
+}
+
+/** Every LiveKit token request the page makes, from now on. */
+function countTokenRequests(page: Page): { requests: string[] } {
+  const requests: string[] = [];
+  page.on('request', (req) => {
+    if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) requests.push(req.url());
+  });
+  return { requests };
+}
+
+/** The stage of one room, as a whole-hash match. */
+const stageUrl = (communityId: string, channelId: string) =>
+  new RegExp(`#/community/${communityId}/channel/${channelId}$`);
+
 const callBar = (page: Page) => page.getByTestId('lounge-call-bar');
 const classicBar = (page: Page) => page.getByTestId('voice-bar-controls');
 const micOn = (p: Participant) =>
@@ -545,9 +610,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
   // ---- The room cards of the left island ------------------------------------------------------------------
 
   const shell = (page: Page) => page.locator('[data-shell="lounge"]');
-  /** The room's card: the one Card that says "You're here" (`aria-current="true"`) holds its heading. */
+  /** The room's card: the one Card that says "You're here" (`aria-current="true"`) holds its name link. */
   const youAreHereCard = (page: Page, room: string) =>
-    shell(page).locator('[aria-current="true"]', { has: page.getByRole('heading', { name: room, level: 3, exact: true }) });
+    shell(page).locator('[aria-current="true"]', { has: page.getByRole('link', { name: room, exact: true }) });
   const joinButton = (page: Page, room: string) => shell(page).getByRole('button', { name: `Join ${room}`, exact: true });
   const leaveButton = (page: Page, room: string) => shell(page).getByRole('button', { name: `Leave ${room}`, exact: true });
   const state = (p: Participant) => p.page.evaluate(() => window.__lkRoom?.state ?? 'none');
@@ -598,50 +663,101 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
   }
 
   for (const where of LOUNGE_WHERES) {
-    test(`V1: joining from a room card stays on the screen, outlines the card "You're here", and the server lists A (${where})`, async () => {
+    test(`V1: joining from a card opens the room's stage, and the server lists A (${where})`, async () => {
       test.setTimeout(180_000);
       const id = await aOnFixtureWithBInRoom(CH, PHONE, where);
       await expect(youAreHereCard(a.page, CH)).toHaveCount(0);
 
       await joinFromRoomCard(a, CH);
-      await expect(a.page).toHaveURL(loungeUrl(where, id));
+      await expect(a.page).toHaveURL(stageUrl(id, a.channelId), { timeout: 20_000 });
       expect(await state(a)).toBe('connected');
-      const card = youAreHereCard(a.page, CH);
-      await expect(card).toHaveCount(1);
-      await expect(card.getByText("You're here", { exact: true })).toBeVisible();
-      expect(await card.evaluate((el) => getComputedStyle(el).borderTopColor)).not.toBe('rgba(0, 0, 0, 0)');
-      await expect(leaveButton(a.page, CH)).toBeVisible();
-      await expect(callBar(a.page)).toBeVisible();
+      // The stage is the room's own: its controls, and the frame's call bar left out.
+      await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+      await expect(a.page.getByTestId('lounge-room-stage')).toBeVisible();
+      await expect(callBar(a.page)).toHaveCount(0);
       await expect.poll(() => roomLists(b, a), { timeout: 20_000, message: "the server's voice presence lists A" }).toBe(true);
       await waitForAudioFlow(b, a);
       await waitForAudioFlow(a, b);
     });
   }
 
-  test('V3: Leave from the card and from the bar both end the call', async () => {
+  test('V3: Leave from the card and from the stage both end the call', async () => {
     test.setTimeout(180_000);
-    await aOnFixtureWithBInRoom(CH);
+    // At 1440 the left island stays beside the stage, so the card's Leave is still there after the join.
+    await aOnFixtureWithBInRoom(CH, { width: 1440, height: 900 });
 
     await joinFromRoomCard(a, CH);
-    await expect(callBar(a.page)).toBeVisible();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(youAreHereCard(a.page, CH)).toHaveCount(1, POLL);
     await leaveButton(a.page, CH).click();
     await expect.poll(() => state(a), POLL).not.toBe('connected');
     await expect(youAreHereCard(a.page, CH)).toHaveCount(0, POLL);
     await expect(joinButton(a.page, CH)).toBeVisible(POLL);
-    await expect(callBar(a.page)).toHaveCount(0, POLL);
+    await expect(roomControls(a.page)).toHaveCount(0, POLL);
 
     await joinFromRoomCard(a, CH);
-    await expect(callBar(a.page)).toBeVisible();
-    await callBar(a.page).getByRole('button', { name: 'Leave call' }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await roomControls(a.page).getByRole('button', { name: 'Leave call' }).click();
     await expect.poll(() => state(a), POLL).not.toBe('connected');
     await expect(youAreHereCard(a.page, CH)).toHaveCount(0, POLL);
     await expect(joinButton(a.page, CH)).toBeVisible(POLL);
-    await expect(callBar(a.page)).toHaveCount(0, POLL);
+    await expect(roomControls(a.page)).toHaveCount(0, POLL);
   });
 
-  test('V4: a failed join from a card shows once, in the voice notice, and Retry joins', async () => {
+  test('V25: a card\'s Join opens the stage with one token request and never an enabled Join (a text chat at 1440, the phone list at 390)', async () => {
+    test.setTimeout(240_000);
+    a = await launchA();
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    await joinVoiceChannel(b, CH);
+    const id = await testCommunityId(a);
+    const roomId = await channelIdByName(a, id, CH);
+    const tokens = countTokenRequests(a.page);
+
+    const joinFromCard = async (step: string) => {
+      // The previous screen (the last leg's pre-join) is gone before the card is on screen.
+      await expect(a.page.getByTestId('lounge-room-prejoin'), step).toHaveCount(0);
+      await startEnabledJoinSampler(a.page);
+      await joinButton(a.page, CH).click();
+      await expect(a.page, step).toHaveURL(stageUrl(id, roomId), { timeout: 20_000 });
+      await expect(roomControls(a.page), step).toBeVisible({ timeout: 20_000 });
+      // The call's own controls mean the join is over: sampling stops there, not at LiveKit's connected.
+      await expect(
+        roomControls(a.page).getByRole('button', { name: 'Leave call' }),
+        step,
+      ).toBeVisible({ timeout: 20_000 });
+      const samples = await enabledJoinSamples(a.page);
+      // Sampling ran across the whole join, and no sample saw an enabled stage Join.
+      expect(samples.length, step).toBeGreaterThan(1);
+      expect(samples.filter(Boolean), `${step}: an enabled stage Join shown during the join`).toEqual([]);
+      await expect.poll(() => state(a), { ...POLL, message: `${step}: the join connects` }).toBe('connected');
+    };
+
+    // At 1440, from a text channel's chat.
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(a.page, id, { communityName: 'Test Community', where: 'real' });
+    await shell(a.page).getByRole('navigation', { name: 'Community', exact: true }).getByRole('link').first().click();
+    await expect(a.page.getByRole('textbox', { name: /^Message #/ })).toBeVisible({ timeout: 20_000 });
+    await joinFromCard('from the chat at 1440');
+    expect(tokens.requests, 'one token request for the join from the chat').toHaveLength(1);
+
+    // Out of the call and back to the phone's community list (at 390 the left island is the community home).
+    await roomControls(a.page).getByRole('button', { name: 'Leave call' }).click();
+    await expect.poll(() => state(a), POLL).not.toBe('connected');
+    await a.page.setViewportSize(PHONE);
+    await goTo(a.page, `/community/${id}`);
+    await expect(joinButton(a.page, CH)).toBeVisible({ timeout: 20_000 });
+    // The phone community home is on screen (its heading is the left island's), not the stage that was up before.
+    await expect(
+      shell(a.page).getByRole('heading', { name: 'Test Community', level: 2, exact: true }),
+    ).toBeVisible({ timeout: 20_000 });
+    await joinFromCard('from the phone community list');
+    expect(tokens.requests, 'one token request for the join from the phone list').toHaveLength(2);
+  });
+
+  test("V26: a failed join from a card shows the notice once on the stage's pre-join, and Retry joins", async () => {
     test.setTimeout(180_000);
-    await aOnFixtureWithBInRoom(CH);
+    const id = await aOnFixtureWithBInRoom(CH);
+    const roomId = await channelIdByName(a, id, CH);
     // The app logs each failed join (voiceActions): the one this step causes is expected.
     expectedErrors = new RegExp(`Failed to join voice channel: \\{statusCode: 503, message: Unavailable|${failedRequest(503)}`);
 
@@ -651,30 +767,28 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     );
     await joinButton(a.page, CH).click();
 
+    // The card's Join went to the stage at once; the failure leaves it on the room's pre-join.
+    await expect(a.page).toHaveURL(stageUrl(id, roomId), { timeout: 20_000 });
+    await expect(a.page.getByTestId('lounge-room-prejoin')).toBeVisible({ timeout: 20_000 });
+    await expect(a.page.getByTestId('lounge-room-stage')).toHaveCount(0);
     const notice = a.page.getByTestId('lounge-voice-notice');
     await expect(notice).toHaveCount(1, { timeout: 20_000 });
     await expect(notice).toContainText('Voice server error');
     // Said once, in the call slot: no toast, no classic notice.
     await expect(a.page.getByTestId('voice-notice')).toHaveCount(0);
     await expect(a.page.locator('[data-kit-toast-region]').getByText(/voice|join/i)).toHaveCount(0);
-    await expect(youAreHereCard(a.page, CH)).toHaveCount(0);
-    await expect(joinButton(a.page, CH)).not.toHaveAttribute('aria-busy', 'true', POLL);
-    await expect(joinButton(a.page, CH)).toBeEnabled();
     expect(await state(a)).not.toBe('connected');
-    // Still said once, after the card settled: no second notice or toast came in late.
-    const saidOnce = async (step: string) => {
-      await expect(a.page.getByTestId('lounge-voice-notice'), step).toHaveCount(1);
-      await expect(a.page.getByTestId('voice-notice'), step).toHaveCount(0);
-      await expect(a.page.locator('[data-kit-toast-region]').getByText(/voice|join/i), step).toHaveCount(0);
-    };
-    await saidOnce('after the card settled');
+    // The stage's own Join is usable again, and it is the only join on screen.
+    await expect(a.page.getByRole('button', { name: 'Join room' })).toBeEnabled(POLL);
+    await expect(notice).toHaveCount(1);
 
     await a.page.unroute(token);
     await notice.getByRole('button', { name: 'Retry' }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'Retry joins' }).toBe('connected');
-    await expect(youAreHereCard(a.page, CH)).toHaveCount(1, POLL);
+    await expect(a.page.getByTestId('lounge-room-stage')).toBeVisible({ timeout: 20_000 });
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(a.page.getByTestId('lounge-voice-notice')).toHaveCount(0, POLL);
-    await expect(callBar(a.page)).toBeVisible();
+    await expect(callBar(a.page)).toHaveCount(0);
     // Nothing of the failure surfaced elsewhere meanwhile.
     await expect(a.page.getByTestId('voice-notice')).toHaveCount(0);
     await expect(a.page.locator('[data-kit-toast-region]').getByText(/voice|join/i)).toHaveCount(0);
@@ -695,6 +809,14 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       await joinFromRoomCard(a, ROOM2);
       await waitForAudioFlow(a, b);
       await waitForAudioFlow(b, a);
+
+      // The card's join opened the room's stage; back to the community's home for the moves (a phone stage has no
+      // dock and no island). On the fixture that home keeps the dock on the fixture's own links.
+      await goTo(a.page, loungePath(where, testId));
+      await expect(
+        shell(a.page).getByRole('heading', { name: 'Test Community', level: 2, exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(callBar(a.page)).toBeVisible();
 
       // Both published their soundboard tracks (A from the card, B from the classic page): tag both sides.
       const before = await tagCall(a, b);
@@ -754,15 +876,22 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
   test('V9: in a call, crossing widths in the Lounge chat keeps the call (390 → 820 → 1440 → 1000 → 500 → 1440 → 390)', async () => {
     test.setTimeout(240_000);
-    await aOnFixtureWithBInRoom(CH, PHONE, 'real');
+    const id = await aOnFixtureWithBInRoom(CH, PHONE, 'real');
     // A probe on this page only: counts getUserMedia from here on (the page is not reloaded below).
     await a.page.evaluate(countGetUserMedia);
     await joinFromRoomCard(a, CH);
+    await expect(a.page).toHaveURL(stageUrl(id, a.channelId), { timeout: 20_000 });
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
     const before = await tagCall(a, b);
     const onB = await tagCall(b, a);
     expect(before.gum).toBeGreaterThan(0);
+
+    // The stage at a phone has no left island: back to the community's home, then into a text channel's chat.
+    await goTo(a.page, `/community/${id}`);
+    await expect(
+      shell(a.page).getByRole('heading', { name: 'Test Community', level: 2, exact: true }),
+    ).toBeVisible({ timeout: 20_000 });
 
     // Into a text channel's chat on the real route: since C3 it is the new shell's at every width, so no resize below
     // swaps shells, and the call bar stays in the frame's call slot.
@@ -818,9 +947,10 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     expect(await soundboardTracks(a), "A's soundboard publications in the classic shell").toBe(1);
     await expectCallUntouched(b, onB, 'A in the classic chat (on B)');
 
-    // And back to the Lounge.
+    // And back to the Lounge: the stage of the room (the card's join opened it), with its own controls.
     await a.page.goBack();
-    await expect(callBar(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(a.page)).toHaveCount(0);
     await waitForAudioFlow(b, a);
     expect(await soundboardTracks(a), "A's soundboard publications back in the Lounge").toBe(1);
     await expectCallUntouched(b, onB, 'A back in the Lounge (on B)');
@@ -934,7 +1064,11 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) tokens.push(req.url());
     });
 
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join already opened the stage. Leave it, and come back through the room's name link: arriving on
+    // the room you are in is the stage, with no new token.
+    await goTo(a.page, `/community/${communityId}`);
+    await expect(shell(a.page).getByRole('link', { name: CH, exact: true })).toBeVisible({ timeout: 20_000 });
+    await shell(a.page).getByRole('link', { name: CH, exact: true }).click();
     await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, a.channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
@@ -952,7 +1086,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     const before = await tagCall(a, b);
     const onB = await tagCall(b, a);
@@ -996,7 +1130,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     const before = await tagCall(a, b);
     const onB = await tagCall(b, a);
@@ -1074,7 +1208,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage: its controls drive the call.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     const controls = roomControls(a.page);
 
@@ -1114,7 +1248,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     test.setTimeout(240_000);
     await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
     await joinFromRoomCard(a, CH);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the room's stage: the reload below is on the room's route.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(a, b);
 
@@ -1173,7 +1307,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     // The warmed-up track is on B before anyone picks anything: its clip is what must accrue energy.
@@ -1217,7 +1351,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     const before = await tagCall(a, b);
     const onB = await tagCall(b, a);
@@ -1257,7 +1391,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect
       .poll(() => getLocalMicDeviceId(a), { timeout: 15_000, message: 'the mic was never published' })
@@ -1336,7 +1470,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     const before = await a.page.evaluate(() => ({
       gum: window.__gumCount ?? -1,
@@ -1373,7 +1507,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     const bName = await remoteName(a, b.identity);
@@ -1463,7 +1597,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     const started = await startScreenShare(b, { audio: true });
@@ -1514,7 +1648,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     const control = a.page.getByTestId('lounge-connection-quality');
@@ -1542,7 +1676,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const before = await tagCall(a, b);
     const onB = await tagCall(b, a);
 
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     // The stage's own controls replace the call bar, so the shortcut is mounted by the frame there.

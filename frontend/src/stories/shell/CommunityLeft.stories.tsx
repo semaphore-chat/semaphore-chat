@@ -147,7 +147,7 @@ export const NotInCall = () => (
   <Left rooms={[room({ name: 'Squad Up', people: SQUAD.slice(0, 2) }), AFK]} user={USER_IDLE} />
 );
 
-/** Rooms: empty, three people, twelve people (+N), one joining. */
+/** Rooms: empty, three people, twelve people (+N), one joining. Every room's name is a link to its stage. */
 export const VoiceRooms = () => (
   <Left
     user={USER_IDLE}

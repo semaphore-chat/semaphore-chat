@@ -12,7 +12,7 @@ import { Profiler, type ReactNode } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { createTestQueryClient, createChannel } from '../../test-utils';
@@ -81,6 +81,7 @@ import { SignOutQuestionHost } from '../../../shell/lounge/pieces/signOutConfirm
 import { ChannelSection } from '../../../shell/lounge/pieces/community/ChannelSection';
 import { callFromModel, callState } from '../../../shell/lounge/pieces/community/lines';
 import { peopleLine, talkingLine, aroundLine } from '../../../shell/lounge/pieces/community/lines';
+import { setPendingVoiceJoin } from '../../../data/voiceJoin';
 
 /** A load face for a view (the connected pieces get theirs from useQueryLoadState). */
 function loadController(status: 'pending' | 'error' | 'success', empty: boolean, retry: () => void) {
@@ -136,8 +137,10 @@ function serve({
 }
 
 let location = '';
+let navigationType = '';
 function LocationProbe(): null {
   location = useLocation().pathname;
+  navigationType = useNavigationType();
   return null;
 }
 
@@ -151,14 +154,14 @@ function Kit({ children }: { children: ReactNode }) {
   );
 }
 
-function renderLeft(channelId: string | null = 'ch-general', chrome?: ScreenChrome) {
+function renderLeft(channelId: string | null = 'ch-general', chrome?: ScreenChrome, initialPath = '/community/c-1') {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'u-alexk', username: 'alexk' } as never);
   const Hub = createTestHubWrapper({ queryClient, eventBus: createEventBus() });
   const user = userEvent.setup();
   const result = render(
     <Hub>
-      <MemoryRouter initialEntries={['/community/c-1']}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <Kit>
           <SpeakingContext.Provider value={{ speakingMap: new Map(), isSpeaking: () => false }}>
             <AppFrame>
@@ -193,12 +196,15 @@ beforeEach(() => {
   mocks.aroundCount = 9;
   mocks.notice = null;
   mocks.joinVoiceChannel.mockResolvedValue(undefined);
+  act(() => setPendingVoiceJoin(null));
   location = '';
+  navigationType = '';
 });
 
 afterEach(() => {
-  // Module state: a failed test must not leak noted voice ids into the next one.
+  // Module state: a failed test must not leak noted voice ids or a pending join into the next one.
   forgetVoiceChannels();
+  act(() => setPendingVoiceJoin(null));
   expect(consoleError).not.toHaveBeenCalled();
 });
 
@@ -220,7 +226,11 @@ describe('CommunityLeft (connected)', () => {
     serve({ channels: [general, clips, squad] });
     renderLeft();
     await screen.findByRole('link', { name: /^clips\b/ });
-    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['#/community/c-1/channel/ch-general', '#/community/c-1/channel/ch-clips']);
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+      '#/community/c-1/channel/ch-general',
+      '#/community/c-1/channel/ch-clips',
+      '#/community/c-1/channel/vc-squad',
+    ]);
     expect(screen.queryByText('mods')).toBeNull();
   });
 
@@ -264,7 +274,7 @@ describe('CommunityLeft (connected)', () => {
     expect(await screen.findByRole('img', { name: '1 mention' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /3 mentions/ })).toBeNull();
     expect(screen.getAllByRole('img', { name: /mention/ })).toHaveLength(1);
-    const card = screen.getByRole('heading', { name: 'Squad Up' }).closest('div')!.parentElement!.parentElement!;
+    const card = screen.getByRole('link', { name: 'Squad Up' }).closest('div')!.parentElement!;
     expect(within(card).queryByText(/\b[35]\b/)).toBeNull();
   });
 
@@ -309,12 +319,43 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getByRole('img', { name: 'dropbear and aiko' })).toBeInTheDocument();
   });
 
-  it('Join joins through the shared join and stays on the screen', async () => {
+  it('Join joins once through the shared join and opens the room\'s stage', async () => {
     serve();
+    // A real join is still running at the second click of a double click.
+    let finish: () => void = () => {};
+    mocks.joinVoiceChannel.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const { user } = renderLeft();
+    await user.dblClick(await screen.findByRole('button', { name: 'Join Squad Up' }));
+    expect(mocks.joinVoiceChannel).toHaveBeenCalledTimes(1);
+    expect(mocks.joinVoiceChannel).toHaveBeenCalledWith('vc-squad', 'Squad Up', 'c-1', false, CREATED, undefined);
+    expect(location).toBe('/community/c-1/channel/vc-squad');
+    await act(async () => finish());
+  });
+
+  it("a Join does nothing while another room's join is pending", async () => {
+    serve();
+    setPendingVoiceJoin('vc-other');
     const { user } = renderLeft();
     await user.click(await screen.findByRole('button', { name: 'Join Squad Up' }));
-    expect(mocks.joinVoiceChannel).toHaveBeenCalledWith('vc-squad', 'Squad Up', 'c-1', false, CREATED, undefined);
+    expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
     expect(location).toBe('/community/c-1');
+    expect(navigationType).toBe('POP');
+  });
+
+  it('Join on the room already on screen replaces the history entry, not a duplicate one', async () => {
+    serve();
+    const { user } = renderLeft('vc-squad', undefined, '/community/c-1/channel/vc-squad');
+    await user.click(await screen.findByRole('button', { name: 'Join Squad Up' }));
+    expect(location).toBe('/community/c-1/channel/vc-squad');
+    expect(navigationType).toBe('REPLACE');
+  });
+
+  it("the room's name is a link to its stage, and it joins nothing", async () => {
+    serve();
+    renderLeft();
+    const link = await screen.findByRole('link', { name: 'Squad Up' });
+    expect(link).toHaveAttribute('href', '#/community/c-1/channel/vc-squad');
+    expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
   });
 
   it("a failed join raises no toast here: the call slot's voice notice is the one place it shows", async () => {
@@ -344,14 +385,15 @@ describe('CommunityLeft (connected)', () => {
     await user.click(await screen.findByRole('button', { name: 'Leave Squad Up' }));
     expect(mocks.leaveVoiceChannel).toHaveBeenCalled();
     expect(screen.getByText("You're here")).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Squad Up' }).closest('[aria-current="true"]')).not.toBeNull();
+    expect(screen.getByRole('link', { name: 'Squad Up' }).closest('[aria-current="true"]')).not.toBeNull();
   });
 
   it('the channel list is one Tab stop; Down, End and Home move along it', async () => {
     serve();
     const { user } = renderLeft('ch-clips');
     await screen.findByRole('link', { name: /^lfg\b/ });
-    const links = screen.getAllByRole('link');
+    // The channel rows' own links (the room cards' name links are outside the list's roving Tab stop).
+    const links = screen.getAllByRole('link').filter((link) => /\/channel\/ch-/.test(link.getAttribute('href') ?? ''));
     expect(links.filter((link) => link.tabIndex === 0)).toHaveLength(1);
     act(() => screen.getByRole('link', { name: /^clips\b/ }).focus());
     await user.keyboard('{ArrowDown}');
@@ -503,7 +545,7 @@ describe('the pieces (views)', () => {
       { id: 'u-pri', name: 'pri' },
       { id: 'me', name: 'alexk' },
     ];
-    const props = { name: 'Squad Up', people, youId: 'me', speaking: new Set(['u-dropbear']), canJoin: true, joining: false, onJoin: noop, onLeave: noop };
+    const props = { name: 'Squad Up', href: '#/community/c-1/channel/vc-squad', people, youId: 'me', speaking: new Set(['u-dropbear']), canJoin: true, joining: false, onJoin: noop, onLeave: noop };
     const { rerender } = render(
       <Kit>
         <VoiceRoomCard {...props} youAreHere={false} />
@@ -525,7 +567,7 @@ describe('the pieces (views)', () => {
   it('voice card: empty room and a busy Join', () => {
     render(
       <Kit>
-        <VoiceRoomCard name="AFK" people={[]} youId="me" speaking={new Set()} youAreHere={false} canJoin joining onJoin={noop} onLeave={noop} />
+        <VoiceRoomCard name="AFK" href="#/community/c-1/channel/vc-afk" people={[]} youId="me" speaking={new Set()} youAreHere={false} canJoin joining onJoin={noop} onLeave={noop} />
       </Kit>,
     );
     expect(screen.getByText('Nobody here')).toBeInTheDocument();
@@ -540,7 +582,7 @@ describe('the pieces (views)', () => {
     ];
     render(
       <Kit>
-        <VoiceRoomCard name="Squad Up" people={people} youId="me" speaking={new Set()} youAreHere={false} canJoin joining={false} onJoin={noop} onLeave={noop} />
+        <VoiceRoomCard name="Squad Up" href="#/community/c-1/channel/vc-squad" people={people} youId="me" speaking={new Set()} youAreHere={false} canJoin joining={false} onJoin={noop} onLeave={noop} />
         <UserCard name="alexk" colour={personColour('me')} online line={null} call={null} onSettings={noop} onProfile={noop} onSignOut={noop} />
       </Kit>,
     );

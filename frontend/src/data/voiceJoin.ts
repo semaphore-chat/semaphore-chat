@@ -59,3 +59,21 @@ function subscribe(listener: () => void): () => void {
 export function useCallPending(key: string): boolean {
   return useSyncExternalStore(subscribe, () => pendingCallKey === key);
 }
+
+/** The channel whose join is running (the pending key when it is a channel's, not a DM's), or null. */
+export function getPendingVoiceJoin(): string | null {
+  return pendingCallKey !== null && !pendingCallKey.startsWith('dm:') ? pendingCallKey : null;
+}
+
+/**
+ * Marks a channel join as running (null when it settles). Used by `useJoinVoiceRoom`. The same single
+ * key as DM joins: one join runs at a time, so the stage and the room cards read one store.
+ */
+export function setPendingVoiceJoin(channelId: string | null): void {
+  setCallPending(channelId);
+}
+
+/** The channel whose join is running, or null; re-renders when it changes. */
+export function usePendingVoiceJoin(): string | null {
+  return useSyncExternalStore(subscribe, getPendingVoiceJoin, getPendingVoiceJoin);
+}

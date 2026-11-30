@@ -28,11 +28,13 @@ export type RoomMode = 'prejoin' | 'joining' | 'inCall' | 'rejoining';
 
 /**
  * Pure: which stage this channel gets. A channel join still in flight for
- * this channel is joining; once in this room is the same test the call slot
- * uses (a channel call that is connected or connecting). A reconnect keeps
- * the call connected, so it reads as joining until it settles. A saved
- * connection being recovered into this channel, while not in it yet, is
- * rejoining.
+ * this channel is joining — the connection's own `isConnecting`, or the
+ * module's pending join (set from the press until the join settles, so the
+ * gap while another call is being left is joining too, never an enabled
+ * Join). Once in this room is the same test the call slot uses (a channel
+ * call that is connected or connecting). A reconnect keeps the call
+ * connected, so it reads as joining until it settles. A saved connection
+ * being recovered into this channel, while not in it yet, is rejoining.
  */
 export function roomMode(
   state: Pick<
@@ -41,8 +43,13 @@ export function roomMode(
   >,
   channelId: string,
   recoveryPending: boolean,
+  pendingJoin: string | null = null,
 ): RoomMode {
-  const joining = state.isConnecting && state.connectingChannelId === channelId;
+  // In this room and connected, the pending join is the one that just connected: it is not joining any more (the
+  // store clears only after presence), so the room is inCall and its controls are live.
+  const connectedHere =
+    state.isConnected && state.contextType === VoiceSessionType.Channel && state.currentChannelId === channelId;
+  const joining = (state.isConnecting && state.connectingChannelId === channelId) || (pendingJoin === channelId && !connectedHere);
   if (joining) return 'joining';
   const inRoom =
     state.contextType === VoiceSessionType.Channel &&
