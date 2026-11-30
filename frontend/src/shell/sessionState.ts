@@ -16,7 +16,7 @@ import { forgetAllAnnouncements } from './bannerMemory';
 import { forgetRouteMemory } from './routeMemory';
 import { forgetLastCommunity } from '../utils/lastCommunity';
 import { forgetVoiceChannels } from './voiceChannelMemory';
-import { forgetSettingsReturn } from './lounge/screens/settings/sections';
+import { forgetSettingsReturn } from './settingsReturn';
 
 export interface ClearShellSessionStateOptions {
   /**
