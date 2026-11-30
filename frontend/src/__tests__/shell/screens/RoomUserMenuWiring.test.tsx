@@ -5,7 +5,7 @@
  */
 import type { JSX } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { StageTile, VoiceStage } from '../../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../../data/voiceRoom';
 
@@ -15,7 +15,8 @@ const m = vi.hoisted(() => ({
     isLocal: false,
     canServerMute: false,
     serverMuted: false,
-    toggleServerMute: vi.fn(),
+    muteFailed: false,
+    toggleServerMute: vi.fn(async () => true),
     openProfile: vi.fn(),
   },
   volume: { percent: 100, muted: false, setPercent: vi.fn(), toggleMuted: vi.fn(), hasTrack: true },
@@ -92,6 +93,8 @@ function renderRoom(stage: VoiceStage): JSX.Element {
 beforeEach(() => {
   vi.clearAllMocks();
   m.shareHasTrack = false;
+  m.userMenu.canServerMute = false;
+  m.userMenu.muteFailed = false;
 });
 
 describe('the voice stage menu wiring', () => {
@@ -111,6 +114,60 @@ describe('the voice stage menu wiring', () => {
     const pri = screen.getByRole('group', { name: 'pri' });
     fireEvent.contextMenu(pri, { clientX: 30, clientY: 40 });
     expect(await screen.findByRole('dialog', { name: 'Options for pri' })).toBeInTheDocument();
+  });
+
+  it('closes the menu when its person leaves the room', async () => {
+    const { user, rerender } = renderWithKit(renderRoom(stageOf()));
+    await user.click(screen.getByRole('button', { name: 'Show people, 3' }));
+    const sheet = await screen.findByRole('dialog', { name: 'People' });
+    await user.click(within(sheet).getByRole('button', { name: 'More options for pri' }));
+    expect(await screen.findByRole('dialog', { name: 'Options for pri' })).toBeInTheDocument();
+
+    rerender(
+      renderRoom(
+        stageOf({
+          people: { ...PEOPLE, people: PEOPLE.people.filter((p) => p.id !== 'u-pri'), count: 2 },
+        }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for pri' })).toBeNull());
+  });
+
+  it("passes the person's deafened state into their menu", async () => {
+    const deaf = { ...person('u-pri', 'pri'), deafened: true };
+    const { user } = renderWithKit(
+      renderRoom(stageOf({ people: { ...PEOPLE, people: [PEOPLE.people[0], deaf, PEOPLE.people[2]] } })),
+    );
+    await user.click(screen.getByRole('button', { name: 'Show people, 3' }));
+    const sheet = await screen.findByRole('dialog', { name: 'People' });
+    await user.click(within(sheet).getByRole('button', { name: 'More options for pri' }));
+    const menu = await screen.findByRole('dialog', { name: 'Options for pri' });
+    expect(within(menu).getByLabelText('Deafened')).toBeInTheDocument();
+  });
+
+  it('shows a failed server mute in the menu', async () => {
+    m.userMenu.canServerMute = true;
+    m.userMenu.muteFailed = true;
+    renderWithKit(renderRoom(stageOf()));
+    fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
+    const menu = await screen.findByRole('dialog', { name: 'Options for pri' });
+    expect(within(menu).getByRole('alert')).toHaveTextContent("Couldn't mute pri");
+  });
+
+  it('returns focus to the tile after a keyboard-opened menu closes', async () => {
+    const { user } = renderWithKit(
+      renderRoom(
+        stageOf({
+          grid: [tile()],
+          strip: [tile({ id: 'u-drop:camera', kind: 'camera', identity: 'u-drop', name: 'dropbear' })],
+        }),
+      ),
+    );
+    const tileButton = screen.getByRole('button', { name: 'Show dropbear on stage' });
+    fireEvent.contextMenu(tileButton, { button: -1 });
+    expect(await screen.findByRole('dialog', { name: 'Options for dropbear' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(tileButton).toHaveFocus());
   });
 
   it('a focused remote share with audio has a Volume button and its stream popover', async () => {

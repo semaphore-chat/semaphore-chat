@@ -1,17 +1,20 @@
 /**
  * The voice user menu's server-side half: whether this is you, whether you may
- * server-mute them, whether they are server-muted now, and the two actions
- * (open their profile; server mute/unmute).
+ * server-mute them, whether they are server-muted now, the two actions (open
+ * their profile; server mute/unmute), and whether the last mute failed.
  *
  * The RBAC check and the REST call are classic's (`VoiceUserContextMenu`):
  * MUTE_PARTICIPANT on the community, and
  * `livekitControllerMuteParticipant` on the current channel. The muted flag
  * comes from the REST voice-presence cache, which the socket hub keeps current
- * (LiveKit does not carry server mute).
+ * (LiveKit does not carry server mute). So does the person's `canModerate`,
+ * the moderator's per-target check on top of the community permission.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { voicePresenceControllerGetChannelPresenceOptions } from '../api-client/@tanstack/react-query.gen';
 import { livekitControllerMuteParticipant } from '../api-client/sdk.gen';
 import { useVoice } from '../contexts/VoiceContext';
 import { useUserProfile } from '../contexts/UserProfileContext';
@@ -26,29 +29,45 @@ export interface VoiceUserMenu {
   isLocal: boolean;
   canServerMute: boolean;
   serverMuted: boolean;
-  toggleServerMute(): Promise<void>;
+  /** The last server mute/unmute failed; the menu says so instead of closing. */
+  muteFailed: boolean;
+  /** Resolves true when the server accepted the change. */
+  toggleServerMute(): Promise<boolean>;
   openProfile(): void;
 }
 
 export function useVoiceUserMenu(identity: string, communityId: string): VoiceUserMenu {
   const state = useVoice();
   const room = useOptionalRoom()?.room ?? null;
-  const mutedUsers = useServerMutedVoiceUsers(state.currentChannelId);
-  const serverMuted = mutedUsers.has(identity);
-  const canServerMute = useCanPerformAction('COMMUNITY', communityId, RBAC_ACTIONS.MUTE_PARTICIPANT);
-  const { openProfile } = useUserProfile();
   const channelId = state.currentChannelId;
+  const mutedUsers = useServerMutedVoiceUsers(channelId);
+  const serverMuted = mutedUsers.has(identity);
+  const { data: presence } = useQuery({
+    ...voicePresenceControllerGetChannelPresenceOptions({ path: { channelId: channelId ?? '' } }),
+    enabled: !!channelId,
+  });
+  // Socket events add people without it; then the community check alone decides.
+  const canModerate = presence?.users.find((user) => user.id === identity)?.canModerate;
+  const canServerMute =
+    useCanPerformAction('COMMUNITY', communityId, RBAC_ACTIONS.MUTE_PARTICIPANT) &&
+    (canModerate ?? true);
+  const { openProfile } = useUserProfile();
+  const [muteFailed, setMuteFailed] = useState(false);
 
-  const toggleServerMute = useCallback(async () => {
-    if (!channelId) return;
+  const toggleServerMute = useCallback(async (): Promise<boolean> => {
+    if (!channelId) return false;
+    setMuteFailed(false);
     try {
       await livekitControllerMuteParticipant({
         path: { channelId },
         body: { participantIdentity: identity, mute: !serverMuted },
         throwOnError: true,
       });
+      return true;
     } catch (error) {
       logger.error('Failed to server mute/unmute participant:', error);
+      setMuteFailed(true);
+      return false;
     }
   }, [channelId, identity, serverMuted]);
 
@@ -58,6 +77,7 @@ export function useVoiceUserMenu(identity: string, communityId: string): VoiceUs
     isLocal: room?.localParticipant?.identity === identity,
     canServerMute,
     serverMuted,
+    muteFailed,
     toggleServerMute,
     openProfile: open,
   };

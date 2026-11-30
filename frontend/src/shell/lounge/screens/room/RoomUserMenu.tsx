@@ -37,6 +37,8 @@ export interface RoomUserMenuViewProps {
   deafened?: boolean;
   serverMuted: boolean;
   canServerMute: boolean;
+  /** The last server mute/unmute failed: says so under the server action. */
+  serverMuteFailed?: boolean;
   /** Your volume for their mic; absent for yourself. */
   volume?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
   /** Your volume for their share's audio; absent unless they share with audio. */
@@ -54,6 +56,7 @@ export function RoomUserMenuView({
   deafened = false,
   serverMuted,
   canServerMute,
+  serverMuteFailed = false,
   volume,
   stream,
   onViewProfile,
@@ -106,9 +109,18 @@ export function RoomUserMenuView({
         </Button>
 
         {!isLocal && canServerMute && (
-          <Button variant="quietDanger" size="md" fullWidth onClick={onToggleServerMute}>
-            {serverMuted ? 'Server unmute' : 'Server mute'}
-          </Button>
+          <>
+            <Button variant="quietDanger" size="md" fullWidth onClick={onToggleServerMute}>
+              {serverMuted ? 'Server unmute' : 'Server mute'}
+            </Button>
+            {serverMuteFailed && (
+              <div role="alert">
+                <Text variant="meta" tone="danger">
+                  Couldn't mute {name}
+                </Text>
+              </div>
+            )}
+          </>
         )}
       </Stack>
     </div>
@@ -121,6 +133,7 @@ export interface RoomUserMenuProps {
   name: string;
   avatarFileId: string | null;
   communityId: string;
+  deafened?: boolean;
   /** The row button, or the tile the right-click opened on; focus returns here. */
   anchor: HTMLElement | null;
   /** Open at this viewport point instead of beside `anchor` (a right-click at the cursor). */
@@ -134,6 +147,7 @@ export function RoomUserMenu({
   name,
   avatarFileId,
   communityId,
+  deafened = false,
   anchor,
   point,
   onClose,
@@ -148,8 +162,10 @@ export function RoomUserMenu({
         name={name}
         avatarSrc={blobUrl ?? undefined}
         isLocal={user.isLocal}
+        deafened={deafened}
         serverMuted={user.serverMuted}
         canServerMute={user.canServerMute}
+        serverMuteFailed={user.muteFailed}
         volume={user.isLocal ? undefined : volume}
         stream={!user.isLocal && stream.hasTrack ? stream : undefined}
         onViewProfile={() => {
@@ -157,8 +173,10 @@ export function RoomUserMenu({
           user.openProfile();
         }}
         onToggleServerMute={() => {
-          onClose();
-          void user.toggleServerMute();
+          // Close only when it worked: a failure stays here to say so.
+          void user.toggleServerMute().then((ok) => {
+            if (ok) onClose();
+          });
         }}
       />
     </RoomOverlay>

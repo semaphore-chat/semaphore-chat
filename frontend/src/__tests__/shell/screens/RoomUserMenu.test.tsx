@@ -70,6 +70,16 @@ describe('RoomUserMenuView', () => {
     expect(screen.getByRole('slider', { name: 'Stream volume' })).toHaveAttribute('aria-valuenow', '80');
   });
 
+  it('says a failed server mute under the server action', () => {
+    renderMenu({ canServerMute: true, serverMuteFailed: true });
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't mute dropbear");
+  });
+
+  it('says nothing when the server mute worked', () => {
+    renderMenu({ canServerMute: true });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('a deafened person keeps every option and is marked deafened', () => {
     renderMenu({ deafened: true });
     expect(screen.getByLabelText('Deafened')).toBeInTheDocument();

@@ -1440,17 +1440,29 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const stage = a.page.getByTestId('lounge-room-stage');
     const volume = stage.getByRole('button', { name: /^Stream volume for / });
 
+    // A share with audio appears a little after the tile: give the publication up to 5 s before deciding.
+    await expect
+      .poll(async () => (await countScreenShareAudio(a)).published, { timeout: 5_000 })
+      .toBeGreaterThan(0)
+      .catch(() => {});
+    const audio = await countScreenShareAudio(a);
     // Headless Chromium's fake display capture has no capturable audio, so the share publishes none and only
     // the absent case is reachable here.
-    if ((await countScreenShareAudio(a)).published === 0) {
+    if (audio.published === 0) {
+      // eslint-disable-next-line no-console -- says which V22 branch ran in the CI log
+      console.log('V22 branch: absent (no ScreenShareAudio publication)');
       test.info().annotations.push({
         type: 'headless screen share audio',
         description: 'no ScreenShareAudio publication; asserted the control is absent',
       });
+      const resampled = await countScreenShareAudio(a);
+      expect(resampled.published, 'a second sample still sees no ScreenShareAudio publication').toBe(0);
       await expect(volume).toHaveCount(0);
       return;
     }
 
+    // eslint-disable-next-line no-console -- says which V22 branch ran in the CI log
+    console.log(`V22 branch: present (${audio.published} ScreenShareAudio publication(s))`);
     await expect(volume).toBeVisible(POLL);
     await volume.click();
     const panel = a.page.getByRole('dialog', { name: /^Stream volume for / });

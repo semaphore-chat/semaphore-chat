@@ -145,7 +145,9 @@ export function RoomTile({
             >
               Stop watching
             </Button>
-            {tile.kind === 'screen' && <RoomShareVolumeButton identity={tile.identity} name={tile.name} />}
+            {tile.kind === 'screen' && (
+              <RoomShareVolumeButton key={tile.identity} identity={tile.identity} name={tile.name} />
+            )}
           </Stack>
         }
       />

@@ -25,10 +25,28 @@ export interface VolumeRoom {
   remoteParticipants: { get(identity: string): VolumeParticipant | undefined };
 }
 
+/** Suffix of the key holding the value an unmute restores (the last non-zero volume). */
+const RESTORE_SUFFIX = ':last';
+
 /** The per-source localStorage key a person's volume is stored under. */
 export function volumeStorageKey(identity: string, source: ParticipantVolumeSource): string {
   const prefix = source === 'share' ? SCREENSHARE_VOLUME_STORAGE_PREFIX : VOLUME_STORAGE_PREFIX;
   return `${prefix}${identity}`;
+}
+
+const listeners = new Set<() => void>();
+
+/**
+ * Subscribes to changes this module writes to a stored volume (any writer,
+ * classic's menus included). Returns the unsubscribe. Components read the
+ * value with `useSyncExternalStore`, so several controls for one person — the
+ * menu, the share's button — always show the same value.
+ */
+export function subscribeVolumeStorage(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /**
@@ -61,9 +79,30 @@ export function getStoredVolumePercent(
 }
 
 /**
+ * Reads the value an unmute restores (the last volume above 0) as a percent
+ * (0-200), or null when unset or invalid. Kept beside the current value so a
+ * mute and a reload still restore it.
+ */
+export function getStoredRestorePercent(
+  identity: string,
+  source: ParticipantVolumeSource,
+): number | null {
+  try {
+    const raw = localStorage.getItem(`${volumeStorageKey(identity, source)}${RESTORE_SUFFIX}`);
+    if (raw === null) return null;
+    const parsed = parseFloat(raw);
+    return Number.isFinite(parsed) ? Math.round(Math.min(Math.max(parsed, 0), 2) * 100) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Writes a person's volume for an audio source, as the 0-2.0 float classic
- * stores (percent / 100, clamped to 0-200 first). The persistent volume hooks
- * apply it on (re)subscribe; a live change is applied with
+ * stores (percent / 100, clamped to 0-200 first), and — for any value above 0 —
+ * that value as the one an unmute restores. Every writer goes through here, so
+ * classic's menus keep the restore value current too. The persistent volume
+ * hooks apply it on (re)subscribe; a live change is applied with
  * `applyParticipantVolume`.
  */
 export function setStoredVolumePercent(
@@ -73,10 +112,13 @@ export function setStoredVolumePercent(
 ): void {
   const clamped = Math.min(Math.max(percent, 0), 200);
   try {
-    localStorage.setItem(volumeStorageKey(identity, source), String(clamped / 100));
+    const key = volumeStorageKey(identity, source);
+    localStorage.setItem(key, String(clamped / 100));
+    if (clamped > 0) localStorage.setItem(`${key}${RESTORE_SUFFIX}`, String(clamped / 100));
   } catch {
     // ignore storage errors
   }
+  for (const listener of listeners) listener();
 }
 
 /**

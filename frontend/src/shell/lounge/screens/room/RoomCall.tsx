@@ -11,7 +11,7 @@
  * container); several tiles share a grid that scrolls inside the stage rather than cutting tiles off. Strip tiles
  * are a fixed 160 px, scrolling sideways.
  */
-import { useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react';
 import { IconButton, Pill, Stack, StageLayout, Text, useWidthRange } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
@@ -79,7 +79,9 @@ function TileSlot({
         tile={tile}
         stage={stage}
         focused={focused}
-        onOpenActions={(at) => onOpenMenu(tile, at, opener.current)}
+        onOpenActions={(at) =>
+          onOpenMenu(tile, at, opener.current?.querySelector<HTMLElement>('button,[tabindex]') ?? opener.current)
+        }
       />
     </div>
   );
@@ -91,6 +93,11 @@ export function RoomCall({ name, stage, controls, communityId, peopleOpen = fals
   const { focus, strip, grid, people } = stage;
   const count = people.count;
   const phone = useWidthRange() === 'phone';
+  // The menu belongs to someone still here: a person who leaves takes it with them.
+  const menuOpen = menu !== null && people.people.some((person) => person.id === menu.identity);
+  useEffect(() => {
+    if (menu && !people.people.some((person) => person.id === menu.identity)) setMenu(null);
+  }, [menu, people.people]);
   // A phone is tall and narrow: two columns, and the rows share the height. Elsewhere more columns as the room fills.
   const cols = grid.length <= 1 ? 1 : phone || grid.length <= 6 ? 2 : 3;
   const rows = Math.max(1, Math.ceil(grid.length / cols));
@@ -195,7 +202,7 @@ export function RoomCall({ name, stage, controls, communityId, peopleOpen = fals
         sideOpen={open}
         onSideClose={() => setOpen(false)}
       />
-      {menu !== null && (
+      {menuOpen && menu !== null && (
         <RoomUserMenu
           key={`${menu.identity}:${menu.point ? 'point' : 'anchor'}`}
           open
@@ -203,6 +210,7 @@ export function RoomCall({ name, stage, controls, communityId, peopleOpen = fals
           name={menu.name}
           avatarFileId={menu.avatarFileId}
           communityId={communityId}
+          deafened={menu.deafened}
           anchor={menu.anchor}
           point={menu.point}
           onClose={() => setMenu(null)}

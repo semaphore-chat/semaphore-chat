@@ -73,8 +73,10 @@ describe('useParticipantVolume', () => {
 
   it('stores and applies a change under the classic key and boost key', () => {
     const { result } = renderHook(() => useParticipantVolume('u-1', 'voice'));
-    result.current.setPercent(50);
+    act(() => result.current.setPercent(50));
     expect(localStorage.getItem('voiceUserVolume:u-1')).toBe('0.5');
+    // The restore value is kept beside it, so classic's menus keep it current too.
+    expect(localStorage.getItem('voiceUserVolume:u-1:last')).toBe('0.5');
     expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(micTrack, 'u-1:microphone', 50);
   });
 
@@ -111,9 +113,28 @@ describe('useParticipantVolume', () => {
     };
     const { result } = renderHook(() => useParticipantVolume('u-1', 'share'));
     expect(result.current.hasTrack).toBe(true);
-    result.current.setPercent(30);
+    act(() => result.current.setPercent(30));
     expect(localStorage.getItem('voiceScreenShareVolume:u-1')).toBe('0.3');
     expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(shareTrack, 'u-1:screen_share_audio', 30);
+  });
+
+  it('keeps two controls for the same person in sync', () => {
+    const menu = renderHook(() => useParticipantVolume('u-1', 'voice'));
+    const other = renderHook(() => useParticipantVolume('u-1', 'voice'));
+    act(() => menu.result.current.setPercent(40));
+    expect(other.result.current.percent).toBe(40);
+    expect(other.result.current.muted).toBe(false);
+  });
+
+  it("rereads storage when the person changes", () => {
+    localStorage.setItem('voiceUserVolume:u-2', '0.7');
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useParticipantVolume(id, 'voice'),
+      { initialProps: { id: 'u-1' } },
+    );
+    expect(result.current.percent).toBe(100);
+    rerender({ id: 'u-2' });
+    expect(result.current.percent).toBe(70);
   });
 
   it('has no track when they publish nothing for that source', () => {
@@ -126,7 +147,7 @@ describe('useParticipantVolume', () => {
       <VoiceStateContext.Provider value={{ isDeafened: true } as VoiceState}>{children}</VoiceStateContext.Provider>
     );
     const { result } = renderHook(() => useParticipantVolume('u-1', 'voice'), { wrapper });
-    result.current.setPercent(40);
+    act(() => result.current.setPercent(40));
     expect(localStorage.getItem('voiceUserVolume:u-1')).toBe('0.4');
     expect(audioBoostManager.applyVolume).not.toHaveBeenCalled();
   });

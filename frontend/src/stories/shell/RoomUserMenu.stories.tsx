@@ -67,6 +67,8 @@ export function SharingWithAudio() {
 export const Moderator = () => <Menu options={{ canServerMute: true }} />;
 /** They are already server-muted: Server unmute, and the mark beside their name. */
 export const ServerMuted = () => <Menu options={{ canServerMute: true, serverMuted: true }} />;
+/** The server mute failed: the menu stays open and says so under the action. */
+export const MuteFailed = () => <Menu options={{ canServerMute: true, serverMuteFailed: true }} />;
 /** You: only View profile. */
 export const Yourself = () => <Menu options={{ isLocal: true }} />;
 /** A deafened person keeps every option, with the mark beside the name. */
