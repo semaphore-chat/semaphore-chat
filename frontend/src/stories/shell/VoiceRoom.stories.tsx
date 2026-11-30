@@ -5,7 +5,7 @@
  * in an island, as the stage template puts it at every width. Fed by the pure pieces (`stageTiles`) and fake tracks
  * (canvas pictures, no LiveKit), so no call is needed.
  */
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import { AppFrame, Island } from '../../kit';
@@ -13,7 +13,10 @@ import type { CallVideo } from '../../data/callVideo';
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
-import { RoomControlsView } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomControlsView, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
+import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
+import type { SoundboardSound } from '../../data/soundboard';
 import { RoomPreJoin, type RoomPreJoinProps } from '../../shell/lounge/screens/room/RoomPreJoin';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { KitFrameStage } from '../fixtures/kitStory';
@@ -32,7 +35,11 @@ const person = (id: string, name: string, extra: Partial<VoiceRoomPerson> = {}):
 
 const NAMES = ['aiko', 'pri', 'dropbear', 'mo', 'lune', 'kestrel', 'juno', 'ravi'];
 const YOU = person('me', 'you');
-const SOME = [person('u-aiko', 'aiko'), person('u-pri', 'pri', { deafened: true }), person('u-drop', 'dropbear', { serverMuted: true })];
+const SOME = [
+  person('u-aiko', 'aiko'),
+  person('u-pri', 'pri', { deafened: true }),
+  person('u-drop', 'dropbear', { serverMuted: true }),
+];
 const NINE = [YOU, ...NAMES.map((name) => person(`u-${name}`, name, name === 'pri' ? { deafened: true } : {}))];
 
 function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {}): VoiceRoomPeople {
@@ -55,18 +62,25 @@ function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }):
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
-    <AvatarCacheProvider>
-    <KitFrameStage mode={mode}>
-      <AppFrame>
-        {/* Takes the frame's height, as the stage template's centre does. */}
-        <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          <Island as="main" label="Squad Up" padding="none" scroll>
-            {children}
-          </Island>
-        </div>
-      </AppFrame>
-    </KitFrameStage>
-    </AvatarCacheProvider>
+      <AvatarCacheProvider>
+        <KitFrameStage mode={mode}>
+          <AppFrame>
+            {/* Takes the frame's height, as the stage template's centre does. */}
+            <div
+              style={{
+                flex: '1 1 0',
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              <Island as="main" label="Squad Up" padding="none" scroll>
+                {children}
+              </Island>
+            </div>
+          </AppFrame>
+        </KitFrameStage>
+      </AvatarCacheProvider>
     </QueryClientProvider>
   );
 }
@@ -105,7 +119,12 @@ export const PreJoinEmpty = () => <PreJoin people={[]} count={0} />;
 export const PreJoinRejoining = () => <PreJoin rejoining />;
 /** A long room name and nine people waiting. */
 export const PreJoinLongName = () => (
-  <PreJoin name={LONG_PLACE.name} people={NINE.slice(1)} count={8} elsewhere="The other long room name that also goes on and on" />
+  <PreJoin
+    name={LONG_PLACE.name}
+    people={NINE.slice(1)}
+    count={8}
+    elsewhere="The other long room name that also goes on and on"
+  />
 );
 
 // --- in the call --------------------------------------------------------------------------------------------
@@ -121,9 +140,27 @@ interface CallProps {
   focusId?: string | null;
   peopleOpen?: boolean;
   cameraOn?: boolean;
+  soundboard?: boolean;
+  /** The soundboard Popover open above its button (tablet and desktop). */
+  boardOpen?: boolean;
+  more?: readonly RoomMoreAction[];
+  moreOpen?: boolean;
 }
 
-const SHARE = fakeTile({ watched: true, track: canvasTrack('#2B4C7E', "dropbear's screen"), speaking: true });
+const BOARD_SOUNDS: SoundboardSound[] = ['Airhorn', 'Bruh', 'Sad trombone', 'Applause', 'Robot', 'Frog'].map(
+  (name, index) => ({
+    id: `s-${index}`,
+    fileId: `f-${index}`,
+    name,
+    emoji: ['📣', '😂', '🎺', '🎉', '🤖', null][index],
+  }),
+);
+
+const SHARE = fakeTile({
+  watched: true,
+  track: canvasTrack('#2B4C7E', "dropbear's screen"),
+  speaking: true,
+});
 
 function Call({
   mode = 'dark',
@@ -136,9 +173,20 @@ function Call({
   focusId = null,
   peopleOpen = false,
   cameraOn = camera,
+  soundboard = false,
+  boardOpen = false,
+  more,
+  moreOpen = false,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
-  const roomPeople = peopleOf(people, { youAreHere: true, speaking: new Set(speaking) });
+  const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (boardOpen) setBoardAnchor(document.querySelector<HTMLElement>('[aria-label="Open soundboard"]'));
+  }, [boardOpen]);
+  const roomPeople = peopleOf(people, {
+    youAreHere: true,
+    speaking: new Set(speaking),
+  });
   const stage: VoiceStage = {
     ...stageTiles({
       people: roomPeople,
@@ -158,24 +206,41 @@ function Call({
   };
   return (
     <Island1 mode={mode}>
-      <RoomCall
-        name={name}
-        stage={stage}
-        peopleOpen={peopleOpen}
-        controls={
-          <RoomControlsView
-            model={fakeCallBarModel({ mic: MIC.live, sharingScreen: share })}
-            camera={{ on: cameraOn, toggle: noop }}
-            share={{ on: share, toggle: noop }}
-          />
-        }
-      />
+      <>
+        <RoomCall
+          name={name}
+          stage={stage}
+          peopleOpen={peopleOpen}
+          controls={
+            <RoomControlsView
+              model={fakeCallBarModel({ mic: MIC.live, sharingScreen: share })}
+              camera={{ on: cameraOn, toggle: noop }}
+              share={{ on: share, toggle: noop }}
+              soundboard={soundboard ? { open: false, onOpen: noop } : undefined}
+              more={more}
+              moreOpen={moreOpen}
+            />
+          }
+        />
+        {boardOpen && (
+          <RoomOverlay open anchor={boardAnchor} title="Soundboard" onClose={noop}>
+            <RoomSoundboardView status="ready" sounds={BOARD_SOUNDS} play={noop} retry={noop} />
+          </RoomOverlay>
+        )}
+      </>
     </Island1>
   );
 }
 
 const cameraOf = (name: string, colour: string) =>
-  fakeTile({ id: `u-${name}:camera`, identity: `u-${name}`, name, kind: 'camera', watched: true, track: canvasTrack(colour, name) });
+  fakeTile({
+    id: `u-${name}:camera`,
+    identity: `u-${name}`,
+    name,
+    kind: 'camera',
+    watched: true,
+    track: canvasTrack(colour, name),
+  });
 const SHARE_PEOPLE = [YOU, person('u-drop', 'dropbear'), person('u-pri', 'pri'), person('u-aiko', 'aiko')];
 
 /** Just you: one tile, as large as the stage holds. */
@@ -196,7 +261,18 @@ export const CallFocusedShareLight = () => (
 export const CallOfferedShare = () => <Call people={SHARE_PEOPLE} remote={[fakeTile({ watched: false })]} />;
 /** A published camera nobody watches yet: Watch under the person's avatar (nothing is received until pressed). */
 export const CallOfferedCamera = () => (
-  <Call people={SHARE_PEOPLE} remote={[fakeTile({ id: 'u-pri:camera', identity: 'u-pri', name: 'pri', kind: 'camera', watched: false })]} />
+  <Call
+    people={SHARE_PEOPLE}
+    remote={[
+      fakeTile({
+        id: 'u-pri:camera',
+        identity: 'u-pri',
+        name: 'pri',
+        kind: 'camera',
+        watched: false,
+      }),
+    ]}
+  />
 );
 /** Your own camera (mirrored) and your own share. */
 export const CallOwnCameraAndShare = () => <Call people={SHARE_PEOPLE} camera share />;
@@ -204,7 +280,43 @@ export const CallOwnCameraAndShare = () => <Call people={SHARE_PEOPLE} camera sh
 export const CallPeopleOpen = () => <Call peopleOpen speaking={['u-aiko']} />;
 /** The longest room name, a share, and the strip. */
 export const CallLongName = () => (
-  <Call name={LONG_PLACE.name} people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]} />
+  <Call
+    name={LONG_PLACE.name}
+    people={SHARE_PEOPLE}
+    remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
+  />
 );
+
+/** The controls row on a wider layout: the soundboard after Share (tablet and desktop). */
+export const ControlsSoundboard = () => <Call people={SHARE_PEOPLE} soundboard />;
+ControlsSoundboard.meta = { viewports: ['tablet', 'desktop'] };
+export const ControlsSoundboardLight = () => <Call mode="light" people={SHARE_PEOPLE} soundboard />;
+ControlsSoundboardLight.meta = { viewports: ['tablet', 'desktop'] };
+
+/** The soundboard open above its control: the Popover sits over the button and flips off the stage edge. */
+export const ControlsSoundboardOpen = () => <Call people={SHARE_PEOPLE} soundboard boardOpen />;
+ControlsSoundboardOpen.meta = { viewports: ['tablet', 'desktop'] };
+export const ControlsSoundboardOpenLight = () => <Call mode="light" people={SHARE_PEOPLE} soundboard boardOpen />;
+ControlsSoundboardOpenLight.meta = { viewports: ['desktop'] };
+
+const MORE: readonly RoomMoreAction[] = [
+  {
+    id: 'share',
+    label: 'Share your screen',
+    icon: 'ScreenShare',
+    onSelect: noop,
+  },
+  { id: 'soundboard', label: 'Soundboard', icon: 'Music', onSelect: noop },
+];
+
+/** On a phone: Mic, Deafen, camera, More and Leave, five 48 px controls (More closed). */
+export const CallPhoneControls = () => <Call people={SHARE_PEOPLE} more={MORE} />;
+CallPhoneControls.meta = { viewports: ['phone'] };
+
+/** The phone More Sheet: the actions that do not fit (Share, Soundboard). */
+export const CallPhoneMore = () => <Call people={SHARE_PEOPLE} more={MORE} moreOpen />;
+CallPhoneMore.meta = { viewports: ['phone'] };
+export const CallPhoneMoreLight = () => <Call mode="light" people={SHARE_PEOPLE} more={MORE} moreOpen />;
+CallPhoneMoreLight.meta = { viewports: ['phone'] };
 
 PreJoinLongName.meta = { viewports: ['phone', 'desktop'] };

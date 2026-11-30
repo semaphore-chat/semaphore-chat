@@ -31,6 +31,7 @@ import { test, expect } from '@playwright/test';
 import {
   launchParticipant,
   joinVoiceChannel,
+  seedSoundboardSound,
   closeParticipant,
   waitForAudioFlow,
   getSoundboardTrackState,
@@ -42,34 +43,8 @@ import {
   TEST_USER_2,
   type Participant,
 } from '../fixtures/voice.fixture';
-import { API_BASE } from '../fixtures/auth.fixture';
 
 test.describe.configure({ mode: 'serial' });
-
-/** Synthesize a 16-bit PCM mono WAV of a sine tone (RIFF/WAVE, no deps). */
-function makeToneWav(durationSec = 1.6, freq = 440, sampleRate = 24000): Buffer {
-  const numSamples = Math.floor(durationSec * sampleRate);
-  const dataSize = numSamples * 2;
-  const buf = Buffer.alloc(44 + dataSize);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataSize, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16); // fmt chunk size
-  buf.writeUInt16LE(1, 20); // PCM
-  buf.writeUInt16LE(1, 22); // mono
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28); // byte rate
-  buf.writeUInt16LE(2, 32); // block align
-  buf.writeUInt16LE(16, 34); // bits per sample
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataSize, 40);
-  for (let i = 0; i < numSamples; i++) {
-    const v = Math.round(Math.sin((2 * Math.PI * freq * i) / sampleRate) * 0.8 * 32767);
-    buf.writeInt16LE(v, 44 + i * 2);
-  }
-  return buf;
-}
 
 test.describe('Soundboard — clip is audible to remote participants', () => {
   let a: Participant; // testuser — triggers the sound
@@ -81,46 +56,8 @@ test.describe('Soundboard — clip is audible to remote participants', () => {
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
 
-    // --- Seed the soundboard sound via the real APIs (as A, an OWNER). ---
-    const auth = { Authorization: `Bearer ${a.accessToken}` };
-
-    const communitiesRes = await a.context.request.get(`${API_BASE}/community`, {
-      headers: auth,
-    });
-    expect(communitiesRes.ok(), 'GET /community failed').toBeTruthy();
-    const communities = (await communitiesRes.json()) as Array<{ id: string; name: string }>;
-    const community = communities.find((c) => c.name === 'Test Community');
-    expect(community, 'seeded Test Community not found').toBeTruthy();
-
-    const uploadRes = await a.context.request.post(`${API_BASE}/file-upload`, {
-      headers: auth,
-      multipart: {
-        file: {
-          name: 'e2e-tone.wav',
-          mimeType: 'audio/wav',
-          buffer: makeToneWav(),
-        },
-        resourceType: 'SOUNDBOARD_SOUND',
-        resourceId: community!.id,
-      },
-    });
-    expect(
-      uploadRes.ok(),
-      `file-upload failed: ${uploadRes.status()} ${await uploadRes.text()}`,
-    ).toBeTruthy();
-    const uploaded = (await uploadRes.json()) as { id: string };
-
-    const createRes = await a.context.request.post(
-      `${API_BASE}/soundboard/community/${community!.id}`,
-      {
-        headers: auth,
-        data: { name: soundName, emoji: '🔊', fileId: uploaded.id },
-      },
-    );
-    expect(
-      createRes.ok(),
-      `soundboard create failed: ${createRes.status()} ${await createRes.text()}`,
-    ).toBeTruthy();
+    // Seed the soundboard sound through the real APIs (as A, an OWNER).
+    await seedSoundboardSound(a, soundName);
 
     // --- Both users into the dedicated voice channel. ---
     await joinVoiceChannel(a, 'voice-soundboard');

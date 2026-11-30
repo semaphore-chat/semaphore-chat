@@ -1,10 +1,19 @@
 import type { JSX, Ref } from 'react';
-import { IconButton, useAnnounce } from '../../../../kit';
+import { IconButton, useAnnounce, type IconButtonSize } from '../../../../kit';
 import type { CallBarModel } from '../../../../data/callBar';
 import { micUnavailableReason } from './callBarLine';
 
 /** The mic: tap to mute, or press and hold on a touch layout under push-to-talk. Unavailable when it can do nothing. */
-export function MicControl({ model, buttonRef }: { model: CallBarModel; buttonRef?: Ref<HTMLButtonElement> }): JSX.Element {
+export function MicControl({
+  model,
+  buttonRef,
+  size,
+}: {
+  model: CallBarModel;
+  buttonRef?: Ref<HTMLButtonElement>;
+  /** The room's phone row has 48 px controls; the call bar keeps the kit default. */
+  size?: IconButtonSize;
+}): JSX.Element {
   const { mic, actions } = model;
   const announce = useAnnounce();
   const reason = micUnavailableReason(model);
@@ -18,6 +27,7 @@ export function MicControl({ model, buttonRef }: { model: CallBarModel; buttonRe
         icon={live ? 'Mic' : 'MicOff'}
         label={mic.label}
         title={mic.description ?? undefined}
+        size={size}
         variant={mic.transmitting ? 'primary' : 'soft'}
         // Server-muted: a hold would transmit nothing (the model refuses it), so pressing only says why.
         aria-disabled={reason !== null}
@@ -39,6 +49,7 @@ export function MicControl({ model, buttonRef }: { model: CallBarModel; buttonRe
       icon={live ? 'Mic' : 'MicOff'}
       label={mic.label}
       title={mic.description ?? undefined}
+      size={size}
       // The name stays "Mute"; pressed means muted (as the classic bar's aria-pressed).
       selected={!mic.on}
       aria-disabled={reason !== null}

@@ -11,8 +11,9 @@
  * - Joining: the room and "Joining…" only, as the classic app offers nothing to press while a join runs.
  * - Reconnecting: a row with the attempt and Cancel above the rest, and no "connected" line.
  *
- * Not offered here (camera, starting a share, soundboard, replay, device settings, the debug panel): they
- * are on the classic call view ("Open call view") and in classic settings.
+ * Not offered here (camera, starting a share, soundboard, replay, device settings, the debug panel): the camera
+ * and starting a share are in classic's call view ("Open call view"); the soundboard is on the stage's own controls
+ * row; replay, device settings and the debug panel are in classic settings.
  */
 import type { JSX } from 'react';
 import { Button, Card, IconButton, ListRow, Spinner, Stack, Text } from '../../../../kit';

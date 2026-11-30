@@ -41,6 +41,10 @@
  *        Leave ends the call and the stage returns to pre-join;
  *   V15. a reload on the room's route recovers exactly once (one token request), and an enabled Join never appears
  *        while the recovery runs.
+ *   V16. at 1440, A opens the stage's Soundboard and picks the seeded sound: B's inbound soundboard energy and bytes
+ *        grow (the clip is audible), and the board stays open for the next press.
+ *   V17. at 390, A opens More, then Soundboard, and plays a sound: the call is untouched (same Room and <audio>
+ *        elements, no new getUserMedia) and B receives the clip.
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
@@ -54,7 +58,10 @@ import {
   closeParticipant,
   waitForAudioFlow,
   expectNoAudioGrowth,
+  getSoundboardInbound,
+  getSoundboardTrackState,
   moderatorMute,
+  seedSoundboardSound,
   setMicEnabled,
   startScreenShare,
   stopScreenShare,
@@ -1039,5 +1046,91 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
     expect(tokens, 'one token request for the recovery').toHaveLength(1);
+  });
+
+  test("V16: at 1440, the stage's Soundboard plays a seeded sound to B", async () => {
+    test.setTimeout(240_000);
+    const soundName = `lounge-tone-${Date.now()}`;
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await seedSoundboardSound(a, soundName);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+
+    // The warmed-up track is on B before anyone picks anything: its clip is what must accrue energy.
+    await expect
+      .poll(async () => (await getSoundboardTrackState(b, a.identity)).subscribed, {
+        timeout: 20_000,
+        message: "B subscribed to A's soundboard track",
+      })
+      .toBe(true);
+    const before = await getSoundboardInbound(b, a.identity);
+    const beforeEnergy = before?.totalAudioEnergy ?? 0;
+    const beforeBytes = before?.bytesReceived ?? 0;
+
+    const controls = roomControls(a.page);
+    await controls.getByRole('button', { name: 'Open soundboard' }).click();
+    const board = a.page.getByRole('dialog', { name: 'Soundboard' });
+    const sound = board.getByRole('button', { name: soundName });
+    await expect(sound).toBeVisible({ timeout: 20_000 });
+    await sound.click();
+    // Picking leaves the board open (a second clip is one press away).
+    await expect(board).toBeVisible();
+
+    await expect
+      .poll(
+        async () => {
+          const s = await getSoundboardInbound(b, a.identity);
+          if (!s) return false;
+          return s.totalAudioEnergy - beforeEnergy > 0.05 && s.bytesReceived - beforeBytes > 1_000;
+        },
+        { timeout: 20_000, message: `${a.name} → ${b.name}: the stage's soundboard clip carried no signal` },
+      )
+      .toBe(true);
+  });
+
+  test('V17: at 390, More then Soundboard plays without touching the call, and B receives it', async () => {
+    test.setTimeout(240_000);
+    const soundName = `lounge-phone-tone-${Date.now()}`;
+    await aOnRealHomeWithBInRoom(CH, PHONE);
+    await seedSoundboardSound(a, soundName);
+    await a.page.evaluate(countGetUserMedia);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    const before = await tagCall(a, b);
+    const onB = await tagCall(b, a);
+
+    const controls = roomControls(a.page);
+    await controls.getByRole('button', { name: 'More', exact: true }).click();
+    const more = a.page.getByRole('dialog', { name: 'More' });
+    await expect(more).toBeVisible({ timeout: 20_000 });
+    await more.getByRole('button', { name: 'Soundboard' }).click();
+    const board = a.page.getByRole('dialog', { name: 'Soundboard' });
+    const sound = board.getByRole('button', { name: soundName });
+    await expect(sound).toBeVisible({ timeout: 20_000 });
+
+    const onA = await getSoundboardInbound(b, a.identity);
+    const beforeEnergy = onA?.totalAudioEnergy ?? 0;
+    const beforeBytes = onA?.bytesReceived ?? 0;
+    await sound.click();
+    await expect
+      .poll(
+        async () => {
+          const s = await getSoundboardInbound(b, a.identity);
+          if (!s) return false;
+          return s.totalAudioEnergy - beforeEnergy > 0.05 && s.bytesReceived - beforeBytes > 1_000;
+        },
+        { timeout: 20_000, message: `${a.name} → ${b.name}: the phone soundboard clip carried no signal` },
+      )
+      .toBe(true);
+
+    // The board was opened from the stage's controls, not from the call: the call itself is the one tagged.
+    await expectCallUntouched(a, before, 'A after playing a sound from More');
+    await expectCallUntouched(b, onB, 'B after A played a sound from More');
   });
 });
