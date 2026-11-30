@@ -29,13 +29,15 @@ import {
   storeElectronRefreshToken,
   type SignOutReason,
 } from '../utils/tokenService';
+import { isAppRoutePath } from './appRoutes';
 
 /** Router state AuthGate passes when the server signed the user out. */
 export interface LoginLocationState {
   signOutReason?: SignOutReason;
   /**
-   * Where to go once signed in: only the desktop sign-in page
-   * (safeLoginReturnTo), which sends signed-out users here first.
+   * Where to go once signed in: the page the user was on when AuthGate sent them here, or the
+   * desktop sign-in page (safeLoginReturnTo). Never trusted as sent: the sign-in screens pass it
+   * through safeReturnTo (or safeLoginReturnTo) first.
    */
   returnTo?: string;
   /**
@@ -43,6 +45,56 @@ export interface LoginLocationState {
    * complete (registration creating the account, its automatic sign-in failing).
    */
   notice?: string;
+}
+
+/** The sign-in flow's own pages: never somewhere to come back to after signing in. */
+const AUTH_PATHS: readonly string[] = [
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/onboarding',
+  '/desktop-login',
+];
+
+/** C0 controls and DEL: rejected outright, and invisible to a reader of the URL. */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+/** Any whitespace at all (JS `\s`: space, tabs, newlines, and the Unicode spaces). */
+const WHITESPACE = /\s/;
+
+/**
+ * Where to send the user after signing in, from the router state AuthGate (or DesktopLoginPage)
+ * put there: a same-origin path of this app, or null when it is anything else.
+ *
+ * Router state is not in the URL, but it is still attacker-reachable (a crafted history entry, a
+ * link someone else opened), so nothing about it is trusted. Only a path that starts with exactly
+ * one `/` and contains no `//` (a protocol-relative host), no `\` (browsers normalise it to `/`,
+ * so `/\evil.com` is `//evil.com`), no control characters and no whitespace (the URL parser strips
+ * some, turning `\t//evil.com` into `//evil.com`) can be one; a scheme needs a `:` before the
+ * first `/`, and here the first character is `/`. It must also not be a sign-in page (returning to
+ * /login would loop), and it must be a route `routes.tsx` serves, so a stale or invented path goes
+ * to the home page instead of the 404. Encoded slashes are never decoded: `/%2F%2Fevil.com` stays
+ * on this origin and, matching no route, is refused.
+ */
+export function safeReturnTo(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith('/')) return null;
+  if (value.includes('//') || value.includes('\\')) return null;
+  if (hasControlCharacter(value) || WHITESPACE.test(value)) return null;
+  const separator = value.search(/[?#]/);
+  const pathname = separator === -1 ? value : value.slice(0, separator);
+  // Route matching ignores case, so the sign-in pages are refused in any case too.
+  const lower = pathname.toLowerCase();
+  if (AUTH_PATHS.some((path) => lower === path || lower.startsWith(`${path}/`))) return null;
+  // A `.` or `..` segment (or its encoded form) matches a `:param` but leads somewhere else once
+  // the router resolves it.
+  if (pathname.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) return null;
+  return isAppRoutePath(pathname) ? value : null;
 }
 
 /**

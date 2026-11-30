@@ -81,6 +81,24 @@ test.describe('The Lounge sign-in screen', () => {
     }
   });
 
+  test('a deep link is kept through signing in', async ({ browser }) => {
+    const { context, page } = await signedOutPage(browser);
+    try {
+      await page.goto('/#/settings?design=lounge');
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+
+      await page.locator('input[name="username"]').fill(TEST_USER.username);
+      await page.locator('input[name="password"]').fill(TEST_USER.password);
+      await signIn(page).click();
+
+      await expect(page).toHaveURL(/#\/settings/, { timeout: 15000 });
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toHaveCount(0);
+      await expect.poll(() => isAuthenticated(page)).toBe(true);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('a server with registration closed offers no Register', async ({ browser }, testInfo) => {
     const { context, page } = await signedOutPage(browser);
     try {

@@ -61,6 +61,24 @@ test.describe('Authentication', () => {
       expect(hasToken).toBe(true);
     });
 
+    test('signing in from a deep link lands back on that page', async ({ browser }) => {
+      // A context with no saved session: the suite's default one is signed in.
+      const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+      const page = await context.newPage();
+      try {
+        await page.goto('/#/settings');
+        await expect(page.locator('#username')).toBeVisible({ timeout: 15000 });
+
+        await page.locator('#username').fill(TEST_USER.username);
+        await page.locator('#password').fill(TEST_USER.password);
+        await page.getByRole('button', { name: 'Login' }).click();
+
+        await expect(page).toHaveURL(/#\/settings$/, { timeout: 15000 });
+      } finally {
+        await context.close();
+      }
+    });
+
     test('has link to registration page', async ({ page }) => {
       await page.goto('/login');
 

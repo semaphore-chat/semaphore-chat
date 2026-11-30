@@ -8,7 +8,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
-import { authErrorKind, isResetTokenShape, registrationErrorMessage, useForgotPassword, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
+import { authErrorKind, isResetTokenShape, registrationErrorMessage, safeReturnTo, useForgotPassword, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
 import { setAccessToken, storeElectronRefreshToken } from '../../utils/tokenService';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
@@ -59,6 +59,58 @@ describe('authErrorKind', () => {
   it('500 (and every other status) is the server failing', () => {
     expect(authErrorKind({ statusCode: 500, message: 'Internal server error' })).toBe('server');
     expect(authErrorKind({ status: 503 })).toBe('server');
+  });
+});
+
+describe('safeReturnTo', () => {
+  it.each([
+    // A page of this app, with whatever the app itself put in the query.
+    ['/settings', '/settings'],
+    // Route matching ignores case: the sign-in pages are refused in any case (#962 review).
+    ['/LOGIN', null],
+    ['/Register', null],
+    ['/Desktop-Login?challenge=x', null],
+    // Dot segments match a :param but resolve elsewhere.
+    ['/community/../edit', null],
+    ['/community/.', null],
+    ['/profile/%2e%2e', null],
+    // The invite page's "Sign in" link carries its way back (#961).
+    ['/join/abc_-12', '/join/abc_-12'],
+    ['/join/a/b', null],
+    ['/settings?x=1', '/settings?x=1'],
+    ['/', '/'],
+    ['/community/abc', '/community/abc'],
+    ['/community/abc/channel/xyz', '/community/abc/channel/xyz'],
+    ['/admin/users', '/admin/users'],
+    // Another origin, in every spelling the browser would accept.
+    ['//evil.com', null],
+    ['/\\evil.com', null],
+    ['\\\\evil.com', null],
+    ['https://evil.com', null],
+    ['javascript:alert(1)', null],
+    // Encoded slashes are left encoded: no route, so no destination.
+    ['/%2F%2Fevil.com', null],
+    // The sign-in flow itself would loop.
+    ['/login', null],
+    ['/login?x', null],
+    ['/login/', null],
+    ['/register', null],
+    ['/forgot-password', null],
+    ['/reset-password#t', null],
+    ['/onboarding', null],
+    ['/desktop-login?code=x', null],
+    // Whitespace and control characters: the URL parser strips some, so none at all.
+    ['/ settings', null],
+    ['/set\ttings', null],
+    ['/set\ntings', null],
+    ['/settings\u007f', null],
+    // Real origin, not a path this app serves.
+    ['/nope-not-a-route', null],
+    ['', null],
+    [undefined, null],
+    [{}, null],
+  ])('%j is %j', (value, expected) => {
+    expect(safeReturnTo(value)).toBe(expected);
   });
 });
 
