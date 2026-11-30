@@ -5,7 +5,7 @@
  * definitions, so the two designs cannot drift apart on what a sign-out reason says or what signing
  * in does. `useSignIn` performs the exact steps the classic LoginPage does on success.
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   PASSWORD_MAX_LENGTH,
@@ -19,12 +19,20 @@ import {
   authControllerLoginMutation,
   authControllerResetPasswordMutation,
   instanceControllerGetPublicSettingsOptions,
+  inviteControllerAcceptInviteMutation,
+  inviteControllerGetPublicInviteOptions,
   userControllerRegisterMutation,
 } from '../api-client/@tanstack/react-query.gen';
-import type { PublicSettingsResponseDto } from '../api-client/types.gen';
+import type {
+  AcceptInviteResponseDto,
+  PublicInviteDto,
+  PublicSettingsResponseDto,
+} from '../api-client/types.gen';
 import { logger } from '../utils/logger';
 import { getHttpStatus } from '../utils/httpError';
 import {
+  getAccessToken,
+  refreshSession,
   setAccessToken,
   storeElectronRefreshToken,
   type SignOutReason,
@@ -126,6 +134,28 @@ export function usePublicSettings(): PublicSettingsResponseDto | undefined {
   return usePublicSettingsState().settings;
 }
 
+/**
+ * Whether there is a session to use. A token may exist from an earlier page (in memory), or a
+ * refresh cookie may bring one back after opening a link directly: ask once, quietly. Used by the
+ * classic join page and the Lounge's invite screen alike.
+ */
+export function useHasSession(): boolean {
+  const [signedIn, setSignedIn] = useState(() => !!getAccessToken());
+
+  useEffect(() => {
+    if (signedIn) return;
+    let cancelled = false;
+    refreshSession().then((result) => {
+      if (!cancelled && result.status === 'refreshed') setSignedIn(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn]);
+
+  return signedIn;
+}
+
 /** What registering did: signed in, created but its sign-in failed, or registration itself failed. */
 export type RegisterOutcome = 'signedIn' | 'signInFailed' | 'failed';
 
@@ -137,15 +167,24 @@ export interface RegisterInput {
 }
 
 /**
+ * The server's message for a refusal, for a card: NestJS sends a string, or an
+ * array of rule messages (joined here as the classic pages do).
+ */
+function serverMessage(error: unknown): string | null {
+  if (!error) return null;
+  const message = (error as Record<string, unknown>).message;
+  if (Array.isArray(message)) return message.join(', ');
+  if (typeof message === 'string') return message;
+  return null;
+}
+
+/**
  * The server's message for a failed registration, for the card: NestJS sends a
  * string, or an array of rule messages (joined here as the classic page does).
  */
 export function registrationErrorMessage(error: unknown): string | null {
   if (!error) return null;
-  const message = (error as Record<string, unknown>).message;
-  if (Array.isArray(message)) return message.join(', ');
-  if (typeof message === 'string') return message;
-  return 'Registration failed. Please try again.';
+  return serverMessage(error) ?? 'Registration failed. Please try again.';
 }
 
 export interface Register {
@@ -185,6 +224,80 @@ export function useRegister(): Register {
     submit,
     pending: registering || signingIn,
     error: registrationErrorMessage(registerError),
+  };
+}
+
+/**
+ * Whether the server would let this code be used: not disabled, not past its
+ * expiry, and not out of uses. The public lookup already answers 404 for each
+ * of those; this keeps a cached answer from offering a spent invite.
+ */
+function isUsableInvite(invite: PublicInviteDto): boolean {
+  if (invite.disabled) return false;
+  if (invite.maxUses !== null && invite.uses >= invite.maxUses) return false;
+  return !invite.validUntil || new Date(invite.validUntil) > new Date();
+}
+
+/** The public invite for a code, or that the code cannot be used. */
+export interface InviteState {
+  /** The invite, only while the code is usable. */
+  invite: PublicInviteDto | undefined;
+  /** The lookup is still in flight. */
+  pending: boolean;
+  /** No code, or the server refused it, or the invite can no longer be used. */
+  unusable: boolean;
+}
+
+/** The public lookup the classic join page makes, headless. */
+export function useInvite(code: string | undefined): InviteState {
+  const { data, isPending } = useQuery({
+    ...inviteControllerGetPublicInviteOptions({ path: { code: code ?? '' } }),
+    enabled: !!code,
+  });
+  const usable = data !== undefined && isUsableInvite(data);
+  return {
+    invite: usable ? data : undefined,
+    pending: !!code && isPending,
+    unusable: !code || (!isPending && !usable),
+  };
+}
+
+export interface AcceptInvite {
+  /**
+   * Accepts the code; the communities joined, or null when the server refused
+   * it. The caller navigates, as the classic page does.
+   */
+  accept(code: string): Promise<AcceptInviteResponseDto | null>;
+  pending: boolean;
+  /** The server's message after a refused accept, for the card. */
+  error: string | null;
+}
+
+/** A refused accept: the server's own message, or a plain line when the request never reached it. */
+function acceptErrorMessage(error: unknown): string {
+  return (getHttpStatus(error) !== undefined && serverMessage(error)) || 'Something went wrong. Try again.';
+}
+
+/** Accepting an invite as a signed-in member, headless. */
+export function useAcceptInvite(): AcceptInvite {
+  const { mutateAsync, isPending, error } = useMutation(inviteControllerAcceptInviteMutation());
+
+  const accept = useCallback(
+    async (code: string): Promise<AcceptInviteResponseDto | null> => {
+      try {
+        return await mutateAsync({ path: { code } });
+      } catch (err) {
+        logger.error('Accepting the invite failed:', getHttpStatus(err) ?? 'no status');
+        return null;
+      }
+    },
+    [mutateAsync],
+  );
+
+  return {
+    accept,
+    pending: isPending,
+    error: error ? acceptErrorMessage(error) : null,
   };
 }
 

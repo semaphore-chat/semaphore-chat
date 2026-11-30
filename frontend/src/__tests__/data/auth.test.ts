@@ -8,8 +8,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
-import { authErrorKind, isResetTokenShape, registrationErrorMessage, useForgotPassword, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
-import { setAccessToken, storeElectronRefreshToken } from '../../utils/tokenService';
+import { authErrorKind, isResetTokenShape, registrationErrorMessage, useAcceptInvite, useForgotPassword, useHasSession, useInvite, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type AcceptInvite, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
+import { getAccessToken, refreshSession, setAccessToken, storeElectronRefreshToken } from '../../utils/tokenService';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
   // vi.mock factories are hoisted above imports, so this module can only be
@@ -22,6 +22,8 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 });
 
 vi.mock('../../utils/tokenService', () => ({
+  getAccessToken: vi.fn(() => null),
+  refreshSession: vi.fn(async () => ({ status: 'rejected' })),
   setAccessToken: vi.fn(),
   storeElectronRefreshToken: vi.fn(async () => {}),
 }));
@@ -359,5 +361,158 @@ describe('useResetPassword', () => {
 
     expect(await submitReset(result)).toBe(false);
     await waitFor(() => expect(result.current.error).toBe('failed'));
+  });
+});
+
+function renderHasSession() {
+  return renderHook(() => useHasSession(), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+describe('useHasSession', () => {
+  beforeEach(() => {
+    vi.mocked(getAccessToken).mockReturnValue(null);
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'rejected' });
+  });
+
+  it('is true at once when a token is already in memory', () => {
+    vi.mocked(getAccessToken).mockReturnValue('token');
+    const { result } = renderHasSession();
+
+    expect(result.current).toBe(true);
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('asks for a refresh when memory has none, and turns true when the cookie restores a session', async () => {
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'refreshed', token: 'token' });
+    const { result } = renderHasSession();
+
+    expect(result.current).toBe(false);
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays signed out when the refresh is refused', async () => {
+    const { result } = renderHasSession();
+
+    await waitFor(() => expect(refreshSession).toHaveBeenCalled());
+    expect(result.current).toBe(false);
+  });
+});
+
+const publicInviteUrl = 'http://localhost:3000/api/invite/public/:code';
+const acceptInviteUrl = 'http://localhost:3000/api/invite/:code/accept';
+
+const usableInvite = {
+  code: 'abc123',
+  uses: 2,
+  maxUses: 10,
+  validUntil: '2999-01-01T00:00:00.000Z',
+  disabled: false,
+  createdBy: { username: 'owner' },
+};
+
+function renderInvite(code: string | undefined) {
+  return renderHook(() => useInvite(code), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+describe('useInvite', () => {
+  it('hands back a usable invite', async () => {
+    server.use(http.get(publicInviteUrl, () => HttpResponse.json(usableInvite)));
+    const { result } = renderInvite('abc123');
+
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.invite).toMatchObject({ code: 'abc123', uses: 2, maxUses: 10 });
+    expect(result.current.unusable).toBe(false);
+  });
+
+  it('a refused code is unusable', async () => {
+    server.use(
+      http.get(publicInviteUrl, () =>
+        HttpResponse.json({ statusCode: 404, message: 'This invite has expired.' }, { status: 404 }),
+      ),
+    );
+    const { result } = renderInvite('abc123');
+
+    await waitFor(() => expect(result.current.unusable).toBe(true));
+    expect(result.current.invite).toBeUndefined();
+  });
+
+  it.each([
+    ['disabled', { disabled: true }],
+    ['expired', { validUntil: '2000-01-01T00:00:00.000Z' }],
+    ['used up', { uses: 10, maxUses: 10 }],
+  ])('an invite that is %s is unusable even when the server still answers', async (_label, overrides) => {
+    server.use(http.get(publicInviteUrl, () => HttpResponse.json({ ...usableInvite, ...overrides })));
+    const { result } = renderInvite('abc123');
+
+    await waitFor(() => expect(result.current.unusable).toBe(true));
+    expect(result.current.invite).toBeUndefined();
+  });
+
+  it('no code asks the server nothing and is unusable', () => {
+    const { result } = renderInvite(undefined);
+
+    expect(result.current.unusable).toBe(true);
+    expect(result.current.pending).toBe(false);
+  });
+});
+
+function renderAccept() {
+  return renderHook(() => useAcceptInvite(), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+async function submitAccept(result: { current: AcceptInvite }, code = 'abc123') {
+  let accepted: Awaited<ReturnType<AcceptInvite['accept']>> | undefined;
+  await act(async () => {
+    accepted = await result.current.accept(code);
+  });
+  return accepted;
+}
+
+describe('useAcceptInvite', () => {
+  it('sends the code and hands back the communities joined', async () => {
+    server.use(
+      http.post(acceptInviteUrl, () =>
+        HttpResponse.json({
+          joined: [{ id: 'community-1', name: 'One' }],
+          skipped: [],
+        }),
+      ),
+    );
+    const { result } = renderAccept();
+
+    const accepted = await submitAccept(result);
+    expect(accepted?.joined).toEqual([{ id: 'community-1', name: 'One' }]);
+  });
+
+  it('keeps the server’s message when it refuses the invite', async () => {
+    server.use(
+      http.post(acceptInviteUrl, () =>
+        HttpResponse.json(
+          { statusCode: 404, message: 'No invite found for the provided code.' },
+          { status: 404 },
+        ),
+      ),
+    );
+    const { result } = renderAccept();
+
+    expect(await submitAccept(result)).toBeNull();
+    await waitFor(() =>
+      expect(result.current.error).toBe('No invite found for the provided code.'),
+    );
+  });
+
+  it('falls back when the request never reached the server', async () => {
+    server.use(http.post(acceptInviteUrl, () => HttpResponse.error()));
+    const { result } = renderAccept();
+
+    expect(await submitAccept(result)).toBeNull();
+    await waitFor(() => expect(result.current.error).toBe('Something went wrong. Try again.'));
   });
 });

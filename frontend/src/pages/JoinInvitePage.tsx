@@ -14,11 +14,10 @@ import {
 import { styled } from "@mui/system";
 import { useParams, useNavigate } from "react-router-dom";
 import {
-  getAccessToken,
-  refreshSession,
   setAccessToken,
   storeElectronRefreshToken,
 } from "../utils/tokenService";
+import { useHasSession } from "../data/auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   inviteControllerGetPublicInviteOptions,
@@ -92,19 +91,8 @@ const JoinInvitePage: React.FC = () => {
   } = useMutation(inviteControllerAcceptInviteMutation());
 
   // A session may exist from an earlier page (token in memory) or from the
-  // refresh cookie after opening the link directly: ask once, quietly.
-  const [signedIn, setSignedIn] = useState(() => !!getAccessToken());
-
-  useEffect(() => {
-    if (signedIn) return;
-    let cancelled = false;
-    refreshSession().then((result) => {
-      if (!cancelled && result.status === "refreshed") setSignedIn(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [signedIn]);
+  // refresh cookie after opening the link directly: data/auth asks once, quietly.
+  const signedIn = useHasSession();
 
   useEffect(() => {
     if (!inviteCode) {
