@@ -16,7 +16,9 @@ import org.junit.Test
  * The UI collects the model's flows on the main thread (#972): CoreStore, AppModel and the
  * stores write them from `Dispatchers.Default` or IO, and a plain `collectAsState()` lets a
  * worker run the frame under the Compose test rule. kit's `collectOnMain` is the one place that
- * calls it (MainThreadTest covers what it does).
+ * calls it (MainThreadTest covers what it does). This scan catches the collectAsState shapes only:
+ * a `LaunchedEffect` or `launch` that waits on a flow or a `withContext` and then touches the UI
+ * must continue in `UiDispatcher` (see kit/MainThread.kt), which no scan can check.
  */
 class UiThreadRulesTest {
     /** The modules' main sources: Gradle runs a module's tests in its own directory. */
@@ -26,12 +28,19 @@ class UiThreadRulesTest {
     fun noComposableCollectsAFlowOffTheMainThread() {
         sources.forEach { assertTrue("$it exists (tests run in native/android/app)", it.isDirectory) }
         val plain = sources.flatMap { root ->
-            root.walk().filter { it.extension == "kt" && it.name != "MainThread.kt" }.flatMap { file ->
+            root.walk().filter { it.extension == "kt" && !it.invariantSeparatorsPath.endsWith(HELPER) }.flatMap { file ->
                 file.readLines().mapIndexedNotNull { index, line ->
-                    "${file.path}:${index + 1}".takeIf { ".collectAsState(" in line && !line.trimStart().startsWith("//") }
+                    val code = line.trimStart()
+                    val comment = code.startsWith("//") || code.startsWith("*") || code.startsWith("/*")
+                    "${file.path}:${index + 1}".takeIf { !comment && BANNED.any { it in line } }
                 }
             }
         }
         assertEquals("use collectOnMain() (kit/MainThread.kt), not collectAsState()", emptyList<String>(), plain)
+    }
+
+    private companion object {
+        const val HELPER = "kit/src/main/java/app/semaphorechat/android/kit/MainThread.kt"
+        val BANNED = listOf(".collectAsState(", ".collectAsStateWithLifecycle(")
     }
 }
