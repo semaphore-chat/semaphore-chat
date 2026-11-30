@@ -1,0 +1,130 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.stories
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.AudioOutputSheet
+import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.CallControlButton
+import app.semaphorechat.android.kit.voice.CallControlStyle
+import app.semaphorechat.android.kit.voice.ParticipantGrid
+import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+
+private val none: () -> Unit = {}
+
+@Composable
+private fun Labelled(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        Text(label, variant = app.semaphorechat.android.kit.TextVariant.Meta, tone = app.semaphorechat.android.kit.TextTone.Secondary)
+        content()
+    }
+}
+
+@Composable
+private fun Grid(count: Int, people: List<VoiceParticipant> = voiceRoom(count)) {
+    Card(Modifier.fillMaxSize().padding(Tokens.Space.Sm)) {
+        Box(Modifier.fillMaxSize()) { ParticipantGrid(people) }
+    }
+}
+
+private val OUTPUTS = listOf(
+    AudioOutputOption("speaker", AudioOutputKind.Speaker),
+    AudioOutputOption("earpiece", AudioOutputKind.Earpiece),
+    AudioOutputOption("bt", AudioOutputKind.Bluetooth, "Galaxy Buds Pro"),
+    AudioOutputOption("wired", AudioOutputKind.Wired),
+)
+
+val VOICE_KIT_STORIES: List<Story> = listOf(
+    Story("kit-speaking-avatar") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+            for (size in listOf(AvatarSize.Md, AvatarSize.Xl)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xl)) {
+                    SpeakingAvatar("Priya Raman", colourId = "u-1", size = size)
+                    SpeakingAvatar("Sam Okafor", colourId = "u-2", size = size, speaking = true)
+                    SpeakingAvatar("Noor Haddad", colourId = "u-3", size = size, muted = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xl)) {
+                    SpeakingAvatar("Ivan Petrov", colourId = "u-4", size = size, deafened = true)
+                    SpeakingAvatar("Mae Lindqvist", colourId = "u-5", size = size, serverMuted = true)
+                    SpeakingAvatar("Tomas Weber", colourId = "u-6", size = size, speaking = true, deafened = true, serverMuted = true)
+                }
+            }
+        }
+    },
+    Story("kit-call-control-button") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                CallControlButton(Icons.Mic, "Mute", caption = "Mute", onClick = none)
+                CallControlButton(Icons.MicOff, "Unmute", caption = "Muted", onClick = none, style = CallControlStyle.Active, stateDescription = "Muted")
+                CallControlButton(Icons.PhoneOff, "Leave call", caption = "Leave", onClick = none, style = CallControlStyle.Danger)
+                CallControlButton(Icons.Volume2, "Audio output", caption = "Output", onClick = none, enabled = false)
+            }
+        }
+    },
+    Story("kit-call-bar") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Connected") {
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+            }
+            Labelled("Muted") {
+                CallBar("Lounge", "Connected", muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+            }
+            Labelled("Deafened") {
+                CallBar("Standup", "Connected", muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+            }
+            Labelled("Connecting") {
+                CallBar("Lounge", "Connecting…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none)
+            }
+            Labelled("Reconnecting") {
+                CallBar("Lounge", "Reconnecting voice (3)…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none)
+            }
+            Labelled("Long name") {
+                CallBar(
+                    "A voice room with a name too long to fit on a phone",
+                    "Reconnecting voice (12)…",
+                    muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none,
+                )
+            }
+        }
+    },
+    Story("kit-participant-grid-1") { Grid(1) },
+    Story("kit-participant-grid-2") { Grid(2) },
+    Story("kit-participant-grid-4") { Grid(4) },
+    Story("kit-participant-grid-7") { Grid(7) },
+    Story("kit-participant-grid-12") { Grid(12) },
+    Story("kit-participant-grid-13") { Grid(13) },
+    Story("kit-participant-grid-long-names") {
+        val long = "An extraordinarily long display name that will not fit in any tile"
+        Grid(4, voiceRoom(4).mapIndexed { i, p -> if (i % 2 == 0) p.copy(name = long) else p.copy(name = "Wolfeschlegelsteinhausenbergerdorff") })
+    },
+    Story("kit-participant-grid-long-names-12") {
+        val long = "An extraordinarily long display name"
+        Grid(12, voiceRoom(12).map { it.copy(name = long) })
+    },
+    Story("kit-audio-output-sheet") {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) { Text("The call under the sheet") }
+        AudioOutputSheet(open = true, options = OUTPUTS, selectedId = "bt", onSelect = {}, onClose = none)
+    },
+    Story("kit-audio-output-sheet-basic") {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md).height(60.dp)) { Text("The call under the sheet") }
+        AudioOutputSheet(open = true, options = OUTPUTS.take(2), selectedId = "speaker", onSelect = {}, onClose = none)
+    },
+)
