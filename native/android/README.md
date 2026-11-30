@@ -293,6 +293,39 @@ trusted-certificate test needs outbound HTTPS from the container (`https://dl.go
 (`x86_64-34_r04.zip`) by their build-numbered URLs and a sha256 each, like cmdline-tools and
 Gradle, so the runtime cannot change behind a `docker build`.
 
+## Screen share
+
+The Share button in a call asks the system for consent every time
+(`MediaProjectionManager.createScreenCaptureIntent()`; Android 14 lets one consent start one
+share). A yes leaves the consent in `voice/ScreenConsent.kt` and asks core to share; the engine
+takes the consent once and calls the LiveKit SDK's `setScreenShareEnabled`. The SDK's own
+`ScreenCaptureService` (type `mediaProjection`, merged from its manifest) holds the share in the
+foreground with our "Sharing your screen" notification, whose "Stop sharing" goes to
+`CallService`. A cancelled dialog changes nothing.
+
+- **Video only.** The SDK can only send share audio mixed into the mic, which would break replay
+  clips and the share-volume slider. A separate share-audio track follows after a spike.
+- **Size and rate:** what the desktop asks by default, 1080p at 30 fps (`ShareCapture.kt`, with
+  the desktop engine's bitrate formula); the frame keeps the screen's shape.
+- **Ending.** The system's "Stop sharing", a revoked consent or the projection ending for any other
+  reason reach the engine as the SDK's `onStop`; the engine reports the share off and core turns
+  it off and stops the replay buffer.
+- **Rejoins.** The SDK's own reconnect republishes the same share (with a new sid, which restarts
+  the replay buffer). A full rejoin of a dropped room does not: the old room's end stops the
+  projection and its consent cannot start another, so the call comes back without the share, as
+  on Discord mobile. Share again to continue.
+- **Replay retry.** `VoiceStore` keeps one timer for core's `replay_retry_at_ms` and calls
+  `retry_replay()` at it, as the desktop host does.
+- **Other people's shares** are tiles of their own, letterboxed; a press shows one large with
+  everyone in a strip under it. An immersive landscape view is a follow-up.
+
+`DeviceVoiceTest.screenSharePublishesSurvivesRotationAndStops` gives the consent through the
+`PROJECT_MEDIA` app-op (on the emulator's Android 14 image it answers without the dialog; the
+dialog itself cannot be pressed from the instrumentation, where `uiautomator dump` refuses to
+run), checks LiveKit lists our `SCREEN_SHARE` track, rotates the emulator and checks the share
+stays published for 5 s, then stops it. The real dialog, and the system's own "Stop sharing", are
+checked by hand on a phone.
+
 ## Sideload
 
 ```

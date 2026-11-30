@@ -27,6 +27,13 @@ object CallNotification {
     private const val REQUEST_LEAVE = 1
     private const val REQUEST_MUTE = 2
     private const val REQUEST_CAMERA_OFF = 3
+    private const val REQUEST_STOP_SHARE = 4
+
+    /**
+     * The screen share's notification id. It belongs to the SDK's `ScreenCaptureService` (type
+     * `mediaProjection`), which shows it while the share runs and takes it down when it stops.
+     */
+    const val SHARE_NOTIFICATION_ID = 0x5e3c
 
     /** The system's call icon: a phone receiver. */
     private val ICON = android.R.drawable.stat_sys_phone_call
@@ -105,5 +112,39 @@ object CallNotification {
             builder.addAction(NotificationCompat.Action.Builder(0, label, mute).build())
         }
         return builder.build()
+    }
+
+    /**
+     * The screen share's own notification, beside the call's: that the screen is shared, with
+     * "Stop sharing" (handled by [CallService], which asks core). No room name: the lock screen
+     * shows it too, and says only that the screen is shared.
+     */
+    fun buildShare(context: Context): Notification {
+        val open = PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            context,
+            REQUEST_STOP_SHARE,
+            Intent(context, CallService::class.java).setAction(CallService.ACTION_STOP_SHARE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // The calls channel exists: the call's service made it before any share could start.
+        AndroidNotifier.createChannels(context)
+        return NotificationCompat.Builder(context, NotifyChannels.CALLS)
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setContentTitle(context.getString(R.string.share_in_progress))
+            .setContentText(context.getString(R.string.share_in_progress_text))
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(open)
+            .addAction(NotificationCompat.Action.Builder(0, context.getString(R.string.share_stop), stop).build())
+            .build()
     }
 }

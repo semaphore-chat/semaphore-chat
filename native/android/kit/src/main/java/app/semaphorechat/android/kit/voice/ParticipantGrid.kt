@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Text
@@ -81,24 +84,47 @@ fun ParticipantTile(
     }
 }
 
+/** One tile of the call's grid: a person, or the screen they share. */
+sealed interface CallTile {
+    val person: VoiceParticipant
+    val key: String
+
+    data class Person(override val person: VoiceParticipant) : CallTile {
+        override val key: String get() = "person:${person.id}"
+    }
+
+    data class Screen(override val person: VoiceParticipant) : CallTile {
+        override val key: String get() = "screen:${person.id}"
+    }
+}
+
+/** The grid's tiles: each person, then their screen share right after them while they share. */
+fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap { person ->
+    if (person.screenTrack != null) listOf(CallTile.Person(person), CallTile.Screen(person)) else listOf(CallTile.Person(person))
+}
+
 /**
  * The room's people as tiles ([gridBucket]): 1 to 12 and more at phone width. The tiles split the
  * height between them, within the bucket's limits; the last row is centred; a room too big for
  * the height scrolls rather than cutting tiles off.
  *
- * A person with a camera draws as a [VideoTile]; the tiles on screen are reported through
- * [onVideoTiles] (physical pixels), so core subscribes those tracks and pauses the rest.
+ * A person with a camera draws as a [VideoTile], and someone sharing their screen has a
+ * [ScreenShareTile] after theirs; the tiles on screen are reported through [onVideoTiles]
+ * (physical pixels), so core subscribes those tracks and pauses the rest. Your own share is never
+ * subscribed. A press of someone's share calls [onOpenShare] with their id.
  */
 @Composable
 fun ParticipantGrid(
     people: List<VoiceParticipant>,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+    onOpenShare: ((String) -> Unit)? = null,
 ) {
-    val bucket = gridBucket(people.size)
+    val tiles = callTiles(people)
+    val bucket = gridBucket(tiles.size)
     val gap = Tokens.Space.Sm
     val cols = bucket.columns
-    val rows = people.chunked(cols)
+    val rows = tiles.chunked(cols)
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val tileWidth: Dp = (maxWidth - gap * (cols - 1)) / cols
         val ideal = (maxHeight - gap * (rows.size - 1)) / rows.size.coerceAtLeast(1)
@@ -118,11 +144,7 @@ fun ParticipantGrid(
             if (!visible) {
                 emptyList()
             } else {
-                row.mapNotNull { person ->
-                    person.cameraTrack?.let { sid ->
-                        VideoTileRequest(sid, tileWidthPx, tileHeightPx)
-                    }
-                }
+                row.mapNotNull { tile -> tileDemand(tile, tileWidthPx, tileHeightPx) }
             }
         }
         LaunchedEffect(demands) { onVideoTiles(demands) }
@@ -137,15 +159,87 @@ fun ParticipantGrid(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 ) {
-                    row.forEach { person ->
-                        key(person.id) {
-                            val tile = Modifier.width(tileWidth).height(tileHeight)
-                            if (person.video != null) {
-                                VideoTile(person, bucket, person.video, tile, mirror = person.self)
-                            } else {
-                                ParticipantTile(person, bucket, tile)
-                            }
+                    row.forEach { tile ->
+                        key(tile.key) {
+                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The demand a tile on screen makes: a camera's, someone else's share's; none for an avatar or our own share. */
+fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = false): VideoTileRequest? = when (tile) {
+    is CallTile.Person -> tile.person.cameraTrack?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
+    is CallTile.Screen ->
+        tile.person.screenTrack?.takeIf { !tile.person.self }?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
+}
+
+@Composable
+private fun CallTileView(
+    tile: CallTile,
+    bucket: GridBucket,
+    modifier: Modifier,
+    onOpenShare: ((String) -> Unit)?,
+) {
+    val person = tile.person
+    when (tile) {
+        is CallTile.Person ->
+            if (person.video != null) {
+                VideoTile(person, bucket, person.video, modifier, mirror = person.self)
+            } else {
+                ParticipantTile(person, bucket, modifier)
+            }
+        is CallTile.Screen -> ScreenShareTile(
+            person,
+            modifier,
+            compact = bucket == GridBucket.Crowd,
+            onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
+        )
+    }
+}
+
+/**
+ * Someone's screen share, large (the web's focused layout): the share fills the space above, and
+ * everyone in the call sits in a strip under it that scrolls sideways. The share's demand is
+ * [VideoTileRequest.focused], at its real size; the strip's cameras are demanded too. A press of
+ * the share, or [onBack], goes back to the grid.
+ */
+@Composable
+fun FocusedShare(
+    sharer: VoiceParticipant,
+    people: List<VoiceParticipant>,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+) {
+    val gap = Tokens.Space.Sm
+    val stripTile = 88.dp
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val shareHeight = maxHeight - stripTile - gap
+        val shareWidthPx = with(density) { maxWidth.roundToPx() }
+        val shareHeightPx = with(density) { shareHeight.roundToPx() }
+        val stripPx = with(density) { stripTile.roundToPx() }
+        val demands = listOfNotNull(tileDemand(CallTile.Screen(sharer), shareWidthPx, shareHeightPx, focused = true)) +
+            people.mapNotNull { tileDemand(CallTile.Person(it), stripPx, stripPx) }
+        LaunchedEffect(demands) { onVideoTiles(demands) }
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            ScreenShareTile(
+                sharer,
+                Modifier.fillMaxWidth().height(shareHeight),
+                focused = true,
+                onClick = onBack,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            ) {
+                people.forEach { person ->
+                    key(person.id) {
+                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null)
                     }
                 }
             }

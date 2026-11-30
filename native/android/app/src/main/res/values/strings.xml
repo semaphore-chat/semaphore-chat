@@ -8,4 +8,7 @@
     <string name="call_camera_off">Turn off camera</string>
     <string name="call_mute">Mute</string>
     <string name="call_unmute">Unmute</string>
+    <string name="share_in_progress">Sharing your screen</string>
+    <string name="share_in_progress_text">Everyone in the call can see your screen</string>
+    <string name="share_stop">Stop sharing</string>
 </resources>

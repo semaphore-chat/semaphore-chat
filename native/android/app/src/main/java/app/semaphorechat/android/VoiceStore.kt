@@ -30,6 +30,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -42,7 +44,9 @@ import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
+import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceEnded
@@ -75,6 +79,14 @@ interface VoiceCore {
 
     suspend fun setCamera(on: Boolean)
 
+    /** Shares the screen with the consent the activity left for the engine. */
+    suspend fun startScreenShare(request: ScreenShareRequest)
+
+    suspend fun stopScreenShare()
+
+    /** Asks the server again for the replay start it refused (`VoiceView.replay_retry_at_ms`). */
+    fun retryReplay()
+
     suspend fun refreshPresence()
 }
 
@@ -97,6 +109,12 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun setVideoDemands(demands: List<VideoDemand>) = core.setVideoDemands(demands)
 
     override suspend fun setCamera(on: Boolean) = core.setCamera(on)
+
+    override suspend fun startScreenShare(request: ScreenShareRequest) = core.startScreenShare(request)
+
+    override suspend fun stopScreenShare() = core.stopScreenShare()
+
+    override fun retryReplay() = core.retryReplay()
 
     override suspend fun refreshPresence() = core.refreshVoicePresence()
 }
@@ -324,7 +342,7 @@ fun voiceCallModel(
     output: AudioOutputKind? = null,
     micAllowed: Boolean = true,
     cameraAllowed: Boolean = true,
-    videoSurface: (identity: String, self: Boolean) -> VideoSurface? = { _, _ -> null },
+    videoSurface: (trackSid: String) -> VideoSurface? = { null },
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
@@ -338,7 +356,10 @@ fun voiceCallModel(
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
                 cameraTrack = participant.camera?.trackSid,
-                video = if (participant.camera != null) videoSurface(participant.user.id, participant.isSelf) else null,
+                video = participant.camera?.let { videoSurface(it.trackSid) },
+                screenTrack = participant.screenShare?.trackSid,
+                // Our own share is never drawn: a preview of the screen would only mirror itself.
+                screenVideo = participant.screenShare?.takeIf { !participant.isSelf }?.let { videoSurface(it.trackSid) },
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -355,8 +376,31 @@ fun voiceCallModel(
         micAllowed = micAllowed,
         cameraOn = view.local.camera == LocalShare.On,
         cameraAllowed = cameraAllowed,
+        sharing = view.local.screen == LocalShare.On,
+        shareStarting = view.local.screen == LocalShare.Starting,
+        mayShare = view.local.mayShare,
+        shareError = (view.local.screen as? LocalShare.Failed)?.message,
     )
 }
+
+/**
+ * What a share from Android asks core for: the desktop's default size and rate (1080p at 30 fps,
+ * `ShareSettings::default` in `semaphore-app/src/settings.rs`), and never audio. The SDK can
+ * only send share audio mixed into the mic, which would break replay clips and the share-volume
+ * slider; a separate share-audio track follows later.
+ */
+val ANDROID_SHARE_REQUEST = ScreenShareRequest(
+    sourceId = null,
+    resolution = ShareResolution.P1080,
+    fps = 30u,
+    audio = false,
+)
+
+/**
+ * How long a replay retry waits at least when core said its time had not come (the wall clock
+ * stepped back): enough that a disagreement between the clocks is not a busy loop.
+ */
+const val REPLAY_RETRY_RECHECK_MS = 250L
 
 /** The call that ended, as the notice draws it; the room's name is the one the app last knew. */
 fun voiceEndedModel(ended: VoiceEnded, roomName: String): CallEndedModel =
@@ -415,8 +459,10 @@ class VoiceStore(
     dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
     private val cameraAllowed: () -> Boolean = { true },
-    /** A person's camera frames by identity; null when their track is not subscribed yet. */
-    private val videoSurface: (String, Boolean) -> VideoSurface? = { _, _ -> null },
+    /** A video track's frames by its sid; null when the track is not subscribed yet. */
+    private val videoSurface: (String) -> VideoSurface? = { null },
+    /** The wall clock core's `replay_retry_at_ms` is on (core's SystemClock in the app). */
+    private val clockMs: () -> Long = System::currentTimeMillis,
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
 ) {
@@ -474,6 +520,9 @@ class VoiceStore(
 
     /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
     private var lastDemands: List<VideoDemand> = emptyList()
+
+    /** The replay retry waiting, and the time core asked for it at. */
+    private var replayRetry: Pair<ULong, Job>? = null
 
     /** Whether the last read saw a call up: only then does losing it stop the service. */
     private var inCall = false
@@ -566,6 +615,52 @@ class VoiceStore(
     private suspend fun setCamera(on: Boolean) {
         runCatching { core.setCamera(on) }
         refresh()
+    }
+
+    /**
+     * The system's capture dialog said yes and left its consent for the engine
+     * ([app.semaphorechat.android.voice.ScreenConsent]): share the screen. Core shows the share
+     * starting, then on, or failed with why.
+     */
+    fun startScreenShare() {
+        work.launch {
+            runCatching { core.startScreenShare(ANDROID_SHARE_REQUEST) }
+            refresh()
+        }
+    }
+
+    fun stopScreenShare() {
+        work.launch {
+            runCatching { core.stopScreenShare() }
+            refresh()
+        }
+    }
+
+    /**
+     * Keeps one timer for core's `replay_retry_at_ms`, as the desktop host does
+     * (`semaphore-app/src/root/replay.rs`, `schedule_replay_retry`): at that time it calls
+     * `retry_replay`; if core still holds the same time afterwards (it said "too early"), it
+     * waits again. A new time replaces the timer; none cancels it.
+     */
+    private fun scheduleReplayRetry(at: ULong?, recheck: Boolean = false) {
+        if (!recheck && at == replayRetry?.first) return
+        replayRetry?.second?.cancel()
+        replayRetry = null
+        if (at == null) return
+        val wait = (at.toLong() - clockMs()).coerceAtLeast(if (recheck) REPLAY_RETRY_RECHECK_MS else 0L)
+        replayRetry = at to work.launch {
+            delay(wait)
+            runCatching { core.retryReplay() }
+            val now = runCatching { core.view().replayRetryAtMs }.getOrNull()
+            if (now == at) {
+                replayRetry = null
+                scheduleReplayRetry(at, recheck = true)
+            } else {
+                // Cleared first, so this refresh does not cancel the job it runs in.
+                replayRetry = null
+                refresh()
+            }
+        }
     }
 
     /**
@@ -830,6 +925,7 @@ class VoiceStore(
             cameraAllowed = cameraAllowed(),
             videoSurface = videoSurface,
         )
+        scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
             inCall = false

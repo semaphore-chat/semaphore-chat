@@ -19,7 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -35,6 +40,7 @@ import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.Sheet
@@ -47,6 +53,7 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
+import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTileRequest
@@ -54,9 +61,13 @@ import app.semaphorechat.android.kit.voice.icon
 
 /**
  * The voice room while you are in it, or joining (the web's `RoomCall` and `RoomControls`): the
- * room's name and status on top, the people as a grid, then mute, deafen, output and leave, and
- * the error line when core has one. The controls come up as soon as the call exists; while it
- * connects only Leave works.
+ * room's name and status on top with the audio output beside them (as Discord has it), the people
+ * and their screen shares as a grid, then mute, deafen, camera, share and leave, and the error
+ * line when core has one. The controls come up as soon as the call exists; while it connects only
+ * Leave works.
+ *
+ * A press of someone's screen share shows it large ([FocusedShare]) until it is pressed again, Back
+ * is pressed, or the share ends. [focusedShare] opens a story on it.
  */
 @Composable
 fun VoiceCallScreen(
@@ -68,11 +79,17 @@ fun VoiceCallScreen(
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+    onShare: () -> Unit = {},
+    focusedShare: String? = null,
 ) {
+    var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
+    // A share that ended (or someone who left) takes its large view with it.
+    val sharer = model.participants.firstOrNull { it.id == focusedId && it.screenTrack != null && !it.self }
+    BackHandler(enabled = sharer != null) { focusedId = null }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            CallHeader(model)
-            model.error?.let {
+            CallHeader(model, onOutput)
+            callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = Tokens.Space.Md)) {
@@ -83,17 +100,36 @@ fun VoiceCallScreen(
                             tone = TextTone.Secondary,
                         )
                     }
+                } else if (sharer != null) {
+                    FocusedShare(sharer, model.participants, onBack = { focusedId = null }, onVideoTiles = onVideoTiles)
                 } else {
-                    ParticipantGrid(model.participants, onVideoTiles = onVideoTiles)
+                    ParticipantGrid(
+                        model.participants,
+                        onVideoTiles = onVideoTiles,
+                        onOpenShare = { focusedId = it },
+                    )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onOutput, onLeave)
+            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave)
         }
     }
 }
 
 @Composable
-private fun CallHeader(model: VoiceCallModel) {
+private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { CallTitle(model) }
+        IconButton(
+            icon = (model.output ?: AudioOutputKind.Speaker).icon(),
+            label = "Audio output",
+            onClick = onOutput,
+            enabled = model.status != CallStatus.Connecting,
+        )
+    }
+}
+
+@Composable
+private fun CallTitle(model: VoiceCallModel) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
         Text(model.roomName, variant = TextVariant.Title, heading = true, truncate = true)
         Row(
@@ -128,7 +164,7 @@ private fun CallControls(
     onMute: () -> Unit,
     onDeafen: () -> Unit,
     onCamera: () -> Unit,
-    onOutput: () -> Unit,
+    onShare: () -> Unit,
     onLeave: () -> Unit,
 ) {
     val ready = model.status != CallStatus.Connecting
@@ -168,11 +204,13 @@ private fun CallControls(
             onClick = onCamera,
         )
         CallControlButton(
-            icon = (model.output ?: AudioOutputKind.Speaker).icon(),
-            label = "Audio output",
-            caption = "Output",
-            enabled = ready,
-            onClick = onOutput,
+            icon = Icons.ScreenShare,
+            label = shareButtonLabel(model),
+            caption = if (model.sharing) "Sharing" else "Share",
+            style = if (model.sharing) CallControlStyle.Active else CallControlStyle.Normal,
+            stateDescription = shareButtonState(model),
+            enabled = shareButtonEnabled(model),
+            onClick = onShare,
         )
         CallControlButton(
             icon = Icons.PhoneOff,

@@ -3,9 +3,13 @@
 package app.semaphorechat.android.voice
 
 import android.Manifest
+import android.app.Notification
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
@@ -19,8 +23,13 @@ import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.TrackPublication
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.VideoTrack
+import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +48,14 @@ import uniffi.semaphore.ConnectionQuality
  * Audio is created for calls ([AudioType.CallAudioType]: `MODE_IN_COMMUNICATION`, voice
  * communication usage and speech content), so the OS routes it the way a phone call is routed.
  */
-class LiveKitRoomGateway(context: Context) : RoomGateway {
+class LiveKitRoomGateway(
+    context: Context,
+    /**
+     * The notification the screen share's foreground service shows (the SDK's
+     * `ScreenCaptureService`, type `mediaProjection`), with its id; null for the SDK's default.
+     */
+    private val shareNotification: () -> Pair<Int, Notification>? = { null },
+) : RoomGateway {
     private val appContext = context.applicationContext
     private val room = LiveKit.create(
         appContext,
@@ -106,6 +122,55 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
         return null
     }
 
+    override fun screenShareUnavailable(): String? =
+        if (ScreenConsent.waiting()) null else "screen share (the system's screen-capture consent was not given)"
+
+    /**
+     * Through the SDK's `setScreenShareEnabled` (`LocalParticipant.kt`, v2.31.0): it binds its
+     * `ScreenCaptureService` and enters the foreground with the `mediaProjection` type before the
+     * capture starts, which Android 14 requires, and on any failure stops the capture and calls
+     * `onStop`. The size and rate go in as the participant's screen-share defaults, which that
+     * call reads. No `ScreenAudioCapturer`: the share is video only.
+     */
+    override suspend fun startScreenShare(capture: ShareCapture, onStop: () -> Unit) {
+        val consent = ScreenConsent.take() ?: throw IllegalStateException("no screen-capture consent")
+        val (screenWidth, screenHeight) = screenSize()
+        val (width, height) = capture.frame(screenWidth, screenHeight)
+        val local = room.localParticipant
+        // The SDK reads width as the long side and height as the short one, for either orientation.
+        local.screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
+            isScreencast = true,
+            captureParams = VideoCaptureParameter(maxOf(width, height), minOf(width, height), capture.fps),
+        )
+        local.screenShareTrackPublishDefaults = VideoTrackPublishDefaults(
+            videoEncoding = VideoEncoding(screenShareBitrate(width, height, capture.fps), capture.fps),
+        )
+        val notification = shareNotification()
+        val published = local.setScreenShareEnabled(
+            true,
+            ScreenCaptureParams(
+                mediaProjectionPermissionResultData = consent,
+                notificationId = notification?.first,
+                notification = notification?.second,
+                onStop = onStop,
+            ),
+        )
+        if (!published) throw IllegalStateException("the screen share was not published")
+    }
+
+    override suspend fun stopScreenShare() {
+        room.localParticipant.setScreenShareEnabled(false)
+    }
+
+    /** The screen's full size in pixels, as the SDK's capture measures it. */
+    @Suppress("DEPRECATION")
+    private fun screenSize(): Pair<Int, Int> {
+        val display = appContext.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val metrics = DisplayMetrics()
+        if (display != null) display.getRealMetrics(metrics) else metrics.setTo(appContext.resources.displayMetrics)
+        return metrics.widthPixels to metrics.heightPixels
+    }
+
     override fun snapshot(): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
@@ -133,6 +198,8 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             localCamera = local.getTrackPublication(Track.Source.CAMERA)
                 ?.takeIf { !it.muted }
                 ?.let(::videoPublication),
+            // A share is unpublished when it stops, never muted.
+            localScreen = local.getTrackPublication(Track.Source.SCREEN_SHARE)?.let(::videoPublication),
         )
     }
 

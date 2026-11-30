@@ -1,0 +1,153 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.voice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.viewinterop.AndroidView
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.focusRing
+import app.semaphorechat.android.kit.standOutFill
+import io.livekit.android.renderer.TextureViewRenderer
+import livekit.org.webrtc.RendererCommon
+
+/** What accessibility hears for a share tile, and the hint a press of it gives. */
+fun VoiceParticipant.screenDescription(): String = if (self) "You're sharing your screen" else screenName()
+
+/** Said for the press of a share tile: it opens the share large, or goes back to every tile. */
+fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles" else "View large"
+
+/**
+ * One screen share as a tile (the web's screen-share `MediaTile`): the whole screen, letterboxed
+ * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame,
+ * and for your own share (a preview of your screen would only mirror itself), a placeholder says
+ * whose screen it is. [onClick] opens it large, or back; null for a tile that does not.
+ */
+@Composable
+fun ScreenShareTile(
+    person: VoiceParticipant,
+    modifier: Modifier = Modifier,
+    focused: Boolean = false,
+    compact: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val palette = Kit.palette
+    val shape = RoundedCornerShape(Tokens.Radius.Card)
+    val context = LocalContext.current
+    val interaction = remember { MutableInteractionSource() }
+    val video = person.screenVideo.takeIf { !person.self }
+    val description = person.screenDescription()
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.standOutFill(Kit.surface))
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .focusRing(interaction, shape)
+                        .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .clearAndSetSemantics {
+                contentDescription = description
+                if (onClick != null) {
+                    role = Role.Button
+                    onClick(label = shareTileAction(focused)) { onClick(); true }
+                }
+            },
+    ) {
+        // Visible until the first frame arrives (and in a story with no track), and for your own
+        // share, full strength there: its strip says you are sharing.
+        Column(
+            modifier = Modifier.align(Alignment.Center).padding(Tokens.Space.Sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+        ) {
+            Icon(
+                Icons.ScreenShare,
+                contentDescription = null,
+                tint = palette.text,
+                modifier = Modifier.size(Tokens.Icon.Xl).alpha(if (person.self) 1f else Tokens.State.Disabled),
+            )
+        }
+        if (video != null) {
+            // Keyed by the track, as VideoTile is: a new track gets a new renderer.
+            key(video) {
+                val renderer = remember { TextureViewRenderer(context) }
+                DisposableEffect(renderer) {
+                    video.attach(renderer)
+                    onDispose { video.detach(renderer) }
+                }
+                AndroidView(
+                    factory = { renderer },
+                    modifier = Modifier.fillMaxSize(),
+                    // A screen is letterboxed, never cropped.
+                    update = { it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) },
+                )
+            }
+        }
+        if (onClick != null && !compact) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(Tokens.Space.Xs)
+                    .clip(CircleShape)
+                    .background(palette.standOutFill(Kit.surface))
+                    .padding(Tokens.Space.Xs),
+            ) {
+                Icon(
+                    if (focused) Icons.LayoutGrid else Icons.Maximize,
+                    contentDescription = null,
+                    tint = palette.text,
+                    modifier = Modifier.size(Tokens.Icon.Sm),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(palette.standOutFill(Kit.surface))
+                .padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
+        ) {
+            Text(
+                person.screenName(),
+                variant = if (compact) TextVariant.Small else TextVariant.Meta,
+                tone = TextTone.Default,
+                truncate = true,
+            )
+        }
+    }
+}

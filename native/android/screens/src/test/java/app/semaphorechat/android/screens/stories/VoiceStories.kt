@@ -31,7 +31,14 @@ import app.semaphorechat.android.screens.VoiceRoomItem
 private val none: () -> Unit = {}
 
 @Composable
-private fun Call(model: VoiceCallModel) = VoiceCallScreen(model, none, none, none, none, none)
+private fun Call(model: VoiceCallModel, focused: String? = null) =
+    VoiceCallScreen(model, none, none, none, none, none, focusedShare = focused)
+
+/** [people] with person [index] sharing their screen (frames drawn by the story's fake surface). */
+private fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
+    people.mapIndexed { i, p ->
+        if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = if (p.self) null else FakeVideoSurface) else p
+    }
 
 private fun call(
     people: List<VoiceParticipant> = voiceRoom(4),
@@ -126,6 +133,45 @@ val VOICE_STORIES: List<Story> = listOf(
                 attempt = 12,
             ),
         )
+    },
+    Story("screen-voice-share-remote") {
+        Call(call(people = sharing(CLEAN(3), 1)).copy(mayShare = true))
+    },
+    Story("screen-voice-share-remote-with-cameras") {
+        val people = sharing(CLEAN(4), 2).mapIndexed { i, p ->
+            if (i == 1) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) else p
+        }
+        Call(call(people = people).copy(mayShare = true))
+    },
+    Story("screen-voice-share-remote-crowd") {
+        Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)).copy(mayShare = true))
+    },
+    Story("screen-voice-share-focused") {
+        Call(call(people = sharing(CLEAN(3), 1)).copy(mayShare = true), focused = "u-1")
+    },
+    Story("screen-voice-share-focused-crowd") {
+        val people = sharing(voiceRoom(8), 4).mapIndexed { i, p ->
+            if (i == 2) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) else p
+        }
+        Call(call(people = people).copy(mayShare = true), focused = "u-4")
+    },
+    Story("screen-voice-share-focused-long-name") {
+        val people = sharing(CLEAN(2), 1).mapIndexed { i, p ->
+            if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
+        }
+        Call(call(people = people).copy(mayShare = true), focused = "u-1")
+    },
+    Story("screen-voice-sharing-self") {
+        Call(call(people = sharing(CLEAN(3), 0)).copy(sharing = true, mayShare = true))
+    },
+    Story("screen-voice-share-starting") {
+        Call(call(people = CLEAN(3)).copy(shareStarting = true, mayShare = true))
+    },
+    Story("screen-voice-share-failed") {
+        Call(call(people = CLEAN(3)).copy(mayShare = true, shareError = "the screen share stopped as it started"))
+    },
+    Story("screen-voice-share-not-allowed") {
+        Call(call(people = CLEAN(3)).copy(mayShare = false))
     },
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
