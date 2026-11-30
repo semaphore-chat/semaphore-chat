@@ -255,6 +255,15 @@ export const CallElsewhere = story('dm-gracie', 'dark', [], {
   },
 });
 
+/** A long group name with a long-named member in the call: the header, its call buttons and the prompt cut with an
+ *  ellipsis instead of overflowing. */
+export const LongNamesCall = story('dm-long', 'dark', [], { inCall: ['u-pri', 'u-gracie', 'u-dropbear'] });
+
+/** The ring, light. */
+export const CallRingingLight = story('dm-gracie', 'light', [], {
+  ring: { dmGroupId: 'dm-gracie', callerName: 'gracie' },
+});
+
 /** A join for this conversation is running: both header buttons are disabled. */
 export const CallJoining = story('dm-gracie', 'dark', [], {
   voiceState: { isConnecting: true, connectingDmGroupId: 'dm-gracie' },
