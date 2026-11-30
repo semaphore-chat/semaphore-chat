@@ -99,6 +99,7 @@ vi.mock('../../../shell/lounge/screens/chat/channelTitle', () => ({
 
 import { AppFrame } from '../../../kit';
 import { setRecoveryPending } from '../../../data/voiceRecovery';
+import { setPendingVoiceJoin } from '../../../data/voiceJoin';
 import { NO_STAGE_CHROME, StageChromeContext } from '../../../shell/lounge/screen';
 import VoiceRoom from '../../../shell/lounge/screens/room/VoiceRoom';
 import { fakeCallBarModel, fakeTile } from '../../../stories/fixtures/callBarFixtures';
@@ -197,6 +198,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => setRecoveryPending(null));
+  act(() => setPendingVoiceJoin(null));
 });
 
 describe('arriving on the room you are in', () => {
@@ -214,6 +216,16 @@ describe('arriving on the room you are in', () => {
     expect(screen.queryByTestId('lounge-room-prejoin')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Join room' })).toBeNull();
     expect(m.joinVoiceChannel).not.toHaveBeenCalled();
+  });
+
+  it('connected here while the pending join is still set (presence pending) shows the call controls, not "Joining…"', async () => {
+    m.state = voiceState({ ...IN_ROOM });
+    m.people = peopleOf([person('me', 'you'), person('u-1', 'dropbear')], { youAreHere: true });
+    act(() => setPendingVoiceJoin('vc-1'));
+    renderRoom();
+    expect(await screen.findByTestId('lounge-room-stage')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Leave call' })).toBeInTheDocument();
+    expect(screen.queryByText('Joining…')).toBeNull();
   });
 });
 
@@ -239,9 +251,25 @@ describe('before joining', () => {
     renderRoom();
     const join = screen.getByRole('button', { name: 'Join room' });
     fireEvent.click(join);
+    // The press makes the room joining at once: the Join button is gone, so a second press can only be the
+    // shared join's 'busy'.
     fireEvent.click(join);
     expect(m.joinVoiceChannel).toHaveBeenCalledTimes(1);
     expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, '2026-01-01T00:00:00.000Z', undefined);
+    await act(async () => finish());
+  });
+
+  it('a join for this room that is still running is joining: no Join on the stage, and it says "Joining…"', async () => {
+    let finish: () => void = () => {};
+    m.joinVoiceChannel.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    renderRoom();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Join room' }));
+    });
+    expect(screen.queryByRole('button', { name: 'Join room' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Join muted' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Listen in' })).toBeNull();
+    expect(screen.getByText('Joining…')).toBeInTheDocument();
     await act(async () => finish());
   });
 
@@ -262,6 +290,13 @@ describe('before joining', () => {
     view.rerender(roomTree());
     const mic = await screen.findByRole('button', { name: 'Mute' });
     await waitFor(() => expect(mic).toHaveFocus());
+  });
+
+  it('a join for another room locks this pre-join: nothing here can start a second one', () => {
+    act(() => setPendingVoiceJoin('vc-other'));
+    renderRoom();
+    expect(screen.getByRole('button', { name: 'Join room' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Join muted' })).toBeDisabled();
   });
 
   it('rejoining after a reload disables Join', () => {

@@ -116,13 +116,14 @@ export const useVoiceConnection = () => {
       const livekitConnectionInfo = connectionInfo;
 
       // One join at a time: claim the slot before leaving the current call,
-      // so a double-click can't start a second join meanwhile.
+      // so a double-click can't start a second join meanwhile. False says
+      // the slot was already held (Retry, a recovery, a classic join).
       const join = beginJoin({ kind: options.quiet ? 'rejoin' : 'user', channelId });
-      if (!join) return;
+      if (!join) return false;
       try {
         const deps = getDeps();
         await leaveCurrentBeforeJoin(deps, options.quiet === true);
-        if (join.cancelled) return;
+        if (join.cancelled) return false;
 
         logger.info('[useVoiceConnection] Calling joinVoiceChannel...');
         await joinVoiceChannel(
@@ -146,6 +147,7 @@ export const useVoiceConnection = () => {
           deps
         );
         logger.info('[useVoiceConnection] joinVoiceChannel completed');
+        return true;
       } finally {
         endJoin(join);
       }

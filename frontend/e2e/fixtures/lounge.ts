@@ -151,9 +151,9 @@ export async function openFixture(
 }
 
 /**
- * Clicks "Join <room>" on the room card of a participant who is already on the fixture, waits for the real Room
- * to be connected and fills `identity` and `channelId` from it as `joinVoiceChannel` does (never from the URL: a
- * card join does not change it).
+ * Clicks "Join <room>" on the room card of a participant who is already on the fixture; the card's Join also opens
+ * the room's stage. Waits for the real Room to be connected and fills `identity` and `channelId` from it as
+ * `joinVoiceChannel` does (the room's LiveKit name is the channel id; the page's route is not read).
  */
 export async function joinFromRoomCard(p: Participant, room: string): Promise<void> {
   await p.page.getByRole('button', { name: `Join ${room}`, exact: true }).click();

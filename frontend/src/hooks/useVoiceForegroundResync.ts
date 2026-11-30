@@ -35,7 +35,7 @@ interface ResyncActions {
     isPrivate: boolean,
     createdAt: string,
     options?: ResyncJoinOptions,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /** The outcome is ignored: a rejoin only cares that the attempt settled. */
   joinDmVoice: (
     dmGroupId: string,

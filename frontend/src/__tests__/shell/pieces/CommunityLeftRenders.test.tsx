@@ -30,7 +30,9 @@ vi.mock('../../../kit', async (importOriginal) => {
   return {
     ...kit,
     ListRow: (props: Parameters<typeof kit.ListRow>[0]) => {
-      counts.rows.set(props.primary, (counts.rows.get(props.primary) ?? 0) + 1);
+      // The channel rows only (`focus`: one stop of the list's roving Tab stop). The room cards' name links are
+      // ListRows too, and they do re-render with presence and speaking.
+      if (props.focus !== undefined) counts.rows.set(props.primary, (counts.rows.get(props.primary) ?? 0) + 1);
       return createElement(kit.ListRow, props);
     },
     AvatarStack: (props: Parameters<typeof kit.AvatarStack>[0]) => {
@@ -196,6 +198,6 @@ describe('sanity', () => {
   it('the wrapped kit still renders real rows', async () => {
     serve();
     renderLeft();
-    await waitFor(() => expect(screen.getAllByRole('link').length).toBe(3));
+    await waitFor(() => expect(screen.getAllByRole('link').length).toBe(5));
   });
 });

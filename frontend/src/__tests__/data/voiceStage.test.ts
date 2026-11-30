@@ -132,6 +132,18 @@ describe('roomMode', () => {
     expect(roomMode(state({ isConnected: true, currentChannelId: 'other' }), 'ch-1', false)).toBe('prejoin');
   });
 
+  it('a pending join names its channel: joining for it, prejoin for another', () => {
+    // Before the connection reports anything (the gap while another call is left): still joining here.
+    expect(roomMode(state({ isConnected: true, currentChannelId: 'other' }), 'ch-1', false, 'ch-1')).toBe('joining');
+    expect(roomMode(state(), 'ch-1', false, 'ch-1')).toBe('joining');
+    expect(roomMode(state(), 'ch-1', false, 'ch-2')).toBe('prejoin');
+    expect(roomMode(state(), 'ch-1', false, null)).toBe('prejoin');
+  });
+
+  it('a pending join that has connected here is inCall: its controls are live, not a spinner', () => {
+    expect(roomMode(state({ isConnected: true, currentChannelId: 'ch-1' }), 'ch-1', false, 'ch-1')).toBe('inCall');
+  });
+
   it('a DM call is prejoin for this channel', () => {
     expect(
       roomMode(

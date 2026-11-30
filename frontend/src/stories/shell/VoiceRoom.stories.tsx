@@ -153,6 +153,8 @@ interface CallProps {
   settingsOpen?: boolean;
   more?: readonly RoomMoreAction[];
   moreOpen?: boolean;
+  /** A join for this room is running (from a card): "Joining…" in the controls. */
+  joining?: boolean;
   /** The header's connection control; the default is a good, direct connection. */
   connection?: ReactNode;
 }
@@ -255,6 +257,7 @@ function Call({
   settingsOpen = false,
   more,
   moreOpen = false,
+  joining = false,
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
@@ -305,6 +308,7 @@ function Call({
               voiceSettings={voiceSettings || settingsOpen ? { open: settingsOpen, onOpen: noop } : undefined}
               more={more}
               moreOpen={moreOpen}
+              joining={joining}
             />
           }
         />
@@ -377,6 +381,9 @@ export const CallLongName = () => (
     remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
   />
 );
+
+/** The stage while its join runs (started from a card): the controls say "Joining…", never an enabled Join. */
+export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;
 
 /** The header's connection control: every quality the call can report. */
 export const CallConnectionExcellent = () => (

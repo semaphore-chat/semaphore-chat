@@ -190,7 +190,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     try {
       const left = leftIsland(member.page);
       await expect(left.getByRole('link', { name: startsWith('lobby') })).toBeVisible(EVENTUAL);
-      await expect(left.getByRole('heading', { name: 'hangout', level: 3 })).toBeVisible();
+      await expect(left.getByRole('link', { name: 'hangout', exact: true })).toBeVisible();
       await expect(left.getByRole('link', { name: startsWith('staff') })).toHaveCount(0);
       await expect(left.getByText(/^\d+ around$/)).toBeVisible(EVENTUAL);
       expect(await aroundCount(member.page)).toBeGreaterThanOrEqual(1);
@@ -522,7 +522,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
         await expect(leftIsland(page)).toBeVisible();
         await expect(header(page, world.c1.name)).toBeVisible();
         await expect(leftIsland(page).getByRole('heading', { name: 'Voice rooms', level: 2 })).toBeVisible();
-        await expect(leftIsland(page).getByRole('heading', { name: 'hangout', level: 3 })).toBeVisible();
+        await expect(leftIsland(page).getByRole('link', { name: 'hangout', exact: true })).toBeVisible();
         if (width === 390) {
           await expect(centre).toBeHidden();
           await expect(card).toBeHidden();

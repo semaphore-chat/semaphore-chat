@@ -10,7 +10,7 @@
  * No livekit-client values: the room arrives through the voice context and its
  * events are named through `features/voice/livekitEvents`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';
 import {
@@ -28,6 +28,7 @@ import { getUserInfo } from '../features/users/userApiHelpers';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { logger } from '../utils/logger';
 import type { QueryStatus } from './channels';
+import { getPendingVoiceJoin, setPendingVoiceJoin } from './voiceJoin';
 import type { CallPlaceRef } from './callPlace';
 
 export interface VoiceRoomPerson {
@@ -235,12 +236,15 @@ export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): Voice
   return useCallPeople({ kind: 'channel', channel });
 }
 
-/** `busy`: a join started from this hook is still running (a double tap). */
+/** `busy`: a join is still running (a double tap, or another join path holds the single slot). */
 export type JoinVoiceRoomOutcome = 'joined' | 'alreadyHere' | 'failed' | 'busy';
 
 /**
- * Join a community voice room. Never navigates (the classic row navigates on
- * the outcome; the new shell stays). A failure logs and plays the error
+ * Join a community voice room. Never navigates (each caller does: the classic
+ * row on the outcome, the Lounge's card at once so its stage shows the join).
+ * One join runs at a time across callers — the module's pending join
+ * (`usePendingVoiceJoin`) — so a second press is 'busy' and the stage can show
+ * the join instead of an enabled Join. A failure logs and plays the error
  * sound; the voice notice (`useVoiceNotice`) explains it and offers Retry.
  */
 export function useJoinVoiceRoom(): (
@@ -253,22 +257,24 @@ export function useJoinVoiceRoom(): (
   const { state, actions } = useVoiceConnection();
   const { currentChannelId, isConnected } = state;
   const { joinVoiceChannel } = actions;
-  // One join at a time per caller: a second tap while the first runs does nothing.
-  const joiningRef = useRef(false);
   return useCallback(
     async (channel, communityId = channel.communityId, options) => {
       if (currentChannelId === channel.id && isConnected) return 'alreadyHere';
-      if (joiningRef.current) return 'busy';
-      joiningRef.current = true;
+      // One join at a time, every caller: a second tap while the first runs does nothing. Set before
+      // the first await, so the stage sees it on the next render.
+      if (getPendingVoiceJoin() !== null) return 'busy';
+      setPendingVoiceJoin(channel.id);
       try {
-        await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
-        return 'joined';
+        const started = await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
+        // False: another join path (Retry, a recovery, classic) already held the single slot, so this press
+        // started nothing — 'busy', never 'joined'.
+        return started === false ? 'busy' : 'joined';
       } catch (error) {
         logger.error('Failed to join voice channel:', error);
         playSound(Sounds.error);
         return 'failed';
       } finally {
-        joiningRef.current = false;
+        setPendingVoiceJoin(null);
       }
     },
     [currentChannelId, isConnected, joinVoiceChannel],

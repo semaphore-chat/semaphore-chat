@@ -60,6 +60,8 @@ import {
   joinVoiceChannel,
   leaveVoiceChannel,
   discardRoomForRejoin,
+  beginJoin,
+  endJoin,
   getPendingJoin,
 } from '../../features/voice/voiceActions';
 
@@ -84,7 +86,7 @@ describe('useVoiceConnection join', () => {
     vi.mocked(leaveVoiceChannel).mockReturnValueOnce(new Promise<void>((resolve) => { finishLeave = resolve; }));
     const { result } = renderHook(() => useVoiceConnection());
 
-    let first: Promise<void> | undefined;
+    let first: Promise<boolean | undefined> | undefined;
     await act(async () => {
       first = join(result.current.actions);
       // Second click while the first is still leaving ch-1
@@ -96,8 +98,21 @@ describe('useVoiceConnection join', () => {
       finishLeave();
       await first;
     });
+    await expect(first).resolves.toBe(true);
     expect(joinVoiceChannel).toHaveBeenCalledTimes(1);
     expect(getPendingJoin()).toBeNull();
+  });
+
+  it('returns false when another join already holds the slot', async () => {
+    const { result } = renderHook(() => useVoiceConnection());
+    const held = beginJoin({ kind: 'user', channelId: 'ch-other' });
+    expect(held).not.toBeNull();
+    try {
+      await expect(join(result.current.actions)).resolves.toBe(false);
+      expect(joinVoiceChannel).not.toHaveBeenCalled();
+    } finally {
+      endJoin(held!);
+    }
   });
 
   it('leaves the previous call without cancelling its own join', async () => {
