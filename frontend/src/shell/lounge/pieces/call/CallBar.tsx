@@ -15,55 +15,13 @@
  * are on the classic call view ("Open call view") and in classic settings.
  */
 import type { JSX } from 'react';
-import { Button, Card, IconButton, ListRow, Spinner, Stack, Text, useAnnounce } from '../../../../kit';
+import { Button, Card, IconButton, ListRow, Spinner, Stack, Text } from '../../../../kit';
 import type { CallBarModel } from '../../../../data/callBar';
-import { callBarLine, micUnavailableReason } from './callBarLine';
+import { callBarLine } from './callBarLine';
+import { MicControl } from './MicControl';
 
 export interface CallBarProps {
   model: CallBarModel;
-}
-
-/** The mic: tap to mute, or press and hold on a touch layout under push-to-talk. Unavailable when it can do nothing. */
-function MicControl({ model }: { model: CallBarModel }): JSX.Element {
-  const { mic, actions } = model;
-  const announce = useAnnounce();
-  const reason = micUnavailableReason(model);
-  const sayWhy = reason === null ? undefined : () => announce(reason);
-  // Shown live while the push-to-talk key (or a hold) transmits, even though the mic is otherwise off.
-  const live = mic.on || mic.transmitting;
-  if (mic.mode === 'holdToTalk' && !mic.blocked) {
-    return (
-      <IconButton
-        icon={live ? 'Mic' : 'MicOff'}
-        label={mic.label}
-        title={mic.description ?? undefined}
-        variant={mic.transmitting ? 'primary' : 'soft'}
-        // Server-muted: a hold would transmit nothing (the model refuses it), so pressing only says why.
-        aria-disabled={reason !== null}
-        onUnavailablePress={sayWhy}
-        hold={{
-          onStart: () => {
-            actions.holdStart();
-          },
-          onEnd: () => {
-            actions.holdEnd();
-          },
-        }}
-      />
-    );
-  }
-  return (
-    <IconButton
-      icon={live ? 'Mic' : 'MicOff'}
-      label={mic.label}
-      title={mic.description ?? undefined}
-      // The name stays "Mute"; pressed means muted (as the classic bar's aria-pressed).
-      selected={!mic.on}
-      aria-disabled={reason !== null}
-      onUnavailablePress={sayWhy}
-      onClick={reason === null ? actions.toggleMute : undefined}
-    />
-  );
 }
 
 export function CallBar({ model }: CallBarProps): JSX.Element {
