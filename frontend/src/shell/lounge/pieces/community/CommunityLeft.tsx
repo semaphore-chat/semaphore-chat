@@ -155,7 +155,8 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     if (communityLoaded) rememberLastCommunity(communityId);
   }, [communityId, communityLoaded]);
 
-  // A voice room's channel route is the old shell's call view (`chooseShell`): tell the shell which ids they are.
+  // A voice room's id is a first-render hint for the channel screen's kind: a cold link to it is the stage before the
+  // list is in (the list's own type replaces the hint).
   useEffect(() => {
     if (voice.length > 0) noteVoiceChannels(voice.map((room) => room.id));
   }, [voice]);

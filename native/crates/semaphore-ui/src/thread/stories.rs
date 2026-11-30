@@ -5,7 +5,6 @@ use super::ThreadPane;
 use crate::composer::{Composer, ComposerConfig, DraftStore, MentionSource};
 use crate::messages::fixture::{self, Body, FixtureMedia, NOW_MS};
 use crate::messages::{ListData, ListOptions, ListStatus, MessageList, TimeFormat, init};
-use crate::panel::PanelClock;
 use crate::panel::stories::framed;
 use crate::stories::Story;
 use gpui_kit::*;
@@ -25,10 +24,16 @@ impl MentionSource for NoMentions {
     }
 }
 
-fn list(rows: Vec<MessageRow>, cx: &mut App) -> AnyView {
+/// The thread's one list: the parent at row 0, then a separator with the count, then the replies.
+fn list(parent: MessageRow, replies: Vec<MessageRow>, reply_count: u32, cx: &mut App) -> AnyView {
     init(cx);
+    let parent_seq = parent.seq;
+    let count = reply_count.max(replies.len() as u32);
+    let mut rows = Vec::with_capacity(replies.len() + 1);
+    rows.push(parent);
+    rows.extend(replies);
     cx.new(|cx| {
-        MessageList::new(
+        let mut list = MessageList::new(
             ListData {
                 me_id: fixture::me().id,
                 rows,
@@ -42,9 +47,22 @@ fn list(rows: Vec<MessageRow>, cx: &mut App) -> AnyView {
                 ..ListOptions::default()
             },
             cx,
-        )
+        );
+        list.set_thread_footers(false, cx);
+        list.set_start_at_top(true, cx);
+        list.set_separator_after(Some((parent_seq, replies_label(count))), cx);
+        list
     })
     .into()
+}
+
+/// "No replies yet", "1 reply", "3 replies".
+fn replies_label(count: u32) -> String {
+    match count {
+        0 => "No replies yet".to_owned(),
+        1 => "1 reply".to_owned(),
+        n => format!("{n} replies"),
+    }
 }
 
 fn parent_row() -> MessageRow {
@@ -108,15 +126,13 @@ fn pane(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let parent = list(vec![parent_row()], cx);
-    let replies = list(reply_rows.clone(), cx);
+    let count = info.reply_count;
+    let list = list(parent_row(), reply_rows, count, cx);
     let composer = composer(window, cx);
-    let count = reply_rows.len();
     let pane = cx.new(|cx| {
-        let mut pane = ThreadPane::new(parent, replies, composer, cx);
-        pane.set_clock(PanelClock::fixed(NOW_MS), cx);
+        let mut pane = ThreadPane::new(list, composer, cx);
+        pane.set_channel(Some("#general".into()), cx);
         pane.set_info(info, cx);
-        pane.set_reply_rows(count, cx);
         pane
     });
     framed(pane.into(), cx)
@@ -124,16 +140,14 @@ fn pane(
 
 /// A real thread pane, unframed, for the shell's side panel story (`shell-side-panel-thread`).
 pub(crate) fn in_shell(window: &mut Window, cx: &mut App) -> AnyView {
-    let parent = list(vec![parent_row()], cx);
     let reply_rows = replies();
-    let replies = list(reply_rows.clone(), cx);
+    let count = reply_rows.len() as u32;
+    let list = list(parent_row(), reply_rows, count, cx);
     let composer = composer(window, cx);
-    let count = reply_rows.len();
     cx.new(|cx| {
-        let mut pane = ThreadPane::new(parent, replies, composer, cx);
-        pane.set_clock(PanelClock::fixed(NOW_MS), cx);
-        pane.set_info(ready(true, count as u32), cx);
-        pane.set_reply_rows(count, cx);
+        let mut pane = ThreadPane::new(list, composer, cx);
+        pane.set_channel(Some("#general".into()), cx);
+        pane.set_info(ready(true, count), cx);
         pane
     })
     .into()
@@ -184,6 +198,20 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("thread-loading", |_, window, cx| {
             pane(ThreadInfo::default(), Vec::new(), window, cx)
+        }),
+        // The replies and the composer stay while the channel's copy of the parent is missing.
+        Story::new("thread-parent-not-loaded", |_, window, cx| {
+            let count = replies().len() as u32;
+            let list = list(parent_row(), replies(), count, cx);
+            let composer = composer(window, cx);
+            let pane = cx.new(|cx| {
+                let mut pane = ThreadPane::new(list, composer, cx);
+                pane.set_channel(Some("#general".into()), cx);
+                pane.set_info(ready(true, count), cx);
+                pane.set_parent_loaded(false, cx);
+                pane
+            });
+            framed(pane.into(), cx)
         }),
         Story::new("thread-missing-parent", |_, window, cx| {
             pane(failed("NOT_FOUND"), Vec::new(), window, cx)

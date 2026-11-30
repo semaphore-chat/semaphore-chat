@@ -48,7 +48,7 @@ export const AppRoutes: React.FC = () => (
     <Route path="/forgot-password" element={<PublicRoute><AuthRoute screen="forgotPassword" classic={<ForgotPasswordPage />} /></PublicRoute>} />
     <Route path="/reset-password" element={<PublicRoute><AuthRoute screen="resetPassword" classic={<ResetPasswordPage />} /></PublicRoute>} />
     <Route path="/onboarding" element={<AuthRoute screen="onboarding" classic={<OnboardingPage />} />} />
-    <Route path="/join/:inviteCode" element={<JoinInvitePage />} />
+    <Route path="/join/:inviteCode" element={<AuthRoute screen="joinInvite" classic={<JoinInvitePage />} />} />
 
     {/* Authenticated routes — AuthGate validates token + mounts providers */}
     <Route element={<AuthGate />}>

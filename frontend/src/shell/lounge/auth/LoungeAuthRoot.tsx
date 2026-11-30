@@ -12,6 +12,7 @@ import { KitProvider } from '../../../kit';
 import { useAppearance } from '../../../hooks/useAppearance';
 import type { AuthScreenId } from '../../AuthRoute';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
+import { JoinInviteScreen } from './JoinInviteScreen';
 import { LoginScreen } from './LoginScreen';
 import { OnboardingScreen } from './OnboardingScreen';
 import { RegisterScreen } from './RegisterScreen';
@@ -22,6 +23,7 @@ export const LOUNGE_AUTH_MARKER = 'semaphore-lounge-auth';
 const SCREENS: Record<AuthScreenId, ComponentType> = {
   login: LoginScreen,
   register: RegisterScreen,
+  joinInvite: JoinInviteScreen,
   forgotPassword: ForgotPasswordScreen,
   resetPassword: ResetPasswordScreen,
   onboarding: OnboardingScreen,

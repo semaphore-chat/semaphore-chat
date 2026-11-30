@@ -15,7 +15,7 @@
  * Registered: the test fixtures (the marker, the community fixture, which
  * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
  * show the `settings` and `stage` templates around placeholders) and the real screens at every
- * width: the community home (`COMMUNITY_HOME_PATH`), a text channel's chat (`CHANNEL_CHAT_PATH`) the inbox
+ * width: the community home (`COMMUNITY_HOME_PATH`), a channel's chat or room (`CHANNEL_CHAT_PATH`) the inbox
  * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab) and the user's settings (`USER_SETTINGS_PATH`,
  * `USER_SETTINGS_SECTION_PATH`). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
@@ -101,9 +101,9 @@ export function loungeStageFixturePath(communityId: string, channelId: string): 
 export const COMMUNITY_HOME_PATH = '/community/:communityId';
 
 /**
- * A channel's chat. The new shell's for a text channel only: a voice channel's route is the
- * old shell's call view (`chooseShell`'s `voiceChannels`). `.../search` and the rest under it stay the old shell's
- * (whole-path match).
+ * A channel's route. The new shell's at every width, whatever the channel's type: the screen picks a text channel's
+ * chat or a voice channel's room by the channel's type (`ChannelChatScreen`). `.../search` and the rest under it stay
+ * the old shell's (whole-path match).
  */
 export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
 

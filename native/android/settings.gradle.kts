@@ -26,6 +26,16 @@ dependencyResolutionManagement {
                 includeGroup("org.rustls")
             }
         }
+        // LiveKit's audio device handling (audioswitch, a fork of Twilio's) is published only on
+        // JitPack, by commit. Exclusive: com.github.davidliu comes only from here.
+        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://jitpack.io") }
+            }
+            filter {
+                includeGroup("com.github.davidliu")
+            }
+        }
     }
 }
 

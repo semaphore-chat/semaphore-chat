@@ -1,7 +1,7 @@
 /**
  * A hidden stage fixture (`/__lounge/community/:communityId/room/:channelId`): the `stage` template around the voice
- * room (`room/VoiceRoom`), until the real route is registered (V1d). With the design off it is the old shell's
- * not-found page.
+ * room (`room/VoiceRoom`), the same room the real channel route shows for a voice channel (`ChannelChatScreen`), kept
+ * for the stories and the stage's own tests. With the design off it is the old shell's not-found page.
  *
  * At compact and wide the room is the centre of the community's frame (the dock, the channels and rooms, the call
  * bar); on a phone it is the full stage. While the room is the call you are in (`useShowsCall`), the room's controls

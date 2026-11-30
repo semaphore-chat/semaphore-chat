@@ -12,7 +12,7 @@ import { useAuthDesignEnabled } from './authDesign';
 import { currentLoungeAuth, renewLoungeAuth } from './loungeAuthLazy';
 
 /** The auth screens the Lounge has. Others extend this union as their screens are built. */
-export type AuthScreenId = 'login' | 'register' | 'forgotPassword' | 'resetPassword' | 'onboarding';
+export type AuthScreenId = 'login' | 'register' | 'joinInvite' | 'forgotPassword' | 'resetPassword' | 'onboarding';
 
 export interface AuthRouteProps {
   screen: AuthScreenId;

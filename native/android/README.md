@@ -185,7 +185,9 @@ unzip -l native/android/out/semaphore-android-debug.apk | grep -E 'lib/.*\.so|cl
 ```
 
 It contains `lib/arm64-v8a/libsemaphore_mobile.so` (the core and its transports),
-`lib/arm64-v8a/libjnidispatch.so` (JNA) and `classes.dex`.
+`lib/arm64-v8a/libjnidispatch.so` (JNA), `lib/arm64-v8a/liblivekit_ffi.so` and
+`lib/arm64-v8a/liblkjingle_peerconnection_so.so` (the LiveKit SDK and its WebRTC), plus the app's
+`classes*.dex`.
 
 `native/scripts/android.sh` builds arm64-v8a alone by default. `rust-toolchain.toml` installs
 `aarch64-linux-android` because the shared base image is also every other native tool; the Android

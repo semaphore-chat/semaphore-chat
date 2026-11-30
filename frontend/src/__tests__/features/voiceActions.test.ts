@@ -326,6 +326,18 @@ describe('voiceActions', () => {
         roomEventHandlers['trackMuted']();
         expect(savedCall()).toMatchObject({ micMuted: true, timestamp: 1 });
       });
+
+      it('does not save a teardown unpublish as muted: a reload rejoins with the mic as the user left it', async () => {
+        await joinVoiceChannel(params, createMockDeps());
+        vi.mocked(getCachedItem).mockImplementation((key: string) =>
+          key === 'semaphore_voice_connection' ? { contextType: 'channel', channelId: 'ch-1', micMuted: false, timestamp: 1 } : null,
+        );
+        // A page unload (or a leave, or a device switch) unpublishes the mic track without the user muting it; the
+        // recovery must not read that as "the user was muted".
+        mockRoomInstance.localParticipant.isMicrophoneEnabled = false;
+        roomEventHandlers['localTrackUnpublished']?.();
+        expect(savedCall()?.micMuted).toBe(false);
+      });
     });
 
     it('requests a token and connects to the room', async () => {

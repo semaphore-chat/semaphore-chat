@@ -227,13 +227,12 @@ describe('chooseShell', () => {
       expect(chooseShell({ pathname: `${pathname}/`, enabled: true, width: 'phone' }).kind).toBe('lounge');
     });
 
-    it('a known voice channel is the old shell (its call view); a text channel and the fixture are not affected', () => {
-      const voiceChannels = new Set(['v-1']);
+    it('is the new shell whatever the channel type: a voice channel is not the old shell\'s any more', () => {
       for (const width of WIDTHS) {
-        expect(chooseShell({ pathname: '/community/c-1/channel/v-1', enabled: true, width, voiceChannels }), width).toEqual({ kind: 'classic' });
-        expect(chooseShell({ pathname, enabled: true, width, voiceChannels }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname: '/community/v-1', enabled: true, width, voiceChannels }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'v-1'), enabled: true, width, voiceChannels }).kind, width).toBe('lounge');
+        expect(chooseShell({ pathname: '/community/c-1/channel/v-1', enabled: true, width }).kind, width).toBe('lounge');
+        expect(chooseShell({ pathname, enabled: true, width }).kind, width).toBe('lounge');
+        expect(chooseShell({ pathname: '/community/v-1', enabled: true, width }).kind, width).toBe('lounge');
+        expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'v-1'), enabled: true, width }).kind, width).toBe('lounge');
       }
     });
   });
@@ -270,7 +269,8 @@ async function routesSettingLinksOutsideFixtures(routes: readonly LoungeRoute[])
   for (const route of routes) {
     if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) continue;
     const { default: screen } = await route.load();
-    if (screen.template !== 'bare' && screen.links !== undefined) offenders.push(route.path);
+    const parts = screen.template === 'byChannel' ? [screen.chat, screen.stage] : screen.template === 'bare' ? [] : [screen];
+    if (parts.some((part) => part.links !== undefined)) offenders.push(route.path);
   }
   return offenders;
 }
@@ -335,12 +335,15 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     });
   });
 
-  it("the channel chat: the chat fixture's descriptor without links", async () => {
+  it('the channel route: byChannel, the chat fixture as its chat without links, the stage as its room', async () => {
     const real = (await LOUNGE_ROUTES.find((route) => route.path === CHANNEL_CHAT_PATH)!.load()).default;
     const fixture = (await LOUNGE_ROUTES.find((route) => route.path === LOUNGE_CHAT_FIXTURE_PATH)!.load()).default;
-    expect(real.template === 'threeIslands' && real.links).toBeUndefined();
+    expect(real.template).toBe('byChannel');
+    if (real.template !== 'byChannel') return;
     const { links: _links, ...fixtureWithoutLinks } = fixture as Extract<typeof fixture, { template: 'threeIslands' }>;
-    expect(real).toEqual(fixtureWithoutLinks);
+    expect(real.chat).toEqual(fixtureWithoutLinks);
+    expect(real.stage).toMatchObject({ template: 'stage', place: 'community' });
+    expect(typeof real.useKind).toBe('function');
   });
 
   it('the community home: threeIslands, community, left pane on a phone, the redirecting centre, the members island, no links', async () => {

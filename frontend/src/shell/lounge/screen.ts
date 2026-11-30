@@ -106,7 +106,30 @@ export interface StageScreen {
   readonly links?: LoungeLinks;
 }
 
-export type LoungeScreen = ThreeIslandsScreen | StageScreen | SettingsScreen | BareScreen;
+export type LoungeScreen = ThreeIslandsScreen | StageScreen | ChannelScreen | SettingsScreen | BareScreen;
+
+/**
+ * A channel's route (`/community/:communityId/channel/:channelId`): one path for a text channel and a voice channel, so
+ * the screen is chosen by the channel's type. `chat` is a text channel's chat; `stage` is a voice channel's room. Both
+ * render through the same frame (`ThreeIslandsFrame`), so a kind change or a move to another channel keeps the dock,
+ * the left island and the call bar mounted.
+ */
+export interface ChannelScreen {
+  readonly template: 'byChannel';
+  /**
+   * Which of the two the route shows: `stage` for a voice channel, `chat` otherwise. Null means the channel's type is
+   * not known yet (the chat's loading rows; the frame keeps `chat` until told otherwise).
+   */
+  readonly useKind: (params: LoungeParams) => 'chat' | 'stage' | null;
+  /**
+   * The kind before `useKind` has reported, known without a hook (a plain function, so the frame reads it in the same
+   * render): `stage` for a voice channel it already knows, else null (the chat). The first render of a link to the call
+   * you are in is then the room, never the chat's loading rows.
+   */
+  readonly initialKind?: (params: LoungeParams) => 'chat' | 'stage' | null;
+  readonly chat: ThreeIslandsScreen;
+  readonly stage: StageScreen;
+}
 
 /**
  * Screen-to-frame state of the settings template. The frame owns the footer's lifetime: a section asks for it while it

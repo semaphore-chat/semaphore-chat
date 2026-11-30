@@ -406,12 +406,14 @@ async function connectToLiveKitRoom(
     dispatchSelectedDevice(dispatch, kind, deviceId);
   });
   room.on(RoomEvent.MediaDevicesChanged, () => handleMediaDevicesChanged(room, dispatch));
-  // Remember the mic state for a recovery rejoin (see SavedVoiceConnection.micMuted)
+  // Remember the mic state for a recovery rejoin (see SavedVoiceConnection.micMuted). Mute and unpublish are
+  // different events: the user muting is TrackMuted, while a page unload, a leave or a device switch unpublishes the
+  // mic. Recording an unpublish would make every reload's recovery rejoin muted (the teardown happens before the
+  // saved connection is cleared), so only the mute/unmute and publish events decide what a recovery rejoin gets.
   const syncSavedMic = () => updateSavedMicMuted(!room.localParticipant.isMicrophoneEnabled);
   room.on(RoomEvent.TrackMuted, syncSavedMic);
   room.on(RoomEvent.TrackUnmuted, syncSavedMic);
   room.on(RoomEvent.LocalTrackPublished, syncSavedMic);
-  room.on(RoomEvent.LocalTrackUnpublished, syncSavedMic);
 
   try {
     logger.info('[Voice] Connecting to LiveKit server:', url);
