@@ -48,6 +48,19 @@ function candidateType(value: unknown): IceCandidateType | undefined {
   return value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay' ? value : undefined;
 }
 
+/**
+ * The selected pair's round-trip time in whole milliseconds. Firefox leaves `currentRoundTripTime` off the
+ * candidate pair, so fall back to the same transport's remote-inbound-rtp `roundTripTime` (seconds), rounded.
+ */
+function roundTripMs(pair: StatLike, stats: Map<string, StatLike>): number | undefined {
+  if (typeof pair.currentRoundTripTime === 'number') return Math.round(pair.currentRoundTripTime * 1000);
+  for (const stat of stats.values()) {
+    if (stat.type !== 'remote-inbound-rtp') continue;
+    if (typeof stat.roundTripTime === 'number') return Math.round(stat.roundTripTime * 1000);
+  }
+  return undefined;
+}
+
 /** The selected candidate pair and the gathered local candidate types, from one transport's stats. */
 export function summarizeIceStats(report: RTCStatsReport | undefined): IceTransportSummary | null {
   if (!report) return null;
@@ -79,7 +92,7 @@ export function summarizeIceStats(report: RTCStatsReport | undefined): IceTransp
       remoteType: candidateType(remote?.candidateType),
       protocol: typeof local?.protocol === 'string' ? local.protocol : undefined,
       relayProtocol: typeof local?.relayProtocol === 'string' ? local.relayProtocol : undefined,
-      rttMs: typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : undefined,
+      rttMs: roundTripMs(pair, stats),
     };
   }
 

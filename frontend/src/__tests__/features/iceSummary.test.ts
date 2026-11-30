@@ -21,6 +21,15 @@ const relayedTls = report([
   { id: 'R1', type: 'remote-candidate', candidateType: 'host', protocol: 'udp' },
 ]);
 
+// Firefox leaves currentRoundTripTime off the candidate pair and reports it per stream instead.
+const firefoxRtt = report([
+  { id: 'T1', type: 'transport', selectedCandidatePairId: 'CP1' },
+  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded' },
+  { id: 'L1', type: 'local-candidate', candidateType: 'srflx', protocol: 'udp' },
+  { id: 'R1', type: 'remote-candidate', candidateType: 'host', protocol: 'udp' },
+  { id: 'RIR1', type: 'remote-inbound-rtp', kind: 'audio', roundTripTime: 0.0374 },
+]);
+
 describe('summarizeIceStats', () => {
   it('reads the selected pair from the transport', () => {
     expect(summarizeIceStats(directUdp)).toEqual({
@@ -33,6 +42,10 @@ describe('summarizeIceStats', () => {
     const summary = summarizeIceStats(relayedTls);
     expect(summary?.selected).toEqual({ localType: 'relay', remoteType: 'host', protocol: 'udp', relayProtocol: 'tls', rttMs: undefined });
     expect(summary?.localCandidateTypes).toContain('relay');
+  });
+
+  it("falls back to the transport's remote-inbound-rtp when the pair has no round-trip time (Firefox)", () => {
+    expect(summarizeIceStats(firefoxRtt)?.selected?.rttMs).toBe(37);
   });
 
   it('has no selected pair when ICE never connected', () => {

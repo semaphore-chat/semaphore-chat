@@ -31,6 +31,7 @@ vi.mock('../../features/voice/iceSummary', async (importOriginal) => ({
 }));
 
 import {
+  CONNECTION_STATS_UNKNOWN,
   describeConnectionStats,
   useConnectionQuality,
   useConnectionStats,
@@ -263,5 +264,89 @@ describe('useConnectionStats', () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
     expect(m.getIceSummary).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not start the next read until the previous one finishes', async () => {
+    m.room = fakeRoom('good');
+    let resolveRead!: (value: unknown) => void;
+    m.getIceSummary.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    renderHook(() => useConnectionStats(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    // The read has been in flight for 6 s: no overlapping second call.
+    expect(m.getIceSummary).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveRead(direct);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(m.getIceSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('schedules nothing from a read that finishes after unmount', async () => {
+    m.room = fakeRoom('good');
+    let resolveRead!: (value: unknown) => void;
+    m.getIceSummary.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    const { unmount } = renderHook(() => useConnectionStats(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(m.getIceSummary).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => {
+      resolveRead(direct);
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(m.getIceSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the previous room's stats when the room swaps, until the new read lands", async () => {
+    const first = fakeRoom('good');
+    m.room = first;
+    m.getIceSummary.mockResolvedValue(direct);
+    const { result, rerender } = renderHook(() => useConnectionStats(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current).toEqual({ pingMs: 42, route: 'Direct' });
+
+    const second = fakeRoom('good');
+    m.room = second;
+    let resolveSecond!: (value: unknown) => void;
+    m.getIceSummary.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+    );
+    rerender();
+    expect(m.getIceSummary).toHaveBeenLastCalledWith(second);
+    expect(result.current).toEqual(CONNECTION_STATS_UNKNOWN);
+
+    await act(async () => {
+      resolveSecond({
+        publisher: {
+          selected: { localType: 'relay', remoteType: 'host', rttMs: 68 },
+          localCandidateTypes: ['relay'],
+        },
+        subscriber: null,
+        turnOffered: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current).toEqual({ pingMs: 68, route: 'Relay' });
   });
 });

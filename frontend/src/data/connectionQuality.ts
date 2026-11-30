@@ -7,7 +7,7 @@
  * connection, its types are `livekit-client` types only, and its event names come from
  * `features/voice/livekitEvents`.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Participant } from 'livekit-client';
 import { getIceSummary, type IceSummary } from '../features/voice/iceSummary';
 import { describeConnectionQuality, type Quality, type QualityInfo } from '../features/voice/connectionQuality';
@@ -94,19 +94,33 @@ export function useConnectionStats(open: boolean): ConnectionStats {
   const { state } = useVoiceConnection();
   const room = state.room;
   const [stats, setStats] = useState<ConnectionStats>(CONNECTION_STATS_UNKNOWN);
+  const lastRoom = useRef(room);
 
   useEffect(() => {
     if (!open || !room) return;
+    // Reset the previous room's ping and route, so they never show under a swapped room.
+    if (lastRoom.current !== room) {
+      lastRoom.current = room;
+      setStats(CONNECTION_STATS_UNKNOWN);
+    }
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Chained rather than interval: a slow read must not overlap (or be overtaken by) the next one.
     const poll = async () => {
-      const next = describeConnectionStats(await getIceSummary(room));
-      if (live) setStats(next);
+      let next = CONNECTION_STATS_UNKNOWN;
+      try {
+        next = describeConnectionStats(await getIceSummary(room));
+      } catch {
+        // Keep unknown.
+      }
+      if (!live) return;
+      setStats(next);
+      timer = setTimeout(() => void poll(), POLL_MS);
     };
     void poll();
-    const timer = setInterval(() => void poll(), POLL_MS);
     return () => {
       live = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [open, room]);
 
