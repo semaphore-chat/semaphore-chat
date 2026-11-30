@@ -424,6 +424,58 @@ async fn a_cancel_push_stops_only_its_own_dms_ring() {
 }
 
 #[tokio::test]
+async fn a_late_ring_push_after_a_decline_does_not_ring_again() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "the same call, pushed late");
+    // Another DM still rings.
+    rig.core
+        .push_incoming_call(pushed(&rig, OTHER_DM, "cat", RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn a_new_call_in_the_same_dm_after_a_decline_rings() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    // Seconds later bob calls again: a later call, so its push rings.
+    rig.clock.advance(5_000);
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn stop_ring_for_stops_the_ring_without_telling_the_server() {
+    let mut rig = ringing(DM, "bob").await;
+    let before = rig.backend.w4.calls();
+    rig.core.stop_ring_for(OTHER_DM.into());
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some(), "another DM's");
+    rig.core.stop_ring_for(DM.into());
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
+    assert_eq!(rig.backend.w4.calls(), before, "no decline went out");
+}
+
+#[tokio::test]
 async fn declining_a_pushed_ring_tells_the_server() {
     let mut rig = signed_in().await;
     rig.backend.w4.answer("dm_users", json!([presence("bob")]));

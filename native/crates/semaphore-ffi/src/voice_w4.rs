@@ -287,6 +287,12 @@ impl SemaphoreCore {
         })
     }
 
+    pub fn stop_ring_for(&self, dm_group_id: String) {
+        self.sync(move |core| {
+            core.stop_ring_for(dm_group_id);
+        })
+    }
+
     pub fn push_call_cancelled(&self, dm_group_id: String) {
         self.sync(move |core| {
             core.push_call_cancelled(dm_group_id);

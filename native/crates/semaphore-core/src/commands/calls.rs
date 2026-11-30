@@ -96,6 +96,10 @@ impl<'a> Iterator for PresenceUsers<'a> {
 #[derive(Default)]
 pub struct W4State {
     pub(crate) incoming: Option<IncomingCallView>,
+    /// The ring that stopped last, as (DM, its expiry): a push for the same call (one that
+    /// expires no later than it) arriving after it stopped must not ring it again. A later call
+    /// in the same DM expires later, so it rings.
+    pub(crate) stopped: Option<(String, u64)>,
     /// Soundboard files read so far, by file id. A sound is at most 1 MiB.
     pub(crate) sound_bytes: HashMap<String, Vec<u8>>,
     /// The sound starting now, with its community.
@@ -287,6 +291,14 @@ impl State {
             avatar_file_id: event.starter.avatar_url.clone(),
         };
         let is_group = self.dm_is_group(&event.dm_group_id);
+        if self
+            .w4
+            .stopped
+            .as_ref()
+            .is_some_and(|(dm, _)| *dm == event.dm_group_id)
+        {
+            self.w4.stopped = None;
+        }
         self.w4_start_ring(&event.dm_group_id, caller, is_group, now, now + RING_MS);
     }
 
@@ -301,6 +313,11 @@ impl State {
             return;
         }
         if self.ringing_for(&ring.dm_group_id) {
+            return;
+        }
+        if self.w4.stopped.as_ref().is_some_and(|(dm, expires)| {
+            *dm == ring.dm_group_id && now < *expires && ring.expires_at_ms <= *expires
+        }) {
             return;
         }
         if let Some(VoiceRoom::Dm { dm_group_id }) = &self.voice.room
@@ -403,6 +420,7 @@ impl State {
 
     pub(crate) fn w4_stop_ring(&mut self) {
         if let Some(call) = self.w4.incoming.take() {
+            self.w4.stopped = Some((call.dm_group_id.clone(), call.expires_at_ms));
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&call.dm_group_id),
             });
@@ -513,6 +531,7 @@ impl State {
     /// The session is ending: take its ring down.
     pub(crate) fn w4_signed_out(&mut self) {
         self.w4_stop_ring();
+        self.w4.stopped = None;
     }
 
     /// Runs after every change. See the module docs.
@@ -823,6 +842,16 @@ impl Core {
     /// this DM already rings, its call is ours, or the ring is past its expiry.
     pub fn push_incoming_call(&self, ring: PushedCallRing) {
         self.write(|state, now| state.w4_pushed_ring(&ring, now));
+    }
+
+    /// Stops the ring for this DM without declining: the host is answering it and the join runs
+    /// next, so nobody is told and the in-app ringtone must not keep going (or start again).
+    pub fn stop_ring_for(&self, dm_group_id: String) {
+        self.write(|state, _| {
+            if state.ringing_for(&dm_group_id) {
+                state.w4_stop_ring();
+            }
+        });
     }
 
     /// A cancel push: the ring for this DM, if it is the one ringing, stops.
