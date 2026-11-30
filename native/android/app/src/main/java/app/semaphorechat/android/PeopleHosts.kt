@@ -1,0 +1,94 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.DmDetailsActions
+import app.semaphorechat.android.screens.DmDetailsSheet
+import app.semaphorechat.android.screens.LeaveGroupDialog
+import app.semaphorechat.android.screens.PeoplePickerActions
+import app.semaphorechat.android.screens.PeoplePickerSheet
+
+/** Which of a conversation's sheets is open. Kept across a rotation (an enum saves as it is). */
+enum class DmSheet { None, Details, AddPeople }
+
+/** The picker's sheet over its store: made fresh when it opens, closed with it. Draw it after the screens. */
+@Composable
+fun PeoplePickerHost(store: PeoplePickerStore, onClose: () -> Unit, onDone: (String) -> Unit) {
+    DisposableEffect(store) { onDispose { store.close() } }
+    val picker by store.model.collectOnMain()
+    val actions = remember(store) {
+        PeoplePickerActions(
+            onQuery = store::setQuery,
+            onToggle = store::toggle,
+            onRetry = store::retry,
+            onSubmit = { store.submit(onDone) },
+            onClose = onClose,
+        )
+    }
+    PeoplePickerSheet(open = true, mode = store.mode, model = picker, actions = actions)
+}
+
+/** The inbox's "New message": the sheet while [open], and on a create the conversation over the inbox. */
+@Composable
+fun NewMessageHost(model: AppModel, open: Boolean, onClose: () -> Unit) {
+    if (!open) return
+    val store = remember { model.newMessagePicker() }
+    PeoplePickerHost(
+        store,
+        onClose = onClose,
+        onDone = { id ->
+            onClose()
+            model.createdDm(id)
+        },
+    )
+}
+
+/**
+ * A conversation's details, Add people and the leave confirm, for the conversation [dmId] on top.
+ * Details and Add people take turns (one sheet at a time); the confirm draws over the details.
+ */
+@Composable
+fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmSheet) -> Unit) {
+    val dms by model.store.inbox.dms.collectOnMain()
+    val details = remember(dms, dmId) { model.details(dmId) }
+    val leave = remember(dmId) { model.leaveStore() }
+    val phase by leave.phase.collectOnMain()
+    if (details != null && sheet == DmSheet.Details) {
+        DmDetailsSheet(
+            open = true,
+            model = details,
+            actions = DmDetailsActions(
+                onAddPeople = { onSheet(DmSheet.AddPeople) },
+                onLeave = leave::ask,
+                onClose = { onSheet(DmSheet.None) },
+            ),
+        )
+    }
+    if (sheet == DmSheet.AddPeople) {
+        val store = remember(dmId) { model.addPeoplePicker(dmId) }
+        PeoplePickerHost(store, onClose = { onSheet(DmSheet.Details) }, onDone = { onSheet(DmSheet.Details) })
+    }
+    if (details != null) {
+        LeaveGroupDialog(
+            phase = phase,
+            name = details.name,
+            onConfirm = {
+                leave.confirm(dmId) {
+                    onSheet(DmSheet.None)
+                    model.leftDm(dmId)
+                }
+            },
+            onCancel = leave::cancel,
+        )
+    }
+}

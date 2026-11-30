@@ -92,6 +92,14 @@ class Navigator(initial: Route = Route.Start) {
         }
     }
 
+    /**
+     * A conversation was left or is gone: it leaves the stack, wherever it is in it, and Back's
+     * place is what was under it (the inbox). A conversation not in the stack changes nothing.
+     */
+    fun closeDm(id: String) {
+        routes.update { stack -> stack.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) } }
+    }
+
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
     val inInbox: Boolean get() = routes.value.first() == Route.Inbox
 

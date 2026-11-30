@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +77,8 @@ fun Sheet(
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .semantics { paneTitle = title }
                 .navigationBarsPadding()
+                // Over the keyboard, for a sheet with a field in it.
+                .imePadding()
                 .padding(Tokens.Space.Lg),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {

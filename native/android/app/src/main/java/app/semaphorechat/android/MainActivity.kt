@@ -26,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.chat.displayName
@@ -303,6 +304,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
     }
     var audioOpen by remember { mutableStateOf(false) }
+    // The inbox's New message picker and a conversation's sheets: they belong to the screen they
+    // opened on, so another one starts them closed.
+    val sheetRoute = stack.last()
+    var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
 
     Box {
         val route = stack.last()
@@ -377,6 +383,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onOpenMention = model::openMention,
                         onMarkAllRead = model.store.inbox::markAllRead,
                         onRetry = model.store::retry,
+                        onNewMessage = { composing = true },
                     )
                 }
                 InboxScreen(
@@ -406,6 +413,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.id) { model.dmChat(route.id) },
                         remember(route.id) { model.dmComposer(route.id) },
                         header,
+                        onOpenDetails = { dmSheet = DmSheet.Details },
                     )
                 }
             }
@@ -500,6 +508,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         },
         onClose = { cameraSettingsOpen = false },
     )
+    // After the sheets above and the screens: over everything the conversation or the inbox draws.
+    NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
+    if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
@@ -618,7 +629,14 @@ private fun rememberChatFormat(context: Context): ChatFormat = remember(context)
 
 /** A conversation's chat (a channel's or a DM's): its list, composer, pickers and lifecycle. */
 @Composable
-private fun ConversationChat(model: AppModel, links: LinkOpener, chat: ConversationStore, composer: ComposerStore, header: ChatHeaderModel) {
+private fun ConversationChat(
+    model: AppModel,
+    links: LinkOpener,
+    chat: ConversationStore,
+    composer: ComposerStore,
+    header: ChatHeaderModel,
+    onOpenDetails: () -> Unit = {},
+) {
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
@@ -665,9 +683,11 @@ private fun ConversationChat(model: AppModel, links: LinkOpener, chat: Conversat
         }
     }
     val format = rememberChatFormat(context)
+    val openDetails by rememberUpdatedState(onOpenDetails)
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },
+            onOpenDetails = { openDetails() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,
