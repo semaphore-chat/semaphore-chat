@@ -1,0 +1,84 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.voice
+
+import kotlinx.coroutines.flow.Flow
+import uniffi.semaphore.ConnectionQuality
+
+/**
+ * The LiveKit room, behind an interface of our own.
+ *
+ * [LiveKitMediaEngine] has the rules core needs: the mute and deafen that outlive a connection, the
+ * volumes per participant, the rejoin. They are worth testing without the SDK, so the engine talks
+ * to this and the JVM test hands it a fake; [LiveKitRoomGateway] is the one over `io.livekit`.
+ */
+interface RoomGateway {
+    /** What happened in the room, as the engine needs it. */
+    sealed interface Event {
+        object Connected : Event
+        object Reconnecting : Event
+        object Reconnected : Event
+        data class Disconnected(val reason: String?) : Event
+        data class ParticipantJoined(val identity: String) : Event
+        data class ParticipantLeft(val identity: String) : Event
+        data class TrackSubscribed(val identity: String, val track: AudioTrack) : Event
+        data class TrackUnsubscribed(val identity: String, val sid: String) : Event
+        data class ActiveSpeakersChanged(val identities: Set<String>) : Event
+        data class ConnectionQualityChanged(val identity: String, val quality: ConnectionQuality) : Event
+        data class MutedChanged(val identity: String, val muted: Boolean) : Event
+        data class LocalPermissionsChanged(val permissions: Permissions) : Event
+    }
+
+    /**
+     * One remote audio track. Mic audio and the audio that travels with a screen share are kept
+     * apart, since the user sets a different volume on each.
+     */
+    interface AudioTrack {
+        /** True for the audio of the publisher's screen share, false for their mic. */
+        val screenShareAudio: Boolean
+
+        /** Whether it plays here. Deafening turns every remote track off. */
+        fun setEnabled(on: Boolean)
+
+        /** 0 to 2: a percentage over 100 boosts, as [LiveKitMediaEngine.setParticipantVolume] says. */
+        fun setVolume(volume: Double)
+    }
+
+    /** What the room lets us publish. */
+    data class Permissions(val canPublish: Boolean)
+
+    /** One remote participant, as the room shows them now. */
+    data class Participant(
+        val identity: String,
+        val name: String,
+        val speaking: Boolean,
+        val muted: Boolean,
+        val quality: ConnectionQuality,
+        val audioTracks: List<AudioTrack>,
+    )
+
+    /** The call as the room sees it: who is in it, what we may send, who is talking. */
+    data class Snapshot(
+        val localIdentity: String,
+        val localName: String,
+        val localSpeaking: Boolean,
+        val localQuality: ConnectionQuality,
+        val permissions: Permissions,
+        val participants: List<Participant>,
+    )
+
+    /** Every change to the room. The engine listens for the life of the engine. */
+    val events: Flow<Event>
+
+    /** Joins the room. Returns once connected; throws when it couldn't. */
+    suspend fun connect(url: String, token: String)
+
+    /** Leaves the room. */
+    fun disconnect()
+
+    /** Publishes or stops the mic. */
+    suspend fun setMicrophoneEnabled(on: Boolean)
+
+    /** The room as it is now. */
+    fun snapshot(): Snapshot
+}

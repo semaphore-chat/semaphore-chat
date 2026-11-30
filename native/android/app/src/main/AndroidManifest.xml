@@ -6,13 +6,21 @@
      FOREGROUND_SERVICE with its specialUse type for ConnectionService, which keeps the chat
      connection open in the background (no Play Services push: F-Droid only). Files are picked through the system's photo picker and document picker, which
      need no storage permission; an opened file is shared read-only through the FileProvider. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- The LiveKit SDK's manifest asks for the camera for video; video comes in a later PR, so
+         the permission is removed until then. Its media-projection permission and screen capture
+         service stay: they are video too, but inert while nothing shares a screen. -->
+    <uses-permission
+        android:name="android.permission.CAMERA"
+        tools:node="remove" />
 
     <application
         android:name=".SemaphoreApp"

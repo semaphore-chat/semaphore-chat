@@ -1,0 +1,175 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.voice
+
+import android.content.Context
+import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
+import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
+import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.Track
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import uniffi.semaphore.ConnectionQuality
+
+/**
+ * [RoomGateway] over the LiveKit Android SDK: one room for the engine's life, its events turned
+ * into ours, and the audio settings a call wants.
+ *
+ * Audio is created for calls ([AudioType.CallAudioType]: `MODE_IN_COMMUNICATION`, voice
+ * communication usage and speech content), so the OS routes it the way a phone call is routed.
+ */
+class LiveKitRoomGateway(context: Context) : RoomGateway {
+    private val room = LiveKit.create(
+        context.applicationContext,
+        overrides = LiveKitOverrides(
+            audioOptions = AudioOptions(audioOutputType = AudioType.CallAudioType()),
+        ),
+    )
+
+    /** The SDK's audio device handling, for [AudioOutputs]. Null if the SDK was given no handler. */
+    val audioOutputs: AudioOutputs? = room.audioSwitchHandler?.let(::AudioOutputs)
+
+    private val channel = Channel<RoomGateway.Event>(Channel.UNLIMITED)
+    override val events: Flow<RoomGateway.Event> = channel.receiveAsFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Subscribed audio, by publication sid: the participant it belongs to and how to drive it. */
+    private val tracks = ConcurrentHashMap<String, Pair<String, RoomGateway.AudioTrack>>()
+
+    private val speakers = ConcurrentHashMap.newKeySet<String>()
+    private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
+    private val permissions = AtomicReference(RoomGateway.Permissions(false))
+
+    init {
+        scope.launch {
+            room.events.collect { onEvent(it) }
+        }
+    }
+
+    override suspend fun connect(url: String, token: String) {
+        room.connect(url, token)
+        // The permission event may have arrived during the connect handshake; read it again.
+        val canPublish = room.localParticipant.permissions?.canPublish == true
+        permissions.set(RoomGateway.Permissions(canPublish))
+    }
+
+    override fun disconnect() {
+        room.disconnect()
+    }
+
+    override suspend fun setMicrophoneEnabled(on: Boolean) {
+        room.localParticipant.setMicrophoneEnabled(on)
+    }
+
+    override fun snapshot(): RoomGateway.Snapshot {
+        val local = room.localParticipant
+        val self = local.identity?.value ?: ""
+        return RoomGateway.Snapshot(
+            localIdentity = self,
+            localName = local.name ?: "",
+            localSpeaking = self in speakers,
+            localQuality = qualities[self] ?: ConnectionQuality.UNKNOWN,
+            permissions = permissions.get(),
+            participants = room.remoteParticipants.values.mapNotNull { participant ->
+                val identity = participant.identity?.value ?: return@mapNotNull null
+                RoomGateway.Participant(
+                    identity = identity,
+                    name = participant.name ?: "",
+                    speaking = identity in speakers,
+                    muted = participant.getTrackPublication(Track.Source.MICROPHONE)?.muted == true,
+                    quality = qualities[identity] ?: ConnectionQuality.UNKNOWN,
+                    audioTracks = tracks.values.filter { it.first == identity }.map { it.second },
+                )
+            },
+        )
+    }
+
+    private fun onEvent(event: RoomEvent) {
+        when (event) {
+            is RoomEvent.Connected -> send(RoomGateway.Event.Connected)
+            is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
+            is RoomEvent.Reconnected -> send(RoomGateway.Event.Reconnected)
+            is RoomEvent.Disconnected -> send(RoomGateway.Event.Disconnected(event.reason.name))
+            is RoomEvent.ParticipantConnected ->
+                send(RoomGateway.Event.ParticipantJoined(event.participant.identity?.value ?: ""))
+            is RoomEvent.ParticipantDisconnected ->
+                send(RoomGateway.Event.ParticipantLeft(event.participant.identity?.value ?: ""))
+            is RoomEvent.TrackSubscribed -> {
+                val audio = event.track as? RemoteAudioTrack ?: return
+                val identity = event.participant.identity?.value ?: return
+                val handle = audioTrack(audio, event.publication.source == Track.Source.SCREEN_SHARE_AUDIO)
+                tracks[event.publication.sid] = identity to handle
+                send(RoomGateway.Event.TrackSubscribed(identity, handle))
+            }
+            is RoomEvent.TrackUnsubscribed -> {
+                tracks.remove(event.publications.sid)
+                send(
+                    RoomGateway.Event.TrackUnsubscribed(
+                        event.participant.identity?.value ?: "",
+                        event.publications.sid,
+                    ),
+                )
+            }
+            is RoomEvent.ActiveSpeakersChanged -> {
+                speakers.clear()
+                speakers.addAll(event.speakers.mapNotNull { it.identity?.value })
+                send(RoomGateway.Event.ActiveSpeakersChanged(speakers.toSet()))
+            }
+            is RoomEvent.ConnectionQualityChanged -> {
+                val identity = event.participant.identity?.value ?: return
+                val quality = event.quality.toCore()
+                qualities[identity] = quality
+                send(RoomGateway.Event.ConnectionQualityChanged(identity, quality))
+            }
+            is RoomEvent.TrackMuted ->
+                send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", true))
+            is RoomEvent.TrackUnmuted ->
+                send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", false))
+            is RoomEvent.ParticipantPermissionsChanged -> {
+                val granted = RoomGateway.Permissions(event.newPermissions?.canPublish == true)
+                permissions.set(granted)
+                send(RoomGateway.Event.LocalPermissionsChanged(granted))
+            }
+            else -> {}
+        }
+    }
+
+    private fun send(event: RoomGateway.Event) {
+        channel.trySend(event)
+    }
+
+    private fun audioTrack(audio: RemoteAudioTrack, screenShareAudio: Boolean) =
+        object : RoomGateway.AudioTrack {
+            override val screenShareAudio = screenShareAudio
+
+            override fun setEnabled(on: Boolean) {
+                audio.enabled = on
+            }
+
+            override fun setVolume(volume: Double) {
+                audio.setVolume(volume)
+            }
+        }
+}
+
+private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
+    LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT
+    LiveKitQuality.GOOD -> ConnectionQuality.GOOD
+    LiveKitQuality.POOR -> ConnectionQuality.POOR
+    LiveKitQuality.LOST -> ConnectionQuality.LOST
+    LiveKitQuality.UNKNOWN -> ConnectionQuality.UNKNOWN
+}
