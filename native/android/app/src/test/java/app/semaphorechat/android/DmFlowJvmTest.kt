@@ -153,8 +153,8 @@ class DmFlowJvmTest {
             // one mention in #design. Core's notification count also holds those DMs' unread
             // notifications; the inbox must not add them a second time.
             until("the inbox count") { store.inbox.counts.value == InboxCounts(directMessages = 6, mentions = 1) }
-            val rail = core.railCounts()
-            assertTrue("the DMs' notifications are in core's count: $rail", rail.notificationsUnread.toInt() > 1)
+            // Core loads the notification count on its own; wait for it rather than read it once.
+            until("the DMs' notifications in core's count") { core.railCounts().notificationsUnread.toInt() > 1 }
             assertEquals(7, store.inbox.counts.value.total)
 
             // The inbox: every conversation, and the mentions without the DMs' notifications.
