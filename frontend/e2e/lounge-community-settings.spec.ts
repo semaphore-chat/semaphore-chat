@@ -11,7 +11,7 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, TEST_USER, API_BASE, openSession, shot, createTestCommunity, generateTestName, deleteWorlds } from './fixtures';
-import { loungeWorld } from './fixtures/lounge';
+import { loungeWorld, registerFreshUser } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -41,6 +41,65 @@ async function invitesOf(request: APIRequestContext, token: string, communityId:
   const res = await request.get(`${API_BASE}/invite?communityId=${communityId}`, { headers: auth(token) });
   expect(res.ok(), `GET /invite: ${res.status()}`).toBe(true);
   return res.json();
+}
+
+/** Adds a fresh user to a community as a plain member. */
+async function joinCommunity(request: APIRequestContext, ownerToken: string, communityId: string, userId: string): Promise<void> {
+  const res = await request.post(`${API_BASE}/membership`, {
+    data: { userId, communityId },
+    headers: auth(ownerToken),
+  });
+  expect(res.ok(), `POST /membership: ${res.status()} ${await res.text()}`).toBe(true);
+}
+
+/** Creates a community role and assigns it to a member (both with the owner's token). */
+async function giveCommunityRole(
+  request: APIRequestContext,
+  ownerToken: string,
+  communityId: string,
+  userId: string,
+  actions: string[],
+): Promise<void> {
+  const created = await request.post(`${API_BASE}/roles/community/${communityId}`, {
+    data: { name: generateTestName('e2e-role'), actions },
+    headers: auth(ownerToken),
+  });
+  expect(created.ok(), `POST /roles/community: ${created.status()} ${await created.text()}`).toBe(true);
+  const role = (await created.json()) as { id: string };
+  const assigned = await request.post(`${API_BASE}/roles/community/${communityId}/assign`, {
+    data: { userId, roleId: role.id },
+    headers: auth(ownerToken),
+  });
+  expect(assigned.ok(), `POST /roles/community/assign: ${assigned.status()} ${await assigned.text()}`).toBe(true);
+}
+
+/** Assigns an instance role by name to a user, creating the invite-manager role if the stack has no such seed. */
+async function giveInstanceRole(
+  request: APIRequestContext,
+  ownerToken: string,
+  userId: string,
+  name: string,
+): Promise<void> {
+  const listed = await request.get(`${API_BASE}/roles/instance/all`, { headers: auth(ownerToken) });
+  expect(listed.ok(), `GET /roles/instance/all: ${listed.status()}`).toBe(true);
+  const roles = (await listed.json()) as { id: string; name: string }[];
+  let role = roles.find((entry) => entry.name === name);
+  if (!role) {
+    const created = await request.post(`${API_BASE}/roles/instance`, {
+      data: {
+        name,
+        actions: ['READ_INSTANCE_INVITE', 'CREATE_INSTANCE_INVITE', 'DELETE_INSTANCE_INVITE', 'UPDATE_INSTANCE_INVITE'],
+      },
+      headers: auth(ownerToken),
+    });
+    expect(created.ok(), `POST /roles/instance: ${created.status()} ${await created.text()}`).toBe(true);
+    role = (await created.json()) as { id: string; name: string };
+  }
+  const assigned = await request.post(`${API_BASE}/roles/instance/${role.id}/assign`, {
+    data: { userId },
+    headers: auth(ownerToken),
+  });
+  expect(assigned.ok(), `POST /roles/instance/assign: ${assigned.status()} ${await assigned.text()}`).toBe(true);
 }
 
 test.afterEach(async ({ request }) => deleteWorlds(request));
@@ -142,6 +201,59 @@ test.describe('The Lounge community settings', () => {
   test('a plain member has no community menu, and the settings path says they have no access', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, world.member, `/community/${world.c1.id}`);
+    try {
+      await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('button', { name: /community menu/ })).toHaveCount(0);
+      await page.goto(`/#/community/${world.c1.id}/settings?design=lounge`);
+      await expect(page.getByText("You don't have access to this community's settings.")).toBeVisible(EVENTUAL);
+      await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a community admin manages Overview and Invites, but sees no Delete community', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const admin = await registerFreshUser(request);
+    await joinCommunity(request, world.owner.token, world.c1.id, admin.id);
+    await giveCommunityRole(request, world.owner.token, world.c1.id, admin.id, ['UPDATE_COMMUNITY', 'CREATE_INVITE']);
+    const { context, page } = await openOn(browser, admin, `/community/${world.c1.id}`);
+    try {
+      await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: `${world.c1.name}, community menu` }).click();
+      await page.getByRole('menuitem', { name: 'Community settings' }).click();
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/settings$`), EVENTUAL);
+      const name = page.getByRole('textbox', { name: /Community name/ });
+      await expect(name).toHaveValue(world.c1.name, EVENTUAL);
+      await expect(nav(page).getByRole('button', { name: 'Overview' })).toBeVisible();
+      await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);
+
+      const renamed = `${world.c1.name} admin`;
+      await name.fill(renamed);
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await expect(page.getByText('1 unsaved change')).toBeHidden(EVENTUAL);
+      const saved = await request.get(`${API_BASE}/community/${world.c1.id}`, { headers: auth(admin.token) });
+      expect((await saved.json()).name).toBe(renamed);
+
+      await nav(page).getByRole('button', { name: /^Invites/ }).click();
+      await expect(page.getByRole('heading', { name: 'Invites', level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: 'Create invite' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Create an invite' });
+      await dialog.getByRole('button', { name: 'Create invite' }).click();
+      await expect(page.getByRole('dialog', { name: 'Your invite link' })).toContainText('/#/join/', EVENTUAL);
+      await shot(page, testInfo, 'community-admin');
+      expect((await invitesOf(request, admin.token, world.c1.id)).length).toBeGreaterThan(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a user with only the instance Invite Manager role sees no Community settings', async ({ browser, request }) => {
+    const world = await loungeWorld(request);
+    const inviteManager = await registerFreshUser(request);
+    await joinCommunity(request, world.owner.token, world.c1.id, inviteManager.id);
+    await giveInstanceRole(request, world.owner.token, inviteManager.id, 'Invite Manager');
+    const { context, page } = await openOn(browser, inviteManager, `/community/${world.c1.id}`);
     try {
       await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('button', { name: /community menu/ })).toHaveCount(0);

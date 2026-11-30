@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within, act } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { server } from '../../msw/server';
@@ -19,6 +19,8 @@ import {
   communitySettingsSectionScreen,
 } from '../../../shell/lounge/screens/CommunitySettingsScreen';
 import { expiryText, fromNow, usesText } from '../../../shell/lounge/screens/communitySettings/InvitesSection';
+import { nameConfirmed } from '../../../shell/lounge/screens/communitySettings/DeleteCommunityDialog';
+import { communityControllerFindOneQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
@@ -47,6 +49,11 @@ vi.mock('../../../hooks/useAuthenticatedImage', () => ({
 const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   copy: vi.fn(),
+  activeCall: null as { communityId: string | null; leave: () => void } | null,
+}));
+vi.mock('../../../data/callBar', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useActiveChannelCall: () => mocks.activeCall,
 }));
 vi.mock('../../../hooks/useFileUpload', () => ({
   useFileUpload: () => ({ uploadFile: mocks.upload, isUploading: false, error: null, resetError: vi.fn() }),
@@ -105,6 +112,7 @@ beforeEach(() => {
   failPatch = false;
   mocks.upload.mockReset();
   mocks.copy.mockReset().mockResolvedValue(undefined);
+  mocks.activeCall = null;
   forgetRouteMemory();
   forgetSettingsReturn();
   mockViewport(WIDTH.wide);
@@ -220,6 +228,12 @@ describe('Community settings: the nav', () => {
     expect(within(nav()).queryByRole('button', { name: 'Delete community' })).toBeNull();
   });
 
+  it('a visible section the new shell has not converted opens the classic page on its tab', async () => {
+    communityActions = ['CREATE_CHANNEL'];
+    renderAt('/community/c-1/settings/channels');
+    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=channels'));
+  });
+
   it('with nothing to manage it says so, with Back', async () => {
     communityActions = ['READ_MEMBER', 'READ_SOUNDBOARD_SOUND'];
     const { user } = renderAt('/community/c-1/settings');
@@ -297,6 +311,38 @@ describe('Community settings: Overview', () => {
     expect(requests[0].body).toEqual({ description: null, avatar: 'f-new' });
   });
 
+  it('a change underneath the draft does not turn a banner edit into a name edit', async () => {
+    mocks.upload.mockResolvedValue({ id: 'f-banner' });
+    const { user, queryClient } = renderAt('/community/c-1/settings/overview');
+    await screen.findByRole('textbox', { name: /Community name/ });
+    await user.upload(screen.getByTestId('banner-file'), new File(['png'], 'wide.png', { type: 'image/png' }));
+    expect(await screen.findByText('1 unsaved change')).toBeInTheDocument();
+    act(() => {
+      queryClient.setQueryData(communityControllerFindOneQueryKey({ path: { id: 'c-1' } }), community({ name: 'Renamed elsewhere' }));
+    });
+    // The draft's base is the details it started from: the other admin's rename is not the user's change.
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toEqual({ banner: 'f-banner' });
+  });
+
+  it('a retry after a failed save uploads the picture once', async () => {
+    mocks.upload.mockResolvedValue({ id: 'f-new' });
+    failPatch = true;
+    const { user } = renderAt('/community/c-1/settings/overview');
+    await screen.findByRole('textbox', { name: /Community name/ });
+    await user.upload(screen.getByTestId('avatar-file'), new File(['png'], 'cat.png', { type: 'image/png' }));
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeInTheDocument();
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    failPatch = false;
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].body).toEqual({ avatar: 'f-new' });
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+  });
+
   it('Remove picture sends null; a banner there is none has no Remove', async () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await screen.findByRole('textbox', { name: /Community name/ });
@@ -366,6 +412,23 @@ describe('Community settings: Invites', () => {
     await waitFor(() => expect(screen.queryByText('theirs')).toBeNull());
   });
 
+  it('with DELETE_INVITE an invite that also names another community is not deletable there', async () => {
+    communityActions = ['CREATE_INVITE', 'DELETE_INVITE'];
+    invites = [
+      invite('elsewhere', {
+        createdById: 'u-other',
+        createdBy: { id: 'u-other', username: 'samira', displayName: 'Samira' },
+        defaultCommunities: [
+          { id: 'd-1', communityId: 'c-1' },
+          { id: 'd-2', communityId: 'c-2' },
+        ],
+      }),
+    ];
+    renderAt('/community/c-1/settings/invites');
+    await screen.findByRole('table', { name: 'Invites' });
+    expect(screen.queryByRole('button', { name: 'Delete invite elsewhere' })).toBeNull();
+  });
+
   it('Create invite asks expiry and uses, then shows the new link', async () => {
     const { user } = renderAt('/community/c-1/settings/invites');
     await screen.findByRole('table', { name: 'Invites' });
@@ -398,7 +461,7 @@ describe('Community settings: Invites', () => {
     expect(fromNow(new Date(now + 20 * 60_000), now)).toBe('in 20 minutes');
     expect(fromNow(new Date(now + 5 * 3_600_000), now)).toBe('in 5 hours');
     expect(fromNow(new Date(now + 3 * 24 * 3_600_000), now)).toBe('in 3 days');
-    const base = { code: 'x', uses: 0, maxUses: null, createdAt: new Date(now), creatorName: null, creatorId: null };
+    const base = { code: 'x', uses: 0, maxUses: null, createdAt: new Date(now), creatorName: null, creatorId: null, communityIds: ['c-1'] };
     expect(expiryText({ ...base, expiresAt: null, state: 'active' }, now)).toBe('Never expires');
     expect(expiryText({ ...base, expiresAt: new Date(now), state: 'expired' }, now)).toBe('Expired');
     expect(expiryText({ ...base, expiresAt: null, state: 'usedUp' }, now)).toBe('Used up');
@@ -428,5 +491,35 @@ describe('Community settings: Delete community', () => {
     await screen.findByRole('heading', { name: 'Overview' });
     await within(nav()).findByRole('button', { name: /^Overview/ });
     expect(within(nav()).queryByRole('button', { name: 'Delete community' })).toBeNull();
+  });
+
+  it('leaves a call in the deleted community before going home', async () => {
+    const leave = vi.fn();
+    mocks.activeCall = { communityId: 'c-1', leave };
+    const { user } = renderAt('/community/c-1/settings/overview');
+    await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hang up a call in another community', async () => {
+    const leave = vi.fn();
+    mocks.activeCall = { communityId: 'c-2', leave };
+    const { user } = renderAt('/community/c-1/settings/overview');
+    await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('matches the typed name after NFC, so a decomposed accent confirms', () => {
+    expect(nameConfirmed('Cafe\u0301', 'Café')).toBe(true);
+    expect(nameConfirmed('Café', 'Café')).toBe(true);
+    expect(nameConfirmed('', '')).toBe(false);
   });
 });

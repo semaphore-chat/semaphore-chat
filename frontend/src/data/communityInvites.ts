@@ -30,6 +30,8 @@ export interface CommunityInvite {
   /** Who made it: their display name or username, or null (a deleted account). */
   creatorName: string | null;
   creatorId: string | null;
+  /** Every community the invite adds the joiner to (`defaultCommunities`). */
+  communityIds: string[];
   state: InviteState;
 }
 
@@ -51,6 +53,7 @@ export function toCommunityInvite(dto: InviteResponseDto, now: number): Communit
     createdAt: new Date(dto.createdAt),
     creatorName: dto.createdBy ? dto.createdBy.displayName || dto.createdBy.username : null,
     creatorId: dto.createdById,
+    communityIds: dto.defaultCommunities.map((community) => community.communityId),
     state,
   };
 }
@@ -60,9 +63,26 @@ export function inviteUrl(code: string): string {
   return `${getInstanceUrl()}/#/join/${code}`;
 }
 
-/** Pure: whether the user may delete the invite. Its creator may; so may whoever may delete any invite here. */
-export function canDeleteInvite(invite: Pick<CommunityInvite, 'creatorId'>, myId: string | null, deleteAny: boolean): boolean {
-  return deleteAny || (myId !== null && invite.creatorId === myId);
+/** What the user may delete: `DELETE_INVITE` in this community, and the instance's `DELETE_INSTANCE_INVITE`. */
+export interface InviteDeleteRights {
+  community: boolean;
+  instance: boolean;
+}
+
+/**
+ * Pure: whether the user may delete the invite. Its creator may; so may `DELETE_INSTANCE_INVITE`. `DELETE_INVITE`
+ * here suffices only when the invite names this community and no other: the server needs it in every community the
+ * invite names (invite.service.ts `deleteInvite`), and this screen knows only this community's role.
+ */
+export function canDeleteInvite(
+  invite: Pick<CommunityInvite, 'creatorId' | 'communityIds'>,
+  myId: string | null,
+  communityId: string,
+  rights: InviteDeleteRights,
+): boolean {
+  if (myId !== null && invite.creatorId === myId) return true;
+  if (rights.instance) return true;
+  return rights.community && invite.communityIds.length > 0 && invite.communityIds.every((id) => id === communityId);
 }
 
 /** Discord's choices for "Expire after", in milliseconds; null is never. */

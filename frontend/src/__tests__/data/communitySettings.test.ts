@@ -68,16 +68,19 @@ describe('communitySettingsAccess', () => {
     expect(only('CREATE_SOUNDBOARD_SOUND')).toEqual(['soundboard']);
     expect(only('UPDATE_ALIAS_GROUP')).toEqual(['mention-groups']);
     expect(only('KICK_USER')).toEqual(['members']);
+    expect(only('CREATE_MEMBER')).toEqual(['members']);
     expect(only('TIMEOUT_USER')).toEqual(['moderation']);
     expect(only('VIEW_BAN_LIST')).toEqual(['moderation']);
   });
 
-  it('instance invite authority opens Invites in every community, and may delete any invite', () => {
+  it('instance invite authority does not open Invites: the server needs the community’s CREATE_INVITE', () => {
     const access = communitySettingsAccess(NONE, held('CREATE_INSTANCE_INVITE', 'DELETE_INSTANCE_INVITE'));
-    expect(access.sections.invites).toBe(true);
+    expect(access.sections.invites).toBe(false);
+    expect(hasCommunitySettings(access)).toBe(false);
+    expect(access.deleteInvite).toBe(false);
     expect(access.deleteAnyInvite).toBe(true);
-    expect(communitySettingsAccess(held('CREATE_INVITE'), NONE).deleteAnyInvite).toBe(false);
-    expect(communitySettingsAccess(held('DELETE_INVITE'), NONE).deleteAnyInvite).toBe(true);
+    expect(communitySettingsAccess(held('DELETE_INVITE'), NONE).deleteInvite).toBe(true);
+    expect(communitySettingsAccess(held('DELETE_INVITE'), NONE).deleteAnyInvite).toBe(false);
   });
 
   it('DELETE_COMMUNITY alone still offers the settings (its Delete community)', () => {
@@ -155,11 +158,32 @@ describe('community invites', () => {
     expect(toCommunityInvite(invite({ createdBy: null, createdById: null }), now).creatorName).toBeNull();
   });
 
-  it('its creator may delete it; so may whoever may delete any invite here', () => {
-    expect(canDeleteInvite({ creatorId: 'u-1' }, 'u-1', false)).toBe(true);
-    expect(canDeleteInvite({ creatorId: 'u-1' }, 'u-2', false)).toBe(false);
-    expect(canDeleteInvite({ creatorId: 'u-1' }, 'u-2', true)).toBe(true);
-    expect(canDeleteInvite({ creatorId: null }, null, false)).toBe(false);
+  it('carries every community the invite names', () => {
+    expect(
+      toCommunityInvite(
+        invite({
+          defaultCommunities: [
+            { id: 'd-1', communityId: 'c-1' },
+            { id: 'd-2', communityId: 'c-2' },
+          ],
+        }),
+        now,
+      ).communityIds,
+    ).toEqual(['c-1', 'c-2']);
+  });
+
+  it('its creator may delete it; so may instance authority; community authority only when it names this community alone', () => {
+    const onlyHere = { creatorId: 'u-1', communityIds: ['c-1'] };
+    const alsoElsewhere = { creatorId: 'u-1', communityIds: ['c-1', 'c-2'] };
+    const here = { community: true, instance: false };
+    const anywhere = { community: false, instance: true };
+    const none = { community: false, instance: false };
+    expect(canDeleteInvite(onlyHere, 'u-1', 'c-1', none)).toBe(true);
+    expect(canDeleteInvite(onlyHere, 'u-2', 'c-1', here)).toBe(true);
+    expect(canDeleteInvite(alsoElsewhere, 'u-2', 'c-1', here)).toBe(false);
+    expect(canDeleteInvite(alsoElsewhere, 'u-2', 'c-1', anywhere)).toBe(true);
+    expect(canDeleteInvite(onlyHere, 'u-2', 'c-2', here)).toBe(false);
+    expect(canDeleteInvite({ creatorId: null, communityIds: [] }, null, 'c-1', here)).toBe(false);
   });
 
   it('links to the join screen', () => {

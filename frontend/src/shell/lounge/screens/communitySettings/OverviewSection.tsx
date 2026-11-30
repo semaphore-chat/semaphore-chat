@@ -15,6 +15,7 @@ import {
   draftFrom,
   useCommunityDetails,
   useSaveCommunity,
+  type CommunityDetails,
   type CommunityDraft,
 } from '../../../../data/communitySettings';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
@@ -37,23 +38,25 @@ export function OverviewSection({ communityId }: { communityId: string }): JSX.E
   const { save, saving } = useSaveCommunity(communityId);
   const toasts = useToasts();
   const { footerFlagged } = useSettingsChrome();
-  // Null: untouched, so the form follows the saved community (another admin's change shows at once).
-  const [edited, setEdited] = useState<CommunityDraft | null>(null);
+  // Null: untouched, so the form follows the saved community (another admin's change shows at once). Once edited, the
+  // details it started from are kept: a later change underneath must not turn the user's one edit into a second one.
+  const [edited, setEdited] = useState<{ base: CommunityDetails; draft: CommunityDraft } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const { blobUrl: avatarSrc } = useAuthenticatedImage(details?.avatarFileId ?? null);
   const { blobUrl: bannerSrc } = useAuthenticatedImage(details?.bannerFileId ?? null);
 
-  const draft = edited ?? (details ? draftFrom(details) : null);
-  const changes = draft && details ? draftChanges(draft, details) : 0;
-  const nameError = draft && details && draft.name !== details.name ? communityNameError(draft.name) : null;
+  const draft = edited?.draft ?? (details ? draftFrom(details) : null);
+  const base = edited?.base ?? details;
+  const changes = draft && base ? draftChanges(draft, base) : 0;
+  const nameError = draft && base && draft.name !== base.name ? communityNameError(draft.name) : null;
   const descriptionError = draft ? communityDescriptionError(draft.description) : null;
 
   const change = useCallback(
     (patch: Partial<CommunityDraft>) => {
       setFailure(null);
       setEdited((previous) => {
-        const base = previous ?? (details ? draftFrom(details) : null);
-        return base ? { ...base, ...patch } : previous;
+        const started = previous ?? (details ? { base: details, draft: draftFrom(details) } : null);
+        return started ? { ...started, draft: { ...started.draft, ...patch } } : previous;
       });
     },
     [details],
@@ -63,10 +66,10 @@ export function OverviewSection({ communityId }: { communityId: string }): JSX.E
     setEdited(null);
   };
   const onSave = async () => {
-    if (!draft || !details || nameError || descriptionError) return;
+    if (!draft || !base || nameError || descriptionError) return;
     setFailure(null);
     try {
-      await save(draft, details);
+      await save(draft, base);
       setEdited(null);
       toasts.show({ id: 'community-overview', tone: 'positive', message: 'Community saved' });
     } catch (error) {

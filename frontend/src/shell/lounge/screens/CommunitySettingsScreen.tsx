@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Icon, ListRow, Stack, Text, useScreenEscape, useToasts, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { useCommunity } from '../../../data/communities';
 import { useCommunitySettingsAccess } from '../../../data/communitySettings';
+import { useActiveChannelCall } from '../../../data/callBar';
 import { communitySettingsPath } from '../../loungeRoutes';
 import { forgetSettingsReturn, noteSettingsEntry, settingsReturnPath } from '../../settingsReturn';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
@@ -51,6 +52,7 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
   const leave = useLeave(communityId);
   const { community } = useCommunity(communityId);
   const access = useCommunitySettingsAccess(communityId);
+  const activeCall = useActiveChannelCall();
   const phone = useWidthRange() === 'phone';
   const [deleting, setDeleting] = useState(false);
   // After the frame noted this path (its layout effect), so the path before it is where settings were opened from.
@@ -104,6 +106,8 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
             open={deleting}
             onClose={() => setDeleting(false)}
             onDeleted={() => {
+              // The community's records go, but its LiveKit room does not: hang up first if this tab is in it.
+              if (activeCall?.communityId === communityId) activeCall.leave();
               setDeleting(false);
               forgetSettingsReturn();
               toasts.show({ id: 'community-deleted', tone: 'positive', message: `Deleted ${name}` });
@@ -120,7 +124,16 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
   const communityId = params.communityId ?? '';
   const access = useCommunitySettingsAccess(communityId);
   const leave = useLeave(communityId);
+  const navigate = useNavigate();
+  const named = params.section === undefined ? undefined : visibleSections(access).find((section) => section.id === params.section);
+  const redirectTo = named !== undefined && !named.converted ? classicSectionPath(communityId, named.id) : null;
+  // A section this shell has not converted yet (a bookmark, a link from elsewhere) opens the classic page on its tab,
+  // as its row in the nav does, rather than falling back to Overview.
+  useEffect(() => {
+    if (redirectTo !== null) void navigate(redirectTo, { replace: true });
+  }, [navigate, redirectTo]);
   if (!access.ready) return <SectionSkeleton title="Community settings" label="Loading the community's settings" />;
+  if (redirectTo !== null) return <SectionSkeleton title="Community settings" label="Opening the classic settings page" />;
   const section = convertedSectionFor(params.section, access);
   if (section === null) {
     const others = visibleSections(access).length > 0 || access.deleteCommunity;
@@ -139,7 +152,7 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
   }
   switch (section.id) {
     case 'invites':
-      return <InvitesSection communityId={communityId} deleteAny={access.deleteAnyInvite} />;
+      return <InvitesSection communityId={communityId} deleteInvite={access.deleteInvite} deleteAnyInvite={access.deleteAnyInvite} />;
     default:
       return <OverviewSection communityId={communityId} />;
   }

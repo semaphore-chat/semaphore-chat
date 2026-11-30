@@ -6,7 +6,7 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   communityControllerCreateMutation,
@@ -46,7 +46,9 @@ export interface CommunitySettingsAccess {
   sections: Readonly<Record<CommunitySectionId, boolean>>;
   /** Delete the community (`DELETE_COMMUNITY`, as the server's `DELETE /community/:id`). */
   deleteCommunity: boolean;
-  /** Delete anyone's invite to this community: the community's `DELETE_INVITE`, or `DELETE_INSTANCE_INVITE`. */
+  /** Delete an invite that names only this community: its `DELETE_INVITE`. */
+  deleteInvite: boolean;
+  /** Delete any invite: the instance's `DELETE_INSTANCE_INVITE`. */
   deleteAnyInvite: boolean;
 }
 
@@ -71,14 +73,16 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
       'custom-emoji': holds(community, A.MANAGE_EMOJIS),
       soundboard: holdsAny(community, [A.CREATE_SOUNDBOARD_SOUND, A.DELETE_SOUNDBOARD_SOUND]),
       'mention-groups': holdsAny(community, [A.CREATE_ALIAS_GROUP, A.UPDATE_ALIAS_GROUP, A.DELETE_ALIAS_GROUP]),
-      members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER]),
-      // The server lists a community's invites to whoever may invite to it (#685).
-      invites: holds(community, A.CREATE_INVITE) || holds(instance, A.CREATE_INSTANCE_INVITE),
+      members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER, A.CREATE_MEMBER]),
+      // The server lists a community's invites to whoever may invite to it (#685): the community's CREATE_INVITE
+      // (the instance OWNER passes 'all'), not the instance-wide CREATE_INSTANCE_INVITE.
+      invites: holds(community, A.CREATE_INVITE),
       // Classic: the moderation tab opens with the ban list or the power to time out (#688).
       moderation: holdsAny(community, [A.VIEW_BAN_LIST, A.TIMEOUT_USER]),
     },
     deleteCommunity: holds(community, A.DELETE_COMMUNITY),
-    deleteAnyInvite: holds(community, A.DELETE_INVITE) || holds(instance, A.DELETE_INSTANCE_INVITE),
+    deleteInvite: holds(community, A.DELETE_INVITE),
+    deleteAnyInvite: holds(instance, A.DELETE_INSTANCE_INVITE),
   };
 }
 
@@ -178,7 +182,7 @@ export const draftFrom = (details: CommunityDetails): CommunityDraft => ({
   banner: KEEP_PICTURE,
 });
 
-/** Pure: how many fields of the draft differ from what is saved (the unsaved-changes bar's count). */
+/** Pure: how many fields of the draft differ from the details it started from (the unsaved-changes bar's count). */
 export function draftChanges(draft: CommunityDraft, saved: CommunityDetails): number {
   let changes = 0;
   if (draft.name !== saved.name) changes += 1;
@@ -206,6 +210,8 @@ export class CommunitySaveError extends Error {
 export function useSaveCommunity(communityId: string): { save(draft: CommunityDraft, saved: CommunityDetails): Promise<void>; saving: boolean } {
   const queryClient = useQueryClient();
   const { uploadFile, isUploading } = useFileUpload();
+  // A file uploaded by a save whose PATCH then failed: the retry sends the same file id instead of uploading it again.
+  const uploadedIds = useRef(new WeakMap<File, string>());
   const update = useMutation({
     ...communityControllerUpdateMutation(),
     // The saved community at once (the form then starts from it, with no flash of the old values), then every list.
@@ -221,11 +227,14 @@ export function useSaveCommunity(communityId: string): { save(draft: CommunityDr
       const picture = async (step: 'avatar' | 'banner', value: PictureDraft): Promise<string | null | undefined> => {
         if (value.kind === 'keep') return undefined;
         if (value.kind === 'remove') return null;
+        const alreadyUploaded = uploadedIds.current.get(value.file);
+        if (alreadyUploaded !== undefined) return alreadyUploaded;
         try {
           const uploaded = await uploadFile(value.file, {
             resourceType: step === 'avatar' ? 'COMMUNITY_AVATAR' : 'COMMUNITY_BANNER',
             resourceId: communityId,
           });
+          uploadedIds.current.set(value.file, uploaded.id);
           return uploaded.id;
         } catch (error) {
           throw new CommunitySaveError(step, error);

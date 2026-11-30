@@ -168,7 +168,17 @@ function CreateInviteDialog({ communityId, open, onClose }: { communityId: strin
   );
 }
 
-export function InvitesSection({ communityId, deleteAny }: { communityId: string; deleteAny: boolean }): JSX.Element {
+export function InvitesSection({
+  communityId,
+  deleteInvite,
+  deleteAnyInvite,
+}: {
+  communityId: string;
+  /** `DELETE_INVITE` here: delete an invite that names only this community. */
+  deleteInvite: boolean;
+  /** `DELETE_INSTANCE_INVITE`: delete any invite. */
+  deleteAnyInvite: boolean;
+}): JSX.Element {
   const { invites, query } = useCommunityInvites(communityId);
   const { remove } = useDeleteInvite();
   const { user } = useCurrentUser();
@@ -199,7 +209,7 @@ export function InvitesSection({ communityId, deleteAny }: { communityId: string
   const actions = (invite: CommunityInvite) => (
     <>
       <IconButton icon="Copy" label={`Copy invite link ${invite.code}`} size={phone ? 'md' : 'sm'} onClick={() => void copy(invite.code)} />
-      {canDeleteInvite(invite, myId, deleteAny) && (
+      {canDeleteInvite(invite, myId, communityId, { community: deleteInvite, instance: deleteAnyInvite }) && (
         <IconButton icon="Trash2" label={`Delete invite ${invite.code}`} size={phone ? 'md' : 'sm'} onClick={() => askDelete(invite.code)} />
       )}
     </>

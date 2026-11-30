@@ -8,8 +8,9 @@ import { Alert, Button, Dialog, Stack, TextField } from '../../../../kit';
 import { useDeleteCommunity } from '../../../../data/communitySettings';
 import { logger } from '../../../../utils/logger';
 
-/** Pure: the typed name matches (trimmed, as names are saved). */
-export const nameConfirmed = (typed: string, name: string): boolean => typed.trim() === name.trim() && name.trim() !== '';
+/** Pure: the typed name matches (trimmed, as names are saved; NFC, so a decomposed accent matches too). */
+export const nameConfirmed = (typed: string, name: string): boolean =>
+  typed.trim().normalize('NFC') === name.trim().normalize('NFC') && name.trim() !== '';
 
 export interface DeleteCommunityDialogProps {
   communityId: string;

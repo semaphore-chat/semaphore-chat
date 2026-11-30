@@ -5,7 +5,7 @@
  *
  * Local to community settings for now; one shared kit field (with the profile's) is a follow-up.
  */
-import { useEffect, useId, useMemo, useRef, type ChangeEvent, type JSX } from 'react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type JSX } from 'react';
 import { Avatar, Button, Icon, Stack, Text } from '../../../../kit';
 import { KEEP_PICTURE, type PictureDraft } from '../../../../data/communitySettings';
 
@@ -29,10 +29,18 @@ export interface PictureFieldProps {
   disabled?: boolean;
 }
 
-/** The address of a file waiting for Save: made once per file, revoked when it goes. */
+/** The address of a file waiting for Save: made when the file changes, revoked when it goes (StrictMode included). */
 function useFileUrl(file: File | null): string | null {
-  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
-  useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) {
+      setUrl(null);
+      return;
+    }
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
   return url;
 }
 
