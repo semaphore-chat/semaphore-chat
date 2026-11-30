@@ -1,12 +1,16 @@
 /**
- * Where the user settings' Back leaves to: the Lounge path shown before settings were opened. Eager and tiny, and kept
+ * Where the user's (and a community's) settings' Back leaves to: the Lounge path shown before settings were opened. Eager and tiny, and kept
  * out of the Lounge's modules on purpose: sign-out (`sessionState`) clears it, and a page with the new design off must
  * not load any Lounge module (`e2e/shell-switch.spec.ts`).
  */
 import { previousPathname } from './routeMemory';
 import { USER_SETTINGS_PATH } from './loungeRoutes';
 
-const isSettingsPath = (path: string) => path === USER_SETTINGS_PATH || path.startsWith(`${USER_SETTINGS_PATH}/`);
+/** The user's settings, or a community's (`/community/:id/settings...`, C4 U3a): moving between them keeps the way back. */
+const COMMUNITY_SETTINGS = /^\/community\/[^/]+\/settings(\/|$)/;
+
+const isSettingsPath = (path: string) =>
+  path === USER_SETTINGS_PATH || path.startsWith(`${USER_SETTINGS_PATH}/`) || COMMUNITY_SETTINGS.test(path);
 
 let returnPath: string | null = null;
 

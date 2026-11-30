@@ -12,7 +12,7 @@ import {
   Breadcrumbs,
   Link,
 } from "@mui/material";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   communityControllerFindOneOptions,
@@ -72,6 +72,19 @@ function a11yProps(index: number) {
   };
 }
 
+/** The panels' ids in the order the page lists them (below). */
+const PANEL_ORDER = [
+  "settings",
+  "members",
+  "channels",
+  "private-channels",
+  "roles",
+  "mention-groups",
+  "custom-emoji",
+  "moderation",
+  "soundboard",
+];
+
 const Root = ({ children }: { children: React.ReactNode }) => (
   <Container maxWidth="lg" sx={{ py: 3 }}>
     {children}
@@ -80,8 +93,12 @@ const Root = ({ children }: { children: React.ReactNode }) => (
 
 const EditCommunityPage: React.FC = () => {
   const navigate = useNavigate();
-  const { communityId } = useParams<{ communityId: string }>();
-  const [tabValue, setTabValue] = useState(0);
+  const { communityId, section } = useParams<{ communityId: string; section?: string }>();
+  const [searchParams] = useSearchParams();
+  // The section the path (`/community/:id/settings/:section`, the new shell's) or `?tab=` names; the new shell's
+  // "overview" is this page's "settings".
+  const named = section ?? searchParams.get("tab");
+  const [tabValue, setTabValue] = useState(() => Math.max(0, PANEL_ORDER.indexOf(named === "overview" ? "settings" : named ?? "")));
   const { isDesktop } = useResponsive();
 
   const queryClient = useQueryClient();
