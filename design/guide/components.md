@@ -15,9 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-three components exist so far: Text, Button, Icon, IconButton, KeyCap,
+Fifty-five components exist so far: Text, Button, Icon, IconButton, KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
-AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, Skeleton, Alert, LoadState,
+AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
+LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -628,18 +629,28 @@ side by side on a phone are fine.
 `border.selected`. A container that clips (`overflow` hidden or auto) must leave
 that much room around the tile, or the ring is cut at the edges.
 
+**Actions on a right-click.** With `onOpenActions`, a right-click calls it with
+the point of the cursor and keeps the browser's own menu back, so the screen can
+open a Menu there. The tile stays what it was, a group or its one button: this
+adds no button and no Tab stop. It is not the only way in. A group tile has no
+keyboard path, and iOS sends no `contextmenu` on a long press, so the screen must
+also give a visible actions button (an IconButton in the tile's action slot, or
+beside it). From the keyboard — the menu key or Shift+F10 — the callback gets
+the tile's bottom-left corner, so the menu opens at the tile.
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Whose tile or what it shows. The accessible name, the caption and the source of an avatar tile's initials.|
 |`kind`|`screen`, `camera`, `avatar`|none (required)|What the tile is. `avatar` never draws a video.|
 |`speaking`|true, false|false|The speaking ring, and ", speaking" in the name.|
 |`videoRef`|a callback `(element: HTMLVideoElement or null) => void`|none|Draws a `<video>` for `screen` and `camera` and hands it to you; called with `null` when it goes. See above.|
+|`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click or the context-menu key on the tile: the point to open at (the cursor's, or the tile's bottom-left from the keyboard), with the browser's menu held back. It is not a second button; give the screen a visible actions button too.|
 
 Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
 `kit-media-tile--speaking-light`, `kit-media-tile--long-label`,
 `kit-media-tile--small-tiles`, `kit-media-tile--small-tiles-light`,
-`kit-media-tile--phone-pair`. The native kit adds `kit-media-tile--speaking-cropped`,
+`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
 
@@ -755,6 +766,67 @@ not as a number.
 
 Stories: `kit-linear-progress--values`, `kit-linear-progress--values-light`,
 `kit-linear-progress--values-tinted`.
+
+## SignalBars
+
+A small three-bar mark for a level or a signal: connection quality, an audio
+level, how well something is going.
+
+**Use it when** you show a coarse strength with a shape as well as a colour:
+three bars, some lit. The name is `label`, and `valueText` says what the bars
+mean; the tone says whether that is good, a caution, bad or not known.
+
+**Do not use it when** the value runs over a known range: use LevelMeter. Do
+not use it as the only sign of a problem: pair it with words.
+
+Three bars, 6, 10 and 14 px tall and bottom-aligned, the first `bars` of them
+lit in the tone's palette role (`positive`, `warning`, `danger` for `negative`,
+`textSecondary` for `unknown`). The lit bars reach 3:1 against the layer they
+sit on; a tone fainter than that takes the text role instead. The unlit bars
+are the rail of the layer. The mark is one image and carries no text of its
+own, so pass the quality in `valueText` (for example `valueText="Poor"`): the
+name is then "Connection: Poor", and the level is announced, not only what it
+measures.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`bars`|0, 1, 2, 3|none (required)|How many bars are lit.|
+|`tone`|`positive`, `warning`, `negative`, `unknown`|none (required)|The colour, and the meaning, of the lit bars.|
+|`label`|text|none (required)|The accessible name: what the bars measure.|
+|`valueText`|text|none|What the bars say, in words, after the label: the quality or the count ("Poor", "2 of 3").|
+
+Stories: `kit-signal-bars--all`, `kit-signal-bars--all-light`,
+`kit-signal-bars--all-tinted`.
+
+## LevelMeter
+
+A horizontal bar that shows a level over a known range, such as a microphone
+level, with an optional mark where it should not go.
+
+**Use it when** the number runs from 0 to 100 and the reader watches it change:
+an input level, a score against a target.
+
+**Do not use it when** the value is progress through a known task: use
+LinearProgress. Do not use it for a coarse strength: use SignalBars.
+
+The meter is named by `label` and reports the level to assistive technology as
+a value from 0 to 100; the value is rounded and held to that range. The fill is
+the accent role, on the same rail as LinearProgress. Give a `threshold` and a
+mark crosses the track at that point, so the reader can see the level pass it;
+the threshold is held to the same range and left out when it is not a number.
+The mark stays whole: its ends are held inside the track at 0 and 100. When a
+threshold is set the meter also says it, in `aria-valuetext` ("40, threshold
+80"); without one there is no value text.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|What the level measures. It is the accessible name.|
+|`value`|0 to 100|none (required)|The current level.|
+|`threshold`|0 to 100|none|Where the level should not go: a mark across the track.|
+|`thresholdLabel`|text|`threshold`|What the mark is called when it is spoken with the level.|
+
+Stories: `kit-level-meter--states`, `kit-level-meter--states-light`,
+`kit-level-meter--states-tinted`.
 
 ## Skeleton
 
@@ -1062,20 +1134,24 @@ the first and last cell; Enter or Space picks. Every cell is a button named by
 its `label`. Pictures load lazily without a referrer. Each section is drawn only
 near the view (`content-visibility: auto`). With `loadMore`, the end of the
 grid coming into view (or focus reaching the last row) asks for more; `footer`
-shows under it (a spinner).
+shows under it (a spinner). A third variant, `labelled`, is for choices whose
+names must be read: the glyph (or picture) sits above the name on one line, cut
+with an ellipsis. The cell is still named by its label, and the arrow keys move
+the same way.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Names the grid: "Emoji", "GIFs".|
 |`sections`|`id`, `title`, `items` (`id`, `label`, `glyph` or `src`)|none (required)|The cells, by section.|
-|`variant`|`glyph`, `media`|`glyph`|Square cells for emoji, or wide cells for GIF previews, cropped to fit.|
+|`variant`|`glyph`, `media`, `labelled`|`glyph`|Square cells for emoji, wide cells for GIF previews cropped to fit, or the glyph over a one-line label.|
 |`onPick`|function|none (required)|A cell was picked (its item and section id).|
 |`loadMore`|function|none|Load more at the end.|
 |`footer`|kit pieces|none|Under the last section.|
 |`activeCellRef`|ref|none|The cell in the Tab order.|
 
 Stories: `kit-picker-grid--grids`, `kit-picker-grid--grids-light`,
-`kit-picker-grid--grids-tinted`, `kit-picker-grid--narrow320`; in the chat:
+`kit-picker-grid--grids-tinted`, `kit-picker-grid--narrow320`,
+`kit-picker-grid--labelled`, `kit-picker-grid--labelled-light`; in the chat:
 `channel-chat--emoji-picker`, `channel-chat--gif-picker`.
 
 ## Table
@@ -1837,11 +1913,17 @@ A Popover does not block the page. It has no dimmed backdrop, and the page
 behind it can still scroll. It is opened from an `anchor`, the element that
 opened it. It must always have a `label`, which names the panel for screen
 readers. The panel flips to the other side of the anchor when there is no room.
+Give `point` and it opens at that viewport point instead, as a right-click at
+the cursor does; the anchor is still the opener, and focus returns to it. The
+panel follows the anchor's scroll parents, so it moves with the page as they
+scroll, and a press on the anchor then counts as a press outside and closes it,
+as it does for a Menu at a point.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`open`|true, false|none (required)|Whether the popover is showing.|
 |`anchor`|the element it opens from|none (required)|Where the popover sits. Focus returns to it on close.|
+|`point`|`{ x, y }`, in viewport pixels|none|Opens at this point instead of beside the anchor (a right-click at the cursor). The anchor is still the opener, and the panel follows its scroll parents.|
 |`onClose`|a function|none (required)|Called on Escape and on a press outside.|
 |`label`|text|none (required)|Names the panel for screen readers.|
 |`placement`|`bottom-start`, `bottom-end`, `top-start`, `top-end`|`bottom-start`|Which side of the anchor, and which edge it lines up with.|
@@ -1853,7 +1935,8 @@ when the press or the key is outside all of them. A tall Popover has no maximum
 height; keep its content short.
 
 Stories: `kit-popover--open`, `kit-popover--open-compact`,
-`kit-popover--open-light`, `kit-popover--inside-dialog`.
+`kit-popover--open-light`, `kit-popover--inside-dialog`,
+`kit-popover--at-point`.
 
 ## Tooltip
 

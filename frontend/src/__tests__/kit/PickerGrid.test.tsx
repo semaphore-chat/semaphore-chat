@@ -74,4 +74,37 @@ describe('PickerGrid', () => {
     const { container } = renderWithKit(<PickerGrid label="Emoji" sections={sections} onPick={vi.fn()} />);
     expectNoAxeViolations(await runAxe(container));
   });
+
+  it('labelled: the glyph sits over the label, one line cut with an ellipsis, named by that label', () => {
+    const long = { id: 'long', label: 'a very long emoji name that cannot fit', glyph: '🦦' };
+    renderWithKit(
+      <PickerGrid label="Emoji" variant="labelled" sections={[{ id: 's', items: [long] }]} onPick={vi.fn()} />,
+    );
+    const cell = screen.getByRole('button', { name: long.label });
+    expect(cell).toHaveAttribute('title', long.label);
+    const [glyph, label] = [...cell.children] as HTMLElement[];
+    expect(glyph.textContent).toBe('🦦');
+    expect(label.textContent).toBe(long.label);
+    expect(label).toHaveStyle({ textOverflow: 'ellipsis', whiteSpace: 'nowrap', overflow: 'hidden' });
+    expect(getComputedStyle(cell).flexDirection).toBe('column');
+  });
+
+  it('labelled: a picture is drawn above the label too', () => {
+    renderWithKit(<PickerGrid label="Emoji" variant="labelled" sections={[sections[1]]} onPick={vi.fn()} />);
+    const cell = screen.getByRole('button', { name: ':parrot:' });
+    expect(cell.querySelector('img')).not.toBeNull();
+    expect([...cell.children].map((child) => child.tagName)).toEqual(['IMG', 'SPAN']);
+    expect(cell.lastElementChild).toHaveTextContent(':parrot:');
+  });
+
+  it('labelled: the arrow keys still move between cells and Enter picks', async () => {
+    const onPick = vi.fn();
+    const { user } = renderWithKit(
+      <PickerGrid label="Emoji" variant="labelled" sections={[sections[0]]} onPick={onPick} />,
+    );
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'thumbs up' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1' }), 'recent');
+  });
 });

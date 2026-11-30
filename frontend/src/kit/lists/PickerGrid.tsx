@@ -26,13 +26,16 @@ export interface PickerGridSection {
   items: readonly PickerGridItem[];
 }
 
-export type PickerGridVariant = 'glyph' | 'media';
+export type PickerGridVariant = 'glyph' | 'media' | 'labelled';
 
 export interface PickerGridProps {
   /** Names the whole grid: "Emoji", "GIFs". */
   label: string;
   sections: readonly PickerGridSection[];
-  /** `glyph` (default): small square cells for emoji. `media`: wide cells for GIF previews, cropped to fit. */
+  /**
+   * `glyph` (default): small square cells for emoji. `media`: wide cells for GIF previews, cropped to fit.
+   * `labelled`: the glyph over a one-line truncated label, for choices that need their names read.
+   */
   variant?: PickerGridVariant;
   onPick: (item: PickerGridItem, sectionId: string) => void;
   /** More can be loaded: called when the end of the grid comes into view (or focus reaches its last row). */
@@ -68,8 +71,18 @@ const Title = styled('div')(({ theme }) => {
   };
 });
 
-/** Glyph cells are at least a control wide (a touch target on a phone); media cells about a third of a small dialog. */
-const MIN_CELL: Record<PickerGridVariant, number> = { glyph: tokens.control.md, media: tokens.layout.dialogSm / 3 };
+/** Glyph cells are at least a control wide (a touch target on a phone); media cells about a third of a small dialog; a labelled cell holds its glyph and a few letters. */
+const MIN_CELL: Record<PickerGridVariant, number> = {
+  glyph: tokens.control.md,
+  media: tokens.layout.dialogSm / 3,
+  labelled: 2 * tokens.control.md,
+};
+
+const PADDING: Record<PickerGridVariant, number> = {
+  glyph: tokens.space.xs,
+  media: 0,
+  labelled: tokens.space.sm,
+};
 
 const Cells = styled('div', { shouldForwardProp: transientProps })<{ $variant: PickerGridVariant }>(({ $variant }) => ({
   display: 'grid',
@@ -85,16 +98,18 @@ const Cell = styled('button', { shouldForwardProp: transientProps })<{ $variant:
       appearance: 'none',
       border: 0,
       margin: 0,
-      padding: $variant === 'glyph' ? `${tokens.space.xs}px` : 0,
+      padding: `${PADDING[$variant]}px`,
       display: 'flex',
+      flexDirection: $variant === 'labelled' ? 'column' : 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: $variant === 'labelled' ? `${tokens.space['2xs']}px` : 0,
       minWidth: 0,
-      aspectRatio: $variant === 'glyph' ? '1' : '4 / 3',
+      aspectRatio: $variant === 'glyph' ? '1' : $variant === 'labelled' ? 'auto' : '4 / 3',
       overflow: 'hidden',
       cursor: 'pointer',
       color: palette.text,
-      background: $variant === 'glyph' ? 'transparent' : palette.fill,
+      background: $variant === 'media' ? palette.fill : 'transparent',
       borderRadius: `${$variant === 'glyph' ? tokens.radius.sm : tokens.radius.md}px`,
       fontSize: `${tokens.icon.xl}px`,
       lineHeight: 1,
@@ -102,14 +117,33 @@ const Cell = styled('button', { shouldForwardProp: transientProps })<{ $variant:
       '&:focus-visible': { outline: `${tokens.border.focus}px solid ${palette.focus}`, outlineOffset: `${-tokens.border.focus}px` },
       '& > img': {
         display: 'block',
-        width: $variant === 'glyph' ? `${tokens.icon.xl}px` : '100%',
-        height: $variant === 'glyph' ? `${tokens.icon.xl}px` : '100%',
-        objectFit: $variant === 'glyph' ? 'contain' : 'cover',
+        width: $variant === 'media' ? '100%' : `${tokens.icon.xl}px`,
+        height: $variant === 'media' ? '100%' : `${tokens.icon.xl}px`,
+        objectFit: $variant === 'media' ? 'cover' : 'contain',
         pointerEvents: 'none',
       },
     };
   },
 );
+
+/** The glyph (or picture) of a labelled cell: the label below it takes the remaining width. */
+const Glyph = styled('span')({ lineHeight: 1, flexShrink: 0 });
+
+/** One line, cut with an ellipsis: the cell's name is the same words, so the cut never hides meaning. */
+const CellLabel = styled('span')(({ theme }) => {
+  const type = tokens.text.small;
+  return {
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    color: kitTheme(theme).palette.textSecondary,
+    fontSize: `${type.size}px`,
+    lineHeight: `${type.line}px`,
+    fontWeight: type.weight,
+  };
+});
 
 const Sentinel = styled('div')({ height: 1, flex: '0 0 auto' });
 
@@ -129,7 +163,8 @@ function columnsOf(element: HTMLElement | null): number {
  * A grid of choices to pick one from: the emoji picker and the GIF picker. Sections of cells in rows that fill the
  * width; one Tab stop (the last cell focused, else the first), the arrow keys move between cells in two dimensions
  * and across sections, Home and End go to the first and last cell, Enter or Space picks. Each cell is a button named
- * by its label. It holds no data: the search, the sections and what a pick does are the screen's.
+ * by its label. With `labelled` the cell draws its glyph over the same words on one line, cut with an ellipsis. It
+ * holds no data: the search, the sections and what a pick does are the screen's.
  */
 export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMore, footer, activeCellRef }: PickerGridProps): JSX.Element {
   const on = useSurface();
@@ -202,7 +237,7 @@ export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMor
                     $variant={variant}
                     $on={on}
                     aria-label={item.label}
-                    title={variant === 'glyph' ? item.label : undefined}
+                    title={variant === 'media' ? undefined : item.label}
                     tabIndex={isActive ? 0 : -1}
                     data-picker-cell=""
                     ref={(element: HTMLButtonElement | null) => {
@@ -218,8 +253,9 @@ export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMor
                     {item.src !== undefined ? (
                       <img src={item.src} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false} />
                     ) : (
-                      <span aria-hidden>{item.glyph ?? item.label}</span>
+                      <Glyph aria-hidden>{item.glyph ?? item.label}</Glyph>
                     )}
+                    {variant === 'labelled' && <CellLabel aria-hidden>{item.label}</CellLabel>}
                   </Cell>
                 );
               })}

@@ -1,4 +1,4 @@
-import type { JSX, ReactNode } from 'react';
+import type { JSX, MouseEvent, ReactNode } from 'react';
 import { styled, type CSSObject } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -47,6 +47,12 @@ interface MediaTileBaseProps {
   status?: readonly MediaTileStatus[];
   /** Mirror the video left to right: your own camera, as in a mirror. Picture only; the stream is untouched. */
   mirrored?: boolean;
+  /**
+   * The context menu on the tile (a right-click, or the menu key): called with the viewport point, and the browser's
+   * own menu is kept back so the screen can open the kit's actions menu there. From the keyboard it is the tile's
+   * bottom-left corner. The tile is not made a second button; give the screen a visible actions button too.
+   */
+  onOpenActions?: (at: { x: number; y: number }) => void;
 }
 
 export type MediaTileProps = MediaTileBaseProps & MediaTileControl;
@@ -227,6 +233,7 @@ export function MediaTile({
   avatarSrc,
   status = [],
   mirrored = false,
+  onOpenActions,
   action,
   onPress,
   pressLabel,
@@ -242,6 +249,20 @@ export function MediaTile({
   const accessibleName = pressable && status.length > 0
     ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
     : pressName;
+  // A right-click opens the screen's actions at the cursor instead of the browser's own menu.
+  const onContextMenu =
+    onOpenActions === undefined
+      ? undefined
+      : (event: MouseEvent<HTMLElement>) => {
+          event.preventDefault();
+          // The menu key or Shift+F10 has no cursor: button is -1, and the coordinates are 0,0. Open at the tile.
+          if (event.button === -1 || (event.clientX === 0 && event.clientY === 0)) {
+            const box = event.currentTarget.getBoundingClientRect();
+            onOpenActions({ x: box.left, y: box.bottom });
+            return;
+          }
+          onOpenActions({ x: event.clientX, y: event.clientY });
+        };
   const common = {
     'aria-label': speaking ? `${accessibleName}, speaking` : accessibleName,
     ...(speaking && { [SPEAKING_ATTRIBUTE]: '' }),
@@ -293,11 +314,11 @@ export function MediaTile({
     </>
   );
   return pressable ? (
-    <PressRoot type="button" onClick={onPress} {...common}>
+    <PressRoot type="button" onClick={onPress} onContextMenu={onContextMenu} {...common}>
       {children}
     </PressRoot>
   ) : (
-    <Root role="group" {...common}>
+    <Root role="group" onContextMenu={onContextMenu} {...common}>
       {children}
     </Root>
   );
