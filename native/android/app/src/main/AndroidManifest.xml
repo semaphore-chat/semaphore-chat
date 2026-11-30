@@ -14,6 +14,18 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- The call: its microphone type and media playback type, the mic itself, Bluetooth headsets,
+         and the wake and Wi-Fi locks the call holds. BLUETOOTH is the pre-12 name of the connect
+         permission; 12+ apps ask for BLUETOOTH_CONNECT. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- The LiveKit SDK's manifest asks for the camera for video; video comes in a later PR, so
          the permission is removed until then. Its media-projection permission and screen capture
@@ -51,6 +63,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a persistent connection to the user's self-hosted chat server so that messages and mentions arrive as notifications without Google Play Services push." />
         </service>
+
+        <!-- Keeps a call alive while the app is not on screen. Its own lifetime and start rule
+             (the join UI), separate from ConnectionService; microphone and media playback for a
+             call with the mic, media playback alone for a listen-only join. -->
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
 
         <!-- The connector's PushService: the distributor binds this (same app only) with the
              PUSH_EVENT action and hands over endpoints and decrypted messages. A push arrives

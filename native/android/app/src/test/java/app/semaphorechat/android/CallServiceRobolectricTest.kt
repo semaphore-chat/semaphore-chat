@@ -1,0 +1,317 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Looper
+import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowService
+
+/**
+ * [CallService] and [CallNotification]: the foreground type per kind of join, the leave and mute
+ * actions through a fake core, the lock screen's public version, starting with notifications off,
+ * stopping when the call ends, the listen-only fallback when the mic type is refused, and the
+ * notification's one Leave action below API 31.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class CallServiceRobolectricTest {
+    private val app = RuntimeEnvironment.getApplication()
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private val controls = FakeControls()
+
+    /** Core's side of the controls; [muted] is what core would report from `voice()`. */
+    private class FakeControls : CallControls {
+        val leaves = mutableListOf<Unit>()
+        val mutes = mutableListOf<Boolean>()
+        var muted = false
+
+        /** A server that refuses the unmute: core stays muted. */
+        var refuseUnmute = false
+
+        /** A leave the test completes, so it can check the service waits for it. */
+        var leaveGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun leave() {
+            leaves += Unit
+            leaveGate?.await()
+        }
+
+        override suspend fun toggleMute(): Boolean? {
+            val target = !muted
+            mutes += target
+            if (target || !refuseUnmute) muted = target
+            return muted
+        }
+    }
+
+    /** Refuses the first foreground start (the mic type), as a system that took the mic would. */
+    private class ThrowingMicService : CallService() {
+        var starts = 0
+
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            starts++
+            if (starts == 1) throw SecurityException("no microphone")
+            super.startForegroundCompat(id, notification, type)
+        }
+    }
+
+    @Before
+    fun setUp() {
+        CallService.resetForTest()
+        CallService.controlsForTest = controls
+        AndroidNotifier.createChannels(app)
+        shadowOf(manager).setNotificationsEnabled(true)
+    }
+
+    @After
+    fun tearDown() {
+        CallService.resetForTest()
+        SemaphoreHost.inCall(false)
+    }
+
+    private fun startIntent(micAllowed: Boolean = true, muted: Boolean = false) =
+        Intent(app, CallService::class.java)
+            .putExtra(CallService.EXTRA_ROOM, "Design standup")
+            .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
+            .putExtra(CallService.EXTRA_MUTED, muted)
+
+    private fun actionIntent(action: String) =
+        Intent(app, CallService::class.java).setAction(action)
+
+    private fun build(): CallService =
+        Robolectric.buildService(CallService::class.java, startIntent()).create().get()
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    /** [ShadowService.getForegroundServiceType] is protected: the shadow's record, read here. */
+    private fun foregroundType(service: Service): Int {
+        val method = ShadowService::class.java.getDeclaredMethod("getForegroundServiceType")
+        method.isAccessible = true
+        return method.invoke(shadowOf(service)) as Int
+    }
+
+    private val muteLabels = listOf(R.string.call_mute, R.string.call_unmute).map(app::getString)
+
+    private fun muteLabel(notification: Notification): String? =
+        notification.actions.orEmpty()
+            .firstOrNull { it.title.toString() in muteLabels }
+            ?.title?.toString()
+
+    @Test
+    fun startsWithMicrophoneType() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertTrue(CallService.running)
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
+        )
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        // Its own channel: visible, and never a sound or a buzz.
+        val channel = checkNotNull(manager.getNotificationChannel(NotifyChannels.CALLS))
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+    }
+
+    @Test
+    fun listenOnlyUsesMediaPlayback() {
+        val service = build()
+        val listenOnly = startIntent(micAllowed = false)
+        service.onStartCommand(listenOnly, 0, 1)
+        assertTrue(CallService.running)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, foregroundType(service))
+        // Without a mic there is nothing to mute.
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertTrue(
+            shown.actions.none { it.title.toString() == app.getString(R.string.call_mute) },
+        )
+    }
+
+    @Test
+    fun refusedMicTypeFallsBackToMediaPlayback() {
+        val service = Robolectric.buildService(ThrowingMicService::class.java, startIntent())
+            .create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals("the mic type, then the listen-only retry", 2, service.starts)
+        assertTrue("the call stays up", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, foregroundType(service))
+        assertTrue("PR 4b can read the downgrade", CallService.micDowngraded.value)
+        // Listen-only: no mute action, since there is no mic.
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertNull(muteLabel(shown))
+    }
+
+    @Test
+    fun leaveActionLeaves() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        assertEquals(1, controls.leaves.size)
+        assertFalse(CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun leaveStopsOnlyAfterCoreLeaves() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val gate = CompletableDeferred<Unit>()
+        controls.leaveGate = gate
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        assertEquals(1, controls.leaves.size)
+        assertTrue("the service stays up while core leaves", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+
+        gate.complete(Unit)
+        idle()
+        assertFalse(CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun leaveStopsAfterThreeSecondsWhenCoreHangs() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        controls.leaveGate = CompletableDeferred()
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        assertTrue(CallService.running)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_900))
+        assertTrue("not before the timeout", CallService.running)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        assertFalse("stopped anyway after 3 s", CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun muteActionToggles() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val toggle = actionIntent(CallService.ACTION_TOGGLE_MUTE)
+        service.onStartCommand(toggle, 0, 2)
+        idle()
+        assertEquals(listOf(true), controls.mutes)
+        service.onStartCommand(toggle, 0, 3)
+        idle()
+        assertEquals(listOf(true, false), controls.mutes)
+        assertTrue("toggling does not end the call", CallService.running)
+    }
+
+    @Test
+    fun mutedStartShowsUnmute() {
+        val service = build()
+        service.onStartCommand(startIntent(muted = true), 0, 1)
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals(app.getString(R.string.call_unmute), muteLabel(shown))
+    }
+
+    @Test
+    fun refusedUnmuteKeepsUnmute() {
+        controls.muted = true
+        controls.refuseUnmute = true
+        val service = build()
+        service.onStartCommand(startIntent(muted = true), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_TOGGLE_MUTE), 0, 2)
+        idle()
+        assertEquals("asked to unmute", listOf(false), controls.mutes)
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals(
+            "core refused: the label follows core",
+            app.getString(R.string.call_unmute),
+            muteLabel(shown),
+        )
+    }
+
+    @Test
+    fun updateChangesTheMuteLabel() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals(
+            app.getString(R.string.call_mute),
+            muteLabel(checkNotNull(shadowOf(service).lastForegroundNotification)),
+        )
+
+        CallService.update(app, true)
+        val sent = checkNotNull(shadowOf(app).nextStartedService)
+        assertEquals(CallService.ACTION_UPDATE, sent.action)
+        assertTrue(sent.getBooleanExtra(CallService.EXTRA_MUTED, false))
+
+        service.onStartCommand(sent, 0, 2)
+        idle()
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals(app.getString(R.string.call_unmute), muteLabel(shown))
+    }
+
+    @Test
+    fun publicVersionHidesRoom() {
+        val shown = CallNotification.build(app, "Design standup", micAllowed = true, muted = false)
+        assertEquals("Design standup", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
+        val public = checkNotNull(shown.publicVersion) { "no public version" }
+        assertEquals(app.getString(R.string.call_in_progress), public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT).forEach {
+            assertFalse(it, public.extras.getCharSequence(it)?.contains("Design") == true)
+        }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun oneLeaveActionBelow31() {
+        // Listen-only, so the mute action is not there: exactly the call style's hang-up action.
+        val shown = CallNotification.build(app, "Design standup", micAllowed = false, muted = false)
+        assertEquals(1, shown.actions.size)
+        val leave = shown.actions.single()
+        assertEquals(CallService.ACTION_LEAVE, shadowOf(leave.actionIntent).savedIntent.action)
+    }
+
+    @Test
+    fun startsWithoutNotificationPermission() {
+        shadowOf(manager).setNotificationsEnabled(false)
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertTrue("the service runs; only the notification is hidden", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+    }
+
+    @Test
+    fun stopsWhenCallEnds() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
+        assertFalse(CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertTrue("the notification goes with the call", shadowOf(service).isForegroundStopped)
+    }
+}

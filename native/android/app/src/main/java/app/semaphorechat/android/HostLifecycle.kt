@@ -28,13 +28,19 @@ class HostLifecycle {
     /** [ConnectionService] is running: going to the background leaves core connected. */
     private var connectedKept = false
 
+    /** A call is running: going to the background must not suspend core either. */
+    private var callKept = false
+
+    /** Either reason core stays connected in the background ([ConnectionService], a call). */
+    private val kept: Boolean get() = connectedKept || callKept
+
     /**
      * A session was published. One that started while in the background, and not for a running
-     * service, starts suspended.
+     * service or call, starts suspended.
      */
     fun started(): Action {
         hasSession = true
-        if (backgrounded && !connectedKept && !suspended) {
+        if (backgrounded && !kept && !suspended) {
             suspended = true
             return Action.Suspend
         }
@@ -55,10 +61,10 @@ class HostLifecycle {
         return if (resume) Action.Resume else Action.None
     }
 
-    /** The app went to the background (`onStop`), unless the service keeps it connected. */
+    /** The app went to the background (`onStop`), unless the service or a call keeps it connected. */
     fun backgrounded(): Action {
         backgrounded = true
-        if (hasSession && !connectedKept && !suspended) {
+        if (hasSession && !kept && !suspended) {
             suspended = true
             return Action.Suspend
         }
@@ -79,7 +85,29 @@ class HostLifecycle {
             }
             return Action.None
         }
-        if (backgrounded && hasSession && !suspended) {
+        if (backgrounded && hasSession && !suspended && !callKept) {
+            suspended = true
+            return Action.Suspend
+        }
+        return Action.None
+    }
+
+    /**
+     * A call started ([on] true) or ended, like [keepConnected]: an ending call in the background
+     * suspends core as [backgrounded] would have unless [ConnectionService] still keeps it
+     * connected; a call starting while core was suspended resumes it. While either reason holds,
+     * going to the background leaves core connected.
+     */
+    fun inCall(on: Boolean): Action {
+        callKept = on
+        if (on) {
+            if (suspended && hasSession) {
+                suspended = false
+                return Action.Resume
+            }
+            return Action.None
+        }
+        if (backgrounded && hasSession && !suspended && !connectedKept) {
             suspended = true
             return Action.Suspend
         }

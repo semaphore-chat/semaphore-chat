@@ -54,6 +54,7 @@ object NotifyChannels {
     const val MENTIONS = "mentions_replies"
     const val CHANNEL_MESSAGES = "channel_messages"
     const val CONNECTION = "connection"
+    const val CALLS = "voice_calls"
 }
 
 /** What the lock screen may show: the app's name, the kind of a message, and the connection's state. */
@@ -294,7 +295,7 @@ class AndroidNotifier(private val context: Context) : Notifier {
         const val GROUP = "semaphore.messages"
         const val SUMMARY_TAG = "summary"
 
-        /** The four channels (API 26+ always has them). Idempotent: the system keeps the user's changes. */
+        /** The five channels (API 26+ always has them). Idempotent: the system keeps the user's changes. */
         fun createChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannels(
@@ -304,6 +305,17 @@ class AndroidNotifier(private val context: Context) : Notifier {
                     NotificationChannel(NotifyChannels.CHANNEL_MESSAGES, "Channel messages", NotificationManager.IMPORTANCE_HIGH),
                     NotificationChannel(NotifyChannels.CONNECTION, "Connection", NotificationManager.IMPORTANCE_LOW).apply {
                         description = "Keeps the chat connected while the app is in the background"
+                        setShowBadge(false)
+                    },
+                    // A call in progress: visible, never a sound or a buzz of its own.
+                    NotificationChannel(
+                        NotifyChannels.CALLS,
+                        context.getString(R.string.call_channel_name),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = "Shows a voice call in progress"
+                        setSound(null, null)
+                        enableVibration(false)
                         setShowBadge(false)
                     },
                 ).onEach { it.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE },
