@@ -324,7 +324,7 @@ Figtree and Bricolage Grotesque (native/crates/semaphore-ui/assets/fonts) — SI
 Lucide icons (native/crates/semaphore-design/assets/lucide) — ISC.
 Material Icons (native/crates/semaphore-design/assets/icons) — MIT.
 Lucide icons, through gpui-kit-assets — ISC.
-The emoji names and categories in native/crates/semaphore-ui/assets/emoji are part of the
+The emoji names and categories in native/crates/semaphore-core/assets/emoji are part of the
 Semaphore Chat web client and covered by the project licence above.
 In the AppImage only: the AppImage type-2 runtime (probonopd and contributors) — MIT.
 

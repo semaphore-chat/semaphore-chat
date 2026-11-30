@@ -9,6 +9,7 @@ pub mod backend;
 pub mod cache;
 pub mod client;
 pub mod commands;
+pub mod emoji;
 pub mod events;
 pub mod lifecycle;
 pub mod links;

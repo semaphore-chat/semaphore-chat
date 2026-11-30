@@ -3,7 +3,7 @@
  *
  * Run with `native/scripts/gen-emoji.sh`, which calls `native/scripts/export-web.sh emoji`; this
  * writes `native-export-out/emoji/emoji.json`, and the script copies it to
- * `native/crates/semaphore-ui/assets/emoji/emoji.json`.
+ * `native/crates/semaphore-core/assets/emoji/emoji.json`.
  *
  * Categories keep the web's order (an array, since JSON objects promise none). `names` is
  * `EMOJI_NAMES` as it is: the first name is each emoji's accessible label, the rest are search
