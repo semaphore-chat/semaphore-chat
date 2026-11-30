@@ -76,6 +76,12 @@ val VOICE_STORIES: List<Story> = listOf(
                 .let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(serverMuted = true, muted = true) else p }) },
         )
     },
+    Story("screen-voice-deafened-mic-live") {
+        Call(
+            call(people = CLEAN(4)).copy(deafened = true)
+                .let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(deafened = true) else p }) },
+        )
+    },
     Story("screen-voice-reconnecting") { Call(call(people = voiceRoom(5), status = CallStatus.Reconnecting, attempt = 3)) },
     Story("screen-voice-error") {
         Call(call(people = CLEAN(4), error = "Couldn't switch to the Bluetooth headset. Playing on the speaker."))
@@ -113,7 +119,7 @@ val VOICE_STORIES: List<Story> = listOf(
         Prejoin(PrejoinModel("Leads only", PEOPLE, JoinMode.None))
     },
     Story("screen-voice-prejoin-joining") {
-        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, joining = true))
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, joiningMuted = false))
     },
     Story("screen-voice-prejoin-many") {
         Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PersonItem("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))

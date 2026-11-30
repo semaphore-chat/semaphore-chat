@@ -62,8 +62,33 @@ class VoiceModelsTest {
         // Deafened replaces muted.
         assertEquals(listOf(VoiceBadge.Deafened), badges(deaf = true, muted = true))
         assertEquals(listOf(VoiceBadge.ServerMuted), badges(server = true))
-        assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Muted), badges(server = true, muted = true))
+        // A server mute is the mic-off mark already: no second badge.
+        assertEquals(listOf(VoiceBadge.ServerMuted), badges(server = true, muted = true))
         assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Deafened), badges(server = true, deaf = true, muted = true))
+    }
+
+    @Test
+    fun micIsOffForYourMuteOrAModeratorsNotForDeafening() {
+        fun call(muted: Boolean = false, deafened: Boolean = false, serverMuted: Boolean = false) =
+            VoiceCallModel("Lounge", CallStatus.Connected, emptyList(), muted = muted, deafened = deafened, serverMuted = serverMuted)
+
+        assertEquals(false, micOff(call()))
+        assertEquals(false, micOff(call(deafened = true)))
+        assertEquals(true, micOff(call(muted = true)))
+        assertEquals(true, micOff(call(serverMuted = true)))
+        assertEquals(true, micOff(call(deafened = true, muted = true)))
+
+        assertEquals("Mute", micButtonLabel(call()))
+        assertEquals("Mute", micButtonLabel(call(deafened = true)))
+        assertEquals("Unmute", micButtonLabel(call(muted = true)))
+        assertEquals("Unmute", micButtonLabel(call(deafened = true, muted = true)))
+        assertEquals("Muted by a moderator", micButtonLabel(call(serverMuted = true)))
+
+        assertEquals("Deafened · your mic is on", voiceStatusLine(call(deafened = true)))
+        assertEquals("Connected", voiceStatusLine(call(deafened = true, muted = true)))
+        assertEquals("Connected", voiceStatusLine(call(deafened = true, serverMuted = true)))
+        assertEquals("Connected", voiceStatusLine(call()))
+        assertEquals("Connecting…", voiceStatusLine(call(deafened = true).copy(status = CallStatus.Connecting)))
     }
 
     @Test

@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +111,9 @@ fun ParticipantGrid(
                     horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 ) {
                     row.forEach { person ->
-                        ParticipantTile(person, bucket, Modifier.width(tileWidth).height(tileHeight))
+                        key(person.id) {
+                            ParticipantTile(person, bucket, Modifier.width(tileWidth).height(tileHeight))
+                        }
                     }
                 }
             }

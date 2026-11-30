@@ -53,9 +53,29 @@ data class PrejoinModel(
     val timedOutUntil: String? = null,
     /** The room of the call you are in now, when it is another one. */
     val elsewhere: String? = null,
-    /** A join from this sheet is running. */
-    val joining: Boolean = false,
+    /** The join from this sheet that is running, as its muted flag; `null` when none is. */
+    val joiningMuted: Boolean? = null,
 )
+
+/** The mic is off: a moderator muted you, or you muted yourself. Deafening does not mute it. */
+fun micOff(model: VoiceCallModel): Boolean = model.muted || model.serverMuted
+
+/** The mic button's accessible name: "Unmute" only where a press turns the mic back on. */
+fun micButtonLabel(model: VoiceCallModel): String = when {
+    model.serverMuted -> "Muted by a moderator"
+    model.muted -> "Unmute"
+    else -> "Mute"
+}
+
+/**
+ * The line under the room's name: a mic that is still live while deafened gets the desktop bar's
+ * warning, and "Joining…" wins while the call is still connecting.
+ */
+fun voiceStatusLine(model: VoiceCallModel): String = when {
+    model.status == CallStatus.Connecting -> callStatusLine(model.status, model.reconnectAttempt)
+    model.deafened && !model.muted && !model.serverMuted -> "Deafened · your mic is on"
+    else -> callStatusLine(model.status, model.reconnectAttempt)
+}
 
 /** The line under the call's name: how the call is, as the web and desktop bars say it. */
 fun callStatusLine(status: CallStatus, reconnectAttempt: Int?): String = when (status) {

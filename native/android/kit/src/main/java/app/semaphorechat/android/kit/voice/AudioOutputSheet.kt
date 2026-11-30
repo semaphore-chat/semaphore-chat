@@ -43,8 +43,9 @@ fun AudioOutputSheet(
                 selected = selected,
                 strong = selected,
                 leading = { Icon(option.kind.icon(), size = IconSize.Md) },
+                // The row's `selected` already says it; a second announcement would repeat it.
                 trailing = if (selected) {
-                    { Icon(Icons.Check, size = IconSize.Md, label = "Selected") }
+                    { Icon(Icons.Check, size = IconSize.Md) }
                 } else {
                     null
                 },

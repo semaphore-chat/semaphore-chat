@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -78,6 +80,17 @@ fun CallControlButton(
                 contentDescription = label
                 role = Role.Button
                 if (stateDescription != null) this.stateDescription = stateDescription
+                // Cleared semantics would drop the clickable's action and disabled state: say both
+                // here, as the dock item does, so TalkBack can press the button.
+                onClick {
+                    if (enabled) {
+                        onClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!enabled) disabled()
             }
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,

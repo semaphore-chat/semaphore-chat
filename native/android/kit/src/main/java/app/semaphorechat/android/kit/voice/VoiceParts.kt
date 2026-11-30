@@ -25,11 +25,11 @@ enum class VoiceBadge { ServerMuted, Deafened, Muted }
 
 /**
  * The marks a person wears, most important first: a moderator's mute always shows; deafened
- * replaces muted (a deafened person is muted too, and the headphones say more).
+ * replaces muted (the headphones say more).
  */
 fun voiceBadges(serverMuted: Boolean, deafened: Boolean, muted: Boolean): List<VoiceBadge> = buildList {
     if (serverMuted) add(VoiceBadge.ServerMuted)
-    if (deafened) add(VoiceBadge.Deafened) else if (muted) add(VoiceBadge.Muted)
+    if (deafened) add(VoiceBadge.Deafened) else if (muted && !serverMuted) add(VoiceBadge.Muted)
 }
 
 fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted)

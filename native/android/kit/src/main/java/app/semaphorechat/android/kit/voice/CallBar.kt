@@ -38,6 +38,8 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.LocalKitSurface
+import app.semaphorechat.android.kit.focusRing
+import app.semaphorechat.android.kit.pressedColour
 import app.semaphorechat.android.kit.standOutFill
 
 /**
@@ -61,18 +63,25 @@ fun CallBar(
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
+    val fill = palette.standOutFill(Kit.surface)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.standOutFill(Kit.surface))
+            .background(fill)
             .padding(horizontal = Tokens.Space.Sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         val open = if (onOpen != null) {
             val interaction = remember { MutableInteractionSource() }
-            Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onOpen)
+            // As a list row: the pressed fill, then the focus ring inside the bar's clip.
+            val pressed = pressedColour(interaction, fill, Tokens.State.Pressed)
+            Modifier
+                .clickable(interaction, indication = null, role = Role.Button, onClick = onOpen)
+                .focusRing(interaction, shape, offset = -Tokens.Border.Focus)
+                .clip(shape)
+                .background(pressed)
         } else {
             Modifier
         }

@@ -93,14 +93,14 @@ private fun CallHeader(model: VoiceCallModel) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
         Text(model.roomName, variant = TextVariant.Title, heading = true, truncate = true)
         Row(
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
             if (model.status.busy()) Spinner(size = SpinnerSize.Sm)
-            Box(Modifier.weight(1f, fill = false)) {
+            // Only the status text is announced: "· N here" changes on every join and leave.
+            Box(Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(
-                    callStatusLine(model.status, model.reconnectAttempt),
+                    voiceStatusLine(model),
                     variant = TextVariant.Meta,
                     tone = TextTone.Secondary,
                     truncate = true,
@@ -127,23 +127,19 @@ private fun CallControls(
     onLeave: () -> Unit,
 ) {
     val ready = model.status != CallStatus.Connecting
-    // Deafening mutes you too: the mic shows as off then.
-    val micOff = model.muted || model.deafened || model.serverMuted
+    // Core's ParticipantView reports you muted only for your own mute: deafening leaves the mic on.
+    val off = micOff(model)
     Row(
         modifier = Modifier.fillMaxWidth().semantics { },
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top,
     ) {
         CallControlButton(
-            icon = if (micOff) Icons.MicOff else Icons.Mic,
-            label = when {
-                model.serverMuted -> "Muted by a moderator"
-                model.muted -> "Unmute"
-                else -> "Mute"
-            },
-            caption = if (micOff) "Muted" else "Mute",
-            style = if (micOff) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = if (micOff) "Muted" else "Live",
+            icon = if (off) Icons.MicOff else Icons.Mic,
+            label = micButtonLabel(model),
+            caption = if (off) "Muted" else "Mute",
+            style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+            stateDescription = if (off) "Muted" else "Live",
             enabled = ready && !model.serverMuted,
             dimWhenDisabled = !model.serverMuted,
             onClick = onMute,
@@ -209,8 +205,8 @@ fun ColumnScope.PrejoinContent(model: PrejoinModel, onJoin: (muted: Boolean) -> 
                     else -> Icons.Mic
                 },
                 fullWidth = true,
-                loading = model.joining && action.primary,
-                enabled = !model.joining || action.primary,
+                loading = model.joiningMuted == action.muted,
+                enabled = model.joiningMuted == null || model.joiningMuted == action.muted,
             )
         }
         prejoinNote(model)?.let {

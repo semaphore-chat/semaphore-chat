@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.stories.StoryPalettes
+import app.semaphorechat.android.kit.voice.CallControlButton
 import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -204,6 +207,22 @@ class KitTest {
         compose.onNodeWithText("general", useUnmergedTree = true).assertExists()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
             .assertHeightIsAtLeast(56.dp)
+    }
+
+    @Test
+    fun aCallControlKeepsItsPressAndDisabledStateThroughClearedSemantics() {
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                Column {
+                    CallControlButton(Icons.Mic, "Mute", onClick = {})
+                    CallControlButton(Icons.MicOff, "Muted", onClick = {}, enabled = false)
+                }
+            }
+        }
+        // clearAndSetSemantics would otherwise drop the clickable's OnClick and Disabled: TalkBack
+        // must still be able to press the first and must hear the second as disabled.
+        compose.onNodeWithContentDescription("Mute").assertHasClickAction().assertIsEnabled()
+        compose.onNodeWithContentDescription("Muted").assertIsNotEnabled()
     }
 }
 
