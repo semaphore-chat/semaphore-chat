@@ -35,10 +35,15 @@ export function RoomConnectionView({
   onClose,
 }: RoomConnectionViewProps): JSX.Element {
   return (
-    <span data-testid="lounge-connection-quality" data-bars={info.bars} style={{ display: 'inline-flex' }}>
+    // The large button is the 48 px touch target; its side padding is pulled back so the header keeps the room.
+    <span
+      data-testid="lounge-connection-quality"
+      data-bars={info.bars}
+      style={{ display: 'inline-flex', margin: '0 -8px' }}
+    >
       <Button
         variant="ghost"
-        size="sm"
+        size="lg"
         aria-label={`${LABEL}: ${info.label}`}
         aria-expanded={open}
         aria-haspopup="dialog"

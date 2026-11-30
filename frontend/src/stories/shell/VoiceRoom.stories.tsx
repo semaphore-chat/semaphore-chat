@@ -5,7 +5,7 @@
  * in an island, as the stage template puts it at every width. Fed by the pure pieces (`stageTiles`) and fake tracks
  * (canvas pictures, no LiveKit), so no call is needed.
  */
-import { useEffect, useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import { AppFrame, Island } from '../../kit';
@@ -176,18 +176,25 @@ function Connection({
 }): JSX.Element {
   const [open, setOpen] = useState(initialOpen);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const host = useRef<HTMLSpanElement>(null);
+  // Open from the start: the popover needs its control, so take it once it is on screen.
+  useEffect(() => {
+    if (initialOpen) setAnchor(host.current?.querySelector('button') ?? null);
+  }, [initialOpen]);
   return (
-    <RoomConnectionView
-      info={info}
-      stats={stats}
-      open={open}
-      anchor={anchor}
-      onOpen={(element) => {
-        setAnchor(element);
-        setOpen(true);
-      }}
-      onClose={() => setOpen(false)}
-    />
+    <span ref={host} style={{ display: 'contents' }}>
+      <RoomConnectionView
+        info={info}
+        stats={stats}
+        open={open}
+        anchor={anchor}
+        onOpen={(element) => {
+          setAnchor(element);
+          setOpen(true);
+        }}
+        onClose={() => setOpen(false)}
+      />
+    </span>
   );
 }
 
@@ -352,11 +359,32 @@ export const CallConnectionOpen = () => (
 );
 CallConnectionOpen.meta = { viewports: ['tablet', 'desktop'] };
 
+/** The panel before the first stats arrive: the ping and route show a dash. */
+export const CallConnectionOpenMeasuring = () => (
+  <Call
+    connection={
+      <Connection info={describeConnectionQuality('unknown')} stats={{ pingMs: null, route: null }} initialOpen />
+    }
+  />
+);
+CallConnectionOpenMeasuring.meta = { viewports: ['tablet', 'desktop'] };
+
 /** On a phone the panel is the Sheet, named Connection. */
 export const CallConnectionPhone = () => (
   <Call connection={<Connection info={describeConnectionQuality('poor')} stats={RELAY} initialOpen />} />
 );
 CallConnectionPhone.meta = { viewports: ['phone'] };
+
+/** The header at 360 px with the longest room name: the name gives way, the bars and the buttons stay. */
+export const CallConnectionNarrow360 = () => (
+  <div style={{ width: 360, height: '100vh' }}>
+    <Call
+      name={LONG_PLACE.name}
+      connection={<Connection info={describeConnectionQuality('poor')} stats={RELAY} />}
+    />
+  </div>
+);
+CallConnectionNarrow360.meta = { viewports: ['phone'] };
 
 /** The light theme: the bars and the open panel. */
 export const CallConnectionLight = () => (
