@@ -29,6 +29,8 @@ class ChatFormat(
     private val clock24 = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
     private val thisYear = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ENGLISH)
     private val otherYear = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.ENGLISH)
+    private val shortThisYear = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
+    private val shortOtherYear = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
 
     private fun zoned(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone)
 
@@ -47,6 +49,21 @@ class ChatFormat(
             day == today.minusDays(1) -> "Yesterday"
             day.year == today.year -> zoned(ms).format(thisYear)
             else -> zoned(ms).format(otherYear)
+        }
+    }
+
+    /**
+     * A list row's time (the web's `inboxTime`, as Discord's lists): the clock today, "Yesterday",
+     * the day this year ("Nov 3"), else with the year.
+     */
+    fun listTime(ms: Long): String {
+        val today = day(nowMs())
+        val day = day(ms)
+        return when {
+            day == today -> time(ms)
+            day == today.minusDays(1) -> "Yesterday"
+            day.year == today.year -> zoned(ms).format(shortThisYear)
+            else -> zoned(ms).format(shortOtherYear)
         }
     }
 

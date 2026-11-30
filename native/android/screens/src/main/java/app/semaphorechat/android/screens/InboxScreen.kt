@@ -1,0 +1,225 @@
+// Semaphore Chat's Android screens. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
+import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.Avatar
+import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.Badge
+import app.semaphorechat.android.kit.BadgeTone
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.ListRowSize
+import app.semaphorechat.android.kit.Skeleton
+import app.semaphorechat.android.kit.SkeletonShape
+import app.semaphorechat.android.kit.SurfacePadding
+import app.semaphorechat.android.kit.TabItem
+import app.semaphorechat.android.kit.Tabs
+import app.semaphorechat.android.kit.TabsVariant
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.personColour
+
+private const val INBOX_SKELETON_ROWS = 6
+
+/** What the inbox asks of the app. */
+class InboxActions(
+    val onTab: (InboxTab) -> Unit = {},
+    val onOpenDm: (String) -> Unit = {},
+    /** A mention row: marked read, and its channel opened. */
+    val onOpenMention: (String) -> Unit = {},
+    val onMarkAllRead: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+/**
+ * The inbox on a phone (the web's `InboxLeft` as the phone's pane, C4 I1a): its title, the tabs
+ * All / Messages / Mentions with their counts, then one list of conversations and mentions, newest
+ * first. A conversation opens its chat over the inbox; a mention opens its channel. Above the
+ * dock, with the dock's Inbox current. No "New message" yet (D10 PR 2 adds the picker).
+ */
+@Composable
+fun InboxScreen(
+    communities: Load<List<CommunitySummary>>,
+    inbox: InboxModel,
+    format: ChatFormat,
+    actions: InboxActions,
+    allOpen: Boolean,
+    sheetQuery: String,
+    onSheetQuery: (String) -> Unit,
+    onOpenCommunity: (String) -> Unit,
+    onOpenAll: () -> Unit,
+    onCloseAll: () -> Unit,
+) {
+    LoungeFrame(
+        communities = communities,
+        current = null,
+        inboxCurrent = true,
+        inboxCount = inbox.counts.total,
+        allOpen = allOpen,
+        sheetQuery = sheetQuery,
+        onSheetQuery = onSheetQuery,
+        onOpenCommunity = onOpenCommunity,
+        onOpenInbox = {},
+        onOpenAll = onOpenAll,
+        onCloseAll = onCloseAll,
+    ) {
+        Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
+            InboxPane(inbox, format, actions)
+        }
+    }
+}
+
+@Composable
+private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+        Text(InboxText.TITLE, variant = TextVariant.Title, heading = true)
+        Tabs(
+            tabs = InboxTab.entries.map { tab ->
+                TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 })
+            },
+            value = inbox.tab.name,
+            onChange = { id -> actions.onTab(InboxTab.valueOf(id)) },
+            label = InboxText.TABS,
+            variant = TabsVariant.Segmented,
+            fullWidth = true,
+        )
+        when (val face = inboxFace(inbox)) {
+            Load.Loading -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                repeat(INBOX_SKELETON_ROWS) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
+                        Skeleton(SkeletonShape.Circle(AvatarSize.Md))
+                        Skeleton(SkeletonShape.TextLines(), Modifier.weight(1f))
+                    }
+                }
+            }
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                title = inboxFailedTitle(inbox.tab),
+                message = face.message,
+                action = AlertAction(InboxText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> InboxList(inbox, face.value, format, actions)
+        }
+    }
+}
+
+@Composable
+private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatFormat, actions: InboxActions) {
+    val mentions = (inbox.mentions as? Load.Ready)?.value.orEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        // Only over a list of mentions: an empty tab has nothing to mark.
+        if (inbox.tab == InboxTab.Mentions && mentions.isNotEmpty()) {
+            Button(
+                InboxText.MARK_ALL,
+                onClick = actions.onMarkAllRead,
+                variant = ButtonVariant.Ghost,
+                size = ButtonSize.Sm,
+                enabled = mentions.any { !it.read } || inbox.markingAll,
+                loading = inbox.markingAll,
+            )
+        }
+        if (rows.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Text(InboxText.emptyTitle(inbox.tab), variant = TextVariant.Section, heading = true)
+                Text(InboxText.emptyBody(inbox.tab), variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+            return
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().testTag(InboxText.LIST_TAG),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+        ) {
+            items(rows, key = { it.key }) { row ->
+                when (row) {
+                    is InboxRowItem.Dm -> DmRow(row.dm, format) { actions.onOpenDm(row.dm.id) }
+                    is InboxRowItem.Mention -> MentionRow(row.mention, format) { actions.onOpenMention(row.mention.id) }
+                }
+            }
+        }
+    }
+}
+
+/** A conversation's row (the web's `DmRow`): who, the last message, its time, the unread count. */
+@Composable
+private fun DmRow(dm: DmItem, format: ChatFormat, onClick: () -> Unit) {
+    ListRow(
+        dm.name,
+        secondary = dm.preview ?: InboxText.NO_MESSAGES_YET,
+        size = ListRowSize.Lg,
+        unread = dm.unread > 0,
+        leading = { DmLeading(DmHeaderModel(dm.isGroup, dm.people, dm.online), dm.name) },
+        trailing = {
+            // The kit's ListRow draws a `trailingLabel` as text: the row's spoken state goes on the slot instead.
+            val spoken = listOfNotNull(dm.atMs?.takeIf { dm.preview != null }?.let(format::listTime), dmTrailingLabel(dm)).joinToString(", ")
+            Row(
+                modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (dm.preview != null && dm.atMs != null) {
+                    Text(format.listTime(dm.atMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                }
+                if (dm.unread > 0) {
+                    Badge(label = InboxText.newMessages(dm.unread), count = dm.unread, tone = BadgeTone.Danger)
+                }
+            }
+        },
+        onClick = onClick,
+    )
+}
+
+/** A mention's row (the web's `MentionRow`): "aiko in #general", the words, the time, an @ while unread. */
+@Composable
+private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> Unit) {
+    val author = mention.author
+    ListRow(
+        mention.title,
+        secondary = mention.preview,
+        size = ListRowSize.Lg,
+        unread = !mention.read,
+        leading = {
+            Avatar(
+                author?.name ?: InboxText.SOMEONE,
+                colour = author?.let { personColour(it.id) },
+                decorative = true,
+            )
+        },
+        trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+                Text(format.listTime(mention.atMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                if (!mention.read && mention.isMention) Icon(Icons.AtSign, size = IconSize.Sm, colour = Kit.palette.accentText)
+            }
+        },
+        onClick = onClick,
+    )
+}

@@ -934,6 +934,8 @@ async fn rail_counts_add_up_dms_and_follow_notifications() {
     let counts = rig.core.rail_counts();
     assert_eq!(counts.dm_unread, 5);
     assert_eq!(counts.notifications_unread, 4);
+    // No channel mentions among these: the DMs' counts are not mentions.
+    assert_eq!(rig.core.inbox_mentions(), 0);
 
     rig.core.ingest(event(
         "newNotification",
@@ -1068,4 +1070,26 @@ async fn previews_whose_link_is_not_http_are_dropped() {
         .map(|preview| preview.title.clone().unwrap_or_default())
         .collect();
     assert_eq!(titles, ["kept", "kept upper"]);
+}
+
+#[tokio::test]
+async fn inbox_mentions_count_text_channels_once_and_no_dms() {
+    let mut rig = Rig::new().signed_in().await;
+    *rig.backend.unread.lock().unwrap() = vec![
+        json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 1 }),
+        json!({ "channelId": "c", "communityId": "x", "channelType": "TEXT", "unreadCount": 5, "mentionCount": 2 }),
+        json!({ "channelId": "d", "communityId": "y", "unreadCount": 1, "mentionCount": 1 }),
+        json!({ "channelId": "v", "communityId": "y", "channelType": "VOICE", "unreadCount": 1, "mentionCount": 4 }),
+    ];
+    // Sign-in read unread before this test scripted it: a resync reads it again.
+    rig.core.inbox_mentions();
+    rig.settle().await;
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.settle().await;
+    rig.core.inbox_mentions();
+    rig.settle().await;
+    // The text channel's 2 and the untyped one's 1; not the DM's, not the voice channel's.
+    assert_eq!(rig.core.inbox_mentions(), 3);
+    assert_eq!(rig.core.rail_counts().dm_unread, 2);
 }

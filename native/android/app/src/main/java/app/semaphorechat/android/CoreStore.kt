@@ -127,6 +127,9 @@ class CoreStore(
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
 
+    /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
+    val inbox = InboxStore(core, scope)
+
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
         data class Event(val event: CoreEvent) : Input
@@ -185,6 +188,19 @@ class CoreStore(
         return synchronized(composers) {
             composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope) }
         }
+    }
+
+    /** A conversation's composer, with the draft left in it: no mentions, nothing to gate posting. */
+    fun dmComposer(dmId: String): ComposerStore {
+        val conversation = Conversation.DirectMessage(dmId)
+        return synchronized(composers) {
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope) }
+        }
+    }
+
+    /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
+    fun watchInbox() {
+        if (inbox.watch()) refresh()
     }
 
     /** How many lists are kept now (for the tests). */
@@ -266,6 +282,8 @@ class CoreStore(
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         communityState.value = readCommunities()
+        // The dock's Inbox count on every burst; the inbox's lists once it has been shown.
+        inbox.refresh(signedIn = session is SessionState.SignedIn, meId = (session as? SessionState.SignedIn)?.me?.id)
         // Only some communities' channels changed: re-read those; anything else, all of them.
         val only = events.map { event ->
             ((event as? CoreEvent.ViewChanged)?.view as? ViewKey.Channels)?.communityId

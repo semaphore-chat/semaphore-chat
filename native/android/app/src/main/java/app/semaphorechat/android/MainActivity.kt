@@ -69,6 +69,9 @@ import app.semaphorechat.android.screens.ChatHeaderModel
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CameraSettingsSheet
 import app.semaphorechat.android.screens.ChatScreen
+import app.semaphorechat.android.screens.DmHeaderModel
+import app.semaphorechat.android.screens.InboxActions
+import app.semaphorechat.android.screens.InboxScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.Load
@@ -213,6 +216,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val prejoin by voice.prejoin.collectOnMain()
     val joinError by voice.joinError.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
+    val inboxCounts by model.store.inbox.counts.collectOnMain()
     val context = LocalContext.current
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
@@ -354,7 +358,56 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onJoinVoice = { communityId, channelId ->
                         model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                     },
+                    inboxCount = inboxCounts.total,
+                    onOpenInbox = model::openInbox,
                 )
+            }
+            Route.Inbox -> {
+                val communities by model.store.communities.collectOnMain()
+                val allOpen by model.allOpen.collectOnMain()
+                val query by model.sheetQuery.collectOnMain()
+                val inbox by model.store.inbox.state.collectOnMain()
+                // Shown after a cold start too (a tapped DM notification): its lists load from here.
+                LaunchedEffect(Unit) { model.store.watchInbox() }
+                val format = rememberChatFormat(context)
+                val actions = remember(model) {
+                    InboxActions(
+                        onTab = model::setInboxTab,
+                        onOpenDm = model::openDm,
+                        onOpenMention = model::openMention,
+                        onMarkAllRead = model.store.inbox::markAllRead,
+                        onRetry = model.store::retry,
+                    )
+                }
+                InboxScreen(
+                    communities = communities,
+                    inbox = inbox,
+                    format = format,
+                    actions = actions,
+                    allOpen = allOpen,
+                    sheetQuery = query,
+                    onSheetQuery = model::onSheetQuery,
+                    onOpenCommunity = model::openCommunity,
+                    onOpenAll = model::openAll,
+                    onCloseAll = model::closeAll,
+                )
+            }
+            is Route.Dm -> {
+                LaunchedEffect(Unit) { model.store.watchInbox() }
+                val dms by model.store.inbox.dms.collectOnMain()
+                val row = dms[route.id]
+                val header = row?.let { ChatHeaderModel(dmItem(it, null).name, dm = dmHeader(it)) }
+                    ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()))
+                // Keyed: a notification for another conversation replaces this one at this call site.
+                key(route.id) {
+                    ConversationChat(
+                        model,
+                        links,
+                        remember(route.id) { model.dmChat(route.id) },
+                        remember(route.id) { model.dmComposer(route.id) },
+                        header,
+                    )
+                }
             }
             is Route.Channel -> {
                 val communities by model.store.communities.collectOnMain()
@@ -364,7 +417,15 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     ?.firstOrNull { it.id == route.communityId }?.name.orEmpty()
                 // Keyed: another channel at this call site (a #mention, then Back) is a new chat, with
                 // its own remembered state and effects.
-                key(route.channelId) { ChannelChat(model, links, route.communityId, route.channelId, ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName)) }
+                key(route.channelId) {
+                    ConversationChat(
+                        model,
+                        links,
+                        remember(route.channelId) { model.chat(route.channelId) },
+                        remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
+                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName),
+                    )
+                }
             }
             is Route.Voice -> call?.let { current ->
                 VoiceCallScreen(
@@ -549,11 +610,16 @@ private fun SignedInNotifications(model: AppModel) {
 }
 
 /** A text channel's chat, over its [ConversationStore], opened when the screen shows. */
+/** The phone's 12/24-hour setting and zone, read when the screen shows. */
 @Composable
-private fun ChannelChat(model: AppModel, links: LinkOpener, communityId: String, channelId: String, header: ChatHeaderModel) {
+private fun rememberChatFormat(context: Context): ChatFormat = remember(context) {
+    ChatFormat(ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context)) { System.currentTimeMillis() }
+}
+
+/** A conversation's chat (a channel's or a DM's): its list, composer, pickers and lifecycle. */
+@Composable
+private fun ConversationChat(model: AppModel, links: LinkOpener, chat: ConversationStore, composer: ComposerStore, header: ChatHeaderModel) {
     val context = LocalContext.current
-    val chat = remember(channelId) { model.chat(channelId) }
-    val composer = remember(communityId, channelId) { model.composer(communityId, channelId) }
     val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
     val scope = rememberCoroutineScope()
@@ -598,10 +664,7 @@ private fun ChannelChat(model: AppModel, links: LinkOpener, communityId: String,
             composer.setShown(false)
         }
     }
-    // The phone's 12/24-hour setting and zone, read when the screen shows.
-    val format = remember(context) {
-        ChatFormat(ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context)) { System.currentTimeMillis() }
-    }
+    val format = rememberChatFormat(context)
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },

@@ -1015,6 +1015,11 @@ impl SemaphoreCore {
         self.sync(move |core| core.rail_counts())
     }
 
+    /// Mentions waiting in text channels, for the inbox's count beside `dm_unread`.
+    pub fn inbox_mentions(&self) -> u32 {
+        self.sync(move |core| core.inbox_mentions())
+    }
+
     /// Whether a list has arrived (`Communities`, `Channels`, `Members`), so a UI can tell an
     /// empty list from one still loading. Anything else reads as `Ready`.
     pub fn load_state(&self, view: ViewKey) -> LoadState {
@@ -1352,7 +1357,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 139, "async exports found");
-        assert_eq!(syncs, 103, "sync exports found");
+        assert_eq!(syncs, 104, "sync exports found");
     }
 
     #[test]

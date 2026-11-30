@@ -38,7 +38,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.AvatarStack
+import app.semaphorechat.android.kit.Presence
+import app.semaphorechat.android.kit.StackPerson
+import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.Icon
@@ -91,7 +96,33 @@ object ChatText {
     const val ATTACH_TITLE = "Attach"
     const val ATTACH_MEDIA = "Photos and videos"
     const val ATTACH_FILES = "Files"
+    const val BACK_TO_INBOX = "Back to the inbox"
     fun start(name: String) = "This is the start of #$name."
+}
+
+/** The line at the top of a conversation's history: a channel's, or a DM's. */
+fun chatStartLine(header: ChatHeaderModel): String =
+    header.dm?.let { dmStartLine(header.name, it.isGroup) } ?: ChatText.start(header.name)
+
+/** A conversation's avatar in its header: the other person's (with presence), or the group's stack. */
+@Composable
+internal fun DmLeading(dm: DmHeaderModel, name: String, size: AvatarSize = AvatarSize.Md) {
+    val first = dm.people.firstOrNull()
+    if (dm.isGroup || first == null) {
+        AvatarStack(dm.people.map { StackPerson(it.id, it.name) }, max = 2, size = AvatarSize.Sm, label = name)
+    } else {
+        Avatar(
+            first.name,
+            colour = personColour(first.id),
+            size = size,
+            presence = when (dm.online) {
+                null -> null
+                true -> Presence.Online
+                false -> Presence.Offline
+            },
+            decorative = true,
+        )
+    }
 }
 
 /** A picked file's tile in the composer's tray. */
@@ -170,14 +201,14 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(header.name, chat, format, actions, listState)
+                        ChatList(chatStartLine(header), chat, format, actions, listState)
                     }
                 }
             }
             TypingLine(chat.typing)
             val scope = rememberCoroutineScope()
             // Sending needs the list loaded: the pending row is what carries the text once sent.
-            ComposerArea(header.name, draft, composer, actions, ready = chat.face == ChatFace.Ready, onAttach = { onAttachingChange(true) }) {
+            ComposerArea(if (header.dm != null) "" else header.name, draft, composer, actions, ready = chat.face == ChatFace.Ready, onAttach = { onAttachingChange(true) }) {
                 actions.onSend()
                 // What was sent lands at the bottom: go there, as Discord does. From history the
                 // store brings the newest rows back before it sends.
@@ -286,19 +317,25 @@ private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
-        IconButton(Icons.ArrowLeft, label = LoungeText.BACK, onClick = onBack)
-        Icon(
-            when (header.icon) {
-                ChannelIcon.Hash -> Icons.Hash
-                ChannelIcon.Lock -> Icons.Lock
-                ChannelIcon.Megaphone -> Icons.Megaphone
-            },
-            size = IconSize.Md,
-        )
+        val dm = header.dm
+        IconButton(Icons.ArrowLeft, label = if (dm != null) ChatText.BACK_TO_INBOX else LoungeText.BACK, onClick = onBack)
+        if (dm == null) {
+            Icon(
+                when (header.icon) {
+                    ChannelIcon.Hash -> Icons.Hash
+                    ChannelIcon.Lock -> Icons.Lock
+                    ChannelIcon.Megaphone -> Icons.Megaphone
+                },
+                size = IconSize.Md,
+            )
+        } else {
+            DmLeading(dm, header.name)
+        }
+        val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
         Column(Modifier.weight(1f)) {
             Text(header.name, variant = TextVariant.Name, heading = true, truncate = true)
-            if (header.community.isNotEmpty()) {
-                Text(header.community, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
             }
         }
     }
@@ -352,7 +389,7 @@ private fun StateMessage(title: String, line: String?, action: (@Composable () -
 
 @Composable
 private fun ChatList(
-    name: String,
+    startLine: String,
     chat: ChatModel,
     format: ChatFormat,
     actions: ChatActions,
@@ -405,7 +442,7 @@ private fun ChatList(
                     is ChatEntry.Message -> MessageItem(entry, format, actions)
                 }
             }
-            item(key = "top", contentType = "top") { ListTop(name, chat, actions.onLoadOlder) }
+            item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
         }
         chat.jump?.let { jump ->
             JumpToLatest(
@@ -491,14 +528,14 @@ private fun Attachments(message: ChatMessage, actions: ChatActions) {
 
 /** The top of the list: the conversation's start, older rows on their way, or why they aren't. */
 @Composable
-private fun ListTop(name: String, chat: ChatModel, onLoadOlder: () -> Unit) {
+private fun ListTop(startLine: String, chat: ChatModel, onLoadOlder: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(Tokens.Space.Md),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         horizontalAlignment = if (chat.atStart) Alignment.Start else Alignment.CenterHorizontally,
     ) {
         when {
-            chat.atStart -> Text(ChatText.start(name), variant = TextVariant.Title, heading = true)
+            chat.atStart -> Text(startLine, variant = TextVariant.Title, heading = true)
             chat.olderFailed != null -> {
                 Text(ChatText.OLDER_FAILED, variant = TextVariant.Small, tone = TextTone.Secondary)
                 Button(ChatText.TRY_AGAIN, onClick = onLoadOlder, size = ButtonSize.Sm)

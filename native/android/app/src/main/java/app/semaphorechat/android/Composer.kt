@@ -269,15 +269,17 @@ fun composerAccess(permissions: ChannelPermissions?, channelName: String, nowMs:
 }
 
 /**
- * One channel's composer: its unsent draft (kept in memory while the app runs, per channel), the
+ * One conversation's composer: its unsent draft (kept in memory while the app runs, per conversation), the
  * mention suggestions for what is being typed, typing signals out, and sending. CoreStore holds
  * one per conversation and calls [refresh] from its collector after each burst of core's events,
  * and [mentionablesChanged] when core says the community's mention candidates changed.
  */
 class ComposerStore(
     val conversation: Conversation,
-    private val communityId: String,
-    private val channelId: String,
+    /** The channel's community; null in a direct message, which has no mentions to suggest. */
+    private val communityId: String?,
+    /** The channel; null in a direct message, where anyone in it may post and attach. */
+    private val channelId: String?,
     private val core: SemaphoreCore,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -368,14 +370,16 @@ class ComposerStore(
     }
 
     /** A token typed out in full (`@sam`, `#design`): what core or the list while typing knows it as. */
-    private fun lookup(token: String): MentionSuggestion? =
-        core.mentionCandidates(communityId, token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
+    private fun lookup(token: String): MentionSuggestion? {
+        val community = communityId ?: return synchronized(lock) { seen[token] }
+        return core.mentionCandidates(community, token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
             ?: synchronized(lock) { seen[token] }
             // A #channel: the community's text channels are loaded already, mentionables or not.
             ?: token.takeIf { it.startsWith('#') }?.let { name ->
-                core.channels(communityId).firstOrNull { it.kind == ChannelKind.TEXT && "#${it.name}" == name }
+                core.channels(community).firstOrNull { it.kind == ChannelKind.TEXT && "#${it.name}" == name }
                     ?.let { MentionSuggestion(SuggestionKind.Channel, it.id, it.name, name) }
             }
+    }
 
     /**
      * Files were picked: they join the tray unless desktop's rules refuse the pick (attaching off
@@ -504,7 +508,8 @@ class ComposerStore(
 
     /** Re-reads who may post (on CoreStore's collector, after each burst). */
     fun refresh(): Unit = synchronized(lock) {
-        val channel = core.channels(communityId).firstOrNull { it.id == channelId }
+        // A direct message: open, attachments allowed (the server has no per-conversation rules).
+        val channel = if (communityId == null || channelId == null) null else core.channels(communityId).firstOrNull { it.id == channelId }
         val now = composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
@@ -531,8 +536,9 @@ class ComposerStore(
     /** Under [lock]. */
     private fun publish() {
         val typed = query
-        val suggestions = if (typed != null && access == ComposerAccess.Open) {
-            core.mentionCandidates(communityId, typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
+        val community = communityId
+        val suggestions = if (typed != null && access == ComposerAccess.Open && community != null) {
+            core.mentionCandidates(community, typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
                 seen[it.insertText] = it
                 if (seen.size > SEEN_MAX) seen.remove(seen.keys.first())
             }
@@ -548,6 +554,6 @@ class ComposerStore(
         )
     }
 
-    /** The community this composer's channel is in (for routing core's mentionables changes). */
-    val community: String get() = communityId
+    /** The community this composer's channel is in (for routing core's mentionables changes); null in a DM. */
+    val community: String? get() = communityId
 }

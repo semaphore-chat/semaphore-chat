@@ -124,21 +124,57 @@ fun LoungeScreen(
     onRetry: () -> Unit,
     onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
+    inboxCount: Int = 0,
+    onOpenInbox: () -> Unit = {},
+) {
+    LoungeFrame(
+        communities = communities,
+        current = home?.community?.id,
+        inboxCurrent = false,
+        inboxCount = inboxCount,
+        allOpen = allOpen,
+        sheetQuery = sheetQuery,
+        onSheetQuery = onSheetQuery,
+        onOpenCommunity = onOpenCommunity,
+        onOpenInbox = onOpenInbox,
+        onOpenAll = onOpenAll,
+        onCloseAll = onCloseAll,
+    ) {
+        Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
+    }
+}
+
+/**
+ * The phone Lounge's frame: [pane] above the dock (Inbox, the communities, All), and the "All
+ * communities" sheet. The community home and the inbox are its two panes.
+ */
+@Composable
+internal fun LoungeFrame(
+    communities: Load<List<CommunitySummary>>,
+    current: String?,
+    inboxCurrent: Boolean,
+    inboxCount: Int,
+    allOpen: Boolean,
+    sheetQuery: String,
+    onSheetQuery: (String) -> Unit,
+    onOpenCommunity: (String) -> Unit,
+    onOpenInbox: () -> Unit,
+    onOpenAll: () -> Unit,
+    onCloseAll: () -> Unit,
+    pane: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
-            }
-            CommunityDock(communities, home?.community?.id, onOpenCommunity, onOpenAll)
+            Box(Modifier.weight(1f).fillMaxWidth()) { pane() }
+            CommunityDock(communities, current, inboxCurrent, inboxCount, onOpenCommunity, onOpenInbox, onOpenAll)
         }
         AllCommunitiesSheet(
             open = allOpen,
             communities = communities,
-            current = home?.community?.id,
+            current = current,
             query = sheetQuery,
             onQuery = onSheetQuery,
             onOpenCommunity = onOpenCommunity,
@@ -303,18 +339,32 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
     }
 }
 
-/** The dock as the phone's bottom bar: the communities, then "All". */
+/** The dock as the phone's bottom bar: the Inbox, the communities, then "All" (the web's `ShellDock`). */
 @Composable
 private fun CommunityDock(
     communities: Load<List<CommunitySummary>>,
     current: String?,
+    inboxCurrent: Boolean,
+    inboxCount: Int,
     onOpenCommunity: (String) -> Unit,
+    onOpenInbox: () -> Unit,
     onOpenAll: () -> Unit,
 ) {
     val shown = (communities as? Load.Ready)?.value.orEmpty()
     val hasItems = shown.isNotEmpty() || communities == Load.Loading
     Dock(
         label = LoungeText.DOCK,
+        start = {
+            IconButton(
+                Icons.Inbox,
+                label = InboxText.TITLE,
+                onClick = onOpenInbox,
+                variant = IconButtonVariant.Primary,
+                badge = inboxCount,
+                current = inboxCurrent,
+            )
+            if (hasItems) DockDivider()
+        },
         end = {
             if (hasItems) DockDivider()
             IconButton(Icons.LayoutGrid, label = LoungeText.ALL, onClick = onOpenAll, variant = IconButtonVariant.Soft)
