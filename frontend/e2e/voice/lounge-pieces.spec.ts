@@ -1615,7 +1615,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
     const control = a.page.getByTestId('lounge-connection-quality');
