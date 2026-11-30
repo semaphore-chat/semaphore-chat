@@ -66,7 +66,7 @@ describe('SettingsPage — /settings/:section', () => {
       { routerProps: { initialEntries: [path] } },
     );
 
-  it('opens on the named section (the new shell links to /settings/voice until it has its own)', async () => {
+  it('opens on the named section (the new shell links to /settings/voice)', async () => {
     server.use(http.get(URL, () => HttpResponse.json(createAppearanceSettings({ loadRemoteContent: true }))));
     const scrolled: string[] = [];
     const scrollIntoView = vi.fn(function (this: HTMLElement) {

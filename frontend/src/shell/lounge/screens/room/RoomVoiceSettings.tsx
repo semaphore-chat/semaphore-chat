@@ -1,6 +1,6 @@
 /**
  * Voice settings on the stage (C4 V2c): the call's microphone, speakers and camera as kit SelectFields, a microphone
- * level meter, and the way to the classic settings for everything else. Opened from the stage's cog (a Popover beside
+ * level meter, and the way to the full Voice & video settings for everything else. Opened from the stage's cog (a Popover beside
  * it) or from the More Sheet on a phone; `RoomControls` owns both.
  *
  * `RoomVoiceSettingsView` is the arrangement (stories and tests feed it devices and a level); `RoomVoiceSettings`

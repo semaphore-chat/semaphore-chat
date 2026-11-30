@@ -136,6 +136,7 @@ import {
   MIC_ENABLE_TIMEOUT_MS,
   toggleMicrophone,
   toggleDeafenUnified,
+  toggleCameraUnified,
   switchAudioInputDevice,
   switchAudioOutputDevice,
   toggleScreenShareUnified,
@@ -608,6 +609,37 @@ describe('voiceActions', () => {
       await switchAudioOutputDevice('device-456', deps);
 
       expect(mockRoomInstance.switchActiveDevice).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('toggleCameraUnified', () => {
+    const saveCameraPreference = (videoInputDeviceId: string) =>
+      vi.mocked(getCachedItem).mockImplementation((key: string) =>
+        key === 'semaphore_device_preferences'
+          ? { audioInputDeviceId: 'default', audioOutputDeviceId: 'default', videoInputDeviceId }
+          : null,
+      );
+
+    it('opens the camera saved outside the call when the call has chosen none', async () => {
+      saveCameraPreference('cam-saved');
+      mockRoomInstance.localParticipant.isCameraEnabled = false;
+      await toggleCameraUnified(createMockDeps());
+
+      expect(mockRoomInstance.localParticipant.setCameraEnabled).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({ deviceId: { ideal: 'cam-saved' } }),
+      );
+    });
+
+    it('leaves the browser’s default when the saved camera is "default"', async () => {
+      saveCameraPreference('default');
+      mockRoomInstance.localParticipant.isCameraEnabled = false;
+      await toggleCameraUnified(createMockDeps());
+
+      expect(mockRoomInstance.localParticipant.setCameraEnabled).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({ deviceId: undefined }),
+      );
     });
   });
 
