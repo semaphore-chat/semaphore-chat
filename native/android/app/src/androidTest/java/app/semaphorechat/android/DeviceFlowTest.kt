@@ -13,18 +13,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
 import app.semaphorechat.android.screens.LoungeText
-import app.semaphorechat.android.screens.SignInText
 import android.view.View
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -105,28 +100,17 @@ class DeviceFlowTest {
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         var scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor(hasText(ConnectText.TITLE))
-        compose.onNode(hasSetTextAction()).performTextInput(server!!)
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
-        waitFor(hasText(INSECURE_WARNING))
-        compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
-
-        waitFor(hasText(SignInText.USERNAME))
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("me")
-        fields[1].performTextInput("pw")
-        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
+        DeviceSignIn.signIn(compose, server!!)
 
         // The Lounge, on the first community; then Lumen Studio from the dock, with its mention.
-        waitFor(hasText("Couch Co-op"))
-        waitFor(hasText(LoungeText.CHANNELS))
+        waitFor(hasText(LoungeText.CHANNELS), DeviceSignIn.timeoutMs)
         compose.onNode(hasContentDescription("Lumen Studio", substring = true) and hasClickAction()).performClick()
-        waitFor(hasText("design") and hasContentDescription("1 mention", substring = true))
+        waitFor(hasText("design") and hasContentDescription("1 mention", substring = true), DeviceSignIn.timeoutMs)
 
         compose.onNode(hasText("design") and hasClickAction()).performClick()
         waitFor(hasContentDescription(LoungeText.BACK))
         // Its messages on screen, the newest at the bottom: that is what marks it read.
-        waitFor(hasText("Palette exploration", substring = true))
+        waitFor(hasText("Palette exploration", substring = true), DeviceSignIn.timeoutMs)
         back(scenario)
         waitFor(hasText("design") and hasClickAction())
 
@@ -134,16 +118,16 @@ class DeviceFlowTest {
         waitFor(hasText(LoungeText.FIND))
         back(scenario)
         compose.waitUntilDoesNotExist(hasText(LoungeText.FIND), 10_000)
-        waitFor(hasText("Lumen Studio"))
+        waitFor(hasText("Lumen Studio"), DeviceSignIn.timeoutMs)
 
         // The process ends; the next start restores the session into Lumen Studio.
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor(hasText("design") and hasClickAction())
-        waitFor(hasText("Lumen Studio"))
+        waitFor(hasText("design") and hasClickAction(), DeviceSignIn.timeoutMs)
+        waitFor(hasText("Lumen Studio"), DeviceSignIn.timeoutMs)
         // The counts have loaded: #general, never opened here, is still unread.
-        waitFor(hasText("general") and unread)
+        waitFor(hasText("general") and unread, DeviceSignIn.timeoutMs)
         // Opening #design showed its newest message, which marked it read: its mention is gone.
         assertTrue(
             "#design still shows its mention after it was read",

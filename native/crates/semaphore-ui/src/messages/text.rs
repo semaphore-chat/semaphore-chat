@@ -157,6 +157,20 @@ pub fn plain_text(row: &MessageRow) -> String {
     copy_range(row, 0..row.display.len() as u32)
 }
 
+/// A quote's text when the message it answers isn't loaded: core's plain text, segmented the way
+/// a message's words are, so a link reads as its checked label as it does in the message.
+pub fn quote_fallback(text: &str) -> String {
+    let (display, segs) = semaphore_core::text::layout_spans(&[semaphore_core::text::SpanInput {
+        text: Some(text.to_owned()),
+        ..Default::default()
+    }]);
+    plain_text(&MessageRow {
+        display,
+        segs,
+        ..Default::default()
+    })
+}
+
 /// [`plain_text`], with the byte range each link's label takes in it: a preview cut short must
 /// not cut one.
 pub fn plain_text_with_links(row: &MessageRow) -> (String, Vec<Range<usize>>) {

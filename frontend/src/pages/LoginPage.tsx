@@ -20,35 +20,14 @@ import { useNavigate, useLocation, Link as RouterLink } from "react-router-dom";
 import {
   setAccessToken,
   storeElectronRefreshToken,
-  type SignOutReason,
 } from "../utils/tokenService";
+import { SIGN_OUT_MESSAGES, type LoginLocationState } from "../data/auth";
 import { safeLoginReturnTo } from "../utils/desktopLogin";
 import { getActiveServer } from "../utils/serverStorage";
 import { useElectronAPI } from "../contexts/ElectronContext";
 import { consumeBrowserLoginOnLoad, useBrowserLogin } from "../hooks/useBrowserLogin";
 import { BrowserLoginPanel } from "../components/Electron/BrowserLoginPanel";
 import { ConnectionWizard } from "../components/Electron/ConnectionWizard";
-
-/** Router state AuthGate passes when the server signed the user out. */
-export interface LoginLocationState {
-  signOutReason?: SignOutReason;
-  /**
-   * Where to go once signed in: only the desktop sign-in page
-   * (safeLoginReturnTo), which sends signed-out users here first.
-   */
-  returnTo?: string;
-}
-
-/**
- * Sign-outs worth explaining. The others (logged out, session revoked or
- * expired) are what the user expects, or not theirs to act on.
- */
-const SIGN_OUT_MESSAGES: Partial<Record<SignOutReason, string>> = {
-  PASSWORD_CHANGED:
-    "Your password was changed, so you were signed out. Sign in with the new password.",
-  ACCOUNT_BANNED: "You were signed out because this account was banned.",
-  ACCOUNT_DELETED: "You were signed out because this account was deleted.",
-};
 
 const LoginPage: React.FC = () => {
   const [username, setUsername] = useState("");

@@ -1,0 +1,210 @@
+/**
+ * The Lounge voice room (shell/lounge/screens/room): before you join (every join mode, your call elsewhere, an empty
+ * room, rejoining after a reload) and in the call (a lone tile, a grid of nine, a focused share with the strip, an
+ * offered share, your own camera and share, the People Sheet, a long room name), dark and light. The room sits alone
+ * in an island, as the stage template puts it at every width. Fed by the pure pieces (`stageTiles`) and fake tracks
+ * (canvas pictures, no LiveKit), so no call is needed.
+ */
+import { useState, type JSX } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
+import { AppFrame, Island } from '../../kit';
+import type { CallVideo } from '../../data/callVideo';
+import { stageTiles, type VoiceStage } from '../../data/voiceStage';
+import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
+import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
+import { RoomControlsView } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomPreJoin, type RoomPreJoinProps } from '../../shell/lounge/screens/room/RoomPreJoin';
+import type { ModeName } from '../../theme/derive/derivePalette';
+import { KitFrameStage } from '../fixtures/kitStory';
+import { canvasTrack, fakeCallBarModel, fakeTile, LONG_PLACE, MIC } from '../fixtures/callBarFixtures';
+
+const noop = () => undefined;
+
+const person = (id: string, name: string, extra: Partial<VoiceRoomPerson> = {}): VoiceRoomPerson => ({
+  id,
+  name,
+  avatarFileId: null,
+  deafened: false,
+  serverMuted: false,
+  ...extra,
+});
+
+const NAMES = ['aiko', 'pri', 'dropbear', 'mo', 'lune', 'kestrel', 'juno', 'ravi'];
+const YOU = person('me', 'you');
+const SOME = [person('u-aiko', 'aiko'), person('u-pri', 'pri', { deafened: true }), person('u-drop', 'dropbear', { serverMuted: true })];
+const NINE = [YOU, ...NAMES.map((name) => person(`u-${name}`, name, name === 'pri' ? { deafened: true } : {}))];
+
+function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {}): VoiceRoomPeople {
+  return {
+    people: list,
+    users: [],
+    count: list.length,
+    speaking: new Set(),
+    youAreHere: false,
+    localIdentity: 'me',
+    status: 'success',
+    isLoading: false,
+    error: null,
+    ...extra,
+  };
+}
+
+function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+  // The tiles read people's pictures through a query (none here: no file ids).
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  return (
+    <QueryClientProvider client={client}>
+    <AvatarCacheProvider>
+    <KitFrameStage mode={mode}>
+      <AppFrame>
+        {/* Takes the frame's height, as the stage template's centre does. */}
+        <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <Island as="main" label="Squad Up" padding="none" scroll>
+            {children}
+          </Island>
+        </div>
+      </AppFrame>
+    </KitFrameStage>
+    </AvatarCacheProvider>
+    </QueryClientProvider>
+  );
+}
+
+// --- before joining -----------------------------------------------------------------------------------------
+
+function PreJoin({ theme = 'dark', ...props }: { theme?: ModeName } & Partial<RoomPreJoinProps>): JSX.Element {
+  return (
+    <Island1 mode={theme}>
+      <RoomPreJoin
+        name="Squad Up"
+        people={SOME}
+        count={SOME.length}
+        mode="full"
+        rejoining={false}
+        elsewhere={null}
+        joining={false}
+        onJoin={noop}
+        {...props}
+      />
+    </Island1>
+  );
+}
+
+/** Join room and Join muted. */
+export const PreJoinFull = () => <PreJoin />;
+export const PreJoinFullLight = () => <PreJoin theme="light" />;
+/** You may listen but not speak: one "Listen in". */
+export const PreJoinListenOnly = () => <PreJoin mode="listen-only" />;
+/** You may not connect: the reason, no button. */
+export const PreJoinNone = () => <PreJoin mode="none" />;
+/** Your call is elsewhere: joining moves you. */
+export const PreJoinConnectedElsewhere = () => <PreJoin elsewhere="Movie Night" />;
+export const PreJoinEmpty = () => <PreJoin people={[]} count={0} />;
+/** A saved connection is being recovered after a reload: nothing to press. */
+export const PreJoinRejoining = () => <PreJoin rejoining />;
+/** A long room name and nine people waiting. */
+export const PreJoinLongName = () => (
+  <PreJoin name={LONG_PLACE.name} people={NINE.slice(1)} count={8} elsewhere="The other long room name that also goes on and on" />
+);
+
+// --- in the call --------------------------------------------------------------------------------------------
+
+interface CallProps {
+  mode?: ModeName;
+  name?: string;
+  people?: VoiceRoomPerson[];
+  speaking?: string[];
+  remote?: CallVideo['tiles'];
+  camera?: boolean;
+  share?: boolean;
+  focusId?: string | null;
+  peopleOpen?: boolean;
+  cameraOn?: boolean;
+}
+
+const SHARE = fakeTile({ watched: true, track: canvasTrack('#2B4C7E', "dropbear's screen"), speaking: true });
+
+function Call({
+  mode = 'dark',
+  name = 'Squad Up',
+  people = [YOU, ...SOME],
+  speaking = [],
+  remote = [],
+  camera = false,
+  share = false,
+  focusId = null,
+  peopleOpen = false,
+  cameraOn = camera,
+}: CallProps): JSX.Element {
+  const [focus, setFocus] = useState<string | null>(focusId);
+  const roomPeople = peopleOf(people, { youAreHere: true, speaking: new Set(speaking) });
+  const stage: VoiceStage = {
+    ...stageTiles({
+      people: roomPeople,
+      remote: { tiles: remote },
+      local: {
+        camera: camera ? canvasTrack('#7E2B5C', 'you') : null,
+        screen: share ? canvasTrack('#2B7E4C', 'your screen') : null,
+      },
+      youId: 'me',
+      focusId: focus,
+    }),
+    people: roomPeople,
+    watch: noop,
+    stopWatchingTile: noop,
+    focusId: focus,
+    setFocus,
+  };
+  return (
+    <Island1 mode={mode}>
+      <RoomCall
+        name={name}
+        stage={stage}
+        peopleOpen={peopleOpen}
+        controls={
+          <RoomControlsView
+            model={fakeCallBarModel({ mic: MIC.live, sharingScreen: share })}
+            camera={{ on: cameraOn, toggle: noop }}
+            share={{ on: share, toggle: noop }}
+          />
+        }
+      />
+    </Island1>
+  );
+}
+
+const cameraOf = (name: string, colour: string) =>
+  fakeTile({ id: `u-${name}:camera`, identity: `u-${name}`, name, kind: 'camera', watched: true, track: canvasTrack(colour, name) });
+const SHARE_PEOPLE = [YOU, person('u-drop', 'dropbear'), person('u-pri', 'pri'), person('u-aiko', 'aiko')];
+
+/** Just you: one tile, as large as the stage holds. */
+export const CallGridAlone = () => <Call people={[YOU]} />;
+/** Four people in a grid. */
+export const CallGrid = () => <Call speaking={['u-aiko']} />;
+export const CallGridLight = () => <Call mode="light" speaking={['u-aiko']} />;
+/** Nine people: the grid shrinks its tiles and scrolls inside the stage if it must. */
+export const CallGridOfNine = () => <Call people={NINE} speaking={['u-mo']} />;
+/** dropbear's share on stage, everyone else in the strip, a camera watched. */
+export const CallFocusedShareWithStrip = () => (
+  <Call people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} speaking={['u-drop']} />
+);
+export const CallFocusedShareLight = () => (
+  <Call mode="light" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} />
+);
+/** A share nobody watches yet: the Watch action on its tile (nothing is received until pressed). */
+export const CallOfferedShare = () => <Call people={SHARE_PEOPLE} remote={[fakeTile({ watched: false })]} />;
+/** A published camera nobody watches yet: Watch under the person's avatar (nothing is received until pressed). */
+export const CallOfferedCamera = () => (
+  <Call people={SHARE_PEOPLE} remote={[fakeTile({ id: 'u-pri:camera', identity: 'u-pri', name: 'pri', kind: 'camera', watched: false })]} />
+);
+/** Your own camera (mirrored) and your own share. */
+export const CallOwnCameraAndShare = () => <Call people={SHARE_PEOPLE} camera share />;
+/** The People Sheet open: marks and who is speaking. */
+export const CallPeopleOpen = () => <Call peopleOpen speaking={['u-aiko']} />;
+/** The longest room name, a share, and the strip. */
+export const CallLongName = () => (
+  <Call name={LONG_PLACE.name} people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]} />
+);
+
+PreJoinLongName.meta = { viewports: ['phone', 'desktop'] };

@@ -65,6 +65,22 @@ vi.mock('../../data/communities', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useCommunity: (id: string) => ({ community: { id, name: `Community ${id}`, avatarFileId: null }, status: 'success', error: null, refetch: () => undefined }),
 }));
+// The voice room fixture looks its channel up in the community's list.
+vi.mock('../../data/channels', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useCommunityChannels: () => ({
+    all: [
+      { id: 'vc-1', name: 'Squad Up', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'vc-2', name: 'Movie Night', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    text: [],
+    voice: [],
+    status: 'success',
+    isLoading: false,
+    error: null,
+    refetch: () => undefined,
+  }),
+}));
 vi.mock('../../shell/lounge/pieces/community/CommunityLeft', async () => {
   const { useEffect: useMountEffect } = await import('react');
   return {
@@ -437,7 +453,7 @@ describe('route focus', () => {
 
   it('on entry from the old shell, focus goes to the row the user last activated on that route', async () => {
     rememberActivatedRow('/fx/community/c-1', 'ch-random');
-    renderFrame('/settings');
+    renderFrame('/friends');
     expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
 
     await go('/fx/community/c-1');
@@ -466,7 +482,7 @@ describe('route focus', () => {
   });
 
   it('on entry with nothing remembered, focus goes to the heading (the marker)', async () => {
-    renderFrame('/settings');
+    renderFrame('/friends');
     await go('/__lounge');
     const heading = await screen.findByRole('heading', { name: 'New design preview' });
     await waitFor(() => expect(heading).toHaveFocus());
@@ -477,7 +493,7 @@ describe('route focus', () => {
 describe('theme-color', () => {
   it("paints the ground while the new shell is shown, survives a change of the old palette, and gives the old colour back", async () => {
     const ground = derivePalette('#0d9488', 'light', 'vibrant').ground;
-    const view = renderFrame('/settings', { themeColor: '#101010' });
+    const view = renderFrame('/friends', { themeColor: '#101010' });
     expect(themeColor()).toBe('#101010');
 
     await go('/__lounge');
@@ -488,7 +504,7 @@ describe('theme-color', () => {
     view.setThemeColor('#202020');
     expect(themeColor()).toBe(ground);
 
-    await go('/settings');
+    await go('/friends');
     expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
     expect(themeColor()).toBe('#202020');
   });
@@ -517,7 +533,7 @@ describe('the global chrome while the new shell is shown', () => {
   });
 
   it('offline at an old-shell route: the old chip, as before', () => {
-    renderFrame('/settings', { connected: false });
+    renderFrame('/friends', { connected: false });
     expect(screen.getByText('Reconnecting...')).toBeInTheDocument();
     expect(screen.queryByText("You're offline. Reconnecting…")).toBeNull();
   });
@@ -533,7 +549,7 @@ describe('the global chrome while the new shell is shown', () => {
     expect(screen.getAllByText('Profile saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
     expect(document.querySelector('[class*="MuiSnackbar"]')).toBeNull();
 
-    await go('/settings');
+    await go('/friends');
     act(() => handles.show!('Back in the old design', 'info'));
     const old = await screen.findByText('Back in the old design');
     expect(old.closest('[class*="MuiSnackbar"]')).not.toBeNull();
@@ -546,7 +562,7 @@ describe('the global chrome while the new shell is shown', () => {
       Object.fromEntries(
         [...new Set(socket.on.mock.calls.map(([event]) => event))].map((event) => [event, socket.getHandlers(event).length]),
       );
-    renderFrame('/settings', { socket });
+    renderFrame('/friends', { socket });
     const classic = counts();
 
     await go('/fx/community/c-1');
@@ -578,22 +594,22 @@ describe('the shown shell', () => {
           </IncomingCallProvider>
         </VoiceProvider>
       </RoomContext.Provider>,
-      { routerProps: { initialEntries: ['/settings'] } },
+      { routerProps: { initialEntries: ['/friends'] } },
     );
     expect(readShownShellKind()).toBe('classic');
     await go('/__lounge');
     await screen.findByRole('heading', { name: 'New design preview' });
     expect(readShownShellKind()).toBe('lounge');
-    await go('/settings');
+    await go('/friends');
     expect(readShownShellKind()).toBe('classic');
     expect(seen).toContain('/__lounge:lounge');
-    expect(seen[seen.length - 1]).toBe('/settings:classic');
+    expect(seen[seen.length - 1]).toBe('/friends:classic');
   });
 });
 
 describe('a notice across a shell flip (I1)', () => {
   it('a notice showing in the old snackbar moves to a kit toast when the Lounge appears, shown once', async () => {
-    renderFrame('/settings');
+    renderFrame('/friends');
     act(() => handles.show!('Profile saved', 'success'));
     expect((await screen.findByText('Profile saved')).closest('[class*="MuiSnackbar"]')).not.toBeNull();
 
@@ -611,7 +627,7 @@ describe('a notice across a shell flip (I1)', () => {
     act(() => handles.show!("Couldn't save your profile", 'error'));
     await screen.findByText("Couldn't save your profile", { selector: '[data-kit-toast-region] *' });
 
-    await go('/settings');
+    await go('/friends');
     const old = await screen.findByText("Couldn't save your profile");
     const snackbarAlert = old.closest('[class*="MuiAlert-root"]');
     expect(snackbarAlert).not.toBeNull();
@@ -774,18 +790,23 @@ describe('the settings template: a phone\'s Back', () => {
 describe('the call across the templates (the real LoungeRoot)', () => {
   const CALL = { channelId: 'vc-1', channelName: 'Squad Up', communityId: 'c-1', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' };
 
-  /** The call's bar on screen: once, in the frame's call slot or (your call's room) in the room's own controls. */
+  /**
+   * The call's controls on screen, once: the frame's call bar in its slot, or (your call's room) the room's own
+   * controls in the main, with the bar's slot left out.
+   */
   function expectCallControls(step: string, inStage: boolean) {
     const bars = screen.queryAllByRole('region', { name: 'Call in Squad Up' });
-    expect(bars, step).toHaveLength(1);
-    const slot = bars[0].closest('[data-slot="call-bar"]');
     if (inStage) {
-      expect(slot, step).toBeNull();
-      expect(screen.getByRole('main'), step).toContainElement(bars[0]);
+      expect(bars, step).toHaveLength(0);
       expect(document.querySelector('[data-slot="call-bar"]'), step).toBeNull();
-    } else {
-      expect(slot, step).not.toBeNull();
+      const controls = screen.getByTestId('lounge-room-controls');
+      expect(screen.getByRole('main'), step).toContainElement(controls);
+      expect(within(controls).getByRole('button', { name: 'Leave call' }), step).toBeInTheDocument();
+      return;
     }
+    expect(screen.queryByTestId('lounge-room-controls'), step).toBeNull();
+    expect(bars, step).toHaveLength(1);
+    expect(bars[0].closest('[data-slot="call-bar"]'), step).not.toBeNull();
     expect(within(bars[0]).getByRole('button', { name: 'Leave call' }), step).toBeInTheDocument();
   }
 
@@ -805,11 +826,13 @@ describe('the call across the templates (the real LoungeRoot)', () => {
     ];
     for (const [path, step, inStage] of steps) {
       await go(path);
-      await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
-      if (path.includes('/room/')) await screen.findByTestId('lounge-stage-fixture-stage');
-      if (path.includes('/settings')) await screen.findByText('Back to the app');
+      if (path.endsWith('/vc-2')) await screen.findByTestId('lounge-room-prejoin');
+      if (inStage) await screen.findByTestId('lounge-room-controls');
+      else await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
+      if (path.includes('/friends')) await screen.findByText('Back to the app');
       if (path.endsWith('/notifications')) await screen.findByRole('switch', { name: /Mention sounds/ });
       expectCallControls(`${step} at ${width}px`, inStage);
+      if (path.endsWith('/vc-2')) expect(screen.getByText(/Joining moves you from/)).toBeInTheDocument();
     }
     expect(consoleError).not.toHaveBeenCalled();
   });

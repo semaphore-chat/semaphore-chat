@@ -16,6 +16,7 @@ pub mod livekit;
 mod media;
 mod messages;
 mod png;
+mod push;
 mod rbac;
 pub mod scenario;
 mod social;
@@ -201,6 +202,8 @@ pub(crate) struct Inner {
     /// W7-A's fixture GIFs.
     #[allow(dead_code)]
     pub gifs: Mutex<gifs::Gifs>,
+    /// D8's Web Push subscriptions, and the messages a test has built for one.
+    pub push: Mutex<push::Push>,
     pub faults: Mutex<Faults>,
     next_sid: std::sync::atomic::AtomicU64,
     next_message: std::sync::atomic::AtomicU64,
@@ -584,6 +587,7 @@ impl FakeServer {
             w6_content: Mutex::new(Default::default()),
             w6_roles: Mutex::new(Default::default()),
             gifs: Mutex::new(Default::default()),
+            push: Mutex::new(push::Push::new()),
             faults: Mutex::new(Faults::default()),
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
@@ -608,6 +612,24 @@ impl FakeServer {
     /// `http://127.0.0.1:<port>`.
     pub fn base_url(&self) -> String {
         self.inner.base_url.clone()
+    }
+
+    /// D8: every Web Push message the `push_message` control built, in order: its id, the
+    /// endpoint it was encrypted for, the plaintext JSON, and the RFC 8291 `aes128gcm` body. A
+    /// device test reads these here, or the same bytes from the control's response.
+    pub fn push_messages(&self) -> Vec<(String, String, Vec<u8>, Vec<u8>)> {
+        lock(&self.inner.push)
+            .messages
+            .iter()
+            .map(|message| {
+                (
+                    message.id.clone(),
+                    message.endpoint.clone(),
+                    message.plaintext.clone(),
+                    message.body.clone(),
+                )
+            })
+            .collect()
     }
 
     /// Gives a stored message a new id, in place. Most scenarios' ids are readable (the showcase's

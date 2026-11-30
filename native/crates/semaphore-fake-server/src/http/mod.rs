@@ -21,6 +21,7 @@ mod messages;
 mod moderation;
 mod notify;
 mod onboarding;
+mod push;
 mod receipts;
 mod replay;
 mod roles;
@@ -60,6 +61,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
         .merge(dms::routes())
         .merge(social::routes())
         .merge(notify::routes())
+        .merge(push::routes())
         .merge(account::routes())
         .merge(onboarding::routes())
         .merge(receipts::routes())
@@ -93,6 +95,7 @@ fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
         .or_else(|| dms::operation_id(method, route))
         .or_else(|| social::operation_id(method, route))
         .or_else(|| notify::operation_id(method, route))
+        .or_else(|| push::operation_id(method, route))
         .or_else(|| account::operation_id(method, route))
         .or_else(|| onboarding::operation_id(method, route))
         .or_else(|| receipts::operation_id(method, route))
@@ -702,6 +705,13 @@ async fn control(
             } else {
                 inner.delay_route(operation, std::time::Duration::from_millis(millis));
             }
+        }
+        // D8: a real Web Push message for a stored subscription, for a client or device test.
+        "push_message" => return push::message_control(&inner, &request),
+        // D8: the server forgetting subscriptions (its cleanup, a sign-out elsewhere, a revoke).
+        "push_clear" => {
+            lock(&inner.push).subscriptions.clear();
+            return json_response(StatusCode::OK, json!({ "cleared": true }));
         }
         "idle" => inner.idle().await,
         "requests" => {

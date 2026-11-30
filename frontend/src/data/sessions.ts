@@ -33,6 +33,8 @@ export interface Sessions {
   otherCount: number;
   loading: boolean;
   error: boolean;
+  /** Asking again after an error: the section shows its loading state, not the error. */
+  retrying: boolean;
   refetch(): void;
   /** Signs one session out. Rejects when the server refuses. */
   revoke(sessionId: string): Promise<void>;
@@ -43,7 +45,7 @@ export interface Sessions {
 
 export function useSessions(): Sessions {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, refetch } = useQuery(authControllerGetSessionsOptions());
+  const { data, isLoading, isError, isFetching, refetch } = useQuery(authControllerGetSessionsOptions());
   const invalidate = useCallback(
     () => queryClient.invalidateQueries({ queryKey: [{ _id: 'authControllerGetSessions' }] }),
     [queryClient],
@@ -94,6 +96,7 @@ export function useSessions(): Sessions {
     otherCount: sessions.filter((session) => !session.isCurrent).length,
     loading: isLoading,
     error: isError,
+    retrying: isError && isFetching,
     refetch: () => void refetch(),
     revoke,
     revokeOthers,

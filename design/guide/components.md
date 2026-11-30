@@ -402,7 +402,7 @@ RadioGroup.
 |`disabled`|true, false|false|The field is not available.|
 |`labelHidden`|true, false|false|Hides the label from the eye. It still names the field.|
 |`shape`|`field`, `round`|`field`|`field` is the standard shape. `round` is the fully rounded shape.|
-|`type`|`text`, `password`, `email`, `search`, `url`|`text`|The kind of text. Numbers have no type here: number entry will be its own component.|
+|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component.|
 |`multiline`, `rows`|true, false; a number|false|Makes the field several lines tall.|
 |`startIcon`|a name from the icon set|none|An icon at the start of the field.|
 
@@ -415,6 +415,42 @@ field after a failed submit.
 Stories: `kit-text-field--states`, `kit-text-field--shapes`,
 `kit-text-field--multiline`, `kit-text-field--narrow`,
 `kit-text-field--states-light`, `kit-text-field--states-tinted`.
+
+## ColourField
+
+A colour: a row of ready-made swatches, then a hex field for any other colour.
+
+**Use it when** the user picks a colour that can be anything, with a few good
+choices offered first: the base colour in Settings > Appearance.
+
+**Do not use it when** the choice is one of a fixed few with names (use
+RadioGroup), or the colour is a person's (people colours are derived, never
+picked).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
+|`value`|`#rrggbb`, any case|none (required)|The colour.|
+|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field.|
+|`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
+|`helper`|text|none|A line of help under the hex field.|
+|`disabled`|true, false|false|Nothing can change it.|
+|`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
+
+The swatches are native radios, so the arrows move between them and only the
+chosen one is a Tab stop. The chosen swatch has a ring of the text colour with a
+gap, and a check in whichever of black or white reads on it. The hex field keeps
+what is typed until it is a colour (`#rgb` or `#rrggbb`, the `#` optional), then
+calls `onChange`; until then it says "Enter a colour like #8e75ff." An empty
+field is not an error. A value from outside (a swatch, a reset) replaces the
+text. `parseHex` (from the kit) is the same parsing for other code.
+
+Web kit only so far; the native kit has not caught up (see
+[Extending the system](extending.md#the-native-kit-is-catching-up)).
+
+Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
+`kit-colour-field--disabled`, `kit-colour-field--narrow`,
+`kit-colour-field--light`, `kit-colour-field--tinted`.
 
 ## SelectField
 
@@ -1088,13 +1124,15 @@ It is layout only: no surface, no padding, no semantics of its own.
 |`direction`|`column`, `row`|`column`|`row` puts the children side by side, centred on the cross axis, each keeping its own width (an Avatar, a button), except a Stack with `fill`.|
 |`fill`|true, false|false|In a row: this Stack takes the room the others leave, and text in it can cut with an ellipsis (`truncate`). Use it for the name and line beside an avatar. It is for a child of a row only.|
 |`align`|`stretch`, `start`|`stretch`|In a column: `start` keeps each child its own width (a Pill under a name), never wider than the Stack.|
+|`wrap`|true, false|false|In a row: children that do not fit go to the next line, each no wider than the row (a row of buttons or fields on a phone).|
 
 A row is for a few pieces that belong together on one line: an avatar, a name with
 its line under it, and a control at the end (a header, the user's card, a voice
 room's title). A list of things is still ListRows. A row centres its children on the
-cross axis; there is no justify or wrap.
+cross axis; there is no justify. `wrap` lets a row of controls (two time fields, a
+few buttons) break onto more lines on a phone instead of overflowing.
 
-`direction`, `fill` and `align` are web kit only so far; the native kit has not
+`direction`, `fill`, `align` and `wrap` are web kit only so far; the native kit has not
 caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Web kit only so far; the native kit has not caught up (see

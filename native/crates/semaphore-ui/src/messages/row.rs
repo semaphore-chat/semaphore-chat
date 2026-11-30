@@ -5,9 +5,9 @@
 use super::actions::{
     ListPermissions, UnreadDivider, reaction_tooltip_lines, toolbar_buttons, unread_label,
 };
+use super::fonts::Fonts;
 use super::format::TimeFormat;
 use super::media::{CacheKind, Media, MediaRef, MediaState, contain};
-use super::palette::{AVATAR, Fonts, NAME_SIZE, Palette};
 use super::seen::{self, SeenState};
 use super::segments::{DrawnMap, RowText, row_text};
 use super::selection::Selection;
@@ -23,10 +23,11 @@ use crate::kit::chat::{
 };
 use crate::kit::overlays::type_text;
 use crate::kit::surface::{Surface, stand_out_fill, tint_base_token};
-use crate::kit::{Button as KitButton, ControlSize, Icon, ListSeparator};
+use crate::kit::{Button as KitButton, ControlSize, EmptyState, Icon, ListSeparator, Skeleton};
 use crate::theme::SemTheme;
 use crate::theme::color::{blend, hsla_of};
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::links::check_link;
@@ -96,8 +97,6 @@ pub(crate) struct Shared {
     /// Text blocks painted in the last frame, by seq and the block's first byte.
     pub visible: RefCell<BTreeMap<(i64, u32), BlockGeom>>,
     pub selection: Cell<Option<Selection>>,
-    /// Set again on each draw when the list follows the theme (`ListOptions::follow_theme`).
-    pub palette: Cell<Palette>,
     pub fonts: Fonts,
     /// Still copies of animated avatars, by the animated image's id: an avatar never animates,
     /// and the kit's avatar would otherwise redraw the window every frame for it.
@@ -1599,12 +1598,15 @@ pub(crate) fn render_row(
     if !is_editing && (toolbar_held || keyboard) {
         // The keyboard gets every action as a button, at any width: the menu and the phone's
         // sheet take no keys yet (they become kit pieces in PR 4).
+        // "Reply in thread" takes this handle, for focus to come back to when the thread closes.
+        let thread_focus = shared.thread_action_focus(row.seq, cx);
         let actions = toolbar_buttons(
             shared,
             &row,
             staged,
             shared.phone.get() && !keyboard,
             keyboard,
+            &thread_focus,
             cx,
         );
         if !actions.is_empty() {
@@ -1693,7 +1695,6 @@ fn render_words(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let palette = shared.palette.get();
     let seq = row.seq;
     let selected = shared
         .selection
@@ -1716,7 +1717,7 @@ fn render_words(
     let list = ListText {
         plan: text.plan.clone(),
         selected,
-        selection: palette.selection,
+        selection: cx.theme().colors.selection,
         record: Rc::new(move |start, len, layout, bounds| {
             let map = &record_map.map;
             let display = map.to_display(start as u32)..map.to_display((start + len) as u32);
@@ -1733,7 +1734,6 @@ fn render_words(
             );
         }),
         paint_emoji: Rc::new(move |index, rect, window, cx| {
-            let palette = paint_shared.palette.get();
             match emoji.get(index).cloned().flatten() {
                 Some(MediaState::Ready(image)) => {
                     let frame = paint_shared.frame_of(&image, rect, window, cx);
@@ -1742,7 +1742,10 @@ fn render_words(
                         .paint_image(fitted, fitted, Corners::default(), image, frame, false)
                         .ok();
                 }
-                _ => window.paint_quad(fill(rect, palette.skeleton).corner_radii(px(4.))),
+                _ => {
+                    let placeholder = cx.theme().colors.skeleton;
+                    window.paint_quad(fill(rect, placeholder).corner_radii(px(4.)));
+                }
             }
         }),
     };
@@ -1828,17 +1831,16 @@ pub(crate) fn accessible_label(
     label
 }
 
-/// One grey row while history loads: `MessageSkeleton`. Still, because MUI's pulse would be the only
-/// thing on screen redrawing the window.
-pub(crate) fn render_skeleton(palette: &Palette) -> impl IntoElement {
-    let bar = |width: f32, height: f32| {
-        div()
-            .w(relative(width))
-            .h(px(height))
-            .rounded(px(4.))
-            .bg(palette.skeleton)
+/// One row while history loads: the kit's `Skeleton` pieces, laid out as a message.
+pub(crate) fn render_skeleton(ix: usize) -> impl IntoElement {
+    let key = |part: &'static str| {
+        ElementId::Name(SharedString::from(format!("message-skeleton-{ix}-{part}")))
     };
     div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "message-skeleton-{ix}"
+        ))))
+        .test_support()
         .flex()
         .items_start()
         .w_full()
@@ -1848,10 +1850,8 @@ pub(crate) fn render_skeleton(palette: &Palette) -> impl IntoElement {
         .child(
             div()
                 .flex_none()
-                .size(px(AVATAR))
                 .mr(px(8.))
-                .rounded_full()
-                .bg(palette.skeleton),
+                .child(Skeleton::circle(key("avatar"), 32.)),
         )
         .child(
             div()
@@ -1860,50 +1860,19 @@ pub(crate) fn render_skeleton(palette: &Palette) -> impl IntoElement {
                 .flex_col()
                 .gap(px(6.))
                 .pt(px(2.))
-                .child(bar(0.3, 14.))
-                .child(bar(0.8, 12.)),
+                .child(Skeleton::sized(key("name"), relative(0.3), 14.))
+                .child(Skeleton::sized(key("line"), relative(0.8), 12.)),
         )
 }
 
 /// `EmptyState` with the `messages` variant.
-pub(crate) fn render_empty(palette: &Palette) -> impl IntoElement {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .py(px(48.))
-        .px(px(24.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(120.))
-                .rounded_full()
-                .mb(px(24.))
-                .bg(palette.tint(palette.primary, 0.2))
-                .child(
-                    Icon::lounge(LoungeIcon::MessageSquare)
-                        .size(64.)
-                        .color(palette.tint(palette.primary_light, 0.7)),
-                ),
-        )
-        .child(
-            div()
-                .mb(px(8.))
-                .text_size(px(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text)
-                .child("No messages yet"),
-        )
-        .child(
-            div()
-                .text_size(px(NAME_SIZE))
-                .text_color(palette.text_secondary)
-                .child("Start the conversation!"),
-        )
+pub(crate) fn render_empty() -> impl IntoElement {
+    EmptyState::new(
+        "messages-empty",
+        LoungeIcon::MessageSquare,
+        "No messages yet",
+        "Start the conversation!",
+    )
 }
 
 impl Shared {

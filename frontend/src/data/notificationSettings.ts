@@ -6,7 +6,7 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   notificationsControllerGetSettingsOptions,
@@ -78,6 +78,10 @@ export interface NotificationSettingsForm {
   loading: boolean;
   /** The settings could not be loaded. */
   error: boolean;
+  /** Asking again after an error: the section shows its loading state, not the error. */
+  retrying: boolean;
+  /** Asks the server again (after a load error). */
+  retry(): void;
   saving: boolean;
   change<K extends keyof NotificationSettingsValues>(key: K, value: NotificationSettingsValues[K]): void;
   /** Back to the saved values. */
@@ -88,7 +92,7 @@ export interface NotificationSettingsForm {
 
 export function useNotificationSettingsForm(): NotificationSettingsForm {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError } = useQuery(notificationsControllerGetSettingsOptions());
+  const { data, isLoading, isError, isFetching, refetch } = useQuery(notificationsControllerGetSettingsOptions());
   const { mutateAsync: update, isPending: saving } = useMutation({
     ...notificationsControllerUpdateSettingsMutation(),
     // Not awaited: `saving` (the Save button and its row) must end with the request, not the refetch.
@@ -97,15 +101,24 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     },
   });
   const [values, setValues] = useState<NotificationSettingsValues>(DEFAULT_NOTIFICATION_SETTINGS);
-  const [saved, setSaved] = useState<NotificationSettingsValues | null>(null);
+  const [saved, setSavedState] = useState<NotificationSettingsValues | null>(null);
+  // The effect below needs the latest saved values without re-running for them.
+  const savedRef = useRef<NotificationSettingsValues | null>(null);
+  const setSaved = useCallback((next: NotificationSettingsValues) => {
+    savedRef.current = next;
+    setSavedState(next);
+  }, []);
 
-  // Each new server row replaces the draft (as the old card did).
+  // A new server row replaces a clean draft (it follows the server) and keeps a dirty one (an edit made while a save
+  // or a refetch was in flight must survive); the saved values always follow the server.
   useEffect(() => {
     if (!data) return;
     const loaded = valuesFromServer(data);
-    setValues(loaded);
+    // Read before `setSaved` moves the ref: the updater below runs later.
+    const before = savedRef.current;
+    setValues((prev) => (before === null || sameValues(prev, before) ? loaded : prev));
     setSaved(loaded);
-  }, [data]);
+  }, [data, setSaved]);
 
   const change = useCallback(
     <K extends keyof NotificationSettingsValues>(key: K, value: NotificationSettingsValues[K]) =>
@@ -120,7 +133,7 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     const dndTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     await update({ body: { ...sent, dndTimezone } });
     setSaved(sent);
-  }, [update, values]);
+  }, [update, values, setSaved]);
 
   const changes = saved
     ? (Object.keys(values) as (keyof NotificationSettingsValues)[]).filter((key) => values[key] !== saved[key]).length
@@ -132,6 +145,8 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     changes,
     loading: isLoading,
     error: isError,
+    retrying: isError && isFetching,
+    retry: () => void refetch(),
     saving,
     change,
     reset,

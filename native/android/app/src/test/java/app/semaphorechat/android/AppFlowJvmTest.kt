@@ -188,7 +188,7 @@ class AppFlowJvmTest {
         model.onUsernameChange("me")
         model.onPasswordChange("pw")
         model.signIn()
-        until("the Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+        until("the Lounge", flowTimeoutMs) { (model.navigator.top as? Route.Community)?.id != null }
     }
 
     private fun launch(
@@ -196,6 +196,7 @@ class AppFlowJvmTest {
         secrets: SecretStore,
         last: LastCommunity,
         networks: NetworkWatch = NetworkWatch.None,
+        onSignedOut: () -> Unit = {},
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -208,11 +209,23 @@ class AppFlowJvmTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val store = CoreStore(host.core(), scope, pipe.events)
-        return Run(host, AppModel(host.core(), store, scope, last, host.lastServer(), networks, networkDebounceMs = 100), scope, pipe)
+        return Run(
+            host,
+            AppModel(
+                host.core(), store, scope, last, host.lastServer(), networks,
+                onSignedOut = onSignedOut,
+                networkDebounceMs = 100,
+            ),
+            scope,
+            pipe,
+        )
     }
 
-    private fun until(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 15_000_000_000L
+    /** The CI JVM runs on a shared, slower machine: what fits in 15 s locally gets 60 s there. */
+    private val flowTimeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 15_000
+
+    private fun until(what: String, timeoutMs: Long = flowTimeoutMs, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
@@ -529,13 +542,43 @@ class AppFlowJvmTest {
 
             // Signed in, a tap opens its channel at once.
             val store = model.store
-            until("the communities") { store.communities.value is Load.Ready }
+            until("Lumen Studio in the communities") {
+                (store.communities.value as? Load.Ready)?.value?.any { it.name == "Lumen Studio" } == true
+            }
             val lumen = (store.communities.value as Load.Ready).value.first { it.name == "Lumen Studio" }
             val channels = store.watch(lumen.id)
-            until("Lumen's channels") { channels.value is Load.Ready }
+            until("design in Lumen's channels") {
+                (channels.value as? Load.Ready)?.value?.text?.any { it.name == "design" } == true
+            }
             val design = (channels.value as Load.Ready).value.text.first { it.name == "design" }
             model.openLink(MessageLink(lumen.id, Conversation.Channel(design.id), null))
             until("the tapped channel") { model.navigator.top == Route.Channel(lumen.id, design.id) }
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun aColdStartIsNotASessionEndButSigningOutIs() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val ends = AtomicInteger()
+        val run = launch(
+            Files.createTempDirectory("semaphore-flow-ended").toFile(),
+            MemorySecrets(),
+            MemoryLastCommunity(),
+            onSignedOut = { ends.incrementAndGet() },
+        )
+        try {
+            // The cold start's signed-out read is not an end; signing in does not end one either.
+            signInThroughModel(run.model, url)
+            assertEquals(0, ends.get())
+            assertTrue(run.host.core().session() is SessionState.SignedIn)
+
+            // The session ending (sign-out, a revoke, an expiry) is.
+            runBlocking { run.host.core().signOut() }
+            until("the session end") { ends.get() == 1 }
+            until("the signed-out screen") { run.model.navigator.top == Route.SignIn }
         } finally {
             run.close()
         }

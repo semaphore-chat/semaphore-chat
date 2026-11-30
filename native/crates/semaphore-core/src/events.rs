@@ -329,6 +329,9 @@ impl State {
             None => counts.push(wire::UnreadCountDto {
                 channel_id: matches!(conversation, Conversation::Channel { .. })
                     .then(|| context_id.to_owned()),
+                // Hints for the web's badges; this client reads neither.
+                channel_type: None,
+                community_id: None,
                 direct_message_group_id: matches!(conversation, Conversation::DirectMessage { .. })
                     .then(|| context_id.to_owned()),
                 last_read_at: None,
@@ -529,6 +532,8 @@ impl State {
             }
             None => counts.push(wire::UnreadCountDto {
                 channel_id: payload.channel_id.clone(),
+                channel_type: None,
+                community_id: None,
                 direct_message_group_id: payload.direct_message_group_id.clone(),
                 last_read_at: read_at,
                 last_read_message_id: read_message,

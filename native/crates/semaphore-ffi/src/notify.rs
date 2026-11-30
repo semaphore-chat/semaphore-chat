@@ -157,4 +157,74 @@ impl SemaphoreCore {
     pub fn badge_count(&self) -> u32 {
         self.sync(move |core| core.badge_count())
     }
+
+    /// The instance's VAPID public key, or `None` when push is not configured. Works while
+    /// suspended: REST does not need the socket.
+    pub async fn push_vapid_key(&self) -> Result<Option<String>, CoreError> {
+        self.run(move |core| async move { core.push_vapid_key().await })
+            .await
+    }
+
+    /// Registers a UnifiedPush distributor's Web Push subscription.
+    pub async fn push_subscribe(
+        &self,
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+        user_agent: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move {
+            core.push_subscribe(endpoint, p256dh, auth, user_agent)
+                .await
+        })
+        .await
+    }
+
+    /// Forgets a push subscription.
+    pub async fn push_unsubscribe(&self, endpoint: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.push_unsubscribe(endpoint).await })
+            .await
+    }
+}
+
+/// An OS notification from the bytes a UnifiedPush connector decrypted (`aes128gcm`, RFC 8291),
+/// or `None` when they are not a payload this build understands. Needs no core instance: the
+/// connector runs in its own process, before the app has started one.
+#[uniffi::export]
+pub fn from_push_payload(bytes: Vec<u8>) -> Option<OsNotification> {
+    semaphore_core::notify::from_push_payload(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decrypted_payload_becomes_the_exported_notification_without_a_core() {
+        let payload = br#"{
+            "title": "Ada",
+            "body": "the message",
+            "tag": "ignored",
+            "data": {
+                "notificationId": "00000000-0000-4000-8000-0000000000f1",
+                "channelId": null,
+                "communityId": null,
+                "directMessageGroupId": "00000000-0000-4000-8000-0000000000d7",
+                "type": "DIRECT_MESSAGE",
+                "markReadToken": "token",
+                "messageId": "00000000-0000-4000-8000-0000000000f2",
+                "parentMessageId": null
+            }
+        }"#;
+        let notification = from_push_payload(payload.to_vec()).expect("a push payload");
+        assert_eq!(notification.kind, NotificationKind::DirectMessage);
+        assert_eq!(notification.tag, "dm:00000000-0000-4000-8000-0000000000d7");
+        assert_eq!(notification.title, "Ada");
+        assert_eq!(notification.body, "the message");
+        assert_eq!(
+            notification.link.message_id.as_deref(),
+            Some("00000000-0000-4000-8000-0000000000f2")
+        );
+        assert!(from_push_payload(b"not a payload".to_vec()).is_none());
+    }
 }

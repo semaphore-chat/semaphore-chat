@@ -422,6 +422,31 @@ fn the_secrets_reach_the_hosts_store() {
 }
 
 #[test]
+fn the_push_commands_reach_the_mobile_library() {
+    let server = Server::start();
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    sign_in(&app, &server);
+
+    let key = block_on(app.core.push_vapid_key())
+        .expect("the server answers")
+        .expect("the fake has push configured");
+    assert!(!key.is_empty());
+
+    // The fake stores keys as given and only reads them when building a message, so the shape
+    // here doesn't matter: the commands and their routes do.
+    let endpoint = "https://push.example.com/a-secret-topic".to_owned();
+    block_on(app.core.push_subscribe(
+        endpoint.clone(),
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORc".into(),
+        "BTBZMqHH6r4Tts7J_aSIgg".into(),
+        Some("Semaphore-Test/1.0".into()),
+    ))
+    .expect("the fake accepts the subscription");
+    block_on(app.core.push_unsubscribe(endpoint)).expect("the fake answers");
+    app.host.shutdown();
+}
+
+#[test]
 fn a_user_agent_the_server_would_refuse_fails_start() {
     let result = block_on(start(
         MobileConfig {

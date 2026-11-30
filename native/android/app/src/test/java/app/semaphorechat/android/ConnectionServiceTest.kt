@@ -11,6 +11,8 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +52,12 @@ class ConnectionServiceTest {
         val shown = ConnectionService.connectionNotification(app, "chat.example.org")
         assertEquals("Connected to chat.example.org", shown.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(NotifyText.STAYS_CONNECTED, shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // The expanded text says how to stop needing this connection at all, when there is no
+        // distributor to take over from it.
+        assertEquals(
+            "${NotifyText.STAYS_CONNECTED}\n${NotifyText.INSTALL_DISTRIBUTOR}",
+            shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+        )
         assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
         val public = checkNotNull(shown.publicVersion) { "no public version" }
         assertEquals("Semaphore", public.extras.getString(Notification.EXTRA_TITLE))
@@ -64,6 +72,26 @@ class ConnectionServiceTest {
         assertEquals(ConnectionService::class.java.name, disconnect.component?.className)
         // No host either when there is none (a bare address).
         assertEquals(NotifyText.CONNECTED, ConnectionService.connectionNotification(app, "").extras.getString(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun theInstallLineGoesWhenADistributorCanTakeOver() {
+        val distributor = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                packageName = "org.example.distributor"
+                exported = true
+            }
+        }
+        shadowOf(app.packageManager).addResolveInfoForIntent(
+            Intent("org.unifiedpush.android.distributor.REGISTER"),
+            distributor,
+        )
+        val shown = ConnectionService.connectionNotification(app, "chat.example.org")
+        assertEquals(
+            "a distributor is installed: no install suggestion",
+            NotifyText.STAYS_CONNECTED,
+            shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+        )
     }
 
     @Test

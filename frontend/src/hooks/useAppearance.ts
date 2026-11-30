@@ -6,6 +6,7 @@
  * whether that shell is shown at all.
  */
 
+import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { useTheme } from '../contexts/ThemeContext';
 import type { IntensityName, ModeName } from '../theme/derive/derivePalette';
 
@@ -21,4 +22,52 @@ export interface Appearance {
 export function useAppearance(): Appearance {
   const { baseColor, effectiveMode, settings, newDesign } = useTheme();
   return { baseColor, mode: effectiveMode, intensity: settings.intensity, newDesign };
+}
+
+export interface AppearanceSettings {
+  /** The chosen mode (what "Light" / "Dark" shows), whether or not "match system" overrides it. */
+  mode: ModeName;
+  matchSystem: boolean;
+  /** The mode in effect: the OS preference while "match system" is on, the chosen mode otherwise. */
+  effectiveMode: ModeName;
+  /** Lower-case `#rrggbb`. */
+  baseColor: string;
+  intensity: IntensityName;
+  /** Sets the mode and turns "match system" off, as the old shell's switch does. */
+  setMode(mode: ModeName): void;
+  setMatchSystem(matchSystem: boolean): void;
+  /**
+   * Sets the base colour. A named accent's own primary goes out as that accent, which an older server understands too;
+   * any other colour as the base colour (the old shell shows its nearest accent). False for anything not `#rrggbb`.
+   */
+  setBaseColor(hex: string): boolean;
+  setIntensity(intensity: IntensityName): void;
+}
+
+/**
+ * The appearance settings and their setters, for the new design's Settings > Appearance. Every write goes through the
+ * app's ThemeProvider, so `useThemeSync` stays the one path to the server and both shells see one set of settings.
+ */
+export function useAppearanceSettings(): AppearanceSettings {
+  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
+    useTheme();
+  return {
+    mode: settings.mode,
+    matchSystem,
+    effectiveMode,
+    baseColor,
+    intensity: settings.intensity,
+    setMode,
+    setMatchSystem,
+    setBaseColor: (hex: string) => {
+      const lower = hex.toLowerCase();
+      const named = ACCENT_NAMES.find((name) => ACCENT_PRIMARY[name] === lower);
+      if (named) {
+        setAccentColor(named);
+        return true;
+      }
+      return setBaseColor(lower);
+    },
+    setIntensity,
+  };
 }

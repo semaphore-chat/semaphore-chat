@@ -12,6 +12,8 @@ import {
   CHANNEL_CHAT_PATH,
   CLASSIC_STATIC_PATHS,
   COMMUNITY_HOME_PATH,
+  INBOX_PATH,
+  MENTIONS_PATH,
   LOUNGE_CHAT_FIXTURE_PATH,
   LOUNGE_SETTINGS_FIXTURE_PATH,
   LOUNGE_SETTINGS_SECTION_FIXTURE_PATH,
@@ -20,11 +22,14 @@ import {
   LOUNGE_FIXTURE_PREFIX,
   LOUNGE_MARKER_PATH,
   LOUNGE_ROUTES,
+  USER_SETTINGS_PATH,
+  USER_SETTINGS_SECTION_PATH,
   loungeChatFixturePath,
   loungeCommunityFixturePath,
   type LoungeRoute,
 } from '../../shell/loungeRoutes';
 import type { WidthRange } from '../../kit/layout/breakpoints';
+import { INBOX_PATH as DATA_INBOX_PATH, MENTIONS_PATH as DATA_MENTIONS_PATH } from '../../data/inbox';
 
 const WIDTHS: WidthRange[] = ['phone', 'compact', 'wide'];
 
@@ -63,13 +68,31 @@ describe('chooseShell', () => {
     }
   });
 
+  const REAL_SCREENS = [
+    '/community/x-communityId',
+    '/community/x-communityId/channel/x-channelId',
+    INBOX_PATH,
+    MENTIONS_PATH,
+    '/settings',
+    '/settings/x-section',
+  ];
+
   it('with the new design on, a route that is not registered is the old shell', () => {
     for (const width of WIDTHS) {
       for (const pathname of paths) {
-        if (pathname === '/community/x-communityId' || pathname === '/community/x-communityId/channel/x-channelId') continue;
+        if (REAL_SCREENS.includes(pathname)) continue;
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
     }
+  });
+
+  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is not', (width) => {
+    expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: INBOX_PATH } });
+    expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: MENTIONS_PATH } });
+    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width })).toEqual({ kind: 'classic' });
+    // The desktop app keeps every real route the old shell's.
+    expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
+    expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
   });
 
   it.each(WIDTHS)('with the new design on, /community/:id is the new shell at %s width, with its community', (width) => {
@@ -88,6 +111,18 @@ describe('chooseShell', () => {
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
     }
+  });
+
+  it('the user settings are the new shell at every width, except the old voice section (until U1b) and in Electron', () => {
+    for (const width of WIDTHS) {
+      for (const pathname of ['/settings', '/settings/notifications', '/settings/appearance', '/settings/sessions']) {
+        expect(chooseShell({ pathname, enabled: true, width }).kind, `${pathname} at ${width}`).toBe('lounge');
+        expect(chooseShell({ pathname, enabled: true, width, electron: true }).kind).toBe('classic');
+        expect(chooseShell({ pathname, enabled: false, width }).kind).toBe('classic');
+      }
+      expect(chooseShell({ pathname: '/settings/voice', enabled: true, width })).toEqual({ kind: 'classic' });
+    }
+    expect(CLASSIC_STATIC_PATHS).toContain('/settings/voice');
   });
 
   it("no Lounge route claims a path the old router gives to another route (every route of routes.tsx, and samples)", () => {
@@ -249,7 +284,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it('registers the fixtures, the community home and the channel chat at every width', () => {
+  it('registers the fixtures, the community home, the channel chat, the user settings and the inbox at every width', () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -259,9 +294,26 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       LOUNGE_STAGE_FIXTURE_PATH,
       COMMUNITY_HOME_PATH,
       CHANNEL_CHAT_PATH,
+      USER_SETTINGS_PATH,
+      USER_SETTINGS_SECTION_PATH,
+      INBOX_PATH,
+      MENTIONS_PATH,
     ]);
+    for (const path of [INBOX_PATH, MENTIONS_PATH]) {
+      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
+    }
     expect(LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
     expect(LOUNGE_ROUTES.find((route) => route.path === CHANNEL_CHAT_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
+  });
+
+  it('the inbox: the inbox left island beside a centre, the list on a phone, no right island', async () => {
+    const load = async (path: string) => (await LOUNGE_ROUTES.find((route) => route.path === path)!.load()).default;
+    for (const path of [INBOX_PATH, MENTIONS_PATH]) {
+      expect(await load(path)).toMatchObject({ template: 'threeIslands', place: 'inbox', phonePane: 'left', right: null });
+    }
+    // The registry's paths are the data layer's (loungeRoutes stays type-only, so it cannot import them).
+    expect(INBOX_PATH).toBe(DATA_INBOX_PATH);
+    expect(MENTIONS_PATH).toBe(DATA_MENTIONS_PATH);
   });
 
   it('the settings and stage fixtures: their templates, the section path a phone shows as content', async () => {

@@ -4498,7 +4498,7 @@ impl Client {
     }
     /**Serve individual HLS segment (.ts file) for preview
     Segments are remuxed on-the-fly to standard MPEG-TS format
-    for HLS.js compatibility (LiveKit egress creates HDMV-style TS)
+    for HLS.js compatibility
 
     Sends a `GET` request to `/api/livekit/replay/preview/segment/{segmentFile}`
 
@@ -7385,6 +7385,45 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "presence_controller_get_multiple_user_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/presence/community/{communityId}`
+
+    */
+    pub async fn presence_controller_get_community_presence<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<types::CommunityPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/presence/community/{}",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "presence_controller_get_community_presence",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

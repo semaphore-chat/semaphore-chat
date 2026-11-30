@@ -88,4 +88,7 @@ class HostLifecycle {
 
     /** Whether going to the background leaves core connected now. */
     val keepsConnected: Boolean get() = connectedKept
+
+    /** Whether the app is in the foreground: the window has started and not stopped. */
+    val foreground: Boolean get() = !backgrounded
 }

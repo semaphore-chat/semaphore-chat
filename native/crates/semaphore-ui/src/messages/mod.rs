@@ -17,12 +17,12 @@
 mod action_tests;
 mod actions;
 mod announce;
+pub mod fonts;
 mod format;
 #[cfg(test)]
 mod link_tests;
 mod media;
 mod painted;
-pub mod palette;
 #[cfg(test)]
 mod player_tests;
 mod row;
@@ -52,6 +52,7 @@ pub use actions::{
     ListPermissions, MessageAction, UnreadDivider, delete_is_removal, message_actions,
     reaction_tooltip_lines, toolbar_actions, unread_label,
 };
+pub use fonts::Fonts;
 pub use format::TimeFormat;
 pub use media::{
     CacheKind, IMAGE_BUDGET_BYTES, LruImageCache, Media, MediaRef, MediaSource, MediaState,
@@ -63,7 +64,7 @@ pub use selection::{Pos, Selection};
 pub(crate) use text::plain_text_with_links;
 pub use view::{
     ClearSelection, CopySelection, ListData, ListOptions, ListStatus, MessageList,
-    MessageListEvent, SelectAll, init, with_list_frame_policy,
+    MessageListEvent, SelectAll, init, jump_control, with_list_frame_policy,
 };
 
 #[cfg(feature = "stories")]

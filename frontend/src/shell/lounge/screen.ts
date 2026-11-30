@@ -121,9 +121,24 @@ export interface SettingsChrome {
   showFooter(): () => void;
   /** Where the section portals its footer's content; null while the slot is not shown. */
   readonly footerTarget: HTMLElement | null;
+  /** A section's footer (unsaved changes) is showing: leaving the section must not drop what it holds. */
+  readonly hasFooter: boolean;
+  /** The footer was flagged by an attempt to leave: it says so (`footerFlagged`). */
+  readonly footerFlagged: boolean;
+  /**
+   * An attempt to leave while `hasFooter`: the footer shows "Careful — you have unsaved changes" and focus moves to
+   * its Save button.
+   */
+  flagFooter(): void;
 }
 
-export const NO_SETTINGS_CHROME: SettingsChrome = { showFooter: () => () => undefined, footerTarget: null };
+export const NO_SETTINGS_CHROME: SettingsChrome = {
+  showFooter: () => () => undefined,
+  footerTarget: null,
+  hasFooter: false,
+  footerFlagged: false,
+  flagFooter: () => undefined,
+};
 
 export const SettingsChromeContext = createContext<SettingsChrome>(NO_SETTINGS_CHROME);
 

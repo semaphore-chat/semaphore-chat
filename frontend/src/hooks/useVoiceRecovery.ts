@@ -4,6 +4,7 @@ import { useVoiceConnection } from './useVoiceConnection';
 import { useQuery } from '@tanstack/react-query';
 import { userControllerGetProfileOptions, livekitControllerGetConnectionInfoOptions } from '../api-client/@tanstack/react-query.gen';
 import { getSavedConnection, clearSavedConnection } from '../features/voice/voiceActions';
+import { setRecoveryPending } from '../data/voiceRecovery';
 import { logger } from '../utils/logger';
 
 /**
@@ -57,6 +58,9 @@ export function useVoiceRecovery() {
       logger.info('[VoiceRecovery] Attempting to recover connection:', savedConnection);
       setIsRecovering(true);
       setRecoveryError(null);
+      setRecoveryPending(
+        savedConnection.contextType === VoiceSessionType.Channel ? (savedConnection.channelId ?? null) : null,
+      );
 
       try {
         if (savedConnection.contextType === VoiceSessionType.Channel) {
@@ -95,6 +99,7 @@ export function useVoiceRecovery() {
         setRecoveryError(message);
       } finally {
         setIsRecovering(false);
+        setRecoveryPending(null);
       }
     };
 

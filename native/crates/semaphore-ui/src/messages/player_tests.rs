@@ -101,7 +101,6 @@ fn open(cx: &mut TestAppContext, rows: Vec<MessageRow>, with_players: bool) -> O
                 time: TimeFormat::fixed(NOW_MS),
                 scrollbar: false,
                 players,
-                ..ListOptions::default()
             },
             cx,
         )

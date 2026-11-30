@@ -24,6 +24,8 @@ interface Fake {
 export function matches(query: string, width: number): boolean {
   // The touch-device query (`data/touchFirst`): the fake is a mouse-and-keyboard device.
   if (query === '(hover: none) and (pointer: coarse)') return false;
+  // The OS colour scheme ("match system" in Settings > Appearance): the fake's device prefers dark.
+  if (query === '(prefers-color-scheme: dark)') return true;
   const px = '(\\d+(?:\\.\\d+)?)px';
   const below = new RegExp(`^not all and \\(min-width: ${px}\\)$`).exec(query);
   if (below) {

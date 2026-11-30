@@ -29,6 +29,7 @@ use semaphore_ui::composer::{Availability, Composer, ComposerConfig, DraftStore,
 use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, WidthRange, on_core_event};
 use semaphore_ui::messages::{
     ListData, ListOptions, ListPermissions, ListStatus, MessageList, ReplyPreview, TimeFormat,
+    jump_control,
 };
 use semaphore_ui::panel::PanelClock;
 use std::cell::RefCell;
@@ -440,9 +441,7 @@ impl ConversationPane {
                 ListOptions {
                     time,
                     scrollbar,
-                    follow_theme: true,
                     players: self.players.clone(),
-                    ..ListOptions::default()
                 },
                 cx,
             );
@@ -657,10 +656,15 @@ impl ConversationPane {
                 }
                 let detached = !self.core.at_live_edge(conversation);
                 if let Some(list) = &self.list {
+                    let was = list.read(cx).is_detached();
                     list.update(cx, |list, cx| {
                         list.set_detached(detached, cx);
                         list.set_status(ListStatus::Ready, cx);
                     });
+                    if list.read(cx).is_detached() != was {
+                        // The pane draws the jump control outside the list.
+                        cx.notify();
+                    }
                 }
                 // The divider's row may have just arrived.
                 if self
@@ -999,7 +1003,8 @@ impl Render for ConversationPane {
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
             });
         }
-        let pane = ChatPane::new("conversation-chat")
+        let jump = self.list.as_ref().and_then(|list| jump_control(list, cx));
+        let mut pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
             .composer(composer)
             // Toasts sit at the foot of the messages, above the composer.
@@ -1023,6 +1028,9 @@ impl Render for ConversationPane {
                     over.update(cx, |composer, cx| composer.set_dropping(inside, cx));
                 })
             });
+        if let Some(jump) = jump {
+            pane = pane.jump(jump);
+        }
         div()
             .id("conversation")
             .key_context("ConversationPane")

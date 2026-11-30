@@ -225,8 +225,8 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
               )
             }
             leftFooter={
-              // The user's own card stays at the left island's foot at compact and wide; a phone has none.
-              screen.place === 'community' && communityId !== null && range !== 'phone' ? <UserCardConnected /> : undefined
+              // The user's own card stays at the left island's foot at compact and wide (the inbox's too); a phone has none.
+              (screen.place === 'inbox' || communityId !== null) && range !== 'phone' ? <UserCardConnected /> : undefined
             }
             leftLabel={screen.place === 'community' ? 'Community' : 'Inbox'}
             centre={

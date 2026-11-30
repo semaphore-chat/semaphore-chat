@@ -622,7 +622,7 @@ export async function joinVoiceChannel(
   logger.info('[Voice] User:', user.id, user.displayName || user.username);
 
   try {
-    dispatch({ type: VoiceActionType.SetConnecting, payload: true });
+    dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId });
 
     logger.info('[Voice] Requesting LiveKit token...');
     // A 401 is handled by the API client's response interceptor, which

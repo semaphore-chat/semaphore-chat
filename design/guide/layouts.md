@@ -417,6 +417,14 @@ returns to the section. A section pins its unsaved-changes bar with
 only for the path it was asked on, and the section portals the bar's content
 into it, so the bar reads the section's context and goes when the section goes.
 
+The user's settings (`/settings`, `/settings/:section`, `UserSettingsScreen`) are
+the first real screen on it: Notifications (a draft, with the unsaved-changes
+bar), Appearance (applies as you go, no bar, as in Discord), Privacy and
+Sessions (both act at once). The nav's first row is Back, which leaves settings
+to where they were opened from (Escape does the same at compact and wide). Until
+the new shell has its own voice and video settings, a "Voice & video" row opens
+the old page's section (`/settings/voice`, a static path the old shell keeps).
+
 **What goes where**
 
 |Region|Goes here|Does not go here|
@@ -514,9 +522,63 @@ GPUI's `container_query`, the native `cqw`/`cqh`) fits it, and content with a
 fixed size larger than the stage is clipped rather than shrunk.
 Native stories `kit-stage-layout-sharing` and so on.
 
+## Single column
+
+For signing in, and for one short task before the app: a password reset, a
+first-run display name, accepting an invitation. There is one card, centred,
+and nothing else competes with it.
+
+```
+Phone                        Compact and wide
++-------------------+        +--------------------------------------+
+|  [ Brand ]        |        |                                      |
+|  Sign in          |        |        +--------------------+        |
+|  A line of lead   |        |        |  [ Brand ]         |        |
+|  [ Email        ] |        |        |  Sign in           |        |
+|  [ Password   ]   |        |        |  A line of lead    |        |
+|  [ Sign in      ] |        |        |  [ Email        ]  |        |
+|  Forgot password  |        |        |  [ Password    ]   |        |
++-------------------+        |        |  [ Sign in       ] |        |
+  (full width less the       |        |  Forgot password   |        |
+   frame's 16 px gutter)     |        +--------------------+        |
+                             |                                      |
+                             +--------------------------------------+
+```
+
+The tree is small: the kit `AppFrame` holds a scrolling region, the region
+holds the column, and the column is `<main>` holding one kit `Card` with
+`padding="lg"`. The scrolling region takes the height the frame leaves
+(`overflow-y: auto`); the column has `margin: auto`, so it is centred while it
+fits and scrolls from the top when it does not. The frame's gutter is the
+phone's side margin, so the card is full width there less 16 px a side.
+
+`width` picks the cap: `form` is 400 px, for one short form; `wide` is 560 px,
+for a form with a second column of short text beside it or a few fields more.
+The column carries `data-width` and is the screen's `main`, named by its `h1`,
+which `title` supplies. `data-kit-toast-anchor` sits on the scrolling region, so
+toasts appear at the bottom centre of the visible area even when the card is
+taller than it (or the keyboard is up). The region scrolls with the controls in
+it; keep long plain text out of `children`, since a keyboard reaches it only by
+tabbing to a control past it.
+
+- **`brand`** is above the title, in the heading text style: a wordmark, or the
+  instance's name.
+- **`lead`** is the line under the title, in secondary text.
+- **`children`** is the form or the short task. Keep it to one task. A second
+  task, or a long page, is a settings screen or a Sheet.
+- **`footer`** is a block at the foot of the card: "Forgot your password?", or
+  a link to register. It is optional.
+
+Do not put a dock, a call bar or a right island on this template: there is
+nothing to switch to before the app, and no conversation to give context to.
+A screen that needs them is one of the templates above.
+
+Stories: `kit-single-column--sign-in-form`, `kit-single-column--wide`,
+`kit-single-column--long-title`, `kit-single-column--overflowing-content`.
+
 ## A sheet over a screen
 
-The fourth arrangement is not a template of its own. It is the kit Sheet
+One more arrangement is not a template of its own. It is the kit Sheet
 opened over any template. Use it when the user picks from many things or does
 a longer side task that does not deserve a screen of its own: a list of all
 communities, an invite flow, a long picker. The screen behind is dimmed and
@@ -524,7 +586,7 @@ cannot be used until the Sheet closes.
 
 A Sheet is centred above the phone width and a bottom sheet on a phone. For
 what it holds and how it closes, see "Which overlay" and "Sheet" in
-[Components](components.md). The three templates above already use a Sheet for
+[Components](components.md). The templates above already use a Sheet for
 their right or side content, so you do not build that part yourself.
 
 Stories: `kit-sheet--all-communities`, `kit-sheet--phone`.
@@ -533,6 +595,7 @@ Stories: `kit-sheet--all-communities`, `kit-sheet--phone`.
 
 |The user is...|Use|
 |---|---|
+|Signing in, or doing one short task before the app|Single column|
 |In a conversation, or browsing a place with channels, rooms and members|Three islands|
 |Changing settings, in sections|Settings with side navigation|
 |Watching or presenting media, or in a call|The full stage|
@@ -603,6 +666,7 @@ The real entries so far, both at phone width only:
 |---|---|---|
 | `/community/:communityId` (`COMMUNITY_HOME_PATH`) | `CommunityHomeScreen` | The community's channels and rooms (left pane). |
 | `/community/:communityId/channel/:channelId` (`CHANNEL_CHAT_PATH`) | `ChannelChatScreen` | A text channel's chat (centre pane). The chat fixture's descriptor without `links`. `.../search` stays the old shell's, and so does a voice channel's route (below). |
+| `/settings`, `/settings/:section` (`USER_SETTINGS_PATH`, `USER_SETTINGS_SECTION_PATH`) | `UserSettingsScreen` | The user's settings on the `settings` template. `/settings/voice` stays the old shell's (`CLASSIC_STATIC_PATHS`) until U1b. |
 
 Four rules came with them:
 

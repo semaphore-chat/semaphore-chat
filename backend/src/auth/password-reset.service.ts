@@ -101,7 +101,7 @@ export class PasswordResetService {
     });
 
     const publicAppUrl = this.configService.get<string>('PUBLIC_APP_URL');
-    const resetUrl = `${publicAppUrl}/reset-password?token=${rawToken}`;
+    const resetUrl = `${publicAppUrl}/#/reset-password?token=${rawToken}`;
 
     // Fire-and-forget: never let mail-send latency or errors affect the HTTP
     // response — awaiting the SMTP round-trip here would make the

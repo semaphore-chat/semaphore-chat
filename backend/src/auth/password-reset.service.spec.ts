@@ -201,10 +201,12 @@ describe('PasswordResetService', () => {
         mockMailerService.sendPasswordResetEmail.mock.calls[0];
       expect(to).toBe('user@example.com');
       expect(resetUrl).toMatch(
-        /^https:\/\/chat\.example\.com\/reset-password\?token=[0-9a-f]{64}$/,
+        /^https:\/\/chat\.example\.com\/#\/reset-password\?token=[0-9a-f]{64}$/,
       );
       // The raw token in the link must hash to the value that was stored.
-      const rawToken = new URL(resetUrl).searchParams.get('token')!;
+      const rawToken = new URLSearchParams(
+        new URL(resetUrl).hash.split('?')[1],
+      ).get('token')!;
       expect(hashToken(rawToken)).toBe(createArgs.data.tokenHash);
     });
 

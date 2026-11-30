@@ -10,7 +10,7 @@
 
 use super::{HomeEvent, HomeScreen};
 use crate::kit::{Button, ButtonSize, IconButton, Paper, Variant, spacing, text};
-use crate::messages::palette::Fonts;
+use crate::messages::fonts::Fonts;
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;

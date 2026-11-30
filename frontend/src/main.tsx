@@ -9,6 +9,7 @@ import { configureApiClient } from "./api-client-config";
 import { settleOwedServerSignOut } from "./utils/serverSignOut";
 import { isElectron } from "./utils/platform";
 import { queryClient } from "./queryClient";
+import { pathLinkToHash } from "./utils/pathLinkToHash";
 
 // Configure the generated API client (auth interceptors, base URL)
 configureApiClient();
@@ -41,6 +42,13 @@ if (!isElectron()) {
     .catch((error) => {
       console.error("Failed to register service worker:", error);
     });
+}
+
+// Old password-reset emails link to /reset-password?token=...; HashRouter
+// would ignore that path, so move it into the hash before rendering.
+const hashUrl = pathLinkToHash(window.location);
+if (hashUrl) {
+  history.replaceState(null, "", hashUrl);
 }
 
 createRoot(document.getElementById("root")!).render(

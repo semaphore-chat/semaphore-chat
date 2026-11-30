@@ -49,6 +49,8 @@ export interface CallVideo {
    * does for one: each watched tile, and a watched camera that is turned off (no tile, still watched).
    */
   stopWatching(): void;
+  /** Stop watching one share or camera (only that identity's), as the classic stage tile's stop button does. */
+  stopWatchingTile(tile: Pick<CallVideoTile, 'identity' | 'kind'>): void;
 }
 
 /** The events that change which tiles exist or what they show. */
@@ -166,6 +168,16 @@ export function useCallVideo(): CallVideo | null {
     for (const identity of watchingScreenShares) stopWatchingScreenShare?.(identity);
     for (const identity of watchingCameras) stopWatchingCamera?.(identity);
   }, [watchingScreenShares, watchingCameras, stopWatchingScreenShare, stopWatchingCamera]);
+  const stopWatchingTile = useCallback(
+    (tile: Pick<CallVideoTile, 'identity' | 'kind'>) => {
+      if (tile.kind === 'screen') stopWatchingScreenShare?.(tile.identity);
+      else stopWatchingCamera?.(tile.identity);
+    },
+    [stopWatchingScreenShare, stopWatchingCamera],
+  );
 
-  return useMemo(() => (room ? { tiles, watch, stopWatching } : null), [room, tiles, watch, stopWatching]);
+  return useMemo(
+    () => (room ? { tiles, watch, stopWatching, stopWatchingTile } : null),
+    [room, tiles, watch, stopWatching, stopWatchingTile],
+  );
 }

@@ -74,6 +74,15 @@
  *       the Lounge must not fetch LiveKit; only the call surface or the classic
  *       call code may. Prints the sizes of the lounge chunks it found.
  *
+ *   (f) The Lounge's sign-in screen (shell/loungeAuthChunk -> shell/lounge/auth/
+ *       LoungeAuthRoot) is its own lazy chunk, apart from the signed-in shell's:
+ *       the marker "semaphore-lounge-auth" appears in exactly one asset, that
+ *       asset is not eager, and it is not the LoungeRoot chunk. Its static import
+ *       graph (dynamic import() is a lazy boundary) contains neither the
+ *       LoungeRoot chunk nor livekit-client: signing in must not preload the app
+ *       shell or LiveKit. And index.html references no kit font file: the sign-in
+ *       screen's kit theme keeps the kit's fonts out of the first load.
+ *
  * Usage: pnpm run check:bundle-budget   (after pnpm run build)
  */
 import { readFileSync, existsSync, readdirSync } from "node:fs";
@@ -383,6 +392,81 @@ if (existsSync(ASSETS_DIR)) {
       `[check-bundle-budget] Call surface is its own lazy chunk (assets/${surface[0]}, ${kb(surface[0])}); ` +
         `new shell ${root.map((f) => `assets/${f} (${kb(f)})`).join(", ")} does not import LiveKit statically — good.`
     );
+  }
+}
+
+// --- (f) the Lounge's sign-in chunk is its own lazy chunk, apart from the signed-in shell ---
+{
+  const AUTH_MARKER = "semaphore-lounge-auth";
+  const LOUNGE_MARKER = "semaphore-lounge-root";
+  const KIT_FONT_FILE = /(bricolage-grotesque|figtree)[^"']*\.woff2?/i;
+  const strip = (ref) => ref.replace(/^\.?\//, "");
+  const eager = new Set(
+    [
+      ...scriptSrcs,
+      ...[...indexHtml.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*\bhref="([^"]+)"/g)].map((m) => m[1]),
+    ].map((ref) => strip(ref).replace(/^assets\//, "")),
+  );
+  const js = (existsSync(ASSETS_DIR) ? readdirSync(ASSETS_DIR) : []).filter((f) => f.endsWith(".js"));
+  const read = (f) => readFileSync(join(ASSETS_DIR, f), "utf-8");
+  const auth = js.filter((f) => read(f).includes(AUTH_MARKER));
+  const root = js.filter((f) => read(f).includes(LOUNGE_MARKER));
+  const livekit = js.filter((f) => read(f).includes(LIVEKIT_CHUNK_MARKER));
+  const kb = (f) => `${(read(f).length / 1024).toFixed(1)} KB`;
+  let ok = true;
+  const report = (message) => {
+    console.error(`[check-bundle-budget] ${message}`);
+    ok = false;
+    hadFailure = true;
+  };
+
+  if (auth.length !== 1) {
+    report(
+      `Expected the Lounge sign-in screen ("${AUTH_MARKER}") in exactly one chunk, found ${auth.length}: ` +
+        `${auth.join(", ") || "none"}. It is reached only through shell/loungeAuthChunk.ts's import().`
+    );
+  } else {
+    if (eager.has(auth[0])) {
+      report(`The Lounge sign-in chunk assets/${auth[0]} is loaded on every page: signing in must be lazy.`);
+    }
+    if (root.includes(auth[0])) {
+      report(
+        `The Lounge sign-in screen is inside the signed-in shell's chunk (assets/${auth[0]}): ` +
+          `it must be its own lazy chunk, and the shell must not load on /login.`
+      );
+    }
+    // Every chunk the sign-in chunk loads with it: its static imports, theirs, and so on (a dynamic
+    // `import("./x.js")` is a lazy boundary and is not followed).
+    const STATIC_IMPORT = /(?:\bfrom|\bimport)\s*["']\.\/([^"']+\.js)["']/g;
+    const via = new Map([[auth[0], null]]);
+    const queue = [auth[0]];
+    while (queue.length > 0) {
+      const at = queue.shift();
+      for (const [, next] of read(at).matchAll(STATIC_IMPORT)) {
+        if (via.has(next) || !js.includes(next)) continue;
+        via.set(next, at);
+        queue.push(next);
+      }
+    }
+    for (const target of [...livekit, ...root]) {
+      if (target === auth[0] || !via.has(target)) continue;
+      const path = [];
+      for (let at = target; at !== null; at = via.get(at)) path.unshift(`assets/${at}`);
+      const what = livekit.includes(target) ? "the livekit-client chunk" : "the signed-in shell's chunk";
+      report(`The Lounge sign-in chunk loads ${what} statically: ${path.join(" → ")}.`);
+    }
+    if (ok) {
+      console.log(
+        `[check-bundle-budget] Lounge sign-in chunk assets/${auth[0]} (${kb(auth[0])}) is lazy and ` +
+          `loads ${via.size - 1} chunks statically; none is the signed-in shell or livekit-client — good.`
+      );
+    }
+  }
+
+  if (KIT_FONT_FILE.test(indexHtml)) {
+    report(`dist/index.html references a kit font file (${indexHtml.match(KIT_FONT_FILE)[0]}).`);
+  } else if (ok) {
+    console.log("[check-bundle-budget] index.html references no kit font file — good.");
   }
 }
 

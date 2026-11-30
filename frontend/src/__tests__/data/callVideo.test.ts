@@ -1,6 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
 import type { RemoteParticipant } from 'livekit-client';
-import { callVideoTiles } from '../../data/callVideo';
+
+const voice = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  actions: {} as Record<string, unknown>,
+}));
+vi.mock('../../hooks/useVoiceConnection', () => ({
+  useVoiceConnection: () => ({ state: voice.state, actions: voice.actions }),
+}));
+vi.mock('../../hooks/useSpeaking', () => ({
+  useSpeaking: () => ({ speakingMap: new Map<string, boolean>(), isSpeaking: () => false }),
+}));
+
+import { callVideoTiles, useCallVideo } from '../../data/callVideo';
 
 const track = { attach: (e: HTMLMediaElement) => e, detach: (e: HTMLMediaElement) => e };
 
@@ -58,5 +71,34 @@ describe('callVideoTiles', () => {
     );
     expect(tiles[0]).toMatchObject({ name: 'a', watched: false, track, speaking: true });
     expect(tiles[1]).toMatchObject({ name: 'bo', watched: true, track: null, speaking: false });
+  });
+});
+
+describe('useCallVideo stopWatchingTile', () => {
+  it('stopWatchingTile stops only that share or camera', () => {
+    const stopWatchingScreenShare = vi.fn();
+    const stopWatchingCamera = vi.fn();
+    const room = { remoteParticipants: new Map(), on: vi.fn(), off: vi.fn() };
+    voice.state = {
+      isConnected: true,
+      room,
+      watchingCameras: new Set(['cam']),
+      watchingScreenShares: new Set(['scr']),
+    };
+    voice.actions = {
+      watchScreenShare: vi.fn(),
+      watchCamera: vi.fn(),
+      stopWatchingScreenShare,
+      stopWatchingCamera,
+    };
+    const { result } = renderHook(() => useCallVideo());
+
+    result.current!.stopWatchingTile({ identity: 'scr', kind: 'screen' });
+    expect(stopWatchingScreenShare).toHaveBeenCalledWith('scr');
+    expect(stopWatchingCamera).not.toHaveBeenCalled();
+
+    result.current!.stopWatchingTile({ identity: 'cam', kind: 'camera' });
+    expect(stopWatchingCamera).toHaveBeenCalledWith('cam');
+    expect(stopWatchingScreenShare).toHaveBeenCalledTimes(1);
   });
 });

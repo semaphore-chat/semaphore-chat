@@ -76,6 +76,7 @@ if [ "${1:-}" != --inner ]; then
     -v "$(native_cache_mount "${NATIVE_GRADLE_CACHE:-semaphore-android-gradle}" /cache/gradle)" \
     -v semaphore-android-home:/cache/home \
     -e "CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}" \
+    -e "CI=${CI:-false}" \
     -e "ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "$@"

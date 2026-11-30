@@ -50,7 +50,7 @@ export default defineConfig({
       // Anchored at e2e/: Playwright matches these against the absolute path,
       // so a bare /voice\// also matched every spec in a checkout whose
       // directory name ends in "voice" (e.g. a semaphore-chat-wt-voice worktree).
-      testIgnore: [/auth\.spec\.ts/, /\/e2e\/voice\//],
+      testIgnore: [/\/e2e\/auth\.spec\.ts$/, /\/e2e\/voice\//],
     },
 
     // Token delivery on Firefox, whose page script can send what Chromium's
@@ -68,7 +68,7 @@ export default defineConfig({
     {
       name: 'auth-tests',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: /auth\.spec\.ts/,
+      testMatch: /\/e2e\/auth\.spec\.ts$/,
     },
 
     // Voice tests — real LiveKit + fake media. Each participant launches its own

@@ -13,6 +13,15 @@ use std::cell::RefCell;
 use std::prelude::v1::test;
 use std::rc::Rc;
 
+const MEMBER: ListPermissions = ListPermissions {
+    reply: true,
+    react: true,
+    threads: true,
+    pin: false,
+    unpin: false,
+    remove_any: false,
+};
+
 const MODERATOR: ListPermissions = ListPermissions {
     reply: true,
     react: true,
@@ -197,6 +206,218 @@ fn a_moderator_removes_someone_elses_message_with_a_reason(cx: &mut TestAppConte
         message_id: id(1),
         reason: Some("spam".into())
     }));
+}
+
+fn has_id(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update(|window, _| window.try_find(id).is_some())
+}
+
+fn label_of(cx: &mut VisualTestContext, id: &'static str) -> Option<String> {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update(|window, _| window.find(id).label().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+fn the_menu_shows_the_actions_the_permissions_allow(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    let open_menu = |view: &Entity<MessageList>, seq, cx: &mut VisualTestContext| {
+        view.update(cx, |list, cx| {
+            list.open_menu(seq, point(px(320.), px(60.)), cx)
+        });
+        draw(cx);
+    };
+
+    // A member on someone else's message: reply, thread, reaction and copy.
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    open_menu(&view, 1, cx);
+    for id in [
+        "message-menu-reply",
+        "message-menu-thread",
+        "message-menu-react",
+        "message-menu-copy",
+    ] {
+        assert!(has_id(cx, id), "{id}");
+    }
+    for id in [
+        "message-menu-edit",
+        "message-menu-pin",
+        "message-menu-delete",
+    ] {
+        assert!(!has_id(cx, id), "{id} is not offered");
+    }
+    assert_eq!(
+        label_of(cx, "message-menu-copy").as_deref(),
+        Some("Copy text")
+    );
+    view.update(cx, |list, cx| list.close_menu(cx));
+
+    // Their own message: Edit and Delete as well.
+    open_menu(&view, 2, cx);
+    assert!(has_id(cx, "message-menu-edit"));
+    assert_eq!(
+        label_of(cx, "message-menu-delete").as_deref(),
+        Some("Delete message")
+    );
+    view.update(cx, |list, cx| list.close_menu(cx));
+
+    // A moderator on someone else's message: pin, and Remove in place of Delete.
+    view.update(cx, |list, cx| list.set_permissions(MODERATOR, cx));
+    open_menu(&view, 1, cx);
+    assert_eq!(
+        label_of(cx, "message-menu-pin").as_deref(),
+        Some("Pin message")
+    );
+    assert_eq!(
+        label_of(cx, "message-menu-delete").as_deref(),
+        Some("Remove message")
+    );
+    assert!(!has_id(cx, "message-menu-edit"));
+    assert!(has_id(cx, "message-menu-copy"));
+}
+
+#[gpui_kit::test]
+fn a_phone_opens_the_actions_in_the_kit_sheet(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (view, cx, _) = open(cx);
+    cx.simulate_resize(size(px(380.), px(700.)));
+    draw(cx);
+    draw(cx);
+    view.update(cx, |list, cx| list.open_menu(1, Point::default(), cx));
+    draw(cx);
+    assert!(
+        cx.update(|window, _| window.try_find("sheet-panel").is_some()),
+        "the kit sheet"
+    );
+    assert_eq!(
+        label_of(cx, "sheet-panel").as_deref(),
+        Some("Message actions")
+    );
+    assert!(
+        cx.update(|window, _| window
+            .try_find(ElementId::NamedInteger("quick-reaction".into(), 0))
+            .is_some()),
+        "the quick reactions stay"
+    );
+    for id in [
+        "message-menu-reply",
+        "message-menu-thread",
+        "message-menu-react",
+        "message-menu-pin",
+        "message-menu-copy",
+        "message-menu-delete",
+    ] {
+        assert!(has_id(cx, id), "{id}");
+    }
+
+    cx.update(|window, cx| window.click("sheet-close", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |view, _| view.menu_open()), None);
+}
+
+/// A window with the kit's behaviour host, as the app's root has: the dialog's layer returns
+/// focus to what had it.
+struct HostedList {
+    list: Entity<MessageList>,
+}
+
+impl Render for HostedList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::BehaviourRoot::new(self.list.clone())
+    }
+}
+
+fn open_hosted(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<MessageList>,
+    &mut VisualTestContext,
+    Rc<RefCell<Vec<MessageListEvent>>>,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let list = cx.new(|cx| {
+            let mut list = MessageList::new(
+                ListData {
+                    me_id: fixture::me().id,
+                    rows: rows(),
+                    replies: Default::default(),
+                    status: ListStatus::Ready,
+                },
+                Rc::new(NoMedia),
+                ListOptions {
+                    time: TimeFormat::fixed(NOW_MS),
+                    scrollbar: false,
+                    ..ListOptions::default()
+                },
+                cx,
+            );
+            list.set_permissions(MODERATOR, cx);
+            list
+        });
+        HostedList { list }
+    });
+    let view = host.read_with(cx, |host, _| host.list.clone());
+    draw(cx);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &MessageListEvent, _| {
+            sink.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    (view, cx, events)
+}
+
+fn focus_list(view: &Entity<MessageList>, cx: &mut VisualTestContext) {
+    let handle = view.read_with(cx, |view, _| view.focus_handle().clone());
+    cx.update(|window, cx| window.focus(&handle, cx));
+}
+
+#[gpui_kit::test]
+fn the_remove_dialog_cancels_and_confirms_and_focus_returns(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (view, cx, events) = open_hosted(cx);
+    let open = |view: &Entity<MessageList>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |list, cx| list.open_remove_dialog(1, window, cx)));
+        draw(cx);
+        draw(cx);
+    };
+
+    focus_list(&view, cx);
+    open(&view, cx);
+    assert!(view.read_with(cx, |view, _| view.remove_dialog_open()));
+    assert!(!list_is_focused(&view, cx), "the dialog holds focus");
+
+    cx.update(|window, cx| window.click("remove-cancel", cx));
+    draw(cx);
+    draw(cx);
+    assert!(!view.read_with(cx, |view, _| view.remove_dialog_open()));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| !matches!(event, MessageListEvent::Delete { .. })),
+        "cancel removes nothing"
+    );
+    assert!(list_is_focused(&view, cx), "focus comes back to the list");
+
+    focus_list(&view, cx);
+    open(&view, cx);
+    cx.update(|window, cx| window.click("remove-confirm", cx));
+    draw(cx);
+    draw(cx);
+    assert!(!view.read_with(cx, |view, _| view.remove_dialog_open()));
+    assert!(events.borrow().contains(&MessageListEvent::Delete {
+        message_id: id(1),
+        reason: None
+    }));
+    assert!(list_is_focused(&view, cx), "focus comes back after Remove");
 }
 
 #[gpui_kit::test]

@@ -1,0 +1,499 @@
+/**
+ * The Lounge voice room (shell/lounge/screens/room): what each mode shows, that nothing joins by itself, the
+ * join controls by permission, the tiles' media lifetime, the controls (and when they register with the frame),
+ * and the People Sheet.
+ *
+ * Real: the kit, `roomMode`, `stageTiles`, `useJoinVoiceRoom`, the room's components. Fake: the voice connection
+ * (state and actions), the people, the call bar model, permissions and the media (tracks are spies).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { VoiceSessionType, type VoiceState } from '../../../contexts/VoiceContext';
+import type { VoiceRoomPeople, VoiceRoomPerson } from '../../../data/voiceRoom';
+import type { CallVideo, CallVideoTrack } from '../../../data/callVideo';
+
+const m = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  joinVoiceChannel: vi.fn(),
+  leaveVoiceChannel: vi.fn(),
+  toggleVideo: vi.fn(),
+  toggleScreenShare: vi.fn(),
+  people: {} as unknown,
+  remote: null as unknown,
+  localCamera: null as unknown,
+  localScreen: null as unknown,
+  model: null as unknown,
+  can: { connect: true, speak: true } as Record<string, boolean>,
+  publish: { canVideo: true, canShare: true },
+  watch: vi.fn(),
+  stopWatching: vi.fn(),
+  stopWatchingTile: vi.fn(),
+}));
+
+vi.mock('../../../hooks/useVoiceConnection', () => ({
+  useVoiceConnection: () => ({
+    state: m.state,
+    actions: {
+      joinVoiceChannel: m.joinVoiceChannel,
+      leaveVoiceChannel: m.leaveVoiceChannel,
+      toggleVideo: m.toggleVideo,
+      toggleScreenShare: m.toggleScreenShare,
+    },
+  }),
+}));
+vi.mock('../../../data/voiceRoom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/voiceRoom')>()),
+  useVoiceRoomPeople: () => m.people,
+}));
+vi.mock('../../../data/voiceStage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../data/voiceStage')>();
+  const { useState: useS } = await import('react');
+  return {
+    ...actual,
+    useVoiceStage: () => {
+      const [focusId, setFocus] = useS<string | null>(null);
+      return {
+        ...actual.stageTiles({
+          people: m.people as VoiceRoomPeople,
+          remote: m.remote as Pick<CallVideo, 'tiles'> | null,
+          local: { camera: m.localCamera as CallVideoTrack | null, screen: m.localScreen as CallVideoTrack | null },
+          youId: 'me',
+          focusId,
+        }),
+        people: m.people,
+        watch: m.watch,
+        stopWatchingTile: m.stopWatchingTile,
+        focusId,
+        setFocus,
+      };
+    },
+  };
+});
+vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => m.model }));
+vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => false }));
+vi.mock('../../../hooks/useLocalMediaState', () => ({
+  useLocalMediaState: () => ({ isCameraEnabled: false, isScreenShareEnabled: false, isMicrophoneEnabled: true }),
+}));
+vi.mock('../../../hooks/useVoicePublishPermissions', () => ({ useVoicePublishPermissions: () => m.publish }));
+vi.mock('../../../hooks/useChannelPermissions', () => ({
+  useChannelPermissions: () => ({ can: (capability: string) => m.can[capability] ?? true }),
+}));
+vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
+vi.mock('../../../hooks/useSound', () => ({ playSound: vi.fn(), Sounds: { error: 'error' } }));
+vi.mock('../../../utils/logger', () => ({
+  logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+const channel = vi.hoisted(() => ({
+  value: {
+    id: 'vc-1',
+    name: 'Squad Up',
+    communityId: 'c-1',
+    type: 'VOICE',
+    isPrivate: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  } as unknown,
+}));
+vi.mock('../../../shell/lounge/screens/chat/channelTitle', () => ({
+  useRouteChannel: () => ({ channel: channel.value, loaded: true, status: 'success', error: null, refetch: () => {} }),
+}));
+
+import { AppFrame } from '../../../kit';
+import { setRecoveryPending } from '../../../data/voiceRecovery';
+import { NO_STAGE_CHROME, StageChromeContext } from '../../../shell/lounge/screen';
+import VoiceRoom from '../../../shell/lounge/screens/room/VoiceRoom';
+import { fakeCallBarModel, fakeTile } from '../../../stories/fixtures/callBarFixtures';
+import { createFakeElectronAPI } from '../../test-utils/fakeElectronAPI';
+import { setElectronAPIOverride } from '../../../utils/electronBridge';
+import { renderWithKit } from '../../test-utils/renderWithKit';
+
+const PARAMS = { communityId: 'c-1', channelId: 'vc-1' };
+
+const person = (id: string, name: string, extra: Partial<VoiceRoomPerson> = {}): VoiceRoomPerson => ({
+  id,
+  name,
+  avatarFileId: null,
+  deafened: false,
+  serverMuted: false,
+  ...extra,
+});
+
+function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {}): VoiceRoomPeople {
+  return {
+    people: list,
+    users: [],
+    count: list.length,
+    speaking: new Set(),
+    youAreHere: false,
+    localIdentity: 'me',
+    status: 'success',
+    isLoading: false,
+    error: null,
+    ...extra,
+  };
+}
+
+function voiceState(extra: Partial<VoiceState>): Record<string, unknown> {
+  return {
+    isConnected: false,
+    isConnecting: false,
+    contextType: VoiceSessionType.Channel,
+    currentChannelId: null,
+    connectingChannelId: null,
+    currentDmGroupId: null,
+    channelName: null,
+    dmGroupName: null,
+    reconnect: null,
+    room: null,
+    ...extra,
+  };
+}
+
+const IN_ROOM = { isConnected: true, currentChannelId: 'vc-1', channelName: 'Squad Up' } as const;
+
+function track(): CallVideoTrack & { attach: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> } {
+  return {
+    attach: vi.fn((element: HTMLMediaElement) => element),
+    detach: vi.fn((element: HTMLMediaElement) => element),
+    stop: vi.fn(),
+  };
+}
+
+function roomTree(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME) {
+  return (
+    <StageChromeContext value={chrome}>
+      <AppFrame>
+        <VoiceRoom params={PARAMS} />
+      </AppFrame>
+    </StageChromeContext>
+  );
+}
+
+function renderRoom(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME): ReturnType<typeof renderWithKit> {
+  return renderWithKit(roomTree(chrome));
+}
+
+function setDisplayMedia(on: boolean) {
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: on ? { getDisplayMedia: vi.fn() } : {},
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.state = voiceState({});
+  m.people = peopleOf([person('u-1', 'dropbear'), person('u-2', 'pri')]);
+  m.remote = null;
+  m.localCamera = null;
+  m.localScreen = null;
+  m.model = fakeCallBarModel();
+  m.can = { connect: true, speak: true };
+  m.publish = { canVideo: true, canShare: true };
+  m.joinVoiceChannel.mockResolvedValue(undefined);
+  m.toggleVideo.mockResolvedValue(undefined);
+  m.toggleScreenShare.mockResolvedValue(undefined);
+  setDisplayMedia(true);
+  setRecoveryPending(null);
+});
+afterEach(() => {
+  act(() => setRecoveryPending(null));
+});
+
+describe('arriving on the room you are in', () => {
+  it.each([
+    ['connected', { ...IN_ROOM }],
+    ['connecting', { isConnecting: true, currentChannelId: 'vc-1', connectingChannelId: 'vc-1', channelName: 'Squad Up' }],
+    ['reconnecting', { ...IN_ROOM, reconnect: { attempt: 2, maxAttempts: 5, nextRetryAt: 0 } }],
+  ])('shows the call and calls joinVoiceChannel zero times (%s)', async (_name, state) => {
+    m.state = voiceState(state as Partial<VoiceState>);
+    if (_name === 'reconnecting') m.model = fakeCallBarModel({ phase: 'reconnecting', reconnectAttempt: 2 });
+    if (_name === 'connecting') m.model = fakeCallBarModel({ phase: 'connecting' });
+    m.people = peopleOf([person('me', 'you'), person('u-1', 'dropbear')], { youAreHere: _name !== 'connecting' });
+    renderRoom();
+    expect(await screen.findByTestId('lounge-room-stage')).toBeInTheDocument();
+    expect(screen.queryByTestId('lounge-room-prejoin')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Join room' })).toBeNull();
+    expect(m.joinVoiceChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe('before joining', () => {
+  it('names the room, who is here, and shows their avatars', () => {
+    renderRoom();
+    expect(screen.getByRole('heading', { name: 'Squad Up' })).toBeInTheDocument();
+    expect(screen.getByText('2 here')).toBeInTheDocument();
+    const stage = screen.getByTestId('lounge-room-prejoin');
+    expect(within(stage).getByRole('group', { name: 'dropbear' })).toBeInTheDocument();
+    expect(within(stage).getByRole('group', { name: 'pri' })).toBeInTheDocument();
+  });
+
+  it("says nobody is here when it is empty", () => {
+    m.people = peopleOf([]);
+    renderRoom();
+    expect(screen.getByText("Nobody's here yet")).toBeInTheDocument();
+  });
+
+  it('Join joins once; a double click joins once', async () => {
+    let finish: () => void = () => {};
+    m.joinVoiceChannel.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    renderRoom();
+    const join = screen.getByRole('button', { name: 'Join room' });
+    fireEvent.click(join);
+    fireEvent.click(join);
+    expect(m.joinVoiceChannel).toHaveBeenCalledTimes(1);
+    expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, '2026-01-01T00:00:00.000Z', undefined);
+    await act(async () => finish());
+  });
+
+  it('Join muted joins with startMuted', async () => {
+    renderRoom();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Join muted' }));
+    });
+    expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, expect.any(String), { startMuted: true });
+  });
+
+  it('moves focus to the mic when the join lands and the call view replaces the pre-join', async () => {
+    const view = renderRoom();
+    await view.user.click(screen.getByRole('button', { name: 'Join room' }));
+    // The mocked connection tells the room nothing on its own: the provider's re-render is this rerender.
+    m.state = voiceState({ ...IN_ROOM });
+    m.people = peopleOf([person('me', 'you'), person('u-2', 'pri')], { youAreHere: true });
+    view.rerender(roomTree());
+    const mic = await screen.findByRole('button', { name: 'Mute' });
+    await waitFor(() => expect(mic).toHaveFocus());
+  });
+
+  it('rejoining after a reload disables Join', () => {
+    setRecoveryPending('vc-1');
+    renderRoom();
+    expect(screen.getByRole('button', { name: 'Join room' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Join muted' })).toBeDisabled();
+    expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
+    expect(screen.queryByTestId('lounge-room-stage')).toBeNull();
+  });
+
+  it('says where Join moves you from when your call is elsewhere', () => {
+    m.state = voiceState({ isConnected: true, currentChannelId: 'vc-9', channelName: 'Movie Night' });
+    renderRoom();
+    expect(screen.getByText('Joining moves you from Movie Night')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join room' })).toBeEnabled();
+    expect(screen.queryByTestId('lounge-room-stage')).toBeNull();
+  });
+
+  describe('permissions', () => {
+    it('full: Join room and Join muted', () => {
+      renderRoom();
+      expect(screen.getByRole('button', { name: 'Join room' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Join muted' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Listen in' })).toBeNull();
+    });
+
+    it('listen-only: Listen in, which joins muted', async () => {
+      m.can = { connect: true, speak: false };
+      renderRoom();
+      expect(screen.queryByRole('button', { name: 'Join room' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Join muted' })).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Listen in' }));
+      });
+      expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, expect.any(String), { startMuted: true });
+    });
+
+    it('none: the reason and no button', () => {
+      m.can = { connect: false, speak: false };
+      renderRoom();
+      expect(screen.getByText("You can't join this room")).toBeInTheDocument();
+      expect(within(screen.getByTestId('lounge-room-prejoin').closest('main, div') as HTMLElement).queryByRole('button', { name: /Join|Listen/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Join|Listen/ })).toBeNull();
+    });
+  });
+});
+
+describe('in the call', () => {
+  beforeEach(() => {
+    m.state = voiceState({ ...IN_ROOM });
+    m.people = peopleOf([person('me', 'you'), person('u-1', 'dropbear'), person('u-2', 'pri')], { youAreHere: true });
+  });
+
+  it('shows the header with the room, how many are here and "You\'re here"', () => {
+    renderRoom();
+    expect(screen.getByRole('heading', { name: 'Squad Up' })).toBeInTheDocument();
+    expect(screen.getByText('3 here')).toBeInTheDocument();
+    expect(screen.getByText("You're here")).toBeInTheDocument();
+  });
+
+  it('leaving the stage detaches every <video> it attached; the watch state is unchanged', () => {
+    const share = track();
+    const cam = track();
+    m.remote = {
+      tiles: [
+        fakeTile({ watched: true, track: share }),
+        fakeTile({ id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera', watched: true, track: cam }),
+      ],
+    };
+    const { unmount } = renderRoom();
+    expect(share.attach).toHaveBeenCalledTimes(1);
+    expect(cam.attach).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('video')).toHaveLength(2);
+    unmount();
+    expect(share.detach).toHaveBeenCalledTimes(1);
+    expect(share.detach).toHaveBeenCalledWith(share.attach.mock.calls[0][0]);
+    expect(cam.detach).toHaveBeenCalledTimes(1);
+    expect(m.watch).not.toHaveBeenCalled();
+    expect(m.stopWatchingTile).not.toHaveBeenCalled();
+    expect(m.stopWatching).not.toHaveBeenCalled();
+  });
+
+  it('your own camera attaches the local track and detaches on unmount, never stopping it', () => {
+    const mine = track();
+    m.localCamera = mine;
+    const { unmount } = renderRoom();
+    expect(mine.attach).toHaveBeenCalledTimes(1);
+    const video = mine.attach.mock.calls[0][0] as HTMLVideoElement;
+    expect(getComputedStyle(video).transform).toBe('scaleX(-1)');
+    unmount();
+    expect(mine.detach).toHaveBeenCalledWith(video);
+    expect(mine.stop).not.toHaveBeenCalled();
+  });
+
+  it('offers a share with a Watch action that watches it and puts it on stage', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
+    m.remote = { tiles: [fakeTile({ watched: false })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: "Watch dropbear's screen" }));
+    expect(m.watch).toHaveBeenCalledWith({ identity: 'u-drop', kind: 'screen' });
+    // A share is put on stage once watched: it is the focus tile now, with Stop watching offered after it arrives.
+    expect(within(screen.getByTestId('lounge-room-stage')).getByRole('group', { name: "dropbear's screen" })).toBeInTheDocument();
+  });
+
+  it("offers a published camera you aren't watching on the person's avatar, and Watch subscribes it", async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-2', 'pri')], { youAreHere: true });
+    // stageTiles turns an unwatched published camera into an avatar tile with `offered: true`.
+    m.remote = { tiles: [fakeTile({ id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera', watched: false })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: "Watch pri's camera" }));
+    expect(m.watch).toHaveBeenCalledWith({ identity: 'u-2', kind: 'camera' });
+  });
+
+  it('a watched strip tile is pressable and sets the focus; the focused one has Stop watching', async () => {
+    const share = track();
+    const cam = track();
+    m.remote = {
+      tiles: [
+        fakeTile({ watched: true, track: share }),
+        fakeTile({ id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera', watched: true, track: cam }),
+      ],
+    };
+    const { user } = renderRoom();
+    // The share is the focus by default; pri's camera is in the strip.
+    const strip = screen.getByTestId('lounge-room-strip');
+    await user.click(within(strip).getByRole('button', { name: 'Show pri on stage' }));
+    // Now pri's camera is on stage with Stop watching, and the share moved to the strip.
+    await user.click(within(screen.getByTestId('lounge-room-stage')).getByRole('button', { name: 'Stop watching' }));
+    expect(m.stopWatchingTile).toHaveBeenCalledWith({ identity: 'u-2', kind: 'camera' });
+  });
+
+  it('marks deafened and server-muted people on their tiles', () => {
+    m.people = peopleOf(
+      [person('me', 'you'), person('u-1', 'dropbear', { deafened: true }), person('u-2', 'pri', { serverMuted: true })],
+      { youAreHere: true },
+    );
+    renderRoom();
+    const stage = screen.getByTestId('lounge-room-stage');
+    expect(within(stage).getByLabelText('Deafened')).toBeInTheDocument();
+    expect(within(stage).getByLabelText('Server muted')).toBeInTheDocument();
+  });
+
+  describe('the controls', () => {
+    it('are mic, Deafen, camera, share and Leave', async () => {
+      const { user } = renderRoom();
+      const controls = screen.getByTestId('lounge-room-controls');
+      expect(within(controls).getByRole('button', { name: 'Mute' })).toBeInTheDocument();
+      expect(within(controls).getByRole('button', { name: 'Deafen' })).toBeInTheDocument();
+      expect(within(controls).getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
+      expect(within(controls).getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+      await user.click(within(controls).getByRole('button', { name: 'Turn camera on' }));
+      expect(m.toggleVideo).toHaveBeenCalledTimes(1);
+      await user.click(within(controls).getByRole('button', { name: 'Share your screen' }));
+      expect(m.toggleScreenShare).toHaveBeenCalledTimes(1);
+    });
+
+    it('Leave leaves; during a reconnect it is the bar\'s cancel', async () => {
+      const leave = vi.fn();
+      const cancel = vi.fn();
+      m.model = fakeCallBarModel({ actions: { leave, cancel } });
+      const first = renderRoom();
+      await first.user.click(screen.getByRole('button', { name: 'Leave call' }));
+      expect(leave).toHaveBeenCalledTimes(1);
+      first.unmount();
+      m.state = voiceState({ ...IN_ROOM, reconnect: { attempt: 1, maxAttempts: 5, nextRetryAt: 0 } });
+      m.model = fakeCallBarModel({ phase: 'reconnecting', reconnectAttempt: 1, actions: { leave, cancel } });
+      const second = renderRoom();
+      expect(screen.getByText('Reconnecting (1)…')).toBeInTheDocument();
+      await second.user.click(screen.getByRole('button', { name: 'Leave call' }));
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides Share in the desktop app on X11/macOS/Windows, whose source picker is classic', () => {
+      setElectronAPIOverride(createFakeElectronAPI({ getDesktopSources: vi.fn() }));
+      renderRoom();
+      expect(screen.queryByRole('button', { name: /Share your screen|Stop sharing/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
+    });
+
+    it('hides Share without getDisplayMedia', () => {
+      setDisplayMedia(false);
+      renderRoom();
+      expect(screen.queryByRole('button', { name: /Share your screen|Stop sharing/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
+    });
+
+    it('hides Share without canShare', () => {
+      m.publish = { canVideo: true, canShare: false };
+      renderRoom();
+      expect(screen.queryByRole('button', { name: /Share your screen|Stop sharing/ })).toBeNull();
+    });
+
+    it('hides Camera without canVideo', () => {
+      m.publish = { canVideo: false, canShare: true };
+      renderRoom();
+      expect(screen.queryByRole('button', { name: /Turn camera/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+    });
+  });
+
+  it('the controls register only in your call', () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const inCall = renderRoom({ registerCallControls: register });
+    expect(register).toHaveBeenCalledTimes(1);
+    inCall.unmount();
+    expect(unregister).toHaveBeenCalledTimes(1);
+
+    register.mockClear();
+    m.state = voiceState({ isConnected: true, currentChannelId: 'vc-9', channelName: 'Movie Night' });
+    renderRoom({ registerCallControls: register });
+    expect(screen.getByTestId('lounge-room-prejoin')).toBeInTheDocument();
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('the People Sheet opens, lists people with their marks, and Escape closes it', async () => {
+    m.people = peopleOf(
+      [person('me', 'you'), person('u-1', 'dropbear', { deafened: true }), person('u-2', 'pri', { serverMuted: true })],
+      { youAreHere: true, speaking: new Set(['u-1']) },
+    );
+    const { user } = renderRoom();
+    expect(screen.queryByRole('dialog', { name: 'People' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show people, 3' }));
+    const sheet = await screen.findByRole('dialog', { name: 'People' });
+    expect(within(sheet).getAllByRole('listitem')).toHaveLength(3);
+    const drop = within(sheet).getByText('dropbear').closest('li') as HTMLElement;
+    expect(within(drop).getByLabelText('Deafened')).toBeInTheDocument();
+    expect(within(drop).getByText('Speaking')).toBeInTheDocument();
+    expect(within(within(sheet).getByText('pri').closest('li') as HTMLElement).getByLabelText('Server muted')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'People' })).toBeNull());
+  });
+});

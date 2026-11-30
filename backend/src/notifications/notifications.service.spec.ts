@@ -168,6 +168,52 @@ describe('NotificationsService', () => {
       );
     });
 
+    it('a mention inside a thread reply carries its parent message id', async () => {
+      const message = {
+        ...MessageFactory.build({
+          id: 'reply-1',
+          channelId: 'channel-1',
+          authorId: 'author-1',
+          parentMessageId: 'parent-1',
+        }),
+        spans: [
+          {
+            type: SpanType.USER_MENTION,
+            userId: 'user-mention',
+            specialKind: null,
+            aliasId: null,
+          },
+        ],
+      };
+
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockResolvedValue(
+        NotificationFactory.build({
+          type: NotificationType.USER_MENTION,
+          messageId: 'reply-1',
+          parentMessageId: 'parent-1',
+        }),
+      );
+
+      await service.processMessageForNotifications(message);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: NotificationType.USER_MENTION,
+            messageId: 'reply-1',
+            channelId: 'channel-1',
+            parentMessageId: 'parent-1',
+          }),
+        }),
+      );
+    });
+
     it('should not create notification for message author', async () => {
       const authorId = 'author-1';
       const message = MessageFactory.build({
