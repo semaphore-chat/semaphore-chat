@@ -139,7 +139,8 @@ test.describe('The Lounge user settings', () => {
 
   test('Back leaves settings', async ({ browser, request }) => {
     const { page, context } = await openSettings(browser, request, '/settings');
-    await expect(page.getByRole('heading', { name: 'Notifications', level: 2 })).toBeVisible(EVENTUAL);
+    // The list path shows the first section, Profile (#848 C4, U2), beside the list at wide.
+    await expect(page.getByRole('heading', { name: 'Profile', level: 2 })).toBeVisible(EVENTUAL);
     await page.goto('/#/settings/sessions');
     await expect(nav(page)).toBeVisible(EVENTUAL);
     await nav(page).getByRole('button', { name: /^Back/ }).click();
@@ -150,7 +151,7 @@ test.describe('The Lounge user settings', () => {
   test('a phone shows the list, then a section with Back to the list', async ({ browser, request }) => {
     const { page, context } = await openSettings(browser, request, '/settings', { width: 390, height: 844 });
     await expect(nav(page)).toBeVisible(EVENTUAL);
-    await expect(page.getByRole('heading', { name: 'Notifications', level: 2 })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Profile', level: 2 })).toHaveCount(0);
     await nav(page).getByRole('button', { name: /^Privacy/ }).click();
     await expect(page.getByRole('switch', { name: /Load pictures and previews/ })).toBeVisible(EVENTUAL);
     await page.getByRole('button', { name: 'Back' }).first().click();
