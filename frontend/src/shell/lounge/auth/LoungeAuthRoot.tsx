@@ -11,6 +11,7 @@ import type { ComponentType, JSX } from 'react';
 import { KitProvider } from '../../../kit';
 import { useAppearance } from '../../../hooks/useAppearance';
 import type { AuthScreenId } from '../../AuthRoute';
+import { DesktopLoginScreen } from './DesktopLoginScreen';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { JoinInviteScreen } from './JoinInviteScreen';
 import { LoginScreen } from './LoginScreen';
@@ -27,6 +28,7 @@ const SCREENS: Record<AuthScreenId, ComponentType> = {
   forgotPassword: ForgotPasswordScreen,
   resetPassword: ResetPasswordScreen,
   onboarding: OnboardingScreen,
+  desktopLogin: DesktopLoginScreen,
 };
 
 export interface LoungeAuthRootProps {
