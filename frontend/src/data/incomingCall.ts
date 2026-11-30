@@ -3,7 +3,7 @@
  * shell's IncomingCallBanner and the new shell's banner both render from it.
  */
 import { useIncomingCall } from '../contexts/IncomingCallContext';
-import { useVoiceConnection } from '../hooks/useVoiceConnection';
+import { useVoiceConnection, type DmVoiceJoinOutcome } from '../hooks/useVoiceConnection';
 import { playSound, Sounds } from '../hooks/useSound';
 import { logger } from '../utils/logger';
 import { dmVoicePresenceControllerDeclineDmVoiceCall } from '../api-client/sdk.gen';
@@ -15,8 +15,11 @@ export interface IncomingCallPrompt {
   /** The caller's avatar file id (an authenticated file), or null. */
   callerAvatarFileId: string | null;
   groupName: string;
-  /** Joins the call, then stops the ringing. A failed join is logged and the prompt stays. */
-  accept(): Promise<void>;
+  /**
+   * Joins the call, then stops the ringing when the join landed. A failed join is logged
+   * (`'failed'`), and any outcome but `'joined'` leaves the prompt ringing.
+   */
+  accept(): Promise<DmVoiceJoinOutcome | 'failed'>;
   /** Stops the ringing now and tells the caller (best effort). */
   decline(): void;
 }
@@ -35,10 +38,12 @@ export function useIncomingCallPrompt(): IncomingCallPrompt | null {
     groupName: incomingCall.dmGroupName,
     accept: async () => {
       try {
-        await actions.joinDmVoice(incomingCall.dmGroupId, incomingCall.dmGroupName);
-        dismissCall();
+        const outcome = await actions.joinDmVoice(incomingCall.dmGroupId, incomingCall.dmGroupName);
+        if (outcome === 'joined') dismissCall();
+        return outcome;
       } catch (error) {
         logger.error('Failed to accept incoming DM voice call:', error);
+        return 'failed';
       }
     },
     decline: () => {

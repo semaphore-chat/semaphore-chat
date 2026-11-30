@@ -62,6 +62,10 @@
  *   V25. from a text chat at 1440 and the phone community list at 390, a card's Join opens the room's stage with one
  *        token request, and an enabled Join never shows while it joins;
  *   V26. a failed card join shows the notice once on the stage's pre-join; Retry joins.
+ *   V27. B is in a DM call; A opens the conversation in the Lounge, sees who is in it and joins: connected, audio both
+ *        ways, the old shell's conversation taking over while the call runs.
+ *   V28. A starts the call from the Lounge's conversation; the ring reaches B in the Lounge elsewhere, and the
+ *        banner's Join lands on the conversation and connects.
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
@@ -222,6 +226,31 @@ async function channelIdByName(p: Participant, communityId: string, name: string
   const found = channels.find((channel) => channel.name === name);
   expect(found, `the seeded ${name} channel`).toBeDefined();
   return found!.id;
+}
+
+/** The seeded 1:1 between this participant and `username`, from their conversation list. */
+async function dmWith(p: Participant, username: string): Promise<string> {
+  const res = await p.context.request.get(`${API_BASE}/direct-messages`, {
+    headers: { Authorization: `Bearer ${p.accessToken}` },
+  });
+  expect(res.ok(), `GET /direct-messages: ${res.status()}`).toBe(true);
+  const groups = (await res.json()) as Array<{
+    id: string;
+    isGroup: boolean;
+    members: Array<{ user?: { username?: string } }>;
+  }>;
+  const dm = groups.find((group) => !group.isGroup && group.members.some((member) => member.user?.username === username));
+  expect(dm, `the seeded DM with ${username}`).toBeDefined();
+  return dm!.id;
+}
+
+/** How many people the server lists in a DM's call. */
+async function dmPresenceCount(p: Participant, dmGroupId: string): Promise<number> {
+  const res = await p.context.request.get(`${API_BASE}/dm-groups/${dmGroupId}/voice-presence`, {
+    headers: { Authorization: `Bearer ${p.accessToken}` },
+  });
+  if (!res.ok()) return -1;
+  return ((await res.json()) as { count?: number }).count ?? 0;
 }
 
 /** The stage's own call controls (mute, deafen, camera, share, Leave). */
@@ -1698,6 +1727,68 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(chatSheet).toBeHidden({ timeout: 10_000 });
     await expectCallUntouched(a, before, 'the chat with the debug sheet');
     await expectCallUntouched(b, onB, 'the chat with the debug sheet (on B)');
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V27: B is in a DM call; A opens the conversation in the Lounge, sees the call and joins it', async () => {
+    test.setTimeout(240_000);
+    // B starts the call before A is online, so A arrives to the call already running, not to its ring.
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    const dmGroupId = await dmWith(b, TEST_USER.username);
+    await b.page.goto(`/#/direct-messages/${dmGroupId}`);
+    await b.page.getByLabel('Start voice call').getByRole('button').click();
+    await expect.poll(() => state(b), { timeout: 30_000, message: 'B starts the DM call' }).toBe('connected');
+    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+
+    a = await launchA();
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
+    // The server lists B in the call; the screen's prompt says who is in it.
+    await expect
+      .poll(() => dmPresenceCount(a, dmGroupId), { timeout: 20_000, message: "B is in the DM's call" })
+      .toBe(1);
+    await expect(a.page.getByText('1 in the call')).toBeVisible({ timeout: 20_000 });
+    await expect(a.page.getByRole('button', { name: 'Join call' }).last()).toBeVisible();
+
+    await a.page.getByRole('button', { name: 'Join call' }).last().click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A joins the DM call' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    // The old shell's conversation takes over while the call runs (V3d gives the Lounge its stage).
+    await expect(shell(a.page)).toHaveCount(0, { timeout: 20_000 });
+    await expect(a.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`));
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V28: Start call in the Lounge rings B there; the banner joins the conversation and connects', async () => {
+    test.setTimeout(240_000);
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchA();
+    const dmGroupId = await dmWith(a, TEST_USER_2.username);
+
+    // B is in the Lounge, elsewhere in the app.
+    await b.page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(b.page, await testCommunityId(b));
+    await expect(fixture(b.page)).toBeVisible();
+
+    // A opens the conversation and starts its call from the header.
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
+    await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+
+    // B's banner rings here; Join takes B to the conversation and answers the call.
+    const banner = b.page.getByRole('status').filter({ hasText: /is calling/ }).first();
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    await banner.getByRole('button', { name: 'Join' }).click();
+    await expect(b.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`), { timeout: 20_000 });
+    await expect.poll(() => state(b), { timeout: 30_000, message: 'B joins from the banner' }).toBe('connected');
+    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    await expect(shell(b.page)).toHaveCount(0, { timeout: 20_000 });
+    await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
   });
 });

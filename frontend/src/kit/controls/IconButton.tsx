@@ -74,6 +74,8 @@ export interface IconButtonProps {
   'aria-expanded'?: AriaAttributes['aria-expanded'];
   'aria-haspopup'?: 'menu' | 'dialog' | 'listbox' | true;
   'aria-controls'?: AriaAttributes['aria-controls'];
+  /** The id of an element that describes the button (a hint beside it). */
+  'aria-describedby'?: AriaAttributes['aria-describedby'];
   /** A count over the button's corner (the Dock's Inbox), the same danger Badge as DockItem's; nothing for 0. Added to the name. */
   badge?: number;
   /** What `badge` counts, in the name: "9 unread" (default) or "2 mentions". */
@@ -225,6 +227,7 @@ export function IconButton({
   'aria-expanded': ariaExpanded,
   'aria-haspopup': ariaHaspopup,
   'aria-controls': ariaControls,
+  'aria-describedby': ariaDescribedBy,
   badge,
   badgeMeaning = 'unread',
   current = false,
@@ -237,7 +240,7 @@ export function IconButton({
   const busy = loading && !disabled;
   // Disabled wins over unavailable; busy wins over unavailable (it is already announced as unavailable).
   const unavailable = unavailableProp && !disabled && !busy;
-  const describedBy = useDescribedBy(undefined);
+  const describedBy = useDescribedBy(ariaDescribedBy);
   // A disabled button is not in the list: no tab stop, no clicks to report.
   const roving = disabled ? undefined : rowFocusProps(focus);
   const rovingRef = roving?.ref;

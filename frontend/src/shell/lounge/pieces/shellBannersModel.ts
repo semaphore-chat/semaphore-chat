@@ -4,8 +4,10 @@
  * every state without a store.
  */
 import { useEffect, useState } from 'react';
-import type { WidthRange } from '../../../kit';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useToasts, type WidthRange } from '../../../kit';
 import { useConnectionState } from '../../../data/connection';
+import { dmConversationPath } from '../../../data/inbox';
 import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useAppUpdate } from '../../../data/appUpdate';
 import { useDesktopSignInBanner } from '../../../data/signInNotice';
@@ -112,6 +114,9 @@ function useConnectionProblem(): ConnectionProblem | null {
 }
 
 export function useShellBannersModel(): ShellBannersModel {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const toasts = useToasts();
   const call = useIncomingCallPrompt();
   const connection = useConnectionProblem();
   const signIn = useDesktopSignInBanner();
@@ -122,7 +127,17 @@ export function useShellBannersModel(): ShellBannersModel {
     incomingCall: call && {
       callerName: call.callerName,
       groupName: call.groupName,
-      onJoin: () => void call.accept(),
+      // The conversation the call is in (where the call has a stage while it runs), then answer it.
+      onJoin: () => {
+        const path = dmConversationPath(call.dmGroupId);
+        if (location.pathname !== path) navigate(path);
+        void call.accept().then((outcome) => {
+          // The ring stays up when the join did not land, so the conversation's prompt can retry.
+          if (outcome !== 'joined') {
+            void toasts.show({ tone: 'danger', message: "Couldn't join the call. Try again." });
+          }
+        });
+      },
       onDecline: call.decline,
     },
     connection,

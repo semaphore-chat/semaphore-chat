@@ -5,6 +5,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { KitProvider } from '../../../kit';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 import { createFakeElectronAPI, emitOnSubscribe } from '../../test-utils/fakeElectronAPI';
 import { ShellBanners } from '../../../shell/lounge/pieces/ShellBanners';
@@ -23,8 +26,27 @@ vi.mock('../../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, useNavigate: () => navigate };
+});
+
+const toast = vi.hoisted(() => ({ show: vi.fn(), dismiss: vi.fn() }));
+vi.mock('../../../kit', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useToasts: () => toast,
+}));
+
 const ring = vi.hoisted(() => ({
-  prompt: null as null | { callerName: string; callerAvatarFileId: null; groupName: string; accept: () => Promise<void>; decline: () => void },
+  prompt: null as null | {
+    dmGroupId: string;
+    callerName: string;
+    callerAvatarFileId: null;
+    groupName: string;
+    accept: () => Promise<'joined' | 'busy' | 'cancelled' | 'failed'>;
+    decline: () => void;
+  },
 }));
 vi.mock('../../../data/incomingCall', () => ({ useIncomingCallPrompt: () => ring.prompt }));
 const connection = vi.hoisted(() => ({ state: 'connected' as 'connected' | 'connecting' | 'reconnecting' }));
@@ -53,6 +75,17 @@ const SIX: ShellBannersModel = {
 
 function renderBanners(model: Partial<ShellBannersModel>) {
   return renderWithKit(<ShellBanners {...NO_BANNERS} {...model} />);
+}
+
+/** The model hook, under a router at `entries` and the kit host its toasts come from. */
+function renderModel(entries: string[] = ['/']) {
+  return renderHook(() => useShellBannersModel(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <MemoryRouter initialEntries={entries}>{children}</MemoryRouter>
+      </KitProvider>
+    ),
+  });
 }
 
 /** The polite root live region (kit announcer). */
@@ -231,6 +264,8 @@ describe('visibleBanners (the cap rule)', () => {
 describe('useShellBannersModel (from the shared state)', () => {
   beforeEach(() => {
     ring.prompt = null;
+    navigate.mockReset();
+    toast.show.mockReset();
     connection.state = 'connected';
     pwa.online = true;
     pwa.webUpdate = null;
@@ -242,20 +277,20 @@ describe('useShellBannersModel (from the shared state)', () => {
   });
 
   it('is empty when nothing concerns the whole app', () => {
-    const { result } = renderHook(() => useShellBannersModel());
+    const { result } = renderModel();
     expect(result.current).toEqual(NO_BANNERS);
     expect(visibleBanners(result.current, 'wide')).toEqual([]);
   });
 
   it('the browser offline shows at once, even with the socket still up', () => {
     pwa.online = false;
-    expect(renderHook(() => useShellBannersModel()).result.current.connection).toBe('offline');
+    expect(renderModel().result.current.connection).toBe('offline');
   });
 
   it('a first connect or a reconnect shows only once it lasts longer than the grace period', () => {
     vi.useFakeTimers();
     connection.state = 'connecting';
-    const { result, rerender } = renderHook(() => useShellBannersModel());
+    const { result, rerender } = renderModel();
     expect(result.current.connection).toBeNull();
     act(() => vi.advanceTimersByTime(CONNECTION_GRACE_MS - 1));
     expect(result.current.connection).toBeNull();
@@ -286,7 +321,7 @@ describe('useShellBannersModel (from the shared state)', () => {
     const dismiss = vi.fn();
     pwa.webUpdate = { reload, reloading: false };
     pwa.install = { ios: false, install, installing: true, dismiss };
-    const { result } = renderHook(() => useShellBannersModel());
+    const { result } = renderModel();
     result.current.webUpdate?.onReload();
     result.current.install?.onInstall();
     result.current.install?.onDismiss();
@@ -296,15 +331,26 @@ describe('useShellBannersModel (from the shared state)', () => {
   });
 
   it('follows the ringing call, the sign-in notice and the update store', () => {
-    const accept = vi.fn(async () => undefined);
+    const accept = vi.fn(async () => 'joined' as const);
     const decline = vi.fn();
-    ring.prompt = { callerName: 'Priya Diallo', callerAvatarFileId: null, groupName: 'Hangout', accept, decline };
-    const { result } = renderHook(() => useShellBannersModel());
+    ring.prompt = {
+      dmGroupId: 'dm-hangout',
+      callerName: 'Priya Diallo',
+      callerAvatarFileId: null,
+      groupName: 'Hangout',
+      accept,
+      decline,
+    };
+    const { result } = renderModel();
     expect(result.current.incomingCall).toMatchObject({ callerName: 'Priya Diallo', groupName: 'Hangout' });
     result.current.incomingCall?.onJoin();
+    expect(navigate).toHaveBeenCalledWith('/direct-messages/dm-hangout');
+    // The conversation is on screen before the call takes it over.
+    expect(navigate.mock.invocationCallOrder[0]).toBeLessThan(accept.mock.invocationCallOrder[0]);
     result.current.incomingCall?.onDecline();
     expect(accept).toHaveBeenCalledTimes(1);
     expect(decline).toHaveBeenCalledTimes(1);
+    expect(toast.show).not.toHaveBeenCalled();
 
     act(() => showDesktopSignInNotice());
     expect(result.current.signIn?.message).toMatch(/desktop app just signed in/i);
@@ -326,5 +372,41 @@ describe('useShellBannersModel (from the shared state)', () => {
     if (result.current.update?.state === 'ready') result.current.update.onRestart();
     expect(quitAndInstall).toHaveBeenCalledTimes(1);
     act(() => disconnect());
+  });
+
+  it('a banner Join that loses the race says so and leaves the ring up', async () => {
+    const accept = vi.fn(async () => 'busy' as const);
+    ring.prompt = {
+      dmGroupId: 'dm-hangout',
+      callerName: 'Priya Diallo',
+      callerAvatarFileId: null,
+      groupName: 'Hangout',
+      accept,
+      decline: vi.fn(),
+    };
+    const { result } = renderModel();
+    await act(async () => {
+      result.current.incomingCall?.onJoin();
+    });
+    expect(navigate).toHaveBeenCalledWith('/direct-messages/dm-hangout');
+    expect(toast.show).toHaveBeenCalledWith({ tone: 'danger', message: "Couldn't join the call. Try again." });
+  });
+
+  it('a banner Join already on that conversation does not navigate', async () => {
+    const accept = vi.fn(async () => 'joined' as const);
+    ring.prompt = {
+      dmGroupId: 'dm-hangout',
+      callerName: 'Priya Diallo',
+      callerAvatarFileId: null,
+      groupName: 'Hangout',
+      accept,
+      decline: vi.fn(),
+    };
+    const { result } = renderModel(['/direct-messages/dm-hangout']);
+    await act(async () => {
+      result.current.incomingCall?.onJoin();
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(accept).toHaveBeenCalledTimes(1);
   });
 });

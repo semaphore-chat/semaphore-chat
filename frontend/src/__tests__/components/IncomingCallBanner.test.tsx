@@ -57,7 +57,7 @@ describe('IncomingCallBanner', () => {
   beforeEach(() => {
     call.incoming = { ...incomingCall };
     call.dismissCall.mockReset();
-    voice.actions.joinDmVoice.mockReset().mockResolvedValue(undefined);
+    voice.actions.joinDmVoice.mockReset().mockResolvedValue('joined');
     sounds.playSound.mockReset();
     api.decline.mockReset().mockResolvedValue({ data: { success: true } });
   });
