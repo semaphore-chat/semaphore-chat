@@ -225,6 +225,28 @@ describe('MediaTile (K3)', () => {
     expect(onOpenActions).toHaveBeenCalledWith({ x: 120, y: 90 });
   });
 
+  it.each([
+    ['the menu key (button -1)', { button: -1, clientX: 50, clientY: 60 }],
+    ['a contextmenu at 0,0', { clientX: 0, clientY: 0 }],
+  ])('onOpenActions from the keyboard opens at the tile, not the event point: %s', (_case, init) => {
+    const onOpenActions = vi.fn();
+    renderWithKit(<MediaTile kind="camera" label="pri" onOpenActions={onOpenActions} />);
+    const tile = screen.getByRole('group', { name: 'pri' });
+    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue({
+      x: 10,
+      y: 100,
+      left: 10,
+      top: 100,
+      right: 210,
+      bottom: 220,
+      width: 200,
+      height: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.contextMenu(tile, init);
+    expect(onOpenActions).toHaveBeenCalledWith({ x: 10, y: 220 });
+  });
+
   it('onOpenActions also works on a pressable tile, which stays one button named by pressLabel', () => {
     const onOpenActions = vi.fn();
     renderWithKit(

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { screen } from '@testing-library/react';
 import { SignalBars } from '../../kit';
+import { tintBase, SurfaceContext, type Surface } from '../../kit/theme/onSurface';
 import { derivePalette } from '../../theme/derive/derivePalette';
 import { contrastRatio, parseHex } from '../../theme/derive/oklch';
 import { renderWithKit } from '../test-utils/renderWithKit';
@@ -30,6 +31,11 @@ describe('SignalBars', () => {
   it('is an image named by its label', () => {
     renderWithKit(<SignalBars bars={2} tone="positive" label="Connection" />);
     expect(screen.getByRole('img', { name: 'Connection' })).toBeInTheDocument();
+  });
+
+  it('speaks the level with the label when given valueText', () => {
+    renderWithKit(<SignalBars bars={1} tone="negative" label="Connection" valueText="Poor" />);
+    expect(screen.getByRole('img', { name: 'Connection: Poor' })).toBeInTheDocument();
   });
 
   it('draws three bars, 6, 10 and 14 px tall and bottom-aligned', () => {
@@ -67,23 +73,30 @@ describe('SignalBars', () => {
   });
 
   it.each([
-    ['dark', 'minimal'],
-    ['light', 'minimal'],
-    ['dark', 'vibrant'],
-  ] as const)('every lit tone reaches 3:1 against the surface (%s, %s)', (mode, intensity) => {
-    const palette = derivePalette('#8E75FF', mode, intensity);
-    for (const tone of ['positive', 'warning', 'negative', 'unknown'] as const) {
-      const { container, unmount } = renderWithKit(<SignalBars bars={3} tone={tone} label="Connection" />, {
-        mode,
-        intensity,
-      });
-      for (const bar of bars(container)) {
-        expect(
-          contrastRatio(channels(getComputedStyle(bar).backgroundColor), parseHex(palette.surface)),
-          `${tone} on ${mode}/${intensity}`,
-        ).toBeGreaterThanOrEqual(3);
+    ['#8E75FF', 'dark', 'minimal'],
+    ['#8E75FF', 'light', 'minimal'],
+    ['#8E75FF', 'dark', 'vibrant'],
+    ['#0d9488', 'dark', 'minimal'],
+  ] as const)('every lit tone reaches 3:1 against the layer it sits on (%s, %s, %s)', (base, mode, intensity) => {
+    const palette = derivePalette(base, mode, intensity);
+    // The bars sit on the layer `on`, the same one the unlit rail reads; text is guaranteed on these three.
+    const layers: Surface[] = ['ground', 'surface', 'fill'];
+    for (const layer of layers) {
+      for (const tone of ['positive', 'warning', 'negative', 'unknown'] as const) {
+        const { container, unmount } = renderWithKit(
+          <SurfaceContext value={layer}>
+            <SignalBars bars={3} tone={tone} label="Connection" />
+          </SurfaceContext>,
+          { base, mode, intensity },
+        );
+        for (const bar of bars(container)) {
+          expect(
+            contrastRatio(channels(getComputedStyle(bar).backgroundColor), parseHex(tintBase(palette, layer))),
+            `${tone} on ${layer}, ${base} ${mode}/${intensity}`,
+          ).toBeGreaterThanOrEqual(3);
+        }
+        unmount();
       }
-      unmount();
     }
   });
 

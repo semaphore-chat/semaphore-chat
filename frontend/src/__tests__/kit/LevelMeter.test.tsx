@@ -45,10 +45,26 @@ describe('LevelMeter', () => {
 
   it('marks the threshold across the track when one is given', () => {
     const { container } = renderWithKit(<LevelMeter label="Microphone level" value={40} threshold={80} />);
-    const marker = container.querySelector('[data-kit-level-threshold]');
+    const marker = container.querySelector<HTMLElement>('[data-kit-level-threshold]');
     expect(marker).not.toBeNull();
-    expect(marker).toHaveStyle({ left: '80%' });
+    // Centred on 80%, its 2 px held inside the track. (jsdom drops the nested calc() in clamp.)
+    expect(marker?.style.left).toBe('clamp(0px, 80% - 1px, 100% - 2px)');
     expect(marker).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('speaks the level and the threshold', () => {
+    renderWithKit(<LevelMeter label="Microphone level" value={40} threshold={80} />);
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuetext', '40, threshold 80');
+  });
+
+  it('names the threshold by thresholdLabel', () => {
+    renderWithKit(<LevelMeter label="Microphone level" value={40} threshold={80} thresholdLabel="limit" />);
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuetext', '40, limit 80');
+  });
+
+  it('has no value text without a threshold', () => {
+    renderWithKit(<LevelMeter label="Microphone level" value={40} />);
+    expect(screen.getByRole('meter')).not.toHaveAttribute('aria-valuetext');
   });
 
   it('has no marker without a threshold, or one that is not a number', () => {
@@ -60,11 +76,11 @@ describe('LevelMeter', () => {
   });
 
   it.each([
-    [-20, '0%'],
-    [150, '100%'],
-  ])('keeps a threshold of %s on the track (%s)', (threshold, left) => {
+    [-20, 'clamp(0px, 0% - 1px, 100% - 2px)'],
+    [150, 'clamp(0px, 100% - 1px, 100% - 2px)'],
+  ])('keeps a threshold of %s on the track, its whole width inside (%s)', (threshold, left) => {
     const { container } = renderWithKit(<LevelMeter label="Microphone level" value={40} threshold={threshold} />);
-    expect(container.querySelector('[data-kit-level-threshold]')).toHaveStyle({ left });
+    expect(container.querySelector<HTMLElement>('[data-kit-level-threshold]')?.style.left).toBe(left);
   });
 
   it('has no axe violations', async () => {

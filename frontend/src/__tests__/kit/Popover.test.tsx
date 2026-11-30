@@ -107,12 +107,12 @@ describe('Popover', () => {
 });
 
 describe('Popover at a point', () => {
-  function AtPoint({ point }: { point: { x: number; y: number } }) {
+  function AtPoint({ point, onClose = () => undefined }: { point: { x: number; y: number }; onClose?: () => void }) {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     return (
       <>
         <Button ref={setAnchor}>Open at cursor</Button>
-        <Popover open anchor={anchor} point={point} onClose={() => undefined} label="Actions">
+        <Popover open anchor={anchor} point={point} onClose={onClose} label="Actions">
           <span>Watch</span>
         </Popover>
       </>
@@ -126,6 +126,13 @@ describe('Popover at a point', () => {
     expect(popper).not.toBeNull();
     expect(popper.style.transform).toContain('120px');
     expect(popper.style.transform).toContain('90px');
+  });
+
+  it('a press on the anchor closes it, as a press outside would', async () => {
+    const onClose = vi.fn();
+    const { user } = renderWithKit(<AtPoint point={{ x: 120, y: 90 }} onClose={onClose} />);
+    await user.click(screen.getByRole('button', { name: 'Open at cursor' }));
+    expect(onClose).toHaveBeenCalled();
   });
 });
 

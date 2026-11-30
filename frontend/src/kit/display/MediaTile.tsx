@@ -48,8 +48,9 @@ interface MediaTileBaseProps {
   /** Mirror the video left to right: your own camera, as in a mirror. Picture only; the stream is untouched. */
   mirrored?: boolean;
   /**
-   * A right-click (or long press) on the tile: called with the viewport point, and the browser's own menu is kept
-   * back so the screen can open the kit's actions menu there. The tile is not made a second button.
+   * The context menu on the tile (a right-click, or the menu key): called with the viewport point, and the browser's
+   * own menu is kept back so the screen can open the kit's actions menu there. From the keyboard it is the tile's
+   * bottom-left corner. The tile is not made a second button; give the screen a visible actions button too.
    */
   onOpenActions?: (at: { x: number; y: number }) => void;
 }
@@ -254,6 +255,12 @@ export function MediaTile({
       ? undefined
       : (event: MouseEvent<HTMLElement>) => {
           event.preventDefault();
+          // The menu key or Shift+F10 has no cursor: button is -1, and the coordinates are 0,0. Open at the tile.
+          if (event.button === -1 || (event.clientX === 0 && event.clientY === 0)) {
+            const box = event.currentTarget.getBoundingClientRect();
+            onOpenActions({ x: box.left, y: box.bottom });
+            return;
+          }
           onOpenActions({ x: event.clientX, y: event.clientY });
         };
   const common = {

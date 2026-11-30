@@ -629,10 +629,14 @@ side by side on a phone are fine.
 `border.selected`. A container that clips (`overflow` hidden or auto) must leave
 that much room around the tile, or the ring is cut at the edges.
 
-**Actions on a right-click.** With `onOpenActions`, a right-click (or a long
-press) calls it with the point of the cursor and keeps the browser's own menu
-back, so the screen can open a Menu there. The tile stays what it was, a group
-or its one button: this adds no button and no Tab stop.
+**Actions on a right-click.** With `onOpenActions`, a right-click calls it with
+the point of the cursor and keeps the browser's own menu back, so the screen can
+open a Menu there. The tile stays what it was, a group or its one button: this
+adds no button and no Tab stop. It is not the only way in. A group tile has no
+keyboard path, and iOS sends no `contextmenu` on a long press, so the screen must
+also give a visible actions button (an IconButton in the tile's action slot, or
+beside it). From the keyboard — the menu key or Shift+F10 — the callback gets
+the tile's bottom-left corner, so the menu opens at the tile.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -640,7 +644,7 @@ or its one button: this adds no button and no Tab stop.
 |`kind`|`screen`, `camera`, `avatar`|none (required)|What the tile is. `avatar` never draws a video.|
 |`speaking`|true, false|false|The speaking ring, and ", speaking" in the name.|
 |`videoRef`|a callback `(element: HTMLVideoElement or null) => void`|none|Draws a `<video>` for `screen` and `camera` and hands it to you; called with `null` when it goes. See above.|
-|`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click on the tile: the cursor's viewport point, with the browser's menu held back. It is not a second button.|
+|`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click or the context-menu key on the tile: the point to open at (the cursor's, or the tile's bottom-left from the keyboard), with the browser's menu held back. It is not a second button; give the screen a visible actions button too.|
 
 Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
@@ -769,23 +773,27 @@ A small three-bar mark for a level or a signal: connection quality, an audio
 level, how well something is going.
 
 **Use it when** you show a coarse strength with a shape as well as a colour:
-three bars, some lit. The meaning is in `label`; the tone says whether that is
-good, a caution, bad or not known.
+three bars, some lit. The name is `label`, and `valueText` says what the bars
+mean; the tone says whether that is good, a caution, bad or not known.
 
 **Do not use it when** the value runs over a known range: use LevelMeter. Do
 not use it as the only sign of a problem: pair it with words.
 
 Three bars, 6, 10 and 14 px tall and bottom-aligned, the first `bars` of them
 lit in the tone's palette role (`positive`, `warning`, `danger` for `negative`,
-`textSecondary` for `unknown`). The lit bars reach 3:1 against the surface; the
-unlit bars are the text role at the disabled alpha over the layer behind. The
-mark is one image named by `label` and carries no text of its own.
+`textSecondary` for `unknown`). The lit bars reach 3:1 against the layer they
+sit on; a tone fainter than that takes the text role instead. The unlit bars
+are the rail of the layer. The mark is one image and carries no text of its
+own, so pass the quality in `valueText` (for example `valueText="Poor"`): the
+name is then "Connection: Poor", and the level is announced, not only what it
+measures.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`bars`|0, 1, 2, 3|none (required)|How many bars are lit.|
 |`tone`|`positive`, `warning`, `negative`, `unknown`|none (required)|The colour, and the meaning, of the lit bars.|
 |`label`|text|none (required)|The accessible name: what the bars measure.|
+|`valueText`|text|none|What the bars say, in words, after the label: the quality or the count ("Poor", "2 of 3").|
 
 Stories: `kit-signal-bars--all`, `kit-signal-bars--all-light`,
 `kit-signal-bars--all-tinted`.
@@ -806,12 +814,16 @@ a value from 0 to 100; the value is rounded and held to that range. The fill is
 the accent role, on the same rail as LinearProgress. Give a `threshold` and a
 mark crosses the track at that point, so the reader can see the level pass it;
 the threshold is held to the same range and left out when it is not a number.
+The mark stays whole: its ends are held inside the track at 0 and 100. When a
+threshold is set the meter also says it, in `aria-valuetext` ("40, threshold
+80"); without one there is no value text.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|What the level measures. It is the accessible name.|
 |`value`|0 to 100|none (required)|The current level.|
 |`threshold`|0 to 100|none|Where the level should not go: a mark across the track.|
+|`thresholdLabel`|text|`threshold`|What the mark is called when it is spoken with the level.|
 
 Stories: `kit-level-meter--states`, `kit-level-meter--states-light`,
 `kit-level-meter--states-tinted`.
@@ -1902,13 +1914,16 @@ behind it can still scroll. It is opened from an `anchor`, the element that
 opened it. It must always have a `label`, which names the panel for screen
 readers. The panel flips to the other side of the anchor when there is no room.
 Give `point` and it opens at that viewport point instead, as a right-click at
-the cursor does; the anchor is still the opener, and focus returns to it.
+the cursor does; the anchor is still the opener, and focus returns to it. The
+panel follows the anchor's scroll parents, so it moves with the page as they
+scroll, and a press on the anchor then counts as a press outside and closes it,
+as it does for a Menu at a point.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`open`|true, false|none (required)|Whether the popover is showing.|
 |`anchor`|the element it opens from|none (required)|Where the popover sits. Focus returns to it on close.|
-|`point`|`{ x, y }`, in viewport pixels|none|Opens at this point instead of beside the anchor (a right-click at the cursor). The anchor is still the opener.|
+|`point`|`{ x, y }`, in viewport pixels|none|Opens at this point instead of beside the anchor (a right-click at the cursor). The anchor is still the opener, and the panel follows its scroll parents.|
 |`onClose`|a function|none (required)|Called on Escape and on a press outside.|
 |`label`|text|none (required)|Names the panel for screen readers.|
 |`placement`|`bottom-start`, `bottom-end`, `top-start`, `top-end`|`bottom-start`|Which side of the anchor, and which edge it lines up with.|

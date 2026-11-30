@@ -2,9 +2,9 @@ import type { JSX } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import type { Palette } from '../../theme/derive/derivePalette';
+import { contrastRatio, parseHex } from '../../theme/derive/oklch';
 import { kitTheme } from '../theme/KitProvider';
-import { railFill, useSurface, type Surface } from '../theme/onSurface';
-import { readableBackground } from '../theme/readable';
+import { railFill, tintBase, useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
 
 /** How many of the three bars are lit. */
@@ -20,6 +20,11 @@ export interface SignalBarsProps {
   tone: SignalTone;
   /** The accessible name: what the bars measure ("Connection", "Microphone"). */
   label: string;
+  /**
+   * What the bars say, in words, after the label ("Poor", "3 of 3"): pass the quality, so the level is announced and
+   * not just the thing it measures.
+   */
+  valueText?: string;
 }
 
 /** 6, 10 and 14 px, built from the spacing scale. */
@@ -37,12 +42,13 @@ const TONES: Record<SignalTone, (palette: Palette) => string> = {
 };
 
 /**
- * The tone colour as the palette derives it (4.5:1 on the surface); readableBackground
- * keeps a mark readable if a palette ever comes out weaker.
+ * The tone colour as the palette derives it (4.5:1 on ground, surface and fill). If it is faint against the layer
+ * the bars sit on (under 3:1, the floor for a graphical mark), the text role stands in: the palette holds it at
+ * 4.5:1 on those layers.
  */
-function litFill(palette: Palette, tone: SignalTone): string {
+function litFill(palette: Palette, tone: SignalTone, on: Surface): string {
   const colour = TONES[tone](palette);
-  return readableBackground(colour, [palette.surface, palette.text])?.background ?? colour;
+  return contrastRatio(parseHex(colour), parseHex(tintBase(palette, on))) < 3 ? palette.text : colour;
 }
 
 const Root = styled('span')({
@@ -66,15 +72,15 @@ const Bar = styled('span', { shouldForwardProp: transientProps })<{
     borderRadius: `${tokens.radius.full}px`,
     // An unlit bar is the rail of the layer (as the LevelMeter's track): a ghost, so a lit bar of any tone, the
     // neutral one included, stands clear of it.
-    background: $lit ? litFill(palette, $tone) : railFill(palette, $on),
+    background: $lit ? litFill(palette, $tone, $on) : railFill(palette, $on),
   };
 });
 
 /** Three ascending bars, the first `bars` of them lit in the tone colour; the meaning is in the name. */
-export function SignalBars({ bars, tone, label }: SignalBarsProps): JSX.Element {
+export function SignalBars({ bars, tone, label, valueText }: SignalBarsProps): JSX.Element {
   const on = useSurface();
   return (
-    <Root role="img" aria-label={label}>
+    <Root role="img" aria-label={valueText ? `${label}: ${valueText}` : label}>
       {HEIGHTS.map((height, index) => (
         <Bar
           key={height}

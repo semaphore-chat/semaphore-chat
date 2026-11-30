@@ -12,6 +12,8 @@ export interface LevelMeterProps {
   value: number;
   /** Where the level should not go: a marker across the track, 0 to 100. */
   threshold?: number;
+  /** What the marker is called, spoken with the level when it is set ("threshold"). */
+  thresholdLabel?: string;
 }
 
 /** The same track as LinearProgress: the rail of the layer, filled with the accent. */
@@ -44,28 +46,39 @@ const Marker = styled('span')(({ theme }) => ({
   top: 0,
   bottom: 0,
   width: `${tokens.border.selected}px`,
-  transform: 'translateX(-50%)',
   background: kitTheme(theme).palette.text,
 }));
+
+/** The marker centred at `percent`, held so its whole width stays on the track at 0 and 100. */
+const markerLeft = (percent: number) =>
+  `clamp(0px, calc(${percent}% - ${tokens.border.selected / 2}px), calc(100% - ${tokens.border.selected}px))`;
 
 /**
  * A horizontal level meter: a fill to `value`, and a mark at `threshold` when one is
  * given. The meter is named by `label` and reports the level to assistive technology;
- * the fill and the marker are its picture.
+ * a threshold is spoken with it, by `thresholdLabel`. The fill and the marker are its picture.
  */
-export function LevelMeter({ label, value, threshold }: LevelMeterProps): JSX.Element {
+export function LevelMeter({ label, value, threshold, thresholdLabel = 'threshold' }: LevelMeterProps): JSX.Element {
   const on = useSurface();
   const percent = Math.min(100, Math.max(0, Math.round(Number.isNaN(value) ? 0 : value)));
   const mark =
     threshold === undefined || !Number.isFinite(threshold) ? undefined : Math.min(100, Math.max(0, threshold));
   return (
-    <Track $on={on} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+    <Track
+      $on={on}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={mark === undefined ? undefined : `${percent}, ${thresholdLabel} ${Math.round(mark)}`}
+    >
       <Fill aria-hidden="true" data-kit-level-fill="" style={{ width: `${percent}%` }} />
       {mark !== undefined && (
         <Marker
           aria-hidden="true"
           data-kit-level-threshold=""
-          style={{ left: `${mark}%` }}
+          style={{ left: markerLeft(mark) }}
         />
       )}
     </Track>

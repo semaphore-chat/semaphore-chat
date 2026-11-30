@@ -89,18 +89,21 @@ export function Popover({
     kind: 'popover',
     open: open && anchor !== null,
     panel,
-    // A press on the anchor is left to the anchor (it may toggle the popover).
-    inside: [anchor],
+    // A press on the anchor is left to the anchor (it may toggle the popover). At a point the anchor is not
+    // where the popover opened from on screen, so a press on it is a press outside, as it is for a Menu.
+    inside: point === undefined ? [anchor] : [],
     opener: anchor,
     onRequestClose: () => onClose(),
   });
   // A point is a zero-size virtual anchor at the cursor; the element is still the opener, so focus returns to it.
+  // Its `contextElement` lets Popper follow the anchor's scroll parents, so the panel moves with the page.
   const anchorEl = useMemo(
     () =>
       point === undefined
         ? anchor
         : {
             getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0),
+            contextElement: anchor ?? undefined,
           },
     [anchor, point],
   );

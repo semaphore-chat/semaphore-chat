@@ -1,6 +1,6 @@
 /**
  * The kit SignalBars: every lit count (0 to 3) in every tone (positive, warning, negative, unknown), on the three
- * palettes. The bars are one image named by their label; the tone is the meaning.
+ * palettes. The bars are one image named by their label and valueText ("Connection: positive, 2 of 3").
  */
 import { SignalBars, Text, type SignalBarCount, type SignalTone } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
@@ -19,7 +19,7 @@ const Body = () => (
               key={bars}
               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: tokens.space.sm }}
             >
-              <SignalBars bars={bars} tone={tone} label={`${tone}, ${bars} of 3`} />
+              <SignalBars bars={bars} tone={tone} label="Connection" valueText={`${tone}, ${bars} of 3`} />
               <Text variant="small" tone="dim">
                 {bars}
               </Text>
