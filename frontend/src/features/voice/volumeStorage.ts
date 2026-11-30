@@ -1,6 +1,53 @@
 import type { Track } from 'livekit-client';
 import { VOLUME_STORAGE_PREFIX, SCREENSHARE_VOLUME_STORAGE_PREFIX } from '../../constants/voice';
 import { TRACK_SOURCE } from './livekitEvents';
+import { audioBoostManager, boostKey } from './audioBoostManager';
+import { isBoostableAudioTrack } from './isBoostableAudioTrack';
+
+/** The two per-person audio sources with their own stored volume: the mic and a share's audio. */
+export type ParticipantVolumeSource = 'voice' | 'share';
+
+/** The boostable audio publication shape both LiveKit's and test fakes' maps have. */
+export interface VolumeAudioPublication {
+  track?: unknown;
+  source: string | Track.Source;
+}
+
+export interface VolumeParticipant {
+  audioTrackPublications: {
+    forEach(callback: (publication: VolumeAudioPublication) => void): void;
+  };
+}
+
+/** What applying a volume needs of a room: its people, by identity. Structural, so tests can fake it. */
+export interface VolumeRoom {
+  localParticipant?: { identity: string } | null;
+  remoteParticipants: { get(identity: string): VolumeParticipant | undefined };
+}
+
+/** Suffix of the key holding the value an unmute restores (the last non-zero volume). */
+const RESTORE_SUFFIX = ':last';
+
+/** The per-source localStorage key a person's volume is stored under. */
+export function volumeStorageKey(identity: string, source: ParticipantVolumeSource): string {
+  const prefix = source === 'share' ? SCREENSHARE_VOLUME_STORAGE_PREFIX : VOLUME_STORAGE_PREFIX;
+  return `${prefix}${identity}`;
+}
+
+const listeners = new Set<() => void>();
+
+/**
+ * Subscribes to changes this module writes to a stored volume (any writer,
+ * classic's menus included). Returns the unsubscribe. Components read the
+ * value with `useSyncExternalStore`, so several controls for one person — the
+ * menu, the share's button — always show the same value.
+ */
+export function subscribeVolumeStorage(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 /**
  * Reads the stored per-user volume for an audio source as a percent (0-200).
@@ -29,4 +76,74 @@ export function getStoredVolumePercent(
     // localStorage may throw in sandboxed/private environments
     return null;
   }
+}
+
+/**
+ * Reads the value an unmute restores (the last volume above 0) as a percent
+ * (0-200), or null when unset or invalid. Kept beside the current value so a
+ * mute and a reload still restore it.
+ */
+export function getStoredRestorePercent(
+  identity: string,
+  source: ParticipantVolumeSource,
+): number | null {
+  try {
+    const raw = localStorage.getItem(`${volumeStorageKey(identity, source)}${RESTORE_SUFFIX}`);
+    if (raw === null) return null;
+    const parsed = parseFloat(raw);
+    return Number.isFinite(parsed) ? Math.round(Math.min(Math.max(parsed, 0), 2) * 100) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes a person's volume for an audio source, as the 0-2.0 float classic
+ * stores (percent / 100, clamped to 0-200 first), and — for any value above 0 —
+ * that value as the one an unmute restores. Every writer goes through here, so
+ * classic's menus keep the restore value current too. The persistent volume
+ * hooks apply it on (re)subscribe; a live change is applied with
+ * `applyParticipantVolume`.
+ */
+export function setStoredVolumePercent(
+  identity: string,
+  source: ParticipantVolumeSource,
+  percent: number,
+): void {
+  const clamped = Math.min(Math.max(percent, 0), 200);
+  try {
+    const key = volumeStorageKey(identity, source);
+    localStorage.setItem(key, String(clamped / 100));
+    if (clamped > 0) localStorage.setItem(`${key}${RESTORE_SUFFIX}`, String(clamped / 100));
+  } catch {
+    // ignore storage errors
+  }
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Applies a 0-200 percent volume to a person's matching audio publications
+ * through the app-wide boost manager (it owns the GainNode wiring above 100%,
+ * so the audible path outlives the control that changed it). Your own
+ * publications are left alone; a volume is what you hear of someone else.
+ */
+export function applyParticipantVolume(
+  room: VolumeRoom | null | undefined,
+  identity: string,
+  source: ParticipantVolumeSource,
+  percent: number,
+): void {
+  if (!room || room.localParticipant?.identity === identity) return;
+  const participant = room.remoteParticipants.get(identity);
+  if (!participant) return;
+  const wanted = source === 'share' ? TRACK_SOURCE.ScreenShareAudio : TRACK_SOURCE.Microphone;
+  participant.audioTrackPublications.forEach((publication) => {
+    if (publication.track && publication.source === wanted && isBoostableAudioTrack(publication.track)) {
+      audioBoostManager.applyVolume(
+        publication.track,
+        boostKey(identity, publication.source),
+        percent,
+      );
+    }
+  });
 }

@@ -24,7 +24,7 @@ import { RoomConnection } from './RoomConnection';
 import { RoomControls } from './RoomControls';
 import { RoomPreJoin } from './RoomPreJoin';
 
-function ConnectedCall({ channel }: { channel: Channel }): JSX.Element {
+function ConnectedCall({ channel, communityId }: { channel: Channel; communityId: string }): JSX.Element {
   const stage = useVoiceStage(channel);
   return (
     <RoomCall
@@ -32,6 +32,7 @@ function ConnectedCall({ channel }: { channel: Channel }): JSX.Element {
       stage={stage}
       controls={<RoomControls />}
       connection={<RoomConnection />}
+      communityId={communityId}
     />
   );
 }
@@ -75,7 +76,7 @@ function Room({ channel, communityId }: { channel: Channel; communityId: string 
   const { state } = useVoiceConnection();
   const recovering = useRecoveryPending(channel.id);
   const mode = roomMode(state, channel.id, recovering);
-  if (mode === 'joining' || mode === 'inCall') return <ConnectedCall channel={channel} />;
+  if (mode === 'joining' || mode === 'inCall') return <ConnectedCall channel={channel} communityId={communityId} />;
   return <ConnectedPreJoin channel={channel} communityId={communityId} rejoining={mode === 'rejoining'} />;
 }
 
