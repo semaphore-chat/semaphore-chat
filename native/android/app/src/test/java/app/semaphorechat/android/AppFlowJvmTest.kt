@@ -537,7 +537,9 @@ class AppFlowJvmTest {
             }
             val lumen = (store.communities.value as Load.Ready).value.first { it.name == "Lumen Studio" }
             val channels = store.watch(lumen.id)
-            until("Lumen's channels") { channels.value is Load.Ready }
+            until("design in Lumen's channels") {
+                (channels.value as? Load.Ready)?.value?.text?.any { it.name == "design" } == true
+            }
             val design = (channels.value as Load.Ready).value.text.first { it.name == "design" }
             model.openLink(MessageLink(lumen.id, Conversation.Channel(design.id), null))
             until("the tapped channel") { model.navigator.top == Route.Channel(lumen.id, design.id) }
