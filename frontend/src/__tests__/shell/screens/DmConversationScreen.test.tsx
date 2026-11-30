@@ -513,13 +513,13 @@ describe('DmMembersIsland', () => {
     );
   }
 
-  it('a 1:1 shows the other person’s profile and opens it', () => {
+  it('a 1:1 shows the other person’s profile itself, with their presence and no Message (the conversation is open)', () => {
     show('dm-a');
     expect(screen.getByRole('heading', { name: 'Aiko' })).toBeInTheDocument();
     expect(screen.getByText('@aiko')).toBeInTheDocument();
-    expect(screen.getByText('Online')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View profile' }));
-    expect(openProfile).toHaveBeenCalledWith('u-aiko');
+    expect(screen.getByRole('img', { name: 'Aiko, online' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View profile' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Message' })).toBeNull();
   });
 
   it('a group lists its members with their presence and the reader marked', () => {

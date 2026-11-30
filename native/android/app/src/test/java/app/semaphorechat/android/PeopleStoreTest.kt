@@ -1,0 +1,384 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.PeopleText
+import app.semaphorechat.android.screens.PickPerson
+import app.semaphorechat.android.screens.PickerMode
+import app.semaphorechat.android.screens.SearchStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.UserView
+
+/** The picker's and the leave's stores over a fake directory: no core, a virtual clock. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PeopleStoreTest {
+    private class FakeDirectory : PeopleDirectory {
+        val searches = mutableListOf<String>()
+        val limits = mutableListOf<UInt>()
+        val created = mutableListOf<List<String>>()
+        val added = mutableListOf<Pair<String, List<String>>>()
+        val left = mutableListOf<String>()
+        var users = listOf(user("u-me", "me"), user("u-ava", "ava", "Ava Stone"), user("u-sam", "sam"), user("u-noor", "noor", "Noor"))
+        var searchFails = false
+        var createFails = false
+        var gate: CompletableDeferred<Unit>? = null
+        var createdId = "dm-new"
+
+        override suspend fun search(query: String, limit: UInt): List<UserView> {
+            searches += query
+            limits += limit
+            gate?.await()
+            if (searchFails) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            return users.filter { it.username.contains(query, ignoreCase = true) || it.displayName?.contains(query, ignoreCase = true) == true }
+        }
+
+        override suspend fun createDm(userIds: List<String>): String {
+            gate?.await()
+            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            created += userIds
+            return createdId
+        }
+
+        override suspend fun addMembers(dmId: String, userIds: List<String>) {
+            gate?.await()
+            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            added += dmId to userIds
+        }
+
+        override suspend fun leave(dmId: String) {
+            gate?.await()
+            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            left += dmId
+        }
+    }
+
+    private companion object {
+        fun user(id: String, username: String, displayName: String? = null) = UserView(id, username, displayName, null)
+    }
+
+    private fun TestScope.picker(
+        directory: FakeDirectory,
+        mode: PickerMode = PickerMode.NewMessage,
+        dmId: String? = null,
+        exclude: Set<String> = emptySet(),
+    ) = PeoplePickerStore(directory, this, mode, dmId, exclude)
+
+    @Test
+    fun theSearchWaitsForThreeHundredMillisecondsOfQuiet() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        store.setQuery("a")
+        // Typing is loading at once; nothing is asked yet.
+        assertEquals(SearchStatus.Loading, store.model.value.status)
+        advanceTimeBy(299)
+        runCurrent()
+        assertTrue(directory.searches.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("a"), directory.searches)
+        assertEquals(SearchStatus.Ready, store.model.value.status)
+        store.close()
+    }
+
+    @Test
+    fun eachKeystrokeRestartsTheWaitAndOnlyTheLastIsSearched() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        store.setQuery("a")
+        advanceTimeBy(200)
+        store.setQuery("av")
+        advanceTimeBy(200)
+        store.setQuery("ava")
+        advanceTimeBy(299)
+        runCurrent()
+        assertTrue("still waiting: ${directory.searches}", directory.searches.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("ava"), directory.searches)
+        assertEquals(listOf(25u), directory.limits)
+        assertEquals(listOf("Ava Stone"), store.model.value.people.map { it.name })
+        assertEquals("@ava", "@" + store.model.value.people.single().username)
+        store.close()
+    }
+
+    @Test
+    fun theQueryIsTrimmedAndTheReaderAndTheMembersAreLeftOut() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory, mode = PickerMode.AddPeople, dmId = "dm-1", exclude = setOf("u-sam"))
+        // "m" matches me, sam; the reader is never offered (core drops them) and sam is in the group already.
+        directory.users = directory.users.filter { it.id != "u-me" } + user("u-mae", "mae")
+        store.setQuery("  ma ")
+        advanceUntilIdle()
+        assertEquals(listOf("ma"), directory.searches)
+        assertEquals(listOf("u-mae"), store.model.value.people.map { it.id })
+        store.close()
+    }
+
+    @Test
+    fun anEmptyQueryIsIdleAndSearchesNothing() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        store.setQuery("ava")
+        advanceUntilIdle()
+        assertEquals(1, store.model.value.people.size)
+        store.setQuery("   ")
+        advanceUntilIdle()
+        assertEquals(SearchStatus.Idle, store.model.value.status)
+        assertTrue(store.model.value.people.isEmpty())
+        assertEquals("one search only", 1, directory.searches.size)
+        store.close()
+    }
+
+    @Test
+    fun aQueryThatFindsNoOneIsReadyAndEmpty() = runTest {
+        val store = picker(FakeDirectory())
+        store.setQuery("zzz")
+        advanceUntilIdle()
+        assertEquals(SearchStatus.Ready, store.model.value.status)
+        assertTrue(store.model.value.people.isEmpty())
+        store.close()
+    }
+
+    @Test
+    fun aFailedSearchIsAnErrorAndRetryAsksAgain() = runTest {
+        val directory = FakeDirectory().apply { searchFails = true }
+        val store = picker(directory)
+        store.setQuery("ava")
+        advanceUntilIdle()
+        assertEquals(SearchStatus.Error, store.model.value.status)
+        directory.searchFails = false
+        store.retry()
+        assertEquals(SearchStatus.Loading, store.model.value.status)
+        advanceUntilIdle()
+        assertEquals(SearchStatus.Ready, store.model.value.status)
+        assertEquals(listOf("ava", "ava"), directory.searches)
+        store.close()
+    }
+
+    @Test
+    fun anAnswerForAnOlderQueryIsDropped() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred() }
+        val store = picker(directory)
+        store.setQuery("ava")
+        advanceTimeBy(300)
+        runCurrent()
+        // The first search is in flight; the reader types on and clears the box.
+        store.setQuery("")
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(SearchStatus.Idle, store.model.value.status)
+        assertTrue(store.model.value.people.isEmpty())
+        store.close()
+    }
+
+    @Test
+    fun picksOutliveTheSearchAndToggleOff() = runTest {
+        val store = picker(FakeDirectory())
+        val ava = PickPerson("u-ava", "Ava Stone", "ava")
+        val sam = PickPerson("u-sam", "sam", "sam")
+        store.toggle(ava)
+        store.toggle(sam)
+        store.setQuery("zzz")
+        advanceUntilIdle()
+        assertEquals(listOf("u-ava", "u-sam"), store.model.value.selected.map { it.id })
+        store.toggle(ava)
+        assertEquals(listOf("u-sam"), store.model.value.selected.map { it.id })
+        store.close()
+    }
+
+    @Test
+    fun oneBecomesADirectMessageAndSeveralAGroupAndTheIdComesBack() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        var done: String? = null
+        store.toggle(PickPerson("u-ava", "Ava", "ava"))
+        store.submit { done = it }
+        advanceUntilIdle()
+        assertEquals("dm-new", done)
+        assertEquals(listOf(listOf("u-ava")), directory.created)
+        assertFalse(store.model.value.submitting)
+
+        store.toggle(PickPerson("u-sam", "Sam", "sam"))
+        done = null
+        store.submit { done = it }
+        advanceUntilIdle()
+        assertEquals(listOf("u-ava"), directory.created[0])
+        assertEquals(listOf("u-ava", "u-sam"), directory.created[1])
+        assertEquals("dm-new", done)
+        store.close()
+    }
+
+    @Test
+    fun submitWithNoPicksDoesNothing() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        var done = false
+        store.submit { done = true }
+        advanceUntilIdle()
+        assertFalse(done)
+        assertTrue(directory.created.isEmpty())
+        store.close()
+    }
+
+    @Test
+    fun whileCreatingThePicksAreFrozenAndASecondPressIsIgnored() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred() }
+        val store = picker(directory)
+        val ava = PickPerson("u-ava", "Ava", "ava")
+        store.toggle(ava)
+        var done = 0
+        store.submit { done++ }
+        runCurrent()
+        assertTrue(store.model.value.submitting)
+        store.submit { done++ }
+        store.toggle(PickPerson("u-sam", "Sam", "sam"))
+        store.toggle(ava)
+        assertEquals(listOf("u-ava"), store.model.value.selected.map { it.id })
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, done)
+        assertEquals("a single create", 1, directory.created.size)
+        store.close()
+    }
+
+    @Test
+    fun aFailedCreateKeepsThePicksSaysSoAndTheSamePressTriesAgain() = runTest {
+        val directory = FakeDirectory().apply { createFails = true }
+        val store = picker(directory)
+        store.toggle(PickPerson("u-ava", "Ava", "ava"))
+        var done: String? = null
+        store.submit { done = it }
+        advanceUntilIdle()
+        assertNull(done)
+        assertEquals(PeopleText.CREATE_FAILED, store.model.value.error)
+        assertFalse(store.model.value.submitting)
+        assertEquals(1, store.model.value.selected.size)
+
+        directory.createFails = false
+        store.submit { done = it }
+        advanceUntilIdle()
+        assertEquals("dm-new", done)
+        assertNull(store.model.value.error)
+        store.close()
+    }
+
+    @Test
+    fun addingPeopleGoesToTheGroupAndResolvesWithItsId() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory, mode = PickerMode.AddPeople, dmId = "dm-group")
+        store.toggle(PickPerson("u-noor", "Noor", "noor"))
+        var done: String? = null
+        store.submit { done = it }
+        advanceUntilIdle()
+        assertEquals("dm-group", done)
+        assertEquals(listOf("dm-group" to listOf("u-noor")), directory.added)
+        assertTrue(directory.created.isEmpty())
+
+        directory.createFails = true
+        store.toggle(PickPerson("u-sam", "Sam", "sam"))
+        store.submit { done = "again" }
+        advanceUntilIdle()
+        assertEquals("dm-group", done)
+        assertEquals(PeopleText.ADD_FAILED, store.model.value.error)
+        store.close()
+    }
+
+    @Test
+    fun aClosedStoreSearchesNoMore() = runTest {
+        val directory = FakeDirectory()
+        val store = picker(directory)
+        store.setQuery("ava")
+        store.close()
+        advanceUntilIdle()
+        assertTrue(directory.searches.isEmpty())
+    }
+
+    @Test
+    fun leavingAsksThenGoesAndTellsTheScreen() = runTest {
+        val directory = FakeDirectory()
+        val leave = LeaveStore(directory, this)
+        assertEquals(LeavePhase.Idle, leave.phase.value)
+        leave.ask()
+        assertEquals(LeavePhase.Confirming, leave.phase.value)
+        leave.cancel()
+        assertEquals(LeavePhase.Idle, leave.phase.value)
+
+        leave.ask()
+        var left = 0
+        leave.confirm("dm-group") { left++ }
+        advanceUntilIdle()
+        assertEquals(listOf("dm-group"), directory.left)
+        assertEquals(1, left)
+        assertEquals(LeavePhase.Idle, leave.phase.value)
+    }
+
+    @Test
+    fun leavingIsBusyUntilTheServerAnswersAndCannotBeWithdrawnOrRepeated() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred() }
+        val leave = LeaveStore(directory, this)
+        leave.ask()
+        var left = 0
+        leave.confirm("dm-group") { left++ }
+        runCurrent()
+        assertEquals(LeavePhase.Working, leave.phase.value)
+        leave.cancel()
+        leave.ask()
+        leave.confirm("dm-group") { left++ }
+        assertEquals(LeavePhase.Working, leave.phase.value)
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, left)
+        assertEquals(listOf("dm-group"), directory.left)
+    }
+
+    @Test
+    fun aFailedLeaveStaysInTheDialogForTheSameButtonToRetry() = runTest {
+        val directory = FakeDirectory().apply { createFails = true }
+        val leave = LeaveStore(directory, this)
+        leave.ask()
+        var left = 0
+        leave.confirm("dm-group") { left++ }
+        advanceUntilIdle()
+        assertEquals(LeavePhase.Failed(PeopleText.LEAVE_FAILED), leave.phase.value)
+        assertEquals(0, left)
+
+        directory.createFails = false
+        leave.confirm("dm-group") { left++ }
+        advanceUntilIdle()
+        assertEquals(1, left)
+        assertEquals(LeavePhase.Idle, leave.phase.value)
+    }
+
+    @Test
+    fun theDetailsListTheOthersThenTheReader() {
+        val row = uniffi.semaphore.DmRow(
+            id = "dm-1", name = null, isGroup = true,
+            members = listOf(user("u-sam", "sam", "Sam"), user("u-noor", "noor")),
+            lastMessage = null, unread = 0u, mentions = 0u, online = false,
+        )
+        val details = dmDetails(row, user("u-me", "me", "Alex"))
+        assertEquals(listOf("Sam", "noor", "Alex"), details.members.map { it.name })
+        assertEquals(listOf(false, false, true), details.members.map { it.you })
+        assertEquals("Sam, noor", details.name)
+        assertTrue(details.isGroup)
+        assertNull("no presence for a group", details.online)
+
+        val one = dmDetails(row.copy(isGroup = false, members = listOf(user("u-sam", "sam", "Sam")), online = true), null)
+        assertEquals(listOf("Sam"), one.members.map { it.name })
+        assertEquals("Sam", one.name)
+        assertEquals(true, one.online)
+    }
+}

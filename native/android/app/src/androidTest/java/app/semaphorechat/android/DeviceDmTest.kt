@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,6 +28,8 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.InboxText
+import app.semaphorechat.android.screens.PeopleText
+import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.Route
@@ -118,9 +121,8 @@ class DeviceDmTest {
         return count
     }
 
-    @Test
-    fun theInboxOpensADmThatIsAnsweredAndADmNotificationOpensItsConversation() {
-        val server = argument("server")
+    /** A signed-in app on a clean slate: [block] drives it; the activity, service and core are torn down after. */
+    private fun runApp(server: String, block: (ActivityScenario<MainActivity>, AppModel) -> Unit) {
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         manager.cancelAll()
@@ -132,8 +134,29 @@ class DeviceDmTest {
         try {
             DeviceSignIn.signIn(compose, server)
             val session = checkNotNull(SemaphoreHost.current())
-            val model = session.model
+            block(scenario, session.model)
+        } finally {
+            ConnectionService.stop(context)
+            until("the service stopped") { !ConnectionService.running }
+            runCatching { scenario.close() }
+            instrumentation.runOnMainSync {
+                val registry = ActivityLifecycleMonitorRegistry.getInstance()
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
+                    .flatMap { registry.getActivitiesInStage(it) }
+                    .forEach { it.finish() }
+            }
+            until("every activity gone", 30_000) {
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
+            }
+            manager.cancelAll()
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
+    }
 
+    @Test
+    fun theInboxOpensADmThatIsAnsweredAndADmNotificationOpensItsConversation() {
+        val server = argument("server")
+        runApp(server) { scenario, model ->
             // The dock's Inbox, with the count in its name, opens the inbox.
             until("the inbox count") { model.store.inbox.counts.value.total > 0 }
             val inboxButton = hasContentDescription(InboxText.TITLE, substring = true) and hasClickAction()
@@ -194,21 +217,50 @@ class DeviceDmTest {
                 model.navigator.stack.value == listOf(Route.Inbox, Route.Dm(priya.id))
             }
             waitFor(hasText("a DM in the background"))
-        } finally {
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
-            runCatching { scenario.close() }
-            instrumentation.runOnMainSync {
-                val registry = ActivityLifecycleMonitorRegistry.getInstance()
-                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
-                    .flatMap { registry.getActivitiesInStage(it) }
-                    .forEach { it.finish() }
+        }
+    }
+
+    @Test
+    fun newMessageFindsSomeoneStartsTheConversationAndItsDetailsOpen() {
+        val server = argument("server")
+        runApp(server) { scenario, model ->
+            until("the inbox count") { model.store.inbox.counts.value.total > 0 }
+            val inboxButton = hasContentDescription(InboxText.TITLE, substring = true) and hasClickAction()
+            waitFor(inboxButton)
+            compose.onNode(inboxButton).performClick()
+            waitFor(hasText("Launch crew 🚀", substring = true))
+            until("the inbox's DMs") { (model.store.inbox.state.value.dms as? Load.Ready)?.value?.size == 5 }
+
+            // The header's button opens the picker: a name that finds no one says so.
+            compose.onNode(hasContentDescription(PeopleText.NEW_MESSAGE) and hasClickAction()).performClick()
+            waitFor(hasText(PeopleText.idle(PickerMode.NewMessage)))
+            waitFor(hasSetTextAction())
+            compose.onNode(hasSetTextAction()).performTextInput("zzzz")
+            waitFor(hasText(PeopleText.NO_ONE_FOUND))
+
+            // A name that finds someone: the row picks them, the button makes the conversation.
+            compose.onNode(hasSetTextAction()).performTextReplacement("noah")
+            waitFor(hasText("noahbody") and hasClickAction())
+            compose.onNode(hasText("noahbody") and hasClickAction()).performClick()
+            waitFor(hasContentDescription(PeopleText.removeChip("noahbody")))
+            compose.onNode(hasText("Message") and hasClickAction()).performClick()
+
+            // It opens over the inbox, with its (empty) composer.
+            until("the new conversation over the inbox") {
+                val stack = model.navigator.stack.value
+                stack.size == 2 && stack.first() == Route.Inbox && stack.last() is Route.Dm
             }
-            until("every activity gone", 30_000) {
-                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
-            }
-            manager.cancelAll()
-            runBlocking { SemaphoreHost.shutdownForTest() }
+            waitFor(hasSetTextAction())
+
+            // Its details: the person; Back closes the sheet, then leaves the conversation.
+            compose.onNode(hasContentDescription(PeopleText.DETAILS) and hasClickAction()).performClick()
+            waitFor(hasText("@noahbody"))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            until("the sheet closed") { compose.onAllNodes(hasText("@noahbody")).fetchSemanticsNodes().isEmpty() }
+            assertTrue("the conversation is still open", model.navigator.top is Route.Dm)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            until("the inbox again") { model.navigator.top == Route.Inbox }
+            waitFor(hasText("noahbody") and hasClickAction())
         }
     }
 }

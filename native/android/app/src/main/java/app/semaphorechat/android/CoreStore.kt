@@ -203,6 +203,9 @@ class CoreStore(
         if (inbox.watch()) refresh()
     }
 
+    /** The conversation was left: its OS notification goes with it. */
+    fun withdrawDmNotifications(dmId: String) = notifier.withdraw(dmNotificationTag(dmId))
+
     /** How many lists are kept now (for the tests). */
     val keptConversations: Int get() = synchronized(conversations) { conversations.size }
 

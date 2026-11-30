@@ -1,0 +1,142 @@
+// Semaphore Chat's Android Compose kit. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.kit
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.design.Tokens
+
+/** The dialog's width (`size="sm"` on the web: 400); a narrower screen keeps the page gutter. */
+private val DIALOG_WIDTH = 400.dp
+
+/**
+ * A box over the screen that asks for a decision (the web kit's `Dialog`): the scrim, then a
+ * centred panel with the [title] (the heading), an optional [description], the [content] (a field,
+ * an error), and the [actions]. On a phone the actions are stacked, full width, in the order
+ * given, so the safe one comes first (design/guide, Dialog).
+ *
+ * The parent decides whether it closes: [onClose] is the system Back and a tap on the scrim, and
+ * the dialog stays while [open]. Draw it last inside the screen's root, after any sheet it opens
+ * from, so it covers them and takes the Back first.
+ */
+@Composable
+fun Dialog(
+    open: Boolean,
+    onClose: () -> Unit,
+    title: String,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
+    // Only while open: a closed dialog must not hold a Back callback under a sheet that opens
+    // after it (the newest callback wins, so the sheet would take Back from the open dialog).
+    if (open) BackHandler(onBack = onClose)
+    if (!open) return
+    val palette = Kit.palette
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(palette.scrim)
+                .clearAndSetSemantics { }
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+        )
+        val shape = RoundedCornerShape(Tokens.Radius.Island)
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(horizontal = Tokens.Space.Lg)
+                .widthIn(max = DIALOG_WIDTH)
+                .fillMaxWidth()
+                .background(palette.surface, shape)
+                .border(Tokens.Border.Hairline, palette.hairline, shape)
+                // Swallow taps so they don't reach the scrim.
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .semantics { paneTitle = title }
+                .padding(Tokens.Space.Lg),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+        ) {
+            CompositionLocalProvider(
+                LocalKitSurface provides KitSurface.Surface,
+                LocalContentColor provides palette.text,
+            ) {
+                Text(title, variant = TextVariant.Title, heading = true)
+                if (description != null) Text(description, tone = TextTone.Secondary)
+                content?.invoke(this)
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { actions() }
+            }
+        }
+    }
+}
+
+/** What a confirm dialog's main action does: a [Destructive] one is the danger button. */
+enum class ConfirmTone { Neutral, Destructive }
+
+/**
+ * The dialog that asks before something that can't be undone (the web kit's `ConfirmDialog`):
+ * Cancel first, then the [confirmLabel] button, which stays the same on retry. While [busy] the
+ * confirm button spins and Cancel, Back and the scrim do nothing, so the answer can't be
+ * withdrawn halfway. A failure stays in the dialog as [error], for the same button to try again.
+ * Name what is lost in [title] or [description] ("Leave Launch crew?"), never a bare "Are you sure?".
+ */
+@Composable
+fun ConfirmDialog(
+    open: Boolean,
+    title: String,
+    description: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    busy: Boolean = false,
+    error: String? = null,
+    tone: ConfirmTone = ConfirmTone.Destructive,
+    cancelLabel: String = "Cancel",
+) {
+    Dialog(
+        open = open,
+        onClose = { if (!busy) onCancel() },
+        title = title,
+        description = description,
+        modifier = modifier,
+        content = error?.let { message -> { Alert(AlertSeverity.Danger, message) } },
+    ) {
+        Button(cancelLabel, onClick = { if (!busy) onCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !busy)
+        Button(
+            confirmLabel,
+            onClick = onConfirm,
+            variant = if (tone == ConfirmTone.Destructive) ButtonVariant.Danger else ButtonVariant.Primary,
+            fullWidth = true,
+            loading = busy,
+        )
+    }
+}

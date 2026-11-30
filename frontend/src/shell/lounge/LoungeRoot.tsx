@@ -18,6 +18,7 @@ import { useAppearance } from '../../hooks/useAppearance';
 import type { LoungeChoice } from '../chooseShell';
 import { LoungeFrame } from './frame/LoungeFrame';
 import { leftLounge } from '../routeMemory';
+import { LoungeProfileProvider } from './pieces/profile/LoungeProfileProvider';
 
 export const LOUNGE_ROOT_MARKER = 'semaphore-lounge-root';
 
@@ -47,7 +48,10 @@ export default function LoungeRoot({ choice }: LoungeRootProps): JSX.Element {
       <SystemBack />
       {/* `display: contents`: a marker for tests and the bundle check, with no box of its own. */}
       <div ref={root} data-shell="lounge" data-lounge-root={LOUNGE_ROOT_MARKER} style={{ display: 'contents' }}>
-        <LoungeFrame choice={choice} rootRef={root} />
+        {/* Profiles open as the kit's Sheet here, not the old shell's dialog (#848 C4, U2). */}
+        <LoungeProfileProvider>
+          <LoungeFrame choice={choice} rootRef={root} />
+        </LoungeProfileProvider>
       </div>
     </KitProvider>
   );

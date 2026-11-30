@@ -17,6 +17,7 @@ import { RoomContext } from '../../contexts/RoomContextDef';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
+import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
@@ -154,7 +155,57 @@ function Frame({
   );
 }
 
-/** The list path: a phone shows the sections (Back first); wider, Notifications beside it. */
+/** Your profile with an avatar and a banner, so Remove shows for both. */
+const withPictures = http.get('/api/users/profile', () =>
+  HttpResponse.json({
+    ...bigCommunityScenario.me,
+    avatarUrl: avatarFileId(bigCommunityScenario.me.id, bigCommunityScenario.me.displayName ?? bigCommunityScenario.me.username),
+    bannerUrl: bannerFileId(bigCommunityScenario.me.id),
+    bio: 'Bass, synths and too many cables.\nAsk me about modular.',
+  }),
+);
+
+/** Settings > Profile (#848 C4, U2): the live preview, the picture pickers and the fields. */
+export const Profile = settingsStory('profile', { handlers: [withPictures] });
+
+/** Profile, light. */
+export const ProfileLight = settingsStory('profile', { mode: 'light', handlers: [withPictures] });
+
+/** A removed banner: the preview shows the person's colour, and the unsaved-changes bar holds Reset and Save. */
+export const ProfileUnsaved = settingsStory('profile', { handlers: [withPictures], click: { selector: 'button', text: 'Remove banner' } });
+
+/** No avatar, banner, status or bio yet: initials, the colour banner, empty fields and no Remove buttons. */
+export const ProfileEmpty = settingsStory('profile', {
+  handlers: [
+    http.get('/api/users/profile', () =>
+      HttpResponse.json({ ...bigCommunityScenario.me, avatarUrl: null, bannerUrl: null, bio: null, status: null, displayName: null }),
+    ),
+  ],
+});
+
+/** The longest a name, status and bio can be: the preview wraps them. */
+export const ProfileLongText = settingsStory('profile', {
+  handlers: [
+    http.get('/api/users/profile', () =>
+      HttpResponse.json({
+        ...bigCommunityScenario.me,
+        displayName: 'Maximilian Featherstonehaugh',
+        status: 'Touring through the spring: Berlin, Prague, Vienna, Budapest, Kraków, Warsaw, Vilnius, Riga, Tallinn and Helsinki. Hi!',
+        bio: Array.from({ length: 10 }, (_, i) => `Paragraph ${i + 1}: a line about music, gear and the road, long enough to wrap.`)
+          .join('\n')
+          .slice(0, 500),
+      }),
+    ),
+  ],
+});
+
+/** Profile while your profile loads. */
+export const ProfileLoading = settingsStory('profile', { handlers: [pending('/api/users/profile')] });
+
+/** Profile when your profile can't be loaded. */
+export const ProfileError = settingsStory('profile', { handlers: [failing('/api/users/profile')] });
+
+/** The list path: a phone shows the sections (Back first); wider, Profile beside it. */
 export const List = settingsStory(null);
 
 /** The list, light. */

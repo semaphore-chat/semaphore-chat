@@ -224,6 +224,12 @@ class DmFlowJvmTest {
             model.openLink(MessageLink(null, Conversation.DirectMessage(priya.id), null))
             until("the tapped conversation") { model.navigator.stack.value == listOf(Route.Inbox, Route.Dm(priya.id)) }
 
+            // A tapped DM the loaded inbox no longer lists (left on another device): the inbox,
+            // not a conversation that cannot load.
+            model.openInbox()
+            model.openLink(MessageLink(null, Conversation.DirectMessage("0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d11"), null))
+            until("the inbox for a DM it no longer lists") { model.navigator.stack.value == listOf(Route.Inbox) }
+
             // A mention row: its channel over the inbox, so Back returns to the list.
             model.openInbox()
             val design = mentions.first { it.title.endsWith(" in #design") }
