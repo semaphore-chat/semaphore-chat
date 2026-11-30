@@ -20,6 +20,9 @@ import org.junit.Assert.assertNotNull
 import android.view.View
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -180,6 +183,39 @@ class DeviceChatTest {
             check(++swipes < 80) { "never reached the channel's start" }
         }
         waitFor(hasText("patch notes are up", substring = true), DeviceSignIn.timeoutMs)
+        closeAndAwaitDetach(scenario)
+        runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    @Test
+    fun aLongPressReactsAndTappingTheChipTakesTheReactionBack() {
+        val server = argument("server")
+        val channel = argument("channel")
+        val author = argument("author")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        postAs(server, channel, author, "react to this one")
+        waitFor(hasText("react to this one"), DeviceSignIn.timeoutMs)
+
+        // Long press: the actions sheet, with the quick reactions on top.
+        compose.onNode(hasText("react to this one")).performTouchInput { longClick() }
+        waitFor(hasContentDescription("React with thumbs up"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("React with thumbs up")).performClick()
+
+        // The chip under the message, the reader's own, and the sheet closed.
+        val chip = hasContentDescription("thumbs up reaction, 1")
+        waitFor(chip, DeviceSignIn.timeoutMs)
+        compose.onAllNodes(hasContentDescription("React with thumbs up")).assertCountEquals(0)
+        compose.onNode(chip).assertIsOn()
+
+        // A tap on the chip takes it back: no reaction left, so no chip.
+        compose.onNode(chip).performClick()
+        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(chip).fetchSemanticsNodes().isEmpty() }
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }

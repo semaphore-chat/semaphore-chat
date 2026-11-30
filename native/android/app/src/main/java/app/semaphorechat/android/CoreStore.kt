@@ -178,8 +178,8 @@ class CoreStore(
      * A conversation's list, kept current by core's list changes from here on. Created before the
      * conversation is opened, so the reset core sends on opening lands in it.
      */
-    fun conversation(conversation: Conversation): ConversationStore = synchronized(conversations) {
-        conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, onCollector = ::onCollector) }
+    fun conversation(conversation: Conversation, communityId: String? = null): ConversationStore = synchronized(conversations) {
+        conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, communityId = communityId, onCollector = ::onCollector) }
     }
 
     /** A channel's composer, with the draft left in it. */
@@ -276,8 +276,12 @@ class CoreStore(
         }
         val connection = core.connection()
         connectionState.value = connection
+        // A refresh asks for everything; a burst re-reads a community's channels or one channel's
+        // moderation only when it says those views changed.
+        val requested = burst.any { it is Input.Refresh || it is Input.Retry }
+        val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
         // The edges, the typing line and the connection line, which change without a list change.
-        synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection) }
+        synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
         val composers = synchronized(composers) { composers.values.toList() }
         composers.forEach { it.refresh() }
@@ -288,8 +292,6 @@ class CoreStore(
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any
         // other view the inbox does not show, re-reads nothing.
-        val requested = burst.any { it is Input.Refresh || it is Input.Retry }
-        val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
         inbox.refresh(
             signedIn = session is SessionState.SignedIn,
             meId = (session as? SessionState.SignedIn)?.me?.id,

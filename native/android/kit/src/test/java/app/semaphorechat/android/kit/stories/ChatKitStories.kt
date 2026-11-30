@@ -30,6 +30,8 @@ import app.semaphorechat.android.kit.chat.MessageRow
 import app.semaphorechat.android.kit.chat.MessageText
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
+import app.semaphorechat.android.kit.chat.ReactionChip
+import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
 import androidx.compose.foundation.layout.Row
@@ -151,6 +153,28 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 WithImages { MediaTile("img-wide", "moodboard.png", "2.1 MB", 320.dp, 180.dp, video = false, thumbnail = true, onOpen = {}) }
             })
             MessageRow("Sam", "u-sam", "8:25 PM", emptyList(), removed = true)
+        }
+    },
+    Story("kit-reaction-chip") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                ReactionRow {
+                    ReactionChip("\uD83D\uDC4D", "thumbs up", 3, onToggle = {})
+                    ReactionChip("\uD83D\uDE02", "laughing", 1, onToggle = {}, mine = true)
+                    ReactionChip("\uD83C\uDF89", "party", 1200, onToggle = {}, onShowPeople = {})
+                    ReactionChip("\uD83D\uDE22", "sad", 12, onToggle = {}, busy = true)
+                    ReactionChip("\u2753", "Custom emoji", 999, onToggle = {})
+                    ReactionChip("\uD83D\uDD25", "fire", 15_300, onToggle = {}, mine = true)
+                    ReactionChip("\uD83D\uDE4F", "folded hands", 2, onToggle = {})
+                    ReactionChip("\uD83D\uDC4F", "clapping", 7, onToggle = {})
+                }
+            }
+            MessageRow("Priya Raman", "u-priya", "8:19 PM", words("With reactions under it."), reactions = {
+                ReactionRow {
+                    ReactionChip("\uD83D\uDC4D", "thumbs up", 3, onToggle = {}, mine = true)
+                    ReactionChip("\uD83D\uDE02", "laughing", 1, onToggle = {})
+                }
+            }, onLongPress = {})
         }
     },
     Story("kit-message-row-states") {

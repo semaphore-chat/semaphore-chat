@@ -389,7 +389,8 @@ class AppModel(
     }
 
     /** A text channel's chat: its list, kept for as long as the session. */
-    fun chat(channelId: String): ConversationStore = store.conversation(Conversation.Channel(channelId))
+    fun chat(channelId: String, communityId: String? = null): ConversationStore =
+        store.conversation(Conversation.Channel(channelId), communityId)
 
     /** A text channel's composer, with its unsent draft. */
     fun composer(communityId: String, channelId: String): ComposerStore = store.composer(communityId, channelId)

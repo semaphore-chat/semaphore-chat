@@ -11,6 +11,8 @@ import app.semaphorechat.android.screens.UploadModel
 import app.semaphorechat.android.screens.fileSizeText
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.kit.chat.ChatKitText
+import app.semaphorechat.android.kit.chat.ReactionText
+import app.semaphorechat.android.screens.ReactionModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +23,7 @@ import uniffi.semaphore.ErrorView
 import uniffi.semaphore.ListOp
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
+import uniffi.semaphore.ReactionView
 import uniffi.semaphore.ReplyToView
 import uniffi.semaphore.SegKind
 import uniffi.semaphore.SendState
@@ -58,11 +61,13 @@ class ConversationStoreTest {
         mine: Boolean = false,
         sendState: SendState = SendState.Sent,
         revision: ULong = 0u,
+        reactions: List<ReactionView> = emptyList(),
+        pinned: Boolean = false,
     ) = MessageRow(
         seq = seq, id = "id$seq", clientNonce = null, author = user(author), sentAtMs = seq * 1000,
         edited = false, mine = mine, editPending = false, removed = false, removedBy = null, removedReason = null,
-        display = display, segs = segs, attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
-        lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = false,
+        display = display, segs = segs, attachments = emptyList(), reactions = reactions, replyCount = 0u,
+        lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = pinned,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = sendState, pendingAttachments = 0u,
         uploads = emptyList(), revision = revision,
     )
@@ -224,5 +229,52 @@ class ConversationStoreTest {
         assertEquals("2.13 MB", fileSizeText(2_233_466))
         assertEquals("10 MB", fileSizeText(10L * 1024 * 1024))
         assertEquals("1 GB", fileSizeText(1L shl 30))
+    }
+
+    private fun reactionView(emoji: String, count: UInt, me: Boolean = false, custom: String? = null) =
+        ReactionView(emoji = emoji, count = count, me = me, userIds = List(count.toInt()) { "u$it" }, customEmojiId = custom)
+
+    @Test
+    fun aRowMapsItsReactionsOwnershipPinAndCopyText() {
+        val mapped = chatMessage(
+            row(
+                1,
+                display = "hello there",
+                mine = true,
+                pinned = true,
+                reactions = listOf(
+                    reactionView("\uD83D\uDC4D", 3u, me = true),
+                    // A reaction with no people is not drawn (the server may leave the entry behind).
+                    reactionView("\uD83D\uDE02", 0u),
+                    reactionView("custom:e1", 2u, custom = "e1"),
+                ),
+            ),
+            "me",
+            FakeRules,
+        )
+        assertTrue(mapped.mine)
+        assertTrue(mapped.pinned)
+        assertEquals("hello there", mapped.copyText)
+        assertEquals(
+            listOf(
+                ReactionModel("\uD83D\uDC4D", "\uD83D\uDC4D", "\uD83D\uDC4D", 3, mine = true),
+                ReactionModel("custom:e1", ReactionText.CUSTOM_EMOJI, ReactionText.CUSTOM_LABEL, 2, mine = false),
+            ),
+            mapped.reactions,
+        )
+    }
+
+    @Test
+    fun aReactionChangeMapsAgainAndAnUnchangedRowIsReused() {
+        val mapper = RowMapper(FakeRules)
+        val plain = row(1, mine = false)
+        val first = mapper.map(listOf(plain), "me").single()
+        assertTrue("nothing reacted yet", first.reactions.isEmpty())
+        // Core replaces the row (a new revision) when a reaction lands.
+        val reacted = row(1, revision = 1u, reactions = listOf(reactionView("\u2764\uFE0F", 1u, me = true)))
+        val second = mapper.map(listOf(reacted), "me").single()
+        assertEquals(1, second.reactions.single().count)
+        assertTrue(second.reactions.single().mine)
+        assertTrue("the same row is not mapped again", mapper.map(listOf(reacted), "me").single() === second)
     }
 }

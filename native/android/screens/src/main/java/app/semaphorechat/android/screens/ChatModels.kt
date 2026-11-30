@@ -54,6 +54,56 @@ data class ChatMessage(
     val extras: List<String> = emptyList(),
     /** A send from this device (core's `client_nonce`): what Retry and Delete of a failed one name. */
     val clientNonce: String? = null,
+    /** The reader wrote it (core's `mine`): they may delete it. */
+    val mine: Boolean = false,
+    val pinned: Boolean = false,
+    /** What Copy puts on the clipboard: the words as displayed. */
+    val copyText: String = "",
+    /** Under the words, in the server's order, those with at least one person. */
+    val reactions: List<ReactionModel> = emptyList(),
+)
+
+/**
+ * One reaction under a message. [key] is what the server stores (`custom:{id}` for a community
+ * emoji) and what a toggle names; [emoji] is what is drawn and [label] says it in words. [busy]
+ * while this reader's toggle is on its way to the server.
+ */
+data class ReactionModel(
+    val key: String,
+    val emoji: String,
+    val label: String,
+    val count: Int,
+    val mine: Boolean,
+    val busy: Boolean = false,
+)
+
+/** One person in the "who reacted" list. */
+data class ReactionPerson(val id: String, val name: String)
+
+/** The people who used one reaction: the first few by name, then how many more. */
+data class ReactionPeopleGroup(
+    val key: String,
+    val emoji: String,
+    val label: String,
+    val count: Int,
+    val people: List<ReactionPerson>,
+    val more: Int,
+)
+
+/** The "who reacted" sheet of a message (its groups, the asked one first). */
+data class ReactionPeopleModel(val messageId: String, val groups: List<ReactionPeopleGroup>)
+
+/**
+ * What the reader may do to messages here, besides their own: [canReact] (a read-only channel or
+ * a timeout takes it away), and in a channel the moderation rights (core's `channel_moderation`,
+ * all false until they are known). [inDm]: pinning does not exist and only the author may delete.
+ */
+data class MessageRights(
+    val inDm: Boolean = false,
+    val canReact: Boolean = true,
+    val pin: Boolean = false,
+    val unpin: Boolean = false,
+    val removeAny: Boolean = false,
 )
 
 /** What an attachment is drawn as (core's `AttachmentKind`: audio and documents are files here). */
@@ -112,6 +162,11 @@ data class ChatModel(
     /** The jump control, when it shows: the reader is away from the newest, or the list is. */
     val jump: JumpLabel? = null,
     val connection: ChatConnection = ChatConnection.Live,
+    val rights: MessageRights = MessageRights(),
+    /** Who reacted, while that sheet is open. */
+    val people: ReactionPeopleModel? = null,
+    /** Why the last reaction, delete or pin failed, until dismissed or the next action. */
+    val actionProblem: String? = null,
 )
 
 /**

@@ -1,0 +1,124 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import app.semaphorechat.android.kit.chat.ChatPiece
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Who may do what to a message: the rules behind the actions sheet. */
+class MessageActionsTest {
+    private fun message(
+        mine: Boolean = false,
+        pinned: Boolean = false,
+        state: MessageState = MessageState.Sent,
+        id: String? = "m1",
+        removed: Boolean = false,
+        reactions: List<ReactionModel> = emptyList(),
+        copy: String = "words",
+    ) = ChatMessage(
+        key = 1, id = id, authorId = "u", author = "Ann", sentAtMs = 0, pieces = listOf(ChatPiece(copy)),
+        state = state, removed = removed, mine = mine, pinned = pinned, copyText = copy, reactions = reactions,
+    )
+
+    private val channel = MessageRights()
+    private val dm = MessageRights(inDm = true)
+    private val moderator = MessageRights(pin = true, unpin = true, removeAny = true)
+
+    @Test
+    fun deleteIsForYourOwnMessagesOrAModeratorInAChannel() {
+        assertTrue(messageActions(message(mine = true), channel)!!.canDelete)
+        assertFalse("someone else's, no rights", messageActions(message(), channel)!!.canDelete)
+        assertTrue("someone else's, with rights", messageActions(message(), moderator)!!.canDelete)
+        // Rights to remove others' messages mean nothing in a DM: only the author deletes there.
+        assertFalse(messageActions(message(), dm.copy(removeAny = true))!!.canDelete)
+        assertTrue(messageActions(message(mine = true), dm)!!.canDelete)
+    }
+
+    @Test
+    fun pinAndUnpinAreChannelOnlyAndEachBehindItsOwnRight() {
+        assertEquals(PinAction.Pin, messageActions(message(), moderator)!!.pin)
+        assertEquals(PinAction.Unpin, messageActions(message(pinned = true), moderator)!!.pin)
+        assertNull("no right to pin", messageActions(message(), channel)!!.pin)
+        // Pin only: a pinned message can't be unpinned, and an unpinned one can be pinned.
+        val pinOnly = MessageRights(pin = true)
+        assertEquals(PinAction.Pin, messageActions(message(), pinOnly)!!.pin)
+        assertNull(messageActions(message(pinned = true), pinOnly)!!.pin)
+        val unpinOnly = MessageRights(unpin = true)
+        assertNull(messageActions(message(), unpinOnly)!!.pin)
+        assertEquals(PinAction.Unpin, messageActions(message(pinned = true), unpinOnly)!!.pin)
+        // Never in a DM, whatever the rights say.
+        assertNull(messageActions(message(), dm.copy(pin = true, unpin = true))!!.pin)
+        assertNull(messageActions(message(pinned = true), dm.copy(pin = true, unpin = true))!!.pin)
+    }
+
+    @Test
+    fun reactingFollowsTheChannelsPermission() {
+        assertTrue(messageActions(message(), channel)!!.canReact)
+        // A read-only channel or a timeout: copy stays, reacting goes.
+        val readOnly = messageActions(message(), MessageRights(canReact = false))!!
+        assertFalse(readOnly.canReact)
+        assertTrue(readOnly.canCopy)
+        assertTrue(messageActions(message(), dm)!!.canReact)
+    }
+
+    @Test
+    fun seeReactionsNeedsAReactionWithPeople() {
+        assertFalse(messageActions(message(), channel)!!.seeReactions)
+        val reaction = ReactionModel("k", "e", "e", 2, mine = false)
+        assertTrue(messageActions(message(reactions = listOf(reaction)), channel)!!.seeReactions)
+        assertFalse(messageActions(message(reactions = listOf(reaction.copy(count = 0))), channel)!!.seeReactions)
+    }
+
+    @Test
+    fun aMessageNotSentYetOffersOnlyWhatDoesNotNeedTheServer() {
+        val pending = messageActions(message(mine = true, state = MessageState.Pending, id = null), moderator)
+        // Copy of words still on their way is not offered either; nothing at all, so no sheet.
+        assertNull(pending)
+        val failed = messageActions(message(mine = true, state = MessageState.Failed("Not sent"), id = null), moderator)!!
+        assertTrue("a failed send's words may be copied", failed.canCopy)
+        assertFalse(failed.canDelete)
+        assertFalse(failed.canReact)
+        assertNull(failed.pin)
+    }
+
+    @Test
+    fun aRemovedMessageOffersNothing() {
+        assertNull(messageActions(message(removed = true, mine = true), moderator))
+    }
+
+    @Test
+    fun noWordsNoCopy() {
+        val none = messageActions(message(copy = ""), channel)!!
+        assertFalse(none.canCopy)
+        assertNotNull(none)
+    }
+
+    @Test
+    fun nothingToOfferGivesNoModel() {
+        // Someone else's wordless message, no reactions, in a read-only channel, no rights.
+        assertNull(messageActions(message(copy = ""), MessageRights(canReact = false)))
+    }
+
+    @Test
+    fun theWordsAreTheWebs() {
+        assertEquals("Message from Ann", MessageActionText.title("Ann"))
+        assertEquals("React with thumbs up", MessageActionText.react(QUICK_REACTIONS.first().name))
+        assertEquals("This message has 1 thread reply. Deleting it will also delete all replies.", MessageActionText.confirmReplies(1))
+        assertEquals("This message has 3 thread replies. Deleting it will also delete all replies.", MessageActionText.confirmReplies(3))
+        assertEquals("and 15 more", MessageActionText.more(15))
+    }
+
+    @Test
+    fun theQuickReactionsAreTheWebsPhoneSheet() {
+        assertEquals(
+            listOf("thumbs up", "heart", "laughing", "surprised", "sad", "party"),
+            QUICK_REACTIONS.map { it.name },
+        )
+        assertEquals(listOf("👍", "❤️", "😂", "😮", "😢", "🎉"), QUICK_REACTIONS.map { it.emoji })
+    }
+}
