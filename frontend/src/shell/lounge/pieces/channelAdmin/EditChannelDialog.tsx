@@ -1,0 +1,164 @@
+/**
+ * The channel editor (#848 C4 U3a part 2), from the Channels section's Edit and the channel list's gear: General (the
+ * name), Permissions (Private and the presets, for someone the server lets manage this channel's permissions:
+ * `caps.managePermissions`) and Webhooks (a text channel, with `MANAGE_WEBHOOKS`). Save sends what changed in General
+ * and Permissions, as the classic dialog's Save; Webhooks act at once. A bottom sheet on a phone.
+ *
+ * The draft starts from the channel as it was when the editor opened (and the preset as it first loaded), and only
+ * what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
+ * user did not touch. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
+ */
+import { useId, useState, type JSX } from 'react';
+import { Alert, Button, Stack, Tabs, TextField, tabElementId } from '../../../../kit';
+import type { DetectedPreset } from '@semaphore-chat/shared';
+import {
+  CHANNEL_NAME_MAX,
+  ChannelSaveError,
+  buildDraft,
+  channelNameError,
+  channelSaveMessage,
+  channelUpdateBody,
+  presetChanged,
+  presetDraftFrom,
+  useChannelPresetData,
+  useSaveChannel,
+  type ChannelBase,
+  type PresetDraft,
+} from '../../../../data/channelAdmin';
+import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
+import type { Channel } from '../../../../types/channel.type';
+import { logger } from '../../../../utils/logger';
+import { AdaptiveDialog } from './AdaptiveDialog';
+import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
+import { ChannelWebhooksPanel } from './ChannelWebhooksPanel';
+
+type EditTab = 'general' | 'permissions' | 'webhooks';
+
+export interface EditChannelDialogProps {
+  channel: Channel;
+  open: boolean;
+  onClose(): void;
+  /** `MANAGE_WEBHOOKS` in the community. */
+  webhooks: boolean;
+}
+
+export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChannelDialogProps): JSX.Element {
+  const uid = useId();
+  const tabsId = `${uid}-tabs`;
+  const { caps } = useChannelPermissions(channel.communityId, channel.id);
+  const managePermissions = caps?.managePermissions === true;
+  const showWebhooks = webhooks && channel.type === 'TEXT';
+  const [tab, setTab] = useState<EditTab>('general');
+  const [base, setBase] = useState<ChannelBase>(() => ({ name: channel.name, isPrivate: channel.isPrivate }));
+  const [name, setName] = useState(channel.name);
+  const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
+  const [presetBase, setPresetBase] = useState<DetectedPreset | null>(null);
+  const [preset, setPreset] = useState<PresetDraft | null>(null);
+  const [tried, setTried] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { save, saving } = useSaveChannel();
+  const presetData = useChannelPresetData(channel.communityId, channel.id, { enabled: open && managePermissions });
+  // The preset as it first loaded is the draft's base (adjusted during render: no effect, StrictMode-safe).
+  if (presetBase === null && presetData.status === 'success') {
+    setPresetBase(presetData.stored);
+    setPreset(presetDraftFrom(presetData.stored));
+  }
+
+  const nameError = channelNameError(name);
+  const body = channelUpdateBody({ name, isPrivate: managePermissions ? isPrivate : base.isPrivate }, base);
+  const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase);
+  const dirty = body !== null || presetDirty;
+
+  const close = () => {
+    if (!saving) onClose();
+  };
+  const submit = async () => {
+    setTried(true);
+    setFailure(null);
+    if (nameError !== null) {
+      setTab('general');
+      return;
+    }
+    const built = presetDirty && preset !== null ? buildDraft(preset, presetData.roles, presetData.actor) : null;
+    try {
+      await save(channel.id, { body, preset: built }, () => setBase({ name: name.trim(), isPrivate: managePermissions ? isPrivate : base.isPrivate }));
+      onClose();
+    } catch (cause) {
+      logger.error('Failed to save the channel:', cause);
+      if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
+        setFailure("The channel was saved, but its permissions weren't. Try again.");
+      } else {
+        setFailure(channelSaveMessage(cause instanceof ChannelSaveError ? cause.cause : cause, 'save'));
+      }
+    }
+  };
+
+  const tabs = [
+    { id: 'general', label: 'General', panelId: `${uid}-panel` },
+    ...(managePermissions ? [{ id: 'permissions', label: 'Permissions', panelId: `${uid}-panel` }] : []),
+    ...(showWebhooks ? [{ id: 'webhooks', label: 'Webhooks', panelId: `${uid}-panel` }] : []),
+  ];
+  // A tab that went away (the permission was taken meanwhile) falls back to General.
+  const shown: EditTab = tabs.some((entry) => entry.id === tab) ? tab : 'general';
+
+  let panel: JSX.Element;
+  if (shown === 'permissions') {
+    panel = (
+      <ChannelPermissionsPanel
+        data={presetData}
+        isPrivate={isPrivate}
+        onPrivateChange={setIsPrivate}
+        draft={preset}
+        onDraftChange={setPreset}
+        disabled={saving}
+      />
+    );
+  } else if (shown === 'webhooks') {
+    panel = <ChannelWebhooksPanel channelId={channel.id} />;
+  } else {
+    panel = (
+      <TextField
+        label="Channel name"
+        value={name}
+        onChange={setName}
+        required
+        maxLength={CHANNEL_NAME_MAX + 20}
+        error={tried ? (nameError ?? undefined) : undefined}
+        disabled={saving}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void submit();
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <AdaptiveDialog
+      open={open}
+      onClose={close}
+      title={channel.type === 'TEXT' ? `Edit #${base.name}` : `Edit ${base.name}`}
+      size="md"
+      actions={
+        <>
+          <Button variant="ghost" onClick={close} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty}>
+            Save changes
+          </Button>
+        </>
+      }
+    >
+      <Stack gap="lg">
+        {tabs.length > 1 && <Tabs id={tabsId} label="Channel settings" tabs={tabs} value={shown} onChange={(id) => setTab(id as EditTab)} />}
+        <div id={`${uid}-panel`} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? tabElementId(tabsId, shown) : undefined}>
+          {panel}
+        </div>
+        {failure !== null && <Alert severity="danger">{failure}</Alert>}
+      </Stack>
+    </AdaptiveDialog>
+  );
+}

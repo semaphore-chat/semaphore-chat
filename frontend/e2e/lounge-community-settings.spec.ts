@@ -7,6 +7,10 @@
  * Each test builds its own world (`loungeWorld`: communities owned by the seeded `testuser`, an instance OWNER, with a
  * fresh plain member); the afterEach drops them.
  *
+ * Part 2 (#848 C4, U3a part 2): a channel is created from the channel list's "+", renamed from its gear and deleted
+ * from Channels; a private channel's member is added and removed; a preset is applied; an admin whose role lacks
+ * DELETE_CHANNEL sees no Delete.
+ *
  * Run: scripts/run-e2e.sh lounge-community
  */
 import type { APIRequestContext, Page } from '@playwright/test';
@@ -100,6 +104,25 @@ async function giveInstanceRole(
     headers: auth(ownerToken),
   });
   expect(assigned.ok(), `POST /roles/instance/assign: ${assigned.status()} ${await assigned.text()}`).toBe(true);
+}
+
+interface ApiChannel {
+  id: string;
+  name: string;
+  type: string;
+  isPrivate: boolean;
+}
+
+async function channelsOf(request: APIRequestContext, token: string, communityId: string): Promise<ApiChannel[]> {
+  const res = await request.get(`${API_BASE}/channels/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /channels/community: ${res.status()}`).toBe(true);
+  return res.json();
+}
+
+async function channelMemberIds(request: APIRequestContext, token: string, channelId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/channel-membership/channel/${channelId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /channel-membership/channel: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { userId: string }[]).map((row) => row.userId);
 }
 
 test.afterEach(async ({ request }) => deleteWorlds(request));
@@ -283,6 +306,123 @@ test.describe('The Lounge community settings', () => {
       await expect(leftIsland(page).getByRole('heading', { name: new RegExp(`^${escapeRe(name)}$`), level: 2 })).toBeVisible(EVENTUAL);
     } finally {
       if (createdId !== null) await request.delete(`${API_BASE}/community/${createdId}`, { headers: auth(world.owner.token) });
+      await context.close();
+    }
+  });
+});
+
+test.describe('The Lounge community settings: channels (U3a part 2)', () => {
+  test('a channel is created from the list, renamed from its gear, and deleted from Channels', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}`);
+    try {
+      await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
+      await leftIsland(page).getByRole('button', { name: 'Create channel', exact: true }).click();
+      const create = page.getByRole('dialog', { name: 'Create channel' });
+      await create.getByRole('textbox', { name: /Channel name/ }).fill('  Game Night  ');
+      await shot(page, testInfo, 'create-channel');
+      await create.getByRole('button', { name: 'Create channel' }).click();
+      await expect(create).toBeHidden(EVENTUAL);
+      // At wide the community home already shows its first channel: wait for the new channel's own route.
+      let created: ApiChannel | undefined;
+      await expect
+        .poll(async () => {
+          created = (await channelsOf(request, world.owner.token, world.c1.id)).find((channel) => channel.name === 'Game Night');
+          return created?.id ?? null;
+        }, EVENTUAL)
+        .not.toBeNull();
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/channel/${created!.id}$`), EVENTUAL);
+
+      // The gear shows on hover or focus (Discord's): hover the row, then press it.
+      const row = leftIsland(page).getByRole('link', { name: /^Game Night\b/ });
+      await row.hover();
+      await leftIsland(page).getByRole('button', { name: 'Edit #Game Night' }).click();
+      const editor = page.getByRole('dialog', { name: 'Edit #Game Night' });
+      const name = editor.getByRole('textbox', { name: /Channel name/ });
+      await name.fill('game-night');
+      await editor.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+      await expect(leftIsland(page).getByRole('link', { name: /^game-night\b/ })).toBeVisible(EVENTUAL);
+      expect((await channelsOf(request, world.owner.token, world.c1.id)).some((channel) => channel.name === 'game-night')).toBe(true);
+
+      await page.goto(`/#/community/${world.c1.id}/settings/channels?design=lounge`);
+      await expect(page.getByRole('heading', { name: 'Channels', level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: 'Delete #game-night' }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete #game-night?' });
+      await expect(confirm).toContainText('Messages in it will be gone for everyone.');
+      await confirm.getByRole('button', { name: 'Delete channel' }).click();
+      await expect(page.getByRole('button', { name: 'Delete #game-night' })).toHaveCount(0, EVENTUAL);
+      expect((await channelsOf(request, world.owner.token, world.c1.id)).some((channel) => channel.id === created!.id)).toBe(false);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Private channels: the owner adds a member to the private channel and removes them', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const staffId = world.c1.staffId!;
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/private-channels`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Private channels', level: 2 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('list', { name: 'Members of #staff' })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: 'Add members' }).click();
+      const sheet = page.getByRole('dialog', { name: 'Add members to #staff' });
+      await sheet.getByRole('searchbox', { name: 'Search members' }).fill(world.member.username);
+      await sheet.getByRole('checkbox', { name: `Select ${world.member.username}` }).check();
+      await shot(page, testInfo, 'add-members');
+      await sheet.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(sheet).toBeHidden(EVENTUAL);
+      await expect(page.getByRole('button', { name: `Remove ${world.member.username}` })).toBeVisible(EVENTUAL);
+      expect(await channelMemberIds(request, world.owner.token, staffId)).toContain(world.member.id);
+
+      await page.getByRole('button', { name: `Remove ${world.member.username}` }).click();
+      await page.getByRole('dialog', { name: `Remove ${world.member.username} from #staff?` }).getByRole('button', { name: 'Remove' }).click();
+      await expect(page.getByRole('button', { name: `Remove ${world.member.username}` })).toHaveCount(0, EVENTUAL);
+      expect(await channelMemberIds(request, world.owner.token, staffId)).not.toContain(world.member.id);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('the channel editor applies the Read-only preset', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/channels`);
+    try {
+      await page.getByRole('button', { name: 'Edit #lobby' }).click();
+      const editor = page.getByRole('dialog', { name: 'Edit #lobby' });
+      await editor.getByRole('tab', { name: 'Permissions' }).click();
+      await editor.getByRole('radio', { name: /Read-only/ }).check();
+      await shot(page, testInfo, 'preset');
+      await editor.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+      const res = await request.get(`${API_BASE}/channels/${world.c1.lobbyId}/overwrites`, { headers: auth(world.owner.token) });
+      expect(res.ok(), `GET /channels/:id/overwrites: ${res.status()}`).toBe(true);
+      const stored = (await res.json()) as { preset: string; overwrites: { targetType: string; deny: string[] }[] };
+      expect(stored.preset).toBe('READ_ONLY');
+      expect(stored.overwrites.find((overwrite) => overwrite.targetType === 'EVERYONE')?.deny).toEqual(
+        expect.arrayContaining(['CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION']),
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('an admin whose role lacks DELETE_CHANNEL can edit channels but sees no Delete', async ({ browser, request }) => {
+    const world = await loungeWorld(request);
+    const admin = await registerFreshUser(request);
+    await joinCommunity(request, world.owner.token, world.c1.id, admin.id);
+    await giveCommunityRole(request, world.owner.token, world.c1.id, admin.id, ['CREATE_CHANNEL', 'UPDATE_CHANNEL', 'READ_CHANNEL']);
+    const { context, page } = await openOn(browser, admin, `/community/${world.c1.id}/settings/channels`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Channels', level: 2 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('button', { name: 'Edit #lobby' })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('button', { name: 'Move #lobby up' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+      // The list's gear and "+" follow the same gates.
+      await page.goto(`/#/community/${world.c1.id}?design=lounge`);
+      await expect(leftIsland(page).getByRole('button', { name: 'Create channel', exact: true })).toBeVisible(EVENTUAL);
+      await expect(leftIsland(page).getByRole('button', { name: 'Edit #lobby' })).toBeAttached();
+    } finally {
       await context.close();
     }
   });

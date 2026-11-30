@@ -1,0 +1,538 @@
+/**
+ * Managing a community's channels in the new shell (#848 C4, U3a part 2): who may do what, creating, renaming,
+ * deleting and moving a channel, a private channel's members, the permission presets (the shared
+ * `buildPresetOverwrites` / `detectPreset`, the same functions the classic tab and the backend e2e use) and a text
+ * channel's webhooks.
+ *
+ * Rights are the server's. Every channel action here is checked by the server on the channel (`UPDATE_CHANNEL`,
+ * `DELETE_CHANNEL`, `CREATE_MEMBER`, `DELETE_MEMBER`, `MANAGE_WEBHOOKS`), but none of them is channel-scoped: an
+ * overwrite cannot change it, and the only channel-level gate (a private channel's member list) passes for every
+ * channel the user can see, which are the only ones listed. So the community's actions decide, as the classic
+ * screens read them; the instance OWNER passes every check. Changing a channel's privacy also needs
+ * `MANAGE_CHANNEL_PERMISSIONS` (channels.service.ts `update`), which the Permissions tab's own gate covers.
+ *
+ * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
+ */
+import { useCallback, useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import {
+  buildPresetOverwrites,
+  detectPreset,
+  presetDenies,
+  type BuiltPreset,
+  type DetectedPreset,
+  type PresetId,
+  type PresetRole,
+} from '@semaphore-chat/shared';
+import {
+  channelMembershipControllerCreateMutation,
+  channelMembershipControllerFindAllForChannelOptions,
+  channelMembershipControllerRemoveMutation,
+  channelPermissionsControllerGetOverwritesOptions,
+  channelPermissionsControllerReplaceOverwritesMutation,
+  channelsControllerCreateMutation,
+  channelsControllerMoveDownMutation,
+  channelsControllerMoveUpMutation,
+  channelsControllerRemoveMutation,
+  channelsControllerUpdateMutation,
+  rolesControllerGetCommunityRolesOptions,
+  rolesControllerGetMyRolesForCommunityOptions,
+  webhooksControllerCreateMutation,
+  webhooksControllerFindAllForChannelOptions,
+  webhooksControllerFindAllForChannelQueryKey,
+  webhooksControllerRemoveMutation,
+} from '../api-client/@tanstack/react-query.gen';
+import type {
+  ChannelDto,
+  ChannelMembershipResponseDto,
+  ChannelOverwriteDto,
+  ReplaceOverwriteInputDto,
+  UpdateChannelDto,
+  WebhookDto,
+} from '../api-client/types.gen';
+import { RBAC_ACTIONS, ACTION_LABELS, type RbacAction } from '../constants/rbacActions';
+import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
+import { useCurrentUser } from '../hooks/useCurrentUser';
+import { invalidateChannelMembershipQueries, invalidateChannelQueries } from '../utils/queryInvalidation';
+import { invalidateChannelPermissionQueries } from '../socket-hub/handlers/communityHandlers';
+import { getHttpStatus } from '../utils/httpError';
+import type { HeldActions } from './communitySettings';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rights
+
+export interface ChannelAdminRights {
+  /** Create a channel (`CREATE_CHANNEL`): the Channels sections' gate, and the list's "+". */
+  create: boolean;
+  /** Rename, move, and open the editor (`UPDATE_CHANNEL`). */
+  update: boolean;
+  /** Delete a channel (`DELETE_CHANNEL`). */
+  remove: boolean;
+  /** Add someone to a private channel (`CREATE_MEMBER`). */
+  addMember: boolean;
+  /** Take someone off a private channel (`DELETE_MEMBER`). */
+  removeMember: boolean;
+  /** A text channel's webhooks (`MANAGE_WEBHOOKS`). */
+  webhooks: boolean;
+}
+
+const holds = (held: HeldActions, action: string) => held === 'all' || held.has(action);
+
+/** Pure: what the user may do to the channels they can see, from the actions they hold in the community. */
+export function channelAdminRights(held: HeldActions): ChannelAdminRights {
+  const A = RBAC_ACTIONS;
+  return {
+    create: holds(held, A.CREATE_CHANNEL),
+    update: holds(held, A.UPDATE_CHANNEL),
+    remove: holds(held, A.DELETE_CHANNEL),
+    addMember: holds(held, A.CREATE_MEMBER),
+    removeMember: holds(held, A.DELETE_MEMBER),
+    webhooks: holds(held, A.MANAGE_WEBHOOKS),
+  };
+}
+
+/**
+ * Pure: whether a channel may be deleted. The default `general` channel stays, as the classic list keeps it: the
+ * server adds every new member to it (channels.service.ts `addUserToGeneralChannel`).
+ */
+export function canDeleteChannel(channel: Pick<ChannelDto, 'name'>, rights: Pick<ChannelAdminRights, 'remove'>): boolean {
+  return rights.remove && channel.name !== 'general';
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Names
+
+/** The server's limit (`CreateChannelDto`, `UpdateChannelDto`). */
+export const CHANNEL_NAME_MAX = 100;
+
+/** Pure: what is wrong with a channel name (trimmed; kept as typed otherwise), or null. */
+export function channelNameError(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return 'Enter a name for the channel.';
+  if (trimmed.length > CHANNEL_NAME_MAX) return `Use at most ${CHANNEL_NAME_MAX} characters.`;
+  return null;
+}
+
+/** Pure: words for a failed create or rename (the server's 409 is a name already taken). */
+export function channelSaveMessage(error: unknown, verb: 'create' | 'save'): string {
+  if (getHttpStatus(error) === 409) return 'A channel with that name already exists. Pick another name.';
+  if (getHttpStatus(error) === 403) return verb === 'create' ? "You can't create channels here any more." : "You can't change this channel any more.";
+  return verb === 'create' ? "Couldn't create the channel. Try again." : "Couldn't save the channel. Try again.";
+}
+
+/** The chat route of a channel (a voice channel's is its stage). */
+export const channelPath = (communityId: string, channelId: string) => `/community/${communityId}/channel/${channelId}`;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Create, update, delete, move
+
+export type NewChannelType = 'TEXT' | 'VOICE';
+
+export interface NewChannel {
+  name: string;
+  type: NewChannelType;
+  isPrivate: boolean;
+}
+
+export function useCreateChannel(communityId: string): { create(input: NewChannel): Promise<ChannelDto>; creating: boolean } {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    ...channelsControllerCreateMutation(),
+    onSuccess: () => invalidateChannelQueries(queryClient),
+  });
+  const { mutateAsync } = mutation;
+  const create = useCallback(
+    ({ name, type, isPrivate }: NewChannel) => mutateAsync({ body: { name: name.trim(), type, isPrivate, communityId } }),
+    [communityId, mutateAsync],
+  );
+  return { create, creating: mutation.isPending };
+}
+
+export function useDeleteChannel(): { remove(channelId: string): Promise<void> } {
+  const queryClient = useQueryClient();
+  const { mutateAsync } = useMutation({
+    ...channelsControllerRemoveMutation(),
+    onSuccess: () => invalidateChannelQueries(queryClient),
+  });
+  const remove = useCallback(
+    async (channelId: string) => {
+      await mutateAsync({ path: { id: channelId } });
+    },
+    [mutateAsync],
+  );
+  return { remove };
+}
+
+/** Moves a channel one place up or down among its type (the server's own move endpoints). */
+export function useMoveChannel(communityId: string): { move(channelId: string, direction: 'up' | 'down'): Promise<void>; moving: boolean } {
+  const queryClient = useQueryClient();
+  const onSuccess = () => invalidateChannelQueries(queryClient);
+  const up = useMutation({ ...channelsControllerMoveUpMutation(), onSuccess });
+  const down = useMutation({ ...channelsControllerMoveDownMutation(), onSuccess });
+  const { mutateAsync: moveUp } = up;
+  const { mutateAsync: moveDown } = down;
+  const move = useCallback(
+    async (channelId: string, direction: 'up' | 'down') => {
+      const options = { path: { id: channelId }, body: { communityId } };
+      await (direction === 'up' ? moveUp(options) : moveDown(options));
+    },
+    [communityId, moveUp, moveDown],
+  );
+  return { move, moving: up.isPending || down.isPending };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Presets
+
+/** The preset cards: the three the builder makes, "Mods only" (not yet), and "Custom" (a set no preset makes). */
+export type PresetCard = PresetId | 'MODS_ONLY' | 'CUSTOM';
+
+export interface PresetDraft {
+  card: PresetCard;
+  postRoleIds: string[];
+  membersCanAttach: boolean;
+}
+
+export const presetDraftFrom = (stored: DetectedPreset): PresetDraft => ({
+  card: stored.preset,
+  postRoleIds: [...stored.postRoleIds],
+  membersCanAttach: stored.membersCanAttach,
+});
+
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/** Pure: the draft is a preset the builder makes, and differs from what is stored. */
+export function presetChanged(draft: PresetDraft, stored: DetectedPreset): boolean {
+  if (draft.card === 'MODS_ONLY' || draft.card === 'CUSTOM') return false;
+  if (draft.card !== stored.preset) return true;
+  if (draft.card === 'NORMAL') return draft.membersCanAttach !== stored.membersCanAttach;
+  return !sameIds(draft.postRoleIds, stored.postRoleIds);
+}
+
+/** The user's rank among the community's roles: null for the instance OWNER (above every role). */
+export interface PresetActor {
+  /** Lowest position among the user's roles (a lower position ranks higher); null: the instance OWNER. */
+  bestPosition: number | null;
+  held: HeldActions;
+}
+
+/** Pure: roles the actor may pick to post (strictly below them; every role for the OWNER), as the server allows. */
+export function selectableRole(role: Pick<PresetRole, 'position'>, actor: Pick<PresetActor, 'bestPosition'>): boolean {
+  return actor.bestPosition === null || role.position > actor.bestPosition;
+}
+
+/** Pure: the actions a preset takes from @everyone that the actor does not hold (the server refuses to deny those). */
+export function presetMissing(preset: PresetId, actor: Pick<PresetActor, 'held'>): RbacAction[] {
+  // Normal itself denies nothing (only "Members can attach files" off does: see `canTurnOffAttach`).
+  if (actor.held === 'all' || preset === 'NORMAL') return [];
+  const held = actor.held;
+  return presetDenies(preset, false).filter((action) => !held.has(action)) as RbacAction[];
+}
+
+/** Pure: Normal's "Members can attach files" may be turned off: the server refuses to deny an action the actor lacks. */
+export function canTurnOffAttach(actor: Pick<PresetActor, 'held'>): boolean {
+  return actor.held === 'all' || actor.held.has(RBAC_ACTIONS.ATTACH_FILES);
+}
+
+/** Pure: the default posters for a read-only or announcement card: the roles below the actor that manage permissions. */
+export function defaultPosters(roles: readonly PresetRole[], actor: Pick<PresetActor, 'bestPosition'>): string[] {
+  return roles.filter((role) => selectableRole(role, actor) && role.actions.includes(RBAC_ACTIONS.MANAGE_CHANNEL_PERMISSIONS)).map((role) => role.id);
+}
+
+/** Pure: the overwrite set a draft writes, or null for a card that writes nothing (Mods only, Custom). */
+export function buildDraft(draft: PresetDraft, roles: readonly PresetRole[], actor: Pick<PresetActor, 'bestPosition'>): BuiltPreset | null {
+  if (draft.card === 'MODS_ONLY' || draft.card === 'CUSTOM') return null;
+  return buildPresetOverwrites({
+    preset: draft.card,
+    postRoleIds: draft.postRoleIds,
+    membersCanAttach: draft.membersCanAttach,
+    roles,
+    actorBestPosition: actor.bestPosition,
+  });
+}
+
+export const actionLabel = (action: string) => ACTION_LABELS[action as RbacAction] ?? action;
+
+/** Pure: "@everyone: can't send messages, attach files" for each stored overwrite (the Custom card's summary). */
+export function summarizeOverwrites(
+  overwrites: readonly Pick<ChannelOverwriteDto, 'targetType' | 'roleId' | 'allow' | 'deny'>[],
+  roles: readonly Pick<PresetRole, 'id' | 'name'>[],
+): string[] {
+  return overwrites.map((overwrite) => {
+    const who =
+      overwrite.targetType === 'EVERYONE'
+        ? '@everyone'
+        : overwrite.targetType === 'ROLE'
+          ? (roles.find((role) => role.id === overwrite.roleId)?.name ?? 'Deleted role')
+          : 'A member';
+    const parts = [
+      overwrite.allow.length ? `can ${overwrite.allow.map(actionLabel).join(', ').toLowerCase()}` : '',
+      overwrite.deny.length ? `can't ${overwrite.deny.map(actionLabel).join(', ').toLowerCase()}` : '',
+    ].filter(Boolean);
+    return `${who}: ${parts.join('; ')}`;
+  });
+}
+
+export interface ChannelPresetData {
+  status: 'pending' | 'error' | 'success';
+  roles: PresetRole[];
+  actor: PresetActor;
+  stored: DetectedPreset;
+  overwrites: ChannelOverwriteDto[];
+  refetch(): void;
+}
+
+const NO_ROLES: PresetRole[] = [];
+const NO_OVERWRITES: ChannelOverwriteDto[] = [];
+
+/** What the Permissions tab needs: the community's roles, the user's rank and actions, and the stored preset. */
+export function useChannelPresetData(communityId: string, channelId: string, { enabled = true }: { enabled?: boolean } = {}): ChannelPresetData {
+  const { user } = useCurrentUser();
+  const owner = user?.role === 'OWNER';
+  const rolesQuery = useQuery({ ...rolesControllerGetCommunityRolesOptions({ path: { communityId } }), enabled });
+  const mineQuery = useQuery({ ...rolesControllerGetMyRolesForCommunityOptions({ path: { communityId } }), enabled });
+  const overwritesQuery = useQuery({ ...channelPermissionsControllerGetOverwritesOptions({ path: { id: channelId } }), enabled });
+
+  const roles = useMemo<PresetRole[]>(
+    () => rolesQuery.data?.roles.map((role) => ({ id: role.id, name: role.name, position: role.position, actions: role.actions })) ?? NO_ROLES,
+    [rolesQuery.data],
+  );
+  const mine = mineQuery.data?.roles;
+  const actor = useMemo<PresetActor>(() => {
+    if (owner) return { bestPosition: null, held: 'all' };
+    const list = mine ?? [];
+    return {
+      bestPosition: list.length > 0 ? Math.min(...list.map((role) => role.position)) : Number.MAX_SAFE_INTEGER,
+      held: new Set(list.flatMap((role) => role.actions as string[])),
+    };
+  }, [owner, mine]);
+  const overwrites = overwritesQuery.data?.overwrites ?? NO_OVERWRITES;
+  const stored = useMemo(() => detectPreset(overwrites), [overwrites]);
+  const status =
+    rolesQuery.isError || overwritesQuery.isError || mineQuery.isError
+      ? 'error'
+      : rolesQuery.isPending || overwritesQuery.isPending || mineQuery.isPending
+        ? 'pending'
+        : 'success';
+  const { refetch: refetchRoles } = rolesQuery;
+  const { refetch: refetchMine } = mineQuery;
+  const { refetch: refetchOverwrites } = overwritesQuery;
+  const refetch = useCallback(() => {
+    void refetchRoles();
+    void refetchMine();
+    void refetchOverwrites();
+  }, [refetchRoles, refetchMine, refetchOverwrites]);
+  return { status, roles, actor, stored, overwrites, refetch };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Saving the editor
+
+export interface ChannelBase {
+  name: string;
+  isPrivate: boolean;
+}
+
+/** Which step of a save failed: the channel itself (name, privacy) or its permissions. */
+export class ChannelSaveError extends Error {
+  constructor(
+    readonly step: 'channel' | 'permissions',
+    readonly cause: unknown,
+  ) {
+    super(`Saving the channel failed at ${step}`);
+    this.name = 'ChannelSaveError';
+  }
+}
+
+/** Pure: the PATCH body for what changed from the base the editor opened with, or null when nothing did. */
+export function channelUpdateBody(draft: ChannelBase, base: ChannelBase): UpdateChannelDto | null {
+  const body: UpdateChannelDto = {};
+  const name = draft.name.trim();
+  if (name !== base.name) body.name = name;
+  if (draft.isPrivate !== base.isPrivate) body.isPrivate = draft.isPrivate;
+  return Object.keys(body).length > 0 ? body : null;
+}
+
+/**
+ * Saves the editor: one PATCH with the name and privacy that changed, then the preset's overwrites (privacy first, as
+ * the classic tab does). `onChannelSaved` tells the caller the PATCH went through, so a retry after a failed preset
+ * does not send it again.
+ */
+export function useSaveChannel(): {
+  save(
+    channelId: string,
+    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null },
+    onChannelSaved?: () => void,
+  ): Promise<void>;
+  saving: boolean;
+} {
+  const queryClient = useQueryClient();
+  const update = useMutation({ ...channelsControllerUpdateMutation() });
+  const replace = useMutation({ ...channelPermissionsControllerReplaceOverwritesMutation() });
+  const { mutateAsync: patch } = update;
+  const { mutateAsync: put } = replace;
+  const save = useCallback(
+    async (channelId: string, { body, preset }: { body: UpdateChannelDto | null; preset: BuiltPreset | null }, onChannelSaved?: () => void) => {
+      try {
+        if (body !== null) {
+          try {
+            await patch({ path: { id: channelId }, body });
+          } catch (error) {
+            throw new ChannelSaveError('channel', error);
+          }
+          onChannelSaved?.();
+        }
+        if (preset !== null) {
+          try {
+            await put({
+              path: { id: channelId },
+              // The shared builder's plain strings are the DTO's enum values.
+              body: { preset: preset.preset, overwrites: preset.overwrites as ReplaceOverwriteInputDto[] },
+            });
+          } catch (error) {
+            throw new ChannelSaveError('permissions', error);
+          }
+        }
+      } finally {
+        invalidateChannelQueries(queryClient);
+        if (preset !== null || body?.isPrivate !== undefined) invalidateChannelPermissionQueries(queryClient);
+      }
+    },
+    [patch, put, queryClient],
+  );
+  return { save, saving: update.isPending || replace.isPending };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Private channel members
+
+export interface ChannelPerson {
+  userId: string;
+  name: string;
+  username: string;
+  avatarFileId: string | null;
+}
+
+const personFrom = (userId: string, user: { username: string; displayName: string | null; avatarUrl: string | null } | undefined): ChannelPerson => ({
+  userId,
+  name: user ? user.displayName || user.username : 'Unknown user',
+  username: user?.username ?? '',
+  avatarFileId: user?.avatarUrl ?? null,
+});
+
+const byName = (a: ChannelPerson, b: ChannelPerson) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+
+export function usePrivateChannelMembers(channelId: string | null): {
+  members: ChannelPerson[];
+  query: UseQueryResult<ChannelMembershipResponseDto[]>;
+} {
+  const query = useQuery({
+    ...channelMembershipControllerFindAllForChannelOptions({ path: { channelId: channelId ?? '' } }),
+    enabled: channelId !== null,
+  });
+  const { data } = query;
+  const members = useMemo(() => (data ?? []).map((row) => personFrom(row.userId, row.user)).sort(byName), [data]);
+  return { members, query: query as UseQueryResult<ChannelMembershipResponseDto[]> };
+}
+
+/** Pure: whether a person matches a search (name or username, ignoring case and accents). */
+export function personMatches(person: Pick<ChannelPerson, 'name' | 'username'>, search: string): boolean {
+  const fold = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLocaleLowerCase();
+  const needle = fold(search.trim());
+  return needle === '' || fold(person.name).includes(needle) || fold(person.username).includes(needle);
+}
+
+/** The community's members not in the channel yet, matching the search. */
+export function useAddableMembers(
+  communityId: string,
+  inChannel: readonly ChannelPerson[],
+  search: string,
+  { enabled = true }: { enabled?: boolean } = {},
+): { people: ChannelPerson[]; status: 'pending' | 'error' | 'success'; refetch(): void } {
+  const query = useAllCommunityMembers(communityId, { enabled });
+  const { data, refetch } = query;
+  const people = useMemo(() => {
+    const taken = new Set(inChannel.map((person) => person.userId));
+    return (data ?? [])
+      .filter((member) => !taken.has(member.userId))
+      .map((member) => personFrom(member.userId, member.user))
+      .filter((person) => personMatches(person, search))
+      .sort(byName);
+  }, [data, inChannel, search]);
+  const retry = useCallback(() => void refetch(), [refetch]);
+  return { people, status: query.status, refetch: retry };
+}
+
+export function useChannelMemberChanges(): { add(channelId: string, userId: string): Promise<void>; remove(channelId: string, userId: string): Promise<void> } {
+  const queryClient = useQueryClient();
+  const onSuccess = () => invalidateChannelMembershipQueries(queryClient);
+  const { mutateAsync: create } = useMutation({ ...channelMembershipControllerCreateMutation(), onSuccess });
+  const { mutateAsync: destroy } = useMutation({ ...channelMembershipControllerRemoveMutation(), onSuccess });
+  const add = useCallback(
+    async (channelId: string, userId: string) => {
+      await create({ body: { channelId, userId } });
+    },
+    [create],
+  );
+  const remove = useCallback(
+    async (channelId: string, userId: string) => {
+      await destroy({ path: { channelId, userId } });
+    },
+    [destroy],
+  );
+  return { add, remove };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Webhooks
+
+/** The server's limit (`CreateWebhookDto`). */
+export const WEBHOOK_NAME_MAX = 80;
+
+/** Pure: what is wrong with a webhook's name, or null. */
+export function webhookNameError(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return 'Enter a name for the webhook.';
+  if (trimmed.length > WEBHOOK_NAME_MAX) return `Use at most ${WEBHOOK_NAME_MAX} characters.`;
+  return null;
+}
+
+export function useChannelWebhooks(
+  channelId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+): {
+  webhooks: WebhookDto[];
+  query: UseQueryResult<WebhookDto[]>;
+  create(input: { name: string; avatarUrl: string }): Promise<string>;
+  remove(webhookId: string): Promise<void>;
+  creating: boolean;
+} {
+  const queryClient = useQueryClient();
+  const query = useQuery({ ...webhooksControllerFindAllForChannelOptions({ path: { channelId } }), enabled });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: webhooksControllerFindAllForChannelQueryKey({ path: { channelId } }) });
+  const createMutation = useMutation({ ...webhooksControllerCreateMutation(), onSuccess: invalidate });
+  const { mutateAsync: createWebhook } = createMutation;
+  const { mutateAsync: removeWebhook } = useMutation({ ...webhooksControllerRemoveMutation(), onSuccess: invalidate });
+  // The secret URL comes back once, from the create: it is returned, never cached.
+  const create = useCallback(
+    async ({ name, avatarUrl }: { name: string; avatarUrl: string }) => {
+      const created = await createWebhook({
+        path: { channelId },
+        body: { name: name.trim(), ...(avatarUrl.trim() ? { avatarUrl: avatarUrl.trim() } : {}) },
+      });
+      return created.url;
+    },
+    [channelId, createWebhook],
+  );
+  const remove = useCallback(
+    async (webhookId: string) => {
+      await removeWebhook({ path: { channelId, webhookId } });
+    },
+    [channelId, removeWebhook],
+  );
+  return { webhooks: query.data ?? [], query: query as UseQueryResult<WebhookDto[]>, create, remove, creating: createMutation.isPending };
+}

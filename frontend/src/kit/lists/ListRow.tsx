@@ -26,6 +26,12 @@ export interface ListRowProps {
   secondary?: string;
   leading?: ReactNode;
   trailing?: ReactNode;
+  /**
+   * Controls that show only while the row is hovered or something in it holds focus (Discord's gear on a channel),
+   * at the end of the trailing slot. On a device without hover (touch) they always show. They stay in the
+   * accessibility tree and the keyboard reaches them as it reaches `trailing`.
+   */
+  hoverTrailing?: ReactNode;
   /** `md` is one line (control md high); `lg` has room for two. */
   size?: 'md' | 'lg';
   /** The current item: the solid accent pill. Sets `aria-current`. */
@@ -76,6 +82,9 @@ export interface ListRowProps {
   focus?: RowFocus;
 }
 
+/** Marks the hover-only controls (`hoverTrailing`). */
+const HOVER_ATTRIBUTE = 'data-row-hover';
+
 interface LookProps {
   $size: 'md' | 'lg';
   $selected: boolean;
@@ -124,9 +133,18 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
           },
         }),
       ...($disabled && { opacity: tokens.state.disabled }),
+      // The hover-only controls: shown while the row is hovered or holds focus; always on a device without hover.
+      [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { opacity: 1 },
     };
   },
 );
+
+const HoverSlot = styled('span')({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: `${tokens.space['2xs']}px`,
+  '@media (hover: hover)': { opacity: 0 },
+});
 
 const mainStyle = (theme: Parameters<typeof kitTheme>[0], interactive: boolean, on: Surface) => {
   const { palette } = kitTheme(theme);
@@ -262,6 +280,7 @@ export function ListRow({
   secondary,
   leading,
   trailing,
+  hoverTrailing,
   size = 'md',
   selected = false,
   unread = false,
@@ -282,7 +301,7 @@ export function ListRow({
   // Only a link or a button joins a keyboard list: a plain row is not interactive, so `focus` is ignored there.
   const roving = href !== undefined || onClick !== undefined ? rowFocusProps(focus) : undefined;
   const rovingOn = roving !== undefined;
-  const hasTrailing = trailing !== undefined;
+  const hasTrailing = trailing !== undefined || hoverTrailing !== undefined;
   const trailingRef = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const slot = trailingRef.current;
@@ -443,11 +462,12 @@ export function ListRow({
       {/* A selected row is the accent pill; an unselected one keeps the layer around it. */}
       <SurfaceContext value={selected ? 'accent' : on}>
         {main}
-        {trailing !== undefined && (
+        {hasTrailing && (
           // A Tooltip around the row describes its link or button, not a control in the slot.
           <TooltipDescriptionContext value={null}>
             <Trailing ref={trailingRef} {...(roving !== undefined && { [TRAILING_ATTRIBUTE]: '' })}>
               {trailing}
+              {hoverTrailing !== undefined && <HoverSlot {...{ [HOVER_ATTRIBUTE]: '' }}>{hoverTrailing}</HoverSlot>}
             </Trailing>
           </TooltipDescriptionContext>
         )}

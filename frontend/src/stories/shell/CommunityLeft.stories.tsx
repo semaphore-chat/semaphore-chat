@@ -4,7 +4,7 @@
  * mock-ups' sample data; the connected island is in the `lounge-frame--three-islands-*` stories.
  * A phone shows the left pane (a community home) and no user card.
  */
-import type { JSX } from 'react';
+import { useEffect, type JSX } from 'react';
 import { useWidthRange } from '../../kit';
 import { SignOutQuestionHost } from '../../shell/lounge/pieces/signOutConfirm';
 import { useSignOutRequest } from '../../shell/lounge/pieces/signOutRequest';
@@ -284,3 +284,54 @@ export const MembersButtonIslandClosed = () => <MembersHeader membersOpen={false
 
 /** A tapped channel row while the old shell's chat loads: lfg is busy (a spinner at its end, `aria-busy`). */
 export const BusyChannelRow = () => <MembersHeader channels={{ busyId: 'ch-lfg' }} />;
+
+/** Focuses an element once it shows (polls briefly): a hover-or-focus control made visible for the screenshot. */
+function FocusOnMount({ selector }: { selector: string }): null {
+  useEffect(() => {
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const element = document.querySelector<HTMLElement>(selector);
+      tries += 1;
+      if (element) element.focus();
+      if (element || tries > 30) window.clearInterval(timer);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [selector]);
+  return null;
+}
+
+const MANAGER_ROOMS = [
+  { ...SQUAD_HERE, onEdit: noop },
+  { ...AFK, onEdit: noop },
+];
+
+/** Someone who may manage channels: "+" on the Channels and Voice rooms headings; a gear on a row on hover or focus. */
+export const Manager = () => <Left channels={{ onCreate: noop, onEdit: noop }} view={{ onCreateRoom: noop }} rooms={MANAGER_ROOMS} />;
+
+/** A manager, light. */
+export const ManagerLight = () => <Left mode="light" channels={{ onCreate: noop, onEdit: noop }} view={{ onCreateRoom: noop }} rooms={MANAGER_ROOMS} />;
+
+/** A manager's gear on the focused clips row (the keyboard reaches it with Right from the row). */
+export const ManagerGearFocused = () => (
+  <>
+    <Left channels={{ onCreate: noop, onEdit: noop }} view={{ onCreateRoom: noop }} rooms={MANAGER_ROOMS} />
+    <FocusOnMount selector='button[aria-label="Edit #clips"]' />
+  </>
+);
+
+/** A manager's gear on the selected row and on a long name: the name cuts before it. */
+export const ManagerGearLongName = () => (
+  <>
+    <Left
+      channels={{
+        channels: [{ id: 'ch-long', name: LONG, unread: false, mentions: 0, isPrivate: true, announcement: false }, ...CHANNELS],
+        selectedId: 'ch-long',
+        onCreate: noop,
+        onEdit: noop,
+      }}
+      view={{ onCreateRoom: noop }}
+      rooms={MANAGER_ROOMS}
+    />
+    <FocusOnMount selector='button[aria-label^="Edit #the"], button[aria-label^="Edit #"]' />
+  </>
+);
