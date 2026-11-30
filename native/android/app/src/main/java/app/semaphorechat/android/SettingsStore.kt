@@ -1,0 +1,924 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.AppearanceModel
+import app.semaphorechat.android.screens.ChannelLevel
+import app.semaphorechat.android.screens.IntensityChoice
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.ModeChoice
+import app.semaphorechat.android.screens.NotificationValues
+import app.semaphorechat.android.screens.NotificationsForm
+import app.semaphorechat.android.screens.Picture
+import app.semaphorechat.android.screens.PictureKind
+import app.semaphorechat.android.screens.PictureRules
+import app.semaphorechat.android.screens.PictureState
+import app.semaphorechat.android.screens.ProfileDraft
+import app.semaphorechat.android.screens.ProfileField
+import app.semaphorechat.android.screens.ProfileForm
+import app.semaphorechat.android.screens.SessionConfirm
+import app.semaphorechat.android.screens.SessionItem
+import app.semaphorechat.android.screens.SessionsModel
+import app.semaphorechat.android.screens.SettingsNotice
+import app.semaphorechat.android.screens.SettingsSection
+import app.semaphorechat.android.screens.SettingsText
+import app.semaphorechat.android.screens.SignOutPhase
+import app.semaphorechat.android.screens.SoundChoice
+import app.semaphorechat.android.screens.errorText
+import app.semaphorechat.android.screens.sessionDetail
+import app.semaphorechat.android.screens.validateProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.semaphore.Appearance
+import uniffi.semaphore.AppearancePatch
+import uniffi.semaphore.AppearanceView
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.DraftFile
+import uniffi.semaphore.ImageChange
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.NotificationSettings
+import uniffi.semaphore.NotificationSettingsPatch
+import uniffi.semaphore.NotificationSettingsView
+import uniffi.semaphore.NotifyLevel
+import uniffi.semaphore.NotifySound
+import uniffi.semaphore.ProfileEditView
+import uniffi.semaphore.ProfilePatch
+import uniffi.semaphore.ProfileView
+import uniffi.semaphore.Rgb
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionsView
+import uniffi.semaphore.ViewKey
+
+/** The calls the settings make on core; a fake in the unit tests. */
+interface SettingsBackend {
+    fun notificationSettings(): NotificationSettingsView
+    suspend fun updateNotificationSettings(patch: NotificationSettingsPatch)
+    fun sessions(): SessionsView
+    suspend fun revokeSession(id: String)
+    suspend fun revokeOtherSessions(): UInt
+    fun appearance(): AppearanceView
+    suspend fun updateAppearance(patch: AppearancePatch)
+    fun profile(userId: String): ProfileView
+    fun profileEdit(): ProfileEditView
+    suspend fun updateProfile(patch: ProfilePatch)
+    suspend fun signOut()
+}
+
+/** [SettingsBackend] over core. */
+class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
+    override fun notificationSettings() = core.notificationSettings()
+    override suspend fun updateNotificationSettings(patch: NotificationSettingsPatch) = core.updateNotificationSettings(patch)
+    override fun sessions() = core.sessions()
+    override suspend fun revokeSession(id: String) = core.revokeSession(id)
+    override suspend fun revokeOtherSessions() = core.revokeOtherSessions()
+    override fun appearance() = core.appearance()
+    override suspend fun updateAppearance(patch: AppearancePatch) = core.updateAppearance(patch)
+    override fun profile(userId: String) = core.profile(userId)
+    override fun profileEdit() = core.profileEdit()
+    override suspend fun updateProfile(patch: ProfilePatch) = core.updateProfile(patch)
+    override suspend fun signOut() = core.signOut()
+}
+
+// ----- notifications -------------------------------------------------------------------------------
+
+/** Core's settings as the form's values (the web's `valuesFromServer`). */
+fun notificationValues(settings: NotificationSettings): NotificationValues = NotificationValues(
+    enabled = settings.desktopEnabled,
+    dmNotifications = settings.dmNotifications,
+    channelLevel = when (settings.defaultLevel) {
+        NotifyLevel.ALL -> ChannelLevel.All
+        NotifyLevel.MENTIONS -> ChannelLevel.Mentions
+        NotifyLevel.MUTED -> ChannelLevel.Nothing
+    },
+    playSound = settings.playSound,
+    sound = when (settings.sound) {
+        NotifySound.DEFAULT -> SoundChoice.Default
+        NotifySound.MENTION -> SoundChoice.Mention
+        NotifySound.DM -> SoundChoice.DirectMessage
+    },
+    doNotDisturb = settings.dnd,
+    dndStart = settings.dndStart?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_START,
+    dndEnd = settings.dndEnd?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_END,
+)
+
+/**
+ * The patch that saves [values], every field set and the device's time zone beside the times, as
+ * the web sends it. Times that aren't `HH:mm` are left out while Do Not Disturb is off (they are
+ * hidden then, and core refuses them).
+ */
+fun notificationPatch(values: NotificationValues, timezone: String): NotificationSettingsPatch {
+    val times = values.doNotDisturb || (app.semaphorechat.android.screens.validTime(values.dndStart) && app.semaphorechat.android.screens.validTime(values.dndEnd))
+    return NotificationSettingsPatch(
+        desktopEnabled = values.enabled,
+        playSound = values.playSound,
+        sound = when (values.sound) {
+            SoundChoice.Default -> NotifySound.DEFAULT
+            SoundChoice.Mention -> NotifySound.MENTION
+            SoundChoice.DirectMessage -> NotifySound.DM
+        },
+        dnd = values.doNotDisturb,
+        dndStart = if (times) values.dndStart else null,
+        dndEnd = if (times) values.dndEnd else null,
+        dndTimezone = timezone,
+        defaultLevel = when (values.channelLevel) {
+            ChannelLevel.All -> NotifyLevel.ALL
+            ChannelLevel.Mentions -> NotifyLevel.MENTIONS
+            ChannelLevel.Nothing -> NotifyLevel.MUTED
+        },
+        dmNotifications = values.dmNotifications,
+    )
+}
+
+/**
+ * Settings > Notifications' form, as the web's `useNotificationSettingsForm`: a draft over the
+ * saved values. A new read replaces a clean draft (it follows core) and keeps a dirty one; while a
+ * save is on its way reads are left alone (core shows the sent values at once and takes them back
+ * if the server refuses, which must not eat the draft). Reset puts the saved values back, Save
+ * sends the draft; a failure keeps it, says so, and the next edit starts over.
+ */
+class NotificationsStore(
+    private val backend: SettingsBackend,
+    private val scope: CoroutineScope,
+    private val timezone: () -> String,
+) {
+    private val lock = Any()
+    private val state = MutableStateFlow<Load<NotificationsForm>>(Load.Loading)
+    private var saved: NotificationValues? = null
+    private var draft = NotificationValues()
+    private var saving = false
+    private var saveFailed = false
+    private var flagged = false
+    private var notice: SettingsNotice? = null
+    private var failure: String? = null
+
+    @Volatile
+    var watched = false
+        private set
+
+    val form: StateFlow<Load<NotificationsForm>> = state
+
+    fun open() {
+        watched = true
+    }
+
+    fun close(): Unit = synchronized(lock) {
+        watched = false
+        // Leaving drops the draft, as the web's section does when it unmounts.
+        saved?.let { draft = it }
+        flagged = false
+        saveFailed = false
+        notice = null
+        publish()
+    }
+
+    /** Drops everything: another account's. */
+    fun reset(): Unit = synchronized(lock) {
+        watched = false
+        saved = null
+        draft = NotificationValues()
+        saving = false
+        saveFailed = false
+        flagged = false
+        notice = null
+        failure = null
+        state.value = Load.Loading
+    }
+
+    /** Reads core's view (on the collector, once the section is shown). */
+    fun read() {
+        if (!watched) return
+        val view = backend.notificationSettings()
+        synchronized(lock) {
+            if (saving) return
+            when (val load = view.state) {
+                is LoadState.Failed -> failure = if (saved == null) errorText(load.error.code, load.error.message) else null
+                LoadState.Loading -> if (saved == null) failure = null
+                LoadState.Ready -> {
+                    val loaded = notificationValues(view.settings)
+                    val before = saved
+                    if (before == null || draft == before) draft = loaded
+                    saved = loaded
+                    failure = null
+                }
+            }
+            publish()
+        }
+    }
+
+    fun change(values: NotificationValues): Unit = synchronized(lock) {
+        if (saving || saved == null) return
+        draft = values
+        saveFailed = false
+        flagged = false
+        notice = null
+        publish()
+    }
+
+    fun discard(): Unit = synchronized(lock) {
+        saved?.let { draft = it }
+        saveFailed = false
+        flagged = false
+        publish()
+    }
+
+    /** Back with unsaved changes: the bar says "Careful". */
+    fun flag(): Unit = synchronized(lock) {
+        if (saved != null && draft != saved) {
+            flagged = true
+            publish()
+        }
+    }
+
+    /** The bar's Save: sends the draft. Nothing while it is wrong (the bar says so) or on its way. */
+    fun save() {
+        val sent: NotificationValues
+        synchronized(lock) {
+            if (saving || saved == null || draft == saved || !draft.valid) return
+            sent = draft
+            saving = true
+            saveFailed = false
+            publish()
+        }
+        scope.launch {
+            val ok = try {
+                backend.updateNotificationSettings(notificationPatch(sent, timezone()))
+                true
+            } catch (_: CoreException) {
+                false
+            }
+            synchronized(lock) {
+                saving = false
+                if (ok) {
+                    saved = sent
+                    flagged = false
+                    notice = if (draft == sent) SettingsNotice(SettingsText.NOTIFICATIONS_SAVED, positive = true) else null
+                } else {
+                    saveFailed = true
+                }
+                publish()
+            }
+            // Core's view is current again (and an edit made meanwhile is still the draft).
+            read()
+        }
+    }
+
+    private fun publish() {
+        val current = saved
+        state.value = when {
+            current != null -> Load.Ready(
+                NotificationsForm(
+                    values = draft,
+                    dirty = draft != current,
+                    changes = draft.changesFrom(current),
+                    saving = saving,
+                    saveFailed = saveFailed,
+                    flagged = flagged,
+                    notice = notice,
+                ),
+            )
+            failure != null -> Load.Failed(checkNotNull(failure))
+            else -> Load.Loading
+        }
+    }
+}
+
+// ----- sessions ------------------------------------------------------------------------------------
+
+/**
+ * Settings > Sessions: core's list (read when the section is shown, and again after each revoke),
+ * and the questions before signing one device out or all the others. A failure stays in its
+ * question, for the same button to try again; a success says so above the list.
+ */
+class SessionsStore(
+    private val backend: SettingsBackend,
+    private val scope: CoroutineScope,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val lock = Any()
+    private val state = MutableStateFlow(SessionsModel())
+    private var confirm: SessionConfirm? = null
+    private var notice: SettingsNotice? = null
+    private var list: Load<List<SessionItem>> = Load.Loading
+
+    @Volatile
+    var watched = false
+        private set
+
+    val model: StateFlow<SessionsModel> = state
+
+    fun open() {
+        watched = true
+    }
+
+    fun close(): Unit = synchronized(lock) {
+        watched = false
+        confirm = null
+        notice = null
+        publish()
+    }
+
+    fun reset(): Unit = synchronized(lock) {
+        watched = false
+        confirm = null
+        notice = null
+        list = Load.Loading
+        publish()
+    }
+
+    fun read() {
+        if (!watched) return
+        val view = backend.sessions()
+        val rows = view.sessions.map {
+            SessionItem(
+                id = it.id,
+                name = it.deviceName?.takeIf { name -> name.isNotBlank() } ?: "Unknown device",
+                detail = sessionDetail(now(), it.lastUsedAtMs, it.ipAddress),
+                current = it.isCurrent,
+            )
+        }
+        synchronized(lock) {
+            list = loadOf(view.state, rows)
+            publish()
+        }
+    }
+
+    /** The sign-out icon of one other device: asks first. */
+    fun askRevoke(id: String): Unit = synchronized(lock) {
+        if ((confirm?.busy) == true) return
+        val session = (list as? Load.Ready)?.value?.firstOrNull { it.id == id && !it.current } ?: return
+        confirm = SessionConfirm.One(session.id, session.name)
+        publish()
+    }
+
+    fun askRevokeOthers(): Unit = synchronized(lock) {
+        if ((confirm?.busy) == true) return
+        val count = (list as? Load.Ready)?.value.orEmpty().count { !it.current }
+        if (count == 0) return
+        confirm = SessionConfirm.Others(count)
+        publish()
+    }
+
+    /** Cancel: nothing while the request is on its way. */
+    fun cancel(): Unit = synchronized(lock) {
+        if (confirm?.busy == true) return
+        confirm = null
+        publish()
+    }
+
+    fun dismissNotice(): Unit = synchronized(lock) {
+        notice = null
+        publish()
+    }
+
+    /** The dialog's button. */
+    fun confirm() {
+        val asked: SessionConfirm
+        synchronized(lock) {
+            asked = confirm ?: return
+            if (asked.busy) return
+            confirm = when (asked) {
+                is SessionConfirm.One -> asked.copy(busy = true, error = null)
+                is SessionConfirm.Others -> asked.copy(busy = true, error = null)
+            }
+            publish()
+        }
+        scope.launch {
+            val done: SettingsNotice? = try {
+                when (asked) {
+                    is SessionConfirm.One -> {
+                        backend.revokeSession(asked.id)
+                        SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
+                    }
+                    is SessionConfirm.Others -> {
+                        val count = backend.revokeOtherSessions().toInt()
+                        SettingsNotice(SettingsText.othersDone(count), positive = true)
+                    }
+                }
+            } catch (_: CoreException) {
+                null
+            }
+            synchronized(lock) {
+                if (done != null) {
+                    confirm = null
+                    notice = done
+                } else {
+                    val message = when (asked) {
+                        is SessionConfirm.One -> SettingsText.revokeFailed(asked.device)
+                        is SessionConfirm.Others -> SettingsText.OTHERS_FAILED
+                    }
+                    confirm = when (asked) {
+                        is SessionConfirm.One -> asked.copy(busy = false, error = message)
+                        is SessionConfirm.Others -> asked.copy(busy = false, error = message)
+                    }
+                }
+                publish()
+            }
+            read()
+        }
+    }
+
+    private fun publish() {
+        state.value = SessionsModel(list, confirm, notice)
+    }
+}
+
+// ----- profile -------------------------------------------------------------------------------------
+
+/** A picture's part of the draft. */
+sealed interface PictureChange {
+    data object Keep : PictureChange
+    data object Remove : PictureChange
+    class Replace(val file: PickedFile) : PictureChange
+}
+
+/**
+ * The text fields that differ from the saved ones, as the request sends them (the web's
+ * `textChanges`). [bases] is each edited field's value when it was first edited: a field is sent
+ * when the draft differs from that base, not from a profile another device changed meanwhile.
+ */
+fun textChanges(saved: ProfileDraft, draft: ProfileDraft, bases: Map<ProfileField, String> = emptyMap()): Map<ProfileField, String> =
+    buildMap {
+        ProfileField.entries.forEach { field ->
+            val base = bases[field] ?: saved[field]
+            val now = if (field == ProfileField.DisplayName) draft[field].trim() else draft[field]
+            if (now != base) put(field, now)
+        }
+    }
+
+/**
+ * Settings > Profile's form, as the web's `useProfileEditor`: your display name, status, "About me",
+ * avatar and banner as a draft over the saved profile. Save sends only what changed in one
+ * `update_profile` (core uploads a new picture first); a removed picture is [ImageChange.Remove].
+ * Reset, or a successful save, drops the draft. Errors show once Save has been pressed.
+ */
+class ProfileEditStore(
+    private val backend: SettingsBackend,
+    private val scope: CoroutineScope,
+    private val meId: () -> String?,
+) {
+    private val lock = Any()
+    private val state = MutableStateFlow<Load<ProfileForm>>(Load.Loading)
+    private var username = ""
+    private var userId = ""
+    private var saved: ProfileDraft? = null
+    private var savedAvatar = false
+    private var savedBanner = false
+    private var edits = ProfileDraft()
+    private var editedFields = mutableSetOf<ProfileField>()
+    private var bases = mutableMapOf<ProfileField, String>()
+    private var avatar: PictureChange = PictureChange.Keep
+    private var banner: PictureChange = PictureChange.Keep
+    private var showErrors = false
+    private var saving = false
+    private var uploading: String? = null
+    private var saveError: String? = null
+    private var avatarProblem: String? = null
+    private var bannerProblem: String? = null
+    private var flagged = false
+    private var notice: SettingsNotice? = null
+    private var failure: String? = null
+
+    @Volatile
+    var watched = false
+        private set
+
+    val form: StateFlow<Load<ProfileForm>> = state
+
+    fun open() {
+        watched = true
+    }
+
+    fun close(): Unit = synchronized(lock) {
+        watched = false
+        clearDraft()
+        notice = null
+        publish()
+    }
+
+    fun reset(): Unit = synchronized(lock) {
+        watched = false
+        saved = null
+        username = ""
+        clearDraft()
+        saving = false
+        notice = null
+        failure = null
+        state.value = Load.Loading
+    }
+
+    private fun clearDraft() {
+        edits = saved ?: ProfileDraft()
+        editedFields.clear()
+        bases.clear()
+        avatar = PictureChange.Keep
+        banner = PictureChange.Keep
+        showErrors = false
+        saveError = null
+        avatarProblem = null
+        bannerProblem = null
+        flagged = false
+    }
+
+    /** Reads core's view of your own profile (on the collector, once the section is shown). */
+    fun read() {
+        if (!watched) return
+        val id = meId() ?: return
+        val view = backend.profile(id)
+        val edit = backend.profileEdit()
+        synchronized(lock) {
+            uploading = edit.upload?.let { "Uploading your ${if (it.image == uniffi.semaphore.ProfileImage.AVATAR) "avatar" else "banner"}…" }
+            if (saving) {
+                publish()
+                return
+            }
+            val profile = view.profile
+            when {
+                profile != null -> {
+                    val user = profile.user
+                    username = user.username
+                    userId = user.id
+                    val loaded = ProfileDraft(
+                        displayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
+                        status = profile.status.orEmpty(),
+                        bio = profile.bio.orEmpty(),
+                    )
+                    // A field you are editing keeps its text; the rest follows core.
+                    val merged = ProfileField.entries.fold(loaded) { draft, field ->
+                        if (field in editedFields) draft.with(field, edits[field]) else draft
+                    }
+                    saved = loaded
+                    edits = merged
+                    savedAvatar = user.avatarFileId != null
+                    savedBanner = profile.bannerFileId != null
+                    failure = null
+                }
+                else -> {
+                    val load = view.state
+                    if (load is LoadState.Failed) {
+                        failure = errorText(load.error.code, load.error.message)
+                    } else if (saved == null) {
+                        failure = null
+                    }
+                }
+            }
+            publish()
+        }
+    }
+
+    fun change(field: ProfileField, value: String): Unit = synchronized(lock) {
+        val current = saved ?: return
+        if (saving) return
+        saveError = null
+        flagged = false
+        notice = null
+        val base = bases[field] ?: current[field]
+        bases[field] = base
+        edits = edits.with(field, value)
+        if (value == base) {
+            editedFields.remove(field)
+            bases.remove(field)
+        } else {
+            editedFields.add(field)
+        }
+        publish()
+    }
+
+    /**
+     * Replaces a picture with a picked file. A file the rules refuse changes nothing and is said
+     * under its picker; the problem is also returned.
+     */
+    fun pick(picture: Picture, file: PickedFile): String? = synchronized(lock) {
+        if (saving || saved == null) return null
+        val problem = PictureRules.problem(file.mimeType, file.sizeBytes)
+        if (picture == Picture.Avatar) avatarProblem = problem else bannerProblem = problem
+        if (problem == null) {
+            saveError = null
+            flagged = false
+            notice = null
+            if (picture == Picture.Avatar) avatar = PictureChange.Replace(file) else banner = PictureChange.Replace(file)
+        }
+        publish()
+        problem
+    }
+
+    /** Remove: with no saved picture there is nothing to remove, so dropping a picked one is all it takes. */
+    fun remove(picture: Picture): Unit = synchronized(lock) {
+        if (saving || saved == null) return
+        saveError = null
+        flagged = false
+        notice = null
+        val hasSaved = if (picture == Picture.Avatar) savedAvatar else savedBanner
+        val next = if (hasSaved) PictureChange.Remove else PictureChange.Keep
+        if (picture == Picture.Avatar) {
+            avatar = next
+            avatarProblem = null
+        } else {
+            banner = next
+            bannerProblem = null
+        }
+        publish()
+    }
+
+    fun discard(): Unit = synchronized(lock) {
+        if (saving) return
+        clearDraft()
+        publish()
+    }
+
+    fun flag(): Unit = synchronized(lock) {
+        if (saved != null && changeCount() > 0) {
+            flagged = true
+            publish()
+        }
+    }
+
+    private fun changeCount(): Int {
+        val current = saved ?: return 0
+        return textChanges(current, edits, bases).size + (if (avatar is PictureChange.Keep) 0 else 1) + (if (banner is PictureChange.Keep) 0 else 1)
+    }
+
+    /** The bar's Save. Nothing while the draft is wrong (the fields say why) or a save is on its way. */
+    fun save() {
+        val current: ProfileDraft
+        val sentAvatar: PictureChange
+        val sentBanner: PictureChange
+        val changed: Map<ProfileField, String>
+        synchronized(lock) {
+            current = saved ?: return
+            if (saving) return
+            showErrors = true
+            if (validateProfile(edits).isNotEmpty()) {
+                publish()
+                return
+            }
+            saveError = null
+            saving = true
+            sentAvatar = avatar
+            sentBanner = banner
+            changed = textChanges(current, edits, bases)
+            publish()
+        }
+        scope.launch {
+            val ok = try {
+                val patch = ProfilePatch(
+                    displayName = changed[ProfileField.DisplayName],
+                    bio = changed[ProfileField.Bio],
+                    status = changed[ProfileField.Status],
+                    avatar = imageChange(sentAvatar),
+                    banner = imageChange(sentBanner),
+                )
+                backend.updateProfile(patch)
+                true
+            } catch (_: CoreException) {
+                false
+            } catch (_: UnreadableFile) {
+                synchronized(lock) { saveError = "Couldn't read that picture. Pick it again." }
+                false
+            }
+            synchronized(lock) {
+                saving = false
+                uploading = null
+                if (ok) {
+                    clearDraft()
+                    notice = SettingsNotice(SettingsText.PROFILE_SAVED, positive = true)
+                } else if (saveError == null) {
+                    saveError = SettingsText.PROFILE_SAVE_FAILED
+                }
+                publish()
+            }
+            read()
+        }
+    }
+
+    /** A picked picture's bytes are read only now (off the main thread); a removal needs none. */
+    private suspend fun imageChange(change: PictureChange): ImageChange? = when (change) {
+        PictureChange.Keep -> null
+        PictureChange.Remove -> ImageChange.Remove
+        is PictureChange.Replace -> {
+            val bytes = withContext(Dispatchers.IO) { change.file.read() }
+            ImageChange.Set(DraftFile(change.file.name, change.file.mimeType, bytes))
+        }
+    }
+
+    private fun publish() {
+        val current = saved
+        state.value = when {
+            current != null -> {
+                val errors = if (showErrors) validateProfile(edits) else emptyMap()
+                val changes = changeCount()
+                Load.Ready(
+                    ProfileForm(
+                        id = userId,
+                        username = username,
+                        draft = edits,
+                        errors = errors,
+                        avatar = pictureState(avatar, savedAvatar),
+                        banner = pictureState(banner, savedBanner),
+                        dirty = changes > 0,
+                        changes = changes,
+                        saving = saving,
+                        uploading = if (saving) uploading else null,
+                        saveError = saveError,
+                        avatarProblem = avatarProblem,
+                        bannerProblem = bannerProblem,
+                        flagged = flagged,
+                        notice = notice,
+                    ),
+                )
+            }
+            failure != null -> Load.Failed(checkNotNull(failure))
+            else -> Load.Loading
+        }
+    }
+
+    private fun pictureState(change: PictureChange, hasSaved: Boolean) = when (change) {
+        PictureChange.Keep -> PictureState(PictureKind.Keep, hasSaved)
+        PictureChange.Remove -> PictureState(PictureKind.Remove, hasSaved)
+        is PictureChange.Replace -> PictureState(PictureKind.Replace, hasSaved, change.file.name)
+    }
+}
+
+// ----- appearance ----------------------------------------------------------------------------------
+
+fun Rgb.toHex(): String = "#%02x%02x%02x".format(r.toInt(), g.toInt(), b.toInt())
+
+/** `#rrggbb` as the core's colour, or null for anything else. */
+fun parseRgb(hex: String): Rgb? {
+    val text = hex.trim()
+    if (!Regex("#[0-9a-fA-F]{6}").matches(text)) return null
+    val value = text.drop(1).toInt(16)
+    return Rgb(((value shr 16) and 0xFF).toUByte(), ((value shr 8) and 0xFF).toUByte(), (value and 0xFF).toUByte())
+}
+
+/** The appearance as the section shows it: the mode in effect (the system's while it is followed). */
+fun appearanceModel(appearance: Appearance, systemDark: Boolean): AppearanceModel = AppearanceModel(
+    mode = if (appearance.resolvedMode(systemDark) == uniffi.semaphore.ThemeMode.DARK) ModeChoice.Dark else ModeChoice.Light,
+    matchSystem = appearance.matchSystem,
+    colourHex = appearance.base.toHex(),
+    intensity = when (appearance.intensity) {
+        uniffi.semaphore.ThemeIntensity.MINIMAL -> IntensityChoice.Minimal
+        uniffi.semaphore.ThemeIntensity.BALANCED -> IntensityChoice.Balanced
+        uniffi.semaphore.ThemeIntensity.VIBRANT -> IntensityChoice.Vibrant
+    },
+    colourSettings = appearance.baseColourSettings,
+)
+
+/**
+ * Settings > Appearance writes, each applied at once: core shows a change before the server has
+ * it (and takes it back if the server refuses), [CoreStore.appearance] follows, and so does the
+ * theme. There is no draft and no bar (the web's section, and Discord's).
+ */
+class AppearanceSettings(private val backend: SettingsBackend, private val scope: CoroutineScope) {
+    private fun send(patch: AppearancePatch) {
+        scope.launch {
+            try {
+                backend.updateAppearance(patch)
+            } catch (_: CoreException) {
+                // Core has put the old appearance back; the section shows it again.
+            }
+        }
+    }
+
+    private fun patch(
+        mode: uniffi.semaphore.ThemeMode? = null,
+        intensity: uniffi.semaphore.ThemeIntensity? = null,
+        base: Rgb? = null,
+        matchSystem: Boolean? = null,
+    ) = AppearancePatch(mode = mode, accent = null, intensity = intensity, base = base, matchSystem = matchSystem)
+
+    fun setMode(mode: ModeChoice) = send(
+        patch(mode = if (mode == ModeChoice.Dark) uniffi.semaphore.ThemeMode.DARK else uniffi.semaphore.ThemeMode.LIGHT),
+    )
+
+    fun setMatchSystem(on: Boolean) = send(patch(matchSystem = on))
+
+    /** A colour as `#rrggbb`; anything else is ignored (the field only sends a whole colour). */
+    fun setColour(hex: String) {
+        parseRgb(hex)?.let { send(patch(base = it)) }
+    }
+
+    fun setIntensity(intensity: IntensityChoice) = send(
+        patch(
+            intensity = when (intensity) {
+                IntensityChoice.Minimal -> uniffi.semaphore.ThemeIntensity.MINIMAL
+                IntensityChoice.Balanced -> uniffi.semaphore.ThemeIntensity.BALANCED
+                IntensityChoice.Vibrant -> uniffi.semaphore.ThemeIntensity.VIBRANT
+            },
+        ),
+    )
+}
+
+// ----- sign out ------------------------------------------------------------------------------------
+
+/**
+ * Signing out, behind its confirm: [ask] opens the dialog, [confirm] signs out. [onSigningOut] runs
+ * just before core is asked (so the screens know the session that ends is a deliberate sign-out,
+ * not a refusal), and [onFailed] if core could not. On success core's session ends and the app
+ * goes to sign-in by itself.
+ */
+class SignOutStore(
+    private val backend: SettingsBackend,
+    private val scope: CoroutineScope,
+    private val onSigningOut: () -> Unit = {},
+    private val onFailed: () -> Unit = {},
+) {
+    private val state = MutableStateFlow<SignOutPhase>(SignOutPhase.Idle)
+
+    val phase: StateFlow<SignOutPhase> = state
+
+    fun ask() = state.compareAndSetLoop { if (it is SignOutPhase.Working) it else SignOutPhase.Confirming }
+
+    fun cancel() = state.compareAndSetLoop { if (it is SignOutPhase.Working) it else SignOutPhase.Idle }
+
+    fun confirm() {
+        if (state.value is SignOutPhase.Working) return
+        state.value = SignOutPhase.Working
+        scope.launch {
+            onSigningOut()
+            try {
+                backend.signOut()
+            } catch (_: CoreException) {
+                onFailed()
+                state.value = SignOutPhase.Failed(SettingsText.SIGN_OUT_FAILED)
+                return@launch
+            }
+            state.value = SignOutPhase.Idle
+        }
+    }
+
+    private inline fun MutableStateFlow<SignOutPhase>.compareAndSetLoop(next: (SignOutPhase) -> SignOutPhase) {
+        while (true) {
+            val before = value
+            if (compareAndSet(before, next(before))) return
+        }
+    }
+}
+
+// ----- the whole ------------------------------------------------------------------------------------
+
+/**
+ * The settings' stores. A section is read only while it is shown ([open] .. [close]): reading
+ * core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s collector
+ * after each burst, with the views it changed (or all of them on a refresh), and reads only the
+ * sections shown whose view changed.
+ */
+class SettingsStore(
+    backend: SettingsBackend,
+    scope: CoroutineScope,
+    meId: () -> String?,
+    timezone: () -> String,
+    now: () -> Long = System::currentTimeMillis,
+    /** Asks the collector for a read (a section was opened). */
+    private val onOpened: () -> Unit = {},
+) {
+    val notifications = NotificationsStore(backend, scope, timezone)
+    val sessions = SessionsStore(backend, scope, now)
+    val profile = ProfileEditStore(backend, scope, meId)
+    val appearance = AppearanceSettings(backend, scope)
+
+    private val meIdProvider = meId
+
+    fun open(section: SettingsSection) {
+        when (section) {
+            SettingsSection.Notifications -> notifications.open()
+            SettingsSection.Sessions -> sessions.open()
+            SettingsSection.Profile -> profile.open()
+            SettingsSection.Appearance -> Unit
+        }
+        onOpened()
+    }
+
+    fun close(section: SettingsSection) {
+        when (section) {
+            SettingsSection.Notifications -> notifications.close()
+            SettingsSection.Sessions -> sessions.close()
+            SettingsSection.Profile -> profile.close()
+            SettingsSection.Appearance -> Unit
+        }
+    }
+
+    fun refresh(views: Set<ViewKey>, requested: Boolean) {
+        if (notifications.watched && (requested || ViewKey.NotificationSettings in views)) notifications.read()
+        if (sessions.watched && (requested || ViewKey.Sessions in views)) sessions.read()
+        if (profile.watched) {
+            val me = meIdProvider()
+            if (requested || ViewKey.ProfileEdit in views || views.any { it is ViewKey.Profile && it.userId == me }) profile.read()
+        }
+    }
+
+    /** The session ended: nothing of it is kept. */
+    fun reset() {
+        notifications.reset()
+        sessions.reset()
+        profile.reset()
+    }
+}

@@ -1,0 +1,677 @@
+// Semaphore Chat's Android screens. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
+import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.Avatar
+import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.ConfirmDialog
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.RadioGroup
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.Skeleton
+import app.semaphorechat.android.kit.SkeletonShape
+import app.semaphorechat.android.kit.SurfacePadding
+import app.semaphorechat.android.kit.Switch
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.personColour
+
+/** Test tags of the settings' controls, for the device test. */
+object SettingsTags {
+    const val LIST = "settings-list"
+    const val SIGN_OUT_ROW = "settings-sign-out"
+    const val SAVE = "settings-save"
+    const val RESET = "settings-reset"
+}
+
+/**
+ * A settings screen's frame: an island with a Back header (the web's phone settings template:
+ * Back, then the section's name), the scrolling [content], and the unsaved-changes [bar] under
+ * it when a section has one. With [dirty] the system Back and the header's Back flag the bar
+ * ([onFlag]) and stay, as the web does (it never drops a draft silently).
+ */
+@Composable
+private fun SettingsFrame(
+    title: String,
+    onBack: () -> Unit,
+    dirty: Boolean = false,
+    onFlag: () -> Unit = {},
+    bar: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(enabled = dirty, onBack = onFlag)
+    Column(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        Island(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty) onFlag else onBack)
+                Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+            ) { content() }
+        }
+        bar?.invoke()
+    }
+}
+
+/** A titled group of settings in a section ("Desktop", "Sounds"). */
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        Text(title, variant = TextVariant.Name, heading = true)
+        content()
+    }
+}
+
+/** A section while its settings load: placeholder rows, announced by [label]. */
+@Composable
+private fun SectionSkeleton(label: String, rows: Int = 4) {
+    Column(
+        modifier = Modifier.semantics { contentDescription = label },
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+    ) { repeat(rows) { Skeleton(SkeletonShape.TextLines(2)) } }
+}
+
+/** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save. */
+@Composable
+private fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: () -> Unit, onSave: () -> Unit) {
+    Card(modifier = Modifier.testTag("settings-unsaved-bar")) {
+        Text(text, tone = if (danger) TextTone.Danger else TextTone.Secondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
+            Button(SettingsText.RESET, onClick = onReset, variant = ButtonVariant.Ghost, enabled = !saving, modifier = Modifier.weight(1f).testTag(SettingsTags.RESET))
+            Button(SettingsText.SAVE, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
+        }
+    }
+}
+
+// ----- the list ------------------------------------------------------------------------------------
+
+/**
+ * Settings on a phone: Back, the account, then a row per section and Sign out… at the foot (the
+ * web's phone Lounge has Settings, Your profile and Sign out… in its "All communities" sheet;
+ * Discord's list ends with Log Out).
+ */
+@Composable
+fun SettingsListScreen(
+    account: SettingsAccount?,
+    onBack: () -> Unit,
+    onOpen: (SettingsSection) -> Unit,
+    onSignOut: () -> Unit,
+) {
+    SettingsFrame(SettingsText.TITLE, onBack) {
+        if (account != null) {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true)
+                    Column(Modifier.weight(1f)) {
+                        Text(account.name, variant = TextVariant.Name, truncate = true)
+                        Text("@${account.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+                    }
+                }
+            }
+        }
+        Column(Modifier.testTag(SettingsTags.LIST), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            SettingsSection.entries.forEach { section ->
+                ListRow(
+                    section.title,
+                    size = app.semaphorechat.android.kit.ListRowSize.Lg,
+                    leading = { Icon(section.icon(), size = IconSize.Md) },
+                    chevron = true,
+                    onClick = { onOpen(section) },
+                    modifier = Modifier.testTag("settings-row-${section.name}"),
+                )
+            }
+        }
+        ListRow(
+            SettingsText.SIGN_OUT_ROW,
+            size = app.semaphorechat.android.kit.ListRowSize.Lg,
+            leading = { Icon(Icons.LogOut, size = IconSize.Md, colour = Kit.palette.danger) },
+            onClick = onSignOut,
+            modifier = Modifier.testTag(SettingsTags.SIGN_OUT_ROW),
+        )
+    }
+}
+
+private fun SettingsSection.icon() = when (this) {
+    SettingsSection.Profile -> Icons.User
+    SettingsSection.Notifications -> Icons.Bell
+    SettingsSection.Appearance -> Icons.Eye
+    SettingsSection.Sessions -> Icons.Shield
+}
+
+/** The confirm Sign out… opens (the web's `signOutConfirm`). */
+@Composable
+fun SignOutDialog(phase: SignOutPhase, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    ConfirmDialog(
+        open = phase.open,
+        title = SettingsText.SIGN_OUT_TITLE,
+        description = SettingsText.SIGN_OUT_BODY,
+        confirmLabel = SettingsText.SIGN_OUT,
+        onConfirm = onConfirm,
+        onCancel = onCancel,
+        busy = phase is SignOutPhase.Working,
+        error = (phase as? SignOutPhase.Failed)?.message,
+    )
+}
+
+// ----- notifications -------------------------------------------------------------------------------
+
+/** Settings > Notifications: a draft over the saved settings, with the unsaved-changes bar. */
+@Composable
+fun NotificationsScreen(form: Load<NotificationsForm>, actions: NotificationsActions, onBack: () -> Unit) {
+    val ready = (form as? Load.Ready)?.value
+    SettingsFrame(
+        title = SettingsSection.Notifications.title,
+        onBack = onBack,
+        dirty = ready?.dirty == true,
+        onFlag = actions.onFlag,
+        bar = ready?.takeIf { it.dirty }?.let { current ->
+            {
+                val invalid = !current.values.valid
+                UnsavedBar(
+                    text = when {
+                        current.saveFailed -> SettingsText.NOTIFICATIONS_SAVE_FAILED
+                        invalid -> SettingsText.FIX_FIELDS
+                        current.flagged -> SettingsText.CAREFUL
+                        else -> SettingsText.unsaved(current.changes)
+                    },
+                    danger = current.saveFailed || invalid || current.flagged,
+                    saving = current.saving,
+                    onReset = actions.onReset,
+                    onSave = actions.onSave,
+                )
+            }
+        },
+    ) {
+        when (form) {
+            Load.Loading -> SectionSkeleton(SettingsText.NOTIFICATIONS_LOADING)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                SettingsText.NOTIFICATIONS_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> {
+                form.value.notice?.let { Alert(AlertSeverity.Success, it.text) }
+                NotificationsFields(form.value.values, actions, enabled = !form.value.saving)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsFields(values: NotificationValues, actions: NotificationsActions, enabled: Boolean) {
+    fun edit(change: NotificationValues) = actions.onChange(change)
+    SettingsGroup("General") {
+        Switch(
+            checked = values.enabled,
+            onCheckedChange = { edit(values.copy(enabled = it)) },
+            label = "Notifications",
+            description = "Show notifications for new messages and mentions.",
+            enabled = enabled,
+        )
+        Switch(
+            checked = values.dmNotifications,
+            onCheckedChange = { edit(values.copy(dmNotifications = it)) },
+            label = "Direct messages",
+            description = "Get notified for every direct message.",
+            enabled = enabled,
+        )
+    }
+    SettingsGroup("Channels") {
+        RadioGroup(
+            label = "Default for channels",
+            value = values.channelLevel.name,
+            onValueChange = { edit(values.copy(channelLevel = ChannelLevel.valueOf(it))) },
+            options = ChannelLevel.entries.map { RadioOption(it.name, it.label, it.description) },
+            enabled = enabled,
+        )
+    }
+    SettingsGroup("Sounds") {
+        Switch(
+            checked = values.playSound,
+            onCheckedChange = { edit(values.copy(playSound = it)) },
+            label = "Notification sounds",
+            description = "Play a sound when a notification arrives.",
+            enabled = enabled,
+        )
+        if (values.playSound) {
+            RadioGroup(
+                label = "Sound",
+                value = values.sound.name,
+                onValueChange = { edit(values.copy(sound = SoundChoice.valueOf(it))) },
+                options = SoundChoice.entries.map { RadioOption(it.name, it.label) },
+                enabled = enabled,
+            )
+        }
+    }
+    SettingsGroup("Do Not Disturb") {
+        Switch(
+            checked = values.doNotDisturb,
+            onCheckedChange = { edit(values.copy(doNotDisturb = it)) },
+            label = "Do Not Disturb",
+            description = "No notifications between these times, in this device's time zone.",
+            enabled = enabled,
+        )
+        if (values.doNotDisturb) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                TextField(
+                    values.dndStart,
+                    { edit(values.copy(dndStart = it.take(TIME_LENGTH))) },
+                    label = "From",
+                    placeholder = DEFAULT_DND_START,
+                    error = values.startError,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f).testTag("dnd-start"),
+                )
+                TextField(
+                    values.dndEnd,
+                    { edit(values.copy(dndEnd = it.take(TIME_LENGTH))) },
+                    label = "Until",
+                    placeholder = DEFAULT_DND_END,
+                    error = values.endError,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f).testTag("dnd-end"),
+                )
+            }
+        }
+    }
+}
+
+private const val TIME_LENGTH = 5
+
+// ----- appearance ----------------------------------------------------------------------------------
+
+/** Settings > Appearance: mode, "match system", a colour and the intensity, each applied as you go. */
+@Composable
+fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Appearance.title, onBack) {
+        Text(SettingsText.APPEARANCE_DESCRIPTION, tone = TextTone.Secondary)
+        SettingsGroup("Mode") {
+            RadioGroup(
+                label = "Mode",
+                labelHidden = true,
+                value = model.mode.name,
+                onValueChange = { actions.onMode(ModeChoice.valueOf(it)) },
+                options = ModeChoice.entries.map { RadioOption(it.name, it.label) },
+                horizontal = true,
+                enabled = !model.matchSystem,
+            )
+            if (model.colourSettings) {
+                Switch(
+                    checked = model.matchSystem,
+                    onCheckedChange = actions.onMatchSystem,
+                    label = "Match system",
+                    description = "Follow your device's light or dark setting.",
+                )
+            }
+        }
+        SettingsGroup("Colour") {
+            ColourPicker(model, actions.onColour)
+        }
+        SettingsGroup("Intensity") {
+            RadioGroup(
+                label = "Intensity",
+                labelHidden = true,
+                value = model.intensity.name,
+                onValueChange = { actions.onIntensity(IntensityChoice.valueOf(it)) },
+                options = IntensityChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+            )
+        }
+    }
+}
+
+private fun swatchColour(hex: String): Color = Color(0xFF000000L or hex.removePrefix("#").toLong(16))
+
+/** The named accents as swatches, and (on a server that stores one) any colour as `#rrggbb`. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColourPicker(model: AppearanceModel, onColour: (String) -> Unit) {
+    val palette = Kit.palette
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        ACCENT_SWATCHES.forEach { swatch ->
+            val chosen = swatch.hex.equals(model.colourHex, ignoreCase = true)
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .semantics {
+                        role = Role.RadioButton
+                        selected = chosen
+                    }
+                    .clickable(interaction, indication = null, role = Role.RadioButton) { onColour(swatch.hex) }
+                    .semantics(mergeDescendants = true) { contentDescription = swatch.name },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(Tokens.Avatar.Md)
+                        .clip(CircleShape)
+                        .background(swatchColour(swatch.hex))
+                        .border(Tokens.Border.Selected, if (chosen) palette.text else Color.Transparent, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (chosen) {
+                        Icon(Icons.Check, size = IconSize.Md, colour = Color.White, modifier = Modifier.clearAndSetSemantics { })
+                    }
+                }
+            }
+        }
+    }
+    if (model.colourSettings) CustomColour(model.colourHex, onColour)
+}
+
+@Composable
+private fun CustomColour(applied: String, onColour: (String) -> Unit) {
+    // What is typed is kept until it is a colour; the applied one shows again once it matches.
+    var typed by remember(applied) { mutableStateOf(applied) }
+    TextField(
+        typed,
+        {
+            typed = it.take(HEX_LENGTH)
+            if (validColour(typed)) onColour(typed.trim().lowercase())
+        },
+        label = "Custom colour",
+        error = if (validColour(typed)) null else SettingsText.COLOUR_ERROR,
+        helper = SettingsText.COLOUR_HELPER,
+        modifier = Modifier.testTag("custom-colour"),
+    )
+}
+
+private const val HEX_LENGTH = 7
+
+// ----- sessions ------------------------------------------------------------------------------------
+
+/** Settings > Sessions: every device signed in, a sign-out per other device, and one for all of them. */
+@Composable
+fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Sessions.title, onBack) {
+        model.notice?.let { notice ->
+            Alert(
+                if (notice.positive) AlertSeverity.Success else AlertSeverity.Danger,
+                notice.text,
+                onClose = actions.onDismissNotice,
+            )
+        }
+        Text(SettingsText.SESSIONS_DESCRIPTION, tone = TextTone.Secondary)
+        when (val sessions = model.sessions) {
+            Load.Loading -> SectionSkeleton(SettingsText.SESSIONS_LOADING, rows = 3)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                SettingsText.SESSIONS_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> SessionLists(sessions.value, actions)
+        }
+    }
+    SessionConfirmDialog(model.confirm, actions)
+}
+
+@Composable
+private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) {
+    val current = sessions.filter { it.current }
+    val rest = sessions.filter { !it.current }
+    SettingsGroup("This device") {
+        current.forEach { session ->
+            ListRow(
+                session.name,
+                secondary = session.detail,
+                leading = { Icon(Icons.Phone, size = IconSize.Md) },
+            )
+        }
+    }
+    SettingsGroup("Other devices") {
+        if (rest.isEmpty()) {
+            Text(SettingsText.ALONE, tone = TextTone.Secondary)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                rest.forEach { session ->
+                    ListRow(
+                        session.name,
+                        secondary = session.detail,
+                        leading = { Icon(Icons.Phone, size = IconSize.Md) },
+                        trailing = {
+                            IconButton(
+                                Icons.LogOut,
+                                label = "Sign out of ${session.name}",
+                                onClick = { actions.onAskRevoke(session.id) },
+                            )
+                        },
+                        modifier = Modifier.testTag("session-${session.id}"),
+                    )
+                }
+            }
+        }
+    }
+    if (rest.isNotEmpty()) {
+        Button(
+            SettingsText.SIGN_OUT_OTHERS,
+            onClick = actions.onAskRevokeOthers,
+            variant = ButtonVariant.Danger,
+            fullWidth = true,
+            modifier = Modifier.testTag("sign-out-others"),
+        )
+    }
+}
+
+/** The question before signing a device out, or all the others. */
+@Composable
+private fun SessionConfirmDialog(confirm: SessionConfirm?, actions: SessionsActions) {
+    ConfirmDialog(
+        open = confirm != null,
+        title = when (confirm) {
+            is SessionConfirm.One -> SettingsText.revokeTitle(confirm.device)
+            is SessionConfirm.Others -> SettingsText.SIGN_OUT_OTHERS_TITLE
+            null -> SettingsText.SIGN_OUT_OTHERS_TITLE
+        },
+        description = when (confirm) {
+            is SessionConfirm.One -> SettingsText.REVOKE_BODY
+            is SessionConfirm.Others -> SettingsText.othersBody(confirm.count)
+            null -> ""
+        },
+        confirmLabel = if (confirm is SessionConfirm.One) SettingsText.SIGN_OUT else SettingsText.SIGN_OUT_OTHERS_CONFIRM,
+        onConfirm = actions.onConfirm,
+        onCancel = actions.onCancel,
+        busy = confirm?.busy == true,
+        error = confirm?.error,
+    )
+}
+
+// ----- profile -------------------------------------------------------------------------------------
+
+/**
+ * Settings > Profile: display name, status, "About me", and the avatar and banner (no crop: a
+ * picture is drawn to cover its shape). A draft over the saved profile, with the unsaved-changes bar.
+ */
+@Composable
+fun ProfileScreen(form: Load<ProfileForm>, actions: ProfileActions, onBack: () -> Unit) {
+    val ready = (form as? Load.Ready)?.value
+    SettingsFrame(
+        title = SettingsSection.Profile.title,
+        onBack = onBack,
+        dirty = ready?.dirty == true,
+        onFlag = actions.onFlag,
+        bar = ready?.takeIf { it.dirty }?.let { current ->
+            {
+                val invalid = current.errors.isNotEmpty()
+                UnsavedBar(
+                    text = current.saveError ?: when {
+                        invalid -> SettingsText.FIX_FIELDS
+                        current.uploading != null -> current.uploading
+                        current.flagged -> SettingsText.CAREFUL
+                        else -> SettingsText.unsaved(current.changes)
+                    },
+                    danger = current.saveError != null || invalid || current.flagged,
+                    saving = current.saving,
+                    onReset = actions.onReset,
+                    onSave = actions.onSave,
+                )
+            }
+        },
+    ) {
+        when (form) {
+            Load.Loading -> SectionSkeleton(SettingsText.PROFILE_LOADING)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                SettingsText.PROFILE_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> {
+                form.value.notice?.let { Alert(AlertSeverity.Success, it.text) }
+                ProfileFields(form.value, actions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
+    Text(SettingsText.PROFILE_DESCRIPTION, tone = TextTone.Secondary)
+    SettingsGroup("Preview") {
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                val name = form.draft.displayName.trim().ifEmpty { form.username }
+                Avatar(name, colour = personColour(form.id.ifEmpty { form.username }), size = AvatarSize.Lg, decorative = true)
+                Column(Modifier.weight(1f)) {
+                    Text(name, variant = TextVariant.Name, truncate = true)
+                    Text("@${form.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+                }
+            }
+            if (form.draft.status.isNotBlank()) Text(form.draft.status, tone = TextTone.Secondary)
+            if (form.draft.bio.isNotBlank()) Text(form.draft.bio, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+    }
+    SettingsGroup("Avatar") {
+        PicturePicker(Picture.Avatar, form.avatar, form.avatarProblem, !form.saving, actions)
+    }
+    SettingsGroup("Banner") {
+        PicturePicker(Picture.Banner, form.banner, form.bannerProblem, !form.saving, actions)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+        TextField(
+            form.draft.displayName,
+            { actions.onChange(ProfileField.DisplayName, it.take(ProfileLimits.DISPLAY_NAME)) },
+            label = "Display name",
+            required = true,
+            helper = "Shown instead of your username, @${form.username}.",
+            error = form.errors[ProfileField.DisplayName],
+            enabled = !form.saving,
+            modifier = Modifier.testTag("profile-display-name"),
+        )
+        TextField(
+            form.draft.status,
+            { actions.onChange(ProfileField.Status, it.take(ProfileLimits.STATUS)) },
+            label = "Status",
+            placeholder = "What are you up to?",
+            helper = "${form.draft.status.length}/${ProfileLimits.STATUS}",
+            error = form.errors[ProfileField.Status],
+            enabled = !form.saving,
+            modifier = Modifier.testTag("profile-status"),
+        )
+        TextField(
+            form.draft.bio,
+            { actions.onChange(ProfileField.Bio, it.take(ProfileLimits.BIO)) },
+            label = "About me",
+            placeholder = "Tell others about yourself",
+            helper = "${form.draft.bio.length}/${ProfileLimits.BIO}",
+            error = form.errors[ProfileField.Bio],
+            enabled = !form.saving,
+            lines = 4,
+            modifier = Modifier.testTag("profile-bio"),
+        )
+    }
+}
+
+/** Change and Remove for one picture. A refused file says why under them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PicturePicker(picture: Picture, state: PictureState, problem: String?, enabled: Boolean, actions: ProfileActions) {
+    val name = if (picture == Picture.Avatar) "avatar" else "banner"
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        if (state.kind == PictureKind.Replace && state.fileName != null) {
+            Text("New $name: ${state.fileName}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+        } else if (state.kind == PictureKind.Remove) {
+            Text("The $name is removed when you save.", variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Button(
+                "Change $name",
+                onClick = { actions.onPick(picture) },
+                startIcon = Icons.Image,
+                enabled = enabled,
+                modifier = Modifier.testTag("change-$name"),
+            )
+            if (state.shown) {
+                Button(
+                    "Remove $name",
+                    onClick = { actions.onRemove(picture) },
+                    variant = ButtonVariant.Ghost,
+                    startIcon = Icons.Trash2,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("remove-$name"),
+                )
+            }
+        }
+        if (problem != null) Alert(AlertSeverity.Danger, problem)
+    }
+}

@@ -17,6 +17,7 @@ import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerSummary
+import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.errorText
@@ -105,6 +106,20 @@ class AppModel(
 
     private var wasSignedIn = false
 
+    /** The Sign out confirm was answered: the session that ends next is the user's own doing. */
+    @Volatile
+    private var deliberateSignOut = false
+
+    private val settingsBackend: SettingsBackend = CoreSettings(core)
+
+    /** Sign out… and its confirm, from the sheet's foot and the settings list. */
+    val signOut = SignOutStore(
+        settingsBackend,
+        scope,
+        onSigningOut = { deliberateSignOut = true },
+        onFailed = { deliberateSignOut = false },
+    )
+
     /** Guards [wasSignedIn] against [pendingLink], so a tap made while signing in is opened once. */
     private val linkLock = Any()
 
@@ -177,13 +192,16 @@ class AppModel(
         }
     }
 
-    /** The stored session was refused: sign in again on the same server, saying why. */
-    private suspend fun refused(server: String) {
+    /**
+     * The session is over: sign in again on the same server, saying why ([notice]; none after a
+     * deliberate sign-out).
+     */
+    private suspend fun refused(server: String, notice: String? = SESSION_ENDED) {
         val info = (runCatching { core.probeServer(server) }.getOrNull() as? ProbeOutcome.Ok)?.info
         if (info == null || info.needsSetup) {
-            toConnect(server, SESSION_ENDED)
+            toConnect(server, notice)
         } else {
-            toSignIn(summaryOf(info), SESSION_ENDED)
+            toSignIn(summaryOf(info), notice)
         }
     }
 
@@ -339,7 +357,10 @@ class AppModel(
                 server = null
                 onSignedOut()
                 allOpenState.value = false
-                if (url == null) toConnect("", SESSION_ENDED) else scope.launch { refused(url) }
+                // Signing out on purpose is not "Your session ended".
+                val notice = if (deliberateSignOut) null else SESSION_ENDED
+                deliberateSignOut = false
+                if (url == null) toConnect("", notice) else scope.launch { refused(url, notice) }
             }
             else -> Unit
         }
@@ -460,6 +481,17 @@ class AppModel(
         val community = navigator.community ?: return
         val channels = (store.watch(community).value as? Load.Ready)?.value ?: return
         if (channels.text.any { it.id == channelId }) openChannel(channelId)
+    }
+
+    /** Settings from the "All communities" sheet: the list, over the screen it was opened from. */
+    fun openSettings() {
+        allOpenState.value = false
+        navigator.openSettings()
+    }
+
+    /** A section over the settings list. */
+    fun openSettingsSection(section: SettingsSection) {
+        navigator.openSettingsSection(section)
     }
 
     fun openAll() {

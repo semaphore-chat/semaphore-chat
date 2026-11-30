@@ -76,6 +76,8 @@ fun TextField(
     startIcon: ImageVector? = null,
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null,
+    /** More than one: a multi-line field that shows this many lines (the web's `rows`). */
+    lines: Int = 1,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -104,7 +106,9 @@ fun TextField(
             value = value,
             onValueChange = onValueChange,
             enabled = enabled,
-            singleLine = true,
+            singleLine = lines <= 1,
+            minLines = lines.coerceAtLeast(1),
+            maxLines = if (lines <= 1) 1 else lines * 2,
             textStyle = text.copy(color = palette.text),
             cursorBrush = SolidColor(palette.accent),
             keyboardOptions = KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction),
@@ -136,7 +140,7 @@ fun TextField(
                         .border(Tokens.Border.Selected, edge, boxShape)
                         .padding(horizontal = Tokens.Space.Lg),
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
                 ) {
                     if (startIcon != null) {
                         Icon(startIcon, contentDescription = null, tint = palette.textDim, modifier = Modifier.size(Tokens.Icon.Md))

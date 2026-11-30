@@ -130,6 +130,18 @@ class CoreStore(
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
     val inbox = InboxStore(core, scope)
 
+    /**
+     * The settings sections (notifications, sessions, profile), each read only while it is shown:
+     * [openSettings] and [closeSettings] say which.
+     */
+    val settings = SettingsStore(
+        backend = CoreSettings(core),
+        scope = scope,
+        meId = { (sessionState.value as? SessionState.SignedIn)?.me?.id },
+        timezone = { java.time.ZoneId.systemDefault().id },
+        onOpened = { refresh() },
+    )
+
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
         data class Event(val event: CoreEvent) : Input
@@ -264,6 +276,7 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
             ended = false
@@ -288,6 +301,7 @@ class CoreStore(
         val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
+        if (session is SessionState.SignedIn) settings.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any
