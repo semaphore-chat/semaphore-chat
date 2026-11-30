@@ -14,6 +14,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
+import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,7 +35,8 @@ import org.robolectric.shadows.ShadowService
 /**
  * [CallService] and [CallNotification]: the foreground type per kind of join, the leave and mute
  * actions through a fake core, the lock screen's public version, starting with notifications off,
- * and stopping when the call ends.
+ * stopping when the call ends, the listen-only fallback when the mic type is refused, and the
+ * notification's one Leave action below API 31.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -42,16 +45,39 @@ class CallServiceRobolectricTest {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val controls = FakeControls()
 
+    /** Core's side of the controls; [muted] is what core would report from `voice()`. */
     private class FakeControls : CallControls {
         val leaves = mutableListOf<Unit>()
         val mutes = mutableListOf<Boolean>()
+        var muted = false
+
+        /** A server that refuses the unmute: core stays muted. */
+        var refuseUnmute = false
+
+        /** A leave the test completes, so it can check the service waits for it. */
+        var leaveGate: CompletableDeferred<Unit>? = null
 
         override suspend fun leave() {
             leaves += Unit
+            leaveGate?.await()
         }
 
-        override suspend fun setMuted(muted: Boolean) {
-            mutes += muted
+        override suspend fun toggleMute(): Boolean? {
+            val target = !muted
+            mutes += target
+            if (target || !refuseUnmute) muted = target
+            return muted
+        }
+    }
+
+    /** Refuses the first foreground start (the mic type), as a system that took the mic would. */
+    private class ThrowingMicService : CallService() {
+        var starts = 0
+
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            starts++
+            if (starts == 1) throw SecurityException("no microphone")
+            super.startForegroundCompat(id, notification, type)
         }
     }
 
@@ -69,9 +95,14 @@ class CallServiceRobolectricTest {
         SemaphoreHost.inCall(false)
     }
 
-    private fun startIntent(micAllowed: Boolean = true) = Intent(app, CallService::class.java)
-        .putExtra(CallService.EXTRA_ROOM, "Design standup")
-        .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
+    private fun startIntent(micAllowed: Boolean = true, muted: Boolean = false) =
+        Intent(app, CallService::class.java)
+            .putExtra(CallService.EXTRA_ROOM, "Design standup")
+            .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
+            .putExtra(CallService.EXTRA_MUTED, muted)
+
+    private fun actionIntent(action: String) =
+        Intent(app, CallService::class.java).setAction(action)
 
     private fun build(): CallService =
         Robolectric.buildService(CallService::class.java, startIntent()).create().get()
@@ -84,6 +115,13 @@ class CallServiceRobolectricTest {
         method.isAccessible = true
         return method.invoke(shadowOf(service)) as Int
     }
+
+    private val muteLabels = listOf(R.string.call_mute, R.string.call_unmute).map(app::getString)
+
+    private fun muteLabel(notification: Notification): String? =
+        notification.actions.orEmpty()
+            .firstOrNull { it.title.toString() in muteLabels }
+            ?.title?.toString()
 
     @Test
     fun startsWithMicrophoneType() {
@@ -117,14 +155,25 @@ class CallServiceRobolectricTest {
     }
 
     @Test
+    fun refusedMicTypeFallsBackToMediaPlayback() {
+        val service = Robolectric.buildService(ThrowingMicService::class.java, startIntent())
+            .create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals("the mic type, then the listen-only retry", 2, service.starts)
+        assertTrue("the call stays up", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, foregroundType(service))
+        assertTrue("PR 4b can read the downgrade", CallService.micDowngraded.value)
+        // Listen-only: no mute action, since there is no mic.
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertNull(muteLabel(shown))
+    }
+
+    @Test
     fun leaveActionLeaves() {
         val service = build()
         service.onStartCommand(startIntent(), 0, 1)
-        service.onStartCommand(
-            Intent(app, CallService::class.java).setAction(CallService.ACTION_LEAVE),
-            0,
-            2,
-        )
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
         idle()
         assertEquals(1, controls.leaves.size)
         assertFalse(CallService.running)
@@ -132,10 +181,44 @@ class CallServiceRobolectricTest {
     }
 
     @Test
+    fun leaveStopsOnlyAfterCoreLeaves() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val gate = CompletableDeferred<Unit>()
+        controls.leaveGate = gate
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        assertEquals(1, controls.leaves.size)
+        assertTrue("the service stays up while core leaves", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+
+        gate.complete(Unit)
+        idle()
+        assertFalse(CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun leaveStopsAfterThreeSecondsWhenCoreHangs() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        controls.leaveGate = CompletableDeferred()
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        assertTrue(CallService.running)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_900))
+        assertTrue("not before the timeout", CallService.running)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        assertFalse("stopped anyway after 3 s", CallService.running)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
     fun muteActionToggles() {
         val service = build()
         service.onStartCommand(startIntent(), 0, 1)
-        val toggle = Intent(app, CallService::class.java).setAction(CallService.ACTION_TOGGLE_MUTE)
+        val toggle = actionIntent(CallService.ACTION_TOGGLE_MUTE)
         service.onStartCommand(toggle, 0, 2)
         idle()
         assertEquals(listOf(true), controls.mutes)
@@ -143,6 +226,51 @@ class CallServiceRobolectricTest {
         idle()
         assertEquals(listOf(true, false), controls.mutes)
         assertTrue("toggling does not end the call", CallService.running)
+    }
+
+    @Test
+    fun mutedStartShowsUnmute() {
+        val service = build()
+        service.onStartCommand(startIntent(muted = true), 0, 1)
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals(app.getString(R.string.call_unmute), muteLabel(shown))
+    }
+
+    @Test
+    fun refusedUnmuteKeepsUnmute() {
+        controls.muted = true
+        controls.refuseUnmute = true
+        val service = build()
+        service.onStartCommand(startIntent(muted = true), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_TOGGLE_MUTE), 0, 2)
+        idle()
+        assertEquals("asked to unmute", listOf(false), controls.mutes)
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals(
+            "core refused: the label follows core",
+            app.getString(R.string.call_unmute),
+            muteLabel(shown),
+        )
+    }
+
+    @Test
+    fun updateChangesTheMuteLabel() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals(
+            app.getString(R.string.call_mute),
+            muteLabel(checkNotNull(shadowOf(service).lastForegroundNotification)),
+        )
+
+        CallService.update(app, true)
+        val sent = checkNotNull(shadowOf(app).nextStartedService)
+        assertEquals(CallService.ACTION_UPDATE, sent.action)
+        assertTrue(sent.getBooleanExtra(CallService.EXTRA_MUTED, false))
+
+        service.onStartCommand(sent, 0, 2)
+        idle()
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals(app.getString(R.string.call_unmute), muteLabel(shown))
     }
 
     @Test
@@ -155,6 +283,16 @@ class CallServiceRobolectricTest {
         listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT).forEach {
             assertFalse(it, public.extras.getCharSequence(it)?.contains("Design") == true)
         }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun oneLeaveActionBelow31() {
+        // Listen-only, so the mute action is not there: exactly the call style's hang-up action.
+        val shown = CallNotification.build(app, "Design standup", micAllowed = false, muted = false)
+        assertEquals(1, shown.actions.size)
+        val leave = shown.actions.single()
+        assertEquals(CallService.ACTION_LEAVE, shadowOf(leave.actionIntent).savedIntent.action)
     }
 
     @Test
@@ -171,11 +309,7 @@ class CallServiceRobolectricTest {
     fun stopsWhenCallEnds() {
         val service = build()
         service.onStartCommand(startIntent(), 0, 1)
-        service.onStartCommand(
-            Intent(app, CallService::class.java).setAction(CallService.ACTION_STOP),
-            0,
-            2,
-        )
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
         assertFalse(CallService.running)
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue("the notification goes with the call", shadowOf(service).isForegroundStopped)

@@ -8,15 +8,14 @@
 package app.semaphorechat.android
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreEvent
@@ -45,15 +44,19 @@ object RealVoiceClock : VoiceClock {
 }
 
 /**
- * Core's voice status from its events: a `ViewChanged(Voice)` re-reads `core.voice()`. Until this,
+ * Core's voice status from its events: a `ViewChanged(Voice)` re-reads [status]. Until this,
  * the only event observer was [CoreStore], which drains events for the lists and never reads the
  * voice view; this is the minimal observer the heartbeat needs.
  */
-fun voiceStatuses(core: SemaphoreCore, events: Flow<CoreEvent>): Flow<VoiceStatus> =
+fun voiceStatuses(status: () -> VoiceStatus, events: Flow<CoreEvent>): Flow<VoiceStatus> =
     events.filterIsInstance<CoreEvent.ViewChanged>()
         .filter { it.view == ViewKey.Voice }
-        .map { core.voice().status }
+        .map { status() }
         .distinctUntilChanged()
+
+/** [voiceStatuses] over the generated [SemaphoreCore]. */
+fun voiceStatuses(core: SemaphoreCore, events: Flow<CoreEvent>): Flow<VoiceStatus> =
+    voiceStatuses({ core.voice().status }, events)
 
 /**
  * Keeps this client on the call's roster: `refresh_voice_presence()` every [VOICE_HEARTBEAT_MS]
@@ -69,13 +72,22 @@ class VoiceHost(
     private var job: Job? = null
 
     /**
-     * Follows [events] and starts or stops beating with each voice status. The view is read once
-     * now too, for a host built in the middle of a call.
+     * Follows [events] and starts or stops beating with each voice status, reading core's view
+     * once first for a host built in the middle of a call.
      */
-    fun follow(core: SemaphoreCore, events: Flow<CoreEvent>): Job {
-        onStatus(core.voice().status)
-        return voiceStatuses(core, events).onEach(::onStatus).launchIn(scope)
-    }
+    fun follow(core: SemaphoreCore, events: Flow<CoreEvent>): Job =
+        follow(events) { core.voice().status }
+
+    /**
+     * [follow] over [status]. The collector starts undispatched and reads once inside it, so an
+     * event emitted right after this returns is already observed: [events] may be a shared flow
+     * with no replay, and a read before subscription would lose the change in between.
+     */
+    fun follow(events: Flow<CoreEvent>, status: () -> VoiceStatus): Job =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            onStatus(status())
+            voiceStatuses(status, events).collect { onStatus(it) }
+        }
 
     /** A fresh status: connected or reconnecting runs the heartbeat, anything else stops it. */
     fun onStatus(status: VoiceStatus) {

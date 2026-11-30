@@ -52,7 +52,9 @@ class KeepAwake(context: Context) : KeepAwakeHost {
         var wifiLock: WifiManager.WifiLock? = null
         return try {
             wifiLock = wifi?.createWifiLock(
-                if (Build.VERSION.SDK_INT >= 29) {
+                // LOW_LATENCY only holds while the app is in the foreground with the screen on;
+                // HIGH_PERF is the one that keeps a call's network on 29–33 (and below 34).
+                if (Build.VERSION.SDK_INT >= 34) {
                     WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                 } else {
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF

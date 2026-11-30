@@ -8,13 +8,17 @@
 package app.semaphorechat.android
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceStatus
 
 /** [VoiceHost]: the pure rule, the 30 s heartbeat, and its stop when the call ends. */
@@ -74,5 +78,27 @@ class VoiceHostTest {
         runCurrent()
         assertTrue("one beat per interval", beats.size == 1)
         host.stop()
+    }
+
+    @Test
+    fun followSeesAStatusChangeEmittedRightAfterIt() = runTest {
+        var status = VoiceStatus.DISCONNECTED
+        // Rendezvous: nothing is buffered, so a send before the collector listens is lost.
+        val events = Channel<CoreEvent>(Channel.RENDEZVOUS)
+        val host = host()
+
+        host.follow(events.receiveAsFlow()) { status }
+        status = VoiceStatus.CONNECTED
+        assertTrue(
+            "follow subscribes before returning",
+            events.trySend(CoreEvent.ViewChanged(ViewKey.Voice)).isSuccess,
+        )
+        runCurrent()
+
+        advanceTimeBy(VOICE_HEARTBEAT_MS)
+        runCurrent()
+        assertTrue("a call that started right after follow beats", beats.size == 1)
+        host.stop()
+        events.close()
     }
 }

@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -19,10 +20,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.SemaphoreCore
 
 /**
@@ -32,7 +36,12 @@ import uniffi.semaphore.SemaphoreCore
 interface CallControls {
     suspend fun leave()
 
-    suspend fun setMuted(muted: Boolean)
+    /**
+     * Toggles core's mute and returns the state core holds afterwards, or null when there is no
+     * core to ask. Core is the truth: a server refusal (an unmute that keeps the mic muted) or a
+     * mute made in the app shows in its answer, not in a local guess.
+     */
+    suspend fun toggleMute(): Boolean?
 }
 
 /** [CallControls] over the generated [SemaphoreCore]. */
@@ -41,8 +50,11 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
         core()?.let { runCatching { it.leaveVoice() } }
     }
 
-    override suspend fun setMuted(muted: Boolean) {
-        core()?.let { runCatching { it.setMuted(muted) } }
+    override suspend fun toggleMute(): Boolean? {
+        val core = core() ?: return null
+        val muted = runCatching { core.voice().muted }.getOrNull() ?: return null
+        runCatching { core.setMuted(!muted) }
+        return runCatching { core.voice().muted }.getOrNull()
     }
 }
 
@@ -60,7 +72,7 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
  * the service exists), so this never refuses to start for the permission, unlike
  * [ConnectionService]. `START_NOT_STICKY`: a process the system ends stays ended.
  */
-class CallService : Service() {
+open class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var controls: CallControls
@@ -79,20 +91,28 @@ class CallService : Service() {
         when (intent?.action) {
             ACTION_LEAVE -> {
                 Log.i(TAG, "leave asked")
-                // Runs even if the stop below destroys this service before core answers.
-                scope.launch(NonCancellable) { controls.leave() }
-                stop()
+                // The service stays foreground until core has left, at most [LEAVE_TIMEOUT_MS]:
+                // leaving may take a moment, and the process must outlive the call for it.
+                scope.launch {
+                    withTimeoutOrNull(LEAVE_TIMEOUT_MS) { controls.leave() }
+                    stop()
+                }
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_MUTE -> {
                 if (micAllowed) {
-                    muted = !muted
-                    scope.launch { controls.setMuted(muted) }
-                    runCatching {
-                        getSystemService(NotificationManager::class.java)
-                            .notify(NOTIFICATION_ID, notification())
+                    scope.launch {
+                        controls.toggleMute()?.let { state ->
+                            muted = state
+                            refreshNotification()
+                        }
                     }
                 }
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE -> {
+                muted = intent?.getBooleanExtra(EXTRA_MUTED, muted) ?: muted
+                refreshNotification()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
@@ -103,13 +123,10 @@ class CallService : Service() {
         }
         room = intent?.getStringExtra(EXTRA_ROOM).orEmpty()
         micAllowed = intent?.getBooleanExtra(EXTRA_MIC_ALLOWED, true) ?: true
+        muted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
+        downgraded.value = false
         AndroidNotifier.createChannels(this)
-        try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), foregroundType(micAllowed))
-        } catch (failed: RuntimeException) {
-            // A start the system no longer allows: a notification it cannot accept must not end
-            // the app.
-            Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+        if (!enterForeground()) {
             starting = false
             stopSelf()
             return START_NOT_STICKY
@@ -121,7 +138,45 @@ class CallService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Enters the foreground with the mic type when there is a mic; if the system refuses that
+     * type (the mic was taken away between the check and now), it falls back to media playback
+     * alone and records the downgrade. False only when even that fails: no foreground.
+     */
+    private fun enterForeground(): Boolean {
+        try {
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed))
+            return true
+        } catch (failed: RuntimeException) {
+            if (!micAllowed) {
+                Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+                return false
+            }
+            micAllowed = false
+            downgraded.value = true
+            Log.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
+            return try {
+                startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false))
+                true
+            } catch (failedAgain: RuntimeException) {
+                Log.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
+                false
+            }
+        }
+    }
+
+    /** `ServiceCompat.startForeground`, overridable so a test can refuse the first (mic) call. */
+    internal open fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+        ServiceCompat.startForeground(this, id, notification, type)
+    }
+
     private fun notification() = CallNotification.build(this, room, micAllowed, muted)
+
+    private fun refreshNotification() {
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        }
+    }
 
     private fun stop() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -143,12 +198,24 @@ class CallService : Service() {
         private const val TAG = "SemaphoreCall"
         const val NOTIFICATION_ID = 0x5e3b
 
+        /** How long Leave waits for core before the service stops anyway. */
+        private const val LEAVE_TIMEOUT_MS = 3_000L
+
         const val ACTION_LEAVE = "app.semaphorechat.android.action.CALL_LEAVE"
         const val ACTION_TOGGLE_MUTE = "app.semaphorechat.android.action.CALL_TOGGLE_MUTE"
+        const val ACTION_UPDATE = "app.semaphorechat.android.action.CALL_UPDATE"
         const val ACTION_STOP = "app.semaphorechat.android.action.CALL_STOP"
 
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"
+        const val EXTRA_MUTED = "muted"
+
+        /**
+         * Whether the mic foreground type was refused and the call fell back to listen-only:
+         * PR 4b reads it to tell the user the mic is off.
+         */
+        private val downgraded = MutableStateFlow(false)
+        val micDowngraded: StateFlow<Boolean> = downgraded.asStateFlow()
 
         /** Whether the service is started (read by the tests). */
         @Volatile
@@ -168,6 +235,7 @@ class CallService : Service() {
             running = false
             starting = false
             controlsForTest = null
+            downgraded.value = false
         }
 
         /**
@@ -187,18 +255,36 @@ class CallService : Service() {
          * service started from the background). No notification-permission check: the service
          * runs either way; the notification is what the permission hides.
          */
-        fun start(context: Context, room: String, micAllowed: Boolean) {
+        fun start(context: Context, room: String, micAllowed: Boolean, muted: Boolean = false) {
             starting = true
             try {
                 ContextCompat.startForegroundService(
                     context,
                     Intent(context, CallService::class.java)
                         .putExtra(EXTRA_ROOM, room)
-                        .putExtra(EXTRA_MIC_ALLOWED, micAllowed),
+                        .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
+                        .putExtra(EXTRA_MUTED, muted),
                 )
             } catch (refused: IllegalStateException) {
                 starting = false
                 Log.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+            }
+        }
+
+        /**
+         * Pushes a mute made in the app (PR 4b) into the notification, so it says what core
+         * holds. Nothing to update while no call runs.
+         */
+        fun update(context: Context, muted: Boolean) {
+            if (!running && !starting) return
+            try {
+                context.startService(
+                    Intent(context, CallService::class.java)
+                        .setAction(ACTION_UPDATE)
+                        .putExtra(EXTRA_MUTED, muted),
+                )
+            } catch (refused: IllegalStateException) {
+                Log.w(TAG, "mute update not sent: ${refused.javaClass.simpleName}")
             }
         }
 

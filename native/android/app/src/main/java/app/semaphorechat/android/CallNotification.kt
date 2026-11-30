@@ -11,7 +11,6 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 
@@ -19,8 +18,8 @@ import androidx.core.app.Person
  * [CallService]'s ongoing notification: the room name on the unlocked device and only "In a voice
  * call" on the lock screen. Its hang-up action is Leave; a mute action appears when the mic is.
  *
- * `CallStyle.forOngoingCall` makes it a call notification where Android supports one (API 31+);
- * below that it is the same content and actions in the standard layout.
+ * `CallStyle.forOngoingCall` makes it a call notification and draws the hang-up action on every
+ * supported API (it emulates the style below 31), so Leave is never a separate action.
  */
 object CallNotification {
     private const val REQUEST_OPEN = 0
@@ -80,14 +79,6 @@ object CallNotification {
             )
             val label = context.getString(if (muted) R.string.call_unmute else R.string.call_mute)
             builder.addAction(NotificationCompat.Action.Builder(0, label, mute).build())
-        }
-        if (Build.VERSION.SDK_INT < 31) {
-            // Before CallStyle existed the hang-up intent is not drawn: an ordinary action does it.
-            builder.addAction(
-                0,
-                context.getString(R.string.call_leave),
-                leave,
-            )
         }
         return builder.build()
     }
