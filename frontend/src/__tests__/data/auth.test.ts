@@ -66,6 +66,14 @@ describe('safeReturnTo', () => {
   it.each([
     // A page of this app, with whatever the app itself put in the query.
     ['/settings', '/settings'],
+    // Route matching ignores case: the sign-in pages are refused in any case (#962 review).
+    ['/LOGIN', null],
+    ['/Register', null],
+    ['/Desktop-Login?challenge=x', null],
+    // Dot segments match a :param but resolve elsewhere.
+    ['/community/../edit', null],
+    ['/community/.', null],
+    ['/profile/%2e%2e', null],
     // The invite page's "Sign in" link carries its way back (#961).
     ['/join/abc_-12', '/join/abc_-12'],
     ['/join/a/b', null],

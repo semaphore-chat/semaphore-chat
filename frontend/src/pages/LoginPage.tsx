@@ -42,7 +42,7 @@ const LoginPage: React.FC = () => {
   const electronAPI = useElectronAPI();
   const activeServer = electronAPI ? getActiveServer() : null;
   const [changingServer, setChangingServer] = useState(false);
-  const browserLogin = useBrowserLogin(() => navigate("/"));
+  const browserLogin = useBrowserLogin(() => navigate(returnTo ?? "/"));
   const { available: browserLoginAvailable, start: startBrowserLogin } = browserLogin;
 
   // The connection wizard's "Sign in with browser" (before its reload)

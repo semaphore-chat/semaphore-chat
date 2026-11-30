@@ -88,7 +88,12 @@ export function safeReturnTo(value: unknown): string | null {
   if (hasControlCharacter(value) || WHITESPACE.test(value)) return null;
   const separator = value.search(/[?#]/);
   const pathname = separator === -1 ? value : value.slice(0, separator);
-  if (AUTH_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))) return null;
+  // Route matching ignores case, so the sign-in pages are refused in any case too.
+  const lower = pathname.toLowerCase();
+  if (AUTH_PATHS.some((path) => lower === path || lower.startsWith(`${path}/`))) return null;
+  // A `.` or `..` segment (or its encoded form) matches a `:param` but leads somewhere else once
+  // the router resolves it.
+  if (pathname.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) return null;
   return isAppRoutePath(pathname) ? value : null;
 }
 
