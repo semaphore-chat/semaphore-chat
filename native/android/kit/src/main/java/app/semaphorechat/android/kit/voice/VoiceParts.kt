@@ -1,0 +1,96 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.voice
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.kit.AvatarSize
+
+/**
+ * One person in a voice room, as the tiles draw them (core's `ParticipantView`, reduced to what a
+ * tile shows). [self] is the signed-in user: their tile says "You".
+ */
+data class VoiceParticipant(
+    val id: String,
+    val name: String,
+    val self: Boolean = false,
+    val speaking: Boolean = false,
+    val muted: Boolean = false,
+    val deafened: Boolean = false,
+    val serverMuted: Boolean = false,
+)
+
+/** A mark on a person's avatar. */
+enum class VoiceBadge { ServerMuted, Deafened, Muted }
+
+/**
+ * The marks a person wears, most important first: a moderator's mute always shows; deafened
+ * replaces muted (a deafened person is muted too, and the headphones say more).
+ */
+fun voiceBadges(serverMuted: Boolean, deafened: Boolean, muted: Boolean): List<VoiceBadge> = buildList {
+    if (serverMuted) add(VoiceBadge.ServerMuted)
+    if (deafened) add(VoiceBadge.Deafened) else if (muted) add(VoiceBadge.Muted)
+}
+
+fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted)
+
+/** The name a tile shows: "You" for the signed-in user. */
+fun VoiceParticipant.shownName(): String = if (self) "You" else name
+
+/** What accessibility hears for a person: the name, then what is true of them. */
+fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>): String =
+    (
+        listOf(name) +
+            (if (speaking) listOf("speaking") else emptyList()) +
+            badges.map {
+                when (it) {
+                    VoiceBadge.ServerMuted -> "muted by a moderator"
+                    VoiceBadge.Deafened -> "deafened"
+                    VoiceBadge.Muted -> "muted"
+                }
+            }
+        ).joinToString(", ")
+
+fun VoiceParticipant.description(): String = voiceDescription(shownName(), speaking, badges())
+
+/**
+ * How the participant grid lays out a room of this size at phone width: the columns, the avatar
+ * and the tile heights (the grid fits the tiles to the height, between the two).
+ */
+enum class GridBucket(val columns: Int, val avatar: AvatarSize, val minTile: Dp, val maxTile: Dp) {
+    /** One person: a single big tile. */
+    Solo(1, AvatarSize.Xl, 160.dp, 300.dp),
+
+    /** Two people: stacked, each still big. */
+    Duo(1, AvatarSize.Xl, 140.dp, 220.dp),
+
+    /** Three or four: two columns. */
+    Few(2, AvatarSize.Xl, 128.dp, 200.dp),
+
+    /** Five to eight: two columns, smaller tiles. */
+    Many(2, AvatarSize.Lg, 104.dp, 150.dp),
+
+    /** Nine or more: three columns that scroll when they don't fit. */
+    Crowd(3, AvatarSize.Md, 96.dp, 120.dp),
+}
+
+fun gridBucket(count: Int): GridBucket = when {
+    count <= 1 -> GridBucket.Solo
+    count == 2 -> GridBucket.Duo
+    count <= 4 -> GridBucket.Few
+    count <= 8 -> GridBucket.Many
+    else -> GridBucket.Crowd
+}
+
+/** Where call audio can play. */
+enum class AudioOutputKind { Speaker, Earpiece, Wired, Bluetooth }
+
+/** One output the phone offers right now; [name] is the device's own name, if it has one. */
+data class AudioOutputOption(val id: String, val kind: AudioOutputKind, val name: String? = null)
+
+fun AudioOutputOption.label(): String = name?.takeIf { it.isNotBlank() } ?: when (kind) {
+    AudioOutputKind.Speaker -> "Speaker"
+    AudioOutputKind.Earpiece -> "Earpiece"
+    AudioOutputKind.Wired -> "Wired headset"
+    AudioOutputKind.Bluetooth -> "Bluetooth"
+}

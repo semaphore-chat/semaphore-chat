@@ -1,0 +1,127 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens.stories
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Sheet
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.voiceRoom
+import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallEndedNotice
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.JoinMode
+import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.PrejoinContent
+import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.VoiceCallScreen
+import app.semaphorechat.android.screens.VoiceRoomItem
+
+private val none: () -> Unit = {}
+
+@Composable
+private fun Call(model: VoiceCallModel) = VoiceCallScreen(model, none, none, none, none)
+
+private fun call(
+    people: List<VoiceParticipant> = voiceRoom(4),
+    status: CallStatus = CallStatus.Connected,
+    name: String = "Lounge",
+    attempt: Int? = null,
+    error: String? = null,
+) = VoiceCallModel(name, status, people, reconnectAttempt = attempt, error = error, output = AudioOutputKind.Speaker)
+
+private fun CLEAN(n: Int): List<VoiceParticipant> =
+    voiceRoom(n).map { it.copy(muted = false, deafened = false, serverMuted = false, speaking = false) }
+
+private val PEOPLE = listOf(
+    PersonItem("u-1", "Priya Raman", speaking = true),
+    PersonItem("u-2", "Sam Okafor"),
+    PersonItem("u-3", "Noor Haddad"),
+)
+
+@Composable
+private fun Prejoin(model: PrejoinModel) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(Tokens.Space.Lg)) { Text("The community under the sheet") }
+        Sheet(open = true, onClose = none, title = model.roomName) { PrejoinContent(model, onJoin = {}) }
+    }
+}
+
+val VOICE_STORIES: List<Story> = listOf(
+    Story("screen-voice-connecting") { Call(call(people = emptyList(), status = CallStatus.Connecting)) },
+    Story("screen-voice-connecting-people") { Call(call(people = CLEAN(3), status = CallStatus.Connecting)) },
+    Story("screen-voice-connected-1") { Call(call(people = CLEAN(1))) },
+    Story("screen-voice-connected-4") { Call(call(people = CLEAN(4))) },
+    Story("screen-voice-connected-12") { Call(call(people = CLEAN(12))) },
+    Story("screen-voice-connected-12-states") { Call(call(people = voiceRoom(12))) },
+    Story("screen-voice-speaking") { Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(speaking = i == 1 || i == 3) })) },
+    Story("screen-voice-muted-deafened") {
+        Call(
+            call(people = voiceRoom(6)).copy(muted = true, deafened = true)
+                .let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(muted = true, deafened = true) else p }) },
+        )
+    },
+    Story("screen-voice-server-muted") {
+        Call(
+            call(people = voiceRoom(6)).copy(serverMuted = true)
+                .let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(serverMuted = true, muted = true) else p }) },
+        )
+    },
+    Story("screen-voice-reconnecting") { Call(call(people = voiceRoom(5), status = CallStatus.Reconnecting, attempt = 3)) },
+    Story("screen-voice-error") {
+        Call(call(people = CLEAN(4), error = "Couldn't switch to the Bluetooth headset. Playing on the speaker."))
+    },
+    Story("screen-voice-listen-only") {
+        Call(call(people = CLEAN(4)).copy(muted = true, serverMuted = false).let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(muted = true) else p }) })
+    },
+    Story("screen-voice-long-names") {
+        val long = "An extraordinarily long display name that will not fit"
+        Call(
+            call(
+                people = CLEAN(5).mapIndexed { i, p -> p.copy(name = if (i % 2 == 0) long else "Wolfeschlegelsteinhausenbergerdorff", speaking = i == 1) },
+                name = "A voice room with a name too long to fit on a phone",
+                status = CallStatus.Reconnecting,
+                attempt = 12,
+            ),
+        )
+    },
+    Story("screen-voice-prejoin") {
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
+    },
+    Story("screen-voice-prejoin-empty") {
+        Prejoin(PrejoinModel("Standup", emptyList(), JoinMode.Full))
+    },
+    Story("screen-voice-prejoin-elsewhere") {
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, elsewhere = "Gaming"))
+    },
+    Story("screen-voice-prejoin-mic-denied") {
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, micDenied = true, elsewhere = "Gaming"))
+    },
+    Story("screen-voice-prejoin-timed-out") {
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.ListenOnly, timedOutUntil = "6:12 PM"))
+    },
+    Story("screen-voice-prejoin-no-permission") {
+        Prejoin(PrejoinModel("Leads only", PEOPLE, JoinMode.None))
+    },
+    Story("screen-voice-prejoin-joining") {
+        Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, joining = true))
+    },
+    Story("screen-voice-prejoin-many") {
+        Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PersonItem("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))
+    },
+    Story("screen-voice-ended-retry") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = true), none, none) }
+    },
+    Story("screen-voice-ended") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = false), none, none) }
+    },
+)

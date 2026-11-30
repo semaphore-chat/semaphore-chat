@@ -1,0 +1,155 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.GridBucket
+import app.semaphorechat.android.kit.voice.VoiceBadge
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.badges
+import app.semaphorechat.android.kit.voice.description
+import app.semaphorechat.android.kit.voice.gridBucket
+import app.semaphorechat.android.kit.voice.label
+import app.semaphorechat.android.kit.voice.shownName
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+
+class VoiceModelsTest {
+    @Test
+    fun statusText() {
+        assertEquals("Connecting…", callStatusLine(CallStatus.Connecting, null))
+        assertEquals("Connected", callStatusLine(CallStatus.Connected, null))
+        assertEquals("Disconnected", callStatusLine(CallStatus.Disconnected, null))
+    }
+
+    @Test
+    fun reconnectingCountsTheAttempt() {
+        assertEquals("Reconnecting voice (3)…", callStatusLine(CallStatus.Reconnecting, 3))
+        assertEquals("Reconnecting voice (1)…", callStatusLine(CallStatus.Reconnecting, null))
+        assertEquals("Reconnecting voice (1)…", callStatusLine(CallStatus.Reconnecting, 0))
+        // The attempt only matters while reconnecting.
+        assertEquals("Connected", callStatusLine(CallStatus.Connected, 5))
+    }
+
+    @Test
+    fun busyWhileConnectingOrReconnecting() {
+        assertEquals(
+            listOf(false, true, false, true),
+            listOf(CallStatus.Disconnected, CallStatus.Connecting, CallStatus.Connected, CallStatus.Reconnecting).map { it.busy() },
+        )
+    }
+
+    @Test
+    fun speakingNamesInRoomOrderWithYouForYourself() {
+        val people = listOf(
+            VoiceParticipant("a", "Priya", speaking = true),
+            VoiceParticipant("b", "Sam"),
+            VoiceParticipant("c", "Noor", self = true, speaking = true),
+        )
+        assertEquals(listOf("Priya", "You"), speakingNames(people))
+        assertEquals(emptyList<String>(), speakingNames(emptyList()))
+    }
+
+    @Test
+    fun badgesMostImportantFirst() {
+        fun badges(server: Boolean = false, deaf: Boolean = false, muted: Boolean = false) =
+            VoiceParticipant("x", "X", muted = muted, deafened = deaf, serverMuted = server).badges()
+        assertEquals(emptyList<VoiceBadge>(), badges())
+        assertEquals(listOf(VoiceBadge.Muted), badges(muted = true))
+        assertEquals(listOf(VoiceBadge.Deafened), badges(deaf = true))
+        // Deafened replaces muted.
+        assertEquals(listOf(VoiceBadge.Deafened), badges(deaf = true, muted = true))
+        assertEquals(listOf(VoiceBadge.ServerMuted), badges(server = true))
+        assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Muted), badges(server = true, muted = true))
+        assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Deafened), badges(server = true, deaf = true, muted = true))
+    }
+
+    @Test
+    fun descriptionSaysEverythingTrue() {
+        assertEquals("Priya", VoiceParticipant("a", "Priya").description())
+        assertEquals("You, speaking", VoiceParticipant("a", "Priya", self = true, speaking = true).description())
+        assertEquals(
+            "Sam, muted by a moderator, deafened",
+            VoiceParticipant("b", "Sam", deafened = true, muted = true, serverMuted = true).description(),
+        )
+        assertEquals("You", VoiceParticipant("a", "Priya", self = true).shownName())
+    }
+
+    @Test
+    fun gridBuckets() {
+        assertEquals(GridBucket.Solo, gridBucket(0))
+        assertEquals(GridBucket.Solo, gridBucket(1))
+        assertEquals(GridBucket.Duo, gridBucket(2))
+        assertEquals(GridBucket.Few, gridBucket(3))
+        assertEquals(GridBucket.Few, gridBucket(4))
+        assertEquals(GridBucket.Many, gridBucket(5))
+        assertEquals(GridBucket.Many, gridBucket(8))
+        assertEquals(GridBucket.Crowd, gridBucket(9))
+        assertEquals(GridBucket.Crowd, gridBucket(12))
+        assertEquals(GridBucket.Crowd, gridBucket(50))
+        assertEquals(listOf(1, 1, 2, 2, 3), GridBucket.entries.map { it.columns })
+    }
+
+    @Test
+    fun hereLines() {
+        assertEquals("Nobody's here yet", hereLine(0))
+        assertEquals("1 here", hereLine(1))
+        assertEquals("12 here", hereLine(12))
+        assertNull(prejoinCountLine(null))
+        assertEquals("Nobody's here yet", prejoinCountLine(emptyList()))
+        assertEquals("1 person here", prejoinCountLine(listOf(PersonItem("a", "A"))))
+        assertEquals("2 people here", prejoinCountLine(listOf(PersonItem("a", "A"), PersonItem("b", "B"))))
+    }
+
+    @Test
+    fun joinButtonsFollowTheModeAndTheMic() {
+        assertEquals(
+            listOf("Join voice" to false, "Join muted" to true),
+            joinActions(JoinMode.Full, micDenied = false).map { it.label to it.muted },
+        )
+        assertEquals(listOf("Join to listen" to true), joinActions(JoinMode.Full, micDenied = true).map { it.label to it.muted })
+        assertEquals(listOf("Join to listen" to true), joinActions(JoinMode.ListenOnly, micDenied = false).map { it.label to it.muted })
+        assertEquals(emptyList<JoinAction>(), joinActions(JoinMode.None, micDenied = false))
+        assertEquals(emptyList<JoinAction>(), joinActions(JoinMode.None, micDenied = true))
+    }
+
+    @Test
+    fun prejoinNotes() {
+        val base = PrejoinModel("Lounge", emptyList(), JoinMode.Full)
+        assertNull(prejoinNote(base))
+        assertEquals(
+            "You can listen, but you can't speak until 6:12 PM",
+            prejoinNote(base.copy(mode = JoinMode.ListenOnly, timedOutUntil = "6:12 PM")),
+        )
+        assertEquals("You can listen but not speak here", prejoinNote(base.copy(mode = JoinMode.ListenOnly)))
+        assertEquals(
+            "Microphone access is off, so you'll join to listen. You can allow it in Settings.",
+            prejoinNote(base.copy(micDenied = true)),
+        )
+        assertNull(prejoinNote(base.copy(mode = JoinMode.None, micDenied = true)))
+        assertEquals("You're in “Gaming”. Joining moves you here.", elsewhereNote("Gaming"))
+    }
+
+    @Test
+    fun callEnded() {
+        val lost = CallEndedModel("Lounge", whileReconnecting = true)
+        val over = CallEndedModel("Lounge", whileReconnecting = false)
+        assertEquals("Lost connection to voice and could not reconnect", callEndedTitle(lost))
+        assertEquals("Check your connection, then try again.", callEndedMessage(lost))
+        assertEquals(true, lost.retry())
+        assertEquals("The call ended", callEndedTitle(over))
+        assertEquals("You're no longer in the voice call.", callEndedMessage(over))
+        assertEquals(false, over.retry())
+    }
+
+    @Test
+    fun outputLabels() {
+        assertEquals("Speaker", AudioOutputOption("s", AudioOutputKind.Speaker).label())
+        assertEquals("Earpiece", AudioOutputOption("e", AudioOutputKind.Earpiece).label())
+        assertEquals("Wired headset", AudioOutputOption("w", AudioOutputKind.Wired).label())
+        assertEquals("Bluetooth", AudioOutputOption("b", AudioOutputKind.Bluetooth, " ").label())
+        assertEquals("Galaxy Buds", AudioOutputOption("b", AudioOutputKind.Bluetooth, "Galaxy Buds").label())
+    }
+}

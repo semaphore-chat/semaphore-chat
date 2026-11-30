@@ -1,0 +1,118 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.voice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconButtonVariant
+import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.KitSurface
+import app.semaphorechat.android.kit.Spinner
+import app.semaphorechat.android.kit.SpinnerSize
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.LocalKitSurface
+import app.semaphorechat.android.kit.standOutFill
+
+/**
+ * The strip shown while you are in a call and looking at something else: the room's name, the
+ * call's [status] ("Connecting…", "Reconnecting voice (3)…", or what the caller says when it is
+ * fine), and mute, deafen and leave. [busy] puts a spinner where the call's icon is (connecting
+ * or reconnecting). [onOpen] makes the left side open the call.
+ */
+@Composable
+fun CallBar(
+    roomName: String,
+    status: String,
+    muted: Boolean,
+    deafened: Boolean,
+    onMute: () -> Unit,
+    onDeafen: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+    busy: Boolean = false,
+    onOpen: (() -> Unit)? = null,
+) {
+    val palette = Kit.palette
+    val shape = RoundedCornerShape(Tokens.Radius.Card)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.standOutFill(Kit.surface))
+            .padding(horizontal = Tokens.Space.Sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+    ) {
+        val open = if (onOpen != null) {
+            val interaction = remember { MutableInteractionSource() }
+            Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onOpen)
+        } else {
+            Modifier
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = Kit.density.hitArea)
+                .then(open)
+                .padding(start = Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+        ) {
+            if (busy) {
+                Spinner(size = SpinnerSize.Sm)
+            } else {
+                Icon(Icons.Volume2, size = IconSize.Lg, colour = palette.positive)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(roomName, variant = TextVariant.BodyStrong, truncate = true)
+                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Text(status, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                }
+            }
+        }
+        CompositionLocalProvider(
+            LocalKitSurface provides if (Kit.surface == KitSurface.Fill) KitSurface.Surface else KitSurface.Fill,
+            LocalContentColor provides palette.text) {
+            IconButton(
+                icon = if (muted) Icons.MicOff else Icons.Mic,
+                label = if (muted) "Unmute" else "Mute",
+                onClick = onMute,
+                selected = muted,
+            )
+            IconButton(
+                icon = if (deafened) Icons.HeadphoneOff else Icons.Headphones,
+                label = if (deafened) "Undeafen" else "Deafen",
+                onClick = onDeafen,
+                selected = deafened,
+            )
+            IconButton(Icons.PhoneOff, label = "Leave call", onClick = onLeave, variant = IconButtonVariant.Danger)
+        }
+    }
+}

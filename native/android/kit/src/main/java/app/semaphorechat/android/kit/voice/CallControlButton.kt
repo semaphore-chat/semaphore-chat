@@ -1,0 +1,98 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.voice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.focusRing
+import app.semaphorechat.android.kit.pressedColour
+import app.semaphorechat.android.kit.standOutFill
+
+/** How a call control looks: at rest, switched on (muted, deafened), or ending the call. */
+enum class CallControlStyle { Normal, Active, Danger }
+
+/**
+ * A round call control with a caption under it: a toggle (mute, deafen) or an action (output,
+ * leave). [label] is the accessible name; [stateDescription] says what a toggle is now ("On",
+ * "Muted"); [caption] is what shows under the button (the label by default). The whole column is
+ * the touch target, at least 48 dp.
+ */
+@Composable
+fun CallControlButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: CallControlStyle = CallControlStyle.Normal,
+    caption: String = label,
+    stateDescription: String? = null,
+    enabled: Boolean = true,
+    /** Off for a control that is final, not unavailable (a moderator's mute): it keeps its look. */
+    dimWhenDisabled: Boolean = true,
+) {
+    val palette = Kit.palette
+    val interaction = remember { MutableInteractionSource() }
+    val (fill, ink) = when (style) {
+        CallControlStyle.Normal -> palette.standOutFill(Kit.surface) to palette.text
+        CallControlStyle.Active -> palette.text to palette.ground
+        CallControlStyle.Danger -> palette.danger to palette.onDanger
+    }
+    val background = pressedColour(
+        interaction,
+        fill,
+        if (style == CallControlStyle.Normal) Tokens.State.Pressed else Tokens.State.PressedOnFill,
+    )
+    Column(
+        modifier = modifier
+            .widthIn(min = 64.dp)
+            .minimumInteractiveComponentSize()
+            .alpha(if (enabled || !dimWhenDisabled) 1f else Tokens.State.Disabled)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                if (stateDescription != null) this.stateDescription = stateDescription
+            }
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .focusRing(interaction, CircleShape)
+                .clip(CircleShape)
+                .background(background),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(Tokens.Icon.Xl))
+        }
+        Text(caption, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+    }
+}

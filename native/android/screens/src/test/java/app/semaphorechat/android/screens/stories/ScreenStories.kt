@@ -2,7 +2,12 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.screens.VoiceRoomCard
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
@@ -188,6 +193,14 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-lounge-many-communities") {
         val many = (1..12).map { CommunitySummary("c$it", "Community $it", mentions = if (it == 4) 7 else 0, unread = it % 2 == 0) }
         Lounge(communities = Load.Ready(many), home = CommunityHomeModel(many[3], Load.Ready(LUMEN_CHANNELS)))
+    },
+    Story("screen-lounge-voice-room-card-join") {
+        Column(Modifier.padding(Tokens.Space.Sm)) {
+            VoiceRoomCard(LUMEN_CHANNELS.voice[0], onJoin = none)
+            VoiceRoomCard(LUMEN_CHANNELS.voice[1], onJoin = none)
+            VoiceRoomCard(VoiceRoomItem("v", "A voice room with a name too long to fit on a phone", listOf(PersonItem("p", "Priya"))), onJoin = none)
+            VoiceRoomCard(LUMEN_CHANNELS.voice[0])
+        }
     },
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },
     Story("screen-lounge-sheet-filtered") { Lounge(allOpen = true, query = "tr") },

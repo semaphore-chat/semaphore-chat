@@ -1,0 +1,126 @@
+// Semaphore Chat's Android screens. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.screens
+
+import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+
+/**
+ * What the voice screens draw, as plain Kotlin. The app's CoreStore builds these from core's
+ * `VoiceView` and `VoicePreJoinView` (PR 4b); the stories build them by hand. The words are
+ * the native app's own (`semaphore-ui` voice bar, pre-join and notice).
+ */
+
+/** `VoiceStatus`. */
+enum class CallStatus { Disconnected, Connecting, Connected, Reconnecting }
+
+/** `VoiceJoinMode`: which join controls the channel offers. */
+enum class JoinMode { None, ListenOnly, Full }
+
+/** The call you are in, or joining. [reconnectAttempt] is `VoiceView.reconnect_attempt`. */
+data class VoiceCallModel(
+    val roomName: String,
+    val status: CallStatus,
+    val participants: List<VoiceParticipant>,
+    val muted: Boolean = false,
+    val deafened: Boolean = false,
+    /** A moderator muted you: the mic can't be switched on from here. */
+    val serverMuted: Boolean = false,
+    val reconnectAttempt: Int? = null,
+    /** `VoiceView.error`, already in words fit to show. */
+    val error: String? = null,
+    /** Where audio plays now; `null` hides nothing, it only picks the output button's name. */
+    val output: AudioOutputKind? = null,
+)
+
+/** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
+data class CallEndedModel(val roomName: String, val whileReconnecting: Boolean)
+
+/** `VoicePreJoinView` plus what the device says about the microphone. */
+data class PrejoinModel(
+    val roomName: String,
+    /** Who is in the call now; `null` until the presence read has come back. */
+    val people: List<PersonItem>?,
+    val mode: JoinMode,
+    /** The user refused the microphone permission: the join can only listen. */
+    val micDenied: Boolean = false,
+    /** When the community timeout ends, already formatted ("6:12 PM"); `null` without one. */
+    val timedOutUntil: String? = null,
+    /** The room of the call you are in now, when it is another one. */
+    val elsewhere: String? = null,
+    /** A join from this sheet is running. */
+    val joining: Boolean = false,
+)
+
+/** The line under the call's name: how the call is, as the web and desktop bars say it. */
+fun callStatusLine(status: CallStatus, reconnectAttempt: Int?): String = when (status) {
+    CallStatus.Disconnected -> "Disconnected"
+    CallStatus.Connecting -> "Connecting…"
+    CallStatus.Connected -> "Connected"
+    CallStatus.Reconnecting -> "Reconnecting voice (${(reconnectAttempt ?: 1).coerceAtLeast(1)})…"
+}
+
+/** Connecting or reconnecting: the call is working on it. */
+fun CallStatus.busy(): Boolean = this == CallStatus.Connecting || this == CallStatus.Reconnecting
+
+/** Who is talking now, in the room's order. */
+fun speakingNames(people: List<VoiceParticipant>): List<String> =
+    people.filter { it.speaking }.map { if (it.self) "You" else it.name }
+
+/** "3 here" in the call's header; the empty room says so. */
+fun hereLine(count: Int): String = if (count == 0) "Nobody's here yet" else "$count here"
+
+/** The count under the pre-join's name (the desktop's `count_label`); `null` while loading. */
+fun prejoinCountLine(people: List<PersonItem>?): String? = when (people?.size) {
+    null -> null
+    0 -> "Nobody's here yet"
+    1 -> "1 person here"
+    else -> "${people.size} people here"
+}
+
+/** One button on the pre-join sheet. [muted] is how the join starts. */
+data class JoinAction(val label: String, val muted: Boolean, val primary: Boolean)
+
+/**
+ * The join buttons: "Join voice" and "Join muted" when you may speak, "Join to listen" when the
+ * mic is off for you (a text-only role, a timeout, or the permission refused), none without
+ * permission to connect.
+ */
+fun joinActions(mode: JoinMode, micDenied: Boolean): List<JoinAction> = when {
+    mode == JoinMode.None -> emptyList()
+    mode == JoinMode.ListenOnly || micDenied -> listOf(JoinAction("Join to listen", muted = true, primary = true))
+    else -> listOf(
+        JoinAction("Join voice", muted = false, primary = true),
+        JoinAction("Join muted", muted = true, primary = false),
+    )
+}
+
+const val NO_JOIN_PERMISSION = "You don't have permission to join this voice channel."
+
+/** What sits under the join buttons: why the join only listens. */
+fun prejoinNote(model: PrejoinModel): String? = when {
+    model.mode == JoinMode.None -> null
+    model.mode == JoinMode.ListenOnly -> model.timedOutUntil
+        ?.let { "You can listen, but you can't speak until $it" }
+        ?: "You can listen but not speak here"
+    model.micDenied -> "Microphone access is off, so you'll join to listen. You can allow it in Settings."
+    else -> null
+}
+
+/** "You're in “X”. Joining moves you here." */
+fun elsewhereNote(room: String): String = "You're in “$room”. Joining moves you here."
+
+/** The title and text of the call-ended notice (the desktop's `ended_notice`). */
+fun callEndedTitle(model: CallEndedModel): String =
+    if (model.whileReconnecting) "Lost connection to voice and could not reconnect" else "The call ended"
+
+fun callEndedMessage(model: CallEndedModel): String =
+    if (model.whileReconnecting) "Check your connection, then try again." else "You're no longer in the voice call."
+
+/** Only a call lost while reconnecting offers Retry. */
+fun CallEndedModel.retry(): Boolean = whileReconnecting

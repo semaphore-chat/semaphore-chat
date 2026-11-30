@@ -35,6 +35,7 @@ import app.semaphorechat.android.kit.AvatarStack
 import app.semaphorechat.android.kit.Badge
 import app.semaphorechat.android.kit.BadgeTone
 import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.Dock
@@ -268,13 +269,19 @@ private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit
 
 private fun mentionLabel(count: Int) = if (count == 1) "1 mention" else "$count mentions"
 
-/** A voice room on the community home (the web's `VoiceRoomCard`, without Join until voice). */
+/**
+ * A voice room on the community home (the web's `VoiceRoomCard`). The Join button shows only
+ * when [onJoin] is given: until voice is wired the card is as it was.
+ */
 @Composable
-private fun VoiceRoomCard(room: VoiceRoomItem) {
+internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
     Card(modifier = Modifier.padding(vertical = Tokens.Space.Xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Icon(Icons.Volume2, size = IconSize.Md)
             Box(Modifier.weight(1f)) { Text(room.name, variant = TextVariant.Name, truncate = true) }
+            if (onJoin != null) {
+                Button("Join", onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking) })
