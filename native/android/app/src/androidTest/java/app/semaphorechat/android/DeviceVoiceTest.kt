@@ -255,8 +255,9 @@ class DeviceVoiceTest {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
             compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
 
-            // The app-op lets a consent through without its dialog on some builds; the dialog's
-            // buttons are pressed below when it shows anyway.
+            // The app-op lets a consent through without its dialog on some builds. Its buttons are
+            // not pressed: if the dialog shows anyway, the share never starts and the assertions
+            // below fail with the dialog named in the message.
             Log.i(TAG, "appops: " + shell("appops set $packageName PROJECT_MEDIA allow").trim())
             compose.waitUntilAtLeastOneExists(hasContentDescription("Share your screen"), DeviceSignIn.timeoutMs)
             compose.onNode(hasContentDescription("Share your screen")).performClick()

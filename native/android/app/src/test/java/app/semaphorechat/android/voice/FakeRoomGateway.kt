@@ -3,9 +3,12 @@
 package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.kit.voice.VideoSurface
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.semaphore.ConnectionQuality
 import uniffi.semaphore.MediaReport
 
@@ -43,6 +46,15 @@ class FakeRoomGateway : RoomGateway {
 
     /** The next [startScreenShare] throws, after calling its onStop as the SDK does. */
     var failShare = false
+
+    /** When set, [startScreenShare] waits on it once recorded, as a slow SDK publish. */
+    var shareStartGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * The SDK's per-source lock, which a share's publish and unpublish share (`LocalParticipant`
+     * v2.31.0): a stop waits for a start in flight, then unpublishes what it published.
+     */
+    private val shareLock = Mutex()
 
     /** Our share's publication while one runs, and the onStop the engine gave it. */
     var localScreen: FakeVideo? = null
@@ -222,23 +234,27 @@ class FakeRoomGateway : RoomGateway {
     override fun screenShareUnavailable(): String? = if (shareConsent) null else "screen share (no consent)"
 
     override suspend fun startScreenShare(capture: ShareCapture, onStop: () -> Unit) {
-        shareStarts += capture
-        // The consent is used once.
-        shareConsent = false
-        if (failShare) {
-            failShare = false
-            onStop()
-            throw IllegalStateException("the projection refused")
+        shareLock.withLock {
+            shareStarts += capture
+            // The consent is used once.
+            shareConsent = false
+            shareStartGate?.await()
+            if (failShare) {
+                failShare = false
+                onStop()
+                throw IllegalStateException("the projection refused")
+            }
+            shareCount++
+            localScreen = FakeVideo("local-screen-$shareCount", camera = false, width = 1080, height = 2400, desired = true)
+            shareOnStop = onStop
+            emit(RoomGateway.Event.VideoPublished(localIdentity, localScreen!!.sid))
         }
-        shareCount++
-        localScreen = FakeVideo("local-screen-$shareCount", camera = false, width = 1080, height = 2400, desired = true)
-        shareOnStop = onStop
-        emit(RoomGateway.Event.VideoPublished(localIdentity, localScreen!!.sid))
     }
 
     override suspend fun stopScreenShare() {
         shareStops++
-        endShare()
+        // Waits out a start in flight, as the SDK's lock does, then unpublishes.
+        shareLock.withLock { endShare() }
     }
 
     /** The system stopped the projection (its "Stop sharing", or a revoked consent). */

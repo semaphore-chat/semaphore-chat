@@ -138,6 +138,8 @@ class LiveKitMediaEngine(
     }
 
     override suspend fun connect(url: String, token: String, call: ULong) = onEngine {
+        // A consent from a previous call's dialog cannot start a projection for this one.
+        ScreenConsent.clear()
         leaving = false
         rejoin?.cancel()
         rejoin = null
@@ -173,6 +175,8 @@ class LiveKitMediaEngine(
     }
 
     override suspend fun disconnect() = onEngine {
+        // The call ends: no share is left to start with a consent from its dialog.
+        ScreenConsent.clear()
         leaving = true
         rejoin?.cancel()
         rejoin = null
@@ -256,13 +260,19 @@ class LiveKitMediaEngine(
      * Shares the screen with the consent the activity left in [ScreenConsent], at the request's
      * size and rate. Video only: the SDK can only send share audio mixed into the mic, so a
      * request with audio shares the screen and says the audio failed. A share already running is
-     * replaced.
+     * replaced. A start this refuses before the room takes the consent drops it, and a stop that
+     * lands while the publish runs unpublishes what the room published.
      */
     override suspend fun startScreenShare(request: ScreenShareRequest): ShareStarted = onEngine {
         if (call == null || link !is Link.Connected) {
+            // A share that never starts must not keep a consent: it would start the next one.
+            ScreenConsent.clear()
             throw MediaException.Unavailable(what = "screen share (not in a call)")
         }
-        gateway.screenShareUnavailable()?.let { throw MediaException.Unavailable(what = it) }
+        gateway.screenShareUnavailable()?.let {
+            ScreenConsent.clear()
+            throw MediaException.Unavailable(what = it)
+        }
         if (screenOn) {
             endShare()
             runCatching { gateway.stopScreenShare() }
@@ -277,8 +287,11 @@ class LiveKitMediaEngine(
         } catch (failed: Exception) {
             throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
         }
-        // The share may have ended while it started (the projection stopped at once).
+        // The share may have ended while it started (the projection stopped at once, or the user
+        // pressed Stop before the publish returned). The SDK may have published it after that
+        // stop, so unpublish it here, uncancellably: the share the user stopped must not stay on.
         if (generation != shareGeneration) {
+            withContext(NonCancellable) { runCatching { gateway.stopScreenShare() } }
             throw MediaException.Failed(reason = "the screen share stopped as it started")
         }
         screenOn = true
@@ -291,9 +304,11 @@ class LiveKitMediaEngine(
     }
 
     override suspend fun stopScreenShare() = onEngine {
-        val was = screenOn
         endShare()
-        if (was) gateway.stopScreenShare()
+        // Always asked of the room, even with nothing published: the SDK takes the same per-source
+        // lock as a start in flight, waits for it, and unpublishes what it published. A stop that
+        // lands before `screenOn` is set (the publish is still running) only reaches the SDK here.
+        gateway.stopScreenShare()
         publish()
     }
 
@@ -380,6 +395,8 @@ class LiveKitMediaEngine(
     private fun startRejoin() {
         val url = url ?: return
         val joined = call ?: return
+        // The dropped room ended the share's projection, so its consent cannot start another.
+        ScreenConsent.clear()
         rejoin?.cancel()
         rejoin = launchEngine("the rejoin of call $joined stopped") {
             var attempt = 1u

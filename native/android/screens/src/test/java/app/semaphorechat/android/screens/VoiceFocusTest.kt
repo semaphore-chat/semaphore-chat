@@ -1,0 +1,76 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.stories.STORY_THEMES
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The large view of a share belongs to that share: once it ends, the same person sharing again
+ * opens in the grid rather than reopening large on its own.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class VoiceFocusTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val none: () -> Unit = {}
+
+    private val me = VoiceParticipant("me", "Me", self = true)
+    private val bobSharing = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob")
+    private val bob = VoiceParticipant("bob", "Bob")
+
+    @Test
+    fun aShareThatEndsDoesNotReopenLargeWhenItComesBack() {
+        var model by mutableStateOf(
+            VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobSharing)),
+        )
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(model, none, none, none, none, none)
+                }
+            }
+        }
+
+        rule.onNodeWithContentDescription("Bob's screen").performClick()
+        rule.waitForIdle()
+        assertEquals("the share opens large", "Back to all tiles", shareAction())
+
+        // Bob stops sharing: the large view closes.
+        rule.runOnUiThread { model = model.copy(participants = listOf(me, bob)) }
+        rule.waitForIdle()
+        rule.onAllNodesWithContentDescription("Bob's screen").assertCountEquals(0)
+
+        // He shares again: the grid, not the large view he was in before.
+        rule.runOnUiThread { model = model.copy(participants = listOf(me, bobSharing)) }
+        rule.waitForIdle()
+        assertEquals("a new share opens in the grid", "View large", shareAction())
+    }
+
+    /** The action Bob's share tile offers: "View large" in the grid, "Back to all tiles" focused. */
+    private fun shareAction(): String? =
+        rule.onNodeWithContentDescription("Bob's screen")
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .label
+}

@@ -24,6 +24,7 @@ import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalScreencastVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoCaptureParameter
@@ -31,6 +32,7 @@ import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.VideoTrack
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,13 @@ class LiveKitRoomGateway(
     private val speakers = ConcurrentHashMap.newKeySet<String>()
     private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
     private val permissions = AtomicReference(RoomGateway.Permissions(false))
+
+    /**
+     * The track of the share running now, held so it can be disposed; null between shares. The
+     * SDK's unpublish only stops a track, and [LocalScreencastVideoTrack.dispose] is what releases
+     * its capturer, `VideoSource` and capture thread, so this side has to do it.
+     */
+    private val shareTrack = AtomicReference<ShareTrackDisposal<LocalScreencastVideoTrack>>(null)
 
     init {
         scope.launch {
@@ -146,20 +155,36 @@ class LiveKitRoomGateway(
             videoEncoding = VideoEncoding(screenShareBitrate(width, height, capture.fps), capture.fps),
         )
         val notification = shareNotification()
+        // This share's track, held before the publish so a stop that races it can release it.
+        val disposal = ShareTrackDisposal<LocalScreencastVideoTrack> { it.dispose() }
+        shareTrack.set(disposal)
         val published = local.setScreenShareEnabled(
             true,
             ScreenCaptureParams(
                 mediaProjectionPermissionResultData = consent,
                 notificationId = notification?.first,
                 notification = notification?.second,
-                onStop = onStop,
+                onStop = {
+                    // The SDK has unpublished it: release the capturer, source and capture thread.
+                    disposal.dispose()
+                    onStop()
+                },
             ),
         )
-        if (!published) throw IllegalStateException("the screen share was not published")
+        if (!published) {
+            shareTrack.compareAndSet(disposal, null)
+            throw IllegalStateException("the screen share was not published")
+        }
+        (local.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? LocalScreencastVideoTrack)
+            ?.let(disposal::keep)
     }
 
     override suspend fun stopScreenShare() {
+        // The SDK takes the same per-source lock as a start in flight: this waits for it, then
+        // unpublishes. It does not call the share's `onStop`, so the track is released here.
+        val disposal = shareTrack.get()
         room.localParticipant.setScreenShareEnabled(false)
+        if (disposal != null && shareTrack.compareAndSet(disposal, null)) disposal.dispose()
     }
 
     /** The screen's full size in pixels, as the SDK's capture measures it. */
@@ -375,6 +400,27 @@ class LiveKitRoomGateway(
                 audio.setVolume(volume)
             }
         }
+}
+
+/**
+ * The track of one screen share, disposed exactly once, from any thread. A stop can land before
+ * the publish returns and [keep] the track afterwards; whichever comes second disposes it.
+ */
+internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit) {
+    private val track = AtomicReference<T?>(null)
+    private val stopped = AtomicBoolean(false)
+
+    /** Takes the published track; a [dispose] that came first disposes it now. */
+    fun keep(published: T) {
+        track.set(published)
+        if (stopped.get() && track.compareAndSet(published, null)) disposeTrack(published)
+    }
+
+    /** Disposes the kept track, at most once, before or after [keep]. */
+    fun dispose() {
+        stopped.set(true)
+        track.getAndSet(null)?.let(disposeTrack)
+    }
 }
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {

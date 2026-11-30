@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -574,7 +575,11 @@ class LiveKitMediaEngineTest {
         }
         assertTrue("nothing was asked of the room", gateway.shareStarts.isEmpty())
         engine.stopScreenShare()
-        assertEquals("stopping no share asks nothing", 0, gateway.shareStops)
+        assertEquals(
+            "stopping no share still asks the room, which has nothing published to unpublish",
+            1,
+            gateway.shareStops,
+        )
     }
 
     @Test
@@ -686,7 +691,11 @@ class LiveKitMediaEngineTest {
         assertNull(report.participants.first { it.isSelf }.screenShare)
         // The onStop our own stop fires is late news about a share already gone.
         engine.stopScreenShare()
-        assertEquals("a second stop has no share to stop", 1, gateway.shareStops)
+        assertEquals(
+            "every stop is asked of the room; the SDK has nothing published to unpublish",
+            2,
+            gateway.shareStops,
+        )
     }
 
     @Test
@@ -707,6 +716,50 @@ class LiveKitMediaEngineTest {
         assertFalse("core hears the share ended (and turns it off)", report.local.screenOn)
         assertNull(report.local.screenTracks)
         assertEquals("the engine does not unpublish it again", 0, gateway.shareStops)
+    }
+
+    @Test
+    fun aStopWhileTheShareStartsLeavesNothingBroadcasting() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+
+        // The room's publish takes its time; the user presses Stop before it returns, as the share
+        // notification's button allows (the SDK posts it before publishing).
+        val gate = CompletableDeferred<Unit>()
+        gateway.shareStartGate = gate
+        val starting = launch { runCatching { engine.startScreenShare(share()) } }
+        runCurrent()
+        assertEquals("the publish is under way", 1, gateway.shareStarts.size)
+
+        val stopping = launch { engine.stopScreenShare() }
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        starting.join()
+        stopping.join()
+        runCurrent()
+
+        assertTrue("the room was asked to stop the share", gateway.shareStops >= 1)
+        assertNull("and nothing is left published", gateway.localScreen)
+        val report = core.reports.last().second
+        assertFalse("core hears no share", report.local.screenOn)
+        assertNull(report.local.screenTracks)
+
+        // The share after it is a clean one, and its own stop is heard.
+        gateway.shareStartGate = null
+        gateway.shareConsent = true
+        engine.startScreenShare(share())
+        runCurrent()
+        assertTrue("a later share starts", core.reports.last().second.local.screenOn)
+        assertNotNull(gateway.localScreen)
+
+        gateway.systemStopsShare()
+        runCurrent()
+        assertFalse("and its onStop still ends it", core.reports.last().second.local.screenOn)
+        assertNull(gateway.localScreen)
     }
 
     @Test

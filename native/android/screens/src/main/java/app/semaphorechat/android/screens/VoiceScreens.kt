@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,6 +86,9 @@ fun VoiceCallScreen(
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     // A share that ended (or someone who left) takes its large view with it.
     val sharer = model.participants.firstOrNull { it.id == focusedId && it.screenTrack != null && !it.self }
+    // Forget the focus once its sharer is gone: the same person sharing again opens in the grid,
+    // not large by itself.
+    LaunchedEffect(sharer == null) { if (sharer == null) focusedId = null }
     BackHandler(enabled = sharer != null) { focusedId = null }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {

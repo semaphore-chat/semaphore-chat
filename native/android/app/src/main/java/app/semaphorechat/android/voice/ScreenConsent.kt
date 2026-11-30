@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicReference
  * the activity, waiting for the engine to start the share with it.
  *
  * Taken once. Android 14 lets a consent start one projection only, so every share asks again; a
- * consent that is never used is replaced by the next one, and dropped when the share fails.
+ * consent that is never used is replaced by the next one, and dropped when the share fails, when a
+ * start is refused before the engine takes it, and when the call is left or rejoined.
  */
 object ScreenConsent {
     private val waiting = AtomicReference<Intent?>(null)
