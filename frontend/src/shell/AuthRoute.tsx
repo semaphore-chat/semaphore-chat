@@ -28,12 +28,12 @@ export function AuthRoute({ screen, classic }: AuthRouteProps): ReactElement {
   const LoungeAuth = currentLoungeAuth();
   return (
     <ErrorBoundary
-      fallback={() => {
+      onError={() => {
         // React.lazy keeps a failed load for good: the next entry gets a fresh one.
         renewLoungeAuth();
         logger.warn('The Lounge sign-in screen failed to load; showing the classic sign-in.');
-        return classic;
       }}
+      fallback={classic}
     >
       <Suspense fallback={<AppLoadingFallback />}>
         <LoungeAuth screen={screen} />

@@ -25,13 +25,16 @@ vi.mock('../../shell/loungeAuthChunk', () => {
 
 import { AuthRoute } from '../../shell/AuthRoute';
 
-function renderRoute() {
-  return renderWithProviders(
+function routeUi() {
+  return (
     <MemoryRouter initialEntries={['/login']}>
       <AuthRoute screen="login" classic={<div data-testid="classic" />} />
-    </MemoryRouter>,
-    { withRouter: false },
+    </MemoryRouter>
   );
+}
+
+function renderRoute() {
+  return renderWithProviders(routeUi(), { withRouter: false });
 }
 
 beforeEach(() => {
@@ -68,5 +71,35 @@ describe('AuthRoute', () => {
     expect(warn).toHaveBeenCalledWith(
       'The Lounge sign-in screen failed to load; showing the classic sign-in.',
     );
+  });
+
+  it('tries the Lounge again on a later visit after a failed load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    authChunk.fail = true;
+    setDesignPreview('lounge');
+
+    const first = renderRoute();
+    expect(await screen.findByTestId('classic')).toBeInTheDocument();
+    first.unmount();
+
+    authChunk.fail = false;
+    renderRoute();
+    expect(await screen.findByTestId('lounge-auth')).toHaveTextContent('login');
+    expect(screen.queryByTestId('classic')).toBeNull();
+  });
+
+  it('warns once even if it re-renders after the failure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    authChunk.fail = true;
+    setDesignPreview('lounge');
+
+    const { rerender } = renderRoute();
+    expect(await screen.findByTestId('classic')).toBeInTheDocument();
+
+    rerender(routeUi());
+    expect(screen.getByTestId('classic')).toBeInTheDocument();
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
