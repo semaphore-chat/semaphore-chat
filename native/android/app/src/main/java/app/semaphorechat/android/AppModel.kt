@@ -10,9 +10,11 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
+import app.semaphorechat.android.screens.DmDetailsModel
 import app.semaphorechat.android.screens.InboxTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
+import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInState
@@ -406,6 +408,35 @@ class AppModel(
         navigator.openDm(id)
     }
 
+    private val people: PeopleDirectory = CorePeople(core)
+
+    /** The New message picker, fresh: its search and picks last until [PeoplePickerStore.close]. */
+    fun newMessagePicker(): PeoplePickerStore = PeoplePickerStore(people, scope, PickerMode.NewMessage)
+
+    /** Add people to the group [dmId]: the people already in it are left out of the search. */
+    fun addPeoplePicker(dmId: String): PeoplePickerStore {
+        val members = store.inbox.dms.value[dmId]?.members?.map { it.id }.orEmpty().toSet()
+        return PeoplePickerStore(people, scope, PickerMode.AddPeople, dmId = dmId, exclude = members)
+    }
+
+    /** "Leave group" and its confirm, for one open details sheet. */
+    fun leaveStore(): LeaveStore = LeaveStore(people, scope)
+
+    /** A conversation's details, from its row in the inbox's read; null while the row is not there. */
+    fun details(id: String): DmDetailsModel? {
+        val row = store.inbox.dms.value[id] ?: return null
+        return dmDetails(row, (store.session.value as? SessionState.SignedIn)?.me)
+    }
+
+    /** A conversation was made (or already was): its chat over the inbox, so Back returns to the list. */
+    fun createdDm(id: String) = openDm(id)
+
+    /** A group was left: its notification goes, its chat goes, Back's place is the inbox. */
+    fun leftDm(id: String) {
+        store.withdrawDmNotifications(id)
+        navigator.closeDm(id)
+    }
+
     /**
      * A mention row: marked read, then its channel over the inbox, so Back returns to the list (as
      * Discord's inbox). A mention that names no channel stays on the inbox.
@@ -461,7 +492,10 @@ class AppModel(
 
     private fun go(link: MessageLink) {
         (link.conversation as? Conversation.DirectMessage)?.let { dm ->
-            openDm(dm.id)
+            // A conversation the loaded inbox no longer lists was left elsewhere: the tap goes to
+            // the inbox, not a chat that cannot load. Before the list has loaded, open it as asked.
+            val listed = (store.inbox.state.value.dms as? Load.Ready)?.value
+            if (listed != null && listed.none { it.id == dm.id }) openInbox() else openDm(dm.id)
             return
         }
         val channel = link.conversation as? Conversation.Channel

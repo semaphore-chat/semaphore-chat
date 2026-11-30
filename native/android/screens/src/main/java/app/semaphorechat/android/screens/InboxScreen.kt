@@ -8,6 +8,7 @@
 package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Island
@@ -59,6 +61,8 @@ class InboxActions(
     val onOpenMention: (String) -> Unit = {},
     val onMarkAllRead: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    /** The header's "New message": the people picker opens. */
+    val onNewMessage: () -> Unit = {},
 )
 
 /**
@@ -102,7 +106,10 @@ fun InboxScreen(
 @Composable
 private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-        Text(InboxText.TITLE, variant = TextVariant.Title, heading = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Text(InboxText.TITLE, variant = TextVariant.Title, heading = true) }
+            IconButton(Icons.Pencil, label = PeopleText.NEW_MESSAGE, onClick = actions.onNewMessage)
+        }
         Tabs(
             tabs = InboxTab.entries.map { tab ->
                 TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 })

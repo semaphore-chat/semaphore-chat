@@ -96,4 +96,29 @@ class NavigatorTest {
         navigator.openDm("dm-a")
         assertEquals(listOf(Route.Inbox, Route.Dm("dm-a")), navigator.stack.value)
     }
+
+    @Test
+    fun aCreatedConversationOpensOverTheInboxAndBackReturnsThere() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.openDm("dm-new")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-new")), navigator.stack.value)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Inbox, navigator.top)
+    }
+
+    @Test
+    fun aLeftConversationLeavesTheStackAndTheInboxStays() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.openDm("dm-a")
+        navigator.closeDm("dm-a")
+        assertEquals(listOf<Route>(Route.Inbox), navigator.stack.value)
+        // Another conversation, or none in the stack: nothing changes.
+        navigator.openDm("dm-b")
+        navigator.closeDm("dm-a")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-b")), navigator.stack.value)
+        // Never an empty stack.
+        val lone = Navigator(Route.Dm("dm-c"))
+        lone.closeDm("dm-c")
+        assertEquals(listOf<Route>(Route.Inbox), lone.stack.value)
+    }
 }

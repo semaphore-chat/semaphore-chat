@@ -57,6 +57,9 @@ object NotifyChannels {
     const val CALLS = "voice_calls"
 }
 
+/** Core's tag for a conversation's notification (`notify.rs`): one per conversation, `dm:<id>`. */
+fun dmNotificationTag(dmId: String): String = "dm:$dmId"
+
 /** What the lock screen may show: the app's name, the kind of a message, and the connection's state. */
 object NotifyText {
     const val APP = "Semaphore"

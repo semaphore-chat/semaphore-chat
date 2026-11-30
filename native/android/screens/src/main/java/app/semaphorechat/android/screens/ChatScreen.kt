@@ -135,6 +135,8 @@ private const val PAGE_AHEAD = 10
 /** What the chat screen asks of the app. */
 class ChatActions(
     val onBack: () -> Unit = {},
+    /** A conversation's header was tapped: its details open (members, add people, leave). */
+    val onOpenDetails: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -191,7 +193,7 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
-            ChatHeader(header, actions.onBack)
+            ChatHeader(header, actions.onBack, actions.onOpenDetails)
             ConnectionLine(chat.connection)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val face = chat.face) {
@@ -312,7 +314,7 @@ private fun ComposerArea(
 }
 
 @Composable
-private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit) {
+private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit, onOpenDetails: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(Tokens.Space.Sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -339,6 +341,7 @@ private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit) {
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
             }
         }
+        if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = onOpenDetails)
     }
 }
 
