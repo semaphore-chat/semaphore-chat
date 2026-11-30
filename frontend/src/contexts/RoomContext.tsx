@@ -30,7 +30,8 @@ export const RoomProvider: React.FC<RoomProviderProps> = ({ children }) => {
       // Use fetch with keepalive to ensure request completes during page unload
       if (channelId) {
         fetch(`${baseUrl}/channels/${channelId}/voice-presence/leave`, {
-          method: "DELETE",
+          // The leave route is a POST; a DELETE here was a 404 on every unload, so the presence was never removed.
+          method: "POST",
           keepalive: true,
           headers: {
             "Authorization": `Bearer ${token}`,

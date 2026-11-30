@@ -874,7 +874,7 @@ function NoAccessState({ communityId }: { communityId: string }): JSX.Element {
   );
 }
 
-/** A voice channel has no chat: its route is the old shell's call view (I1, M1). */
+/** A voice channel has no chat: the channel route's screen shows its room instead (`ChannelChatScreen`'s kind). */
 function VoiceChannelState({ communityId }: { communityId: string }): JSX.Element {
   const { goHome } = useChatBack(communityId);
   return (
@@ -889,9 +889,9 @@ function VoiceChannelState({ communityId }: { communityId: string }): JSX.Elemen
 /**
  * The centre of the chat screen: one conversation per channel (a switch starts the next one fresh), once the
  * community's channel list says the channel is not a voice one. Until then skeleton rows; a list that fails says so
- * with Try again (at phone width the left island's own Retry is hidden). A voice channel gets no chat: the chat notes
- * it (`voiceChannelMemory`), so the shell shows the old shell's call view, and until then (or on the hidden fixture)
- * a plain "Voice channel" state with Back.
+ * with Try again (at phone width the left island's own Retry is hidden). A voice channel's route is the stage
+ * (`ChannelChatScreen`), so this chat only meets one on the hidden chat fixture: the state below says where its room is
+ * and Back goes to the community. A voice channel it meets is also a first-render hint (`voiceChannelMemory`).
  */
 export function ChannelChat({ params }: LoungeScreenProps): JSX.Element {
   const communityId = params.communityId ?? '';

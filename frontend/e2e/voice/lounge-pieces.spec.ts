@@ -27,7 +27,20 @@
  *   V8. a card joiner publishes the soundboard track like a classic one: B renders A's mic and soundboard, and
  *       opening the classic shell afterwards (its Messages screen, and Back) adds no <audio> element on B;
  *   V9. in a call, the real channel chat crossing widths (390 to 1440 and back, #848 C3) keeps the call: the same
- *       Room and <audio> elements, no new getUserMedia, audio both ways, the Lounge call bar at every width.
+ *       Room and <audio> elements, no new getUserMedia, audio both ways, the Lounge call bar at every width;
+ *   V10. on the real channel route at 1440 px, a cold arrival is the stage's pre-join (B listed), and Join room is the
+ *        only join: one token request, one getUserMedia, the server lists A, audio both ways, the stage's controls
+ *        present and the frame's call bar gone (V1d);
+ *   V11. arriving on the room you are already in never joins again: Open call view is the stage, with no new token,
+ *        the same Room probe, the same getUserMedia count and the same <audio> elements;
+ *   V12. the walk — stage, a text chat, the stage (Open call view), settings, Back, then the stage at 820, 390 and
+ *        1440 px — keeps the call on both sides, audio both ways and the call's controls on screen exactly once;
+ *   V13. a share continues: B's share watched on the stage decodes there, in the chat's call surface and after a
+ *        return; A's own share from the stage keeps decoding on B while A goes to the chat and back;
+ *   V14. the stage's controls drive the call: Mute and Deafen stop and resume what B receives, Camera publishes to B,
+ *        Leave ends the call and the stage returns to pre-join;
+ *   V15. a reload on the room's route recovers exactly once (one token request), and an enabled Join never appears
+ *        while the recovery runs.
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
@@ -45,6 +58,9 @@ import {
   setMicEnabled,
   startScreenShare,
   stopScreenShare,
+  watchScreenShareOf,
+  watchCameraOf,
+  waitForVideoFlow,
   getSubscriptionState,
   countScreenShareAudio,
   ADMIN_USER,
@@ -102,6 +118,35 @@ const micOn = (p: Participant) =>
       (window.__lkRoom?.localParticipant as unknown as { isMicrophoneEnabled?: boolean } | undefined)?.isMicrophoneEnabled ??
       null,
   );
+
+/** The real channel route: the Lounge's at every width since V1d. */
+const channelRoute = (communityId: string, channelId: string) => `/community/${communityId}/channel/${channelId}`;
+
+/** A channel's id from the community's list (V10 arrives before A has joined anything). */
+async function channelIdByName(p: Participant, communityId: string, name: string): Promise<string> {
+  const res = await p.context.request.get(`${API_BASE}/channels/community/${communityId}`, {
+    headers: { Authorization: `Bearer ${p.accessToken}` },
+  });
+  expect(res.ok(), `GET /channels/community/${communityId}: ${res.status()}`).toBe(true);
+  const channels = (await res.json()) as Array<{ id: string; name: string }>;
+  const found = channels.find((channel) => channel.name === name);
+  expect(found, `the seeded ${name} channel`).toBeDefined();
+  return found!.id;
+}
+
+/** The stage's own call controls (mute, deafen, camera, share, Leave). */
+const roomControls = (page: Page) => page.getByTestId('lounge-room-controls');
+/** The call's controls on screen: the room's own on its stage, else the frame's call bar. */
+const callControls = (page: Page) =>
+  page.locator('[data-testid="lounge-room-controls"], [data-testid="lounge-call-bar"]');
+
+/** Whether `p` publishes its own screen share or camera. */
+const publishes = (p: Participant, source: 'screen_share' | 'camera') =>
+  p.page.evaluate((wanted) => {
+    const lp = (window.__lkRoom as unknown as { localParticipant?: { trackPublications: Map<string, { source?: string }> } } | null)
+      ?.localParticipant;
+    return lp ? [...lp.trackPublications.values()].some((pub) => pub.source === wanted) : false;
+  }, source);
 
 /** A on the Lounge fixture at phone width, in the call it already joined. */
 async function toLounge(p: Participant): Promise<void> {
@@ -310,10 +355,12 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect.poll(async () => (await countScreenShareAudio(a)).subscribed, POLL).toBe(0);
     await expect(callBar(a.page)).toBeVisible();
 
-    // The room's name on the bar is the Open call view control.
+    // The room's name on the bar is the Open call view control: the real route's stage (V1d), not a classic view.
     await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
     await expect(a.page).toHaveURL(new RegExp(`#/community/[^/]+/channel/${a.channelId}`));
     await expect(fixture(a.page)).toHaveCount(0);
+    await expect(a.page.locator('[data-shell="lounge"]')).toBeAttached();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
     await expect.poll(() => a.page.evaluate(() => window.__lkRoom?.state ?? 'none')).toBe('connected');
   });
@@ -397,6 +444,21 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const found = ((await mine.json()) as Array<{ id: string; name: string } | null>).find((x) => x?.name === name);
     expect(found, `the seeded ${name}`).toBeDefined();
     return found!.id;
+  }
+
+  /**
+   * A on the real community home at `viewport`, in no call; B (classic) is in `room` already. At compact and wide the
+   * home's centre redirects to a text channel, so the URL is not asserted: the left island's room cards are what the
+   * tests press.
+   */
+  async function aOnRealHomeWithBInRoom(room: string, viewport = PHONE): Promise<string> {
+    a = await launchA();
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    await joinVoiceChannel(b, room);
+    await a.page.setViewportSize(viewport);
+    const id = await testCommunityId(a);
+    await openFixture(a.page, id, { communityName: 'Test Community', where: 'real' });
+    return id;
   }
 
   /** A on Test Community (the fixture, or the real home) at `viewport`, in no call; B (classic) is in `room` already. */
@@ -621,10 +683,10 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       });
     expect(await soundboardTracks(a), "A's soundboard publications").toBe(1);
 
-    // A opens the classic shell (its Messages screen, with the classic voice bar) and stays there while audio flows.
-    // Not a channel tap: on the fixture (since 10c-1) and on the real route at phone width (since 10c-2b) a text
-    // channel opens the Lounge chat, which keeps the Lounge call bar.
-    await goTo(a.page, '/direct-messages');
+    // A opens a classic page (with the classic voice bar) and stays there while audio flows. Not a channel tap: on
+    // the fixture (since 10c-1) and on the real route at phone width (since 10c-2b) a text channel opens the Lounge
+    // chat, which keeps the Lounge call bar; /direct-messages is the Lounge inbox since I1a.
+    await goTo(a.page, '/friends');
     await expect(fixture(a.page)).toHaveCount(0, { timeout: 20_000 });
     await expect(classicBar(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(b, a);
@@ -686,5 +748,296 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     expect(tokenRequests, 'no join was started after signing back in').toEqual([]);
     expect(await state(a)).not.toBe('connected');
     expect(await roomLists(b, a)).toBe(false);
+  });
+
+  // ---- V1d: the room on the real channel route ---------------------------------------------------------
+
+  test('V10: a cold arrival on the real route at 1440 px is the stage pre-join; Join room is the only join', async () => {
+    test.setTimeout(240_000);
+    a = await launchA();
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    await joinVoiceChannel(b, CH);
+    const communityId = await testCommunityId(a);
+    const channelId = await channelIdByName(a, communityId, CH);
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    const tokens: string[] = [];
+    a.page.on('request', (req) => {
+      if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) tokens.push(req.url());
+    });
+
+    await a.page.goto(`/#${channelRoute(communityId, channelId)}?design=lounge`);
+    await expect(a.page.locator('[data-shell="lounge"]')).toBeAttached({ timeout: 20_000 });
+    // Counts getUserMedia from here on: nothing before the press has asked for the microphone.
+    await a.page.evaluate(countGetUserMedia);
+    await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+    // The stage's pre-join: the room's name, B listed, and a Join button. Nothing joins by itself.
+    await expect(a.page.getByTestId('lounge-room-prejoin')).toBeVisible({ timeout: 20_000 });
+    await expect(a.page.getByRole('heading', { name: CH, level: 1 })).toBeVisible();
+    await expect(a.page.getByText('1 here', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(await state(a), 'nothing joined on arrival').not.toBe('connected');
+    expect(tokens, 'no token before the press').toEqual([]);
+    expect(await a.page.evaluate(() => window.__gumCount), 'no microphone before the press').toBe(0);
+
+    await a.page.getByRole('button', { name: 'Join room', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'Join room joins' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    a.channelId = await a.page.evaluate(() => window.__lkRoom?.name ?? '');
+    expect(a.channelId).toBe(channelId);
+
+    // The in-call stage: its own controls, never the frame's call bar.
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(a.page)).toHaveCount(0);
+    await expect.poll(() => roomLists(b, a), { timeout: 20_000, message: 'the server lists A' }).toBe(true);
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
+    expect(tokens, 'one token request for the stage join').toHaveLength(1);
+    // One join: the stage asks for the microphone (the default-device switch reacquires it, as a classic join does),
+    // and the one token proves no second join ran.
+    expect(await a.page.evaluate(() => window.__gumCount), 'the stage join acquired the microphone').toBeGreaterThan(0);
+  });
+
+  test('V11: arriving on the room you are already in never joins again', async () => {
+    test.setTimeout(240_000);
+    const communityId = await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await a.page.evaluate(countGetUserMedia);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    const before = await tagCall(a, b);
+    const onB = await tagCall(b, a);
+    const tokens: string[] = [];
+    a.page.on('request', (req) => {
+      if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) tokens.push(req.url());
+    });
+
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, a.channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(a.page)).toHaveCount(0);
+    await expectCallUntouched(a, before, 'the stage of the call you are in');
+    await expectCallUntouched(b, onB, 'the stage of the call you are in (on B)');
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
+    expect(tokens, 'the room you are in asks for no token').toEqual([]);
+  });
+
+  test('V12: the walk — stage, chat, stage, settings, Back, then the stage at 820, 390 and 1440 px', async () => {
+    test.setTimeout(360_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await a.page.evaluate(countGetUserMedia);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    const before = await tagCall(a, b);
+    const onB = await tagCall(b, a);
+    const step = async (name: string) => {
+      await expect(callControls(a.page), name).toHaveCount(1, { timeout: 20_000 });
+      await expectCallUntouched(a, before, name);
+      await expectCallUntouched(b, onB, `${name} (on B)`);
+      await waitForAudioFlow(b, a);
+      await waitForAudioFlow(a, b);
+    };
+
+    await step('the stage at 1440');
+    // A text channel's chat, in the same frame.
+    await shell(a.page).getByRole('navigation', { name: 'Community', exact: true }).getByRole('link').first().click();
+    await expect(a.page.getByRole('textbox', { name: /^Message #/ })).toBeVisible({ timeout: 20_000 });
+    await step('the chat at 1440');
+    // Open call view: back on the stage, still the same call.
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await step('the stage again');
+    // Settings, and Back to where they were opened from (the stage).
+    await a.page.getByRole('button', { name: 'Account menu', exact: true }).click();
+    await a.page.getByRole('menuitem', { name: 'Settings' }).click();
+    await expect(a.page).toHaveURL(/#\/settings$/, { timeout: 20_000 });
+    await step('settings');
+    await shell(a.page).getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(a.page).toHaveURL(/\/channel\//);
+    await step('Back to the stage');
+    for (const width of [820, 390, 1440]) {
+      await a.page.setViewportSize({ width, height: 900 });
+      await expect(roomControls(a.page), `the stage at ${width}px`).toBeVisible({ timeout: 20_000 });
+      await step(`the stage at ${width}px`);
+    }
+  });
+
+  test("V13: a share continues across the stage's chat and the stage, and A's own share keeps decoding on B", async () => {
+    test.setTimeout(360_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await a.page.evaluate(countGetUserMedia);
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    const before = await tagCall(a, b);
+    const onB = await tagCall(b, a);
+    const videoWidth = (locator: ReturnType<Page['locator']>) =>
+      locator.evaluate((el: HTMLVideoElement) => el.videoWidth).catch(() => 0);
+    const subscribedTo = async (viewer: Participant, sharer: Participant) =>
+      (await getSubscriptionState(viewer, sharer.identity))?.screenShare.subscribed ?? false;
+
+    // B shares; A watches it on the stage.
+    const started = await startScreenShare(b);
+    // Locally a missing headless capture must not hide the rest: the one assertion is soft, and nothing runs on.
+    expect.soft(started, 'headless screen capture started B\'s share').toBe(true);
+    if (!started) return;
+    const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
+    await expect(watch).toBeVisible({ timeout: 20_000 });
+    await watch.click();
+    const stageVideo = a.page.locator('[data-testid="lounge-room-stage"] video');
+    await expect.poll(() => videoWidth(stageVideo), { timeout: 25_000, message: 'the stage decodes B\'s share' }).toBeGreaterThan(0);
+    expect(await subscribedTo(a, b), 'A watches B\'s share').toBe(true);
+
+    // A goes to the chat: the call surface shows the watched share, still subscribed and decoding.
+    await shell(a.page).getByRole('navigation', { name: 'Community', exact: true }).getByRole('link').first().click();
+    await expect(a.page.getByRole('textbox', { name: /^Message #/ })).toBeVisible({ timeout: 20_000 });
+    const surfaceVideo = a.page.getByTestId('lounge-call-surface').locator('video');
+    await expect.poll(() => videoWidth(surfaceVideo), { timeout: 25_000, message: 'the call surface decodes B\'s share' }).toBeGreaterThan(0);
+    expect(await subscribedTo(a, b), 'the subscription survives the chat').toBe(true);
+    await expectCallUntouched(a, before, 'the chat with the share');
+    await expectCallUntouched(b, onB, 'the chat with the share (on B)');
+
+    // Across widths and back to the stage: still watched and decoding.
+    for (const width of [820, 390]) {
+      await a.page.setViewportSize({ width, height: 900 });
+      await expect(a.page.getByTestId('lounge-call-surface'), `the chat at ${width}px`).toBeVisible({ timeout: 20_000 });
+      expect(await subscribedTo(a, b), `the subscription at ${width}px`).toBe(true);
+    }
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => videoWidth(stageVideo), { timeout: 25_000, message: 'the stage decodes it again' }).toBeGreaterThan(0);
+    expect(await subscribedTo(a, b), 'still watched back on the stage').toBe(true);
+    await expectCallUntouched(a, before, 'the stage with the share');
+    await expectCallUntouched(b, onB, 'the stage with the share (on B)');
+
+    // Back at a width with the community's list, A starts its own share on the stage through its control.
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await roomControls(a.page).getByRole('button', { name: 'Share your screen' }).click();
+    let sharing = true;
+    try {
+      await expect.poll(() => publishes(a, 'screen_share'), { timeout: 20_000 }).toBe(true);
+    } catch {
+      sharing = false;
+    }
+    // As above: a missing headless capture is soft, and nothing runs on.
+    expect.soft(sharing, "the stage's Share started A's screen share (headless capture)").toBe(true);
+    if (!sharing) return;
+    await watchScreenShareOf(b, a.identity);
+    await waitForVideoFlow(b, a, 'screenshare');
+    expect(await subscribedTo(b, a), 'B watches A\'s share').toBe(true);
+
+    // A goes to the chat and back: B keeps decoding it throughout.
+    await shell(a.page).getByRole('navigation', { name: 'Community', exact: true }).getByRole('link').first().click();
+    await expect(a.page.getByRole('textbox', { name: /^Message #/ })).toBeVisible({ timeout: 20_000 });
+    expect(await subscribedTo(b, a), 'B keeps A\'s share while A is in the chat').toBe(true);
+    await waitForVideoFlow(b, a, 'screenshare');
+    await expectCallUntouched(a, before, 'the chat with A sharing');
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    expect(await subscribedTo(b, a), 'B keeps A\'s share after A returns').toBe(true);
+    await waitForVideoFlow(b, a, 'screenshare');
+  });
+
+  test('V14: the stage controls drive the call: Mute, Deafen, Camera and Leave', async () => {
+    test.setTimeout(240_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    const controls = roomControls(a.page);
+
+    const mute = controls.getByRole('button', { name: 'Mute', exact: true });
+    await mute.click();
+    await expect(mute).toHaveAttribute('aria-pressed', 'true', POLL);
+    await expect.poll(() => micOn(a), POLL).toBe(false);
+    await expectNoAudioGrowth(b, a);
+    await mute.click();
+    await expect(mute).toHaveAttribute('aria-pressed', 'false', POLL);
+    await waitForAudioFlow(b, a);
+
+    const deafen = controls.getByRole('button', { name: 'Deafen', exact: true });
+    await deafen.click();
+    await expect(deafen).toHaveAttribute('aria-pressed', 'true', POLL);
+    await expect.poll(() => micOn(a), POLL).toBe(false);
+    await expectNoAudioGrowth(b, a);
+    await deafen.click();
+    await expect(deafen).toHaveAttribute('aria-pressed', 'false', POLL);
+    await expect.poll(() => micOn(a), { ...POLL, message: 'undeafen restores the mic' }).toBe(true);
+    await waitForAudioFlow(b, a);
+
+    await controls.getByRole('button', { name: 'Turn camera on', exact: true }).click();
+    await expect.poll(() => publishes(a, 'camera'), { timeout: 20_000, message: 'the camera is published' }).toBe(true);
+    await watchCameraOf(b, a.identity);
+    await waitForVideoFlow(b, a, 'camera');
+    expect((await getSubscriptionState(b, a.identity))?.camera.subscribed, 'B watches A\'s camera').toBe(true);
+
+    await controls.getByRole('button', { name: 'Leave call' }).click();
+    await expect.poll(() => state(a), POLL).not.toBe('connected');
+    await expect(a.page.getByTestId('lounge-room-prejoin')).toBeVisible({ timeout: 20_000 });
+    await expect(roomControls(a.page)).toHaveCount(0);
+    await expect(callBar(a.page)).toHaveCount(0);
+  });
+
+  test('V15: a reload on the room\'s route recovers once, and no enabled Join appears while it does', async () => {
+    test.setTimeout(240_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await waitForAudioFlow(a, b);
+
+    // The recovery's token request waits on `gate`, so the rejoining stage is observable.
+    const tokens: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await a.page.route(
+      (url) => /\/api\/livekit\/(token|dm-token)$/.test(url.pathname),
+      async (route) => {
+        tokens.push(route.request().url());
+        await gate;
+        await route.continue();
+      },
+    );
+    await a.page.reload();
+    await expect(a.page.locator('[data-shell="lounge"]')).toBeAttached({ timeout: 20_000 });
+    // The recovery has started (its token request is held): the stage is the room joining again, or the pre-join
+    // saying it reconnects. Either way there is no Join to press while it runs.
+    await expect.poll(() => tokens.length, { timeout: 30_000, message: 'the recovery asks for a token' }).toBe(1);
+    await expect(
+      a.page.getByTestId('lounge-room-controls').or(a.page.getByTestId('lounge-room-prejoin')),
+    ).toBeVisible({ timeout: 30_000 });
+
+    const enabledJoin = () =>
+      a.page.evaluate(() =>
+        Array.from(document.querySelectorAll('button')).some(
+          (button) =>
+            /^(Join room|Join muted|Listen in)$/.test((button.textContent ?? '').trim()) && !(button as HTMLButtonElement).disabled,
+        ),
+      );
+    const samples: boolean[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      samples.push(await enabledJoin());
+      await a.page.waitForTimeout(75);
+    }
+    expect(samples, 'no enabled Join while the recovery runs').toEqual(Array(8).fill(false));
+
+    release();
+    await expect.poll(() => state(a), { timeout: 60_000, message: 'the recovery reconnects' }).toBe('connected');
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(a.page)).toHaveCount(0);
+    await expect.poll(() => roomLists(b, a), { timeout: 20_000, message: 'the server lists A again' }).toBe(true);
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
+    expect(tokens, 'one token request for the recovery').toHaveLength(1);
   });
 });

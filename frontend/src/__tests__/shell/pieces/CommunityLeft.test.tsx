@@ -413,7 +413,7 @@ describe('CommunityLeft (the phone community home, PR 9b)', () => {
     expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
   });
 
-  it("notes the voice rooms' channel ids for the shell (their route is the old shell's call view), not the text channels", async () => {
+  it("notes the voice rooms' channel ids as the channel screen's first-render hint, not the text channels", async () => {
     forgetVoiceChannels();
     serve();
     renderLeft();

@@ -103,6 +103,18 @@ vi.mock('../../components/Voice/VoiceBottomBarContent', () => ({
   default: () => <div data-testid="voice-bar-content" />,
 }));
 
+// Every join the app starts (a route change must start none). The wrapper calls the real one if it is.
+const voiceActions = vi.hoisted(() => ({ joinVoiceChannel: vi.fn() }));
+vi.mock('../../features/voice/voiceActions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../features/voice/voiceActions')>();
+  return {
+    ...actual,
+    joinVoiceChannel: (...args: Parameters<typeof actual.joinVoiceChannel>) => {
+      voiceActions.joinVoiceChannel(...args);
+      return actual.joinVoiceChannel(...args);
+    },
+  };
+});
 vi.mock('../../hooks/useVoiceForegroundResync', () => ({ useVoiceForegroundResync: vi.fn() }));
 vi.mock('../../hooks/useThemeSync', () => ({ useThemeSync: vi.fn() }));
 vi.mock('../../hooks/useAppBadge', () => ({ useAppBadge: vi.fn() }));
@@ -136,7 +148,7 @@ import { AppRoutes } from '../../routes';
 import { DesignPreviewPage } from '../../pages/debug/PWADebugPage';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
-import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, LOUNGE_ROUTES, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
+import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { readShownShellKind } from '../../shell/shownShellKind';
 
@@ -352,6 +364,7 @@ const loungeShell = (container: HTMLElement) => container.querySelector('[data-s
 let getUserMedia: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  voiceActions.joinVoiceChannel.mockClear();
   counts.recoveryMounts = 0;
   counts.effectsMounts = 0;
   counts.effectsUnmounts = 0;
@@ -532,83 +545,34 @@ describe('the phone community home (/community/:communityId)', () => {
     expect(loungeShell(fixture.container)).not.toBeNull();
   });
 
-  it('a text channel tap shows the Lounge chat, a voice channel the classic call view; phone → compact → phone mid-call keeps the Lounge, a voice channel at compact swaps shells; the call stays', async () => {
+  it('a voice channel route is the Lounge at every width, whatever the shell has noted; Electron is classic', async () => {
     stubHomeLoad();
     const viewport = createViewport(390);
     setNewDesignStored(true);
-    const { container } = renderShell({ route: '/community/c-1' });
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-    const expectCallUp = (step: string) => {
-      expect(container.querySelector('audio'), step).toBe(audio);
-      expect(counts.effectsMounts, step).toBe(1);
-      expect(counts.effectsUnmounts, step).toBe(0);
-      expect(screen.queryByTestId('app-suspended'), step).toBeNull();
-      expect(screen.queryByTestId('app-crashed'), step).toBeNull();
-    };
-
-    act(() => handles.navigate!('/community/c-1/channel/ch-1'));
+    forgetVoiceChannels();
+    const { container, unmount } = renderShell({ route: '/community/c-1/channel/vc-1' });
     await flush();
     expect(loungeShell(container)).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
-    expectCallUp('the Lounge chat');
-
-    act(() => handles.navigate!(-1));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-    expectCallUp('Back to the Lounge home');
-
-    // A voice channel the shell has not seen yet opens in the new shell; once its community's list notes it (a
-    // store update, a synchronous render), the old shell's call view takes over as a deferred render.
-    act(() => handles.navigate!('/community/c-1/channel/vc-1'));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
+    // The memory is only a first-render hint now: a known voice channel stays the Lounge.
     act(() => noteVoiceChannels(['vc-1']));
     await flush();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.getByTestId('mobile-screen')).toBeInTheDocument();
-    expectCallUp('the classic call view');
-    act(() => handles.navigate!(-1));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-    // Known now: straight to the old shell.
-    act(() => handles.navigate!('/community/c-1/channel/vc-1'));
-    await flush();
-    expect(loungeShell(container)).toBeNull();
-    expectCallUp('the classic call view, known');
-    act(() => handles.navigate!(-1));
-    await flush();
+    expect(loungeShell(container)).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
+    for (const width of [820, 1440]) {
+      act(() => viewport.setWidth(width));
+      await flush();
+      expect(loungeShell(container), `${width}px`).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
+    }
+    unmount();
 
-    // The connected call's channel is noted by the app shell (M2): its route is the classic call view at once, with
-    // no community list involved.
-    act(() => handles.navigate!('/community/c-9/channel/vc-call'));
+    // The desktop app keeps every real route classic, at every width.
+    platform.electron = true;
+    const desktop = renderShell({ route: '/community/c-1/channel/vc-1' });
     await flush();
-    expect(loungeShell(container)).toBeNull();
-    expectCallUp('the call view of the connected call');
-    act(() => handles.navigate!(-1));
-    await flush();
-
-    act(() => viewport.setWidth(820));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-    expectCallUp('compact');
-
-    // At compact too, a voice channel is the old shell's call view (its tablet layout).
-    act(() => handles.navigate!('/community/c-1/channel/vc-1'));
-    await flush();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.getByTestId('tablet-content')).toBeInTheDocument();
-    expectCallUp('the classic call view at compact');
-    act(() => handles.navigate!(-1));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-
-    act(() => viewport.setWidth(390));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-    expectCallUp('back to phone');
-    expect(appSuspended.shown).toBe(0);
+    expect(loungeShell(desktop.container)).toBeNull();
+    expect(screen.getByTestId('rail')).toBeInTheDocument();
+    desktop.unmount();
+    platform.electron = false;
+    forgetVoiceChannels();
   });
 });
 
@@ -690,6 +654,52 @@ describe('the call across a change of shell', () => {
     await flush();
     expect(loungeShell(container)).not.toBeNull();
     expectCallUntouched('setting flipped three times');
+  });
+
+  it('a voice channel stage, its chat, settings and a classic page keep the same call, and join nothing', async () => {
+    // A stand-in for every real Lounge screen this walk touches (their modules would outlive the test environment).
+    for (const path of [CHANNEL_CHAT_PATH, USER_SETTINGS_PATH]) {
+      vi.spyOn(LOUNGE_ROUTES.find((route) => route.path === path)!, 'load').mockResolvedValue({
+        default: { template: 'bare', Body: () => null, useTitle: () => null },
+      });
+    }
+    createViewport(1440);
+    setNewDesignStored(true);
+    const { container, room, track, setRoom } = renderShell();
+    await flush();
+    const audio = container.querySelector('audio');
+    expect(audio).not.toBeNull();
+    const expectSameCall = (step: string) => {
+      expect(container.querySelectorAll('audio'), step).toHaveLength(1);
+      expect(container.querySelector('audio'), step).toBe(audio);
+      expect(track.attach, step).toHaveBeenCalledTimes(1);
+      expect(track.detach, step).not.toHaveBeenCalled();
+      expect(room.disconnect, step).not.toHaveBeenCalled();
+      expect(setRoom, step).not.toHaveBeenCalled();
+      expect(getUserMedia, step).not.toHaveBeenCalled();
+      expect(counts.effectsMounts, step).toBe(1);
+      expect(counts.effectsUnmounts, step).toBe(0);
+      expect(voiceActions.joinVoiceChannel, step).not.toHaveBeenCalled();
+    };
+    const steps: Array<[string, string, string | null]> = [
+      ['a text channel chat', '/community/c-1/channel/ch-1', CHANNEL_CHAT_PATH],
+      ['the voice channel stage', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
+      ['settings', USER_SETTINGS_PATH, USER_SETTINGS_PATH],
+      ['a classic page', '/friends', null],
+      ['the stage again', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
+    ];
+    for (const [step, path, route] of steps) {
+      act(() => handles.navigate!(path));
+      await flush();
+      if (route === null) {
+        expect(loungeShell(container), step).toBeNull();
+        expect(screen.getByTestId('rail'), step).toBeInTheDocument();
+      } else {
+        expect(loungeShell(container), step).not.toBeNull();
+        expect(loungeShell(container), step).toHaveAttribute('data-route', route);
+      }
+      expectSameCall(step);
+    }
   });
 
   it('a crash in the new shell shows its own error page, without Reload, and keeps the call up', async () => {
