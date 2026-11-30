@@ -1,5 +1,5 @@
 import type { JSX, MouseEvent, ReactNode } from 'react';
-import { styled, type CSSObject } from '@mui/material/styles';
+import { keyframes, styled, type CSSObject } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { SurfaceContext, standOutFill, tintBase, useSurface, type Surface } from '../theme/onSurface';
@@ -53,6 +53,11 @@ interface MediaTileBaseProps {
    * bottom-left corner. The tile is not made a second button; give the screen a visible actions button too.
    */
   onOpenActions?: (at: { x: number; y: number }) => void;
+  /**
+   * An `avatar` tile for someone who is not here: the picture and name greyed back, and `note` ("Calling…",
+   * "Not in the call") in full strength under the name. Said in the tile's name too (`Aiko, Calling…`).
+   */
+  absent?: { note: string; pulse?: boolean };
 }
 
 export type MediaTileProps = MediaTileBaseProps & MediaTileControl;
@@ -69,6 +74,13 @@ const widthFor = (height: number) => Math.ceil((height * 16) / 9);
 const FITS_XL = widthFor(stackHeight('xl', tokens.space.md));
 const FITS_LG = widthFor(stackHeight('lg', tokens.space.md));
 const FITS_MD = widthFor(stackHeight('md', tokens.space.sm));
+
+/**
+ * An absent tile has a third line (the note). It keeps its avatar (lg) only while the tile has the height for all
+ * three; shorter, the avatar goes and the name and the note are what is left (they are what says who and why).
+ */
+const NOTE_LINE = tokens.space.sm + tokens.text.meta.line;
+const ABSENT_LG = widthFor(stackHeight('lg', tokens.space.md) + NOTE_LINE);
 
 interface RootProps {
   $on: Surface;
@@ -163,7 +175,7 @@ const ActionSlot = styled('div')({
 });
 
 /** What shows without video: the avatar (for `avatar`) and the label, centred. Padding steps down in a small tile. */
-const Centre = styled('div')({
+const Centre = styled('div', { shouldForwardProp: transientProps })<{ $absent?: boolean }>(({ $absent }) => ({
   position: 'absolute',
   inset: 0,
   display: 'flex',
@@ -173,18 +185,53 @@ const Centre = styled('div')({
   gap: `${tokens.space.sm}px`,
   padding: `${tokens.space.md}px`,
   minWidth: 0,
-  [`@container (max-width: ${FITS_LG - 1}px)`]: { padding: `${tokens.space.sm}px` },
-});
+  [`@container (max-width: ${($absent ? ABSENT_LG : FITS_LG) - 1}px)`]: { padding: `${tokens.space.sm}px` },
+}));
 
 /**
  * One avatar per step, one shown: xl, then lg, then md as the tile narrows. (CSS cannot change an Avatar's size,
  * so each is drawn and the others are `display: none`: hidden ones are also out of the accessibility tree.)
  */
-const AvatarStep = styled('span', { shouldForwardProp: transientProps })<{ $step: 'xl' | 'lg' | 'md' }>(({ $step }) => ({
-  display: $step === 'xl' ? 'inline-flex' : 'none',
-  [`@container (max-width: ${FITS_XL - 1}px)`]: { display: $step === 'lg' ? 'inline-flex' : 'none' },
-  [`@container (max-width: ${FITS_LG - 1}px)`]: { display: $step === 'md' ? 'inline-flex' : 'none' },
+const AvatarStep = styled('span', { shouldForwardProp: transientProps })<{ $step: 'xl' | 'lg' | 'md'; $absent?: boolean }>(({ $step, $absent }) => ({
+  ...($absent
+    ? {
+        opacity: ABSENT_OPACITY,
+        filter: 'grayscale(1)',
+        display: $step === 'lg' ? 'inline-flex' : 'none',
+        [`@container (max-width: ${ABSENT_LG - 1}px)`]: { display: 'none' },
+      }
+    : {
+        display: $step === 'xl' ? 'inline-flex' : 'none',
+        [`@container (max-width: ${FITS_XL - 1}px)`]: { display: $step === 'lg' ? 'inline-flex' : 'none' },
+        [`@container (max-width: ${FITS_LG - 1}px)`]: { display: $step === 'md' ? 'inline-flex' : 'none' },
+      }),
 }));
+
+/** Greyed back: someone who is not in the call. The note under the name keeps full strength. */
+const ABSENT_OPACITY = 0.7;
+
+const pulse = keyframes({ '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.45 } });
+
+/** The line under an absent person's name ("Calling…"); it pulses while someone is being called. */
+const Note = styled('span', { shouldForwardProp: transientProps })<{ $pulse: boolean }>(({ theme, $pulse }) => {
+  const { palette } = kitTheme(theme);
+  return {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: `${tokens.text.meta.size}px`,
+    lineHeight: `${tokens.text.meta.line}px`,
+    color: palette.textSecondary,
+    maxWidth: '100%',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    // No room for a third line in a tile this short: the tile's name still says it.
+    [`@container (max-width: ${FITS_MD - 1}px)`]: { display: 'none' },
+    ...($pulse && {
+      animation: `${pulse} 1.6s ease-in-out infinite`,
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    }),
+  };
+});
 
 const labelStyle = (theme: Parameters<typeof kitTheme>[0]) => ({
   fontFamily: theme.typography.fontFamily,
@@ -198,8 +245,9 @@ const labelStyle = (theme: Parameters<typeof kitTheme>[0]) => ({
 });
 
 /** Below FITS_MD the label no longer fits beside the avatar: it goes (the group's name still carries it). */
-const CentreLabel = styled('span')(({ theme }) => ({
+const CentreLabel = styled('span', { shouldForwardProp: transientProps })<{ $absent?: boolean }>(({ theme, $absent }) => ({
   ...labelStyle(theme),
+  ...($absent && { opacity: ABSENT_OPACITY }),
   [`@container (max-width: ${FITS_MD - 1}px)`]: { display: 'none' },
 }));
 
@@ -234,6 +282,7 @@ export function MediaTile({
   status = [],
   mirrored = false,
   onOpenActions,
+  absent,
   action,
   onPress,
   pressLabel,
@@ -249,6 +298,8 @@ export function MediaTile({
   const accessibleName = pressable && status.length > 0
     ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
     : pressName;
+  const absentOn = absent !== undefined && kind === 'avatar';
+  const fullName = absentOn ? `${accessibleName}, ${absent.note.replace(/…$/, '').toLowerCase()}` : accessibleName;
   // A right-click opens the screen's actions at the cursor instead of the browser's own menu.
   const onContextMenu =
     onOpenActions === undefined
@@ -264,7 +315,7 @@ export function MediaTile({
           onOpenActions({ x: event.clientX, y: event.clientY });
         };
   const common = {
-    'aria-label': speaking ? `${accessibleName}, speaking` : accessibleName,
+    'aria-label': speaking ? `${fullName}, speaking` : fullName,
     ...(speaking && { [SPEAKING_ATTRIBUTE]: '' }),
     $on: on,
     $speaking: speaking,
@@ -283,21 +334,28 @@ export function MediaTile({
               <Caption aria-hidden="true">{label}</Caption>
             </>
           ) : (
-            <Centre>
+            <Centre $absent={absentOn}>
               {kind === 'avatar' && (
                 <>
-                  <AvatarStep $step="xl">
+                  <AvatarStep $step="xl" $absent={absentOn}>
                     <Avatar name={name} src={avatarSrc} size="xl" decorative />
                   </AvatarStep>
-                  <AvatarStep $step="lg">
+                  <AvatarStep $step="lg" $absent={absentOn}>
                     <Avatar name={name} src={avatarSrc} size="lg" decorative />
                   </AvatarStep>
-                  <AvatarStep $step="md">
+                  <AvatarStep $step="md" $absent={absentOn}>
                     <Avatar name={name} src={avatarSrc} size="md" decorative />
                   </AvatarStep>
                 </>
               )}
-              <CentreLabel aria-hidden="true">{label}</CentreLabel>
+              <CentreLabel aria-hidden="true" $absent={absentOn}>
+                {label}
+              </CentreLabel>
+              {absentOn && (
+                <Note aria-hidden="true" $pulse={absent.pulse === true}>
+                  {absent.note}
+                </Note>
+              )}
             </Centre>
           )}
         </SurfaceContext>
