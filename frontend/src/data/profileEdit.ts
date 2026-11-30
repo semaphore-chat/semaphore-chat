@@ -67,12 +67,21 @@ const draftOf = (profile: PublicProfile): ProfileDraft => ({
   bio: profile.bio ?? '',
 });
 
-/** The text fields that differ from the saved ones, as the request sends them. */
-export function textChanges(saved: ProfileDraft, draft: ProfileDraft): Partial<ProfileDraft> {
+/**
+ * The text fields that differ from the saved ones, as the request sends them. `bases` is each edited field's value
+ * when it was first edited: a field is sent when the draft differs from that base, not from a profile that another
+ * device changed meanwhile.
+ */
+export function textChanges(
+  saved: ProfileDraft,
+  draft: ProfileDraft,
+  bases: Partial<ProfileDraft> = {},
+): Partial<ProfileDraft> {
+  const baseOf = (field: keyof ProfileDraft): string => bases[field] ?? saved[field];
   const changes: Partial<ProfileDraft> = {};
-  if (draft.displayName.trim() !== saved.displayName) changes.displayName = draft.displayName.trim();
-  if (draft.status !== saved.status) changes.status = draft.status;
-  if (draft.bio !== saved.bio) changes.bio = draft.bio;
+  if (draft.displayName.trim() !== baseOf('displayName')) changes.displayName = draft.displayName.trim();
+  if (draft.status !== baseOf('status')) changes.status = draft.status;
+  if (draft.bio !== baseOf('bio')) changes.bio = draft.bio;
   return changes;
 }
 
@@ -113,6 +122,11 @@ export function useProfileEditor(): ProfileEditor {
   const [saveError, setSaveError] = useState<string | null>(null);
   const { uploadFile, isUploading } = useFileUpload();
   const update = useMutation(userControllerUpdateProfileMutation());
+  // Each edited field's value when it was first edited, so Save compares against it rather than a profile another
+  // device may have changed meanwhile.
+  const base = useRef<Partial<ProfileDraft>>({});
+  // Pictures already uploaded for this draft: a retry after a failed save does not upload them again.
+  const uploaded = useRef(new Map<File, string>());
 
   // Every preview made, revoked when it is replaced, dropped or the section goes.
   const previews = useRef(new Set<string>());
@@ -131,13 +145,27 @@ export function useProfileEditor(): ProfileEditor {
 
   const draft = useMemo(() => ({ ...savedDraft, ...edits }), [savedDraft, edits]);
   const errors = useMemo(() => (showErrors ? validateProfile(draft) : {}), [showErrors, draft]);
-  const changed = textChanges(savedDraft, draft);
+  const changed = textChanges(savedDraft, draft, base.current);
   const changes = Object.keys(changed).length + (avatar.kind === 'keep' ? 0 : 1) + (banner.kind === 'keep' ? 0 : 1);
 
-  const change = useCallback((field: keyof ProfileDraft, value: string) => {
-    setSaveError(null);
-    setEdits((current) => ({ ...current, [field]: value }));
-  }, []);
+  const change = useCallback(
+    (field: keyof ProfileDraft, value: string) => {
+      setSaveError(null);
+      setEdits((current) => {
+        const fieldBase = base.current[field] ?? savedDraft[field];
+        base.current[field] = fieldBase;
+        const next = { ...current };
+        if (value === fieldBase) {
+          delete next[field];
+          delete base.current[field];
+        } else {
+          next[field] = value;
+        }
+        return next;
+      });
+    },
+    [savedDraft],
+  );
 
   const setPicture = useCallback(
     (picture: Picture, next: PictureChange) => {
@@ -145,6 +173,7 @@ export function useProfileEditor(): ProfileEditor {
       const set = picture === 'avatar' ? setAvatar : setBanner;
       set((current) => {
         drop(current);
+        if (current.kind === 'replace') uploaded.current.delete(current.file);
         return next;
       });
     },
@@ -176,6 +205,8 @@ export function useProfileEditor(): ProfileEditor {
     setEdits({});
     setShowErrors(false);
     setSaveError(null);
+    base.current = {};
+    uploaded.current.clear();
     setAvatar((current) => {
       drop(current);
       return KEEP;
@@ -192,14 +223,23 @@ export function useProfileEditor(): ProfileEditor {
     setShowErrors(true);
     if (Object.keys(validateProfile(draft)).length > 0) return false;
     setSaveError(null);
-    const body: UpdateProfileDto = { ...textChanges(savedDraft, draft) };
+    const body: UpdateProfileDto = { ...textChanges(savedDraft, draft, base.current) };
     try {
       for (const [picture, value, resourceType] of [
         ['avatar', avatar, 'USER_AVATAR'],
         ['banner', banner, 'USER_BANNER'],
       ] as const) {
         if (value.kind === 'remove') body[picture] = '';
-        if (value.kind === 'replace') body[picture] = (await uploadFile(value.file, { resourceType, resourceId: saved.id })).id;
+        if (value.kind === 'replace') {
+          const known = uploaded.current.get(value.file);
+          if (known !== undefined) {
+            body[picture] = known;
+          } else {
+            const id = (await uploadFile(value.file, { resourceType, resourceId: saved.id })).id;
+            uploaded.current.set(value.file, id);
+            body[picture] = id;
+          }
+        }
       }
     } catch {
       setSaveError("Couldn't upload your picture. Try again.");

@@ -12,12 +12,16 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-const upload = vi.hoisted(() => ({ calls: [] as { name: string; resourceType: string }[], fail: false }));
+const upload = vi.hoisted(() => ({
+  calls: [] as { name: string; resourceType: string }[],
+  fail: false,
+  failOn: null as string | null,
+}));
 vi.mock('../../hooks/useFileUpload', () => ({
   useFileUpload: () => ({
     uploadFile: async (file: File, options: { resourceType: string }) => {
       upload.calls.push({ name: file.name, resourceType: options.resourceType });
-      if (upload.fail) throw new Error('Upload failed with status 413');
+      if (upload.fail || upload.failOn === file.name) throw new Error('Upload failed with status 413');
       return { id: `file-${file.name}` };
     },
     isUploading: false,
@@ -42,13 +46,15 @@ const ME = {
 
 let patches: Record<string, unknown>[] = [];
 let failPatch = false;
+let stored: Record<string, unknown> = { ...ME };
 
 beforeEach(() => {
   patches = [];
   failPatch = false;
   upload.calls = [];
   upload.fail = false;
-  let stored: Record<string, unknown> = { ...ME };
+  upload.failOn = null;
+  stored = { ...ME };
   server.use(
     http.get(`${API}/users/profile`, () => HttpResponse.json(stored)),
     http.patch(`${API}/users/profile`, async ({ request }) => {
@@ -66,9 +72,10 @@ beforeEach(() => {
 const image = (name: string, type = 'image/png', size = 10) => new File([new Uint8Array(size)], name, { type });
 
 async function editor() {
-  const hook = renderHook(() => useProfileEditor(), { wrapper: createTestWrapper({ queryClient: createTestQueryClient() }) });
+  const queryClient = createTestQueryClient();
+  const hook = renderHook(() => useProfileEditor(), { wrapper: createTestWrapper({ queryClient }) });
   await waitFor(() => expect(hook.result.current.saved).toBeDefined());
-  return hook;
+  return { ...hook, queryClient };
 }
 
 describe('the pure parts', () => {
@@ -187,5 +194,74 @@ describe('useProfileEditor', () => {
     expect(result.current.dirty).toBe(true);
     act(() => result.current.change('bio', 'New'));
     expect(result.current.saveError).toBeNull();
+  });
+
+  it('a save retried after the PATCH failed does not upload the avatar again', async () => {
+    const { result } = await editor();
+    act(() => void result.current.pick('avatar', image('a.png')));
+    failPatch = true;
+    let done = true;
+    await act(async () => {
+      done = await result.current.save();
+    });
+    expect(done).toBe(false);
+    expect(result.current.saveError).toBe("Couldn't save your profile. Try again.");
+    expect(upload.calls).toEqual([{ name: 'a.png', resourceType: 'USER_AVATAR' }]);
+    expect(patches).toEqual([{ avatar: 'file-a.png' }]);
+
+    failPatch = false;
+    await act(async () => {
+      done = await result.current.save();
+    });
+    expect(done).toBe(true);
+    expect(upload.calls).toEqual([{ name: 'a.png', resourceType: 'USER_AVATAR' }]);
+    expect(patches).toEqual([{ avatar: 'file-a.png' }, { avatar: 'file-a.png' }]);
+  });
+
+  it('a retry after a failed banner upload uploads the avatar once and the banner twice', async () => {
+    const { result } = await editor();
+    act(() => void result.current.pick('avatar', image('a.png')));
+    act(() => void result.current.pick('banner', image('b.png')));
+    upload.failOn = 'b.png';
+    let done = true;
+    await act(async () => {
+      done = await result.current.save();
+    });
+    expect(done).toBe(false);
+    expect(result.current.saveError).toBe("Couldn't upload your picture. Try again.");
+    expect(patches).toEqual([]);
+    expect(upload.calls.map((call) => call.name)).toEqual(['a.png', 'b.png']);
+
+    upload.failOn = null;
+    await act(async () => {
+      done = await result.current.save();
+    });
+    expect(done).toBe(true);
+    expect(upload.calls.map((call) => call.name)).toEqual(['a.png', 'b.png', 'b.png']);
+    expect(patches).toEqual([{ avatar: 'file-a.png', banner: 'file-b.png' }]);
+  });
+
+  it('a field typed back to its saved value follows the profile again', async () => {
+    stored = { ...ME, status: 'A' };
+    const { result, queryClient } = await editor();
+    expect(result.current.draft.status).toBe('A');
+
+    act(() => result.current.change('status', 'B'));
+    act(() => result.current.change('status', 'A'));
+    expect(result.current.draft.status).toBe('A');
+    expect(result.current.dirty).toBe(false);
+
+    stored = { ...stored, status: 'C' };
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+    await waitFor(() => expect(result.current.draft.status).toBe('C'));
+    expect(result.current.dirty).toBe(false);
+
+    act(() => result.current.change('bio', 'New bio'));
+    await act(async () => {
+      expect(await result.current.save()).toBe(true);
+    });
+    expect(patches).toEqual([{ bio: 'New bio' }]);
   });
 });
