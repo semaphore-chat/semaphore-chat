@@ -351,8 +351,11 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       const confirm = page.getByRole('dialog', { name: 'Delete #game-night?' });
       await expect(confirm).toContainText('Messages in it will be gone for everyone.');
       await confirm.getByRole('button', { name: 'Delete channel' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
       await expect(page.getByRole('button', { name: 'Delete #game-night' })).toHaveCount(0, EVENTUAL);
-      expect((await channelsOf(request, world.owner.token, world.c1.id)).some((channel) => channel.id === created!.id)).toBe(false);
+      await expect
+        .poll(async () => (await channelsOf(request, world.owner.token, world.c1.id)).some((channel) => channel.id === created!.id), EVENTUAL)
+        .toBe(false);
     } finally {
       await context.close();
     }
@@ -376,9 +379,12 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       expect(await channelMemberIds(request, world.owner.token, staffId)).toContain(world.member.id);
 
       await page.getByRole('button', { name: `Remove ${world.member.username}` }).click();
-      await page.getByRole('dialog', { name: `Remove ${world.member.username} from #staff?` }).getByRole('button', { name: 'Remove' }).click();
+      const confirm = page.getByRole('dialog', { name: `Remove ${world.member.username} from #staff?` });
+      await confirm.getByRole('button', { name: 'Remove' }).click();
+      // The open question hides the page from the accessibility tree: wait for it to close before reading the list.
+      await expect(confirm).toBeHidden(EVENTUAL);
       await expect(page.getByRole('button', { name: `Remove ${world.member.username}` })).toHaveCount(0, EVENTUAL);
-      expect(await channelMemberIds(request, world.owner.token, staffId)).not.toContain(world.member.id);
+      await expect.poll(() => channelMemberIds(request, world.owner.token, staffId), EVENTUAL).not.toContain(world.member.id);
     } finally {
       await context.close();
     }
