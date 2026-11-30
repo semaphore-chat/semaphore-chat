@@ -8,6 +8,7 @@ import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
@@ -103,7 +104,20 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             is RoomEvent.Connected -> send(RoomGateway.Event.Connected)
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
             is RoomEvent.Reconnected -> send(RoomGateway.Event.Reconnected)
-            is RoomEvent.Disconnected -> send(RoomGateway.Event.Disconnected(event.reason.name))
+            is RoomEvent.Disconnected -> {
+                // Nothing the room said about who is in it or who is talking outlives the room.
+                speakers.clear()
+                qualities.clear()
+                tracks.clear()
+                permissions.set(RoomGateway.Permissions(false))
+                send(
+                    RoomGateway.Event.Disconnected(
+                        event.reason.name,
+                        rejoinable = rejoinable(event.reason),
+                        serverEnded = serverMeantIt(event.reason),
+                    ),
+                )
+            }
             is RoomEvent.ParticipantConnected ->
                 send(RoomGateway.Event.ParticipantJoined(event.participant.identity?.value ?: ""))
             is RoomEvent.ParticipantDisconnected ->
@@ -146,6 +160,38 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             }
             else -> {}
         }
+    }
+
+    /**
+     * Whether a disconnect is worth rejoining: not our own leave
+     * ([DisconnectReason.CLIENT_INITIATED]), not a join that never took
+     * ([DisconnectReason.JOIN_FAILURE]), and not one of the reasons the server ends a call for
+     * good (see [serverMeantIt]).
+     */
+    private fun rejoinable(reason: DisconnectReason): Boolean = when (reason) {
+        DisconnectReason.CLIENT_INITIATED,
+        DisconnectReason.JOIN_FAILURE,
+        DisconnectReason.DUPLICATE_IDENTITY,
+        DisconnectReason.PARTICIPANT_REMOVED,
+        DisconnectReason.ROOM_DELETED,
+        DisconnectReason.ROOM_CLOSED -> false
+        else -> true
+    }
+
+    /**
+     * Whether the room decided this, not us and not the network. A kick has to stick, a deleted
+     * room is gone, and with the same user on two devices, rejoining would make them throw each
+     * other out forever. The desktop engine's `server_meant_it`
+     * (`native/crates/semaphore-media-livekit/src/engine.rs`), minus
+     * [DisconnectReason.CLIENT_INITIATED]: on Android that is our own [disconnect], which the
+     * engine tracks itself.
+     */
+    private fun serverMeantIt(reason: DisconnectReason): Boolean = when (reason) {
+        DisconnectReason.DUPLICATE_IDENTITY,
+        DisconnectReason.PARTICIPANT_REMOVED,
+        DisconnectReason.ROOM_DELETED,
+        DisconnectReason.ROOM_CLOSED -> true
+        else -> false
     }
 
     private fun send(event: RoomGateway.Event) {

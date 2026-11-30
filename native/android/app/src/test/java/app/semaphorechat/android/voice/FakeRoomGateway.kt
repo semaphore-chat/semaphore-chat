@@ -22,6 +22,10 @@ class FakeRoomGateway : RoomGateway {
 
     /** How many connects to refuse before one succeeds. */
     var failConnects = 0
+    /** How many [setMicrophoneEnabled] calls to refuse. */
+    var failMic = 0
+    /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
+    var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
     var localIdentity = "me"
     var localName = "Me"
@@ -77,19 +81,59 @@ class FakeRoomGateway : RoomGateway {
         channel.trySend(event)
     }
 
+    /**
+     * The room dropped, as the SDK reports a network loss: the gateway forgets the room before it
+     * tells anyone, exactly as [LiveKitRoomGateway] does.
+     */
+    fun drop(
+        reason: String = "network gone",
+        rejoinable: Boolean = true,
+        serverEnded: Boolean = false,
+    ) {
+        forgetRoom()
+        emit(RoomGateway.Event.Disconnected(reason, rejoinable, serverEnded))
+    }
+
+    /** What the room said about who is in it does not outlive the room. */
+    private fun forgetRoom() {
+        speaking.clear()
+    }
+
     override suspend fun connect(url: String, token: String) {
         connects += url to token
+        duringConnect?.invoke()
         if (failConnects > 0) {
             failConnects--
+            forgetRoom()
+            // The SDK reports a failed join before connect throws (Room.kt, v2.31.0).
+            emit(
+                RoomGateway.Event.Disconnected(
+                    "JOIN_FAILURE",
+                    rejoinable = false,
+                    serverEnded = false,
+                ),
+            )
             throw IllegalStateException("the room refused")
         }
     }
 
     override fun disconnect() {
         disconnects++
+        forgetRoom()
+        emit(
+            RoomGateway.Event.Disconnected(
+                "CLIENT_INITIATED",
+                rejoinable = false,
+                serverEnded = false,
+            ),
+        )
     }
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
+        if (failMic > 0) {
+            failMic--
+            throw IllegalStateException("the mic refused")
+        }
         mic += on
     }
 
@@ -117,6 +161,9 @@ class FakeCore : MediaEngineCore {
     val reports = mutableListOf<Pair<ULong, MediaReport>>()
     val tokens = mutableListOf<String>()
 
+    /** How many [voiceToken] calls to refuse, as core does when the backend is unreachable. */
+    var failTokens = 0
+
     override fun ingestMediaReport(call: ULong, report: MediaReport) {
         reports += call to report
     }
@@ -124,6 +171,10 @@ class FakeCore : MediaEngineCore {
     override suspend fun voiceToken(): String {
         val token = "token-${tokens.size + 1}"
         tokens += token
+        if (failTokens > 0) {
+            failTokens--
+            throw IllegalStateException("no token")
+        }
         return token
     }
 }

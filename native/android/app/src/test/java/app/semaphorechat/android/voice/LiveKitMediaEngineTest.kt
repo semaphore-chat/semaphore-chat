@@ -2,7 +2,9 @@
 
 package app.semaphorechat.android.voice
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -22,10 +24,22 @@ import uniffi.semaphore.ShareResolution
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveKitMediaEngineTest {
+    /** [VoiceLog] that keeps what the engine reported, so a test can assert it. */
+    private class RecordingLog : VoiceLog {
+        val messages = mutableListOf<String>()
+        val errors = mutableListOf<Throwable>()
+
+        override fun error(message: String, error: Throwable) {
+            messages += message
+            errors += error
+        }
+    }
+
     private fun kotlinx.coroutines.test.TestScope.newEngine(
         gateway: FakeRoomGateway,
         core: FakeCore,
-    ) = LiveKitMediaEngine(gateway, core, backgroundScope)
+        log: VoiceLog = RecordingLog(),
+    ) = LiveKitMediaEngine(gateway, core, backgroundScope, log)
 
     @Test
     fun connectPublishesMicUnlessMuted() = runTest {
@@ -192,7 +206,7 @@ class LiveKitMediaEngineTest {
         engine.connect("wss://livekit.example", "first", 4u)
         gateway.failConnects = 100
 
-        gateway.emit(RoomGateway.Event.Disconnected("network gone"))
+        gateway.drop()
         runCurrent()
         assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
 
@@ -220,7 +234,7 @@ class LiveKitMediaEngineTest {
         runCurrent()
         engine.connect("wss://livekit.example", "first", 5u)
         gateway.failConnects = 100
-        gateway.emit(RoomGateway.Event.Disconnected("network gone"))
+        gateway.drop()
         runCurrent()
 
         advanceTimeBy(500)
@@ -251,7 +265,7 @@ class LiveKitMediaEngineTest {
         runCurrent()
 
         gateway.failConnects = 1
-        gateway.emit(RoomGateway.Event.Disconnected("network gone"))
+        gateway.drop()
         runCurrent()
         advanceTimeBy(500)
         runCurrent()
@@ -264,6 +278,280 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertFalse(late.enabled)
         assertEquals(0.3, late.volume, 0.0001)
+    }
+
+    @Test
+    fun failedConnectDoesNotRejoin() = runTest {
+        val gateway = FakeRoomGateway().apply { failConnects = 1 }
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        try {
+            engine.connect("wss://livekit.example", "token", 1u)
+            fail("connect should have failed")
+        } catch (error: MediaException.Failed) {
+            assertEquals("the room refused", error.reason)
+        }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("a join that never took is not rejoined", 1, gateway.connects.size)
+        assertTrue("and asks core for no token", core.tokens.isEmpty())
+        assertEquals("the half-open room is left once", 1, gateway.disconnects)
+    }
+
+    @Test
+    fun aDuplicateIdentityEndsTheCallInsteadOfRejoining() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+
+        gateway.drop("DUPLICATE_IDENTITY", rejoinable = false, serverEnded = true)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("the kick sticks: one connect, ever", 1, gateway.connects.size)
+        assertTrue("and asks core for no token", core.tokens.isEmpty())
+        assertEquals(
+            MediaStatus.Disconnected("DUPLICATE_IDENTITY"),
+            core.reports.last().second.status,
+        )
+    }
+
+    @Test
+    fun aRemovedParticipantEndsTheCallInsteadOfRejoining() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+
+        gateway.drop("PARTICIPANT_REMOVED", rejoinable = false, serverEnded = true)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("the removal sticks: one connect, ever", 1, gateway.connects.size)
+        assertTrue("and asks core for no token", core.tokens.isEmpty())
+        assertEquals(
+            MediaStatus.Disconnected("PARTICIPANT_REMOVED"),
+            core.reports.last().second.status,
+        )
+    }
+
+    @Test
+    fun aServerEndedDropStopsARejoinInProgress() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+        gateway.drop()
+        runCurrent()
+        assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
+
+        gateway.drop("PARTICIPANT_REMOVED", rejoinable = false, serverEnded = true)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("no attempt after the server ended it", 1, gateway.connects.size)
+        assertTrue(core.tokens.isEmpty())
+        assertEquals(
+            MediaStatus.Disconnected("PARTICIPANT_REMOVED"),
+            core.reports.last().second.status,
+        )
+    }
+
+    @Test
+    fun aMicFailureLeavesTheEngineRunning() = runTest {
+        // The first refusal is in connect's restore, the second inside the event collector.
+        val gateway = FakeRoomGateway().apply { failMic = 2 }
+        val core = FakeCore()
+        val log = RecordingLog()
+        val engine = newEngine(gateway, core, log)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        assertEquals(
+            "the join stands though the mic failed",
+            MediaStatus.Connected,
+            core.reports.last().second.status,
+        )
+
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions(true)))
+        runCurrent()
+        gateway.addParticipant("bob", "Bob")
+        gateway.subscribe("bob")
+        runCurrent()
+
+        assertTrue(
+            "the event loop still runs after an SDK exception",
+            core.reports.last().second.participants.any { it.identity == "bob" },
+        )
+        assertEquals(
+            "what happened is logged, not swallowed",
+            listOf("the mic and audio were not restored", "a room event was not handled"),
+            log.messages,
+        )
+        assertTrue(log.errors.all { it is IllegalStateException && it.message == "the mic refused" })
+    }
+
+    @Test
+    fun cancelledConnectLeavesTheRoom() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        gateway.duringConnect = { held.await() }
+        val joining = launch { engine.connect("wss://livekit.example", "first", 1u) }
+        runCurrent()
+        assertEquals("in the room's connect", 1, gateway.connects.size)
+
+        joining.cancel()
+        joining.join()
+        runCurrent()
+
+        assertEquals("the half-open room is left", 1, gateway.disconnects)
+
+        gateway.duringConnect = null
+        engine.connect("wss://livekit.example", "second", 2u)
+        assertEquals(2, gateway.connects.size)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertEquals(2uL, core.reports.last().first)
+    }
+
+    @Test
+    fun lateClientInitiatedFromThePreviousRoomIsIgnored() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+        engine.disconnect()
+        runCurrent()
+        engine.connect("wss://livekit.example", "second", 2u)
+        runCurrent()
+
+        gateway.emit(
+            RoomGateway.Event.Disconnected(
+                "CLIENT_INITIATED",
+                rejoinable = false,
+                serverEnded = false,
+            ),
+        )
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("no rejoin for the room we already left", 2, gateway.connects.size)
+        assertTrue(core.tokens.isEmpty())
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+    }
+
+    @Test
+    fun rejoinForgetsWhoWasSpeaking() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 8u)
+        gateway.setSpeaking(setOf("me"))
+        runCurrent()
+        assertTrue(core.reports.last().second.participants.first().speaking)
+
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertFalse(
+            "the dropped room's speakers are gone",
+            core.reports.last().second.participants.first().speaking,
+        )
+
+        gateway.setSpeaking(setOf("me"))
+        runCurrent()
+        assertTrue(core.reports.last().second.participants.first().speaking)
+    }
+
+    @Test
+    fun tokenFailureBacksOffLikeAFailedAttempt() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore().apply { failTokens = 2 }
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+        gateway.drop()
+        runCurrent()
+
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("a refused token is a failed attempt", 1, gateway.connects.size)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("and the wait doubles for the next", 1, gateway.connects.size)
+        advanceTimeBy(2_000 - 1)
+        runCurrent()
+        assertEquals("the third attempt waits 2 s, not 500 ms", 1, gateway.connects.size)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertEquals("the third attempt connects", 2, gateway.connects.size)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertEquals(listOf("token-1", "token-2", "token-3"), core.tokens)
+    }
+
+    @Test
+    fun eventsAfterLeaveChangeNothing() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 7u)
+        engine.disconnect()
+        runCurrent()
+        val reports = core.reports.size
+
+        gateway.emit(RoomGateway.Event.Connected)
+        gateway.addParticipant("bob", "Bob")
+        gateway.setSpeaking(setOf("bob"))
+        gateway.emit(RoomGateway.Event.ParticipantJoined("bob"))
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("no report for a call that was left", reports, core.reports.size)
+        assertEquals(1, gateway.disconnects)
+    }
+
+    @Test
+    fun undeafenKeepsAMutedMicOffAcrossARejoin() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 3u)
+        engine.setMuted(true)
+        engine.setDeafened(true)
+        runCurrent()
+        engine.setDeafened(false)
+        runCurrent()
+
+        assertEquals("undeafen leaves a muted mic muted", false, gateway.mic.last())
+
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertEquals("and a rejoin does not publish it", false, gateway.mic.last())
     }
 
     @Test

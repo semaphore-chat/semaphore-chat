@@ -2,9 +2,14 @@
 
 package app.semaphorechat.android.voice
 
+import android.util.Log
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -26,6 +31,14 @@ interface MediaEngineCore {
     suspend fun voiceToken(): String
 }
 
+/**
+ * Where the engine says what went wrong without taking its loop down. Android's [Log] by default;
+ * a JVM test hands in its own, since the stub jar's `Log` is unimplemented off a device.
+ */
+fun interface VoiceLog {
+    fun error(message: String, error: Throwable)
+}
+
 /** [MediaEngineCore] over the generated [SemaphoreCore]. */
 class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
     override fun ingestMediaReport(call: ULong, report: MediaReport) =
@@ -39,14 +52,26 @@ class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
  * on — mute and deafen that outlive a connection, a volume per participant, and the rejoin of a
  * dropped call.
  *
- * Every state change is a [MediaReport] handed to core with the call's number. The setters run on
- * [scope], never on the caller's thread: core calls them from the UI's.
+ * Every state change is a [MediaReport] handed to core with the call's number. The setters and the
+ * room's events run one at a time on [scope]'s dispatcher, never on the caller's thread: core calls
+ * them from the UI's.
  */
 class LiveKitMediaEngine(
     private val gateway: RoomGateway,
     private val core: MediaEngineCore,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
+    private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
 ) : MediaEngineHost {
+    /**
+     * Where the engine's state lives: [scope]'s dispatcher cut down to one task at a time. The
+     * engine confines itself rather than trusting whoever built the scope to have done it.
+     */
+    private val dispatcher: CoroutineDispatcher =
+        (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher ?: Dispatchers.Default)
+            .limitedParallelism(1)
+
+    private val engineScope = CoroutineScope(scope.coroutineContext + dispatcher)
+
     private sealed interface Link {
         object Idle : Link
         object Connecting : Link
@@ -73,8 +98,16 @@ class LiveKitMediaEngine(
     private var leaving = false
 
     init {
-        scope.launch {
-            gateway.events.collect { onEvent(it) }
+        engineScope.launch {
+            gateway.events.collect { event ->
+                try {
+                    onEvent(event)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failed: Exception) {
+                    log.error("a room event was not handled", failed)
+                }
+            }
         }
     }
 
@@ -89,16 +122,23 @@ class LiveKitMediaEngine(
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
+            // A cancelled connect can still be half in the room: leave it, uncancellably.
+            withContext(NonCancellable) { runCatching { gateway.disconnect() } }
+            this@LiveKitMediaEngine.call = null
+            this@LiveKitMediaEngine.url = null
+            link = Link.Disconnected(null)
             throw cancelled
         } catch (failed: Exception) {
             rejoin?.cancel()
             rejoin = null
             link = Link.Disconnected(failed.message)
+            this@LiveKitMediaEngine.call = null
+            this@LiveKitMediaEngine.url = null
             runCatching { gateway.disconnect() }
             throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
         }
         link = Link.Connected
-        restore()
+        restoreSafely()
         publish()
     }
 
@@ -116,13 +156,28 @@ class LiveKitMediaEngine(
     /**
      * Runs [block] on the engine's dispatcher but as the caller's child, so a failure reaches
      * [connect]'s or [disconnect]'s caller instead of the engine's scope. The engine's state is
-     * only touched from this one dispatcher: inject a single-threaded one.
+     * only touched from that one-at-a-time dispatcher.
      */
     private suspend fun <T> onEngine(block: suspend () -> T): T =
-        withContext(scope.coroutineContext.minusKey(Job)) { block() }
+        withContext(dispatcher) { block() }
+
+    /**
+     * Starts [block] on the engine's dispatcher, logging an exception instead of letting it take the
+     * engine's loop down with it: one SDK failure must not stop the room's events for good.
+     */
+    private fun launchEngine(what: String, block: suspend CoroutineScope.() -> Unit): Job =
+        engineScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: Exception) {
+                log.error(what, failed)
+            }
+        }
 
     override fun setMuted(muted: Boolean) {
-        scope.launch {
+        launchEngine("the mic could not be set to $muted") {
             this@LiveKitMediaEngine.muted = muted
             syncMic()
             publish()
@@ -130,7 +185,7 @@ class LiveKitMediaEngine(
     }
 
     override fun setDeafened(deafened: Boolean) {
-        scope.launch {
+        launchEngine("the deafen could not be set to $deafened") {
             this@LiveKitMediaEngine.deafened = deafened
             syncMic()
             applyAudio()
@@ -152,14 +207,14 @@ class LiveKitMediaEngine(
     override suspend fun stopScreenShare() = Unit
 
     override fun setParticipantVolume(identity: String, percent: UInt) {
-        scope.launch {
+        launchEngine("the volume of $identity could not be set") {
             volumes[identity] = percent.coerceAtMost(200u)
             applyAudio()
         }
     }
 
     override fun setScreenShareVolume(identity: String, percent: UInt) {
-        scope.launch {
+        launchEngine("the screen-share volume of $identity could not be set") {
             screenShareVolumes[identity] = percent.coerceAtMost(200u)
             applyAudio()
         }
@@ -176,9 +231,19 @@ class LiveKitMediaEngine(
             is RoomGateway.Event.Disconnected -> {
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
-                } else if (call != null) {
+                } else if (event.rejoinable && canRejoin(event)) {
                     startRejoin()
                     return
+                } else if (event.serverEnded &&
+                    (link is Link.Connected || link is Link.Reconnecting)
+                ) {
+                    // The server ended the call: stop a rejoin in progress and stand it down. The
+                    // other non-rejoinable reasons are ours, not the server's: a CLIENT_INITIATED
+                    // from a room already left is stale, and a rejoin's own JOIN_FAILURE belongs
+                    // to the attempt that is retrying it.
+                    rejoin?.cancel()
+                    rejoin = null
+                    link = Link.Disconnected(event.reason)
                 }
             }
             is RoomGateway.Event.LocalPermissionsChanged -> syncMic()
@@ -189,6 +254,17 @@ class LiveKitMediaEngine(
     }
 
     /**
+     * Whether [event] is a drop to rejoin from: a room the call is still in, that the network took
+     * from us (not our own hang-up, not a join that never took), with no rejoin already running.
+     */
+    private fun canRejoin(event: RoomGateway.Event.Disconnected): Boolean =
+        event.rejoinable &&
+            !leaving &&
+            call != null &&
+            rejoin?.isActive != true &&
+            (link is Link.Connected || link is Link.Reconnecting)
+
+    /**
      * Waits out [Rejoin.delayMs] before every attempt, asks core for a fresh token each time, and
      * puts back the mic, the deafen and the volumes once the room takes us. Unbounded: the call
      * stays wanted until core disconnects.
@@ -197,13 +273,13 @@ class LiveKitMediaEngine(
         val url = url ?: return
         val joined = call ?: return
         rejoin?.cancel()
-        rejoin = scope.launch {
+        rejoin = launchEngine("the rejoin of call $joined stopped") {
             var attempt = 1u
             while (isActive && !leaving && call == joined) {
                 link = Link.Reconnecting(attempt)
                 publish()
                 delay(Rejoin.delayMs(attempt))
-                if (leaving || call != joined) return@launch
+                if (leaving || call != joined) return@launchEngine
                 val token = try {
                     core.voiceToken()
                 } catch (cancelled: CancellationException) {
@@ -221,9 +297,9 @@ class LiveKitMediaEngine(
                 }
                 if (connected) {
                     link = Link.Connected
-                    restore()
+                    restoreSafely()
                     publish()
-                    return@launch
+                    return@launchEngine
                 }
                 if (attempt < UInt.MAX_VALUE) attempt++
             }
@@ -257,6 +333,20 @@ class LiveKitMediaEngine(
     private suspend fun restore() {
         syncMic()
         applyAudio()
+    }
+
+    /**
+     * [restore] with the room already up: a mic the SDK refuses must not fail the join that worked
+     * or end a rejoin that succeeded.
+     */
+    private suspend fun restoreSafely() {
+        try {
+            restore()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            log.error("the mic and audio were not restored", failed)
+        }
     }
 
     private fun publish() {
@@ -321,5 +411,9 @@ class LiveKitMediaEngine(
         is Link.Reconnecting -> MediaStatus.Reconnecting(link.attempt)
         is Link.Disconnected -> MediaStatus.Disconnected(link.reason)
         is Link.Idle -> MediaStatus.Disconnected(null)
+    }
+
+    private companion object {
+        const val TAG = "SemaphoreVoice"
     }
 }
