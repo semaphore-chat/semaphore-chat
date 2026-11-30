@@ -106,10 +106,11 @@ fun chatStartLine(header: ChatHeaderModel): String =
 
 /** A conversation's avatar in its header: the other person's (with presence), or the group's stack. */
 @Composable
-internal fun DmLeading(dm: DmHeaderModel, name: String, size: AvatarSize = AvatarSize.Md) {
+internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
     val first = dm.people.firstOrNull()
     if (dm.isGroup || first == null) {
-        AvatarStack(dm.people.map { StackPerson(it.id, it.name) }, max = 2, size = AvatarSize.Sm, label = name)
+        // The row and the header show the name as text: the stack keeps it out of the merged row.
+        AvatarStack(dm.people.map { StackPerson(it.id, it.name) }, max = 2, size = AvatarSize.Sm, decorative = true)
     } else {
         Avatar(
             first.name,
@@ -329,7 +330,7 @@ private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit) {
                 size = IconSize.Md,
             )
         } else {
-            DmLeading(dm, header.name)
+            DmLeading(dm)
         }
         val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
         Column(Modifier.weight(1f)) {

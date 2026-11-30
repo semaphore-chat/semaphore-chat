@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -27,7 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.selected
@@ -68,12 +69,14 @@ fun Tabs(
     val row = modifier
         .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
         .semantics {
-            paneTitle = label
+            contentDescription = label
             selectableGroup()
         }
         .then(
             if (segmented) {
-                Modifier.clip(CircleShape).background(palette.standOutFill(on)).padding(Tokens.Space.Xs)
+                // The tab's own press area is 48 dp; with no vertical padding here the tray still
+                // draws the 48 dp it did as a 40 dp pill in 4 dp of padding.
+                Modifier.clip(CircleShape).background(palette.standOutFill(on)).padding(horizontal = Tokens.Space.Xs)
             } else {
                 Modifier.drawBehind {
                     val y = size.height - Tokens.Border.Hairline.toPx() / 2
@@ -127,12 +130,12 @@ private fun Tab(tab: TabItem, selected: Boolean, segmented: Boolean, compact: Bo
     val shape = if (segmented) CircleShape else androidx.compose.ui.graphics.RectangleShape
     Box(
         modifier = modifier
-            .height(if (segmented) Kit.density.controlSm else Kit.density.controlMd)
+            .minimumInteractiveComponentSize()
             .clearAndSetSemantics {
                 contentDescription = name
                 role = Role.Tab
                 this.selected = selected
-                if (tab.enabled) onClick { onClick(); true }
+                if (tab.enabled) onClick { onClick(); true } else disabled()
             }
             .selectable(
                 selected = selected,
@@ -141,37 +144,43 @@ private fun Tab(tab: TabItem, selected: Boolean, segmented: Boolean, compact: Bo
                 enabled = tab.enabled,
                 role = Role.Tab,
                 onClick = onClick,
-            )
-            .focusRing(interaction, shape)
-            .clip(shape)
-            .alpha(if (tab.enabled) 1f else Tokens.State.Disabled)
-            .background(background)
-            .then(
-                if (!segmented && selected) {
-                    Modifier.drawBehind {
-                        val stroke = Tokens.Border.Selected.toPx()
-                        val y = size.height - stroke / 2
-                        drawLine(palette.accent, Offset(0f, y), Offset(size.width, y), stroke)
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = if (segmented && !compact) Tokens.Space.Lg else if (segmented) Tokens.Space.Sm else Tokens.Space.Xs),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            // In an equal share the label gives way, never the count.
-            // (A weight needs a bounded row: a natural-width tab in a scrolling row has none.)
-            BasicText(
-                tab.label,
-                modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
-                style = type,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            tab.count?.let { count ->
-                BasicText(count.toString(), style = kitTextStyle(TextVariant.Tag).copy(color = ink), maxLines = 1, softWrap = false)
+        Box(
+            modifier = Modifier
+                .height(if (segmented) Kit.density.controlSm else Kit.density.controlMd)
+                .focusRing(interaction, shape)
+                .clip(shape)
+                .alpha(if (tab.enabled) 1f else Tokens.State.Disabled)
+                .background(background)
+                .then(
+                    if (!segmented && selected) {
+                        Modifier.drawBehind {
+                            val stroke = Tokens.Border.Selected.toPx()
+                            val y = size.height - stroke / 2
+                            drawLine(palette.accent, Offset(0f, y), Offset(size.width, y), stroke)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = if (segmented && !compact) Tokens.Space.Lg else if (segmented) Tokens.Space.Sm else Tokens.Space.Xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                // In an equal share the label gives way, never the count.
+                // (A weight needs a bounded row: a natural-width tab in a scrolling row has none.)
+                BasicText(
+                    tab.label,
+                    modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
+                    style = type,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                tab.count?.let { count ->
+                    BasicText(count.toString(), style = kitTextStyle(TextVariant.Tag).copy(color = ink), maxLines = 1, softWrap = false)
+                }
             }
         }
     }

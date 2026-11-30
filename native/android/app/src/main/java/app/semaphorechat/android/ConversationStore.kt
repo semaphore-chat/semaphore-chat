@@ -40,7 +40,7 @@ import uniffi.semaphore.ListOp
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.SegKind
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SendState
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.TextSeg
@@ -218,7 +218,7 @@ class RowMapper(private val rules: ChatRules) {
  */
 class ConversationStore(
     val conversation: Conversation,
-    private val core: SemaphoreCore,
+    private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     private val rules: ChatRules = ChatRules.Native,
     /**

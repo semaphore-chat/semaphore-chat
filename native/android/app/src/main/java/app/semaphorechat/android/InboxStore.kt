@@ -35,7 +35,7 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotificationList
 import uniffi.semaphore.NotificationRow
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.UserView
 
 /** A person's name as the app shows it: the display name, else the username. */
@@ -108,15 +108,17 @@ fun inboxMentions(list: NotificationList): Load<List<MentionItem>> =
     loadOf(list.state, list.rows.filter(::isMentionNotification).map(::mentionItem))
 
 /**
- * The inbox as Compose state. [counts] are read always (the dock's Inbox badge, on every screen):
- * core's unread DMs plus the mentions waiting in text channels ([SemaphoreCore.inboxMentions]),
- * never the notification count, which counts each DM's notification a second time. The lists
- * ([state]) are read only once the inbox has been shown ([watch]): reading them fetches them.
+ * The inbox as Compose state. [counts] are the dock's Inbox badge, on every screen: core's unread
+ * DMs plus the mentions waiting in text channels ([SemaphoreCoreInterface.inboxMentions]), never
+ * the notification count, which counts each DM's notification a second time. They are re-read when
+ * the session or the rail changed, or on a refresh. The lists ([state]) are read only once the
+ * inbox has been shown ([watch]), and only when the DM list or the notifications changed: reading
+ * them fetches them.
  *
- * CoreStore calls [refresh] on its collector after each burst; the reads are in memory, and a
- * StateFlow drops an equal value, so a burst that changed nothing redraws nothing.
+ * CoreStore calls [refresh] on its collector after each burst with the views the burst changed; a
+ * burst that changed none of them reads nothing, and a StateFlow drops an equal value.
  */
-class InboxStore(private val core: SemaphoreCore, private val scope: CoroutineScope) {
+class InboxStore(private val core: SemaphoreCoreInterface, private val scope: CoroutineScope) {
     private val countsState = MutableStateFlow(InboxCounts())
     private val modelState = MutableStateFlow(InboxModel())
     private val dmsState = MutableStateFlow<Map<String, DmRow>>(emptyMap())
@@ -145,8 +147,12 @@ class InboxStore(private val core: SemaphoreCore, private val scope: CoroutineSc
 
     fun setTab(tab: InboxTab) = modelState.update { it.copy(tab = tab) }
 
-    /** On CoreStore's collector: re-reads the counts, and the lists once watched. */
-    fun refresh(signedIn: Boolean, meId: String?) {
+    /**
+     * On CoreStore's collector: re-reads the counts when [counts] says they changed, and each list
+     * once watched when [dms] or [notifications] says it changed; the others keep their values.
+     * A signed-out session clears everything, whatever the flags say.
+     */
+    fun refresh(signedIn: Boolean, meId: String?, counts: Boolean, dms: Boolean, notifications: Boolean) {
         if (!signedIn) {
             watched = false
             countsState.value = InboxCounts()
@@ -154,18 +160,33 @@ class InboxStore(private val core: SemaphoreCore, private val scope: CoroutineSc
             modelState.value = InboxModel()
             return
         }
-        val rail = core.railCounts()
-        val counts = InboxCounts(directMessages = rail.dmUnread.toInt(), mentions = core.inboxMentions().toInt())
-        countsState.value = counts
+        val freshCounts = if (counts) {
+            val rail = core.railCounts()
+            InboxCounts(directMessages = rail.dmUnread.toInt(), mentions = core.inboxMentions().toInt())
+                .also { countsState.value = it }
+        } else {
+            null
+        }
         if (!watched) {
-            modelState.update { it.copy(counts = counts) }
+            freshCounts?.let { fresh -> modelState.update { it.copy(counts = fresh) } }
             return
         }
-        val dmList = core.dmList()
-        dmsState.value = dmList.rows.associateBy { it.id }
-        val dms = inboxDms(dmList, meId)
-        val mentions = inboxMentions(core.notifications())
-        modelState.update { it.copy(counts = counts, dms = dms, mentions = mentions) }
+        val freshDms = if (dms) {
+            val list = core.dmList()
+            dmsState.value = list.rows.associateBy { it.id }
+            inboxDms(list, meId)
+        } else {
+            null
+        }
+        val freshMentions = if (notifications) inboxMentions(core.notifications()) else null
+        if (freshCounts == null && freshDms == null && freshMentions == null) return
+        modelState.update {
+            it.copy(
+                counts = freshCounts ?: it.counts,
+                dms = freshDms ?: it.dms,
+                mentions = freshMentions ?: it.mentions,
+            )
+        }
     }
 
     /** A mention row was tapped: marked read (Mentions), and where it goes. */

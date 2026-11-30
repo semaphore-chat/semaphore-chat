@@ -37,7 +37,7 @@ import uniffi.semaphore.DraftMention
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
 import uniffi.semaphore.MessageDraft
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 
 /**
  * "Started typing" goes out at most this often while keys arrive: the web's `TYPING_DEBOUNCE_MS`
@@ -280,7 +280,7 @@ class ComposerStore(
     private val communityId: String?,
     /** The channel; null in a direct message, where anyone in it may post and attach. */
     private val channelId: String?,
-    private val core: SemaphoreCore,
+    private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {

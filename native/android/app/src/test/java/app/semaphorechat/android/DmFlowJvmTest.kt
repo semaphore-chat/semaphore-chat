@@ -22,6 +22,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +33,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.DmList
 import uniffi.semaphore.MessageLink
+import uniffi.semaphore.NotificationList
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
+import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.SecretStore
@@ -69,6 +77,32 @@ class DmFlowJvmTest {
 
     private object Clock : WallClock {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
+    }
+
+    /**
+     * Core with the inbox's two list reads counted; every other call is core's own. [sessions] is
+     * the burst marker: the collector reads the session on every burst it applies, whether or not
+     * the burst re-reads the inbox.
+     */
+    private class CountingCore(private val core: SemaphoreCore) : SemaphoreCoreInterface by core {
+        val dmLists = AtomicInteger()
+        val notificationLists = AtomicInteger()
+        val sessions = AtomicInteger()
+
+        override fun dmList(): DmList {
+            dmLists.incrementAndGet()
+            return core.dmList()
+        }
+
+        override fun notifications(): NotificationList {
+            notificationLists.incrementAndGet()
+            return core.notifications()
+        }
+
+        override fun session(): SessionState {
+            sessions.incrementAndGet()
+            return core.session()
+        }
     }
 
     private val timeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 15_000
@@ -201,6 +235,50 @@ class DmFlowJvmTest {
             }
             assertTrue(model.back())
             assertEquals(Route.Inbox, model.navigator.top)
+        } finally {
+            assertTrue(host.flush(2_000u))
+            pipe.close()
+            scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    /**
+     * After the inbox has its lists, a burst that only changes another view (a typing line) is not
+     * a list change: the collector reads no DM list and no notification list for it.
+     */
+    @Test
+    fun aBurstThatOnlyChangesTypingDoesNotReReadTheInboxLists() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(Files.createTempDirectory("semaphore-typing").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM typing test", "0.0.0"),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val core = host.core()
+        val counted = CountingCore(core)
+        val store = CoreStore(counted, scope, pipe.events)
+        try {
+            runBlocking { core.signIn(url, "me", "pw") }
+            store.watchInbox()
+            until("the inbox's lists") {
+                val state = store.inbox.state.value
+                (state.dms as? Load.Ready)?.value?.size == 5 && state.mentions is Load.Ready
+            }
+            val dmsBefore = counted.dmLists.get()
+            val notificationsBefore = counted.notificationLists.get()
+            val sessionsBefore = counted.sessions.get()
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Typing(Conversation.Channel("c-not-shown"))))
+            until("the collector applied the burst") { counted.sessions.get() > sessionsBefore }
+            assertEquals("a Typing change re-reads no DM list", dmsBefore, counted.dmLists.get())
+            assertEquals("a Typing change re-reads no notification list", notificationsBefore, counted.notificationLists.get())
         } finally {
             assertTrue(host.flush(2_000u))
             pipe.close()
