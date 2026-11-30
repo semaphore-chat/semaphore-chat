@@ -80,9 +80,17 @@ function useKind(params: LoungeParams): 'chat' | 'stage' | null {
   return knownVoiceChannels().has(params.channelId ?? '') ? 'stage' : null;
 }
 
+/**
+ * The kind before `useKind` has reported, without a hook: the memory's voice ids are the stage on the first render.
+ */
+function initialKind(params: LoungeParams): 'chat' | 'stage' | null {
+  return knownVoiceChannels().has(params.channelId ?? '') ? 'stage' : null;
+}
+
 const channelScreen: ChannelScreen = {
   template: 'byChannel',
   useKind,
+  initialKind,
   chat: channelChatScreen,
   stage: roomScreen,
 };

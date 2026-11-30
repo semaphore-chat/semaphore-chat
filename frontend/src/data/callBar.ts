@@ -162,8 +162,10 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
   const { revealVideoTiles, toggleScreenShare } = actions;
   const openCallView = useCallback(() => {
     navigate(callViewPath);
-    if (shell === 'classic') revealVideoTiles();
-  }, [navigate, callViewPath, shell, revealVideoTiles]);
+    // A DM call's view is the classic route, which shows the video tiles only once they are revealed; the Lounge's
+    // channel stage shows them itself.
+    if (shell === 'classic' || place?.kind === 'dm') revealVideoTiles();
+  }, [navigate, callViewPath, shell, place, revealVideoTiles]);
   const stopSharing = useCallback(() => {
     if (isScreenShareEnabled) settle('stop sharing', toggleScreenShare);
   }, [isScreenShareEnabled, toggleScreenShare]);

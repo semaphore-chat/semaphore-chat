@@ -120,12 +120,19 @@ function ScreenFrame({ choice, rootRef }: { choice: LoungeChoice; rootRef: RefOb
   const onTitle = useCallback((next: string | null) => setTitled({ choice, title: next }), [choice]);
   const routeKey = choice.route.path;
   useLayoutEffect(() => notePathname(pathname), [pathname]);
-  // A `byChannel` screen's kind, for the choice it was reported for (as the title). Until it reports, the chat.
-  const [kinds, setKinds] = useState<{ choice: LoungeChoice; kind: 'chat' | 'stage' | null } | null>(null);
-  const reportedKind = kinds !== null && kinds.choice === choice ? kinds.kind : null;
-  const onKind = useCallback((kind: 'chat' | 'stage' | null) => setKinds({ choice, kind }), [choice]);
+  // The route and the channel it shows: a new choice (every navigation and every width change) is a new object, but
+  // the kind reported for this channel still holds. Keyed by the choice, the frame fell back to the chat on every
+  // width change and remounted the room.
+  const kindKey = `${routeKey}|${choice.params.channelId ?? ''}`;
+  // A `byChannel` screen's kind, for the route and channel it was reported for. Until it reports, its first-render
+  // hint (a remembered voice channel is the room).
+  const [kinds, setKinds] = useState<{ key: string; kind: 'chat' | 'stage' | null } | null>(null);
+  const reportedKind = kinds !== null && kinds.key === kindKey ? kinds.kind : null;
+  const onKind = useCallback((kind: 'chat' | 'stage' | null) => setKinds({ key: kindKey, kind }), [kindKey]);
+  const initialKind = screen.template === 'byChannel' ? (screen.initialKind?.(choice.params) ?? null) : null;
+  const effectiveKind = reportedKind ?? initialKind;
   // The descriptor of the template that really renders, so a byChannel screen is the chat or the room.
-  const active = screen.template === 'byChannel' ? (reportedKind === 'stage' ? screen.stage : screen.chat) : screen;
+  const active = screen.template === 'byChannel' ? (effectiveKind === 'stage' ? screen.stage : screen.chat) : screen;
   const kind = active.template === 'stage' ? 'stage' : 'chat';
   // A stage's "shows the call you are in", for the choice it was reported for (as the title).
   const [shows, setShows] = useState<{ choice: LoungeChoice; value: boolean } | null>(null);

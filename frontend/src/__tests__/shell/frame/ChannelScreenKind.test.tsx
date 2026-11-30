@@ -16,6 +16,7 @@ import { BottomChromeProvider } from '../../../contexts/BottomChromeContext';
 import { IncomingCallProvider } from '../../../contexts/IncomingCallContext';
 import { RoomContext } from '../../../contexts/RoomContextDef';
 import { chooseShell } from '../../../shell/chooseShell';
+import { useWidthRange } from '../../../kit';
 import { LOUNGE_ROUTES, type LoungeRoute } from '../../../shell/loungeRoutes';
 import type { ChannelScreen, LoungeScreenProps } from '../../../shell/lounge/screen';
 import LoungeRoot from '../../../shell/lounge/LoungeRoot';
@@ -30,6 +31,8 @@ vi.mock('../../../hooks/useAppearance', () => ({
 
 /** Mounts of the shell's pieces: a kind change must keep them. */
 const pieces = vi.hoisted(() => ({ dock: 0, left: 0 }));
+/** Mounts of the two centres: the room is the same subtree across a width change, and the chat never renders first. */
+const mounts = vi.hoisted(() => ({ chat: 0, room: 0 }));
 vi.mock('../../../shell/lounge/pieces/ShellDock', async () => {
   const { useEffect: useMountEffect } = await import('react');
   return {
@@ -60,7 +63,16 @@ vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
 vi.mock('../../../shell/lounge/frame/LoungeShortcuts', () => ({ LoungeShortcuts: () => null }));
 vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
 // The room's own chunk: the descriptor loads it lazily (the same module path the shell preloads).
-vi.mock('../../../shell/lounge/screens/room/VoiceRoom', () => ({ default: () => <p>the room</p> }));
+vi.mock('../../../shell/lounge/screens/room/VoiceRoom', async () => {
+  const { useEffect: useMountEffect } = await import('react');
+  const VoiceRoom = () => {
+    useMountEffect(() => {
+      mounts.room += 1;
+    }, []);
+    return <p>the room</p>;
+  };
+  return { default: VoiceRoom };
+});
 
 /** The community's channel list, as the data layer would report it (mutable: a test changes it and re-renders). */
 const channels = vi.hoisted(() => ({
@@ -113,13 +125,19 @@ function descriptorWith(centre: ComponentType<LoungeScreenProps>): ChannelScreen
   return { ...channelScreen, chat: { ...channelScreen.chat, Centre: centre, right: null } };
 }
 
-const ChatStub = () => <p>the chat</p>;
+const ChatStub = () => {
+  React.useEffect(() => {
+    mounts.chat += 1;
+  }, []);
+  return <p>the chat</p>;
+};
 
 function Harness({ routes }: { routes: LoungeRoute[] }): React.JSX.Element {
   const { pathname } = useLocation();
+  const width = useWidthRange();
   const choice = useMemo(
-    () => chooseShell({ pathname, enabled: true, width: 'wide', routes }),
-    [pathname, routes],
+    () => chooseShell({ pathname, enabled: true, width, routes }),
+    [pathname, routes, width],
   );
   return choice.kind === 'lounge' ? <LoungeRoot choice={choice} /> : <div>classic</div>;
 }
@@ -158,6 +176,8 @@ function renderChannel(centre: ComponentType<LoungeScreenProps>) {
 beforeEach(() => {
   pieces.dock = 0;
   pieces.left = 0;
+  mounts.chat = 0;
+  mounts.room = 0;
   channels.status = 'pending';
   channels.all = undefined;
   forgetVoiceChannels();
@@ -202,10 +222,45 @@ describe('a channel route on the frame', () => {
 
   it('shows a room the shell remembers on the first render, before the list is in', async () => {
     noteVoiceChannels(['ch-1']);
-    renderChannel(channelScreen.chat.Centre!);
+    renderChannel(ChatStub);
 
     expect(await screen.findByText('the room')).toBeInTheDocument();
-    expect(screen.queryByText('Loading messages')).toBeNull();
+    expect(screen.queryByText('the chat')).toBeNull();
+    // The chat never rendered, not even for the one commit before a probe reported the kind.
+    expect(mounts).toEqual({ chat: 0, room: 1 });
+    expect(pieces).toEqual({ dock: 1, left: 1 });
+  });
+
+  it('keeps the room mounted when the shell width changes on the stage', async () => {
+    noteVoiceChannels(['ch-1']);
+    const view = renderChannel(ChatStub);
+    expect(await screen.findByText('the room')).toBeInTheDocument();
+    expect(mounts).toEqual({ chat: 0, room: 1 });
+
+    // A new choice object for the same channel: the reported kind still holds, so the room is not remounted.
+    viewport(WIDTH.compact);
+    await act(async () => view.rerender());
+    expect(screen.getByText('the room')).toBeInTheDocument();
+    expect(mounts).toEqual({ chat: 0, room: 1 });
+  });
+
+  it('a room → a text chat → the room remounts the room once, never leaving the frame', async () => {
+    noteVoiceChannels(['ch-1']);
+    channels.status = 'success';
+    channels.all = [{ id: 'ch-1', name: 'Squad Up', type: 'VOICE' }];
+    const view = renderChannel(ChatStub);
+    expect(await screen.findByText('the room')).toBeInTheDocument();
+    expect(mounts).toEqual({ chat: 0, room: 1 });
+
+    channels.all = [{ id: 'ch-1', name: 'general', type: 'TEXT' }];
+    await act(async () => view.rerender());
+    expect(await screen.findByText('the chat')).toBeInTheDocument();
+    expect(mounts).toEqual({ chat: 1, room: 1 });
+
+    channels.all = [{ id: 'ch-1', name: 'Squad Up', type: 'VOICE' }];
+    await act(async () => view.rerender());
+    expect(await screen.findByText('the room')).toBeInTheDocument();
+    expect(mounts).toEqual({ chat: 1, room: 2 });
     expect(pieces).toEqual({ dock: 1, left: 1 });
   });
 });

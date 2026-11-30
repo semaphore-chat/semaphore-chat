@@ -121,6 +121,12 @@ export interface ChannelScreen {
    * not known yet (the chat's loading rows; the frame keeps `chat` until told otherwise).
    */
   readonly useKind: (params: LoungeParams) => 'chat' | 'stage' | null;
+  /**
+   * The kind before `useKind` has reported, known without a hook (a plain function, so the frame reads it in the same
+   * render): `stage` for a voice channel it already knows, else null (the chat). The first render of a link to the call
+   * you are in is then the room, never the chat's loading rows.
+   */
+  readonly initialKind?: (params: LoungeParams) => 'chat' | 'stage' | null;
   readonly chat: ThreeIslandsScreen;
   readonly stage: StageScreen;
 }

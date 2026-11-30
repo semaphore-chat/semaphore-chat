@@ -160,6 +160,19 @@ describe('useCallBarModel: the call', () => {
     expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
+  it('Open call view in the Lounge reveals the tiles for a DM call: its view is the classic route', () => {
+    m.state = {
+      ...IN_CHANNEL,
+      contextType: VoiceSessionType.Dm,
+      currentChannelId: null,
+      currentDmGroupId: 'dm-1',
+      dmGroupName: 'Aiko',
+    };
+    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
+    expect(mockNavigate).toHaveBeenCalledWith('/direct-messages/dm-1');
+    expect(actions.revealVideoTiles).toHaveBeenCalled();
+  });
+
   it('Leave hangs up', () => {
     model().result.current!.actions.leave();
     expect(actions.leaveVoiceChannel).toHaveBeenCalled();

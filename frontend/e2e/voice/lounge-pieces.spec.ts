@@ -814,11 +814,11 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, a.channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
-    expect(tokens, 'the room you are in asks for no token').toEqual([]);
     await expectCallUntouched(a, before, 'the stage of the call you are in');
     await expectCallUntouched(b, onB, 'the stage of the call you are in (on B)');
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
+    expect(tokens, 'the room you are in asks for no token').toEqual([]);
   });
 
   test('V12: the walk — stage, chat, stage, settings, Back, then the stage at 820, 390 and 1440 px', async () => {
@@ -1035,6 +1035,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect.poll(() => state(a), { timeout: 60_000, message: 'the recovery reconnects' }).toBe('connected');
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
+    await expect.poll(() => roomLists(b, a), { timeout: 20_000, message: 'the server lists A again' }).toBe(true);
+    await waitForAudioFlow(b, a);
+    await waitForAudioFlow(a, b);
     expect(tokens, 'one token request for the recovery').toHaveLength(1);
   });
 });
