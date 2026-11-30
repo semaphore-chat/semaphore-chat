@@ -737,6 +737,6 @@ private fun ConversationChat(
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalAttachmentImages provides session.images) {
-        ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it })
+        ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
     }
 }

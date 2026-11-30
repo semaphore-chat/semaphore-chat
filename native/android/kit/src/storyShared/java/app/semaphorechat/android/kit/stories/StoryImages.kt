@@ -28,16 +28,19 @@ fun storyImage(width: Int, height: Int, a: Color, b: Color): ImageBitmap {
     return image
 }
 
-/** Pictures by file id: `img-*` load, `slow-*` stay loading, anything else fails (the file row). */
+/** Pictures by file id: `img-*` and `emoji-*` load, `slow-*` stay loading, anything else fails (the file row). */
 @Composable
 fun WithImages(content: @Composable () -> Unit) {
     val palette = Kit.palette
     val images = remember(palette) {
         val wide = storyImage(640, 360, palette.accent, palette.surface)
         val tall = storyImage(270, 480, palette.positive, palette.surface)
+        // A community emoji: a small square in a band of the accent.
+        val emoji = storyImage(64, 64, palette.accent, palette.positive)
         AttachmentImages { id, _, _ ->
             MutableStateFlow(
                 when {
+                    id.startsWith("emoji") -> ImageLoad.Ready(emoji)
                     id.startsWith("img-tall") -> ImageLoad.Ready(tall)
                     id.startsWith("img") -> ImageLoad.Ready(wide)
                     id.startsWith("slow") -> ImageLoad.Loading

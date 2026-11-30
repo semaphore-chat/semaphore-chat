@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,13 +32,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
@@ -65,6 +73,11 @@ import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.DayDivider
+import app.semaphorechat.android.kit.chat.EmojiData
+import app.semaphorechat.android.kit.chat.EmojiPicker
+import app.semaphorechat.android.kit.chat.EmojiPickerText
+import app.semaphorechat.android.kit.chat.insertText
+import app.semaphorechat.android.kit.chat.reactionKey
 import app.semaphorechat.android.kit.chat.SuggestionItem
 import app.semaphorechat.android.kit.chat.SuggestionList
 import app.semaphorechat.android.kit.chat.SuggestionLook
@@ -134,6 +147,12 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
 /** A picked file's tile in the composer's tray. */
 private val TRAY_TILE = 220.dp
 
+/** The composer's emoji panel: the keyboard's height, or this share of the screen before one is seen. */
+private val EMOJI_PANEL_FRACTION = 0.4f
+private val EMOJI_PANEL_MAX = 320.dp
+/** The least a panel keeps over the keyboard: the search field and two full rows of emoji. */
+private val EMOJI_PANEL_MIN = 180.dp
+
 /** Rows from the oldest loaded at which older ones are fetched, and from the newest for newer. */
 private const val PAGE_AHEAD = 10
 
@@ -189,12 +208,18 @@ class ChatActions(
     val onCannotReact: () -> Unit = {},
     /** The failed-action line was dismissed. */
     val onDismissProblem: () -> Unit = {},
-    /**
-     * The hook for the full emoji picker (a later PR): given, the actions sheet shows "More
-     * reactions" and calls it with the message id; null, the button is not drawn.
-     */
-    val onMoreReactions: ((String) -> Unit)? = null,
 )
+
+/**
+ * Inserts [text] at the caret of [value], replacing the selection, and puts the caret after it
+ * (the composer's emoji picker).
+ */
+fun insertAtCaret(value: TextFieldValue, text: String): TextFieldValue {
+    val length = value.text.length
+    val start = minOf(value.selection.start, value.selection.end).coerceIn(0, length)
+    val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, length)
+    return TextFieldValue(value.text.replaceRange(start, end, text), TextRange(start + text.length))
+}
 
 /**
  * A text channel on a phone (the web Lounge's `ChannelChat` at phone width): the header with Back,
@@ -218,10 +243,23 @@ fun ChatScreen(
     initialActionsFor: Long? = null,
     /** Delete's question is showing at the start (a story's). */
     initialConfirming: Boolean = false,
+    /**
+     * The emoji picker's data. Given, "More reactions" and the composer's emoji button open the
+     * picker; null (no core behind the screen), neither is drawn.
+     */
+    emoji: EmojiData? = null,
+    /** The message whose reaction picker is open at the start (a story's). */
+    initialReactFor: Long? = null,
+    /** The composer's emoji panel is open at the start (a story's). */
+    initialEmojiPanel: Boolean = false,
 ) {
     // The message whose actions are open, by its row key, and whether Delete's question shows.
     var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
     var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
+    // The message the reaction picker is for, and whether the composer's emoji panel is open.
+    var reactKey by rememberSaveable { mutableStateOf(initialReactFor) }
+    var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
+    val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionModel = actionMessage?.let { messageActions(it, chat.rights) }
     // The message went (deleted, or its window reset) or lost every action: close the sheet.
@@ -232,6 +270,9 @@ fun ChatScreen(
             confirming = false
         }
     }
+    // The same for the picker: its message went, or the reader may no longer react to it.
+    val reactStale = reactKey != null && (reactMessage?.id == null || !chat.rights.canReact || emoji == null)
+    LaunchedEffect(reactStale) { if (reactStale) reactKey = null }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -254,7 +295,17 @@ fun ChatScreen(
             TypingLine(chat.typing)
             val scope = rememberCoroutineScope()
             // Sending needs the list loaded: the pending row is what carries the text once sent.
-            ComposerArea(if (header.dm != null) "" else header.name, draft, composer, actions, ready = chat.face == ChatFace.Ready, onAttach = { onAttachingChange(true) }) {
+            ComposerArea(
+                if (header.dm != null) "" else header.name,
+                draft,
+                composer,
+                actions,
+                ready = chat.face == ChatFace.Ready,
+                onAttach = { onAttachingChange(true) },
+                emoji = emoji,
+                emojiOpen = emojiPanel,
+                onEmojiOpenChange = { emojiPanel = it },
+            ) {
                 actions.onSend()
                 // What was sent lands at the bottom: go there, as Discord does. From history the
                 // store brings the newest rows back before it sends.
@@ -273,8 +324,32 @@ fun ChatScreen(
             confirming = false
         },
         actions,
+        onMoreReactions = emoji?.let { { key -> reactKey = key } },
     )
+    ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
+    }
+}
+
+/**
+ * "More reactions": the emoji picker as a sheet (the web's `EmojiPickerSheet` titled "Add
+ * reaction"). A pick toggles that reaction on [message] (a toggle, so a reaction the reader
+ * already has is taken back) and closes the sheet, as Discord does.
+ */
+@Composable
+private fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClose: () -> Unit, actions: ChatActions) {
+    Sheet(open = emoji != null && message?.id != null, onClose = onClose, title = EmojiPickerText.ADD_REACTION) {
+        val id = message?.id
+        if (emoji == null || id == null) return@Sheet
+        // The sheet is as tall as it may be and stays so as the results change.
+        EmojiPicker(
+            emoji,
+            onPick = { cell ->
+                onClose()
+                actions.onReact(id, cell.reactionKey())
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -301,8 +376,44 @@ private fun ComposerArea(
     actions: ChatActions,
     ready: Boolean,
     onAttach: () -> Unit,
+    emoji: EmojiData?,
+    emojiOpen: Boolean,
+    onEmojiOpenChange: (Boolean) -> Unit,
     onSend: () -> Unit,
 ) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    // The keyboard's last height: an open panel takes the keyboard's place, so it is that size.
+    // Zero until a keyboard has been seen (a story, or a phone with a hardware keyboard).
+    var keyboardDp by rememberSaveable { mutableStateOf(0f) }
+    LaunchedEffect(ime, density) {
+        snapshotFlow { ime.getBottom(density) }.collect { px ->
+            if (px > 0) keyboardDp = with(density) { px.toDp().value }
+        }
+    }
+    val fieldFocus = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
+    // Whether the panel was open, and whether the field's own focus closed it (then focus is
+    // already where the reader put it).
+    var panelWasOpen by remember { mutableStateOf(false) }
+    var closedByField by remember { mutableStateOf(false) }
+    LaunchedEffect(emojiOpen) {
+        if (emojiOpen) {
+            panelWasOpen = true
+            closedByField = false
+            // The search takes the keyboard; the panel sizes itself around it.
+            panelFocus.requestFocus()
+        } else if (panelWasOpen) {
+            panelWasOpen = false
+            val restore = !closedByField
+            closedByField = false
+            if (restore) fieldFocus.requestFocus()
+        }
+    }
+    // Back closes the panel before it leaves the screen.
+    BackHandler(enabled = emojiOpen) { onEmojiOpenChange(false) }
     Column(
         Modifier.fillMaxWidth().padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
@@ -362,7 +473,41 @@ private fun ComposerArea(
                     canSend = ready && (draft.text.isNotBlank() || composer.files.isNotEmpty()),
                     onSend = onSend,
                     onAttach = onAttach.takeIf { composer.canAttach },
+                    onEmoji = emoji?.let {
+                        {
+                            if (!emojiOpen) {
+                                // The panel takes the keyboard's place, with the field still in view.
+                                keyboard?.hide()
+                                focus.clearFocus()
+                            }
+                            onEmojiOpenChange(!emojiOpen)
+                        }
+                    },
+                    emojiOpen = emojiOpen,
+                    focusRequester = fieldFocus,
+                    // Tapping the field swaps the panel for the keyboard.
+                    onFocusChanged = { focused ->
+                        if (focused) {
+                            closedByField = true
+                            onEmojiOpenChange(false)
+                        }
+                    },
                 )
+                if (emoji != null && emojiOpen) {
+                    // Discord's composer panel: it stays open while emoji are picked, each going in at
+                    // the caret; Back, or the button again, closes it. It is the keyboard's size; while
+                    // its own search has the keyboard up it keeps about two rows and the grid shrinks.
+                    val screen = LocalConfiguration.current.screenHeightDp
+                    val target = if (keyboardDp > 0f) keyboardDp.dp else minOf((screen * EMOJI_PANEL_FRACTION).dp, EMOJI_PANEL_MAX)
+                    val imeDp = with(density) { ime.getBottom(density).toDp() }
+                    val panel = if (imeDp > 0.dp) (target - imeDp).coerceAtLeast(EMOJI_PANEL_MIN) else target
+                    EmojiPicker(
+                        emoji,
+                        onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
+                        modifier = Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
+                        focusRequester = panelFocus,
+                    )
+                }
             }
         }
     }
@@ -559,6 +704,7 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
                             unavailable = !rights.canReact,
                             onUnavailable = actions.onCannotReact,
                             onToggle = { actions.onReact(message.id!!, reaction.key) },
+                            customFileId = reaction.customFileId,
                             onShowPeople = { actions.onShowPeople(message.id!!, reaction.key) },
                         )
                     }

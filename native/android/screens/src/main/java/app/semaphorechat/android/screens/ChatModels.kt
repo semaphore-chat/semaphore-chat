@@ -75,6 +75,8 @@ data class ReactionModel(
     val count: Int,
     val mine: Boolean,
     val busy: Boolean = false,
+    /** A community emoji's image (its file id), when it is known: drawn instead of [emoji]. */
+    val customFileId: String? = null,
 )
 
 /** One person in the "who reacted" list. */
@@ -88,6 +90,7 @@ data class ReactionPeopleGroup(
     val count: Int,
     val people: List<ReactionPerson>,
     val more: Int,
+    val customFileId: String? = null,
 )
 
 /** The "who reacted" sheet of a message (its groups, the asked one first). */

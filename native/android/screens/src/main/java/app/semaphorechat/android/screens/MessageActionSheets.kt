@@ -21,6 +21,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import android.os.SystemClock
@@ -41,6 +42,7 @@ import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.chat.EmojiImage
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.IconButtonVariant
 
@@ -49,7 +51,7 @@ import app.semaphorechat.android.kit.IconButtonVariant
  * reactions on top, then Copy, Pin or Unpin, See reactions and Delete, as [model] allows. Delete
  * asks first, as a second step of this sheet ([confirming]): "Delete message?" with Delete and
  * Cancel. Reply and Edit are not here yet; the full emoji picker is behind "More reactions",
- * which shows only when [ChatActions.onMoreReactions] is given.
+ * which shows only when [onMoreReactions] is given.
  */
 @Composable
 internal fun MessageActionsSheet(
@@ -59,6 +61,8 @@ internal fun MessageActionsSheet(
     onConfirmingChange: (Boolean) -> Unit,
     onClose: () -> Unit,
     actions: ChatActions,
+    /** Opens the emoji picker for this message ("More reactions"); null: the button is not drawn. */
+    onMoreReactions: ((messageKey: Long) -> Unit)? = null,
 ) {
     val open = message != null && model != null
     // Back in the question goes back to the actions, not out of the sheet.
@@ -87,7 +91,7 @@ internal fun MessageActionsSheet(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {
             if (model.canReact && id != null) {
-                QuickReactions(message, QUICK_REACTIONS, actions.onMoreReactions?.let { more -> { onClose(); more(id) } }) { emoji ->
+                QuickReactions(message, QUICK_REACTIONS, onMoreReactions?.let { more -> { onClose(); more(message.key) } }) { emoji ->
                     onClose()
                     actions.onReact(id, emoji)
                 }
@@ -191,7 +195,22 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
             if (people.groups.isEmpty()) Text("No reactions.", tone = TextTone.Secondary)
             people.groups.forEach { group ->
                 Column {
-                    Text("${group.emoji} · ${group.count}", variant = TextVariant.Section, heading = true)
+                    if (group.customFileId != null) {
+                        // The picture says nothing to a screen reader: the group is named by the emoji's name.
+                        Row(
+                            Modifier.semantics(mergeDescendants = true) {
+                                contentDescription = "${group.label}, ${group.count}"
+                                heading()
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                        ) {
+                            EmojiImage(group.customFileId, Tokens.Icon.Md, fallback = group.emoji)
+                            Text("· ${group.count}", variant = TextVariant.Section)
+                        }
+                    } else {
+                        Text("${group.emoji} · ${group.count}", variant = TextVariant.Section, heading = true)
+                    }
                     group.people.forEach { person ->
                         ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true) })
                     }
