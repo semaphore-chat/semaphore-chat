@@ -224,7 +224,7 @@ function DmHeader({
       membersLabel="Details"
       actions={
         <IconButton
-          icon="Headphones"
+          icon="Phone"
           label={inThisCall ? 'Join call' : 'Start call'}
           variant="ghost"
           disabled={!canStartCall}
