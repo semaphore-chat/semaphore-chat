@@ -184,10 +184,12 @@ export function RoomDebugSheetView({
             <Stack key={remote.identity} gap="xs">
               <Stack gap="xs" direction="row" wrap>
                 <div style={{ minWidth: 0, flex: '1 1 12rem' }}>
-                  <Text variant="bodyStrong">{remote.name}</Text>
-                  <Text variant="small" tone="secondary">
-                    <span style={{ overflowWrap: 'anywhere' }}>{remote.identity}</span>
-                  </Text>
+                  <Stack gap="xs">
+                    <Text variant="bodyStrong">{remote.name}</Text>
+                    <Text variant="small" tone="secondary">
+                      <span style={{ overflowWrap: 'anywhere' }}>{remote.identity}</span>
+                    </Text>
+                  </Stack>
                 </div>
                 <Button
                   variant="soft"
