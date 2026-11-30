@@ -104,12 +104,12 @@ class VoiceStoreTest {
             return accepts
         }
 
-        override fun stop() {
+        override suspend fun stop() {
             log += "stop"
             stops++
         }
 
-        override fun updateMuted(muted: Boolean) {
+        override suspend fun updateMuted(muted: Boolean) {
             updates += muted
         }
 
@@ -237,13 +237,34 @@ class VoiceStoreTest {
 
     @Test
     fun theSheetOffersListeningOnlyWhenTheSystemWillNotAskAgain() {
-        assertFalse("first time: not asked yet", firstTime.micDenied)
+        assertFalse("first time", firstTime.micDenied)
         assertTrue(neverAsk.micDenied)
         assertFalse("granted", allGranted.micDenied)
-        assertFalse("asked, refused once: the dialog can show again", micPermanentlyDenied(micGranted = false, asked = true, showRationale = true))
-        assertFalse("never asked: the rationale flag is false too", micPermanentlyDenied(micGranted = false, asked = false, showRationale = false))
-        assertTrue(micPermanentlyDenied(micGranted = false, asked = true, showRationale = false))
-        assertFalse(micPermanentlyDenied(micGranted = true, asked = true, showRationale = false))
+    }
+
+    @Test
+    fun theDenialStateMovesOnRequestAndAnswer() {
+        val fresh = MicDenial()
+        assertEquals("a request while granted is not an ask", fresh, micDenialOnRequest(fresh, micGranted = true))
+        val asked = micDenialOnRequest(fresh, micGranted = false)
+        assertEquals(MicDenial(asked = true), asked)
+        // First refusal: the system can show the dialog again (rationale true), or the user
+        // dismissed it with Back on Android 11+ (rationale still true): not permanent.
+        assertEquals(asked, micDenialOnAnswer(asked, micGranted = false, showRationale = true))
+        // Refused with no rationale left: permanent.
+        assertEquals(MicDenial(asked = true, permanent = true), micDenialOnAnswer(asked, micGranted = false, showRationale = false))
+        // An answer with no request of ours (never asked) cannot make it permanent.
+        assertEquals(fresh, micDenialOnAnswer(fresh, micGranted = false, showRationale = false))
+        // Granted clears it, even from permanent (the user allowed it in Settings).
+        assertEquals(fresh, micDenialOnAnswer(MicDenial(asked = true, permanent = true), micGranted = true, showRationale = false))
+    }
+
+    @Test
+    fun theMicButtonMutesAsksOrOpensSettings() {
+        assertEquals(MicButtonAction.Mute, micButtonAction(micAllowed = true, permanentlyDenied = false))
+        assertEquals(MicButtonAction.Mute, micButtonAction(micAllowed = true, permanentlyDenied = true))
+        assertEquals(MicButtonAction.Ask, micButtonAction(micAllowed = false, permanentlyDenied = false))
+        assertEquals("never a dead button: Settings", MicButtonAction.OpenSettings, micButtonAction(micAllowed = false, permanentlyDenied = true))
     }
 
     @Test

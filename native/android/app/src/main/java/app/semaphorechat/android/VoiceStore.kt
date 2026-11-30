@@ -23,8 +23,6 @@ import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.AudioOutputs
 import java.text.DateFormat
 import java.util.Date
-import android.os.Handler
-import android.os.Looper
 import app.semaphorechat.android.kit.UiDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -98,9 +96,9 @@ interface CallPlatform {
     /** Starts the service and returns whether a start was issued (Android may refuse one). */
     suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean
 
-    fun stop()
+    suspend fun stop()
 
-    fun updateMuted(muted: Boolean)
+    suspend fun updateMuted(muted: Boolean)
 
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
@@ -109,8 +107,8 @@ interface CallPlatform {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
             override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean) = false
-            override fun stop() = Unit
-            override fun updateMuted(muted: Boolean) = Unit
+            override suspend fun stop() = Unit
+            override suspend fun updateMuted(muted: Boolean) = Unit
             override val micDowngraded: StateFlow<Boolean> = MutableStateFlow(false)
         }
     }
@@ -118,20 +116,15 @@ interface CallPlatform {
 
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
-    private val main = Handler(Looper.getMainLooper())
-
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean =
         withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted) }
 
-    // Posted in order with the start above: both run on the main looper.
-    override fun stop() = onMain { CallService.stop(context) }
+    // All three go through the main thread one at a time (the store awaits each), so a start, a
+    // stop and a mute update cannot reorder.
+    override suspend fun stop() = withContext(UiDispatcher) { CallService.stop(context) }
 
-    override fun updateMuted(muted: Boolean) = onMain { CallService.update(context, muted) }
-
-    private fun onMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
-    }
+    override suspend fun updateMuted(muted: Boolean) = withContext(UiDispatcher) { CallService.update(context, muted) }
 
     override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
 }
@@ -198,11 +191,33 @@ data class VoicePermissionState(
 }
 
 /**
- * Whether the system will no longer show the microphone dialog: the app asked before
- * ([asked], kept in prefs) and `shouldShowRequestPermissionRationale` is false now.
+ * What the app remembers about refused microphone requests, kept in prefs. [asked]: a request was
+ * made while the mic was not granted. [permanent]: the system showed its dialog (or would not)
+ * and `shouldShowRequestPermissionRationale` was false right after the refusal, so it will not
+ * ask again. Dismissing the dialog with Back is not that, so it does not set [permanent].
  */
-fun micPermanentlyDenied(micGranted: Boolean, asked: Boolean, showRationale: Boolean): Boolean =
-    !micGranted && asked && !showRationale
+data class MicDenial(val asked: Boolean = false, val permanent: Boolean = false)
+
+/** The app is about to request the mic: only a request made while it is not granted counts as asked. */
+fun micDenialOnRequest(state: MicDenial, micGranted: Boolean): MicDenial =
+    if (micGranted) state else state.copy(asked = true)
+
+/** The dialog answered. Granted clears everything; a refusal with no rationale left is permanent. */
+fun micDenialOnAnswer(state: MicDenial, micGranted: Boolean, showRationale: Boolean): MicDenial = when {
+    micGranted -> MicDenial()
+    state.asked && !showRationale -> state.copy(permanent = true)
+    else -> state
+}
+
+/** What the mic button of a call does. */
+enum class MicButtonAction { Mute, Ask, OpenSettings }
+
+/** A call with a mic mutes; one without asks, or points to Settings when the system will not ask. */
+fun micButtonAction(micAllowed: Boolean, permanentlyDenied: Boolean): MicButtonAction = when {
+    micAllowed -> MicButtonAction.Mute
+    permanentlyDenied -> MicButtonAction.OpenSettings
+    else -> MicButtonAction.Ask
+}
 
 /** What a join button press does. */
 sealed interface VoiceJoinDecision {
@@ -662,7 +677,7 @@ class VoiceStore(
     }
 
     /** Stops [CallService] once: a call ending sees several reads, and it stops once. */
-    private fun stopService() {
+    private suspend fun stopService() {
         deferredStart = null
         if (!serviceUp) return
         serviceUp = false
@@ -673,7 +688,7 @@ class VoiceStore(
      * Reads core's view, the call in it and the call that ended, and stops the service once no
      * call is up. The notification follows the mute core holds.
      */
-    private fun refresh() {
+    private suspend fun refresh() {
         val view = core.view()
         val communityId = currentRoom?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }

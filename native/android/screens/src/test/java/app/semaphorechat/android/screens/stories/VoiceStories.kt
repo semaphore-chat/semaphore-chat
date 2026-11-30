@@ -19,6 +19,7 @@ import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinMode
+import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
@@ -111,6 +112,15 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-prejoin-mic-denied") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, micDenied = true, elsewhere = "Gaming"))
+    },
+    Story("screen-voice-mic-settings-sheet") {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(Tokens.Space.Lg)) { Text("The call under the sheet") }
+            MicSettingsSheet(open = true, onOpenSettings = none, onClose = none)
+        }
+    },
+    Story("screen-voice-call-listen-only-allow-mic") {
+        Call(call(people = CLEAN(4)).copy(muted = true, micAllowed = false))
     },
     Story("screen-voice-prejoin-timed-out") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.ListenOnly, timedOutUntil = "6:12 PM"))

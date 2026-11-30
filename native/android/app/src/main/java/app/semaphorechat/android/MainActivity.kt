@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,6 +68,7 @@ import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
@@ -224,22 +226,29 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         // A request made only for Bluetooth leaves the microphone out of the result: read the
         // device rather than the map.
-        voice.permissionResult(context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true)
+        val mic = context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true
+        val rationale = context.findActivity()?.shouldShowRequestPermissionRationale(VOICE_RECORD_AUDIO) == true
+        VoicePermissionPrefs.update(context) { micDenialOnAnswer(it, mic, rationale) }
+        voice.permissionResult(mic)
     }
     val askPermissions = {
-        VoicePermissionPrefs.markAsked(context)
+        VoicePermissionPrefs.update(context) { micDenialOnRequest(it, context.voiceMicGranted()) }
         permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
     }
+    // The mic is off for good: the way on is the app's page in Settings.
+    var micSettingsOpen by rememberSaveable { mutableStateOf(false) }
     val onJoin: (Boolean) -> Unit = { muted ->
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
-        if (call?.micAllowed == false) {
-            voice.requestMic()
-            askPermissions()
-        } else {
-            voice.toggleMute()
+        when (micButtonAction(call?.micAllowed != false, context.voicePermissionState().permanentlyDenied)) {
+            MicButtonAction.Mute -> voice.toggleMute()
+            MicButtonAction.OpenSettings -> micSettingsOpen = true
+            MicButtonAction.Ask -> {
+                voice.requestMic()
+                askPermissions()
+            }
         }
     }
     var audioOpen by remember { mutableStateOf(false) }
@@ -362,8 +371,16 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     Sheet(open = prejoin != null, onClose = voice::dismissPrejoin, title = prejoin?.roomName.orEmpty()) {
         joinError?.let { Alert(AlertSeverity.Danger, it, onClose = voice::dismissJoinError) }
-        prejoin?.let { PrejoinContent(it, onJoin = onJoin) }
+        prejoin?.let { PrejoinContent(it, onJoin = onJoin, onOpenSettings = { openAppSettings(context) }) }
     }
+    MicSettingsSheet(
+        open = micSettingsOpen,
+        onOpenSettings = {
+            micSettingsOpen = false
+            openAppSettings(context)
+        },
+        onClose = { micSettingsOpen = false },
+    )
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
@@ -374,8 +391,9 @@ private fun Context.voiceMicGranted(): Boolean =
 private fun Context.voicePermissionState(): VoicePermissionState {
     val mic = voiceMicGranted()
     val bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    val rationale = findActivity()?.shouldShowRequestPermissionRationale(VOICE_RECORD_AUDIO) == true
-    return VoicePermissionState(mic, bluetooth, micPermanentlyDenied(mic, VoicePermissionPrefs.asked(this), rationale))
+    // Granted clears what was remembered about refusals.
+    val denial = if (mic) VoicePermissionPrefs.update(this) { micDenialOnAnswer(it, true, false) } else VoicePermissionPrefs.load(this)
+    return VoicePermissionState(mic, bluetooth, !mic && denial.permanent)
 }
 
 private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
@@ -384,16 +402,34 @@ private tailrec fun Context.findActivity(): android.app.Activity? = when (this) 
     else -> null
 }
 
-/** Whether the app has asked for the microphone before: with the rationale flag, "never ask again". */
+/** The app's page in Settings, where the microphone can be allowed once the system stops asking. */
+private fun openAppSettings(context: Context) {
+    try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: ActivityNotFoundException) {
+        // No Settings app: nothing to open.
+    }
+}
+
+/** [MicDenial] in prefs (see its transitions in VoiceStore.kt). */
 private object VoicePermissionPrefs {
     private const val FILE = "voice_permissions"
     private const val ASKED = "mic_asked"
+    private const val PERMANENT = "permanently_denied"
 
-    fun asked(context: Context): Boolean =
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(ASKED, false)
+    fun load(context: Context): MicDenial {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return MicDenial(prefs.getBoolean(ASKED, false), prefs.getBoolean(PERMANENT, false))
+    }
 
-    fun markAsked(context: Context) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(ASKED, true).apply()
+    fun update(context: Context, change: (MicDenial) -> MicDenial): MicDenial {
+        val next = change(load(context))
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(ASKED, next.asked).putBoolean(PERMANENT, next.permanent).apply()
+        return next
     }
 }
 
