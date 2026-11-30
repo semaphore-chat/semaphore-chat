@@ -72,6 +72,9 @@ vi.mock('../../../shell/lounge/pieces/call/ShellCall', async () => {
     },
   };
 });
+vi.mock('../../../shell/lounge/pieces/call/VoiceDebugHost', () => ({
+  VoiceDebugHost: () => <div data-testid="voice-debug-host" />,
+}));
 vi.mock('../../../shell/lounge/pieces/community/UserCard', () => ({ UserCardConnected: () => <p>your card</p> }));
 vi.mock('../../../shell/lounge/pieces/AllCommunitiesSheet', () => ({ AllCommunitiesSheetConnected: () => null }));
 vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
@@ -388,6 +391,35 @@ describe('ThreeIslandsFrame: the stage template', () => {
     ['wide', WIDTH.wide],
     ['compact', WIDTH.compact],
     ['phone', WIDTH.phone],
+  ])("at %s, a conversation showing its call inline (a DM call): its controls replace the call bar, and hiding the call brings it back", (_name, width) => {
+    mockViewport(width);
+    const inline = { shown: true };
+    const dmScreen: ThreeIslandsScreen = {
+      ...chatScreen,
+      right: null,
+      Centre: () => (
+        <>
+          <h1>aiko</h1>
+          {inline.shown && <RoomControls />}
+        </>
+      ),
+      useTitle: () => 'aiko',
+    };
+    const { rerender } = renderWithProviders(wrap(frame(dmScreen, false, 'ch-1', 'aiko')));
+    expect(screen.getByRole('button', { name: 'Leave' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deafen' })).toBeNull();
+    expect(document.querySelector('[data-slot="call-bar"]')).toBeNull();
+
+    // Hidden: the call's controls no longer stand in for the bar.
+    inline.shown = false;
+    rerender(wrap(frame({ ...dmScreen }, false, 'ch-1', 'aiko')));
+    expect(screen.getByRole('button', { name: 'Deafen' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['wide', WIDTH.wide],
+    ['compact', WIDTH.compact],
+    ['phone', WIDTH.phone],
   ])("at %s, your call's room with its controls mounted: they replace the call bar", (_name, width) => {
     mockViewport(width);
     renderWithProviders(wrap(frame(stageScreen, true)));
@@ -478,5 +510,45 @@ describe('ThreeIslandsFrame: the stage template', () => {
     expect(shortcuts.props[shortcuts.props.length - 1]).toEqual({ communityId: 'c-1', channelId: 'ch-1' });
     rerender(wrap(frame(stageScreen, false)));
     expect(shortcuts.props[shortcuts.props.length - 1]).toEqual({ communityId: 'c-1', channelId: null });
+  });
+
+  it("the voice debug host follows the call: one on your call's stage, none in a room that is not your call", () => {
+    mockViewport(WIDTH.wide);
+    const { rerender } = renderWithProviders(wrap(frame(stageScreen, true)));
+    expect(screen.getAllByTestId('voice-debug-host')).toHaveLength(1);
+    rerender(wrap(frame(stageScreen, false)));
+    expect(screen.queryByTestId('voice-debug-host')).toBeNull();
+  });
+
+  it("at wide, an inline call has one voice debug host, and it goes when the call does: none while the call is ending", () => {
+    mockViewport(WIDTH.wide);
+    const inline = { shown: true };
+    const dmScreen: ThreeIslandsScreen = {
+      ...chatScreen,
+      right: null,
+      Centre: () => (
+        <>
+          <h1>aiko</h1>
+          {inline.shown && <RoomControls />}
+        </>
+      ),
+      useTitle: () => 'aiko',
+    };
+    const { rerender } = renderWithProviders(wrap(frame(dmScreen, false, 'ch-1', 'aiko')));
+    expect(screen.getAllByTestId('voice-debug-host')).toHaveLength(1);
+
+    // The call is on its way out: its controls are still mounted, and the call slot is already gone.
+    call.shown = false;
+    rerender(wrap(frame({ ...dmScreen }, false, 'ch-1', 'aiko')));
+    expect(screen.queryByTestId('voice-debug-host')).toBeNull();
+
+    call.shown = true;
+    rerender(wrap(frame({ ...dmScreen }, false, 'ch-1', 'aiko')));
+    expect(screen.getAllByTestId('voice-debug-host')).toHaveLength(1);
+
+    // Hidden: its controls go, and the host with them (the call bar is back).
+    inline.shown = false;
+    rerender(wrap(frame({ ...dmScreen }, false, 'ch-1', 'aiko')));
+    expect(screen.queryByTestId('voice-debug-host')).toBeNull();
   });
 });

@@ -15,12 +15,18 @@
  * The conversation's call is read headlessly (`useDmCall`): the header offers voice and video joins, reading
  * Join call (Join with video) while someone else is in it or it rings, and under the header the prompt says
  * whose call you can join, who is calling, or that your own is coming back (design C4 V3). Joining from this
- * screen is allowed while you are in another call: the join moves you. A call you are in stays the old shell's
- * (`chooseShell`'s `callDmGroupId`): only the old page shows its video, so this screen is shown when the call is
- * elsewhere (or there is none).
+ * screen is allowed while you are in another call: the join moves you.
+ *
+ * While you are in this DM's call (or joining it), the call sits inline at the top of the conversation (C4 V3d,
+ * `DmInlineCall` in the ChatPane `call` slot): split with the chat by default (full size on a phone), made full size
+ * or hidden from its header row. The size is this visit's; the split's ratio is saved (`useDmStageRatio`, the old
+ * DM page's key). While the call is shown its controls stand in for the frame's call bar, and the header's call
+ * buttons make way for them; hidden, the bar comes back and the header offers "Show the call" (as does the bar's
+ * Open call view, by navigating here with `showCall` state).
  */
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
-import { useNavigate } from 'react-router-dom';
+import type { ChatPaneCallSize } from '../../../kit';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Avatar,
@@ -44,6 +50,7 @@ import { useReplyAndEdit } from '../../../data/chat/useReplyAndEdit';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
+import { useDmStageRatio } from '../../../data/dmStageRatio';
 import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
 import { useBulkPresence } from '../../../data/members';
 import { useTouchFirst } from '../../../data/touchFirst';
@@ -66,6 +73,7 @@ import { useLoungeLinks } from '../links';
 import { useScreenChrome, type LoungeParams, type LoungeScreenProps, type ThreeIslandsScreen } from '../screen';
 import { DmMembersIsland } from '../pieces/DmMembersIsland';
 import { DmCallPrompt } from './room/DmCallPrompt';
+import { DmInlineCall } from './room/DmInlineCall';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatList } from './chat/ChatList';
 import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
@@ -154,10 +162,18 @@ function DmHeader({
   onBack,
   onShowMembers,
   membersShown,
+  inlineCall = null,
+  onShowCall,
 }: {
   dmGroupId: string;
   call: DmCall;
   onCall: (press: () => Promise<DmCallOutcome>) => void;
+  /**
+   * This DM's call is in the conversation: `shown` leaves the call buttons out (the call's own controls are on
+   * screen), `hidden` offers "Show the call" in their place. Null: no call here, the start and join buttons.
+   */
+  inlineCall?: 'shown' | 'hidden' | null;
+  onShowCall?: () => void;
   onBack?: () => void;
   onShowMembers?: () => void;
   membersShown?: boolean;
@@ -224,7 +240,9 @@ function DmHeader({
       backLabel="Back to the inbox"
       membersLabel="Details"
       actions={
-        unavailable ? undefined : (
+        unavailable || inlineCall === 'shown' ? undefined : inlineCall === 'hidden' ? (
+          <IconButton icon="ChevronDown" label="Show the call" variant="ghost" onClick={onShowCall} />
+        ) : (
           <Stack direction="row" gap="xs">
             {call.elsewhere !== null && (
               <span id={elsewhereHintId} style={visuallyHidden}>
@@ -261,11 +279,23 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const range = useWidthRange();
   const drop = useComposerDrop();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const links = useLoungeLinks();
   const openProfile = useContext(UserProfileContext)?.openProfile;
   const toasts = useToasts();
   const call = useDmCall(dmGroupId);
+  // The call inline: in this DM's call, joining it, or a join pressed here still on its way.
+  const callHere = call.mode === 'inCall' || call.mode === 'joining' || call.pending;
+  const defaultCallSize: ChatPaneCallSize = range === 'phone' ? 'full' : 'split';
+  const [callSize, setCallSize] = useState<ChatPaneCallSize>(defaultCallSize);
+  // A call that leaves the conversation takes its size with it: the next one starts at the default.
+  const [sizedCall, setSizedCall] = useState(callHere);
+  if (sizedCall !== callHere) {
+    setSizedCall(callHere);
+    if (!callHere) setCallSize(defaultCallSize);
+  }
+  const [callRatio, saveCallRatio] = useDmStageRatio();
   const onCall = useCallback(
     async (press: () => Promise<DmCallOutcome>) => {
       try {
@@ -534,12 +564,36 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       />
     );
 
+  const showCall = useCallback(() => setCallSize(range === 'phone' ? 'full' : 'split'), [range]);
+  // Open call view on the call bar brings the reader here with `showCall`: the same conversation, so nothing
+  // remounts and the call may be hidden here; this shows it again (split, or full on a phone).
+  const showCallRef = useRef(showCall);
+  showCallRef.current = showCall;
+  const callHereRef = useRef(callHere);
+  callHereRef.current = callHere;
+  const showCallRequested = (location.state as { showCall?: boolean } | null)?.showCall === true;
+  useEffect(() => {
+    if (showCallRequested && callHereRef.current) showCallRef.current();
+  }, [location.key, showCallRequested]);
+  const callName = getDmHeaderName(group, conversation.me) ?? 'Call';
+  const inlineCall = callHere ? (
+    <DmInlineCall
+      dmGroupId={dmGroupId}
+      name={callName}
+      size={callSize}
+      onSize={setCallSize}
+      joining={call.pending && call.mode !== 'inCall'}
+    />
+  ) : undefined;
+
   const header = (
     <Stack gap="sm">
       <DmHeader
         dmGroupId={dmGroupId}
         call={call}
         onCall={onCall}
+        inlineCall={callHere ? (callSize === 'hidden' ? 'hidden' : 'shown') : null}
+        onShowCall={showCall}
         {...(onBack ? { onBack } : {})}
         {...(group === undefined || face === 'gone' || face === 'noAccess' ? {} : { onShowMembers: onMembers })}
         {...(membersShown === undefined ? {} : { membersShown })}
@@ -552,6 +606,10 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     <ChatRowContext value={shared}>
       <ChatPane
         header={header}
+        call={inlineCall}
+        callSize={callSize}
+        {...(callRatio === undefined ? {} : { callRatio })}
+        onCallRatio={saveCallRatio}
         state={state}
         list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} /> : undefined}
         typing={<TypingLine names={typingNames} />}

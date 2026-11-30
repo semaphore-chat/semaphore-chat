@@ -227,7 +227,7 @@ describe('ShellCall: the controls are the classic bar functions', () => {
     // The room's row is the control, at every width.
     expect(screen.queryByRole('button', { name: 'Open call view' })).toBeNull();
     click('Open call view, Squad Up');
-    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
+    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
     expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
@@ -413,7 +413,7 @@ describe('ShellCall: the call surface', () => {
     ]);
     expect(screen.getAllByText('1 screen shared · 5 cameras on').length).toBeGreaterThan(0);
     click('See all in the call view');
-    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
+    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
     // The Lounge's call view is the room on the stage: nothing to reveal on a classic stage.
     expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });

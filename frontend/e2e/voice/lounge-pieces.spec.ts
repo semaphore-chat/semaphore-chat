@@ -63,9 +63,19 @@
  *        token request, and an enabled Join never shows while it joins;
  *   V26. a failed card join shows the notice once on the stage's pre-join; Retry joins.
  *   V27. B is in a DM call; A opens the conversation in the Lounge, sees who is in it and joins: connected, audio both
- *        ways, the old shell's conversation taking over while the call runs.
+ *        ways, the call inline in the Lounge's conversation (C4 V3d).
  *   V28. A starts the call from the Lounge's conversation; the ring reaches B in the Lounge elsewhere, and the
- *        banner's Join lands on the conversation and connects.
+ *        banner's Join lands on the conversation and connects, the call inline there.
+ *   V29. a 1:1 at 1440: A starts the call and sees B's absent tile "Calling…"; B's banner Join brings B in: B's live
+ *        tile on A, audio both ways, the inline call's controls in place of the frame's call bar, no soundboard.
+ *   V30. the inline call's size: the separator's ratio is saved under semaphore_dm_stage_ratio and comes back on the
+ *        next visit; full size hides the chat; hidden brings the frame's call bar back and "Show the call" the split.
+ *   V31. B shares a screen: it is the focus of A's inline stage and decodes; A goes elsewhere in the Lounge (the call
+ *        bar and its surface), Open call view returns to the conversation's inline call; Ctrl+Shift+D opens the
+ *        voice debug sheet on the conversation.
+ *   V32. a group DM at 390: A starts the call (full size on a phone), B and C read "Calling…"; C declines from the
+ *        banner and C's tile reads "Not in the call" at once while B still rings; the phone's controls mute and
+ *        leave.
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
@@ -1754,8 +1764,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await a.page.getByRole('button', { name: 'Join call' }).last().click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A joins the DM call' }).toBe('connected');
     a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
-    // The old shell's conversation takes over while the call runs (V3d gives the Lounge its stage).
-    await expect(shell(a.page)).toHaveCount(0, { timeout: 20_000 });
+    // The call is inline in the Lounge's conversation (C4 V3d): the shell stays.
+    await expect(shell(a.page)).toBeAttached();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(a.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`));
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
@@ -1787,8 +1798,259 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(b.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`), { timeout: 20_000 });
     await expect.poll(() => state(b), { timeout: 30_000, message: 'B joins from the banner' }).toBe('connected');
     b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
-    await expect(shell(b.page)).toHaveCount(0, { timeout: 20_000 });
+    // The call is inline in B's Lounge conversation (C4 V3d).
+    await expect(shell(b.page)).toBeAttached();
+    await expect(roomControls(b.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
+  });
+
+  /** The inline call's stage in the conversation (the room's stage element, inside the conversation's main). */
+  const inlineStage = (page: Page) => page.getByTestId('lounge-room-stage');
+
+  /**
+   * `tagCall` for a DM call: a DM publishes no soundboard track, so once audio flows from `remote` (its mic's <audio>
+   * element is in place) the Room and the <audio> elements are tagged for `expectCallUntouched`.
+   */
+  async function tagDmCall(p: Participant, remote: Participant): Promise<{ gum: number; audioCount: number }> {
+    await waitForAudioFlow(p, remote);
+    // The mic half of `waitForRemoteAudioElements` (a DM has no soundboard): the element the mic renders must be
+    // in the document before it is tagged, or the late, correct one looks re-created.
+    await expect
+      .poll(
+        () =>
+          p.page.evaluate((id) => {
+            type Pub = { source: string; track?: { attachedElements: HTMLMediaElement[] } };
+            const room = window.__lkRoom as unknown as {
+              remoteParticipants: Map<string, { identity: string; audioTrackPublications: Map<string, Pub> }>;
+            } | null;
+            let mic = -1;
+            room?.remoteParticipants.forEach((participant) => {
+              if (participant.identity !== id) return;
+              participant.audioTrackPublications.forEach((pub) => {
+                if (pub.source !== 'microphone') return;
+                mic = pub.track ? pub.track.attachedElements.filter((el) => el.isConnected).length : 0;
+              });
+            });
+            return mic;
+          }, remote.identity),
+        { ...POLL, message: `${p.name} never rendered an <audio> for ${remote.name}'s mic` },
+      )
+      .toBeGreaterThan(0);
+    await expect
+      .poll(() => p.page.evaluate(() => document.querySelectorAll('audio').length), POLL)
+      .toBeGreaterThan(0);
+    return p.page.evaluate(() => {
+      (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'shell-switch';
+      window.__probeAudios = Array.from(document.querySelectorAll('audio'));
+      return { gum: window.__gumCount ?? -1, audioCount: window.__probeAudios.length };
+    });
+  }
+
+  /**
+   * A starts a 1:1 call with B from the Lounge's conversation at `width`; B, in the Lounge elsewhere, answers from
+   * the banner. Both end on the conversation with the call inline.
+   */
+  async function startAndAnswerDmCall(width: number): Promise<string> {
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchA();
+    const dmGroupId = await dmWith(a, TEST_USER_2.username);
+    await b.page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(b.page, await testCommunityId(b));
+    await expect(fixture(b.page)).toBeVisible();
+
+    await a.page.setViewportSize({ width, height: 900 });
+    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
+    await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+
+    const banner = b.page.getByRole('status').filter({ hasText: /is calling/ }).first();
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    await banner.getByRole('button', { name: 'Join' }).click();
+    await expect.poll(() => state(b), { timeout: 30_000, message: 'B joins from the banner' }).toBe('connected');
+    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    return dmGroupId;
+  }
+
+  test('V29: a 1:1 in the Lounge: "Calling…" until B answers, then B on the inline stage, audio both ways, no call bar', async () => {
+    test.setTimeout(240_000);
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchA();
+    const dmGroupId = await dmWith(a, TEST_USER_2.username);
+    await b.page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(b.page, await testCommunityId(b));
+    await expect(fixture(b.page)).toBeVisible();
+
+    await a.page.setViewportSize({ width: 1440, height: 900 });
+    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
+    await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
+    a.identity = await a.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+
+    // Inline, in the Lounge: B is an absent tile being called; the call's controls replace the frame's call bar.
+    await expect(inlineStage(a.page).getByText('Calling…')).toBeVisible({ timeout: 20_000 });
+    await expect(roomControls(a.page)).toBeVisible();
+    await expect(callBar(a.page)).toHaveCount(0);
+    await expect(a.page.getByRole('button', { name: 'Open soundboard' })).toHaveCount(0);
+    await expect(a.page.getByRole('button', { name: 'Start call', exact: true })).toHaveCount(0);
+
+    const banner = b.page.getByRole('status').filter({ hasText: /is calling/ }).first();
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    await banner.getByRole('button', { name: 'Join' }).click();
+    await expect.poll(() => state(b), { timeout: 30_000, message: 'B joins from the banner' }).toBe('connected');
+    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+
+    // B is in: no absent tile left on A, B's own inline call has A, and audio flows both ways.
+    await expect(inlineStage(a.page).getByText('Calling…')).toHaveCount(0, { timeout: 20_000 });
+    await expect(inlineStage(a.page).getByText('Not in the call')).toHaveCount(0);
+    await expect(a.page.getByText('2 here')).toBeVisible({ timeout: 20_000 });
+    await expect(roomControls(b.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(b.page)).toHaveCount(0);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V30: the inline call\'s size: the saved split, full size, hidden with the call bar back, and Show the call', async () => {
+    test.setTimeout(240_000);
+    const dmGroupId = await startAndAnswerDmCall(1440);
+    const before = await tagDmCall(a, b);
+    const separator = a.page.getByRole('separator', { name: 'Resize the call' });
+    await expect(separator).toBeVisible({ timeout: 20_000 });
+
+    // The keyboard's End: the largest share, saved under the old DM page's key.
+    await separator.focus();
+    await a.page.keyboard.press('End');
+    await expect(separator).toHaveAttribute('aria-valuenow', '75');
+    await expect
+      .poll(() => a.page.evaluate(() => localStorage.getItem('semaphore_dm_stage_ratio')))
+      .toBe('0.75');
+
+    // Elsewhere and back (Open call view): the next visit opens at the saved split.
+    const communityId = await testCommunityId(a);
+    await a.page.evaluate((hash) => {
+      window.location.hash = hash;
+    }, `#/community/${communityId}`);
+    await expect(callBar(a.page)).toBeVisible({ timeout: 20_000 });
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(a.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`));
+    await expect(separator).toHaveAttribute('aria-valuenow', '75', { timeout: 20_000 });
+
+    // Full size: the chat is not seen; back to the split.
+    const composer = a.page.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(composer).toBeVisible();
+    await a.page.getByRole('button', { name: 'Make the call full size' }).click();
+    await expect(composer).toBeHidden();
+    await a.page.getByRole('button', { name: 'Show the call with the chat' }).click();
+    await expect(composer).toBeVisible();
+
+    // Hidden: the frame's call bar is back; Show the call brings the split back and the bar goes.
+    await a.page.getByRole('button', { name: 'Hide the call' }).click();
+    await expect(callBar(a.page)).toBeVisible({ timeout: 10_000 });
+    await expect(separator).toBeHidden();
+    await a.page.getByRole('button', { name: 'Show the call' }).click();
+    await expect(separator).toBeVisible();
+    await expect(callBar(a.page)).toHaveCount(0);
+    await expectCallUntouched(a, before, 'A after resizing the inline call');
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V31: a share is the focus of the inline stage; the call bar elsewhere leads back; Ctrl+Shift+D on the conversation', async () => {
+    test.setTimeout(300_000);
+    const dmGroupId = await startAndAnswerDmCall(1440);
+    const before = await tagDmCall(a, b);
+    const videoWidth = (locator: ReturnType<Page['locator']>) =>
+      locator.evaluate((el: HTMLVideoElement) => el.videoWidth).catch(() => 0);
+
+    const started = await startScreenShare(b);
+    expect.soft(started, "headless screen capture started B's share").toBe(true);
+    if (started) {
+      const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
+      await expect(watch).toBeVisible({ timeout: 20_000 });
+      await watch.click();
+      // The watched share is the focus: the stage's one video, decoding.
+      const stageVideo = a.page.locator('[data-testid="lounge-room-stage"] video');
+      await expect
+        .poll(() => videoWidth(stageVideo), { timeout: 25_000, message: "the inline stage decodes B's share" })
+        .toBeGreaterThan(0);
+      await expect(a.page.getByTestId('lounge-room-strip')).toBeVisible();
+    }
+
+    // Elsewhere in the Lounge: the frame's call bar (and the share in its surface); Open call view comes back.
+    const communityId = await testCommunityId(a);
+    await a.page.evaluate((hash) => {
+      window.location.hash = hash;
+    }, `#/community/${communityId}`);
+    await expect(callBar(a.page)).toBeVisible({ timeout: 20_000 });
+    if (started) await expect(a.page.getByTestId('lounge-call-surface')).toBeVisible({ timeout: 20_000 });
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(a.page).toHaveURL(new RegExp(`#/direct-messages/${dmGroupId}$`));
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    await expect(callBar(a.page)).toHaveCount(0);
+
+    // The debug sheet on the conversation: the frame hosts it while the inline controls stand in for the bar.
+    await a.page.keyboard.press('Control+Shift+KeyD');
+    const sheet = a.page.getByRole('dialog', { name: 'Voice debug' });
+    await expect(sheet).toBeVisible({ timeout: 20_000 });
+    await expect(sheet.getByRole('region', { name: /, inbound audio$/ })).toContainText('subscribed', { timeout: 15_000 });
+    await a.page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden({ timeout: 10_000 });
+    await expectCallUntouched(a, before, 'A after the share, the walk and the debug sheet');
+    await waitForAudioFlow(b, a);
+  });
+
+  test('V32: a group call at 390: "Calling…" for both, C declines and reads "Not in the call" at once; mute and leave', async () => {
+    test.setTimeout(300_000);
+    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    c = await launchParticipant(ADMIN_USER, 'sample-c.wav');
+    a = await launchA();
+    const userId = async (p: Participant) => {
+      const res = await p.context.request.get(`${API_BASE}/users/profile`, {
+        headers: { Authorization: `Bearer ${p.accessToken}` },
+      });
+      expect(res.ok(), `GET /users/profile: ${res.status()}`).toBe(true);
+      return ((await res.json()) as { id: string }).id;
+    };
+    const created = await a.context.request.post(`${API_BASE}/direct-messages`, {
+      headers: { Authorization: `Bearer ${a.accessToken}` },
+      data: { userIds: [await userId(b), await userId(c)], isGroup: true, name: 'V32 group' },
+    });
+    expect(created.ok(), `POST /direct-messages: ${created.status()}`).toBe(true);
+    const dmGroupId = ((await created.json()) as { id: string }).id;
+
+    // C is in the Lounge elsewhere, where the ring's banner has Join and Decline.
+    await c.page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(c.page, await testCommunityId(c));
+    await expect(fixture(c.page)).toBeVisible();
+
+    await a.page.setViewportSize(PHONE);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
+    await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
+    await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the group call' }).toBe('connected');
+
+    // A phone opens the call full size: the chat is not seen, and both members are being called.
+    await expect(a.page.getByRole('button', { name: 'Show the call with the chat' })).toBeVisible({ timeout: 20_000 });
+    await expect(inlineStage(a.page).getByText('Calling…')).toHaveCount(2, { timeout: 20_000 });
+
+    // C declines from the banner: C's tile stops ringing at once; B is still being called.
+    const banner = c.page.getByRole('status').filter({ hasText: /is calling/ }).first();
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    await banner.getByRole('button', { name: 'Decline' }).click();
+    await expect(inlineStage(a.page).getByText('Not in the call')).toHaveCount(1, { timeout: 10_000 });
+    await expect(inlineStage(a.page).getByText('Calling…')).toHaveCount(1);
+    expect(await state(a), 'a group call goes on after a decline').toBe('connected');
+
+    // The phone's controls: mute, then Leave.
+    const controls = roomControls(a.page);
+    const mute = controls.getByRole('button', { name: 'Mute' });
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    await mute.click();
+    await expect.poll(() => micOn(a), POLL).toBe(false);
+    await controls.getByRole('button', { name: 'Leave call' }).click();
+    await expect.poll(() => state(a), { timeout: 20_000, message: 'A left' }).not.toBe('connected');
+    await expect(roomControls(a.page)).toHaveCount(0, { timeout: 20_000 });
   });
 });

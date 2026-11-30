@@ -216,8 +216,23 @@ function settle(what: string, action: () => Promise<unknown>): void {
   action().catch((error: unknown) => logger.warn(`[Voice] Room: ${what} failed:`, error));
 }
 
-export function RoomControls({ joining = false }: { joining?: boolean }): JSX.Element {
+/** Mounted while the controls are on screen: the frame leaves its call bar out meanwhile. */
+function StageCallControlsMark(): null {
   useStageCallControls();
+  return null;
+}
+
+export function RoomControls({
+  joining = false,
+  register = true,
+}: {
+  joining?: boolean;
+  /**
+   * Whether these controls stand in for the frame's call bar (default). A DM's inline call passes false while the
+   * call is hidden: it stays mounted, but its controls are not seen, so the bar comes back.
+   */
+  register?: boolean;
+}): JSX.Element {
   const range = useWidthRange();
   const touch = useTouchFirst(range);
   const model = useCallBarModel(touch);
@@ -290,6 +305,7 @@ export function RoomControls({ joining = false }: { joining?: boolean }): JSX.El
   ];
   return (
     <>
+      {register && <StageCallControlsMark />}
       <RoomControlsView
         model={model}
         joining={joining}

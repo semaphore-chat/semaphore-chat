@@ -1,8 +1,8 @@
 /**
  * A conversation on the Lounge (C4 I2b), `/direct-messages/:dmGroupId`, on real data and the real hooks: the inbox
  * opens it, a message sent there reaches the other person's conversation live, and switching to another conversation
- * carries nothing over (no draft, no typing line, no list from the last one). A DM call is not here: its conversation
- * stays the old shell's while the call is live (`chooseShell`).
+ * carries nothing over (no draft, no typing line, no list from the last one). A DM call is not here: a DM's call shows
+ * inline in its Lounge conversation (C4 V3d), and the voice suite (`lounge-pieces`, the DM tests) covers it.
  *
  * Each test builds its own world (`loungeWorld`): the seeded `testuser` (the owner), a fresh member N and another
  * fresh user F. The owner has a DM with N; N has one with F.

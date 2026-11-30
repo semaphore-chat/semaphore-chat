@@ -88,7 +88,7 @@ describe('chooseShell', () => {
     }
   });
 
-  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is too, unless its call is live', (width) => {
+  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is too, its call live or not', (width) => {
     expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: INBOX_PATH } });
     expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: MENTIONS_PATH } });
     expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width })).toMatchObject({
@@ -96,10 +96,6 @@ describe('chooseShell', () => {
       route: { path: DM_CONVERSATION_PATH },
       params: { dmGroupId: 'dm-1' },
     });
-    // A DM call's video is only on the old page: the conversation of the call in progress stays classic.
-    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, callDmGroupId: 'dm-1' })).toEqual({ kind: 'classic' });
-    // A call elsewhere (another DM) leaves this conversation the Lounge's.
-    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, callDmGroupId: 'dm-2' }).kind).toBe('lounge');
     // The desktop app keeps every real route the old shell's.
     expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
     expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });

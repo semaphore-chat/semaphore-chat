@@ -6,6 +6,7 @@ import { IncomingCallListener } from "./DirectMessage/IncomingCallListener";
 import { IncomingCallBanner } from "./DirectMessage/IncomingCallBanner";
 import { useNotificationSideEffects } from "../hooks/useNotificationSideEffects";
 import { useVoicePresenceSounds } from "../hooks/useVoicePresenceSounds";
+import { useDmCallRingFeed } from "../data/dmCallRing";
 
 /** Inner component that uses hooks requiring SocketHubProvider context */
 const LayoutHooksBridge: React.FC = () => {
@@ -17,6 +18,9 @@ const LayoutHooksBridge: React.FC = () => {
 
   // Voice presence sounds (other users joining/leaving your channel)
   useVoicePresenceSounds();
+
+  // A new DM call rings its members for 30 s: the Lounge stage's absent tiles read "Calling…" meanwhile.
+  useDmCallRingFeed();
 
   return null;
 };

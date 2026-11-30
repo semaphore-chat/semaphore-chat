@@ -1,7 +1,6 @@
 /**
- * useShellChoice's DM call input: a conversation whose DM group is the call you are in or joining
- * stays the old shell's. The join in flight has no `currentDmGroupId` yet, so the reducer's
- * `connectingDmGroupId` stands in until `SetDmConnected` (or a hang-up) lands.
+ * useShellChoice and a DM call (C4 V3d): the conversation stays the Lounge's while its call is joined and
+ * connected, since the call shows inline there. Before V3d it switched to the old shell.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Dispatch } from 'react';
@@ -39,7 +38,7 @@ beforeEach(() => {
 });
 
 describe('useShellChoice with a DM call', () => {
-  it('a join in flight for this conversation is the classic shell; connecting to another is not', async () => {
+  it('a join in flight for this conversation, and its connected call, keep the Lounge', async () => {
     renderAt('/direct-messages/dm-1');
     await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
 
@@ -47,13 +46,13 @@ describe('useShellChoice with a DM call', () => {
     await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
 
     act(() => dispatch({ type: VoiceActionType.SetConnecting, payload: true, dmGroupId: 'dm-1' }));
-    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('classic'));
+    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
 
     act(() => dispatch({ type: VoiceActionType.SetDmConnected, payload: { dmGroupId: 'dm-1', dmGroupName: 'Aiko' } }));
-    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('classic'));
+    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
   });
 
-  it('a connected DM call is classic for its conversation, and another conversation stays the Lounge', async () => {
+  it('a connected DM call keeps its conversation and another conversation the Lounge', async () => {
     renderAt('/direct-messages/dm-2');
     await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
 
@@ -62,6 +61,6 @@ describe('useShellChoice with a DM call', () => {
 
     act(() => dispatch({ type: VoiceActionType.SetDisconnected }));
     act(() => dispatch({ type: VoiceActionType.SetDmConnected, payload: { dmGroupId: 'dm-2', dmGroupName: 'Bo' } }));
-    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('classic'));
+    await waitFor(() => expect(screen.getByTestId('shell')).toHaveTextContent('lounge'));
   });
 });

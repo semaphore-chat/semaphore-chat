@@ -20,6 +20,7 @@ import { useVoicePublishPermissions } from '../hooks/useVoicePublishPermissions'
 import { useSpeaking } from '../hooks/useSpeaking';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { logger } from '../utils/logger';
+import { isElectron } from '../utils/platform';
 
 export type CallPhase = 'connecting' | 'connected' | 'reconnecting';
 
@@ -103,9 +104,10 @@ function settle(what: string, action: () => Promise<unknown> | unknown): void {
 
 /**
  * @param touch the layout is touch-first: push-to-talk becomes hold-to-talk on the mic button.
- * @param options.shell which shell's bar this is. The Lounge's call view is the channel route itself (the room on the
- *   stage), so its Open call view only navigates: there is no classic stage to reveal the video tiles on. The classic
- *   shell (the default) also reveals them.
+ * @param options.shell which shell's bar this is. The Lounge's call view is the route itself (a channel's room on the
+ *   stage, or a DM conversation with its call inline), so its Open call view only navigates, carrying the state a DM
+ *   conversation shows its call from: there is no classic stage to reveal the video tiles on. The classic shell (the
+ *   default) also reveals them, and so does a DM call in the desktop app, whose DM routes are the old shell's.
  * @returns null when not in a call (or joining one).
  */
 export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'classic' } = {}): CallBarModel | null {
@@ -161,11 +163,12 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
 
   const { revealVideoTiles, toggleScreenShare } = actions;
   const openCallView = useCallback(() => {
-    navigate(callViewPath);
-    // A DM call's view is the classic route, which shows the video tiles only once they are revealed; the Lounge's
-    // channel stage shows them itself. The DM conversation stays the old shell's while its call is live
-    // (`chooseShell`'s `callDmGroupId`), so this branch still has the classic page to reveal them on.
-    if (shell === 'classic' || place?.kind === 'dm') revealVideoTiles();
+    // The state asks a Lounge DM conversation to show its call (it may be hidden in the conversation already).
+    navigate(callViewPath, { state: { showCall: true } });
+    // The classic call view shows the video tiles only once they are revealed. The Lounge's views show them
+    // themselves: a channel's stage, and a DM conversation's inline call. The desktop app keeps a DM's route on
+    // the old shell (the Lounge is web-only), so there its conversation is the classic call view and needs them.
+    if (shell === 'classic' || (place?.kind === 'dm' && isElectron())) revealVideoTiles();
   }, [navigate, callViewPath, shell, place, revealVideoTiles]);
   const stopSharing = useCallback(() => {
     if (isScreenShareEnabled) settle('stop sharing', toggleScreenShare);
