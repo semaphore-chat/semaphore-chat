@@ -1,4 +1,5 @@
-import LoginPage, { type LoginLocationState } from '../../pages/LoginPage';
+import LoginPage from '../../pages/LoginPage';
+import type { LoginLocationState } from '../../data/auth';
 import { PublicShell } from '../fixtures/PublicShell';
 import { makeHandlers } from '../fixtures/handlers';
 import { bigCommunityScenario } from '../fixtures/scenarios';

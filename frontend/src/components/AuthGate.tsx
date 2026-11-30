@@ -34,7 +34,7 @@ import { settleOwedServerSignOut } from "../utils/serverSignOut";
 import { clearShellSessionState } from "../shell/sessionState";
 import { PAGE_LOAD_REFRESH_ROUNDS } from "../utils/sessionRefreshPolicy";
 import { SessionUnavailable } from "./SessionUnavailable";
-import type { LoginLocationState } from "../pages/LoginPage";
+import type { LoginLocationState } from "../data/auth";
 
 enum AuthState {
   Loading = "loading",

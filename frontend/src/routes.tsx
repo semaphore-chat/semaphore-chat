@@ -4,6 +4,7 @@ import AppShell from "./shell/AppShell";
 import { AuthGate } from "./components/AuthGate";
 import { PublicRoute } from "./components/PublicRoute";
 import { ProfileRedirect } from "./components/ProfileRedirect";
+import { AuthRoute } from "./shell/AuthRoute";
 
 // Eager imports - first-paint routes
 import LoginPage from "./pages/LoginPage";
@@ -42,7 +43,7 @@ const DesktopLoginPage = React.lazy(() => import("./pages/DesktopLoginPage"));
 export const AppRoutes: React.FC = () => (
   <Routes>
     {/* Public routes */}
-    <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
+    <Route path="/login" element={<PublicRoute><AuthRoute screen="login" classic={<LoginPage />} /></PublicRoute>} />
     <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
     <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage /></PublicRoute>} />
     <Route path="/reset-password" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
