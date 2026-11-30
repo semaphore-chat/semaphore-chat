@@ -3,7 +3,7 @@
  * Continue advancing only with a name.
  */
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { InstanceStep } from '../../../../../shell/lounge/auth/onboarding/Instance';
 import { renderStep } from './stepHarness';
 
@@ -20,6 +20,32 @@ describe('InstanceStep', () => {
     await user.click(screen.getByLabelText('Instance name'));
     await user.tab();
     expect(await screen.findByText('Instance name is required.')).toBeInTheDocument();
+  });
+
+  it('refuses a name longer than the server allows on submit', async () => {
+    const { user, onNext } = renderStep(InstanceStep);
+    fireEvent.change(screen.getByLabelText('Instance name'), {
+      target: { value: 'a'.repeat(101) },
+    });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(
+      await screen.findByText('Instance name must be at most 100 characters.'),
+    ).toBeInTheDocument();
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it('checks the description length when it is left', async () => {
+    const { user } = renderStep(InstanceStep);
+    await user.click(screen.getByLabelText('Instance description (optional)'));
+    fireEvent.change(screen.getByLabelText('Instance description (optional)'), {
+      target: { value: 'a'.repeat(501) },
+    });
+    await user.tab();
+
+    expect(
+      await screen.findByText('Instance description must be at most 500 characters.'),
+    ).toBeInTheDocument();
   });
 
   it('advances with a name and keeps the description', async () => {

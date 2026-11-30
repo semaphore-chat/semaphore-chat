@@ -3,7 +3,7 @@
  * it is on, and the channels the server will create.
  */
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { CommunityStep } from '../../../../../shell/lounge/auth/onboarding/Community';
 import { renderStep } from './stepHarness';
 
@@ -38,6 +38,20 @@ describe('CommunityStep', () => {
 
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a name longer than the server allows on submit', async () => {
+    const { user, onNext } = renderStep(CommunityStep);
+    await user.clear(screen.getByLabelText('Community name'));
+    fireEvent.change(screen.getByLabelText('Community name'), {
+      target: { value: 'a'.repeat(101) },
+    });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(
+      await screen.findByText('Community name must be at most 100 characters.'),
+    ).toBeInTheDocument();
+    expect(onNext).not.toHaveBeenCalled();
   });
 
   it('keeps the entered name and advances', async () => {

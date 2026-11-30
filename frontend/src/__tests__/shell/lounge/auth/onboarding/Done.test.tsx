@@ -69,11 +69,12 @@ describe('DoneStep', () => {
     expect(screen.getByRole('button', { name: 'Complete setup' })).not.toBeDisabled();
   });
 
-  it('marks the setup token required and off for autocomplete when the operator pastes it', () => {
+  it('marks the setup token required, off for autocomplete and spellcheck when the operator pastes it', () => {
     renderStep(DoneStep, draft);
     const field = screen.getByLabelText('Setup token');
     expect(field).toBeRequired();
     expect(field).toHaveAttribute('autocomplete', 'off');
+    expect(field).toHaveAttribute('spellcheck', 'false');
     expect(field).toHaveValue('  secret-token  ');
   });
 

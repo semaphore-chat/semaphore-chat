@@ -75,7 +75,7 @@ function OnboardingFlow({ setupToken, setupTokenRequired, onComplete }: Onboardi
 }
 
 export function OnboardingScreen(): JSX.Element | null {
-  const { status, loading, error, retry } = useOnboardingStatus();
+  const { status, loading, error, retry, refresh } = useOnboardingStatus();
   const navigate = useNavigate();
   const redirectToLogin = !loading && !error && status !== undefined && !status.needsSetup;
 
@@ -125,8 +125,8 @@ export function OnboardingScreen(): JSX.Element | null {
     <OnboardingFlow
       setupToken={setupToken}
       setupTokenRequired={status.setupTokenRequired}
-      onComplete={() => {
-        retry();
+      onComplete={async () => {
+        await refresh();
         navigate('/', { replace: true });
       }}
     />

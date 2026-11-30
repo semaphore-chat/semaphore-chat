@@ -16,6 +16,7 @@ import {
   useSetupInstance,
   validateCommunityName,
   validateEmail,
+  validateInstanceDescription,
   validateInstanceName,
   type OnboardingDraft,
 } from '../../data/onboarding';
@@ -88,6 +89,23 @@ describe('the field rules', () => {
     expect(validateInstanceName('  ')).toBe('Instance name is required.');
   });
 
+  it('refuses an instance name longer than the server allows, counting code points', () => {
+    expect(validateInstanceName('a'.repeat(100))).toBeNull();
+    expect(validateInstanceName('a'.repeat(101))).toBe(
+      'Instance name must be at most 100 characters.',
+    );
+    // 100 emoji are 200 UTF-16 units but 100 code points: the server accepts them.
+    expect(validateInstanceName('😀'.repeat(100))).toBeNull();
+  });
+
+  it('refuses an instance description longer than the server allows', () => {
+    expect(validateInstanceDescription('')).toBeNull();
+    expect(validateInstanceDescription('a'.repeat(500))).toBeNull();
+    expect(validateInstanceDescription('a'.repeat(501))).toBe(
+      'Instance description must be at most 500 characters.',
+    );
+  });
+
   it('requires the first community name only while it is being created', () => {
     expect(validateCommunityName('', true)).toBe(
       'Community name is required when creating a default community.',
@@ -96,6 +114,16 @@ describe('the field rules', () => {
       'Community name is required when creating a default community.',
     );
     expect(validateCommunityName('', false)).toBeNull();
+  });
+
+  it('refuses a community name longer than the server allows, created or not', () => {
+    expect(validateCommunityName('a'.repeat(100), true)).toBeNull();
+    expect(validateCommunityName('a'.repeat(101), true)).toBe(
+      'Community name must be at most 100 characters.',
+    );
+    expect(validateCommunityName('a'.repeat(101), false)).toBe(
+      'Community name must be at most 100 characters.',
+    );
   });
 });
 

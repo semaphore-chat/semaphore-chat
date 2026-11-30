@@ -4,12 +4,15 @@
  * step flow, where Back keeps everything typed.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { useState } from 'react';
 import { screen, waitFor } from '@testing-library/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { server } from '../../../msw/server';
 import { renderWithProviders } from '../../../test-utils';
 import { KitProvider } from '../../../../kit';
+import { onboardingControllerGetStatusQueryKey } from '../../../../api-client/@tanstack/react-query.gen';
 import { OnboardingScreen } from '../../../../shell/lounge/auth/OnboardingScreen';
 import type { OnboardingStatusDto } from '../../../../api-client/types.gen';
 
@@ -26,6 +29,17 @@ vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
 function Here() {
   const location = useLocation();
   return <div data-testid="here">{location.pathname}</div>;
+}
+
+/** The app's first render after setup: the cached status as the gate sees it. */
+function RootStatus() {
+  const queryClient = useQueryClient();
+  const [needsSetup] = useState(
+    () =>
+      queryClient.getQueryData<OnboardingStatusDto>(onboardingControllerGetStatusQueryKey())
+        ?.needsSetup,
+  );
+  return <div data-testid="root-needs-setup">{String(needsSetup)}</div>;
 }
 
 const status = (body: Partial<OnboardingStatusDto>): HttpHandler =>
@@ -48,7 +62,7 @@ function renderScreen() {
       <Routes>
         <Route path="/onboarding" element={<OnboardingScreen />} />
         <Route path="/login" element={<Here />} />
-        <Route path="/" element={<Here />} />
+        <Route path="/" element={<RootStatus />} />
         <Route path="*" element={<Here />} />
       </Routes>
     </KitProvider>,
@@ -161,5 +175,43 @@ describe('the step flow', () => {
 
     expect(screen.getByText('Step 5 of 5')).toBeInTheDocument();
     expect(screen.getByLabelText('Setup token')).toBeInTheDocument();
+  });
+
+  it('refreshes the status before opening the app, so the gate does not send the admin back', async () => {
+    let created = false;
+    server.use(
+      http.get(`${BASE_URL}/api/onboarding/status`, () =>
+        HttpResponse.json({
+          needsSetup: !created,
+          hasUsers: created,
+          setupTokenRequired: true,
+        } satisfies OnboardingStatusDto),
+      ),
+      http.post(`${BASE_URL}/api/onboarding/setup`, () => {
+        created = true;
+        return HttpResponse.json({
+          success: true,
+          message: 'Instance setup completed successfully',
+          adminUserId: 'u1',
+        });
+      }),
+    );
+    const { user } = renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: "Let's get started" }));
+    await user.type(screen.getByLabelText('Admin username'), 'admin');
+    await user.type(screen.getByLabelText('Password'), 'correct-horse');
+    await user.type(screen.getByLabelText('Confirm password'), 'correct-horse');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    await user.type(screen.getByLabelText('Instance name'), 'Acme Corp Chat');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    await user.type(screen.getByLabelText('Setup token'), 'secret-token');
+    await user.click(screen.getByRole('button', { name: 'Complete setup' }));
+
+    const root = await screen.findByTestId('root-needs-setup', {}, { timeout: 4000 });
+    expect(root).toHaveTextContent('false');
   });
 });

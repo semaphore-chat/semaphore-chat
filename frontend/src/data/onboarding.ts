@@ -1,21 +1,23 @@
 /**
- * First-run onboarding, shared by the classic wizard and the Lounge's screen: the status
- * query, where the setup token comes from, the draft the wizard fills in, the rules its
- * fields enforce, and the one submit that creates the instance (then signs the new admin
- * in, exactly as the classic CompletionStep does).
+ * First-run onboarding for the Lounge's screen; mirrors the classic wizard
+ * (components/Onboarding): the status query, where the setup token comes from, the draft
+ * the wizard fills in, the rules its fields enforce, and the one submit that creates the
+ * instance (then signs the new admin in, exactly as the classic CompletionStep does).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useCallback } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   onboardingControllerGetStatusOptions,
+  onboardingControllerGetStatusQueryKey,
   onboardingControllerSetupInstanceMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { OnboardingStatusDto, SetupInstanceDto } from '../api-client/types.gen';
 import { getErrorMessage } from '../utils/format';
 import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
+import { countedLength } from './auth';
 
 /** The wizard's fields, as the classic OnboardingWizard holds them. */
 export interface OnboardingDraft {
@@ -74,10 +76,13 @@ export interface OnboardingStatusState {
   /** The status request failed, or the data is unusable; the page offers Retry. */
   error: unknown | null;
   retry(): void;
+  /** Asks the server again and resolves once the cache holds its answer. */
+  refresh(): Promise<void>;
 }
 
 /** The instance's onboarding status, shared with the classic page through the query cache. */
 export function useOnboardingStatus(): OnboardingStatusState {
+  const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
     onboardingControllerGetStatusOptions(),
   );
@@ -86,6 +91,8 @@ export function useOnboardingStatus(): OnboardingStatusState {
     loading: isLoading,
     error: isError ? error : null,
     retry: () => void refetch(),
+    refresh: () =>
+      queryClient.invalidateQueries({ queryKey: onboardingControllerGetStatusQueryKey() }),
   };
 }
 
@@ -100,15 +107,37 @@ export function validateEmail(value: string): string | null {
   return null;
 }
 
+/** The server's `@MaxLength` for the instance name and the default community's name. */
+const INSTANCE_NAME_MAX_LENGTH = 100;
+/** The server's `@MaxLength` for the instance description. */
+const INSTANCE_DESCRIPTION_MAX_LENGTH = 500;
+/** The server's `@MaxLength` for the default community's name. */
+const COMMUNITY_NAME_MAX_LENGTH = 100;
+
 /** The instance name rule the wizard checks, as a message for the field. */
 export function validateInstanceName(value: string): string | null {
-  return value.trim() ? null : 'Instance name is required.';
+  if (!value.trim()) return 'Instance name is required.';
+  if (countedLength(value) > INSTANCE_NAME_MAX_LENGTH) {
+    return `Instance name must be at most ${INSTANCE_NAME_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+/** The optional instance description's rule, as a message for the field, or null when it passes. */
+export function validateInstanceDescription(value: string): string | null {
+  if (countedLength(value) > INSTANCE_DESCRIPTION_MAX_LENGTH) {
+    return `Instance description must be at most ${INSTANCE_DESCRIPTION_MAX_LENGTH} characters.`;
+  }
+  return null;
 }
 
 /** The first community's name, required only when the switch creates it. */
 export function validateCommunityName(value: string, createDefaultCommunity: boolean): string | null {
   if (createDefaultCommunity && !value.trim()) {
     return 'Community name is required when creating a default community.';
+  }
+  if (countedLength(value) > COMMUNITY_NAME_MAX_LENGTH) {
+    return `Community name must be at most ${COMMUNITY_NAME_MAX_LENGTH} characters.`;
   }
   return null;
 }

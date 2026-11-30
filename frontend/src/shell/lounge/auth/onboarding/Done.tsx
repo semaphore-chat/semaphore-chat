@@ -133,6 +133,7 @@ export function DoneStep({ draft, update, onBack, onComplete }: DoneStepProps): 
               value={draft.setupToken}
               onChange={(value) => update({ setupToken: value })}
               autoComplete="off"
+              spellCheck={false}
               helper="Proves you can see this server, so nobody else can set it up first"
               disabled={pending}
               required

@@ -4,18 +4,21 @@
  */
 import { useState, type FormEvent, type JSX } from 'react';
 import { Stack, Text, TextField } from '../../../../kit';
-import { validateInstanceName } from '../../../../data/onboarding';
+import { validateInstanceDescription, validateInstanceName } from '../../../../data/onboarding';
 import { StepActions } from './StepActions';
 import type { OnboardingStepProps } from './types';
 
 export function InstanceStep({ draft, update, onNext, onBack }: OnboardingStepProps): JSX.Element {
   const [nameError, setNameError] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextNameError = validateInstanceName(draft.instanceName);
+    const nextDescriptionError = validateInstanceDescription(draft.instanceDescription);
     setNameError(nextNameError);
-    if (!nextNameError) {
+    setDescriptionError(nextDescriptionError);
+    if (!nextNameError && !nextDescriptionError) {
       onNext();
     }
   };
@@ -51,7 +54,12 @@ export function InstanceStep({ draft, update, onNext, onBack }: OnboardingStepPr
             label="Instance description (optional)"
             name="instanceDescription"
             value={draft.instanceDescription}
-            onChange={(value) => update({ instanceDescription: value })}
+            onChange={(value) => {
+              update({ instanceDescription: value });
+              setDescriptionError(null);
+            }}
+            onBlur={() => setDescriptionError(validateInstanceDescription(draft.instanceDescription))}
+            error={descriptionError ?? undefined}
             helper="A brief description of your instance's purpose"
             placeholder="Welcome to our team communication platform! Here we collaborate, share ideas, and stay connected."
             multiline
