@@ -78,7 +78,12 @@ describe('useIncomingCallPrompt', () => {
   it('accept joins the DM call, then stops the ringing; a failed join keeps it ringing', async () => {
     call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Hangout', callerName: 'pri', callerAvatar: 'f-1', startedAt: 1 };
     const { result } = renderHook(() => useIncomingCallPrompt());
-    expect(result.current).toMatchObject({ callerName: 'pri', groupName: 'Hangout', callerAvatarFileId: 'f-1' });
+    expect(result.current).toMatchObject({
+      dmGroupId: 'dm-1',
+      callerName: 'pri',
+      groupName: 'Hangout',
+      callerAvatarFileId: 'f-1',
+    });
     await act(() => result.current!.accept());
     expect(call.joinDmVoice).toHaveBeenCalledWith('dm-1', 'Hangout');
     expect(call.dismissCall).toHaveBeenCalledTimes(1);

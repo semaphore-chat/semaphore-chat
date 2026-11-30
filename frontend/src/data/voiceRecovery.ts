@@ -1,23 +1,25 @@
 /**
- * Whether a saved voice connection is being recovered, and into which channel.
+ * Whether a saved voice connection is being recovered, and into which place.
  *
- * The recovery hook (`hooks/useVoiceRecovery`) owns the attempt: it marks the
- * channel when the attempt starts and clears it when the attempt settles
- * (success or failure). The Lounge reads it to tell "rejoining" from "prejoin"
- * headlessly, without the hook returning UI state across the whole tree.
+ * A place key is a channel id, or `dm:<dmGroupId>` for a DM call (see
+ * `dmPlaceKey`). The recovery hook (`hooks/useVoiceRecovery`) owns the attempt:
+ * it marks the place when the attempt starts and clears it when the attempt
+ * settles (success or failure). The Lounge reads it to tell "rejoining" from
+ * "prejoin" headlessly, without the hook returning UI state across the tree.
  *
  * A tiny `useSyncExternalStore` store: one value, one subscriber set. No timer,
  * no effect; the recovery hook is the only writer.
  */
 import { useSyncExternalStore } from 'react';
+import { dmPlaceKey } from './callPlace';
 
-let pendingChannelId: string | null = null;
+let pendingPlaceKey: string | null = null;
 const listeners = new Set<() => void>();
 
-/** Mark (or clear) the channel whose saved connection is being recovered. */
-export function setRecoveryPending(channelId: string | null): void {
-  if (pendingChannelId === channelId) return;
-  pendingChannelId = channelId;
+/** Mark (or clear) the place whose saved connection is being recovered. */
+export function setRecoveryPending(placeKey: string | null): void {
+  if (pendingPlaceKey === placeKey) return;
+  pendingPlaceKey = placeKey;
   for (const listener of listeners) listener();
 }
 
@@ -28,7 +30,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** True while the recovery attempt into `channelId` is running. */
-export function useRecoveryPending(channelId: string): boolean {
-  return useSyncExternalStore(subscribe, () => pendingChannelId === channelId);
+/** True while the recovery attempt into `placeKey` (a channel id) is running. */
+export function useRecoveryPending(placeKey: string): boolean {
+  return useSyncExternalStore(subscribe, () => pendingPlaceKey === placeKey);
+}
+
+/** True while the recovery attempt into this DM's call is running. */
+export function useDmRecoveryPending(dmGroupId: string): boolean {
+  return useRecoveryPending(dmPlaceKey(dmGroupId));
 }

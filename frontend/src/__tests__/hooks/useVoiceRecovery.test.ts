@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useVoiceRecovery } from '../../hooks/useVoiceRecovery';
-import { useRecoveryPending, setRecoveryPending } from '../../data/voiceRecovery';
+import { useDmRecoveryPending, useRecoveryPending, setRecoveryPending } from '../../data/voiceRecovery';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import type { SavedVoiceConnection } from '../../features/voice/voiceActions';
 
 const mockJoin = vi.fn().mockResolvedValue(undefined);
+const mockJoinDm = vi.fn().mockResolvedValue(undefined);
 vi.mock('../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({
     state: { isConnected: false, isConnecting: false },
-    actions: { joinVoiceChannel: mockJoin, joinDmVoice: vi.fn() },
+    actions: { joinVoiceChannel: mockJoin, joinDmVoice: mockJoinDm },
   }),
 }));
 
@@ -139,5 +140,33 @@ describe('useVoiceRecovery — recovery pending', () => {
     attempt.reject(new Error('nope'));
     await waitFor(() => expect(result.current.pending).toBe(false));
     expect(result.current.recovery.recoveryError).toBe('nope');
+  });
+
+  it('a DM recovery holds its own `dm:<id>` key, not a channel id', async () => {
+    mockSaved = {
+      userId: 'me',
+      contextType: VoiceSessionType.Dm,
+      dmGroupId: 'dm-1',
+      dmGroupName: 'Hangout',
+      timestamp: Date.now(),
+    };
+    const attempt = deferred();
+    mockJoinDm.mockReturnValueOnce(attempt.promise);
+    const { result } = renderHook(() => ({
+      recovery: useVoiceRecovery(),
+      dmPending: useDmRecoveryPending('dm-1'),
+      rawKey: useRecoveryPending('dm:dm-1'),
+      channelKey: useRecoveryPending('dm-1'),
+    }));
+
+    await waitFor(() => expect(mockJoinDm).toHaveBeenCalledWith('dm-1', 'Hangout'));
+    expect(mockJoin).not.toHaveBeenCalled();
+    expect(result.current.dmPending).toBe(true);
+    expect(result.current.rawKey).toBe(true);
+    expect(result.current.channelKey).toBe(false);
+
+    attempt.resolve();
+    await waitFor(() => expect(result.current.dmPending).toBe(false));
+    expect(result.current.rawKey).toBe(false);
   });
 });

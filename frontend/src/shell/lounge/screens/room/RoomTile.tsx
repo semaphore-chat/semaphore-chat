@@ -66,7 +66,9 @@ export function RoomTile({
   const { watch, stopWatchingTile, setFocus } = stage;
   const status = marksOf(tile);
 
-  if (tile.kind === 'avatar') {
+  // An absent DM member has no media either: the same avatar face, without an
+  // offer (a call that has not started publishes nothing).
+  if (tile.kind === 'avatar' || tile.kind === 'absent') {
     const person = (
       <AvatarPersonTile
         name={tile.name}

@@ -36,7 +36,12 @@ export interface VoiceUserMenu {
   openProfile(): void;
 }
 
-export function useVoiceUserMenu(identity: string, communityId: string): VoiceUserMenu {
+/**
+ * The menu's server half. `communityId` is null in a DM call: there is no
+ * community permission to check, no channel presence to read and no server
+ * mute, so `canServerMute` is false there.
+ */
+export function useVoiceUserMenu(identity: string, communityId: string | null): VoiceUserMenu {
   const state = useVoice();
   const room = useOptionalRoom()?.room ?? null;
   const channelId = state.currentChannelId;
@@ -44,18 +49,21 @@ export function useVoiceUserMenu(identity: string, communityId: string): VoiceUs
   const serverMuted = mutedUsers.has(identity);
   const { data: presence } = useQuery({
     ...voicePresenceControllerGetChannelPresenceOptions({ path: { channelId: channelId ?? '' } }),
-    enabled: !!channelId,
+    enabled: !!channelId && communityId !== null,
   });
   // Socket events add people without it; then the community check alone decides.
   const canModerate = presence?.users.find((user) => user.id === identity)?.canModerate;
-  const canServerMute =
-    useCanPerformAction('COMMUNITY', communityId, RBAC_ACTIONS.MUTE_PARTICIPANT) &&
-    (canModerate ?? true);
+  const permitted = useCanPerformAction(
+    'COMMUNITY',
+    communityId ?? undefined,
+    RBAC_ACTIONS.MUTE_PARTICIPANT,
+  );
+  const canServerMute = communityId !== null && permitted && (canModerate ?? true);
   const { openProfile } = useUserProfile();
   const [muteFailed, setMuteFailed] = useState(false);
 
   const toggleServerMute = useCallback(async (): Promise<boolean> => {
-    if (!channelId) return false;
+    if (!channelId || communityId === null) return false;
     setMuteFailed(false);
     try {
       await livekitControllerMuteParticipant({
@@ -69,7 +77,7 @@ export function useVoiceUserMenu(identity: string, communityId: string): VoiceUs
       setMuteFailed(true);
       return false;
     }
-  }, [channelId, identity, serverMuted]);
+  }, [channelId, communityId, identity, serverMuted]);
 
   const open = useCallback(() => openProfile(identity), [identity, openProfile]);
 
