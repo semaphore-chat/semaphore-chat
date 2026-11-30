@@ -64,6 +64,12 @@ class CallServiceRobolectricTest {
             leaveGate?.await()
         }
 
+        var shareStops = 0
+
+        override suspend fun stopScreenShare() {
+            shareStops++
+        }
+
         override suspend fun setCamera(on: Boolean): Boolean? {
             cameras += on
             cameraOn = on
@@ -280,6 +286,24 @@ class CallServiceRobolectricTest {
             foregroundType(service),
         )
         assertEquals(listOf<String>(), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+        assertTrue("the call stays up", CallService.running)
+    }
+
+    @Test
+    fun theShareNotificationsStopSharingAsksCore() {
+        val share = CallNotification.buildShare(app)
+        assertEquals(app.getString(R.string.share_in_progress), share.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(NotifyChannels.CALLS, share.channelId)
+        val stop = share.actions.single()
+        assertEquals(app.getString(R.string.share_stop), stop.title.toString())
+        assertEquals(CallService.ACTION_STOP_SHARE, shadowOf(stop.actionIntent).savedIntent.action)
+
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP_SHARE), 0, 2)
+        idle()
+
+        assertEquals(1, controls.shareStops)
         assertTrue("the call stays up", CallService.running)
     }
 

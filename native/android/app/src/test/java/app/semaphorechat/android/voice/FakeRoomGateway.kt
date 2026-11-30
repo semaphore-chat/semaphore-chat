@@ -3,9 +3,12 @@
 package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.kit.voice.VideoSurface
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.semaphore.ConnectionQuality
 import uniffi.semaphore.MediaReport
 
@@ -32,6 +35,32 @@ class FakeRoomGateway : RoomGateway {
      */
     var localCamera: FakeVideo? = null
         private set
+
+    /** Whether a consent from the system's dialog is waiting, as [screenShareUnavailable] reads it. */
+    var shareConsent = true
+
+    /** Every [startScreenShare]'s capture, in order. */
+    val shareStarts = mutableListOf<ShareCapture>()
+    var shareStops = 0
+        private set
+
+    /** The next [startScreenShare] throws, after calling its onStop as the SDK does. */
+    var failShare = false
+
+    /** When set, [startScreenShare] waits on it once recorded, as a slow SDK publish. */
+    var shareStartGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * The SDK's per-source lock, which a share's publish and unpublish share (`LocalParticipant`
+     * v2.31.0): a stop waits for a start in flight, then unpublishes what it published.
+     */
+    private val shareLock = Mutex()
+
+    /** Our share's publication while one runs, and the onStop the engine gave it. */
+    var localScreen: FakeVideo? = null
+        private set
+    private var shareOnStop: (() -> Unit)? = null
+    private var shareCount = 0
 
     /** How many connects to refuse before one succeeds. */
     var failConnects = 0
@@ -159,6 +188,8 @@ class FakeRoomGateway : RoomGateway {
     /** What the room said about who is in it does not outlive the room. */
     private fun forgetRoom() {
         speaking.clear()
+        // The room's cleanup stops our tracks, which ends the share's projection.
+        endShare()
     }
 
     override suspend fun connect(url: String, token: String) {
@@ -200,6 +231,53 @@ class FakeRoomGateway : RoomGateway {
 
     override fun cameraUnavailable(): String? = cameraUnavailable
 
+    override fun screenShareUnavailable(): String? = if (shareConsent) null else "screen share (no consent)"
+
+    override suspend fun startScreenShare(capture: ShareCapture, onStop: () -> Unit) {
+        shareLock.withLock {
+            shareStarts += capture
+            // The consent is used once.
+            shareConsent = false
+            shareStartGate?.await()
+            if (failShare) {
+                failShare = false
+                onStop()
+                throw IllegalStateException("the projection refused")
+            }
+            shareCount++
+            localScreen = FakeVideo("local-screen-$shareCount", camera = false, width = 1080, height = 2400, desired = true)
+            shareOnStop = onStop
+            emit(RoomGateway.Event.VideoPublished(localIdentity, localScreen!!.sid))
+        }
+    }
+
+    override suspend fun stopScreenShare() {
+        shareStops++
+        // Waits out a start in flight, as the SDK's lock does, then unpublishes.
+        shareLock.withLock { endShare() }
+    }
+
+    /** The system stopped the projection (its "Stop sharing", or a revoked consent). */
+    fun systemStopsShare() = endShare()
+
+    /** The SDK republished our share after a full reconnect: the same share, a new sid. */
+    fun republishShare() {
+        val old = localScreen ?: return
+        shareCount++
+        localScreen = FakeVideo("local-screen-$shareCount", camera = false, width = old.width, height = old.height, desired = true)
+        emit(RoomGateway.Event.VideoPublished(localIdentity, localScreen!!.sid))
+    }
+
+    /** Like the SDK: the share is unpublished, then its onStop runs (once more for our own stop). */
+    private fun endShare() {
+        val sid = localScreen?.sid ?: return
+        localScreen = null
+        val onStop = shareOnStop
+        shareOnStop = null
+        emit(RoomGateway.Event.VideoUnpublished(localIdentity, sid))
+        onStop?.invoke()
+    }
+
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         if (failMic > 0) {
             failMic--
@@ -226,6 +304,7 @@ class FakeRoomGateway : RoomGateway {
             )
         },
         localCamera = localCamera?.takeIf { !it.muted },
+        localScreen = localScreen,
     )
 }
 

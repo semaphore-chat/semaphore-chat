@@ -233,7 +233,9 @@ object SemaphoreHost {
         // The engine needs core, and core needs the engine to start: the engine's reports and
         // tokens reach core once `start` has returned it.
         val mediaCore = PendingMediaCore()
-        val gateway = LiveKitRoomGateway(app)
+        val gateway = LiveKitRoomGateway(app) {
+            CallNotification.SHARE_NOTIFICATION_ID to CallNotification.buildShare(app)
+        }
         val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
         val started = start(
             MobileConfig(
@@ -267,14 +269,12 @@ object SemaphoreHost {
             cameraAllowed = {
                 app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             },
-            videoSurface = { identity, self ->
+            videoSurface = { sid ->
                 val snapshot = gateway.snapshot()
-                if (self) {
-                    snapshot.localCamera?.surface()
-                } else {
-                    snapshot.participants.firstOrNull { it.identity == identity }
-                        ?.videoTracks?.firstOrNull { it.camera }?.surface()
-                }
+                snapshot.localCamera?.takeIf { it.sid == sid }?.surface()
+                    ?: snapshot.participants.firstNotNullOfOrNull { participant ->
+                        participant.videoTracks.firstOrNull { it.sid == sid }?.surface()
+                    }
             },
         )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),

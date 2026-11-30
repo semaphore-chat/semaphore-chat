@@ -45,6 +45,14 @@ data class VoiceCallModel(
     val cameraOn: Boolean = false,
     /** The device gives the app the CAMERA permission: the camera button can turn it on. */
     val cameraAllowed: Boolean = true,
+    /** Our screen is shared (`VoiceView.local.screen` is `On`). */
+    val sharing: Boolean = false,
+    /** A share is starting: the button waits. */
+    val shareStarting: Boolean = false,
+    /** The room lets us publish a share. */
+    val mayShare: Boolean = true,
+    /** Why the last share failed, in words fit to show (`LocalShare.Failed`). */
+    val shareError: String? = null,
 )
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
@@ -89,6 +97,20 @@ fun cameraButtonLabel(model: VoiceCallModel): String = when {
     !model.cameraAllowed -> CAMERA_PERMISSION_LABEL
     else -> "Turn on camera"
 }
+
+/** The share button's accessible name. */
+fun shareButtonLabel(model: VoiceCallModel): String = if (model.sharing) "Stop sharing your screen" else "Share your screen"
+
+/** The share button's state, as TalkBack reads it. */
+fun shareButtonState(model: VoiceCallModel): String = if (model.sharing) "On" else "Off"
+
+/** The share button works once connected, while the room lets us publish (or to stop a share). */
+fun shareButtonEnabled(model: VoiceCallModel): Boolean =
+    model.status != CallStatus.Connecting && !model.shareStarting && (model.sharing || model.mayShare)
+
+/** The error line the call shows: the call's own first, then a share that failed. */
+fun callErrorLine(model: VoiceCallModel): String? =
+    model.error ?: model.shareError?.let { "Couldn't share your screen: $it" }
 
 /** The camera button's state, as TalkBack reads it. */
 fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" else "Off"

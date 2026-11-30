@@ -24,7 +24,9 @@ import app.semaphorechat.android.kit.voice.AudioOutputSheet
 import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
+import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.ParticipantGrid
+import app.semaphorechat.android.kit.voice.ScreenShareTile
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
@@ -171,6 +173,50 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
             VideoTile(person, gridBucket(1), null, Modifier.fillMaxSize())
         }
+    },
+    Story("kit-screen-share-tile") {
+        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface)
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            ScreenShareTile(person, Modifier.fillMaxSize(), onClick = none)
+        }
+    },
+    Story("kit-screen-share-tile-states") {
+        Column(Modifier.fillMaxSize().padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Waiting for the first frame") {
+                ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1"), Modifier.fillMaxWidth().height(120.dp), onClick = none)
+            }
+            Labelled("Your own share") {
+                ScreenShareTile(VideoParticipant.copy(self = true, screenTrack = "screen-2"), Modifier.fillMaxWidth().height(120.dp))
+            }
+            Labelled("Focused") {
+                ScreenShareTile(
+                    VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface),
+                    Modifier.fillMaxWidth().height(120.dp),
+                    focused = true,
+                    onClick = none,
+                )
+            }
+            Labelled("Compact, long name") {
+                ScreenShareTile(
+                    VideoParticipant.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder", screenTrack = "screen-4"),
+                    Modifier.fillMaxWidth().height(96.dp),
+                    compact = true,
+                    onClick = none,
+                )
+            }
+        }
+    },
+    Story("kit-participant-grid-share") {
+        val people = voiceRoom(4).mapIndexed { i, p ->
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}) }
+    },
+    Story("kit-focused-share") {
+        val people = voiceRoom(6).mapIndexed { i, p ->
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none) }
     },
     Story("kit-audio-output-sheet") {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) { Text("The call under the sheet") }

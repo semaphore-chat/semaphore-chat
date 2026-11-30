@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -18,6 +19,8 @@ import uniffi.semaphore.MediaException
 import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.ShareResolution
+import uniffi.semaphore.ShareStarted
+import uniffi.semaphore.ShareTracks
 import uniffi.semaphore.VideoDemand
 
 /**
@@ -556,18 +559,309 @@ class LiveKitMediaEngineTest {
         assertEquals("and a rejoin does not publish it", false, gateway.mic.last())
     }
 
+    private fun share(audio: Boolean = false, resolution: ShareResolution = ShareResolution.P1080, fps: UInt = 30u) =
+        ScreenShareRequest(null, resolution, fps, audio)
+
     @Test
-    fun screenShareIsUnavailable() = runTest {
+    fun screenShareOutsideACallIsUnavailable() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
         runCurrent()
         try {
-            engine.startScreenShare(ScreenShareRequest(null, ShareResolution.P1080, 30u, false))
-            fail("the screen share is not implemented")
+            engine.startScreenShare(share())
+            fail("no call, no share")
         } catch (error: MediaException.Unavailable) {
-            assertEquals("screen share", error.what)
+            assertEquals("screen share (not in a call)", error.what)
         }
+        assertTrue("nothing was asked of the room", gateway.shareStarts.isEmpty())
         engine.stopScreenShare()
+        assertEquals(
+            "stopping no share still asks the room, which has nothing published to unpublish",
+            1,
+            gateway.shareStops,
+        )
+    }
+
+    @Test
+    fun screenShareWithoutConsentIsUnavailable() = runTest {
+        val gateway = FakeRoomGateway().apply { shareConsent = false }
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        try {
+            engine.startScreenShare(share())
+            fail("no consent, no share")
+        } catch (error: MediaException.Unavailable) {
+            assertEquals("screen share (no consent)", error.what)
+        }
+        assertTrue(gateway.shareStarts.isEmpty())
+    }
+
+    @Test
+    fun screenShareReportsItsTracksForTheReplay() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+
+        val started = engine.startScreenShare(share())
+        runCurrent()
+
+        assertEquals("video only: no audio was asked for", ShareStarted.NotAsked, started)
+        assertEquals("the request's size and rate, as sent", ShareCapture(1920, 1080, 30), gateway.shareStarts.single())
+        val report = core.reports.last().second
+        assertTrue(report.local.screenOn)
+        assertFalse(report.local.screenAudioOn)
+        assertEquals(ShareTracks(videoSid = "local-screen-1", audioSid = null), report.local.screenTracks)
+        assertEquals(
+            "our own entry carries the share like anyone's",
+            "local-screen-1",
+            report.participants.first { it.isSelf }.screenShare?.trackSid,
+        )
+    }
+
+    @Test
+    fun screenShareConsentIsUsedOnce() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        engine.stopScreenShare()
+        try {
+            engine.startScreenShare(share())
+            fail("the consent started one share")
+        } catch (error: MediaException.Unavailable) {
+            assertEquals("screen share (no consent)", error.what)
+        }
+        assertEquals(1, gateway.shareStarts.size)
+    }
+
+    @Test
+    fun screenShareWithAudioSharesTheScreenAndSaysTheAudioFailed() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+
+        val started = engine.startScreenShare(share(audio = true))
+        runCurrent()
+
+        assertTrue("the audio failed", started is ShareStarted.Failed)
+        assertTrue("the screen is shared anyway", core.reports.last().second.local.screenOn)
+        assertFalse(core.reports.last().second.local.screenAudioOn)
+    }
+
+    @Test
+    fun screenShareThatFailsIsAnError() = runTest {
+        val gateway = FakeRoomGateway().apply { failShare = true }
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        try {
+            engine.startScreenShare(share())
+            fail("the projection refused")
+        } catch (error: MediaException.Failed) {
+            assertEquals("the projection refused", error.reason)
+        }
+        runCurrent()
+        assertFalse(core.reports.last().second.local.screenOn)
+        assertNull(core.reports.last().second.local.screenTracks)
+    }
+
+    @Test
+    fun stoppingTheShareUnpublishesItOnce() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+
+        engine.stopScreenShare()
+        runCurrent()
+
+        assertEquals(1, gateway.shareStops)
+        val report = core.reports.last().second
+        assertFalse(report.local.screenOn)
+        assertNull(report.local.screenTracks)
+        assertNull(report.participants.first { it.isSelf }.screenShare)
+        // The onStop our own stop fires is late news about a share already gone.
+        engine.stopScreenShare()
+        assertEquals(
+            "every stop is asked of the room; the SDK has nothing published to unpublish",
+            2,
+            gateway.shareStops,
+        )
+    }
+
+    @Test
+    fun theSystemStoppingTheProjectionEndsTheShare() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        runCurrent()
+        assertTrue(core.reports.last().second.local.screenOn)
+
+        gateway.systemStopsShare()
+        runCurrent()
+
+        val report = core.reports.last().second
+        assertFalse("core hears the share ended (and turns it off)", report.local.screenOn)
+        assertNull(report.local.screenTracks)
+        assertEquals("the engine does not unpublish it again", 0, gateway.shareStops)
+    }
+
+    @Test
+    fun aStopWhileTheShareStartsLeavesNothingBroadcasting() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+
+        // The room's publish takes its time; the user presses Stop before it returns, as the share
+        // notification's button allows (the SDK posts it before publishing).
+        val gate = CompletableDeferred<Unit>()
+        gateway.shareStartGate = gate
+        val starting = launch { runCatching { engine.startScreenShare(share()) } }
+        runCurrent()
+        assertEquals("the publish is under way", 1, gateway.shareStarts.size)
+
+        val stopping = launch { engine.stopScreenShare() }
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        starting.join()
+        stopping.join()
+        runCurrent()
+
+        assertTrue("the room was asked to stop the share", gateway.shareStops >= 1)
+        assertNull("and nothing is left published", gateway.localScreen)
+        val report = core.reports.last().second
+        assertFalse("core hears no share", report.local.screenOn)
+        assertNull(report.local.screenTracks)
+
+        // The share after it is a clean one, and its own stop is heard.
+        gateway.shareStartGate = null
+        gateway.shareConsent = true
+        engine.startScreenShare(share())
+        runCurrent()
+        assertTrue("a later share starts", core.reports.last().second.local.screenOn)
+        assertNotNull(gateway.localScreen)
+
+        gateway.systemStopsShare()
+        runCurrent()
+        assertFalse("and its onStop still ends it", core.reports.last().second.local.screenOn)
+        assertNull(gateway.localScreen)
+    }
+
+    @Test
+    fun aStaleOnStopDoesNotEndTheNextShare() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        gateway.shareConsent = true
+        // A share replacing a share: the first one's stop arrives as the second runs.
+        engine.startScreenShare(share())
+        runCurrent()
+
+        val report = core.reports.last().second
+        assertTrue(report.local.screenOn)
+        assertEquals("local-screen-2", report.local.screenTracks?.videoSid)
+    }
+
+    @Test
+    fun aRepublishedShareReportsItsNewSid() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        runCurrent()
+
+        gateway.republishShare()
+        runCurrent()
+
+        assertEquals(
+            "the replay restarts for the new publication",
+            "local-screen-2",
+            core.reports.last().second.local.screenTracks?.videoSid,
+        )
+    }
+
+    @Test
+    fun aRejoinComesBackWithoutTheShare() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        runCurrent()
+
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertFalse("the projection ended with the old room", core.reports.last().second.local.screenOn)
+        assertEquals("nothing is republished", 1, gateway.shareStarts.size)
+    }
+
+    @Test
+    fun leavingEndsTheShare() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.startScreenShare(share())
+        engine.disconnect()
+        runCurrent()
+        gateway.shareConsent = true
+        engine.connect("wss://livekit.example", "token", 2u)
+        runCurrent()
+        assertFalse("a new call starts without a share", core.reports.last().second.local.screenOn)
+    }
+
+    @Test
+    fun shareCaptureMapsTheRequest() {
+        assertEquals(ShareCapture(1920, 1080, 30), ShareCapture.of(ShareResolution.P1080, 30u))
+        assertEquals(ShareCapture(1280, 720, 15), ShareCapture.of(ShareResolution.P720, 15u))
+        assertEquals(ShareCapture(3840, 2160, 60), ShareCapture.of(ShareResolution.P2160, 60u))
+        assertEquals(ShareCapture(854, 480, 30), ShareCapture.of(ShareResolution.P480, 30u))
+        assertEquals(ShareCapture(0, 0, 30), ShareCapture.of(ShareResolution.NATIVE, 30u))
+        assertEquals("an odd rate reads as 30", 30, ShareCapture.of(ShareResolution.P1440, 24u).fps)
+    }
+
+    @Test
+    fun shareFrameKeepsTheScreensShape() {
+        val p1080 = ShareCapture(1920, 1080, 30)
+        assertEquals("a portrait phone fits by its height", 864 to 1920, p1080.frame(1080, 2400))
+        assertEquals("and in landscape by its width", 1920 to 864, p1080.frame(2400, 1080))
+        assertEquals("never scaled up", 720 to 1280, p1080.frame(720, 1280))
+        assertEquals("native is its own size", 1080 to 2400, ShareCapture(0, 0, 30).frame(1080, 2400))
+        assertEquals("even sides", 1276 to 720, ShareCapture(1280, 720, 30).frame(1279, 721))
+    }
+
+    @Test
+    fun shareBitrateMatchesTheDesktop() {
+        // semaphore-media-livekit's screen_share_bitrate for the same sizes.
+        assertEquals(5_400_000, screenShareBitrate(1920, 1080, 30))
+        assertEquals(150_000, screenShareBitrate(1, 1, 1))
+        assertEquals(50_000_000, screenShareBitrate(7680, 4320, 240))
     }
 
     @Test

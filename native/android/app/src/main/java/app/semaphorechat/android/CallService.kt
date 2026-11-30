@@ -50,6 +50,9 @@ interface CallControls {
      * that refused the camera foreground type.
      */
     suspend fun setCamera(on: Boolean): Boolean?
+
+    /** Stops the screen share: the share notification's "Stop sharing". */
+    suspend fun stopScreenShare()
 }
 
 /** [CallControls] over the generated [SemaphoreCore]. */
@@ -69,6 +72,10 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
         val core = core() ?: return null
         runCatching { core.setCamera(on) }
         return runCatching { core.voice().local.camera == LocalShare.On }.getOrNull()
+    }
+
+    override suspend fun stopScreenShare() {
+        core()?.let { runCatching { it.stopScreenShare() } }
     }
 }
 
@@ -137,6 +144,11 @@ open class CallService : Service() {
                         }
                     }
                 }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_SHARE -> {
+                // The share runs in the SDK's own service; core stops it, and that service goes.
+                scope.launch { controls.stopScreenShare() }
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -283,6 +295,7 @@ open class CallService : Service() {
         const val ACTION_CAMERA_OFF = "app.semaphorechat.android.action.CALL_CAMERA_OFF"
         const val ACTION_UPDATE = "app.semaphorechat.android.action.CALL_UPDATE"
         const val ACTION_STOP = "app.semaphorechat.android.action.CALL_STOP"
+        const val ACTION_STOP_SHARE = "app.semaphorechat.android.action.CALL_STOP_SHARE"
 
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"

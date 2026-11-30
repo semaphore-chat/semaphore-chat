@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -15,7 +16,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.media.projection.MediaProjectionManager
 import androidx.activity.ComponentActivity
+import app.semaphorechat.android.voice.ScreenConsent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -259,6 +262,28 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             CameraButtonAction.OpenSettings -> cameraSettingsOpen = true
         }
     }
+    // The screen share asks the system every time (Android 14 lets one consent start one share);
+    // a yes leaves the consent for the engine and starts the share, a cancel changes nothing.
+    val shareConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenConsent.offer(data)
+            voice.startScreenShare()
+        }
+    }
+    val onShare: () -> Unit = {
+        if (call?.sharing == true) {
+            voice.stopScreenShare()
+        } else {
+            context.getSystemService(MediaProjectionManager::class.java)?.let {
+                try {
+                    shareConsent.launch(it.createScreenCaptureIntent())
+                } catch (missing: ActivityNotFoundException) {
+                    notice = "This device can't share its screen."
+                }
+            }
+        }
+    }
     val onJoin: (Boolean) -> Unit = { muted ->
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
@@ -350,6 +375,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOutput = { audioOpen = true },
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
+                    onShare = onShare,
                 )
             }
         }
