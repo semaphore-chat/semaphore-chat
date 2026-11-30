@@ -163,7 +163,8 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
   const openCallView = useCallback(() => {
     navigate(callViewPath);
     // A DM call's view is the classic route, which shows the video tiles only once they are revealed; the Lounge's
-    // channel stage shows them itself.
+    // channel stage shows them itself. The DM conversation stays the old shell's while its call is live
+    // (`chooseShell`'s `callDmGroupId`), so this branch still has the classic page to reveal them on.
     if (shell === 'classic' || place?.kind === 'dm') revealVideoTiles();
   }, [navigate, callViewPath, shell, place, revealVideoTiles]);
   const stopSharing = useCallback(() => {
