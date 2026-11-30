@@ -48,7 +48,10 @@ export const InvalidLink = story({ path: '/reset-password' });
 /** The server refused the token: expired, or already used. */
 export const ExpiredLink = story({
   reset: http.post('/api/auth/reset-password', () =>
-    HttpResponse.json({ message: 'Invalid or expired reset token' }, { status: 400 }),
+    HttpResponse.json(
+      { statusCode: 400, message: 'Invalid or expired reset token' },
+      { status: 400 },
+    ),
   ),
   fill: { submit: 'Reset password', fields: VALID },
 });

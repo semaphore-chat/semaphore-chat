@@ -59,13 +59,14 @@ export const ForgotPassword = story();
 
 /** The server accepted the request: the same answer any address gets. */
 export const CheckYourEmail = story({
+  forgot: http.post('/api/auth/forgot-password', () => HttpResponse.json({ message: 'ok' })),
   fill: { submit: 'Send reset link', fields: EMAIL },
 });
 
 /** Too many reset emails for this address: wait. */
 export const TooManyRequests = story({
   forgot: http.post('/api/auth/forgot-password', () =>
-    HttpResponse.json({ message: 'slow down' }, { status: 429 }),
+    HttpResponse.json({ statusCode: 429, message: 'slow down' }, { status: 429 }),
   ),
   fill: { submit: 'Send reset link', fields: EMAIL },
 });
