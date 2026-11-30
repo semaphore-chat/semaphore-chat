@@ -16,7 +16,8 @@ import androidx.core.app.Person
 
 /**
  * [CallService]'s ongoing notification: the room name on the unlocked device and only "In a voice
- * call" on the lock screen. Its hang-up action is Leave; a mute action appears when the mic is.
+ * call" on the lock screen. Its hang-up action is Leave; a mute action appears when the mic is. While the camera is on the one extra action the style
+ * shows is "Turn off camera" instead.
  *
  * `CallStyle.forOngoingCall` makes it a call notification and draws the hang-up action on every
  * supported API (it emulates the style below 31), so Leave is never a separate action.
@@ -25,12 +26,21 @@ object CallNotification {
     private const val REQUEST_OPEN = 0
     private const val REQUEST_LEAVE = 1
     private const val REQUEST_MUTE = 2
+    private const val REQUEST_CAMERA_OFF = 3
 
     /** The system's call icon: a phone receiver. */
     private val ICON = android.R.drawable.stat_sys_phone_call
 
-    fun build(context: Context, room: String, micAllowed: Boolean, muted: Boolean): Notification {
+    fun build(
+        context: Context,
+        room: String,
+        micAllowed: Boolean,
+        muted: Boolean,
+        cameraOn: Boolean = false,
+    ): Notification {
         val title = room.ifBlank { context.getString(R.string.call_in_progress) }
+        // Said on the lock screen too: it reveals no room, only that the camera is on.
+        val text = context.getString(if (cameraOn) R.string.call_in_progress_camera else R.string.call_in_progress)
         val open = PendingIntent.getActivity(
             context,
             REQUEST_OPEN,
@@ -47,7 +57,7 @@ object CallNotification {
         val public = NotificationCompat.Builder(context, NotifyChannels.CALLS)
             .setSmallIcon(ICON)
             .setContentTitle(NotifyText.APP)
-            .setContentText(context.getString(R.string.call_in_progress))
+            .setContentText(text)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .build()
@@ -55,7 +65,7 @@ object CallNotification {
         val builder = NotificationCompat.Builder(context, NotifyChannels.CALLS)
             .setSmallIcon(ICON)
             .setContentTitle(title)
-            .setContentText(context.getString(R.string.call_in_progress))
+            .setContentText(text)
             .setStyle(
                 NotificationCompat.CallStyle.forOngoingCall(
                     Person.Builder().setName(title).build(),
@@ -70,7 +80,21 @@ object CallNotification {
             .setPublicVersion(public)
             .setContentIntent(open)
 
-        if (micAllowed) {
+        // A call-style notification shows its hang-up action and ONE more (the system drops the
+        // rest; seen on API 34): while the camera is on, that one is "Turn off camera", since a
+        // camera that keeps sending from the background is the control that matters. Mute is one
+        // tap away in the app.
+        if (cameraOn) {
+            val cameraOff = PendingIntent.getService(
+                context,
+                REQUEST_CAMERA_OFF,
+                Intent(context, CallService::class.java).setAction(CallService.ACTION_CAMERA_OFF),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(
+                NotificationCompat.Action.Builder(0, context.getString(R.string.call_camera_off), cameraOff).build(),
+            )
+        } else if (micAllowed) {
             val mute = PendingIntent.getService(
                 context,
                 REQUEST_MUTE,

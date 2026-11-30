@@ -26,9 +26,13 @@ import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.gridBucket
 
 private val none: () -> Unit = {}
+
+private val VideoParticipant = VoiceParticipant("u-1", "Priya Raman", speaking = true)
 
 @Composable
 private fun Labelled(label: String, content: @Composable () -> Unit) {
@@ -118,6 +122,55 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-participant-grid-long-names-12") {
         val long = "An extraordinarily long display name"
         Grid(12, voiceRoom(12).map { it.copy(name = long) })
+    },
+    Story("kit-video-tile-on") {
+        val person = VideoParticipant.copy(video = FakeVideoSurface)
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            VideoTile(person, gridBucket(1), person.video, Modifier.fillMaxSize())
+        }
+    },
+    Story("kit-video-tile-badges") {
+        // Every mark over a video tile, across the buckets that size the chips.
+        Column(Modifier.fillMaxSize().padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            listOf(
+                VideoParticipant.copy(muted = true, speaking = false),
+                VideoParticipant.copy(muted = true, deafened = true),
+                VideoParticipant.copy(serverMuted = true, name = "Moderated"),
+            ).forEach { p ->
+                val person = p.copy(video = FakeVideoSurface)
+                VideoTile(person, gridBucket(3), person.video, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    },
+    Story("kit-video-tile-badges-crowd") {
+        val people = voiceRoom(12).mapIndexed { i, p ->
+            p.copy(
+                video = FakeVideoSurface,
+                muted = i % 3 == 0,
+                deafened = i % 4 == 1,
+                serverMuted = i == 5,
+                speaking = i == 2,
+            )
+        }
+        Grid(12, people)
+    },
+    Story("kit-video-tile-paused") {
+        val person = VideoParticipant.copy(video = FakeVideoSurface)
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            VideoTile(person, gridBucket(1), person.video, Modifier.fillMaxSize(), paused = true)
+        }
+    },
+    Story("kit-video-tile-local") {
+        val person = VideoParticipant.copy(self = true, video = FakeVideoSurface)
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            VideoTile(person, gridBucket(1), person.video, Modifier.fillMaxSize(), mirror = true)
+        }
+    },
+    Story("kit-video-tile-none") {
+        val person = VideoParticipant.copy(video = null)
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            VideoTile(person, gridBucket(1), null, Modifier.fillMaxSize())
+        }
     },
     Story("kit-audio-output-sheet") {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) { Text("The call under the sheet") }

@@ -18,6 +18,18 @@ data class VoiceParticipant(
     val muted: Boolean = false,
     val deafened: Boolean = false,
     val serverMuted: Boolean = false,
+    /** The sid of their camera publication, if they have one: a tile on screen demands it. */
+    val cameraTrack: String? = null,
+    /** Their camera's frames, once subscribed: null until then, and for a camera that is off. */
+    val video: VideoSurface? = null,
+)
+
+/** One video tile on screen, as core's `VideoDemand` needs it (the app maps the fields). */
+data class VideoTileRequest(
+    val trackSid: String,
+    val widthPx: Int,
+    val heightPx: Int,
+    val focused: Boolean = false,
 )
 
 /** A mark on a person's avatar. */

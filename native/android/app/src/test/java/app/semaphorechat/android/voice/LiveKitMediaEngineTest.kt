@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -17,6 +18,7 @@ import uniffi.semaphore.MediaException
 import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.ShareResolution
+import uniffi.semaphore.VideoDemand
 
 /**
  * The engine's rules, over [FakeRoomGateway]: what it publishes, what deafen does, the volumes
@@ -555,16 +557,10 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
-    fun setCameraIsUnavailable() = runTest {
+    fun screenShareIsUnavailable() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
         runCurrent()
-        try {
-            engine.setCamera(true)
-            fail("the camera is not implemented")
-        } catch (error: MediaException.Unavailable) {
-            assertEquals("camera", error.what)
-        }
         try {
             engine.startScreenShare(ScreenShareRequest(null, ShareResolution.P1080, 30u, false))
             fail("the screen share is not implemented")
@@ -572,6 +568,183 @@ class LiveKitMediaEngineTest {
             assertEquals("screen share", error.what)
         }
         engine.stopScreenShare()
-        engine.setVideoDemands(emptyList())
+    }
+
+    @Test
+    fun cameraOnReportsLocalOn() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        gateway.addParticipant("bob", "Bob")
+        gateway.publishVideo("bob", "cam-bob", width = 1280, height = 720)
+        runCurrent()
+
+        engine.setCamera(true)
+        runCurrent()
+
+        assertEquals(listOf(true), gateway.cameras)
+        val report = core.reports.last().second
+        assertEquals(true, report.local.cameraOn)
+        assertEquals("local-camera", report.participants.first().camera?.trackSid)
+        assertEquals("cam-bob", report.participants.last().camera?.trackSid)
+        assertEquals(1280u, report.participants.last().camera?.width)
+    }
+
+    @Test
+    fun cameraWithoutPermissionIsUnavailable() = runTest {
+        val gateway = FakeRoomGateway().apply {
+            cameraUnavailable = "camera (CAMERA permission is not granted)"
+        }
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+
+        try {
+            engine.setCamera(true)
+            fail("the camera must not be published without the permission")
+        } catch (error: MediaException.Unavailable) {
+            assertEquals("camera (CAMERA permission is not granted)", error.what)
+        }
+        assertTrue(gateway.cameras.isEmpty())
+        assertEquals(false, core.reports.last().second.local.cameraOn)
+    }
+
+    @Test
+    fun demandedTrackSubscribesOnce() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        runCurrent()
+        assertEquals("a tile nobody asked for is left alone", 0, camera.subscribes)
+
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+
+        assertEquals("the tile on screen subscribes, once", 1, camera.subscribes)
+        assertTrue(camera.desired)
+    }
+
+    @Test
+    fun repeatedSpeakerEventsSendNoSubscriptionCalls() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+        assertEquals(1, camera.subscribes)
+
+        repeat(5) { gateway.setSpeaking(setOf("bob")) }
+        gateway.emit(RoomGateway.Event.ParticipantJoined("sam"))
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+
+        assertEquals("no subscribe call for events that change nothing", 1, camera.subscribes)
+    }
+
+    @Test
+    fun undemandedTrackIsNotUnsubscribed() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val bob = gateway.publishVideo("bob", "cam-bob")
+        val sam = gateway.publishVideo("sam", "cam-sam")
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false), VideoDemand("cam-sam", 320u, 180u, false)))
+        runCurrent()
+        assertTrue(bob.desired && sam.desired)
+
+        // Sam's tile scrolls off: adaptive stream pauses it, the engine leaves it subscribed.
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+
+        assertTrue("the tile that left the screen stays subscribed", sam.desired)
+        assertEquals(1, sam.subscribes)
+        assertEquals(1, bob.subscribes)
+    }
+
+    @Test
+    fun lateVideoTrackFollowsDemands() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+
+        val late = gateway.publishVideo("bob", "cam-bob")
+        runCurrent()
+
+        assertEquals("a camera published after the demand is subscribed, once", 1, late.subscribes)
+    }
+
+    @Test
+    fun cameraOffReportsNoCameraAndCameraOffLocal() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        runCurrent()
+        assertEquals(true, core.reports.last().second.local.cameraOn)
+
+        engine.setCamera(false)
+        runCurrent()
+
+        val report = core.reports.last().second
+        assertEquals(false, report.local.cameraOn)
+        assertNull("a camera turned off shows no frozen frame", report.participants.first().camera)
+        assertEquals("the publication stays, muted, as in the SDK", true, gateway.localCamera?.muted)
+
+        engine.setCamera(true)
+        runCurrent()
+        assertEquals(true, core.reports.last().second.local.cameraOn)
+        assertEquals("local-camera", core.reports.last().second.participants.first().camera?.trackSid)
+    }
+
+    @Test
+    fun mutedRemoteCameraIsReportedWithoutVideoAndUnmutingBringsItBack() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        gateway.addParticipant("bob", "Bob")
+        gateway.publishVideo("bob", "cam-bob")
+        runCurrent()
+        assertEquals("cam-bob", core.reports.last().second.participants.last().camera?.trackSid)
+
+        gateway.muteVideo("bob", "cam-bob", true)
+        runCurrent()
+        assertNull("the grid shows the avatar", core.reports.last().second.participants.last().camera)
+
+        gateway.muteVideo("bob", "cam-bob", false)
+        runCurrent()
+        assertEquals("cam-bob", core.reports.last().second.participants.last().camera?.trackSid)
+    }
+
+    @Test
+    fun mutedScreenShareIsNotReported() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        gateway.addParticipant("bob", "Bob")
+        gateway.publishVideo("bob", "share-bob", camera = false)
+        runCurrent()
+        assertEquals("share-bob", core.reports.last().second.participants.last().screenShare?.trackSid)
+
+        gateway.muteVideo("bob", "share-bob", true)
+        runCurrent()
+        assertNull(core.reports.last().second.participants.last().screenShare)
     }
 }

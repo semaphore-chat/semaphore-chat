@@ -10,8 +10,11 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.screens.MIC_PERMISSION_LABEL
 import app.semaphorechat.android.screens.joinActions
+import app.semaphorechat.android.screens.cameraButtonLabel
+import app.semaphorechat.android.screens.cameraButtonState
 import app.semaphorechat.android.screens.micButtonLabel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,6 +41,8 @@ import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
+import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VideoTrackView
 import uniffi.semaphore.VoiceView
 
 /**
@@ -60,6 +65,8 @@ class VoiceStoreTest {
         var leaves = 0
         val mutes = mutableListOf<Boolean>()
         val deafens = mutableListOf<Boolean>()
+        val cameras = mutableListOf<Boolean>()
+        val demands = mutableListOf<List<VideoDemand>>()
 
         override fun view(): VoiceView = view
 
@@ -87,6 +94,17 @@ class VoiceStoreTest {
             view = view.copy(deafened = deafened, muted = deafened || view.muted)
         }
 
+        override fun setVideoDemands(demands: List<VideoDemand>) {
+            this.demands += demands
+        }
+
+        override suspend fun setCamera(on: Boolean) {
+            cameras += on
+            view = view.copy(
+                local = view.local.copy(camera = if (on) LocalShare.On else LocalShare.Off),
+            )
+        }
+
         override suspend fun refreshPresence() = Unit
     }
 
@@ -94,12 +112,17 @@ class VoiceStoreTest {
         val starts = mutableListOf<Triple<String, Boolean, Boolean>>()
         var stops = 0
         val updates = mutableListOf<Boolean>()
+        val cameraUpdates = mutableListOf<Boolean>()
+
+        /** The camera state each start was told about. */
+        val startCameras = mutableListOf<Boolean>()
 
         /** False: Android refused the start. */
         var accepts = true
 
-        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean): Boolean {
+        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean {
             log += "start"
+            startCameras += cameraOn
             starts += Triple(room, micAllowed, muted)
             return accepts
         }
@@ -113,12 +136,17 @@ class VoiceStoreTest {
             updates += muted
         }
 
+        override suspend fun updateCamera(cameraOn: Boolean) {
+            cameraUpdates += cameraOn
+        }
+
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
     private fun TestScope.voice(
         core: FakeVoiceCore = FakeVoiceCore(),
         platform: FakePlatform = FakePlatform(),
+        cameraAllowed: () -> Boolean = { true },
         inForeground: () -> Boolean = { true },
     ): VoiceStore = VoiceStore(
         core = core,
@@ -128,6 +156,7 @@ class VoiceStoreTest {
         voiceHost = VoiceHost(backgroundScope) { },
         dispatcher = StandardTestDispatcher(testScheduler),
         inForeground = inForeground,
+        cameraAllowed = cameraAllowed,
     )
 
     /** Opens the sheet for Squad Up and presses Join voice (mic granted), as the app does. */
@@ -143,6 +172,19 @@ class VoiceStoreTest {
     private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
 
     // ----- the adapter ---------------------------------------------------------------------
+
+    @Test
+    fun theCameraButtonFollowsCoreAndThePermission() {
+        val on = voiceCallModel(connected().copy(local = media(camera = LocalShare.On)), "Squad Up")
+        assertEquals(true, on!!.cameraOn)
+        assertEquals("Turn off camera", cameraButtonLabel(on))
+        assertEquals("On", cameraButtonState(on))
+
+        val off = voiceCallModel(connected(), "Squad Up", cameraAllowed = false)
+        assertEquals(false, off!!.cameraOn)
+        assertEquals("Allow the camera to turn on", cameraButtonLabel(off))
+        assertEquals("Off", cameraButtonState(off))
+    }
 
     @Test
     fun eachCoreStatusBecomesTheScreensStatus() {
@@ -257,6 +299,41 @@ class VoiceStoreTest {
         assertEquals(fresh, micDenialOnAnswer(fresh, micGranted = false, showRationale = false))
         // Granted clears it, even from permanent (the user allowed it in Settings).
         assertEquals(fresh, micDenialOnAnswer(MicDenial(asked = true, permanent = true), micGranted = true, showRationale = false))
+    }
+
+    @Test
+    fun theCameraButtonTurnsOnAsksOrOpensSettings() {
+        assertEquals(
+            CameraButtonAction.TurnOff,
+            cameraButtonAction(cameraOn = true, CameraPermissionState(granted = false, permanentlyDenied = true)),
+        )
+        assertEquals(
+            CameraButtonAction.TurnOn,
+            cameraButtonAction(cameraOn = false, CameraPermissionState(granted = true, permanentlyDenied = false)),
+        )
+        assertEquals(
+            CameraButtonAction.Ask,
+            cameraButtonAction(cameraOn = false, CameraPermissionState(granted = false, permanentlyDenied = false)),
+        )
+        assertEquals(
+            "never a dead button: Settings",
+            CameraButtonAction.OpenSettings,
+            cameraButtonAction(cameraOn = false, CameraPermissionState(granted = false, permanentlyDenied = true)),
+        )
+    }
+
+    @Test
+    fun theCameraDenialStateMovesLikeTheMics() {
+        val fresh = CameraDenial()
+        assertEquals(fresh, cameraDenialOnRequest(fresh, granted = true))
+        val asked = cameraDenialOnRequest(fresh, granted = false)
+        assertEquals(CameraDenial(asked = true), asked)
+        assertEquals(asked, cameraDenialOnAnswer(asked, granted = false, showRationale = true))
+        assertEquals(
+            CameraDenial(asked = true, permanent = true),
+            cameraDenialOnAnswer(asked, granted = false, showRationale = false),
+        )
+        assertEquals(fresh, cameraDenialOnAnswer(CameraDenial(asked = true, permanent = true), granted = true, showRationale = false))
     }
 
     @Test
@@ -467,6 +544,79 @@ class VoiceStoreTest {
         assertNotNull("the notice says what happened", voice.ended.value)
     }
 
+    @Test
+    fun turningTheCameraOnSetsItAndTheServiceType() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core = core, platform = platform)
+        joinSquad(voice)
+        runCurrent()
+
+        voice.toggleCamera()
+        runCurrent()
+
+        assertEquals(listOf(true), core.cameras)
+        assertEquals("the service takes the camera type", listOf(true), platform.cameraUpdates)
+        assertEquals(true, voice.call.value?.cameraOn)
+
+        voice.toggleCamera()
+        runCurrent()
+        assertEquals(listOf(true, false), core.cameras)
+        assertEquals(listOf(true, false), platform.cameraUpdates)
+    }
+
+    @Test
+    fun theCameraPermissionAnswerTurnsAPendingCameraOn() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core = core)
+        joinSquad(voice)
+        runCurrent()
+
+        voice.requestCamera()
+        runCurrent()
+        voice.cameraPermissionResult(granted = false)
+        runCurrent()
+        assertTrue("refused: no camera", core.cameras.isEmpty())
+
+        voice.requestCamera()
+        runCurrent()
+        voice.cameraPermissionResult(granted = true)
+        runCurrent()
+        assertEquals(listOf(true), core.cameras)
+    }
+
+    @Test
+    fun theCameraLabelFollowsTheSettingsPermissionOnReturn() = runTest {
+        var allowed = false
+        val voice = voice(cameraAllowed = { allowed })
+        joinSquad(voice)
+        runCurrent()
+        assertEquals(false, voice.call.value!!.cameraAllowed)
+
+        allowed = true
+        voice.foregrounded()
+        runCurrent()
+        assertEquals(true, voice.call.value!!.cameraAllowed)
+    }
+
+    @Test
+    fun theTilesOnScreenBecomeVideoDemands() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core = core)
+        joinSquad(voice)
+        runCurrent()
+
+        voice.setVideoDemands(listOf(VideoTileRequest("cam-bob", 320, 180)))
+        runCurrent()
+        voice.setVideoDemands(listOf(VideoTileRequest("cam-bob", 320, 180)))
+        runCurrent()
+
+        assertEquals("an unchanged set is sent once", 1, core.demands.size)
+        assertEquals("cam-bob", core.demands.single().single().trackSid)
+        assertEquals(320u, core.demands.single().single().widthPx)
+        assertEquals(180u, core.demands.single().single().heightPx)
+    }
+
     // ----- the call's room name, the ended notice, the mic permission -----------------------
 
     @Test
@@ -539,6 +689,30 @@ class VoiceStoreTest {
         assertEquals(false, core.mutes.last())
         assertTrue(voice.call.value!!.micAllowed)
         assertFalse(voice.call.value!!.muted)
+    }
+
+    @Test
+    fun theServiceRestartForTheMicKeepsTheCamera() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.pressJoin(muted = false, permissions = firstTime)
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        assertEquals("the first start: camera off", listOf(false), platform.startCameras)
+
+        voice.toggleCamera()
+        runCurrent()
+        assertEquals(true, voice.call.value?.cameraOn)
+
+        voice.requestMic()
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals("the restart tells the service the camera is on", true, platform.startCameras.last())
     }
 
     @Test
@@ -711,8 +885,8 @@ private fun connected(
     ended = null,
 )
 
-private fun media() = LocalMediaView(
-    camera = LocalShare.Off,
+private fun media(camera: LocalShare = LocalShare.Off) = LocalMediaView(
+    camera = camera,
     screen = LocalShare.Off,
     screenAudio = LocalShare.Off,
     mayCamera = false,
@@ -729,6 +903,7 @@ private fun participant(
     speaking: Boolean = false,
     muted: Boolean = false,
     serverMuted: Boolean = false,
+    camera: VideoTrackView? = null,
 ) = ParticipantView(
     identity = id,
     user = UserView(id = id, username = name, displayName = name, avatarFileId = null),
@@ -736,7 +911,7 @@ private fun participant(
     speaking = speaking,
     muted = muted,
     deafened = false,
-    camera = null,
+    camera = camera,
     screenShare = null,
     screenShareAudio = false,
     quality = uniffi.semaphore.ConnectionQuality.UNKNOWN,

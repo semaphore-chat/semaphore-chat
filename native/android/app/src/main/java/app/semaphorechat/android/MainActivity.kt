@@ -64,6 +64,7 @@ import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
 import app.semaphorechat.android.screens.CallEndedNotice
+import app.semaphorechat.android.screens.CameraSettingsSheet
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.ConnectScreen
@@ -235,8 +236,29 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         VoicePermissionPrefs.update(context) { micDenialOnRequest(it, context.voiceMicGranted()) }
         permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
     }
-    // The mic is off for good: the way on is the app's page in Settings.
+    // The mic or the camera is off for good: the way on is the app's page in Settings.
     var micSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    var cameraSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    // The camera is asked for when its button is pressed, not at the join: the mic's pattern.
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val rationale = context.findActivity()?.shouldShowRequestPermissionRationale(VOICE_CAMERA) == true
+        CameraPermissionPrefs.update(context) { cameraDenialOnAnswer(it, granted, rationale) }
+        voice.cameraPermissionResult(granted)
+    }
+    val askCamera = {
+        CameraPermissionPrefs.update(context) { cameraDenialOnRequest(it, context.cameraGranted()) }
+        cameraPermission.launch(VOICE_CAMERA)
+    }
+    val onCamera: () -> Unit = {
+        when (cameraButtonAction(call?.cameraOn == true, context.cameraPermissionState())) {
+            CameraButtonAction.TurnOff, CameraButtonAction.TurnOn -> voice.toggleCamera()
+            CameraButtonAction.Ask -> {
+                voice.requestCamera()
+                askCamera()
+            }
+            CameraButtonAction.OpenSettings -> cameraSettingsOpen = true
+        }
+    }
     val onJoin: (Boolean) -> Unit = { muted ->
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
@@ -324,8 +346,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     current,
                     onMute = onMute,
                     onDeafen = voice::toggleDeafen,
+                    onCamera = onCamera,
                     onOutput = { audioOpen = true },
                     onLeave = voice::leave,
+                    onVideoTiles = voice::setVideoDemands,
                 )
             }
         }
@@ -381,11 +405,34 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         },
         onClose = { micSettingsOpen = false },
     )
+    CameraSettingsSheet(
+        open = cameraSettingsOpen,
+        onOpenSettings = {
+            cameraSettingsOpen = false
+            openAppSettings(context)
+        },
+        onClose = { cameraSettingsOpen = false },
+    )
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
 private fun Context.voiceMicGranted(): Boolean =
     checkSelfPermission(VOICE_RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+/** `CAMERA` is granted (the camera can be published now). */
+private fun Context.cameraGranted(): Boolean =
+    checkSelfPermission(VOICE_CAMERA) == PackageManager.PERMISSION_GRANTED
+
+/** What the device says about the camera now (see [CameraPermissionState]). */
+private fun Context.cameraPermissionState(): CameraPermissionState {
+    val granted = cameraGranted()
+    val denial = if (granted) {
+        CameraPermissionPrefs.update(this) { cameraDenialOnAnswer(it, true, false) }
+    } else {
+        CameraPermissionPrefs.load(this)
+    }
+    return CameraPermissionState(granted, !granted && denial.permanent)
+}
 
 /** What the device says about the voice permissions now (see [VoicePermissionState]). */
 private fun Context.voicePermissionState(): VoicePermissionState {
@@ -426,6 +473,25 @@ private object VoicePermissionPrefs {
     }
 
     fun update(context: Context, change: (MicDenial) -> MicDenial): MicDenial {
+        val next = change(load(context))
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(ASKED, next.asked).putBoolean(PERMANENT, next.permanent).apply()
+        return next
+    }
+}
+
+/** [CameraDenial] in prefs, kept apart from the microphone's. */
+private object CameraPermissionPrefs {
+    private const val FILE = "camera_permissions"
+    private const val ASKED = "camera_asked"
+    private const val PERMANENT = "permanently_denied"
+
+    fun load(context: Context): CameraDenial {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return CameraDenial(prefs.getBoolean(ASKED, false), prefs.getBoolean(PERMANENT, false))
+    }
+
+    fun update(context: Context, change: (CameraDenial) -> CameraDenial): CameraDenial {
         val next = change(load(context))
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putBoolean(ASKED, next.asked).putBoolean(PERMANENT, next.permanent).apply()

@@ -49,6 +49,7 @@ import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.icon
 
 /**
@@ -62,9 +63,11 @@ fun VoiceCallScreen(
     model: VoiceCallModel,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
+    onCamera: () -> Unit,
     onOutput: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
 ) {
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
@@ -81,10 +84,10 @@ fun VoiceCallScreen(
                         )
                     }
                 } else {
-                    ParticipantGrid(model.participants)
+                    ParticipantGrid(model.participants, onVideoTiles = onVideoTiles)
                 }
             }
-            CallControls(model, onMute, onDeafen, onOutput, onLeave)
+            CallControls(model, onMute, onDeafen, onCamera, onOutput, onLeave)
         }
     }
 }
@@ -124,6 +127,7 @@ private fun CallControls(
     model: VoiceCallModel,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
+    onCamera: () -> Unit,
     onOutput: () -> Unit,
     onLeave: () -> Unit,
 ) {
@@ -153,6 +157,15 @@ private fun CallControls(
             stateDescription = if (model.deafened) "Deafened" else "Hearing",
             enabled = ready,
             onClick = onDeafen,
+        )
+        CallControlButton(
+            icon = if (model.cameraOn) Icons.Video else Icons.VideoOff,
+            label = cameraButtonLabel(model),
+            caption = "Camera",
+            style = if (model.cameraOn) CallControlStyle.Active else CallControlStyle.Normal,
+            stateDescription = cameraButtonState(model),
+            enabled = ready,
+            onClick = onCamera,
         )
         CallControlButton(
             icon = (model.output ?: AudioOutputKind.Speaker).icon(),
@@ -252,12 +265,33 @@ fun CallEndedNotice(
  * system will not ask for again. Open settings goes to the app's page there.
  */
 @Composable
-fun MicSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -> Unit) {
-    Sheet(open = open, onClose = onClose, title = MIC_SETTINGS_TITLE) {
-        Text(MIC_SETTINGS_TEXT, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
+fun MicSettingsSheet(
+    open: Boolean,
+    onOpenSettings: () -> Unit,
+    onClose: () -> Unit,
+    title: String = MIC_SETTINGS_TITLE,
+    text: String = MIC_SETTINGS_TEXT,
+) {
+    Sheet(open = open, onClose = onClose, title = title) {
+        Text(text, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Button(label = "Open settings", onClick = onOpenSettings, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
             Button(label = "Not now", onClick = onClose, variant = ButtonVariant.Soft, size = ButtonSize.Lg, fullWidth = true)
         }
     }
+}
+
+/**
+ * The same sheet for a camera the system will not ask about again: it says why the camera stays
+ * off and opens the app's page in Settings.
+ */
+@Composable
+fun CameraSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -> Unit) {
+    MicSettingsSheet(
+        open = open,
+        onOpenSettings = onOpenSettings,
+        onClose = onClose,
+        title = CAMERA_SETTINGS_TITLE,
+        text = CAMERA_SETTINGS_TEXT,
+    )
 }

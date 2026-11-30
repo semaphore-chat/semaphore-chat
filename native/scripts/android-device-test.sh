@@ -290,10 +290,12 @@ done
 
 # DeviceVoiceTest joins with the microphone: the permissions are granted here, before Gradle
 # installs over this APK (an update keeps runtime grants, and connectedAndroidTest installs with -r).
-echo "=== microphone permission for DeviceVoiceTest"
+echo "=== microphone and camera permissions for DeviceVoiceTest"
 "$ADB" install -r -t "$APP/build/outputs/apk/debug/app-debug.apk" >/dev/null
 "$ADB" shell pm grant app.semaphorechat.android android.permission.RECORD_AUDIO
 "$ADB" shell pm grant app.semaphorechat.android android.permission.BLUETOOTH_CONNECT
+# The emulator may have no camera device: the camera test skips its publish assertion then.
+"$ADB" shell pm grant app.semaphorechat.android android.permission.CAMERA
 
 # The demo participant joins now, not at the start: its tone is five minutes long, and the build
 # above can take longer than that on a cold runner.
