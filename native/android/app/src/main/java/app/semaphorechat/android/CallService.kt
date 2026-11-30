@@ -79,6 +79,7 @@ open class CallService : Service() {
     private var room = ""
     private var micAllowed = true
     private var muted = false
+    private var cameraOn = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,7 +113,9 @@ open class CallService : Service() {
             }
             ACTION_UPDATE -> {
                 muted = intent?.getBooleanExtra(EXTRA_MUTED, muted) ?: muted
-                refreshNotification()
+                cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, cameraOn) ?: cameraOn
+                // Changing the camera type is another startForeground with the same notification.
+                if (running) refreshForeground() else refreshNotification()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
@@ -124,6 +127,7 @@ open class CallService : Service() {
         room = intent?.getStringExtra(EXTRA_ROOM).orEmpty()
         micAllowed = intent?.getBooleanExtra(EXTRA_MIC_ALLOWED, true) ?: true
         muted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
+        cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, false) ?: false
         downgraded.value = false
         AndroidNotifier.createChannels(this)
         if (!enterForeground()) {
@@ -145,7 +149,7 @@ open class CallService : Service() {
      */
     private fun enterForeground(): Boolean {
         try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed))
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
             return true
         } catch (failed: RuntimeException) {
             if (!micAllowed) {
@@ -156,11 +160,32 @@ open class CallService : Service() {
             downgraded.value = true
             Log.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
             return try {
-                startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false))
+                startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, cameraOn))
                 true
             } catch (failedAgain: RuntimeException) {
                 Log.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
                 false
+            }
+        }
+    }
+
+    /**
+     * Re-enters the foreground with the type the call has now, after the camera changed. A refused
+     * camera type drops it and keeps the call up with the type it had; Android only lets the type
+     * change through another `startForeground`.
+     */
+    private fun refreshForeground() {
+        try {
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
+        } catch (failed: RuntimeException) {
+            if (cameraOn) {
+                cameraOn = false
+                Log.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName})")
+                runCatching {
+                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
+                }
+            } else {
+                Log.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
             }
         }
     }
@@ -209,6 +234,7 @@ open class CallService : Service() {
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"
         const val EXTRA_MUTED = "muted"
+        const val EXTRA_CAMERA = "camera"
 
         /**
          * Whether the mic foreground type was refused and the call fell back to listen-only:
@@ -240,14 +266,24 @@ open class CallService : Service() {
 
         /**
          * The foreground type: microphone and media playback for a call with the mic, media
-         * playback alone for a listen-only join or a denied `RECORD_AUDIO`.
+         * playback alone for a listen-only join or a denied `RECORD_AUDIO`, and the camera type
+         * added while the camera is published.
          */
-        fun foregroundType(micAllowed: Boolean, sdk: Int = Build.VERSION.SDK_INT): Int = when {
+        fun foregroundType(
+            micAllowed: Boolean,
+            cameraOn: Boolean = false,
+            sdk: Int = Build.VERSION.SDK_INT,
+        ): Int = when {
             sdk < 29 -> 0
-            micAllowed ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            else -> {
+                val mic = if (micAllowed) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                }
+                if (cameraOn) mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else mic
+            }
         }
 
         /**
@@ -278,15 +314,24 @@ open class CallService : Service() {
          * holds. Nothing to update while no call runs.
          */
         fun update(context: Context, muted: Boolean) {
+            update(context, Intent().putExtra(EXTRA_MUTED, muted), "mute")
+        }
+
+        /** The camera went on or off: the service's foreground type follows it. */
+        fun updateCamera(context: Context, cameraOn: Boolean) {
+            update(context, Intent().putExtra(EXTRA_CAMERA, cameraOn), "camera")
+        }
+
+        private fun update(context: Context, extras: Intent, what: String) {
             if (!running && !starting) return
             try {
                 context.startService(
-                    Intent(context, CallService::class.java)
-                        .setAction(ACTION_UPDATE)
-                        .putExtra(EXTRA_MUTED, muted),
+                    Intent(context, CallService::class.java).setAction(ACTION_UPDATE).apply {
+                        putExtras(extras)
+                    },
                 )
             } catch (refused: IllegalStateException) {
-                Log.w(TAG, "mute update not sent: ${refused.javaClass.simpleName}")
+                Log.w(TAG, "$what update not sent: ${refused.javaClass.simpleName}")
             }
         }
 

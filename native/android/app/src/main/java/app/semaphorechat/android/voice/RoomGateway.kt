@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.voice
 
+import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.flow.Flow
 import uniffi.semaphore.ConnectionQuality
 
@@ -34,6 +35,9 @@ interface RoomGateway {
         data class ParticipantLeft(val identity: String) : Event
         data class TrackSubscribed(val identity: String, val track: AudioTrack) : Event
         data class TrackUnsubscribed(val identity: String, val sid: String) : Event
+        /** A remote video track was published (or its subscription arrived): a tile may want it. */
+        data class VideoPublished(val identity: String, val sid: String) : Event
+        data class VideoUnpublished(val identity: String, val sid: String) : Event
         data class ActiveSpeakersChanged(val identities: Set<String>) : Event
         data class ConnectionQualityChanged(val identity: String, val quality: ConnectionQuality) : Event
         data class MutedChanged(val identity: String, val muted: Boolean) : Event
@@ -58,6 +62,31 @@ interface RoomGateway {
     /** What the room lets us publish. */
     data class Permissions(val canPublish: Boolean)
 
+    /**
+     * One published video track, camera or screen. It exists before it is subscribed: core asks
+     * for a tile's frames through [setWanted], and a tile draws it through [surface] once it is.
+     */
+    interface VideoPublication {
+        val sid: String
+
+        /** True for a camera, false for a screen share. */
+        val camera: Boolean
+        val width: Int
+        val height: Int
+
+        /** Whether its frames are subscribed and could be drawn. */
+        val subscribed: Boolean
+
+        /** Asks the server for this track's frames (or stops them). */
+        fun setWanted(on: Boolean)
+
+        /** Enables or pauses the frames, once subscribed. */
+        fun setEnabled(on: Boolean)
+
+        /** A surface for a tile to draw, or null until the track is subscribed. */
+        fun surface(): VideoSurface?
+    }
+
     /** One remote participant, as the room shows them now. */
     data class Participant(
         val identity: String,
@@ -66,6 +95,7 @@ interface RoomGateway {
         val muted: Boolean,
         val quality: ConnectionQuality,
         val audioTracks: List<AudioTrack>,
+        val videoTracks: List<VideoPublication> = emptyList(),
     )
 
     /** The call as the room sees it: who is in it, what we may send, who is talking. */
@@ -76,6 +106,8 @@ interface RoomGateway {
         val localQuality: ConnectionQuality,
         val permissions: Permissions,
         val participants: List<Participant>,
+        /** Our own published camera, if it is on. */
+        val localCamera: VideoPublication? = null,
     )
 
     /** Every change to the room. The engine listens for the life of the engine. */
@@ -89,6 +121,15 @@ interface RoomGateway {
 
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
+
+    /** Publishes or stops the camera. */
+    suspend fun setCameraEnabled(on: Boolean)
+
+    /**
+     * Why the camera cannot be used on this device, or null: no CAMERA permission, or no camera
+     * at all. The engine turns this into `MediaError.Unavailable`.
+     */
+    fun cameraUnavailable(): String?
 
     /** The room as it is now. */
     fun snapshot(): Snapshot

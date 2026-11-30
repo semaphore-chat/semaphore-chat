@@ -81,6 +81,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    // The video tile stories hand in a VideoSurface, whose renderer type is LiveKit's.
+    testImplementation("io.livekit:livekit-android:2.31.0") {
+        exclude(group = "net.java.dev.jna")
+    }
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.60.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.60.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")

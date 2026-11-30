@@ -7,8 +7,8 @@
 #   native/scripts/lk-stack.sh key           # the API key tokens are signed with
 #   native/scripts/lk-stack.sh secret        # its secret (the device test mints an admin token)
 #   native/scripts/lk-stack.sh join-demo <room> [<identity, default demo>]
-#                                            # a participant publishing call-tone.ogg as its mic,
-#                                            # left joined until down
+#                                            # a participant publishing call-tone.ogg as its mic and
+#                                            # the CLI's demo video as its camera, left joined until down
 #   native/scripts/lk-stack.sh measure <publishers> <subscribers>
 #
 # LK_STACK_NAME names the containers (default native-spike-livekit); the Android device test sets
@@ -70,7 +70,7 @@ join-demo() {
   docker run -d --name "$NAME-demo" --network semaphore-test \
     -v "$ROOT/native/fixtures/media:/fixtures:ro" "$CLI_IMAGE" \
     --url "ws://$NAME:7880" --api-key "$KEY" --api-secret "$SECRET" \
-    room join --identity "$who" --publish /fixtures/call-tone.ogg "$room" >/dev/null
+    room join --identity "$who" --publish-demo --publish /fixtures/call-tone.ogg "$room" >/dev/null
   # Joined means it is in the room before the caller's test looks for it; a CLI that exits (a
   # missing file, a refused join) is reported now, not as a test timeout later.
   for _ in $(seq 1 40); do

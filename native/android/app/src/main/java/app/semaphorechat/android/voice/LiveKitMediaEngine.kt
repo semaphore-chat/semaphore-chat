@@ -24,6 +24,7 @@ import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareStarted
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VideoTrackView
 
 /** What the engine needs from core: the reports it reads, and the token a rejoin takes. */
 interface MediaEngineCore {
@@ -88,6 +89,12 @@ class LiveKitMediaEngine(
     private var muted = false
     private var deafened = false
 
+    /** The camera as the user set it, for this call: a rejoin publishes it again. */
+    private var cameraOn = false
+
+    /** The tiles on screen, as core last said. */
+    private var videoDemands: List<VideoDemand> = emptyList()
+
     private val volumes = mutableMapOf<String, UInt>()
     private val screenShareVolumes = mutableMapOf<String, UInt>()
 
@@ -119,6 +126,8 @@ class LiveKitMediaEngine(
         this@LiveKitMediaEngine.url = url
         link = Link.Connecting
         lastReport = null
+        cameraOn = false
+        videoDemands = emptyList()
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -150,6 +159,8 @@ class LiveKitMediaEngine(
         url = null
         link = Link.Disconnected(null)
         lastReport = null
+        cameraOn = false
+        videoDemands = emptyList()
         gateway.disconnect()
     }
 
@@ -193,11 +204,29 @@ class LiveKitMediaEngine(
         }
     }
 
-    /** Video comes in a later PR; pausing a video tile costs nothing here. */
-    override fun setVideoDemands(demands: List<VideoDemand>) = Unit
+    /** Subscribes the tiles on screen and pauses every other video track. */
+    override fun setVideoDemands(demands: List<VideoDemand>) {
+        launchEngine("the video demands could not be set") {
+            videoDemands = demands
+            applyVideoDemands()
+            publish()
+        }
+    }
 
-    override suspend fun setCamera(on: Boolean) {
-        throw MediaException.Unavailable(what = "camera")
+    override suspend fun setCamera(on: Boolean) = onEngine {
+        if (call == null) throw MediaException.Unavailable(what = "camera (not in a call)")
+        if (on) {
+            gateway.cameraUnavailable()?.let { throw MediaException.Unavailable(what = it) }
+        }
+        try {
+            gateway.setCameraEnabled(on)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
+        }
+        cameraOn = on
+        publish()
     }
 
     override suspend fun startScreenShare(request: ScreenShareRequest): ShareStarted {
@@ -250,6 +279,7 @@ class LiveKitMediaEngine(
             else -> {}
         }
         applyAudio()
+        applyVideoDemands()
         publish()
     }
 
@@ -313,6 +343,22 @@ class LiveKitMediaEngine(
     }
 
     /**
+     * Wants the tracks the tiles ask for and pauses the rest: an undemanded track is unsubscribed
+     * and disabled at the SFU, so it costs no downlink and no decode. Tracks that arrive late get
+     * this from [onEvent] like the audio settings.
+     */
+    private fun applyVideoDemands() {
+        val wanted = videoDemands.mapTo(mutableSetOf()) { it.trackSid }
+        for (participant in gateway.snapshot().participants) {
+            for (track in participant.videoTracks) {
+                val on = track.sid in wanted
+                track.setWanted(on)
+                track.setEnabled(on)
+            }
+        }
+    }
+
+    /**
      * Puts the deafen and the volumes on every remote track there is. Run for every event, so a
      * track that arrives late gets them too.
      */
@@ -333,6 +379,8 @@ class LiveKitMediaEngine(
     private suspend fun restore() {
         syncMic()
         applyAudio()
+        applyVideoDemands()
+        if (cameraOn) gateway.setCameraEnabled(true)
     }
 
     /**
@@ -366,7 +414,7 @@ class LiveKitMediaEngine(
             speaking = snapshot.localSpeaking,
             muted = muted || deafened,
             deafened = deafened,
-            camera = null,
+            camera = snapshot.localCamera?.cameraView(),
             screenShare = null,
             screenShareAudio = false,
             quality = snapshot.localQuality,
@@ -380,8 +428,8 @@ class LiveKitMediaEngine(
                 speaking = participant.speaking,
                 muted = participant.muted,
                 deafened = false,
-                camera = null,
-                screenShare = null,
+                camera = participant.videoTracks.firstOrNull { it.camera }?.cameraView(),
+                screenShare = participant.videoTracks.firstOrNull { !it.camera }?.cameraView(),
                 screenShareAudio = participant.audioTracks.any { it.screenShareAudio },
                 quality = participant.quality,
                 serverMuted = false,
@@ -393,17 +441,21 @@ class LiveKitMediaEngine(
             deafened = deafened,
             participants = listOf(self) + others,
             local = MediaLocal(
-                cameraOn = false,
+                cameraOn = snapshot.localCamera != null,
                 screenOn = false,
                 screenAudioOn = false,
                 screenAudioError = null,
-                mayCamera = false,
-                mayShare = false,
+                mayCamera = snapshot.permissions.canPublish,
+                mayShare = snapshot.permissions.canPublish,
                 maySpeak = snapshot.permissions.canPublish,
                 screenTracks = null,
             ),
         )
     }
+
+    /** A publication as core's `VideoTrackView`, for the tile's demand. */
+    private fun RoomGateway.VideoPublication.cameraView(): VideoTrackView =
+        VideoTrackView(trackSid = sid, width = width.toUInt(), height = height.toUInt())
 
     private fun status(): MediaStatus = when (val link = link) {
         is Link.Connecting -> MediaStatus.Connecting

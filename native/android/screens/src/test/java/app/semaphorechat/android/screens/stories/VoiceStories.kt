@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
 import app.semaphorechat.android.kit.voice.AudioOutputKind
@@ -30,7 +31,7 @@ import app.semaphorechat.android.screens.VoiceRoomItem
 private val none: () -> Unit = {}
 
 @Composable
-private fun Call(model: VoiceCallModel) = VoiceCallScreen(model, none, none, none, none)
+private fun Call(model: VoiceCallModel) = VoiceCallScreen(model, none, none, none, none, none)
 
 private fun call(
     people: List<VoiceParticipant> = voiceRoom(4),
@@ -64,6 +65,31 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-connected-4") { Call(call(people = CLEAN(4))) },
     Story("screen-voice-connected-12") { Call(call(people = CLEAN(12))) },
     Story("screen-voice-connected-12-states") { Call(call(people = voiceRoom(12))) },
+    Story("screen-voice-cameras") {
+        val people = CLEAN(4).mapIndexed { i, p ->
+            if (i == 0 || i == 2) {
+                p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface)
+            } else {
+                p
+            }
+        }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
+    Story("screen-voice-cameras-1") {
+        val people = CLEAN(1).map { it.copy(cameraTrack = "cam-0", video = FakeVideoSurface) }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
+    Story("screen-voice-cameras-12") {
+        val people = CLEAN(12).mapIndexed { i, p -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
+    Story("screen-voice-cameras-4-states") {
+        // Muted, deafened, server-muted and speaking over video; one camera is off (the avatar).
+        val people = voiceRoom(4).mapIndexed { i, p ->
+            if (i == 1) p else p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface)
+        }.mapIndexed { i, p -> if (i == 3) p.copy(serverMuted = true) else p }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
     Story("screen-voice-speaking") { Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(speaking = i == 1 || i == 3) })) },
     Story("screen-voice-muted-deafened") {
         Call(

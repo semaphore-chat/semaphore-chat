@@ -104,6 +104,11 @@ class CallServiceRobolectricTest {
     private fun actionIntent(action: String) =
         Intent(app, CallService::class.java).setAction(action)
 
+    private fun cameraIntent(cameraOn: Boolean) =
+        Intent(app, CallService::class.java)
+            .setAction(CallService.ACTION_UPDATE)
+            .putExtra(CallService.EXTRA_CAMERA, cameraOn)
+
     private fun build(): CallService =
         Robolectric.buildService(CallService::class.java, startIntent()).create().get()
 
@@ -151,6 +156,40 @@ class CallServiceRobolectricTest {
         val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
         assertTrue(
             shown.actions.none { it.title.toString() == app.getString(R.string.call_mute) },
+        )
+    }
+
+    @Test
+    fun cameraAddsAndDropsItsForegroundType() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        assertEquals(base, foregroundType(service))
+
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+        assertEquals(
+            "the camera type joins the mic's while it is on",
+            base or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+            foregroundType(service),
+        )
+
+        service.onStartCommand(cameraIntent(false), 0, 3)
+        idle()
+        assertEquals("turning it off drops the type", base, foregroundType(service))
+        assertTrue("the call stays up", CallService.running)
+    }
+
+    @Test
+    fun cameraWithListenOnlyUsesCameraAndMediaPlayback() {
+        val service = build()
+        service.onStartCommand(startIntent(micAllowed = false), 0, 1)
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
         )
     }
 

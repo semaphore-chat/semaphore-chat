@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.voice
 
+import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -19,6 +20,15 @@ class FakeRoomGateway : RoomGateway {
         private set
     /** Every [setMicrophoneEnabled] call, in order. */
     val mic = mutableListOf<Boolean>()
+    /** Every [setCameraEnabled] call, in order. */
+    val cameras = mutableListOf<Boolean>()
+
+    /** Why the camera cannot be used, as [cameraUnavailable] answers; null when it can. */
+    var cameraUnavailable: String? = null
+
+    /** Our published camera, while [setCameraEnabled] has it on. */
+    var localCamera: FakeVideo? = null
+        private set
 
     /** How many connects to refuse before one succeeds. */
     var failConnects = 0
@@ -48,10 +58,39 @@ class FakeRoomGateway : RoomGateway {
         }
     }
 
+    /** A video publication: whether a tile wants it, whether it is subscribed and enabled. */
+    class FakeVideo(
+        override val sid: String,
+        override val camera: Boolean = true,
+        override val width: Int = 640,
+        override val height: Int = 360,
+    ) : RoomGateway.VideoPublication {
+        var wanted = false
+            private set
+        var enabled = true
+            private set
+        var hasSurface = false
+            private set
+
+        override val subscribed: Boolean get() = wanted
+
+        override fun setWanted(on: Boolean) {
+            wanted = on
+            if (on) hasSurface = true
+        }
+
+        override fun setEnabled(on: Boolean) {
+            enabled = on
+        }
+
+        override fun surface(): VideoSurface? = null
+    }
+
     private class FakeParticipant(val identity: String, var name: String) {
         var muted = false
         var quality = ConnectionQuality.UNKNOWN
         val tracks = mutableListOf<FakeTrack>()
+        val video = mutableListOf<FakeVideo>()
     }
 
     /** Puts someone in the room, as presence would. Emits nothing: tests choose their events. */
@@ -69,6 +108,21 @@ class FakeRoomGateway : RoomGateway {
         participant.tracks += track
         emit(RoomGateway.Event.TrackSubscribed(identity, track))
         return track
+    }
+
+    /** Publishes a video track from [identity] and tells the engine about it. */
+    fun publishVideo(
+        identity: String,
+        sid: String = "video-$identity",
+        camera: Boolean = true,
+        width: Int = 640,
+        height: Int = 360,
+    ): FakeVideo {
+        val participant = participants.getOrPut(identity) { FakeParticipant(identity, identity) }
+        val video = FakeVideo(sid, camera, width, height)
+        participant.video += video
+        emit(RoomGateway.Event.VideoPublished(identity, sid))
+        return video
     }
 
     fun setSpeaking(identities: Set<String>) {
@@ -129,6 +183,13 @@ class FakeRoomGateway : RoomGateway {
         )
     }
 
+    override suspend fun setCameraEnabled(on: Boolean) {
+        cameras += on
+        localCamera = if (on) FakeVideo("local-camera") else null
+    }
+
+    override fun cameraUnavailable(): String? = cameraUnavailable
+
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         if (failMic > 0) {
             failMic--
@@ -151,8 +212,10 @@ class FakeRoomGateway : RoomGateway {
                 muted = participant.muted,
                 quality = participant.quality,
                 audioTracks = participant.tracks.toList(),
+                videoTracks = participant.video.toList(),
             )
         },
+        localCamera = localCamera,
     )
 }
 

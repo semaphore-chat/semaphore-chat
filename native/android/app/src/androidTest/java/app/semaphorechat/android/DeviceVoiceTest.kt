@@ -53,10 +53,14 @@ import uniffi.semaphore.VoiceStatus
  * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
  * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
  *
- * Publishing needs an audio capture device. When the emulator has none, our MICROPHONE track
- * never reaches the server within [MIC_WAIT_MS] and the tests are skipped (an assumption that
- * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
- * proved nothing about publishing must not look green.
+ * The demo participant publishes the CLI's demo video as its camera too: a tile on screen must
+ * make the engine subscribe it (a mandatory assertion). Turning our camera on must publish a
+ * CAMERA track the server lists.
+ *
+ * Publishing needs an audio (or camera) capture device. When the emulator has none, the track
+ * never reaches the server within [MIC_WAIT_MS] (or [CAMERA_WAIT_MS]) and that assertion is
+ * skipped (an assumption that fails, with the reason), which `android-device-test.sh` counts as a
+ * failed run: a run that proved nothing about publishing must not look green.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -71,6 +75,9 @@ class DeviceVoiceTest {
     private companion object {
         /** How long our microphone track may take to reach the server once the call is up. */
         const val MIC_WAIT_MS = 20_000L
+
+        /** How long our camera may take to reach the server once the button is pressed. */
+        const val CAMERA_WAIT_MS = 20_000L
     }
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -127,6 +134,52 @@ class DeviceVoiceTest {
             // The publish side: our microphone, unmuted, as the server sees it.
             val mic = awaitPublishedMic()
             assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
+    @Test
+    fun cameraPublishesWhenTurnedOn() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            compose.waitUntil(DeviceSignIn.timeoutMs) {
+                core.voice().participants.any { it.identity == demo }
+            }
+
+            // The subscribe side, mandatory: the demo publishes video, and the tile on screen
+            // makes the engine subscribe it. No camera device is needed for this.
+            awaitDemoCameraOnServer()
+            val session = checkNotNull(SemaphoreHost.current())
+            compose.waitUntil(DeviceSignIn.timeoutMs) {
+                core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
+            }
+            compose.waitUntil(DeviceSignIn.timeoutMs) {
+                session.subscribedVideoTracks(demo) >= 1
+            }
+            assertTrue(
+                "the demo's camera is subscribed while its tile is on screen",
+                session.subscribedVideoTracks(demo) >= 1,
+            )
+
+            // The publish side: our camera, as the server sees it. The emulator may have no
+            // camera device, which is this assertion's only skip.
+            compose.waitUntilAtLeastOneExists(hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn on camera")).performClick()
+            val camera = awaitPublishedCamera()
+            if (camera == null) {
+                assumeTrue(
+                    "no CAMERA track from $identity reached LiveKit in ${CAMERA_WAIT_MS / 1000}s: the emulator has " +
+                        "no camera device, or the publish failed. Engine errors: ${engineErrors()}",
+                    false,
+                )
+            }
+            assertFalse("turning the camera on publishes it unmuted", camera!!.optBoolean("muted", true))
         } finally {
             leaveAndClose(scenario)
         }
@@ -212,6 +265,31 @@ class DeviceVoiceTest {
             "the demo participant publishes audio: no MICROPHONE track for '$demo' within ${DeviceSignIn.timeoutMs / 1000}s. " +
                 "LiveKit lists in room $room: ${liveKit.describe(room)}",
         )
+    }
+
+    /** Waits, bounded, for the demo's CAMERA track on the server; a missing one is a rig failure. */
+    private fun awaitDemoCameraOnServer() {
+        val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val demoParticipant = liveKit.participants(room).firstOrNull { it.optString("identity") == demo }
+            if (LiveKitAdmin.cameraTrack(demoParticipant) != null) return
+            Thread.sleep(250)
+        }
+        fail(
+            "the demo participant publishes video: no CAMERA track for '$demo' within " +
+                "${DeviceSignIn.timeoutMs / 1000}s. LiveKit lists in room $room: ${liveKit.describe(room)}",
+        )
+    }
+
+    /** Waits, bounded, for our CAMERA track, or null when the camera could not publish. */
+    private fun awaitPublishedCamera(): JSONObject? {
+        val deadline = System.currentTimeMillis() + CAMERA_WAIT_MS
+        while (System.currentTimeMillis() < deadline) {
+            LiveKitAdmin.cameraTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
+                ?.let { return it }
+            Thread.sleep(250)
+        }
+        return null
     }
 
     /**
@@ -327,10 +405,17 @@ private class LiveKitAdmin(private val url: String, private val key: String, pri
 
     companion object {
         /** The participant's microphone publication, or null when they have not published one. */
-        fun micTrack(participant: JSONObject?): JSONObject? {
+        fun micTrack(participant: JSONObject?): JSONObject? =
+            track(participant, "MICROPHONE")
+
+        /** The participant's camera publication, or null when their camera is off. */
+        fun cameraTrack(participant: JSONObject?): JSONObject? =
+            track(participant, "CAMERA")
+
+        private fun track(participant: JSONObject?, source: String): JSONObject? {
             val tracks = participant?.optJSONArray("tracks") ?: return null
             return (0 until tracks.length()).map { tracks.getJSONObject(it) }
-                .firstOrNull { it.optString("source") == "MICROPHONE" }
+                .firstOrNull { it.optString("source") == source }
         }
     }
 }

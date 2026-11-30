@@ -2,7 +2,11 @@
 
 package app.semaphorechat.android.voice
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
+import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
@@ -13,7 +17,10 @@ import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.TrackPublication
+import io.livekit.android.room.track.VideoTrack
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -33,12 +40,17 @@ import uniffi.semaphore.ConnectionQuality
  * communication usage and speech content), so the OS routes it the way a phone call is routed.
  */
 class LiveKitRoomGateway(context: Context) : RoomGateway {
+    private val appContext = context.applicationContext
     private val room = LiveKit.create(
-        context.applicationContext,
+        appContext,
         overrides = LiveKitOverrides(
             audioOptions = AudioOptions(audioOutputType = AudioType.CallAudioType()),
         ),
-    )
+    ).also {
+        // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
+        // and decode, and a tile that leaves the grid stops asking.
+        it.adaptiveStream = true
+    }
 
     /** The SDK's audio device handling, for [AudioOutputs]. Null if the SDK was given no handler. */
     val audioOutputs: AudioOutputs? = room.audioSwitchHandler?.let(::AudioOutputs)
@@ -50,6 +62,9 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
 
     /** Subscribed audio, by publication sid: the participant it belongs to and how to drive it. */
     private val tracks = ConcurrentHashMap<String, Pair<String, RoomGateway.AudioTrack>>()
+
+    /** One surface per video track, so a report does not hand the UI a new one every time. */
+    private val surfaces = ConcurrentHashMap<VideoTrack, VideoSurface>()
 
     private val speakers = ConcurrentHashMap.newKeySet<String>()
     private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
@@ -76,6 +91,21 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
         room.localParticipant.setMicrophoneEnabled(on)
     }
 
+    override suspend fun setCameraEnabled(on: Boolean) {
+        room.localParticipant.setCameraEnabled(on)
+    }
+
+    override fun cameraUnavailable(): String? {
+        if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return "camera (CAMERA permission is not granted)"
+        }
+        val cameras = runCatching {
+            appContext.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
+        }.getOrDefault(emptyArray())
+        if (cameras.isEmpty()) return "camera (this device has no camera)"
+        return null
+    }
+
     override fun snapshot(): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
@@ -94,9 +124,38 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
                     muted = participant.getTrackPublication(Track.Source.MICROPHONE)?.muted == true,
                     quality = qualities[identity] ?: ConnectionQuality.UNKNOWN,
                     audioTracks = tracks.values.filter { it.first == identity }.map { it.second },
+                    videoTracks = participant.trackPublications.values
+                        .filter { it.kind == Track.Kind.VIDEO }
+                        .mapNotNull(::videoPublication),
                 )
             },
+            localCamera = local.getTrackPublication(Track.Source.CAMERA)?.let(::videoPublication),
         )
+    }
+
+    /** One published video track, whichever SDK kind it is; null for a publication that is not video. */
+    private fun videoPublication(publication: TrackPublication): RoomGateway.VideoPublication? {
+        if (publication.kind != Track.Kind.VIDEO) return null
+        return object : RoomGateway.VideoPublication {
+            override val sid: String = publication.sid
+            override val camera: Boolean = publication.source == Track.Source.CAMERA
+            override val width: Int = publication.dimensions?.width ?: 0
+            override val height: Int = publication.dimensions?.height ?: 0
+            override val subscribed: Boolean get() = publication.track is VideoTrack
+
+            override fun setWanted(on: Boolean) {
+                (publication as? RemoteTrackPublication)?.setSubscribed(on)
+                setEnabled(on)
+            }
+
+            override fun setEnabled(on: Boolean) {
+                (publication as? RemoteTrackPublication)?.setEnabled(on)
+                (publication.track as? VideoTrack)?.enabled = on
+            }
+
+            override fun surface(): VideoSurface? =
+                (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { LiveKitVideoSurface(room, it) } }
+        }
     }
 
     private fun onEvent(event: RoomEvent) {
@@ -109,6 +168,7 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
                 speakers.clear()
                 qualities.clear()
                 tracks.clear()
+                surfaces.clear()
                 permissions.set(RoomGateway.Permissions(false))
                 send(
                     RoomGateway.Event.Disconnected(
@@ -123,20 +183,54 @@ class LiveKitRoomGateway(context: Context) : RoomGateway {
             is RoomEvent.ParticipantDisconnected ->
                 send(RoomGateway.Event.ParticipantLeft(event.participant.identity?.value ?: ""))
             is RoomEvent.TrackSubscribed -> {
-                val audio = event.track as? RemoteAudioTrack ?: return
                 val identity = event.participant.identity?.value ?: return
-                val handle = audioTrack(audio, event.publication.source == Track.Source.SCREEN_SHARE_AUDIO)
-                tracks[event.publication.sid] = identity to handle
-                send(RoomGateway.Event.TrackSubscribed(identity, handle))
+                when (val track = event.track) {
+                    is RemoteAudioTrack -> {
+                        val handle = audioTrack(track, event.publication.source == Track.Source.SCREEN_SHARE_AUDIO)
+                        tracks[event.publication.sid] = identity to handle
+                        send(RoomGateway.Event.TrackSubscribed(identity, handle))
+                    }
+                    // The publication is already in the room; its frames are now here to draw.
+                    is VideoTrack -> send(RoomGateway.Event.VideoPublished(identity, event.publication.sid))
+                }
             }
             is RoomEvent.TrackUnsubscribed -> {
                 tracks.remove(event.publications.sid)
-                send(
-                    RoomGateway.Event.TrackUnsubscribed(
-                        event.participant.identity?.value ?: "",
-                        event.publications.sid,
-                    ),
-                )
+                if (event.track is VideoTrack) {
+                    send(
+                        RoomGateway.Event.VideoUnpublished(
+                            event.participant.identity?.value ?: "",
+                            event.publications.sid,
+                        ),
+                    )
+                } else {
+                    send(
+                        RoomGateway.Event.TrackUnsubscribed(
+                            event.participant.identity?.value ?: "",
+                            event.publications.sid,
+                        ),
+                    )
+                }
+            }
+            is RoomEvent.TrackPublished -> {
+                if (event.publication.kind == Track.Kind.VIDEO) {
+                    send(
+                        RoomGateway.Event.VideoPublished(
+                            event.participant.identity?.value ?: "",
+                            event.publication.sid,
+                        ),
+                    )
+                }
+            }
+            is RoomEvent.TrackUnpublished -> {
+                if (event.publication.kind == Track.Kind.VIDEO) {
+                    send(
+                        RoomGateway.Event.VideoUnpublished(
+                            event.participant.identity?.value ?: "",
+                            event.publication.sid,
+                        ),
+                    )
+                }
             }
             is RoomEvent.ActiveSpeakersChanged -> {
                 speakers.clear()
