@@ -32,6 +32,22 @@ export function setCallPending(key: string | null): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * Claim the pending marker for `key`. False when a join for another call place
+ * is already pending: one join runs at a time, so a second press (A, then B)
+ * changes nothing and must not take over A's marker.
+ */
+export function claimCallPending(key: string): boolean {
+  if (pendingCallKey !== null && pendingCallKey !== key) return false;
+  setCallPending(key);
+  return true;
+}
+
+/** Clear the pending marker, but only when it still names `key`. */
+export function clearCallPending(key: string): void {
+  if (pendingCallKey === key) setCallPending(null);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

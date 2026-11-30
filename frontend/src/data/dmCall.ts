@@ -14,6 +14,7 @@ import { VoiceSessionType, type VoiceState } from '../contexts/VoiceContext';
 import { useIncomingCall } from '../contexts/IncomingCallContext';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDmGroup } from '../hooks/useDmGroup';
+import { useLocalMediaState } from '../hooks/useLocalMediaState';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { getDmDisplayName } from '../utils/dmHelpers';
 import { logger } from '../utils/logger';
@@ -21,9 +22,16 @@ import { dmPlaceKey } from './callPlace';
 import { useIncomingCallPrompt, type IncomingCallPrompt } from './incomingCall';
 import { useCallPeople, type VoiceRoomPeople } from './voiceRoom';
 import { useDmRecoveryPending } from './voiceRecovery';
-import { setCallPending, useCallPending } from './voiceJoin';
+import { claimCallPending, clearCallPending, useCallPending } from './voiceJoin';
 
 export type DmCallMode = 'idle' | 'available' | 'ringing' | 'rejoining' | 'joining' | 'inCall';
+
+/**
+ * What pressing start/join did. `alreadyHere` never leaves and rejoins this
+ * DM's call, `busy` is a press while a join for another place (or this one) is
+ * running, and `notReady` comes before the DM group's name has loaded.
+ */
+export type DmCallOutcome = 'joined' | 'alreadyHere' | 'busy' | 'cancelled' | 'failed' | 'notReady';
 
 export interface DmCallInput {
   /** The ring belongs to this DM. */
@@ -67,8 +75,8 @@ export interface DmCall {
   /** The ring, when it is this DM's. */
   prompt: IncomingCallPrompt | null;
   /** Joins, then turns the camera on when `video`. */
-  start(options: { video: boolean }): Promise<void>;
-  join(): Promise<void>;
+  start(options: { video: boolean }): Promise<DmCallOutcome>;
+  join(): Promise<DmCallOutcome>;
   /** The name of the other call you are in, if any (joining this DM moves you). */
   elsewhere: string | null;
   /** A join started from the call surface is still running. */
@@ -79,6 +87,7 @@ export interface DmCall {
 export function useDmCall(dmGroupId: string): DmCall {
   const { state, actions } = useVoiceConnection();
   const { joinDmVoice, toggleVideo } = actions;
+  const { isCameraEnabled } = useLocalMediaState();
   const people = useCallPeople({ kind: 'dm', dmGroupId });
   const { incomingCall } = useIncomingCall();
   const incomingPrompt = useIncomingCallPrompt();
@@ -107,20 +116,54 @@ export function useDmCall(dmGroupId: string): DmCall {
   // call waits for the conversation's group.
   const dmGroupName = dmGroup ? getDmDisplayName(dmGroup, user?.id) : null;
 
+  // A camera failure must not undo a join: log it, and report the join itself.
+  const turnCameraOn = useCallback(async () => {
+    try {
+      await toggleVideo();
+    } catch (error) {
+      logger.error('Joined the DM call but the camera failed:', error);
+    }
+  }, [toggleVideo]);
+
   const enter = useCallback(
-    async (video: boolean) => {
-      if (!dmGroupName) return;
-      setCallPending(key);
+    async (video: boolean): Promise<DmCallOutcome> => {
+      // Already in this call: never leave and rejoin it. A video start only
+      // turns the camera on when it is off.
+      if (inThisDm && state.isConnected) {
+        if (video && !isCameraEnabled) await turnCameraOn();
+        return 'alreadyHere';
+      }
+      // One join at a time: a double tap (this DM) or a press while another
+      // join runs changes nothing.
+      if (joiningHere || pending) return 'busy';
+      if (!dmGroupName) return 'notReady';
+      // Another call place's join is pending: do not take over its marker.
+      if (!claimCallPending(key)) return 'busy';
       try {
-        await joinDmVoice(dmGroupId, dmGroupName);
-        if (video) await toggleVideo();
+        const outcome = await joinDmVoice(dmGroupId, dmGroupName);
+        // 'busy': another join path held the voice slot; 'cancelled': hung up.
+        if (outcome !== 'joined') return outcome;
+        if (video) await turnCameraOn();
+        return 'joined';
       } catch (error) {
         logger.error('Failed to start DM voice call:', error);
+        return 'failed';
       } finally {
-        setCallPending(null);
+        clearCallPending(key);
       }
     },
-    [dmGroupName, dmGroupId, key, joinDmVoice, toggleVideo],
+    [
+      inThisDm,
+      state.isConnected,
+      isCameraEnabled,
+      joiningHere,
+      pending,
+      dmGroupName,
+      key,
+      dmGroupId,
+      joinDmVoice,
+      turnCameraOn,
+    ],
   );
 
   const start = useCallback((options: { video: boolean }) => enter(options.video), [enter]);

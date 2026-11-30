@@ -50,6 +50,12 @@ export interface VoiceJoinOptions {
   quiet?: boolean;
 }
 
+/**
+ * What a DM join from this hook did: `busy` when another join path already
+ * held the single slot, `cancelled` when it was hung up while joining.
+ */
+export type DmVoiceJoinOutcome = 'joined' | 'busy' | 'cancelled';
+
 type VoiceDeps = Parameters<typeof leaveVoiceChannel>[0];
 
 /**
@@ -148,7 +154,11 @@ export const useVoiceConnection = () => {
   );
 
   const handleJoinDmVoice = useCallback(
-    async (dmGroupId: string, dmGroupName: string, options: VoiceJoinOptions = {}) => {
+    async (
+      dmGroupId: string,
+      dmGroupName: string,
+      options: VoiceJoinOptions = {},
+    ): Promise<DmVoiceJoinOutcome> => {
       if (!user || !connectionInfo) {
         throw new Error("User or connection info not available");
       }
@@ -157,12 +167,15 @@ export const useVoiceConnection = () => {
       }
       const livekitConnectionInfo = connectionInfo;
 
+      // One join at a time: claim the slot before leaving the current call,
+      // so a double-click can't start a second join meanwhile. 'busy' says the
+      // slot was already held (Retry, a recovery, a classic join).
       const join = beginJoin({ kind: options.quiet ? 'rejoin' : 'user', dmGroupId });
-      if (!join) return;
+      if (!join) return 'busy';
       try {
         const deps = getDeps();
         await leaveCurrentBeforeJoin(deps, options.quiet === true);
-        if (join.cancelled) return;
+        if (join.cancelled) return 'cancelled';
 
         await joinDmVoice(
           {
@@ -181,6 +194,9 @@ export const useVoiceConnection = () => {
           },
           deps
         );
+        // joinDmVoice returns normally when the join was cancelled, so it is
+        // this join's cancel flag, not the absence of a throw, that says so.
+        return join.cancelled ? 'cancelled' : 'joined';
       } finally {
         endJoin(join);
       }

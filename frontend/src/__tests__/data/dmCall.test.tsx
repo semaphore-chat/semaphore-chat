@@ -20,6 +20,9 @@ vi.mock('../../hooks/useVoiceConnection', () => ({
   }),
 }));
 
+const media = vi.hoisted(() => ({ isCameraEnabled: false }));
+vi.mock('../../hooks/useLocalMediaState', () => ({ useLocalMediaState: () => media }));
+
 const roomPeople = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('../../data/voiceRoom', () => ({
   useCallPeople: () => roomPeople.current,
@@ -45,7 +48,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { 
 const logger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
 vi.mock('../../utils/logger', () => ({ logger }));
 
-import { dmCallMode, useDmCall } from '../../data/dmCall';
+import { dmCallMode, useDmCall, type DmCallOutcome } from '../../data/dmCall';
 import { setCallPending } from '../../data/voiceJoin';
 
 function people(count: number): VoiceRoomPeople {
@@ -78,9 +81,9 @@ const idle = {
 };
 
 /** `Promise.withResolvers` is ES2024; the app targets ES2020. */
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
     resolve = res;
   });
   return { promise, resolve };
@@ -176,7 +179,8 @@ describe('useDmCall', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setCallPending(null);
-    voice.joinDmVoice.mockResolvedValue(undefined);
+    media.isCameraEnabled = false;
+    voice.joinDmVoice.mockResolvedValue('joined');
     voice.toggleVideo.mockResolvedValue(undefined);
     roomPeople.current = people(1);
     incoming.call = null;
@@ -241,51 +245,174 @@ describe('useDmCall', () => {
   });
 
   it('start({ video: true }) joins, then turns the camera on; pending covers the join', async () => {
-    const join = deferred();
+    const join = deferred<'joined'>();
     voice.joinDmVoice.mockReturnValue(join.promise);
     const { result } = renderHook(() => useDmCall('dm-1'));
 
-    let started!: Promise<void>;
+    let started!: Promise<DmCallOutcome>;
     act(() => {
       started = result.current.start({ video: true });
     });
     expect(result.current.pending).toBe(true);
     expect(voice.joinDmVoice).toHaveBeenCalledWith('dm-1', 'Hangout');
 
-    join.resolve();
+    join.resolve('joined');
     await act(async () => {
       await started;
     });
+    await expect(started).resolves.toBe('joined');
     expect(voice.toggleVideo).toHaveBeenCalledTimes(1);
     expect(result.current.pending).toBe(false);
   });
 
+  it.each(['busy', 'cancelled'] as const)(
+    'a video start whose join is %s leaves the camera alone',
+    async (outcome) => {
+      voice.joinDmVoice.mockResolvedValue(outcome);
+      const { result } = renderHook(() => useDmCall('dm-1'));
+
+      let started!: Promise<DmCallOutcome>;
+      await act(async () => {
+        started = result.current.start({ video: true });
+      });
+      await expect(started).resolves.toBe(outcome);
+      expect(voice.toggleVideo).not.toHaveBeenCalled();
+      expect(result.current.pending).toBe(false);
+    },
+  );
+
   it('join() leaves the camera alone', async () => {
     const { result } = renderHook(() => useDmCall('dm-1'));
+    let joined!: Promise<DmCallOutcome>;
     await act(async () => {
-      await result.current.join();
+      joined = result.current.join();
     });
+    await expect(joined).resolves.toBe('joined');
     expect(voice.joinDmVoice).toHaveBeenCalledWith('dm-1', 'Hangout');
     expect(voice.toggleVideo).not.toHaveBeenCalled();
   });
 
-  it('does nothing until the DM group (and so its name) is known', async () => {
+  it('is alreadyHere, without rejoining, once connected to this DM’s call', async () => {
+    voice.state = { ...idle, isConnected: true, contextType: VoiceSessionType.Dm, currentDmGroupId: 'dm-1' };
+    const { result } = renderHook(() => useDmCall('dm-1'));
+
+    let joined!: Promise<DmCallOutcome>;
+    await act(async () => {
+      joined = result.current.join();
+    });
+    await expect(joined).resolves.toBe('alreadyHere');
+    expect(voice.joinDmVoice).not.toHaveBeenCalled();
+    expect(voice.toggleVideo).not.toHaveBeenCalled();
+  });
+
+  it('a video start while already here turns the camera on only when it is off', async () => {
+    voice.state = { ...idle, isConnected: true, contextType: VoiceSessionType.Dm, currentDmGroupId: 'dm-1' };
+    const { result, rerender } = renderHook(() => useDmCall('dm-1'));
+
+    media.isCameraEnabled = true;
+    rerender();
+    let started!: Promise<DmCallOutcome>;
+    await act(async () => {
+      started = result.current.start({ video: true });
+    });
+    await expect(started).resolves.toBe('alreadyHere');
+    expect(voice.toggleVideo).not.toHaveBeenCalled();
+
+    media.isCameraEnabled = false;
+    rerender();
+    await act(async () => {
+      started = result.current.start({ video: true });
+    });
+    await expect(started).resolves.toBe('alreadyHere');
+    expect(voice.toggleVideo).toHaveBeenCalledTimes(1);
+    expect(voice.joinDmVoice).not.toHaveBeenCalled();
+  });
+
+  it('is busy while this DM’s join is running, so a double tap does nothing', async () => {
+    const join = deferred<'joined'>();
+    voice.joinDmVoice.mockReturnValue(join.promise);
+    const { result } = renderHook(() => useDmCall('dm-1'));
+
+    let first!: Promise<DmCallOutcome>;
+    act(() => {
+      first = result.current.join();
+    });
+    expect(result.current.pending).toBe(true);
+
+    await expect(result.current.start({ video: true })).resolves.toBe('busy');
+    expect(voice.joinDmVoice).toHaveBeenCalledTimes(1);
+    expect(voice.toggleVideo).not.toHaveBeenCalled();
+
+    await act(async () => {
+      join.resolve('joined');
+      await first;
+    });
+    await expect(first).resolves.toBe('joined');
+  });
+
+  it('is busy while the voice session is already joining this DM', async () => {
+    voice.state = { ...idle, isConnecting: true, connectingDmGroupId: 'dm-1' };
+    const { result } = renderHook(() => useDmCall('dm-1'));
+    await expect(result.current.join()).resolves.toBe('busy');
+    expect(voice.joinDmVoice).not.toHaveBeenCalled();
+  });
+
+  it('pressing A then B is busy, and A’s pending press stays', async () => {
+    const joinA = deferred<'joined'>();
+    voice.joinDmVoice.mockReturnValue(joinA.promise);
+    const a = renderHook(() => useDmCall('dm-1'));
+    const b = renderHook(() => useDmCall('dm-2'));
+
+    let pressedA!: Promise<DmCallOutcome>;
+    act(() => {
+      pressedA = a.result.current.join();
+    });
+    expect(a.result.current.pending).toBe(true);
+
+    await expect(b.result.current.join()).resolves.toBe('busy');
+    expect(voice.joinDmVoice).toHaveBeenCalledTimes(1);
+    expect(a.result.current.pending).toBe(true);
+    expect(b.result.current.pending).toBe(false);
+
+    await act(async () => {
+      joinA.resolve('joined');
+      await pressedA;
+    });
+    expect(a.result.current.pending).toBe(false);
+  });
+
+  it('reports notReady until the DM group (and so its name) is known', async () => {
     dmGroup.current = undefined;
     const { result } = renderHook(() => useDmCall('dm-1'));
+    let started!: Promise<DmCallOutcome>;
     await act(async () => {
-      await result.current.start({ video: true });
+      started = result.current.start({ video: true });
     });
+    await expect(started).resolves.toBe('notReady');
     expect(voice.joinDmVoice).not.toHaveBeenCalled();
     expect(result.current.pending).toBe(false);
   });
 
-  it('logs a failed join and clears pending', async () => {
+  it('logs a failed join, reports failed and clears pending', async () => {
     voice.joinDmVoice.mockRejectedValue(new Error('unreachable'));
     const { result } = renderHook(() => useDmCall('dm-1'));
+    let joined!: Promise<DmCallOutcome>;
     await act(async () => {
-      await result.current.join();
+      joined = result.current.join();
     });
+    await expect(joined).resolves.toBe('failed');
     expect(logger.error).toHaveBeenCalled();
     expect(result.current.pending).toBe(false);
+  });
+
+  it('logs a camera failure separately from a successful join', async () => {
+    voice.toggleVideo.mockRejectedValue(new Error('no camera'));
+    const { result } = renderHook(() => useDmCall('dm-1'));
+    let started!: Promise<DmCallOutcome>;
+    await act(async () => {
+      started = result.current.start({ video: true });
+    });
+    await expect(started).resolves.toBe('joined');
+    expect(logger.error).toHaveBeenCalledWith('Joined the DM call but the camera failed:', expect.any(Error));
   });
 });
