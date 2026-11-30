@@ -2,11 +2,11 @@
  * The inbox (C4 I1a): `/direct-messages` and `/notifications`, registered at every width (`LOUNGE_ROUTES`). The
  * left island is the inbox's (`InboxLeft`: All / Messages / Mentions); `/notifications` is its Mentions tab, as
  * Discord's inbox has no notifications page. A phone shows the list; compact and wide show it beside a quiet centre
- * (Discord's Friends goes there, with I3). A conversation opens the old shell's route until I2b converts it.
+ * (Discord's Friends goes there, with I3). A conversation is its own screen (`DmConversationScreen`, I2b).
  *
  * The old deep link `/direct-messages?group=<id>[&highlight=…]` (a notification click, the OS notification, the
- * call bar's way back) is replaced by the conversation's own route, which the old shell shows (`legacyGroupRedirect`;
- * I2b removes it). The centre is mounted at every width (hidden on a phone), so the redirect runs at all of them.
+ * call bar's way back) is replaced by the conversation's own route, which both shells show (`legacyGroupRedirect`).
+ * The centre is mounted at every width (hidden on a phone), so the redirect runs at all of them.
  */
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';

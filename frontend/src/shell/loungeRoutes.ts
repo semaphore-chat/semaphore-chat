@@ -109,9 +109,16 @@ export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
 
 /**
  * The inbox (C4 I1a): conversations and mentions in the left island, All / Messages (`?tab=messages`) / Mentions.
- * The dock's Inbox leads here. A conversation, `/direct-messages/:dmGroupId`, stays the old shell's until I2b.
+ * The dock's Inbox leads here. A conversation is its own route below.
  */
 export const INBOX_PATH = '/direct-messages';
+
+/**
+ * A conversation (C4 I2b): the chat on the three islands, the inbox beside it and the other person's profile (or a
+ * group's members) in the right island. A DM call stays the old shell's (`chooseShell`'s `callDmGroupId`): only the
+ * old page shows its video.
+ */
+export const DM_CONVERSATION_PATH = '/direct-messages/:dmGroupId';
 
 /** The old notifications page, now the inbox's Mentions tab (as Discord's inbox). */
 export const MENTIONS_PATH = '/notifications';
@@ -188,6 +195,11 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: INBOX_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InboxScreen'),
+  },
+  {
+    path: DM_CONVERSATION_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/DmConversationScreen'),
   },
   {
     path: MENTIONS_PATH,

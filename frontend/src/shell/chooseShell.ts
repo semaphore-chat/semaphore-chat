@@ -1,6 +1,13 @@
 import { matchRoutes, type RouteObject } from 'react-router-dom';
 import type { WidthRange } from '../kit/layout/breakpoints';
-import { CLASSIC_STATIC_PATHS, LOUNGE_FIXTURE_PREFIX, LOUNGE_ROUTES, type LoungeParams, type LoungeRoute } from './loungeRoutes';
+import {
+  CLASSIC_STATIC_PATHS,
+  DM_CONVERSATION_PATH,
+  LOUNGE_FIXTURE_PREFIX,
+  LOUNGE_ROUTES,
+  type LoungeParams,
+  type LoungeRoute,
+} from './loungeRoutes';
 
 export type ShellChoice =
   | { readonly kind: 'classic' }
@@ -20,6 +27,12 @@ export interface ChooseShellInput {
    * new shell there. The real screens are web-only for now, at every width and zoom.
    */
   electron?: boolean;
+  /**
+   * The DM group of the call you are in (`VoiceState.currentDmGroupId`, whether connecting or connected), or null.
+   * A conversation that is that call stays the old shell's: only the old page shows a DM call's video (its video
+   * tiles are revealed there), and the new shell's stage is a channel's room.
+   */
+  callDmGroupId?: string | null;
   routes?: readonly LoungeRoute[];
 }
 
@@ -45,13 +58,15 @@ function rankedTable(routes: readonly LoungeRoute[]): RankedRoute[] {
  * shell for a registered route converted at this width, the old shell if not.
  * A path nothing matches is the old shell's. In the desktop app only a fixture
  * can be the new shell. A channel route is the new shell's whatever the
- * channel's type: the screen picks the chat or the room.
+ * channel's type: the screen picks the chat or the room. A conversation whose
+ * DM group is the call you are in stays the old shell's.
  */
 export function chooseShell({
   pathname,
   enabled,
   width,
   electron = false,
+  callDmGroupId = null,
   routes = LOUNGE_ROUTES,
 }: ChooseShellInput): ShellChoice {
   if (!enabled) {
@@ -68,6 +83,10 @@ export function chooseShell({
   }
   const fixture = route.path.startsWith(LOUNGE_FIXTURE_PREFIX);
   if (electron && !fixture) {
+    return CLASSIC;
+  }
+  // A DM call's video is only on the old page: its conversation stays the old shell's until the stage can show it.
+  if (route.path === DM_CONVERSATION_PATH && callDmGroupId !== null && match.params.dmGroupId === callDmGroupId) {
     return CLASSIC;
   }
   return { kind: 'lounge', route, params: match.params };

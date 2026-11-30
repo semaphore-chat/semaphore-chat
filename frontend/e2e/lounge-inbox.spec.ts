@@ -76,7 +76,7 @@ async function openInbox(page: Page, path = '/direct-messages'): Promise<void> {
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('The Lounge inbox', () => {
-  test('wide: the tabs count what the rows show; a mention opens the chat and is read; a conversation opens the old shell', async ({
+  test('wide: the tabs count what the rows show; a mention opens the chat and is read; a conversation opens in the Lounge', async ({
     browser,
     request,
   }, testInfo) => {
@@ -122,11 +122,15 @@ test.describe('The Lounge inbox', () => {
       await expect(tab(page, 'Mentions')).toHaveText(/^Mentions$/, EVENTUAL);
       await expect(inbox(page).getByRole('link', { name: new RegExp(`^${escapeRe(world.ownerName)} in #lobby`) })).not.toHaveAccessibleName(/unread/);
 
-      // A conversation is the old shell's until I2b.
+      // A conversation is the Lounge's own screen (I2b): the chat beside the inbox.
       await dmRow.click();
       await expect(page).toHaveURL(hashUrl(`/direct-messages/${world.dmId}`), EVENTUAL);
-      await expect(lounge(page)).toHaveCount(0, EVENTUAL);
-      await expect(page.getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+      await expect(lounge(page)).toBeAttached(EVENTUAL);
+      await expect(page.getByRole('heading', { name: world.ownerName, level: 1 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('list', { name: 'Messages' }).getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+      // Its row in the island is the current one.
+      await expect(inbox(page).locator(`a[href="#/direct-messages/${world.dmId}"]`)).toHaveAttribute('aria-current', 'page');
+      await shot(page, testInfo, 'i2b-conversation-wide');
     } finally {
       await context.close();
     }
@@ -165,10 +169,11 @@ test.describe('The Lounge inbox', () => {
       await shot(page, testInfo, 'i1b-new-message-selected');
       await sheet.getByRole('button', { name: 'Message', exact: true }).click();
 
-      // The conversation is the old shell's until I2b.
+      // The conversation is the Lounge's own screen (I2b).
       await expect(page).toHaveURL(/#\/direct-messages\/[A-Za-z0-9-]+$/, EVENTUAL);
       await expect(sheet).toBeHidden(EVENTUAL);
-      await expect(page.getByText(friend.username).first()).toBeVisible(EVENTUAL);
+      await expect(lounge(page)).toBeAttached(EVENTUAL);
+      await expect(page.getByRole('heading', { name: friend.username, level: 1 })).toBeVisible(EVENTUAL);
       const dms = (await (await request.get(`${API_BASE}/direct-messages`, { headers: { Authorization: `Bearer ${world.member.token}` } })).json()) as Array<{
         id: string;
         members: Array<{ user: { id: string } }>;
@@ -209,7 +214,7 @@ test.describe('The Lounge inbox', () => {
     }
   });
 
-  test('phone: the inbox is the list; the old ?group= link opens the conversation in the old shell', async ({ browser, request }, testInfo) => {
+  test('phone: the inbox is the list; the old ?group= link opens the conversation in the Lounge', async ({ browser, request }, testInfo) => {
     const world = await inboxWorld(request);
     const { context, page } = await openSession(browser, world.member, PHONE);
     try {
@@ -221,8 +226,13 @@ test.describe('The Lounge inbox', () => {
 
       await goTo(page, `/direct-messages?group=${world.dmId}`);
       await expect(page).toHaveURL(hashUrl(`/direct-messages/${world.dmId}`), EVENTUAL);
-      await expect(lounge(page)).toHaveCount(0, EVENTUAL);
-      await expect(page.getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+      await expect(lounge(page)).toBeAttached(EVENTUAL);
+      await expect(page.getByRole('heading', { name: world.ownerName, level: 1 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('list', { name: 'Messages' }).getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+      // Back leaves the chat for the inbox (a phone shows one pane at a time).
+      await page.getByRole('button', { name: 'Back to the inbox' }).click();
+      await expect(page).toHaveURL(hashUrl('/direct-messages'), EVENTUAL);
+      await expect(inbox(page)).toBeVisible(EVENTUAL);
     } finally {
       await context.close();
     }

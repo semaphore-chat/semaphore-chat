@@ -12,6 +12,7 @@ import {
   CHANNEL_CHAT_PATH,
   CLASSIC_STATIC_PATHS,
   COMMUNITY_HOME_PATH,
+  DM_CONVERSATION_PATH,
   INBOX_PATH,
   MENTIONS_PATH,
   LOUNGE_CHAT_FIXTURE_PATH,
@@ -29,7 +30,7 @@ import {
   type LoungeRoute,
 } from '../../shell/loungeRoutes';
 import type { WidthRange } from '../../kit/layout/breakpoints';
-import { INBOX_PATH as DATA_INBOX_PATH, MENTIONS_PATH as DATA_MENTIONS_PATH } from '../../data/inbox';
+import { INBOX_PATH as DATA_INBOX_PATH, MENTIONS_PATH as DATA_MENTIONS_PATH, dmConversationPath } from '../../data/inbox';
 
 const WIDTHS: WidthRange[] = ['phone', 'compact', 'wide'];
 
@@ -73,6 +74,7 @@ describe('chooseShell', () => {
     '/community/x-communityId/channel/x-channelId',
     INBOX_PATH,
     MENTIONS_PATH,
+    '/direct-messages/x-dmGroupId',
     '/settings',
     '/settings/x-section',
   ];
@@ -86,13 +88,22 @@ describe('chooseShell', () => {
     }
   });
 
-  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is not', (width) => {
+  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is too, unless its call is live', (width) => {
     expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: INBOX_PATH } });
     expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: MENTIONS_PATH } });
-    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width })).toEqual({ kind: 'classic' });
+    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width })).toMatchObject({
+      kind: 'lounge',
+      route: { path: DM_CONVERSATION_PATH },
+      params: { dmGroupId: 'dm-1' },
+    });
+    // A DM call's video is only on the old page: the conversation of the call in progress stays classic.
+    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, callDmGroupId: 'dm-1' })).toEqual({ kind: 'classic' });
+    // A call elsewhere (another DM) leaves this conversation the Lounge's.
+    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, callDmGroupId: 'dm-2' }).kind).toBe('lounge');
     // The desktop app keeps every real route the old shell's.
     expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
     expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
+    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
   });
 
   it.each(WIDTHS)('with the new design on, /community/:id is the new shell at %s width, with its community', (width) => {
@@ -297,9 +308,10 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       USER_SETTINGS_PATH,
       USER_SETTINGS_SECTION_PATH,
       INBOX_PATH,
+      DM_CONVERSATION_PATH,
       MENTIONS_PATH,
     ]);
-    for (const path of [INBOX_PATH, MENTIONS_PATH]) {
+    for (const path of [INBOX_PATH, MENTIONS_PATH, DM_CONVERSATION_PATH]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
     expect(LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
@@ -314,6 +326,18 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     // The registry's paths are the data layer's (loungeRoutes stays type-only, so it cannot import them).
     expect(INBOX_PATH).toBe(DATA_INBOX_PATH);
     expect(MENTIONS_PATH).toBe(DATA_MENTIONS_PATH);
+  });
+
+  it('the conversation: three islands on the inbox, the chat on a phone, the other person or the members in the right island', async () => {
+    const route = LOUNGE_ROUTES.find((candidate) => candidate.path === DM_CONVERSATION_PATH)!;
+    const { default: screen } = await route.load();
+    expect(screen).toMatchObject({ template: 'threeIslands', place: 'inbox', phonePane: 'centre', rightLabel: 'Details' });
+    if (screen.template !== 'threeIslands') return;
+    expect(typeof screen.right).toBe('function');
+    expect(screen.links).toBeUndefined();
+    // The DM conversation's route is the data layer's too.
+    expect(DM_CONVERSATION_PATH).toBe('/direct-messages/:dmGroupId');
+    expect(dmConversationPath('dm-1')).toBe('/direct-messages/dm-1');
   });
 
   it('the settings and stage fixtures: their templates, the section path a phone shows as content', async () => {

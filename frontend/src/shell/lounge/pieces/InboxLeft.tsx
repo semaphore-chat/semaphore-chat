@@ -7,8 +7,8 @@
  * entry, so Back leaves the inbox instead of walking its tabs.
  *
  * Data: `useDmConversations` and `useInboxMentions` (the old shell's queries and keys), the counts from
- * `useUnreadSummary().inbox` (the one definition of the inbox count). A conversation opens the old shell's
- * conversation route until the new one lands (I2b); a mention opens the channel's chat at the message and is marked
+ * `useUnreadSummary().inbox` (the one definition of the inbox count). A conversation opens its own route (I2b) and
+ * its row is current while it is beside the list; a mention opens the channel's chat at the message and is marked
  * read. Friends (I3) are not here yet.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
@@ -29,6 +29,7 @@ import {
   type TabItem,
 } from '../../../kit';
 import {
+  dmGroupIdFromPath,
   inboxRows,
   inboxTabFromLocation,
   inboxTabPath,
@@ -84,13 +85,15 @@ export interface InboxLeftViewProps {
   onActivate?(key: string): void;
   /** The row just chosen whose screen is still loading. */
   busyKey?: string | null;
+  /** The conversation open beside the list (its route): its row is the current one. */
+  currentDmId?: string | null;
   /** The header's "New message" button; absent: none (a story without the picker). */
   onNewMessage?(): void;
   /** The Mentions tab's "Mark all read"; absent elsewhere. */
   markAll?: { onClick(): void; disabled: boolean; loading: boolean };
 }
 
-export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, onNewMessage, markAll }: InboxLeftViewProps): JSX.Element {
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll }: InboxLeftViewProps): JSX.Element {
   const tabsId = useId();
   const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
@@ -155,6 +158,7 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
                     marker={marker(row.key)}
                     now={now}
                     busy={row.key === busyKey}
+                    selected={row.dm.id === currentDmId}
                   />
                 ) : (
                   <MentionRow
@@ -192,6 +196,8 @@ export function InboxLeft(): JSX.Element {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const tab = inboxTabFromLocation(pathname, search);
+  // The conversation open beside the list (`/direct-messages/:id`), if any.
+  const groupFromPath = dmGroupIdFromPath(pathname);
   const { user } = useCurrentUser();
   const { conversations, query: dmQuery } = useDmConversations();
   const { mentions, query: mentionsQuery, hasUnread, markRead, markAllRead, isMarkingAllRead } = useInboxMentions();
@@ -255,6 +261,7 @@ export function InboxLeft(): JSX.Element {
       now={now}
       onActivate={onActivate}
       busyKey={busyKey}
+      currentDmId={groupFromPath}
       markAll={
         // Only over a list of mentions: an empty tab has nothing to mark.
         tab === 'mentions' && mentions.length > 0

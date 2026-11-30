@@ -1,8 +1,9 @@
 /**
  * The inbox's rows (design "Left island, inbox"; the Inbox mock-up): a conversation (who, the last message, the
- * time, an unread count) and a mention ("aiko in #general", the message, the time, an @ while unread). Both are
- * links: a conversation to its route (the old shell's until I2b), a mention to the channel's chat with the message
- * jumped to. Each row's accessible name carries what its trailing slot shows ("gracie, 2 unread, online").
+ * the time, an unread count) and a mention ("aiko in #general", the message, the time, an @ while unread). Both are
+ * links: a conversation to its route, a mention to the channel's chat with the message jumped to. Each row's
+ * accessible name carries what its trailing slot shows ("gracie, 2 unread, online"). The conversation open beside
+ * the list is the current row (`aria-current`).
  *
  * Memoised: a presence or unread change re-renders the row it touched.
  */
@@ -22,6 +23,8 @@ interface RowBase {
   /** For the time; tests and stories pin it. */
   now: number;
   busy?: boolean;
+  /** The conversation open beside the list (its own route): the row is the current one. */
+  selected?: boolean;
 }
 
 function Trailing({ time, children }: { time: string; children?: ReactNode }): JSX.Element {
@@ -44,7 +47,7 @@ interface DmRowProps extends RowBase {
   dm: DmConversation;
 }
 
-function DmRowView({ dm, href, focus, marker, now, busy = false }: DmRowProps): JSX.Element {
+function DmRowView({ dm, href, focus, marker, now, busy = false, selected = false }: DmRowProps): JSX.Element {
   const first = dm.people[0];
   const leading =
     dm.isGroup || first === undefined ? (
@@ -62,6 +65,7 @@ function DmRowView({ dm, href, focus, marker, now, busy = false }: DmRowProps): 
       primary={dm.name ?? 'Conversation'}
       secondary={dm.preview ?? 'No messages yet'}
       unread={dm.unread > 0}
+      selected={selected}
       leading={leading}
       trailing={
         <Trailing time={dm.preview === null ? '' : inboxTime(dm.at, new Date(now))}>
@@ -80,7 +84,13 @@ function DmRowView({ dm, href, focus, marker, now, busy = false }: DmRowProps): 
 export const DmRow = memo(
   DmRowView,
   (a, b) =>
-    a.dm === b.dm && a.href === b.href && a.marker === b.marker && a.now === b.now && a.busy === b.busy && sameRowFocus(a.focus, b.focus),
+    a.dm === b.dm &&
+    a.href === b.href &&
+    a.marker === b.marker &&
+    a.now === b.now &&
+    a.busy === b.busy &&
+    a.selected === b.selected &&
+    sameRowFocus(a.focus, b.focus),
 );
 
 interface MentionRowProps extends RowBase {
@@ -119,5 +129,6 @@ export const MentionRow = memo(
     a.marker === b.marker &&
     a.now === b.now &&
     a.busy === b.busy &&
+    a.selected === b.selected &&
     sameRowFocus(a.focus, b.focus),
 );

@@ -1,6 +1,7 @@
-import { useDeferredValue, useEffect, useMemo } from 'react';
+import { useDeferredValue, useContext, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useNewDesignSetting } from '../contexts/ThemeContext';
+import { VoiceSessionType, VoiceStateContext } from '../contexts/VoiceContext';
 import { isElectron } from '../utils/platform';
 import { chooseShell, type ShellChoice } from './chooseShell';
 import { parseDesignParam, useDesignPreview } from './designPreview';
@@ -36,10 +37,18 @@ export function useShellChoice(): ShellChoice {
   const width = useShellWidthRange();
   // The desktop app shows only the fixtures in the new shell (real screens are web-only for now).
   const electron = isElectron();
+  // The call you are in (or joining) when it is a DM's: that conversation stays the old shell's, whose page shows the
+  // call's video (the new shell's stage is a channel's room). Read straight from the context (not `useVoice`, which
+  // throws): the shell choice is rendered outside a VoiceProvider in some of the app's tests.
+  const voice = useContext(VoiceStateContext);
+  const callDmGroupId =
+    voice?.contextType === VoiceSessionType.Dm && (voice.isConnected || voice.isConnecting)
+      ? (voice.currentDmGroupId ?? null)
+      : null;
   // The route the current path would show in the new shell at this width, without the deferral.
   const upcoming = useMemo(
-    () => chooseShell({ pathname, enabled, width, electron }),
-    [pathname, enabled, width, electron],
+    () => chooseShell({ pathname, enabled, width, electron, callDmGroupId }),
+    [pathname, enabled, width, electron, callDmGroupId],
   );
   const upcomingRoute = upcoming.kind === 'lounge' ? upcoming.route : null;
 
@@ -64,7 +73,7 @@ export function useShellChoice(): ShellChoice {
   const shellEnabled = useDeferredValue(enabled);
   const shellWidth = useDeferredValue(width);
   return useMemo(
-    () => chooseShell({ pathname, enabled: shellEnabled, width: shellWidth, electron }),
-    [pathname, shellEnabled, shellWidth, electron],
+    () => chooseShell({ pathname, enabled: shellEnabled, width: shellWidth, electron, callDmGroupId }),
+    [pathname, shellEnabled, shellWidth, electron, callDmGroupId],
   );
 }

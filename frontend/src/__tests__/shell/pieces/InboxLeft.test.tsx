@@ -194,6 +194,16 @@ describe('InboxLeft', () => {
     expect(within(inbox()).getByText('pri: squad up in 10')).toBeInTheDocument();
   });
 
+  it('the conversation open beside the list is the current row', async () => {
+    serve();
+    renderInbox('/direct-messages/dm-squad');
+    const links = await within(inbox()).findAllByRole('link');
+    const squad = links.find((link) => link.getAttribute('href') === '#/direct-messages/dm-squad');
+    const gracie = links.find((link) => link.getAttribute('href') === '#/direct-messages/dm-gracie');
+    expect(squad).toHaveAttribute('aria-current', 'page');
+    expect(gracie).not.toHaveAttribute('aria-current');
+  });
+
   it('a tab is in the URL: Messages is ?tab=messages, Mentions is /notifications, both replacing the entry', async () => {
     serve();
     const { user } = renderInbox();

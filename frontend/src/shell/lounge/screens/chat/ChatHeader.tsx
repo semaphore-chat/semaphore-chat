@@ -5,18 +5,26 @@
  * shell's search screen, owner default Q4; compact and wide: the search panel, PR 10e), and Pinned messages with their count (PR 10d-B),
  * and Notifications (PR 10e): the channel's notification level, a second menu of the levels from the same button.
  */
-import { useRef, useState, type JSX, type RefObject } from 'react';
+import { useRef, useState, type JSX, type ReactNode, type RefObject } from 'react';
 import { Icon, IconButton, Menu, Skeleton, Stack, Text, useToasts, type MenuEntry } from '../../../../kit';
 import { CHANNEL_LEVEL_TEXT, type ChannelLevelChoice, type ChannelNotifications } from '../../../../data/channelNotifications';
 
 export interface ChatHeaderProps {
-  /** "# lobby"; null while the channel loads. */
+  /** "# lobby", or a conversation's name; null while it loads. */
   title: string | null;
+  /** A line under the title ("Online", "5 members"); omitted when there is none. */
+  subtitle?: string;
+  /** Before the title: a conversation's avatar. */
+  leading?: ReactNode;
   isPrivate: boolean;
-  /** Back to the community; undefined: no Back (compact and wide, where the community's list is on screen). */
+  /** Back out of the conversation; undefined: no Back (compact and wide, where the list is on screen). */
   onBack?: () => void;
+  /** Back's accessible name: what it goes back to ("Back to the community"). */
+  backLabel?: string;
   /** Opens the members (or, with `membersShown`, hides the island); undefined: no Members button. */
   onShowMembers?: () => void;
+  /** That button's name: "Members" (default), or "Details" for a conversation's profile/member island. */
+  membersLabel?: string;
   /** The members island is shown beside the list (wide): the button is pressed and hides it. */
   membersShown?: boolean;
   /** The More menu's Search; undefined: no More menu (a voice channel has nothing to search). */
@@ -35,9 +43,13 @@ const LEVELS: ChannelLevelChoice[] = ['all', 'mentions', 'none', 'default'];
 
 export function ChatHeader({
   title,
+  subtitle,
+  leading,
   isPrivate,
   onBack,
+  backLabel = 'Back to the community',
   onShowMembers,
+  membersLabel = 'Members',
   membersShown,
   onSearch,
   onShowPinned,
@@ -104,21 +116,29 @@ export function ChatHeader({
   ];
   return (
     <Stack direction="row" gap="sm">
-      {onBack !== undefined && <IconButton icon="ArrowLeft" label="Back to the community" variant="ghost" onClick={onBack} />}
-      <Stack direction="row" gap="xs" fill>
-        {title === null ? (
-          <Skeleton shape="text" />
-        ) : (
-          <Text variant="title" as="h1" truncate>
-            {title}
-          </Text>
-        )}
+      {onBack !== undefined && <IconButton icon="ArrowLeft" label={backLabel} variant="ghost" onClick={onBack} />}
+      <Stack direction="row" gap="sm" fill>
+        {leading}
+        <Stack gap="xs" fill>
+          {title === null ? (
+            <Skeleton shape="text" />
+          ) : (
+            <Text variant="title" as="h1" truncate>
+              {title}
+            </Text>
+          )}
+          {subtitle !== undefined && (
+            <Text variant="meta" tone="secondary" truncate>
+              {subtitle}
+            </Text>
+          )}
+        </Stack>
         {isPrivate && <Icon name="Lock" size="sm" tone="secondary" label="Private channel" />}
       </Stack>
       {onShowMembers !== undefined && (
         <IconButton
           icon="Users"
-          label="Members"
+          label={membersLabel}
           variant="ghost"
           selected={membersShown === undefined ? undefined : membersShown}
           onClick={onShowMembers}
