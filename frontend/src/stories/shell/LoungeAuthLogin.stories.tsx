@@ -135,3 +135,6 @@ export const LongInstanceName = story({
 
 /** The screen in the light theme. */
 export const Light = story({ mode: 'light' });
+
+/** Sent here after registering, because the account's automatic sign-in did not happen. */
+export const AccountCreated = story({ state: { notice: 'Account created. Sign in to continue.' } });

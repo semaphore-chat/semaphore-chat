@@ -1,8 +1,9 @@
 /**
- * The Lounge's sign-in screen, behind the design preview: `/#/login?design=lounge` marks the
+ * The Lounge's auth screens, behind the design preview: `/#/login?design=lounge` marks the
  * screen, a wrong password explains itself (and a 360 px phone scrolls neither way), a good one
  * signs in with the preview kept for the signed-in shell, and a server with registration closed
- * offers no Register action.
+ * offers no Register action. Registration with an admin-made invite creates the account and signs
+ * in; a reset link whose token cannot be one shows the invalid state without asking the server.
  *
  * Each test opens its own signed-out browser context (`browser.newContext`), because the suite's
  * default context carries a saved session and would send /login home.
@@ -10,7 +11,15 @@
  * Run: scripts/run-e2e.sh lounge-auth
  */
 import type { Browser, Page } from '@playwright/test';
-import { test, expect, TEST_USER, isAuthenticated, shot } from './fixtures';
+import {
+  test,
+  expect,
+  TEST_USER,
+  API_BASE,
+  isAuthenticated,
+  loginViaApi,
+  shot,
+} from './fixtures';
 
 const MARKER = 'semaphore-lounge-auth';
 
@@ -93,6 +102,97 @@ test.describe('The Lounge sign-in screen', () => {
       await expect(page.getByRole('button', { name: 'Forgot your password?' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Need an account? Register' })).toHaveCount(0);
       await shot(page, testInfo, '4-registration-closed');
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe('The Lounge registration screen', () => {
+  test('an invite code made by an admin registers the account and signs in', async ({
+    browser,
+    request,
+  }, testInfo) => {
+    const { accessToken } = await loginViaApi(request, TEST_USER);
+    const invite = await request.post(`${API_BASE}/invite`, {
+      data: { maxUses: 1, communityIds: [] },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!invite.ok()) {
+      throw new Error(`POST /invite: ${invite.status()} ${await invite.text()}`);
+    }
+    const { code } = (await invite.json()) as { code: string };
+
+    const { context, page } = await signedOutPage(browser);
+    const username = `lng${Date.now().toString(36)}`;
+    try {
+      await page.goto('/#/register?design=lounge');
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
+      await shot(page, testInfo, '1-lounge-register');
+
+      await page.locator('input[name="username"]').fill(username);
+      await page.locator('input[name="email"]').fill(`${username}@test.local`);
+      await page.locator('input[name="password"]').fill('Lounge123!@#');
+      await page.locator('input[name="confirmPassword"]').fill('Lounge123!@#');
+      await page.locator('input[name="code"]').fill(code);
+      await page.getByRole('button', { name: 'Register' }).click();
+
+      await expect(page).toHaveURL(/#\/$/);
+      await expect.poll(() => isAuthenticated(page)).toBe(true);
+      await shot(page, testInfo, '2-registered-and-signed-in');
+    } finally {
+      await context.close();
+      await request.delete(`${API_BASE}/invite/${code}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    }
+  });
+
+  test('a server with registration closed shows the closed card', async ({ browser }, testInfo) => {
+    const { context, page } = await signedOutPage(browser);
+    try {
+      await page.route('**/api/instance/settings/public', (route) =>
+        route.fulfill({
+          json: {
+            name: 'Closed Instance',
+            registrationMode: 'CLOSED',
+            maxFileSizeBytes: 10_000_000,
+            gifSearchEnabled: false,
+            passwordResetEnabled: true,
+            desktopBrowserLogin: false,
+          },
+        }),
+      );
+      await page.goto('/#/register?design=lounge');
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      await expect(page.getByRole('heading', { name: 'Registration is closed' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Already have an account? Sign in' })).toBeVisible();
+      await expect(page.locator('input[name="username"]')).toHaveCount(0);
+      await shot(page, testInfo, '3-registration-closed-card');
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe('The Lounge reset-password screen', () => {
+  test('a link whose token cannot be one shows the invalid state and sends nothing', async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await signedOutPage(browser);
+    const resetRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/api/auth/reset-password')) resetRequests.push(request.url());
+    });
+    try {
+      await page.goto('/#/reset-password?token=not-a-token&design=lounge');
+      await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
+      await expect(page.getByText('This reset link is invalid.')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Request a new link' })).toBeVisible();
+      await expect(page.locator('input[name="newPassword"]')).toHaveCount(0);
+      expect(resetRequests).toEqual([]);
+      await shot(page, testInfo, '1-invalid-reset-link');
     } finally {
       await context.close();
     }

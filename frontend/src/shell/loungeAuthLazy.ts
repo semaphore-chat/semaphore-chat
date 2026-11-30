@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import { loadLoungeAuth } from './loungeAuthChunk';
 
 /**
- * The Lounge's sign-in screen as a lazy component. `React.lazy` remembers a failed load for good, so
+ * The Lounge's auth screens as a lazy component. `React.lazy` remembers a failed load for good, so
  * after a failure (or a crash) `renewLoungeAuth()` hands out a fresh one and the next attempt loads again.
  */
 let loungeAuth = lazy(loadLoungeAuth);

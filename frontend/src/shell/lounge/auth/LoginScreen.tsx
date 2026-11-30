@@ -32,6 +32,7 @@ export function LoginScreen(): JSX.Element {
   const state = useLocation().state as LoginLocationState | null;
   const signOutReason = state?.signOutReason;
   const signOutMessage = signOutReason ? SIGN_OUT_MESSAGES[signOutReason] : undefined;
+  const notice = state?.notice;
   const returnTo = safeLoginReturnTo(state?.returnTo);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -63,6 +64,11 @@ export function LoginScreen(): JSX.Element {
       {signOutMessage && (
         <Alert severity="info" announce={false}>
           {signOutMessage}
+        </Alert>
+      )}
+      {notice && (
+        <Alert severity="info" announce={false}>
+          {notice}
         </Alert>
       )}
       {error && <Alert severity="danger">{ERROR_MESSAGES[error]}</Alert>}

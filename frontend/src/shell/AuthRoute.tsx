@@ -12,7 +12,7 @@ import { useAuthDesignEnabled } from './authDesign';
 import { currentLoungeAuth, renewLoungeAuth } from './loungeAuthLazy';
 
 /** The auth screens the Lounge has. Others extend this union as their screens are built. */
-export type AuthScreenId = 'login';
+export type AuthScreenId = 'login' | 'register' | 'forgotPassword' | 'resetPassword';
 
 export interface AuthRouteProps {
   screen: AuthScreenId;
@@ -31,7 +31,7 @@ export function AuthRoute({ screen, classic }: AuthRouteProps): ReactElement {
       onError={() => {
         // React.lazy keeps a failed load for good: the next entry gets a fresh one.
         renewLoungeAuth();
-        logger.warn('The Lounge sign-in screen failed to load; showing the classic sign-in.');
+        logger.warn('The Lounge auth screen failed to load; showing the classic screen.');
       }}
       fallback={classic}
     >

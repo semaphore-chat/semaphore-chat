@@ -8,8 +8,18 @@
 import { useCallback } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  USERNAME_PATTERN,
+} from '@semaphore-chat/shared';
+import {
+  authControllerForgotPasswordMutation,
   authControllerLoginMutation,
+  authControllerResetPasswordMutation,
   instanceControllerGetPublicSettingsOptions,
+  userControllerRegisterMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { PublicSettingsResponseDto } from '../api-client/types.gen';
 import { logger } from '../utils/logger';
@@ -28,6 +38,11 @@ export interface LoginLocationState {
    * (safeLoginReturnTo), which sends signed-out users here first.
    */
   returnTo?: string;
+  /**
+   * A line to show on the card, for a sign-in the previous screen could not
+   * complete (registration creating the account, its automatic sign-in failing).
+   */
+  notice?: string;
 }
 
 /**
@@ -95,7 +110,185 @@ export function useSignIn(): SignIn {
   return { submit, pending: isPending, error: error ? authErrorKind(error) : null };
 }
 
+/** The instance's public settings, with whether they are still loading (the registration mode). */
+export interface PublicSettingsState {
+  settings: PublicSettingsResponseDto | undefined;
+  pending: boolean;
+}
+
+export function usePublicSettingsState(): PublicSettingsState {
+  const { data, isPending } = useQuery(instanceControllerGetPublicSettingsOptions());
+  return { settings: data, pending: isPending };
+}
+
 /** The instance's public settings (its name, whether registration and password reset are on). */
 export function usePublicSettings(): PublicSettingsResponseDto | undefined {
-  return useQuery(instanceControllerGetPublicSettingsOptions()).data;
+  return usePublicSettingsState().settings;
+}
+
+/** What registering did: signed in, created but its sign-in failed, or registration itself failed. */
+export type RegisterOutcome = 'signedIn' | 'signInFailed' | 'failed';
+
+export interface RegisterInput {
+  username: string;
+  email: string;
+  password: string;
+  code?: string;
+}
+
+/**
+ * The server's message for a failed registration, for the card: NestJS sends a
+ * string, or an array of rule messages (joined here as the classic page does).
+ */
+export function registrationErrorMessage(error: unknown): string | null {
+  if (!error) return null;
+  const message = (error as Record<string, unknown>).message;
+  if (Array.isArray(message)) return message.join(', ');
+  if (typeof message === 'string') return message;
+  return 'Registration failed. Please try again.';
+}
+
+export interface Register {
+  submit(input: RegisterInput): Promise<RegisterOutcome>;
+  pending: boolean;
+  /** The server's message after a failed registration, for the card. */
+  error: string | null;
+}
+
+/** Registering, then signing in exactly as the classic RegisterPage does on success. */
+export function useRegister(): Register {
+  const {
+    mutateAsync: registerAccount,
+    isPending: registering,
+    error: registerError,
+  } = useMutation(userControllerRegisterMutation());
+  const { submit: signIn, pending: signingIn } = useSignIn();
+
+  const submit = useCallback(
+    async ({ username, email, password, code }: RegisterInput): Promise<RegisterOutcome> => {
+      const trimmedCode = code?.trim();
+      try {
+        await registerAccount({
+          body: { username, email, password, ...(trimmedCode ? { code: trimmedCode } : {}) },
+        });
+      } catch (err) {
+        // Never the credentials: the kind is all the screen and the logs need.
+        logger.error('Registration failed:', authErrorKind(err));
+        return 'failed';
+      }
+      return (await signIn(username, password)) ? 'signedIn' : 'signInFailed';
+    },
+    [registerAccount, signIn],
+  );
+
+  return {
+    submit,
+    pending: registering || signingIn,
+    error: registrationErrorMessage(registerError),
+  };
+}
+
+/** Why a reset request failed, as far as the screen needs to say it. */
+export type ForgotPasswordErrorKind = 'rateLimited' | 'failed';
+
+export interface ForgotPassword {
+  /**
+   * Sends the reset request; true once the server accepted it. The answer is the
+   * same for a known and an unknown address, so the card never varies with it.
+   */
+  submit(email: string): Promise<boolean>;
+  pending: boolean;
+  error: ForgotPasswordErrorKind | null;
+}
+
+export function useForgotPassword(): ForgotPassword {
+  const { mutateAsync, isPending, error } = useMutation(authControllerForgotPasswordMutation());
+
+  const submit = useCallback(
+    async (email: string): Promise<boolean> => {
+      try {
+        await mutateAsync({ body: { email } });
+        return true;
+      } catch (err) {
+        logger.error('Forgot-password request failed:', getHttpStatus(err) ?? 'no status');
+        return false;
+      }
+    },
+    [mutateAsync],
+  );
+
+  return {
+    submit,
+    pending: isPending,
+    error: error ? (getHttpStatus(error) === 429 ? 'rateLimited' : 'failed') : null,
+  };
+}
+
+/** Why a reset failed: the server refused the token, or the request itself failed. */
+export type ResetPasswordErrorKind = 'expired' | 'failed';
+
+export interface ResetPassword {
+  submit(token: string, newPassword: string): Promise<boolean>;
+  pending: boolean;
+  error: ResetPasswordErrorKind | null;
+}
+
+export function useResetPassword(): ResetPassword {
+  const { mutateAsync, isPending, error } = useMutation(authControllerResetPasswordMutation());
+
+  const submit = useCallback(
+    async (token: string, newPassword: string): Promise<boolean> => {
+      try {
+        await mutateAsync({ body: { token, newPassword } });
+        return true;
+      } catch (err) {
+        logger.error('Reset password failed:', getHttpStatus(err) ?? 'no status');
+        return false;
+      }
+    },
+    [mutateAsync],
+  );
+
+  return {
+    submit,
+    pending: isPending,
+    // 400 is the server's one refusal: not found, expired and already used alike.
+    error: error ? (getHttpStatus(error) === 400 ? 'expired' : 'failed') : null,
+  };
+}
+
+/**
+ * A reset token as the server issues it: 32 random bytes, written as 64
+ * lowercase hex characters (backend/src/auth/password-reset.service.ts).
+ * Anything else cannot be one, so the screen asks the server nothing.
+ */
+const RESET_TOKEN = /^[0-9a-f]{64}$/;
+
+export function isResetTokenShape(token: string): boolean {
+  return RESET_TOKEN.test(token);
+}
+
+/** The username rules the server enforces, as a message for the field, or null when it passes. */
+export function validateUsername(value: string): string | null {
+  if (value.length < USERNAME_MIN_LENGTH) {
+    return `Username must be at least ${USERNAME_MIN_LENGTH} characters.`;
+  }
+  if (value.length > USERNAME_MAX_LENGTH) {
+    return `Username must be at most ${USERNAME_MAX_LENGTH} characters.`;
+  }
+  if (!USERNAME_PATTERN.test(value)) {
+    return 'Usernames can only contain letters, numbers, underscores, and hyphens.';
+  }
+  return null;
+}
+
+/** The password rules the server enforces, as a message for the field, or null when it passes. */
+export function validatePassword(value: string): string | null {
+  if (value.length < PASSWORD_MIN_LENGTH) {
+    return `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
+  }
+  if (value.length > PASSWORD_MAX_LENGTH) {
+    return `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`;
+  }
+  return null;
 }
