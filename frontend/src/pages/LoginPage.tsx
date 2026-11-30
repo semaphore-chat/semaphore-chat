@@ -21,7 +21,7 @@ import {
   setAccessToken,
   storeElectronRefreshToken,
 } from "../utils/tokenService";
-import { SIGN_OUT_MESSAGES, type LoginLocationState } from "../data/auth";
+import { SIGN_OUT_MESSAGES, safeReturnTo, type LoginLocationState } from "../data/auth";
 import { safeLoginReturnTo } from "../utils/desktopLogin";
 import { getActiveServer } from "../utils/serverStorage";
 import { useElectronAPI } from "../contexts/ElectronContext";
@@ -37,7 +37,8 @@ const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const locationState = useLocation().state as LoginLocationState | null;
   const signOutReason = locationState?.signOutReason;
-  const returnTo = safeLoginReturnTo(locationState?.returnTo);
+  const returnTo =
+    safeLoginReturnTo(locationState?.returnTo) ?? safeReturnTo(locationState?.returnTo);
   const electronAPI = useElectronAPI();
   const activeServer = electronAPI ? getActiveServer() : null;
   const [changingServer, setChangingServer] = useState(false);

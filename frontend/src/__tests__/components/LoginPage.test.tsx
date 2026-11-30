@@ -351,10 +351,34 @@ describe('LoginPage', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/desktop-login?challenge=x'));
   });
 
+  it('returns to the page the user was on after login', async () => {
+    const { user } = renderWithProviders(<LoginPage />, {
+      routerProps: {
+        initialEntries: [{ pathname: '/login', state: { returnTo: '/settings?tab=x' } }],
+      },
+    });
+    await user.type(screen.getByLabelText(/username/i), 'testuser');
+    await user.type(screen.getByLabelText(/password/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /login/i }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/settings?tab=x'));
+  });
+
   it('ignores any other return path', async () => {
     const { user } = renderWithProviders(<LoginPage />, {
       routerProps: {
         initialEntries: [{ pathname: '/login', state: { returnTo: 'https://evil.example' } }],
+      },
+    });
+    await user.type(screen.getByLabelText(/username/i), 'testuser');
+    await user.type(screen.getByLabelText(/password/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /login/i }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
+  });
+
+  it('refuses a return path back into the sign-in flow', async () => {
+    const { user } = renderWithProviders(<LoginPage />, {
+      routerProps: {
+        initialEntries: [{ pathname: '/login', state: { returnTo: '/login' } }],
       },
     });
     await user.type(screen.getByLabelText(/username/i), 'testuser');

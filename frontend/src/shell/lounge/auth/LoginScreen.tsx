@@ -8,6 +8,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Button, PasswordField, SingleColumn, Stack, TextField } from '../../../kit';
 import {
   SIGN_OUT_MESSAGES,
+  safeReturnTo,
   usePublicSettings,
   useSignIn,
   type AuthErrorKind,
@@ -33,7 +34,7 @@ export function LoginScreen(): JSX.Element {
   const signOutReason = state?.signOutReason;
   const signOutMessage = signOutReason ? SIGN_OUT_MESSAGES[signOutReason] : undefined;
   const notice = state?.notice;
-  const returnTo = safeLoginReturnTo(state?.returnTo);
+  const returnTo = safeLoginReturnTo(state?.returnTo) ?? safeReturnTo(state?.returnTo);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

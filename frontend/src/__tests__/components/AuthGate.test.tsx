@@ -332,13 +332,53 @@ describe('AuthGate', () => {
       });
     });
 
-    it('gives other pages no return path', async () => {
+    it('sends a deep page to /login with a way back to it', async () => {
       mockOnboardingOk();
-      renderAuthGate('/settings');
+      renderAuthGate('/community/abc/channel/xyz');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('login')).toHaveAttribute(
+          'data-return-to',
+          '/community/abc/channel/xyz',
+        );
+      });
+    });
+
+    it('keeps the query in the way back', async () => {
+      mockOnboardingOk();
+      renderAuthGate('/settings?tab=x');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('login')).toHaveAttribute('data-return-to', '/settings?tab=x');
+      });
+    });
+
+    it('gives the home page no return path', async () => {
+      mockOnboardingOk();
+      renderAuthGate('/');
 
       await waitFor(() => {
         expect(screen.getByTestId('login')).toHaveAttribute('data-return-to', '');
       });
+    });
+
+    it('gives a server-signed-out page no return path, so the next account does not inherit it', async () => {
+      setAccessToken(validToken());
+      mockOnboardingOk();
+      renderAuthGate('/settings');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('settings')).toBeInTheDocument();
+      });
+
+      act(() => {
+        notifyAuthFailure('ACCOUNT_BANNED');
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('login')).toHaveTextContent('Login Page (ACCOUNT_BANNED)');
+      });
+      expect(screen.getByTestId('login')).toHaveAttribute('data-return-to', '');
     });
 
     it('redirects /settings to /login when no token', async () => {
