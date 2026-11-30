@@ -787,6 +787,79 @@ export async function getSoundboardInbound(
   }, remoteIdentity);
 }
 
+export interface SeededSoundboardSound {
+  communityId: string;
+  soundId: string;
+  fileId: string;
+}
+
+/** A 16-bit PCM mono WAV of a sine tone (RIFF/WAVE, no dependencies). */
+function makeToneWav(durationSec = 1.6, freq = 440, sampleRate = 24000): Buffer {
+  const numSamples = Math.floor(durationSec * sampleRate);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16); // fmt chunk size
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28); // byte rate
+  buf.writeUInt16LE(2, 32); // block align
+  buf.writeUInt16LE(16, 34); // bits per sample
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < numSamples; i++) {
+    const v = Math.round(Math.sin((2 * Math.PI * freq * i) / sampleRate) * 0.8 * 32767);
+    buf.writeInt16LE(v, 44 + i * 2);
+  }
+  return buf;
+}
+
+/**
+ * Seed a soundboard sound in the seeded Test Community through the real APIs, as `p` (an OWNER: the create bypasses
+ * community RBAC). A synthesized 1.6s tone is uploaded with a multipart `/file-upload`, then
+ * `POST /soundboard/community/:id` names it. `name` must be unique per community
+ * (`@@unique([communityId, name])`), so callers add a timestamp.
+ */
+export async function seedSoundboardSound(
+  p: Participant,
+  name: string,
+  options: { emoji?: string; communityName?: string } = {},
+): Promise<SeededSoundboardSound> {
+  const headers = { Authorization: `Bearer ${p.accessToken}` };
+  const communitiesRes = await p.context.request.get(`${API_BASE}/community`, { headers });
+  expect(communitiesRes.ok(), `GET /community failed: ${communitiesRes.status()}`).toBeTruthy();
+  const communities = (await communitiesRes.json()) as Array<{ id: string; name: string }>;
+  const community = communities.find((c) => c.name === (options.communityName ?? 'Test Community'));
+  expect(community, 'the seeded Test Community').toBeTruthy();
+
+  const uploadRes = await p.context.request.post(`${API_BASE}/file-upload`, {
+    headers,
+    multipart: {
+      file: {
+        name: 'e2e-tone.wav',
+        mimeType: 'audio/wav',
+        buffer: makeToneWav(),
+      },
+      resourceType: 'SOUNDBOARD_SOUND',
+      resourceId: community!.id,
+    },
+  });
+  expect(uploadRes.ok(), `file-upload failed: ${uploadRes.status()} ${await uploadRes.text()}`).toBeTruthy();
+  const uploaded = (await uploadRes.json()) as { id: string };
+
+  const createRes = await p.context.request.post(`${API_BASE}/soundboard/community/${community!.id}`, {
+    headers,
+    data: { name, emoji: options.emoji ?? '🔊', fileId: uploaded.id },
+  });
+  expect(createRes.ok(), `soundboard create failed: ${createRes.status()} ${await createRes.text()}`).toBeTruthy();
+  const sound = (await createRes.json()) as { id: string; fileId: string };
+  return { communityId: community!.id, soundId: sound.id, fileId: sound.fileId };
+}
+
 /** Trigger a deterministic LiveKit reconnect on a participant (PR #352 repro). */
 export async function forceReconnect(
   p: Participant,
