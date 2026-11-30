@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -71,7 +72,13 @@ class NotifierRobolectricTest {
         AndroidNotifier(app)
         val channels = manager.notificationChannels.associateBy { it.id }
         assertEquals(
-            setOf(NotifyChannels.DIRECT_MESSAGES, NotifyChannels.MENTIONS, NotifyChannels.CHANNEL_MESSAGES, NotifyChannels.CONNECTION),
+            setOf(
+                NotifyChannels.DIRECT_MESSAGES,
+                NotifyChannels.MENTIONS,
+                NotifyChannels.CHANNEL_MESSAGES,
+                NotifyChannels.CONNECTION,
+                NotifyChannels.CALLS,
+            ),
             channels.keys,
         )
         assertEquals("Direct messages", channels.getValue(NotifyChannels.DIRECT_MESSAGES).name)
@@ -81,6 +88,11 @@ class NotifierRobolectricTest {
             assertEquals(it, NotificationManager.IMPORTANCE_HIGH, channels.getValue(it).importance)
         }
         assertEquals(NotificationManager.IMPORTANCE_LOW, channels.getValue(NotifyChannels.CONNECTION).importance)
+        val calls = channels.getValue(NotifyChannels.CALLS)
+        assertEquals("Voice calls", calls.name)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, calls.importance)
+        assertNull("a call never rings through its own channel", calls.sound)
+        assertFalse(calls.shouldVibrate())
     }
 
     @Test
