@@ -286,6 +286,7 @@ fn launch_listening(
         secrets,
         Arc::new(SystemClock),
         listener,
+        None,
     ))
     .expect("the core starts");
     let core = host.core();
@@ -458,6 +459,7 @@ fn a_user_agent_the_server_would_refuse_fails_start() {
         Arc::new(MemSecrets::default()),
         Arc::new(SystemClock),
         Arc::new(Recorder::default()),
+        None,
     ));
     let Err(error) = result else {
         panic!("a non-ASCII user agent must not start the core");

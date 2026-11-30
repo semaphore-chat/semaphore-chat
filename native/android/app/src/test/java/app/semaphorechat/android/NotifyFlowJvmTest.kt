@@ -119,6 +119,7 @@ class NotifyFlowJvmTest {
                 MemorySecrets(),
                 Clock,
                 pipe,
+                null,
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -203,6 +204,7 @@ class NotifyFlowJvmTest {
                 MemorySecrets(),
                 Clock,
                 pipe,
+                null,
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

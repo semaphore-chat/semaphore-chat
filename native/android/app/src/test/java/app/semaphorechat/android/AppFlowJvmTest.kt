@@ -205,6 +205,7 @@ class AppFlowJvmTest {
                 secrets,
                 Clock,
                 pipe,
+                null,
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

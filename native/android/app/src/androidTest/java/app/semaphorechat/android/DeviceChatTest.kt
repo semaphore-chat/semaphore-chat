@@ -334,7 +334,7 @@ class DeviceChatTest {
             mkdirs()
         }
         val host = runBlocking {
-            start(MobileConfig(dir.path, "Semaphore-Android/0.0.0 (Android device test)", "Android device test", "0.0.0"), MemorySecrets(), Clock, timed)
+            start(MobileConfig(dir.path, "Semaphore-Android/0.0.0 (Android device test)", "Android device test", "0.0.0"), MemorySecrets(), Clock, timed, null)
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

@@ -160,6 +160,7 @@ class PushRegistrarJvmTest {
                 MemorySecrets(),
                 Clock,
                 pipe,
+                null,
             )
         }
         try {

@@ -33,11 +33,11 @@ pub use semaphore_ffi;
 
 use semaphore_core::model::{SessionState, ViewKey};
 use semaphore_core::platform::{
-    Clock, CoreError, CoreEvent, EventSink, SecretStore as CoreSecretStore,
+    Clock, CoreError, CoreEvent, EventSink, MediaEngine, SecretStore as CoreSecretStore,
 };
 use semaphore_core::realtime::Realtime as _;
 use semaphore_core::{Core, Services};
-use semaphore_ffi::{CoreListener, SemaphoreCore, WallClock};
+use semaphore_ffi::{CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCore, WallClock};
 use semaphore_net::socket::SocketConfig;
 use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
 use std::io::Write as _;
@@ -120,18 +120,22 @@ pub struct MobileHost {
 ///
 /// Reading the device id and the last server's refresh token waits on `secrets`, so this does its
 /// work on a thread of its own and is safe to await from the UI thread's coroutine scope.
+///
+/// `media` is the host's voice engine, or `None` for a build without voice (`join_voice` is then
+/// unavailable).
 #[uniffi::export]
 pub async fn start(
     config: MobileConfig,
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn WallClock>,
     listener: Arc<dyn CoreListener>,
+    media: Option<Arc<dyn MediaEngineHost>>,
 ) -> Result<Arc<MobileHost>, StartError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("semaphore-start".into())
         .spawn(move || {
-            let _ = sender.send(build(config, secrets, clock, listener));
+            let _ = sender.send(build(config, secrets, clock, listener, media));
         })
         .map_err(|error| StartError::Failed {
             reason: format!("cannot start a thread: {error}"),
@@ -148,6 +152,7 @@ fn build(
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn WallClock>,
     listener: Arc<dyn CoreListener>,
+    media: Option<Arc<dyn MediaEngineHost>>,
 ) -> Result<Arc<MobileHost>, StartError> {
     semaphore_net::install_crypto_provider();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -193,8 +198,7 @@ fn build(
         Services {
             backend: Arc::new(backend.clone()),
             realtime: realtime.clone(),
-            // No voice on mobile yet: `join_voice` is unavailable.
-            media: None,
+            media: media.map(|host| Arc::new(ForeignMedia::new(host)) as Arc<dyn MediaEngine>),
         },
     );
     realtime.attach(core.clone());

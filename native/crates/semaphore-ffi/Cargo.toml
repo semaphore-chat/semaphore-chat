@@ -16,7 +16,16 @@ semaphore-design.workspace = true
 # The host's runtime handle only: no runtime of its own and no C (`rt` and `time` are pure Rust).
 tokio = { workspace = true, features = ["rt", "time"] }
 uniffi = "0.32"
+# src/media.rs's foreign trait is async: UniFFI's callback scaffolding expects `#[async_trait]` on
+# it, and on its adapter.
+async-trait.workspace = true
+# MediaError's Display, for `uniffi::Error`.
+thiserror.workspace = true
+# src/media.rs logs a host setter's failure, which core's infallible setters can't return.
+log.workspace = true
 
 [dev-dependencies]
 # src/design.rs reads the shared vectors, design/vectors/colour.json.
 serde_json.workspace = true
+# src/media.rs's join test drives a core over a fake `Backend`, whose signatures name wire types.
+semaphore-wire.workspace = true

@@ -303,6 +303,7 @@ class DeviceCoreTest {
                 secrets,
                 Clock,
                 events,
+                null,
             )
         }
 

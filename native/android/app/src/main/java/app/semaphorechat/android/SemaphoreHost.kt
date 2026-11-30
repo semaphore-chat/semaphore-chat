@@ -200,6 +200,7 @@ object SemaphoreHost {
             KeystoreSecretStore(File(base, "secrets")),
             SystemClock,
             events,
+            null,
         )
         val core = started.core()
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
