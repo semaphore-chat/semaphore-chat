@@ -31,6 +31,7 @@ import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.SecretStore
@@ -120,6 +121,14 @@ class EmojiPickerFlowJvmTest {
             assertEquals("custom first, then the categories in core's order", listOf("custom") + slugs, sections.map { it.id })
             val party = sections.first().cells.filterIsInstance<EmojiCell.Custom>().first { it.name == "party" }
             assertTrue("the custom emoji draws from a file", party.fileId.isNotEmpty())
+
+            // Core also fires `Mentionables` for member searches: a refresh carrying the same emoji
+            // list must not redraw the reactions or read the picker again (the version stays put).
+            val mentionables = setOf(ViewKey.Mentionables(communityId))
+            chat.refresh(ConnectionState.CONNECTED, mentionables)
+            val settledVersion = picker.version.value
+            chat.refresh(ConnectionState.CONNECTED, mentionables)
+            assertEquals("an unchanged emoji list does not bump the version", settledVersion, picker.version.value)
 
             // A search finds a built-in by its name, with its label for a screen reader.
             val thumbs = emojiSections(picker, "thumbs up").flatMap { it.cells }.filterIsInstance<EmojiCell.Unicode>().first { it.emoji == "👍" }

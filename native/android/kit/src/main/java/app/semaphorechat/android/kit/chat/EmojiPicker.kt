@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -59,14 +61,17 @@ import app.semaphorechat.android.kit.TextFieldShape
 import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.pressedColour
 import app.semaphorechat.android.kit.standOutFill
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The picker's texts, shared with the tests (the web Lounge's `EmojiPickerSheet`). */
 object EmojiPickerText {
@@ -220,14 +225,22 @@ fun EmojiPicker(
     modifier: Modifier = Modifier,
     /** What the search holds at the start (a story's). */
     initialQuery: String = "",
+    /** With it, the caller moves focus here (the composer panel does when it opens). */
+    focusRequester: FocusRequester? = null,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     val version by data.version.collectOnMain()
-    val sections = remember(data, query, version) { emojiSections(data, query) }
-    val entries = remember(sections) {
-        sections.flatMap { section -> listOf<GridEntry>(GridEntry.Header(section)) + section.cells.map { GridEntry.Cell(section.id, it) } }
+    // The search runs over core's FFI (`search_emoji`): off the main thread, and nothing is drawn
+    // until the first result is in, so a new query never flashes "No emoji found".
+    val sections by produceState<List<EmojiSection>?>(null, data, query, version) {
+        value = null
+        val found = withContext(Dispatchers.Default) { emojiSections(data, query) }
+        withContext(UiDispatcher) { value = found }
     }
     val searching = query.isNotBlank()
+    val grid = rememberLazyGridState()
+    // A new search starts at the top.
+    LaunchedEffect(query) { grid.scrollToItem(0) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         TextField(
             value = query,
@@ -238,32 +251,34 @@ fun EmojiPicker(
             shape = TextFieldShape.Round,
             type = TextFieldType.Search,
             startIcon = Icons.Search,
+            focusRequester = focusRequester,
         )
-        if (sections.isEmpty()) {
+        val shown = sections ?: return@Column
+        if (shown.isEmpty()) {
             Column(Modifier.padding(vertical = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 Text(EmojiPickerText.EMPTY_TITLE, variant = TextVariant.BodyStrong)
                 Text(EmojiPickerText.EMPTY_LINE, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
             return@Column
         }
-        val grid = rememberLazyGridState()
-        // A new search starts at the top.
-        LaunchedEffect(query) { grid.scrollToItem(0) }
+        val entries = remember(shown) {
+            shown.flatMap { section -> listOf<GridEntry>(GridEntry.Header(section)) + section.cells.map { GridEntry.Cell(section.id, it) } }
+        }
         val scope = rememberCoroutineScope()
-        if (!searching && sections.size > 1) {
-            val starts = remember(entries) { sections.associate { section -> section.id to entries.indexOfFirst { it is GridEntry.Header && it.section.id == section.id } } }
+        if (!searching && shown.size > 1) {
+            val starts = remember(entries) { shown.associate { section -> section.id to entries.indexOfFirst { it is GridEntry.Header && it.section.id == section.id } } }
             val current by remember(grid, entries) {
                 derivedStateOf {
                     val entry = entries.getOrNull(grid.firstVisibleItemIndex)
                     when (entry) {
                         is GridEntry.Header -> entry.section.id
                         is GridEntry.Cell -> entry.section
-                        null -> sections.first().id
+                        null -> shown.first().id
                     }
                 }
             }
             Tabs(
-                tabs = sections.map { TabItem(it.id, it.title) },
+                tabs = shown.map { TabItem(it.id, it.title) },
                 value = current,
                 onChange = { id -> scope.launch { grid.animateScrollToItem(starts.getValue(id)) } },
                 label = EmojiPickerText.TABS,

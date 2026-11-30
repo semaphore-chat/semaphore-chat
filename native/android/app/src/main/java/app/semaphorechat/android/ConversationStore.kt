@@ -350,11 +350,16 @@ class ConversationStore(
         this.connection = connection
         if (requested || rightsViewsChanged(views)) cachedRights = readRights()
         if (emojiViewsChanged(views)) {
-            // Custom emoji reactions drawn before the list arrived are drawn again with their images.
-            customEmojis = null
-            mapper.forget()
-            mapped = mapper.map(rows, meId)
-            emojiVersion.value++
+            // `Mentionables` also fires for member searches: only a different list is a change.
+            // Otherwise every @mention search would redraw reactions and re-read the picker.
+            val fresh = readCustomEmojis()
+            if (fresh != null && fresh != customEmojis) {
+                // Custom emoji reactions drawn before the list arrived are drawn again with their images.
+                customEmojis = fresh
+                mapper.forget()
+                mapped = mapper.map(rows, meId)
+                emojiVersion.value++
+            }
         }
         publish()
     }
@@ -365,12 +370,17 @@ class ConversationStore(
         return views.any { it is ViewKey.Mentionables && it.communityId == community }
     }
 
+    /** The community's emoji by id, in the order core lists them; null when the read failed. Under [lock]. */
+    private fun readCustomEmojis(): Map<String, CustomEmojiRef>? {
+        val community = communityId ?: return null
+        return runCatching {
+            core.searchEmoji("", community).filterIsInstance<EmojiHit.Custom>().associate { it.id to CustomEmojiRef(it.name, it.fileId) }
+        }.getOrNull()
+    }
+
     /** A community emoji by id, from the list core holds. Under [lock]. */
     private fun customEmoji(id: String): CustomEmojiRef? {
-        val community = communityId ?: return null
-        val known = customEmojis ?: runCatching {
-            core.searchEmoji("", community).filterIsInstance<EmojiHit.Custom>().associate { it.id to CustomEmojiRef(it.name, it.fileId) }
-        }.getOrDefault(emptyMap()).also { customEmojis = it }
+        val known = customEmojis ?: readCustomEmojis()?.also { customEmojis = it } ?: return null
         return known[id]
     }
 

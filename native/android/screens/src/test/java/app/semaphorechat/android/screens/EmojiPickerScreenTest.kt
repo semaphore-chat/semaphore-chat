@@ -7,18 +7,24 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.chat.AttachmentImages
+import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.EmojiPickerText
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
@@ -81,6 +87,15 @@ class EmojiPickerScreenTest {
         rule.onNodeWithContentDescription(MessageActionText.MORE_REACTIONS).performClick()
     }
 
+    /** The grid is searched off the main thread: wait for its first result. */
+    private fun waitForEmoji(label: String) {
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun waitForText(text: String) {
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun moreReactionsOpensTheSheetAndAPickToggleThatReactionAndCloses() {
         show()
@@ -89,6 +104,7 @@ class EmojiPickerScreenTest {
         rule.onNodeWithText(MessageActionText.COPY).assertDoesNotExist()
         rule.onNodeWithText(EmojiPickerText.ADD_REACTION).assertExists()
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertExists()
+        waitForEmoji("grinning face")
         rule.onNodeWithContentDescription("grinning face").performClick()
         assertEquals(listOf("m1" to "😀"), reacted)
         rule.onNodeWithText(EmojiPickerText.ADD_REACTION).assertDoesNotExist()
@@ -98,6 +114,7 @@ class EmojiPickerScreenTest {
     fun aCustomEmojiReactsWithItsCustomKey() {
         show()
         openMoreReactions()
+        waitForEmoji("party_parrot")
         rule.onNodeWithContentDescription("party_parrot").performClick()
         assertEquals(listOf("m1" to "custom:e1"), reacted)
     }
@@ -106,6 +123,7 @@ class EmojiPickerScreenTest {
     fun theCommunitysEmojiComeFirstUnderTheirOwnHeading() {
         show()
         openMoreReactions()
+        waitForText(EmojiPickerText.CUSTOM)
         rule.onNodeWithText(EmojiPickerText.CUSTOM).assertExists()
         rule.onNodeWithContentDescription("party_parrot").assertExists()
         // The categories are tabs, the first one selected by where the grid is.
@@ -117,7 +135,7 @@ class EmojiPickerScreenTest {
         show()
         openMoreReactions()
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).performTextInput("thumbs")
-        rule.waitForIdle()
+        waitForText("People & Body (1)")
         // The tabs give way to the matches, headed by the category and its count.
         rule.onNodeWithContentDescription(EmojiPickerText.TABS).assertDoesNotExist()
         rule.onNodeWithText("People & Body (1)").assertExists()
@@ -131,7 +149,7 @@ class EmojiPickerScreenTest {
         show()
         openMoreReactions()
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).performTextInput("qqqqqq")
-        rule.waitForIdle()
+        waitForText(EmojiPickerText.EMPTY_TITLE)
         rule.onNodeWithText(EmojiPickerText.EMPTY_TITLE).assertExists()
         rule.onNodeWithText(EmojiPickerText.EMPTY_LINE).assertExists()
     }
@@ -157,9 +175,11 @@ class EmojiPickerScreenTest {
         show()
         rule.onNodeWithContentDescription(EmojiPickerText.ADD_EMOJI).performClick()
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertExists()
+        waitForEmoji("grinning face")
         rule.onNodeWithContentDescription("grinning face").performClick()
         assertEquals("hello😀 world", draft.text)
         // The panel stays open, and the caret moved past the first pick.
+        waitForEmoji("party_parrot")
         rule.onNodeWithContentDescription("party_parrot").performClick()
         assertEquals("hello😀:party_parrot: world", draft.text)
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertExists()
@@ -173,6 +193,28 @@ class EmojiPickerScreenTest {
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertExists()
         rule.onNodeWithContentDescription(EmojiPickerText.ADD_EMOJI).performClick()
         rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertDoesNotExist()
+    }
+
+    @Test
+    fun openingThePanelFocusesTheSearchAndClosingReturnsToTheMessageField() {
+        show()
+        rule.onNodeWithContentDescription(EmojiPickerText.ADD_EMOJI).performClick()
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertIsFocused()
+        rule.onNodeWithContentDescription(EmojiPickerText.ADD_EMOJI).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(ComposerText.FIELD_TAG).assertIsFocused()
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertDoesNotExist()
+    }
+
+    @Test
+    fun focusingTheMessageFieldClosesThePanel() {
+        show()
+        rule.onNodeWithContentDescription(EmojiPickerText.ADD_EMOJI).performClick()
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertExists()
+        rule.onNodeWithTag(ComposerText.FIELD_TAG).requestFocus()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).assertDoesNotExist()
+        rule.onNodeWithTag(ComposerText.FIELD_TAG).assertIsFocused()
     }
 
     @Test

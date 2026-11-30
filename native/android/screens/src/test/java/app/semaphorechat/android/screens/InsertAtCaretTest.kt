@@ -5,6 +5,7 @@ package app.semaphorechat.android.screens
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InsertAtCaretTest {
@@ -54,5 +55,28 @@ class InsertAtCaretTest {
         value = insertAtCaret(value, "😀")
         value = insertAtCaret(value, "🎉")
         assertEquals("a😀🎉 b", value.text)
+    }
+
+    @Test
+    fun everyKindOfPickLandsWholeWithTheCaretAfterIt() {
+        // A ZWJ family, a flag (two regional indicators), a skin-toned emoji, and a community emoji's name.
+        for (insert in listOf("👨‍👩‍👧", "🇬🇧", "👍🏽", ":party_parrot:")) {
+            val out = insertAtCaret(TextFieldValue("a b", TextRange(1)), insert)
+            assertEquals("a$insert b", out.text)
+            assertEquals("the caret is after the whole pick", 1 + insert.length, out.selection.start)
+            assertEquals(out.selection.start, out.selection.end)
+            assertTrue("the text before the caret ends with the whole pick", out.text.substring(0, out.selection.start).endsWith(insert))
+        }
+    }
+
+    @Test
+    fun aSelectionHoldingAnEmojiIsReplacedWhole() {
+        val family = "👨‍👩‍👧"
+        val text = "hi $family there"
+        val start = text.indexOf(family)
+        val out = insertAtCaret(TextFieldValue(text, TextRange(start, start + family.length)), "👍🏽")
+        assertEquals("hi 👍🏽 there", out.text)
+        assertEquals(start + "👍🏽".length, out.selection.start)
+        assertTrue(out.text.substring(0, out.selection.start).endsWith("👍🏽"))
     }
 }

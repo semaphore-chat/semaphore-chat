@@ -32,9 +32,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -145,8 +147,11 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
 /** A picked file's tile in the composer's tray. */
 private val TRAY_TILE = 220.dp
 
-/** The composer's emoji panel at most this tall (less on a short screen or over the keyboard). */
-private val EMOJI_PANEL = 300.dp
+/** The composer's emoji panel: the keyboard's height, or this share of the screen before one is seen. */
+private val EMOJI_PANEL_FRACTION = 0.4f
+private val EMOJI_PANEL_MAX = 320.dp
+/** The least a panel keeps over the keyboard: the search field and two full rows of emoji. */
+private val EMOJI_PANEL_MIN = 180.dp
 
 /** Rows from the oldest loaded at which older ones are fetched, and from the newest for newer. */
 private const val PAGE_AHEAD = 10
@@ -378,6 +383,35 @@ private fun ComposerArea(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    // The keyboard's last height: an open panel takes the keyboard's place, so it is that size.
+    // Zero until a keyboard has been seen (a story, or a phone with a hardware keyboard).
+    var keyboardDp by rememberSaveable { mutableStateOf(0f) }
+    LaunchedEffect(ime, density) {
+        snapshotFlow { ime.getBottom(density) }.collect { px ->
+            if (px > 0) keyboardDp = with(density) { px.toDp().value }
+        }
+    }
+    val fieldFocus = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
+    // Whether the panel was open, and whether the field's own focus closed it (then focus is
+    // already where the reader put it).
+    var panelWasOpen by remember { mutableStateOf(false) }
+    var closedByField by remember { mutableStateOf(false) }
+    LaunchedEffect(emojiOpen) {
+        if (emojiOpen) {
+            panelWasOpen = true
+            closedByField = false
+            // The search takes the keyboard; the panel sizes itself around it.
+            panelFocus.requestFocus()
+        } else if (panelWasOpen) {
+            panelWasOpen = false
+            val restore = !closedByField
+            closedByField = false
+            if (restore) fieldFocus.requestFocus()
+        }
+    }
     // Back closes the panel before it leaves the screen.
     BackHandler(enabled = emojiOpen) { onEmojiOpenChange(false) }
     Column(
@@ -450,16 +484,28 @@ private fun ComposerArea(
                         }
                     },
                     emojiOpen = emojiOpen,
+                    focusRequester = fieldFocus,
+                    // Tapping the field swaps the panel for the keyboard.
+                    onFocusChanged = { focused ->
+                        if (focused) {
+                            closedByField = true
+                            onEmojiOpenChange(false)
+                        }
+                    },
                 )
                 if (emoji != null && emojiOpen) {
                     // Discord's composer panel: it stays open while emoji are picked, each going in at
-                    // the caret; Back, or the button again, closes it.
+                    // the caret; Back, or the button again, closes it. It is the keyboard's size; while
+                    // its own search has the keyboard up it keeps about two rows and the grid shrinks.
                     val screen = LocalConfiguration.current.screenHeightDp
-                    val room = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) 0.25f else 0.4f
+                    val target = if (keyboardDp > 0f) keyboardDp.dp else minOf((screen * EMOJI_PANEL_FRACTION).dp, EMOJI_PANEL_MAX)
+                    val imeDp = with(density) { ime.getBottom(density).toDp() }
+                    val panel = if (imeDp > 0.dp) (target - imeDp).coerceAtLeast(EMOJI_PANEL_MIN) else target
                     EmojiPicker(
                         emoji,
                         onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
-                        modifier = Modifier.fillMaxWidth().height(minOf(EMOJI_PANEL, (screen * room).dp)).testTag(EmojiPickerText.PANEL_TAG),
+                        modifier = Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
+                        focusRequester = panelFocus,
                     )
                 }
             }
