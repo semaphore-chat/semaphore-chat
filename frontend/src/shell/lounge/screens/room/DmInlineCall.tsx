@@ -10,10 +10,11 @@
  * stage's focus survives, but then its controls do not stand in for the frame's call bar (`register`).
  */
 import { useMemo, type JSX } from 'react';
-import { IconButton, type ChatPaneCallSize } from '../../../../kit';
+import { Alert, IconButton, type ChatPaneCallSize } from '../../../../kit';
 import { useCallStage, type Member } from '../../../../data/voiceStage';
 import { useDmCallRing } from '../../../../data/dmCallRing';
 import { useDmGroup } from '../../../../hooks/useDmGroup';
+import { ScreenBoundary } from '../../frame/ScreenBoundary';
 import { RoomCall } from './RoomCall';
 import { RoomConnection } from './RoomConnection';
 import { RoomControls } from './RoomControls';
@@ -68,14 +69,25 @@ export function DmInlineCall({ dmGroupId, name, size, onSize, joining }: DmInlin
   );
   const stage = useCallStage({ kind: 'dm', dmGroupId }, extra);
   return (
-    <RoomCall
-      variant="inline"
-      name={name}
-      stage={stage}
-      communityId={null}
-      connection={<RoomConnection />}
-      headerActions={<DmCallSizeButtons size={size} onSize={onSize} />}
-      controls={<RoomControls joining={joining} register={size !== 'hidden'} />}
-    />
+    // A crash in the call (its stage, its controls) is the call's own: the conversation around it stays, and the
+    // fallback unmounts the controls, so the frame's call bar comes back.
+    <ScreenBoundary
+      resetKey={dmGroupId}
+      fallback={
+        <Alert severity="warning" announce={false}>
+          The call couldn&apos;t be shown
+        </Alert>
+      }
+    >
+      <RoomCall
+        variant="inline"
+        name={name}
+        stage={stage}
+        communityId={null}
+        connection={<RoomConnection />}
+        headerActions={<DmCallSizeButtons size={size} onSize={onSize} />}
+        controls={<RoomControls joining={joining} register={size !== 'hidden'} />}
+      />
+    </ScreenBoundary>
   );
 }

@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen } from '@testing-library/react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { KitProvider } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
@@ -164,6 +164,16 @@ function Where() {
   return <output data-testid="where">{location.pathname + location.search}</output>;
 }
 
+/** The call bar's Open call view: the same conversation's path, carrying the state that shows the call. */
+function OpenCallView() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate('/direct-messages/dm-a', { state: { showCall: true } })}>
+      Open call view
+    </button>
+  );
+}
+
 function ui(dmGroupId = 'dm-a') {
   return (
     <FileCacheProvider>
@@ -172,6 +182,7 @@ function ui(dmGroupId = 'dm-a') {
           <ScreenChromeContext value={NO_SCREEN_CHROME}>
             <DmConversation params={{ dmGroupId }} />
             <Where />
+            <OpenCallView />
           </ScreenChromeContext>
         </UserProfileContext.Provider>
       </KitProvider>
@@ -300,6 +311,21 @@ describe('DmConversation', () => {
     expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'hidden');
     await user.click(screen.getByRole('button', { name: 'Show the call' }));
     expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'full');
+    expect(screen.queryByRole('button', { name: 'Show the call' })).toBeNull();
+  });
+
+  it.each([
+    ['a phone', WIDTH.phone, 'full'],
+    ['wide', WIDTH.wide, 'split'],
+  ])('Open call view on the bar shows a hidden call again on %s: %s', async (_name, width, size) => {
+    mockViewport(width);
+    setCall({ mode: 'inCall' });
+    const { user } = setup();
+    await user.click(screen.getByRole('button', { name: 'Hide the call' }));
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'hidden');
+    // The same path, with the state Open call view carries: nothing remounts, and the call comes back.
+    await user.click(screen.getByRole('button', { name: 'Open call view' }));
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', size);
     expect(screen.queryByRole('button', { name: 'Show the call' })).toBeNull();
   });
 

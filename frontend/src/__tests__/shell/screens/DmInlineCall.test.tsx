@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   model: null as unknown,
   extra: undefined as unknown,
   group: undefined as unknown,
+  connectionThrows: false,
 }));
 
 vi.mock('../../../hooks/useVoiceConnection', () => ({
@@ -59,9 +60,14 @@ vi.mock('../../../hooks/useVoicePublishPermissions', () => ({
 }));
 vi.mock('../../../hooks/useDmGroup', () => ({ useDmGroup: () => ({ data: m.group, error: null }) }));
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
-vi.mock('../../../shell/lounge/screens/room/RoomConnection', () => ({ RoomConnection: () => <span>connection</span> }));
+vi.mock('../../../shell/lounge/screens/room/RoomConnection', () => ({
+  RoomConnection: () => {
+    if (m.connectionThrows) throw new Error('the connection crashed');
+    return <span>connection</span>;
+  },
+}));
 
-import { AppFrame } from '../../../kit';
+import { AppFrame, ChatPane } from '../../../kit';
 import { StageChromeContext } from '../../../shell/lounge/screen';
 import { DmInlineCall } from '../../../shell/lounge/screens/room/DmInlineCall';
 import { declineDmCallRing, resetDmCallRings, startDmCallRing } from '../../../data/dmCallRing';
@@ -119,6 +125,7 @@ function render(size: 'split' | 'full' | 'hidden' = 'split', onSize = vi.fn()) {
 beforeEach(() => {
   resetDmCallRings();
   registered.count = 0;
+  m.connectionThrows = false;
   m.people = peopleOf([person('me', 'me'), person('u-aiko', 'aiko')]);
   m.model = fakeCallBarModel({ place: { kind: 'dm', name: 'Squad', dmGroupId: 'dm-g' }, kindLabel: 'DM Voice Call' });
   m.group = { id: 'dm-g', isGroup: true, members: [member('me', 'me'), member('u-aiko', 'aiko'), member('u-bo', 'bo'), member('u-cy', 'cy')] };
@@ -166,5 +173,30 @@ describe('DmInlineCall', () => {
     expect(registered.count).toBe(0);
     resize('full');
     expect(registered.count).toBe(1);
+  });
+
+  it("a crash inside the call shows a short fallback in its slot: the conversation stays, and its controls go", () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const conversation = () => (
+      <AppFrame>
+        <StageChromeContext value={chrome}>
+          <ChatPane
+            list={<p>the chat</p>}
+            composer={<textarea aria-label="composer" />}
+            call={<DmInlineCall dmGroupId="dm-g" name="Squad" size="split" onSize={vi.fn()} joining={false} />}
+          />
+        </StageChromeContext>
+      </AppFrame>
+    );
+    const { rerender } = renderWithKit(conversation());
+    expect(registered.count).toBe(1);
+    m.connectionThrows = true;
+    rerender(conversation());
+    expect(screen.getByText("The call couldn't be shown")).toBeInTheDocument();
+    // The conversation around the call is untouched, and the call bar can come back.
+    expect(screen.getByLabelText('composer')).toBeInTheDocument();
+    expect(screen.getByText('the chat')).toBeInTheDocument();
+    expect(registered.count).toBe(0);
+    consoleError.mockRestore();
   });
 });

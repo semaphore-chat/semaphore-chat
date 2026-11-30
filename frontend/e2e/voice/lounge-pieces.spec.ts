@@ -1814,6 +1814,29 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
    */
   async function tagDmCall(p: Participant, remote: Participant): Promise<{ gum: number; audioCount: number }> {
     await waitForAudioFlow(p, remote);
+    // The mic half of `waitForRemoteAudioElements` (a DM has no soundboard): the element the mic renders must be
+    // in the document before it is tagged, or the late, correct one looks re-created.
+    await expect
+      .poll(
+        () =>
+          p.page.evaluate((id) => {
+            type Pub = { source: string; track?: { attachedElements: HTMLMediaElement[] } };
+            const room = window.__lkRoom as unknown as {
+              remoteParticipants: Map<string, { identity: string; audioTrackPublications: Map<string, Pub> }>;
+            } | null;
+            let mic = -1;
+            room?.remoteParticipants.forEach((participant) => {
+              if (participant.identity !== id) return;
+              participant.audioTrackPublications.forEach((pub) => {
+                if (pub.source !== 'microphone') return;
+                mic = pub.track ? pub.track.attachedElements.filter((el) => el.isConnected).length : 0;
+              });
+            });
+            return mic;
+          }, remote.identity),
+        { ...POLL, message: `${p.name} never rendered an <audio> for ${remote.name}'s mic` },
+      )
+      .toBeGreaterThan(0);
     await expect
       .poll(() => p.page.evaluate(() => document.querySelectorAll('audio').length), POLL)
       .toBeGreaterThan(0);

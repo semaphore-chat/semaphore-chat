@@ -331,32 +331,47 @@ export function ChatPane({
   // Focus: when the region it is in is about to become inert or hidden, it goes somewhere that stays (see below).
   const callBox = useRef<HTMLDivElement>(null);
   const conversationBox = useRef<HTMLDivElement>(null);
+  const composerBox = useRef<HTMLDivElement>(null);
   const listRegion = useRef<HTMLDivElement>(null);
   const lastRegion = useRef<'call' | 'conversation' | null>(null);
   const lastConversation = useRef<HTMLElement | null>(null);
   const sizeBefore = useRef(callSize);
+  // The call may leave the pane while the focus is in it (the call ended, and its controls went with it).
+  const hadCall = useRef(hasCall);
   // Thousandths, so the two tracks keep their proportion whatever the pane's height (fr sums under 1 would not fill).
   const rows = split ? `minmax(0, ${Math.round(ratio * 1000)}fr) auto minmax(0, ${Math.round((1 - ratio) * 1000)}fr)` : undefined;
   useLayoutEffect(() => {
     const before = sizeBefore.current;
     sizeBefore.current = callSize;
-    if (before === callSize) return;
     const active = document.activeElement;
     const lost = (box: HTMLElement | null) => active === null || active === document.body || (box !== null && box.contains(active));
+    const wasCall = hadCall.current;
+    hadCall.current = hasCall;
+    if (wasCall && !hasCall) {
+      // The call went: the focus that was in it went too, so the conversation takes it (its composer, or its list).
+      if (active === null || active === document.body) {
+        const target = composerBox.current?.querySelector<HTMLElement>('textarea, input, [contenteditable="true"]') ?? listRegion.current;
+        target?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (before === callSize) return;
     if (callSize === 'full' && lastRegion.current === 'conversation' && lost(conversationBox.current)) {
       // The conversation goes inert (its last focused element is remembered): park the focus on the call.
       callBox.current?.focus({ preventScroll: true });
     } else if (callSize === 'hidden' && lastRegion.current === 'call' && lost(callBox.current)) {
       // The call goes: the focus goes to the conversation's composer, or its list.
-      const target =
-        conversationBox.current?.querySelector<HTMLElement>('textarea, input, [contenteditable="true"]') ?? listRegion.current;
+      const target = composerBox.current?.querySelector<HTMLElement>('textarea, input, [contenteditable="true"]') ?? listRegion.current;
       target?.focus({ preventScroll: true });
     } else if (before === 'full' && (active === callBox.current || active === document.body)) {
       // Back from full: the conversation element the focus was on, if it is still there.
       const back = lastConversation.current;
       if (back?.isConnected && conversationBox.current?.contains(back)) back.focus({ preventScroll: true });
+    } else if (before === 'hidden' && (active === null || active === document.body)) {
+      // The call comes back where nothing had the focus: it gets it.
+      callBox.current?.focus({ preventScroll: true });
     }
-  }, [callSize]);
+  }, [callSize, hasCall]);
 
   const conversation = (
     <Conversation
@@ -376,7 +391,7 @@ export function ChatPane({
           {covered || full ? '' : (announcement ?? '')}
         </Live>
       </ListRegion>
-      {composer !== undefined && <Fixed>{composer}</Fixed>}
+      {composer !== undefined && <Fixed ref={composerBox}>{composer}</Fixed>}
     </Conversation>
   );
   return (

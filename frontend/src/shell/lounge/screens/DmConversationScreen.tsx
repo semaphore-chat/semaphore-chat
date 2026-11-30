@@ -21,11 +21,12 @@
  * `DmInlineCall` in the ChatPane `call` slot): split with the chat by default (full size on a phone), made full size
  * or hidden from its header row. The size is this visit's; the split's ratio is saved (`useDmStageRatio`, the old
  * DM page's key). While the call is shown its controls stand in for the frame's call bar, and the header's call
- * buttons make way for them; hidden, the bar comes back and the header offers "Show the call".
+ * buttons make way for them; hidden, the bar comes back and the header offers "Show the call" (as does the bar's
+ * Open call view, by navigating here with `showCall` state).
  */
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import type { ChatPaneCallSize } from '../../../kit';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Avatar,
@@ -278,6 +279,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const range = useWidthRange();
   const drop = useComposerDrop();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const links = useLoungeLinks();
   const openProfile = useContext(UserProfileContext)?.openProfile;
@@ -563,6 +565,16 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     );
 
   const showCall = useCallback(() => setCallSize(range === 'phone' ? 'full' : 'split'), [range]);
+  // Open call view on the call bar brings the reader here with `showCall`: the same conversation, so nothing
+  // remounts and the call may be hidden here; this shows it again (split, or full on a phone).
+  const showCallRef = useRef(showCall);
+  showCallRef.current = showCall;
+  const callHereRef = useRef(callHere);
+  callHereRef.current = callHere;
+  const showCallRequested = (location.state as { showCall?: boolean } | null)?.showCall === true;
+  useEffect(() => {
+    if (showCallRequested && callHereRef.current) showCallRef.current();
+  }, [location.key, showCallRequested]);
   const callName = getDmHeaderName(group, conversation.me) ?? 'Call';
   const inlineCall = callHere ? (
     <DmInlineCall

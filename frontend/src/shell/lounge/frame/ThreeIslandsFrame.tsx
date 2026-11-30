@@ -257,8 +257,9 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
           {/* The desktop shortcuts: compact and wide (a phone has no keyboard shortcuts). */}
           {/* A room is no conversation: Escape there marks nothing read. */}
           {range !== 'phone' && <LoungeShortcuts communityId={communityId} channelId={stage ? null : (params.channelId ?? null)} />}
-          {/* The stage's own controls replace the call bar, so Ctrl+Shift+D and the debug sheet are mounted here. */}
-          {stageHasCall && <VoiceDebugHost inCall />}
+          {/* The stage's own controls replace the call bar, so Ctrl+Shift+D and the debug sheet are mounted here,
+              once the call is actually up (shown, or joining): not while a call is on its way out. */}
+          {stageHasCall && callShown && <VoiceDebugHost inCall />}
           <AllCommunitiesSheetConnected open={allOpen} onClose={() => setAllOpen(false)} currentId={communityId} />
         </SignOutConfirmHost>
       </LoungeLinksContext>

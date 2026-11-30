@@ -113,6 +113,21 @@ describe('ChatPane', () => {
       expect(screen.getByRole('button', { name: 'in the call', hidden: true })).toBe(call);
     });
 
+    it('a call that ends while its button has the focus gives it to the composer, not to the page', () => {
+      const { rerender } = renderWithKit(pane());
+      screen.getByRole('button', { name: 'in the call' }).focus();
+      expect(screen.getByRole('button', { name: 'in the call' })).toHaveFocus();
+      rerender(pane({ call: undefined }));
+      expect(screen.getByLabelText('composer')).toHaveFocus();
+    });
+
+    it('hidden, then shown with nothing focused: the call takes the focus', () => {
+      const { rerender } = renderWithKit(pane({ callSize: 'hidden' }));
+      expect(document.activeElement).toBe(document.body);
+      rerender(pane({ callSize: 'split' }));
+      expect(screen.getByTestId('chat-pane-call')).toHaveFocus();
+    });
+
     it('the arrow keys move the separator 5% at a time, Up shrinking the call, and report it', () => {
       const onCallRatio = vi.fn();
       renderWithKit(pane({ callRatio: 0.5, onCallRatio }));
