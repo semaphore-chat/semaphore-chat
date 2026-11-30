@@ -406,7 +406,7 @@ describe('in the call', () => {
   });
 
   describe('the controls', () => {
-    it('are mic, Deafen, camera, share, the soundboard and Leave', async () => {
+    it('are mic, Deafen, camera, share, the soundboard, voice settings and Leave', async () => {
       const { user } = renderRoom();
       const controls = screen.getByTestId('lounge-room-controls');
       expect(within(controls).getByRole('button', { name: 'Mute' })).toBeInTheDocument();
@@ -414,6 +414,7 @@ describe('in the call', () => {
       expect(within(controls).getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
       expect(within(controls).getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
       expect(within(controls).getByRole('button', { name: 'Open soundboard' })).toBeInTheDocument();
+      expect(within(controls).getByRole('button', { name: 'Voice settings' })).toBeInTheDocument();
       await user.click(within(controls).getByRole('button', { name: 'Turn camera on' }));
       expect(m.toggleVideo).toHaveBeenCalledTimes(1);
       await user.click(within(controls).getByRole('button', { name: 'Share your screen' }));
