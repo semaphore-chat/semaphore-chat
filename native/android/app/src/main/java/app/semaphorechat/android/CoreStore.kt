@@ -17,12 +17,14 @@ import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.VoiceRoomItem
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import uniffi.semaphore.Appearance
@@ -50,8 +52,19 @@ class EventPipe : CoreListener {
     private val channel = Channel<CoreEvent>(Channel.UNLIMITED)
     val events: ReceiveChannel<CoreEvent> = channel
 
+    /**
+     * The same events for observers beside [CoreStore]'s one channel collector (the voice
+     * heartbeat's status). A slow observer may miss an old one; the view it reads is current.
+     */
+    private val broadcast = MutableSharedFlow<CoreEvent>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val observed: SharedFlow<CoreEvent> = broadcast.asSharedFlow()
+
     override fun onEvent(event: CoreEvent) {
         channel.trySend(event)
+        broadcast.tryEmit(event)
     }
 
     fun close() {

@@ -88,6 +88,42 @@ class HostLifecycleTest {
     }
 
     @Test
+    fun inCallKeepsCoreResumedInBackground() {
+        assertEquals(Action.None, state.started())
+        assertEquals(Action.None, state.inCall(true))
+        assertEquals("a call in the background keeps the socket", Action.None, state.backgrounded())
+        assertEquals(Action.None, state.foregrounded())
+        assertEquals(Action.None, state.backgrounded())
+        assertEquals(Action.Suspend, state.inCall(false))
+    }
+
+    @Test
+    fun inCallOffWithNoServiceSuspendsInTheBackground() {
+        state.started()
+        state.inCall(true)
+        assertEquals(Action.None, state.inCall(false))
+        assertEquals(Action.Suspend, state.backgrounded())
+        assertEquals("already suspended", Action.None, state.backgrounded())
+    }
+
+    @Test
+    fun aCallStartingInTheBackgroundResumesWhatTheStopSuspended() {
+        state.started()
+        assertEquals(Action.Suspend, state.backgrounded())
+        assertEquals(Action.Resume, state.inCall(true))
+        assertEquals("the call keeps it connected", Action.None, state.backgrounded())
+    }
+
+    @Test
+    fun stoppingTheConnectionServiceDuringACallDoesNotSuspend() {
+        state.started()
+        state.keepConnected(true)
+        state.inCall(true)
+        state.backgrounded()
+        assertEquals("the call still needs the socket", Action.None, state.keepConnected(false))
+    }
+
+    @Test
     fun aRefusalReevaluatesOnlyInTheForeground() {
         var refreshes = 0
         refreshAfterRefusal(foreground = false) { refreshes++ }

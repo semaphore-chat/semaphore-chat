@@ -2,8 +2,8 @@
  * The Lounge chat (PR 10c-1 read side, PR 10c-2a write side) on real data at phone width, on the real channel route
  * `/community/:communityId/channel/:channelId` (PR 10c-2b, the new design on) and, where cheap, on the hidden chat
  * fixture `/__lounge/community/:communityId/channel/:channelId` too (`LOUNGE_WHERES`). The real route stays the old
- * shell's with the new design off, for its search and for a voice channel (checked here). Tablet and desktop widths:
- * `lounge-wide.spec.ts`.
+ * shell's with the new design off, and its search does with it; a voice channel is the Lounge stage at every width
+ * (V1d, checked here at 820 and on a phone, cold links included). Tablet and desktop widths: `lounge-wide.spec.ts`.
  *
  * Each test builds its own world (`loungeWorld`): C1 with `lobby` (public) and `staff` (private, the owner's),
  * owned by the seeded `testuser`, and a fresh plain member N in no private channel.
@@ -327,9 +327,9 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  // Since C3 the real route is the new shell's at 820 px too (lounge-wide.spec.ts covers it there); its search and a
-  // voice channel are still the old shell's at every width.
-  test('at 820 px the real route is the Lounge chat; its search and a voice channel (the call view) stay the old shell’s', async ({ browser, request }) => {
+  // Since C3 the real route is the new shell's at 820 px too (lounge-wide.spec.ts covers it there); since V1d a voice
+  // channel is the Lounge stage there too, and on a phone; its search stays the old shell's.
+  test('at 820 px the real route is the Lounge chat; a voice channel is the Lounge stage, cold links included; its search stays the old shell’s', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, { width: 820, height: 1180 });
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
@@ -340,19 +340,28 @@ test.describe('The Lounge chat (390 px)', () => {
 
       for (const viewport of [{ width: 820, height: 1180 }, PHONE]) {
         await page.setViewportSize(viewport);
+        // A voice channel's route is the Lounge stage: the room before you join.
+        await page.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}?design=lounge`);
+        await expect(page.locator('[data-shell="lounge"]'), `${viewport.width}px`).toBeAttached(EVENTUAL);
+        await expect(page.getByTestId('lounge-room-prejoin'), `${viewport.width}px`).toBeVisible(EVENTUAL);
+        await expect(page.getByRole('heading', { name: 'hangout', level: 1 }), `${viewport.width}px`).toBeVisible(EVENTUAL);
+        await expect(page.getByRole('textbox', { name: /^Message #/ }), `${viewport.width}px`).toHaveCount(0);
+
         // The chat's search stays the old shell's full-screen search.
         await page.goto(`/#${real}/search`);
         await expect(page.getByPlaceholder('Search #lobby'), `${viewport.width}px`).toBeVisible(EVENTUAL);
         await expect(page.locator('[data-shell="lounge"]'), `${viewport.width}px`).toHaveCount(0);
 
-        // A voice channel's route is the old shell's call view, also on a cold link: a fresh tab whose first route it is,
-        // so no Lounge community screen has mounted and nothing is known of the channel yet (voiceChannelMemory empty).
+        // A voice channel on a cold link: a fresh tab whose first route it is, so no Lounge community screen has
+        // mounted and nothing is known of the channel yet (voiceChannelMemory empty). The list's own type picks the
+        // stage.
         const cold = await context.newPage();
         try {
           await cold.setViewportSize(viewport);
           await cold.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}?design=lounge`);
-          await expect(cold.getByText('Voice channel', { exact: true }), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
-          await expect(cold.locator('[data-shell="lounge"]'), `${viewport.width}px, cold`).toHaveCount(0, EVENTUAL);
+          await expect(cold.locator('[data-shell="lounge"]'), `${viewport.width}px, cold`).toBeAttached(EVENTUAL);
+          await expect(cold.getByTestId('lounge-room-prejoin'), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
+          await expect(cold.getByRole('heading', { name: 'hangout', level: 1 }), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
           await expect(cold.getByRole('textbox', { name: /^Message #/ }), `${viewport.width}px, cold`).toHaveCount(0);
           // The tab really has the new design on: its text channel is the Lounge chat.
           await cold.goto(`/#${real}?design=lounge`);

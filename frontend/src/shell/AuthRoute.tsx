@@ -18,6 +18,7 @@ export type AuthScreenId =
   | 'joinInvite'
   | 'forgotPassword'
   | 'resetPassword'
+  | 'onboarding'
   | 'desktopLogin';
 
 export interface AuthRouteProps {

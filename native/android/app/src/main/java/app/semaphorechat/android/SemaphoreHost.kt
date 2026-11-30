@@ -66,8 +66,9 @@ object SemaphoreHost {
 
     /**
      * Whether the app is in the background, whether core is suspended for it, and whether
-     * [ConnectionService] keeps it connected. Process-wide, so an activity recreated while in the
-     * background still resumes core; see [HostLifecycle] for the transitions.
+     * [ConnectionService] or [CallService] keeps it connected. Process-wide, so an activity
+     * recreated while in the background still resumes core; see [HostLifecycle] for the
+     * transitions.
      */
     private val state = HostLifecycle()
 
@@ -128,7 +129,8 @@ object SemaphoreHost {
         val core = started.host.core()
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
-        // While ConnectionService runs, the socket stays open and core's notifications arrive.
+        // While ConnectionService runs or a call does, the socket stays open and core's
+        // notifications arrive.
         if (suspend) core.suspend()
         runBlocking(Dispatchers.IO) { started.host.flush(FLUSH_BOUND_MS) }
     }
@@ -138,10 +140,19 @@ object SemaphoreHost {
      * core is suspended as `backgroundedNow` would have; started again while the app is there, it
      * resumes (the service is what keeps the connection then).
      */
-    fun keepConnected(on: Boolean) {
+    fun keepConnected(on: Boolean) = applyLifecycle { state.keepConnected(on) }
+
+    /**
+     * [CallService] started or stopped. Like [keepConnected]: an ending call in the background
+     * suspends core unless [ConnectionService] still keeps it connected, and a call that starts
+     * while the socket was closed resumes it.
+     */
+    fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
+
+    private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
         val started = synchronized(lifecycle) {
-            action = state.keepConnected(on)
+            action = change()
             session
         } ?: return
         when (action) {
@@ -203,6 +214,8 @@ object SemaphoreHost {
             null,
         )
         val core = started.core()
+        // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
+        core.setKeepAwake(KeepAwake(app))
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val network = connectivity?.let { watchNetwork(it, core) }
         val modelScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
