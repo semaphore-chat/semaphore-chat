@@ -4,12 +4,14 @@ import { useTheme, alpha } from '@mui/material/styles';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import VolumeDownIcon from '@mui/icons-material/VolumeDown';
 import VolumeOffIcon from '@mui/icons-material/VolumeOff';
-import { Track, type RemoteParticipant } from 'livekit-client';
+import type { RemoteParticipant } from 'livekit-client';
 import { SCREENSHARE_VOLUME_STORAGE_PREFIX } from '../../constants/voice';
 import { useVoice } from '../../contexts/VoiceContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { audioBoostManager, boostKey } from '../../features/voice/audioBoostManager';
-import { isBoostableAudioTrack } from '../../features/voice/isBoostableAudioTrack';
+import {
+  applyParticipantVolume,
+  setStoredVolumePercent,
+} from '../../features/voice/volumeStorage';
 
 function getStoredScreenShareVolume(userId: string): number | null {
   try {
@@ -20,14 +22,6 @@ function getStoredScreenShareVolume(userId: string): number | null {
     return parsed;
   } catch {
     return null;
-  }
-}
-
-function setStoredScreenShareVolume(userId: string, volume: number): void {
-  try {
-    localStorage.setItem(`${SCREENSHARE_VOLUME_STORAGE_PREFIX}${userId}`, String(volume));
-  } catch {
-    // ignore storage errors
   }
 }
 
@@ -73,19 +67,14 @@ const ScreenShareVolumeControl: React.FC<ScreenShareVolumeControlProps> = ({ par
 
   const applyVolumeToTracks = useCallback(
     (vol: number) => {
-      participant.audioTrackPublications.forEach((pub) => {
-        if (
-          pub.track &&
-          pub.source === Track.Source.ScreenShareAudio &&
-          isBoostableAudioTrack(pub.track)
-        ) {
-          audioBoostManager.applyVolume(
-            pub.track,
-            boostKey(participant.identity, pub.source),
-            vol,
-          );
-        }
-      });
+      // The control already holds this person's participant; the shared helper
+      // takes a room, so hand it a one-person view of the same publications.
+      applyParticipantVolume(
+        { remoteParticipants: new Map([[participant.identity, participant]]) },
+        participant.identity,
+        'share',
+        vol,
+      );
     },
     [participant],
   );
@@ -94,7 +83,7 @@ const ScreenShareVolumeControl: React.FC<ScreenShareVolumeControlProps> = ({ par
     (val: number) => {
       setVolume(val);
       applyVolumeToTracks(val);
-      setStoredScreenShareVolume(participant.identity, val / 100);
+      setStoredVolumePercent(participant.identity, 'share', val);
     },
     [applyVolumeToTracks, participant.identity],
   );

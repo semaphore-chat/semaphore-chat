@@ -252,6 +252,7 @@ function Call({
         <RoomCall
           name={name}
           stage={stage}
+          communityId="c-story"
           peopleOpen={peopleOpen}
           controls={
             <RoomControlsView
