@@ -142,6 +142,39 @@ describe('useCallDevices', () => {
     });
   });
 
+  it('outside a call shows the saved device, not the selection the last call left in the state', async () => {
+    m.state = {
+      isConnected: false,
+      selectedAudioInputId: 'old-mic',
+      selectedAudioOutputId: 'old-speakers',
+      selectedVideoInputId: 'old-camera',
+    };
+    const { result } = renderHook(() => useCallDevices());
+    await waitFor(() => expect(result.current.inputs).toHaveLength(2));
+    expect(result.current.selected).toEqual({ input: null, output: null, camera: null });
+    act(() => result.current.switchInput('mic-2'));
+    await waitFor(() => expect(result.current.selected.input).toBe('mic-2'));
+    expect(actions.switchAudioInputDevice).not.toHaveBeenCalled();
+  });
+
+  it('after a call, re-reads the device saved while it ran', async () => {
+    localStorage.setItem('semaphore_device_preferences', JSON.stringify({ audioInputDeviceId: 'mic-1' }));
+    m.state = {
+      isConnected: true,
+      selectedAudioInputId: 'mic-1',
+      selectedAudioOutputId: null,
+      selectedVideoInputId: null,
+    };
+    const { result, rerender } = renderHook(() => useCallDevices());
+    await waitFor(() => expect(result.current.selected.input).toBe('mic-1'));
+
+    // Saved outside the call (the classic page) while it ran.
+    localStorage.setItem('semaphore_device_preferences', JSON.stringify({ audioInputDeviceId: 'mic-2' }));
+    m.state = { ...m.state, isConnected: false };
+    rerender();
+    await waitFor(() => expect(result.current.selected.input).toBe('mic-2'));
+  });
+
   it('is unlabelled while the browser hides names, naming each device by kind instead', async () => {
     md.devices = DEVICES.map((device) => ({ ...device, label: '' }));
     const { result } = renderHook(() => useCallDevices());

@@ -4,9 +4,10 @@
  * captures nothing; the camera preview asks for video only while its switch is on; every preference is saved
  * through the old page's voice store; and the push-to-talk recorder takes a key, Escape cancelling.
  */
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
 const voice = vi.hoisted(() => ({
@@ -29,9 +30,22 @@ vi.mock('../../../data/micLevel', () => ({
 vi.mock('../../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+// The screen's own chrome: only the section is under test here (as in UserSettings.test).
+vi.mock('../../../data/privacySettings', () => ({ usePrivacySettings: () => ({ supported: true }) }));
+vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
+vi.mock('../../../shell/lounge/pieces/ShellDock', () => ({ ShellDockConnected: () => null }));
+vi.mock('../../../shell/lounge/pieces/community/UserCard', () => ({ UserCardConnected: () => null }));
+vi.mock('../../../shell/lounge/pieces/call/ShellCall', () => ({ ShellCall: () => null }));
+vi.mock('../../../shell/lounge/pieces/AllCommunitiesSheet', () => ({ AllCommunitiesSheetConnected: () => null }));
+vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
+  SignOutConfirmHost: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 
 import { VoiceVideoSection } from '../../../shell/lounge/screens/settings/VoiceVideoSection';
 import { useVoiceSettings, VOICE_SETTINGS_KEY } from '../../../hooks/useVoiceSettings';
+import { SettingsFrame } from '../../../shell/lounge/frame/SettingsFrame';
+import { userSettingsSectionScreen } from '../../../shell/lounge/screens/UserSettingsScreen';
+import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
 interface Track {
   kind: 'audio' | 'video';
@@ -192,5 +206,65 @@ describe('Voice & video settings', () => {
     expect(screen.queryByText('Press a key to set it. Escape cancels.')).toBeNull();
     expect(screen.getByText('V')).toBeInTheDocument();
     expect(saved()).toMatchObject({ pushToTalkKey: 'KeyV' });
+  });
+});
+
+/** The real screen (nav and section) at `/settings/voice`, with a probe for the path it ends on. */
+function Where(): JSX.Element {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+function SettingsAt(): JSX.Element {
+  const params = useParams();
+  const { pathname } = useLocation();
+  return <SettingsFrame screen={userSettingsSectionScreen} params={params} resetKey={pathname} title={null} />;
+}
+
+function renderSettings() {
+  return renderWithKit(
+    <MemoryRouter initialEntries={['/settings/voice']}>
+      <Routes>
+        <Route path="/settings/:section" element={<SettingsAt />} />
+        <Route path="*" element={null} />
+      </Routes>
+      <Where />
+    </MemoryRouter>,
+  );
+}
+
+describe('Voice & video settings: the push-to-talk recorder in the screen', () => {
+  it('Escape cancels the recorder and leaves settings open', async () => {
+    mockViewport(WIDTH.wide);
+    const { user } = renderSettings();
+    await user.click(await screen.findByRole('radio', { name: /Push to talk/ }));
+    await user.click(screen.getByRole('button', { name: 'Change key' }));
+    expect(screen.getByText('Press a key to set it. Escape cancels.')).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
+
+    expect(screen.getByText('Hold this key to transmit; release it to stop.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Voice & video' })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/voice');
+    expect(saved()).toMatchObject({ pushToTalkKey: 'Backquote' });
+  });
+
+  it('a key pressed while recording reaches no window listener', async () => {
+    mockViewport(WIDTH.wide);
+    const heard: string[] = [];
+    const listener = (event: KeyboardEvent) => heard.push(event.key);
+    window.addEventListener('keydown', listener);
+    try {
+      const { user } = renderSettings();
+      await user.click(await screen.findByRole('radio', { name: /Push to talk/ }));
+      await user.click(screen.getByRole('button', { name: 'Change key' }));
+
+      fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
+
+      expect(heard).toEqual([]);
+      expect(await screen.findByText('V')).toBeInTheDocument();
+      expect(saved()).toMatchObject({ pushToTalkKey: 'KeyV' });
+    } finally {
+      window.removeEventListener('keydown', listener);
+    }
   });
 });

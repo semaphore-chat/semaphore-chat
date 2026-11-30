@@ -12,7 +12,7 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { getCachedItem, setCachedItem } from '../utils/storage';
 import { logger } from '../utils/logger';
@@ -146,13 +146,22 @@ export function useCallDevices(): CallDevices {
   const inputs = useMemo(() => ofKind(devices, 'audioinput'), [devices]);
   const outputs = useMemo(() => ofKind(devices, 'audiooutput'), [devices]);
   const cameras = useMemo(() => ofKind(devices, 'videoinput'), [devices]);
+  // A call's selection outlives the call in the voice state: outside one the saved device is what was chosen.
+  const connected = state.isConnected;
   const selected = useMemo<CallDevicesSelection>(
     () => ({
-      input: state.selectedAudioInputId ?? chosen(preferences.audioInputDeviceId),
-      output: state.selectedAudioOutputId ?? chosen(preferences.audioOutputDeviceId),
-      camera: state.selectedVideoInputId ?? chosen(preferences.videoInputDeviceId),
+      input: connected
+        ? (state.selectedAudioInputId ?? chosen(preferences.audioInputDeviceId))
+        : chosen(preferences.audioInputDeviceId),
+      output: connected
+        ? (state.selectedAudioOutputId ?? chosen(preferences.audioOutputDeviceId))
+        : chosen(preferences.audioOutputDeviceId),
+      camera: connected
+        ? (state.selectedVideoInputId ?? chosen(preferences.videoInputDeviceId))
+        : chosen(preferences.videoInputDeviceId),
     }),
     [
+      connected,
       state.selectedAudioInputId,
       state.selectedAudioOutputId,
       state.selectedVideoInputId,
@@ -162,6 +171,13 @@ export function useCallDevices(): CallDevices {
     ],
   );
 
+  // Back outside a call, show what was saved since this mount (the classic page saves there too), not the call's.
+  const wasConnected = useRef(connected);
+  useEffect(() => {
+    if (wasConnected.current && !connected) setPreferences(readPreferences());
+    wasConnected.current = connected;
+  }, [connected]);
+
   /** Outside a call there is no room to switch, so the choice is saved for the next one (the old page's store). */
   const remember = useCallback((patch: DevicePreferences): void => {
     const next = { ...readPreferences(), ...patch };
@@ -170,7 +186,6 @@ export function useCallDevices(): CallDevices {
   }, []);
 
   const { switchAudioInputDevice, switchAudioOutputDevice, switchVideoInputDevice } = actions;
-  const connected = state.isConnected;
   const switchInput = useCallback(
     (deviceId: string) => {
       if (connected) switched('switch microphone', switchAudioInputDevice, deviceId);

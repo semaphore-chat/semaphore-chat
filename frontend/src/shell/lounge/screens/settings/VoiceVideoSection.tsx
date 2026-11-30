@@ -359,9 +359,12 @@ export function VoiceVideoSection(): JSX.Element {
   const { setPushToTalkKey } = prefs;
   useEffect(() => {
     if (!capturingKey) return;
+    // Capture, and stop the event there: the kit's Escape chain listens on the document in the bubble phase, and
+    // the shortcuts and push-to-talk engines on the window, so none of them may see a key the recorder takes.
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       if (event.key === 'Escape') {
         setCapturingKey(false);
         return;
@@ -372,10 +375,10 @@ export function VoiceVideoSection(): JSX.Element {
       setCapturingKey(false);
     };
     const onBlur = () => setCapturingKey(false);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('blur', onBlur);
     };
   }, [capturingKey, setPushToTalkKey]);

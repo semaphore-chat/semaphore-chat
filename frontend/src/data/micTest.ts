@@ -48,11 +48,12 @@ export function useMicTest(active: boolean, constraints: MediaStreamConstraints[
         // Tests and unusual browsers may have no Web Audio; the capture still stops with the hook.
         if (typeof AudioContextCtor !== 'function') return;
         const audioContext = new AudioContextCtor();
+        // Assigned at once: a throw in the analyser setup below still closes it in the cleanup.
+        context = audioContext;
         const analyser = audioContext.createAnalyser();
         analyser.fftSize = 256;
         analyser.smoothingTimeConstant = 0.5;
         audioContext.createMediaStreamSource(stream).connect(analyser);
-        context = audioContext;
         const data = new Uint8Array(analyser.frequencyBinCount);
         const update = () => {
           if (cancelled) return;
