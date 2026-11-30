@@ -224,13 +224,30 @@ export function useForgotPassword(): ForgotPassword {
   };
 }
 
-/** Why a reset failed: the server refused the token, or the request itself failed. */
-export type ResetPasswordErrorKind = 'expired' | 'failed';
+/**
+ * Why a reset failed: the server refused the token (expired or used), refused the password (a rule
+ * its class-validator enforces), or the request itself failed.
+ */
+export type ResetPasswordErrorKind = 'expired' | 'invalid' | 'failed';
 
 export interface ResetPassword {
   submit(token: string, newPassword: string): Promise<boolean>;
   pending: boolean;
   error: ResetPasswordErrorKind | null;
+  /** The server's rule messages for a password it refused (`'invalid'`), as for registration. */
+  message: string | null;
+}
+
+/**
+ * The server answers a refused reset with 400 either way: the bad token with a string message
+ * (`BadRequestException('Invalid or expired reset token')`), a password that broke a rule with the
+ * rule messages and `errorCode: 'VALIDATION_FAILED'` (the global validation pipe).
+ */
+function resetRefusalKind(error: unknown): ResetPasswordErrorKind {
+  if (getHttpStatus(error) !== 400) return 'failed';
+  const body = error as { message?: unknown; errorCode?: unknown };
+  if (typeof body.message === 'string' || body.errorCode !== 'VALIDATION_FAILED') return 'expired';
+  return 'invalid';
 }
 
 export function useResetPassword(): ResetPassword {
@@ -249,11 +266,13 @@ export function useResetPassword(): ResetPassword {
     [mutateAsync],
   );
 
+  const kind = error ? resetRefusalKind(error) : null;
+
   return {
     submit,
     pending: isPending,
-    // 400 is the server's one refusal: not found, expired and already used alike.
-    error: error ? (getHttpStatus(error) === 400 ? 'expired' : 'failed') : null,
+    error: kind,
+    message: kind === 'invalid' ? registrationErrorMessage(error) : null,
   };
 }
 
@@ -268,12 +287,22 @@ export function isResetTokenShape(token: string): boolean {
   return RESET_TOKEN.test(token);
 }
 
+/**
+ * A string's length as the server's class-validator (validator.js) counts it: by code point, with
+ * variation selectors left out. Counting UTF-16 units instead would refuse an emoji password the
+ * server accepts, or accept one it refuses.
+ */
+function countedLength(value: string): number {
+  return Array.from(value).length - (value.match(/[\uFE0E\uFE0F]/g)?.length ?? 0);
+}
+
 /** The username rules the server enforces, as a message for the field, or null when it passes. */
 export function validateUsername(value: string): string | null {
-  if (value.length < USERNAME_MIN_LENGTH) {
+  const length = countedLength(value);
+  if (length < USERNAME_MIN_LENGTH) {
     return `Username must be at least ${USERNAME_MIN_LENGTH} characters.`;
   }
-  if (value.length > USERNAME_MAX_LENGTH) {
+  if (length > USERNAME_MAX_LENGTH) {
     return `Username must be at most ${USERNAME_MAX_LENGTH} characters.`;
   }
   if (!USERNAME_PATTERN.test(value)) {
@@ -284,10 +313,11 @@ export function validateUsername(value: string): string | null {
 
 /** The password rules the server enforces, as a message for the field, or null when it passes. */
 export function validatePassword(value: string): string | null {
-  if (value.length < PASSWORD_MIN_LENGTH) {
+  const length = countedLength(value);
+  if (length < PASSWORD_MIN_LENGTH) {
     return `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
   }
-  if (value.length > PASSWORD_MAX_LENGTH) {
+  if (length > PASSWORD_MAX_LENGTH) {
     return `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`;
   }
   return null;

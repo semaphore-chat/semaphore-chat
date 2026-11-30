@@ -112,6 +112,19 @@ describe('the form', () => {
     await user.tab();
     expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
   });
+
+  it('clears the mismatch when the password is edited to match', async () => {
+    const { user } = renderReset();
+    await user.type(await screen.findByLabelText('New password'), 'brand-new-password');
+    await user.type(screen.getByLabelText('Confirm new password'), 'different-password');
+    await user.tab();
+    await user.tab();
+    expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText('New password'));
+    await user.type(screen.getByLabelText('New password'), 'different-password');
+    expect(screen.queryByText('Passwords do not match.')).toBeNull();
+  });
 });
 
 describe('the server’s answer', () => {
@@ -132,6 +145,30 @@ describe('the server’s answer', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request a new link' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Password changed' })).toBeNull();
+  });
+
+  it('a password the server’s rules refuse shows its message, and keeps the form', async () => {
+    const { user } = renderReset(
+      undefined,
+      http.post(`${BASE_URL}/api/auth/reset-password`, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            message: ['Password must be at least 8 characters'],
+            errorCode: 'VALIDATION_FAILED',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    await fillAndSubmit(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Password must be at least 8 characters',
+    );
+    expect(screen.queryByText('This link has expired or was already used.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Request a new link' })).toBeNull();
+    expect(screen.getByLabelText('New password')).toBeInTheDocument();
   });
 
   it('a request that failed keeps the form to try again', async () => {

@@ -59,6 +59,7 @@ export interface IconButtonProps {
   onUnavailablePress?: () => void;
   loading?: boolean;
   onClick?: MouseEventHandler<HTMLButtonElement>;
+  onMouseDown?: MouseEventHandler<HTMLButtonElement>;
   ref?: Ref<HTMLButtonElement>;
   id?: string;
   /** Joins a keyboard list (a Dock): `useListFocus(...).rowFocus(id)`. The button becomes one stop of the list's single Tab stop. */
@@ -215,6 +216,7 @@ export function IconButton({
   onUnavailablePress,
   loading = false,
   onClick,
+  onMouseDown,
   ref,
   id,
   focus,
@@ -311,6 +313,7 @@ export function IconButton({
       type="button"
       disabled={disabled}
       onClick={handleClick}
+      onMouseDown={onMouseDown}
       onKeyDown={unavailable ? handleKeyDown : undefined}
       onKeyUp={unavailable ? handleKeyUp : undefined}
       aria-label={name}

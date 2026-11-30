@@ -122,6 +122,12 @@ describe('credential rules', () => {
   ])('validatePassword(%s)', (value, expected) => {
     expect(validatePassword(value)).toBe(expected);
   });
+
+  it('counts length by code point, as the server does', () => {
+    expect(validatePassword('\u{1F600}'.repeat(4))).toBe('Password must be at least 8 characters.');
+    // 200 UTF-16 units, but 100 code points: under the server's 128.
+    expect(validatePassword('\u{1F600}'.repeat(100))).toBeNull();
+  });
 });
 
 describe('isResetTokenShape', () => {
@@ -325,6 +331,26 @@ describe('useResetPassword', () => {
 
     expect(await submitReset(result)).toBe(false);
     await waitFor(() => expect(result.current.error).toBe('expired'));
+  });
+
+  it('calls a 400 with the rule messages a refused password, and keeps them', async () => {
+    server.use(
+      http.post(resetUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            message: ['Password must be at least 8 characters'],
+            errorCode: 'VALIDATION_FAILED',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { result } = renderReset();
+
+    expect(await submitReset(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('invalid'));
+    expect(result.current.message).toBe('Password must be at least 8 characters');
   });
 
   it('calls anything else a failed request', async () => {

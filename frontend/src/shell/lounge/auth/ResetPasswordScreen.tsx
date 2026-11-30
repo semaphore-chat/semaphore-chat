@@ -2,7 +2,8 @@
  * Choosing a new password in the Lounge. The token comes from the reset link's
  * hash route (`/#/reset-password?token=…`), exactly as the classic page reads
  * it. A shape that cannot be a token sends nothing to the server; a token the
- * server refuses gets its one message, with a way to ask for a new link.
+ * server refuses gets its one message, with a way to ask for a new link, while
+ * a password it refuses by its rules says which and keeps the form.
  */
 import { useState, type FormEvent, type JSX } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -20,7 +21,7 @@ export function ResetPasswordScreen(): JSX.Element {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
-  const { submit, pending, error } = useResetPassword();
+  const { submit, pending, error, message } = useResetPassword();
   const navigate = useNavigate();
 
   const requestNewLink = (
@@ -77,7 +78,7 @@ export function ResetPasswordScreen(): JSX.Element {
         <Alert severity="danger">
           {error === 'expired'
             ? 'This link has expired or was already used.'
-            : "Couldn't reset your password. Try again."}
+            : (message ?? "Couldn't reset your password. Try again.")}
         </Alert>
       )}
       <form method="post" onSubmit={handleSubmit}>
@@ -91,6 +92,7 @@ export function ResetPasswordScreen(): JSX.Element {
               onChange={(value) => {
                 setPassword(value);
                 setPasswordError(null);
+                setConfirmError(null);
               }}
               error={passwordError ?? undefined}
               helper={PASSWORD_HELPER}

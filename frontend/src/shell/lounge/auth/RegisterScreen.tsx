@@ -124,6 +124,7 @@ export function RegisterScreen(): JSX.Element {
               onChange={(value) => {
                 setPassword(value);
                 setPasswordError(null);
+                setConfirmError(null);
               }}
               error={passwordError ?? undefined}
               helper={PASSWORD_HELPER}

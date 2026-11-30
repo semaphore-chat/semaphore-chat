@@ -166,6 +166,19 @@ describe('the field rules', () => {
     expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
   });
 
+  it('clears the mismatch when the password is edited to match', async () => {
+    const { user } = renderRegister({ settings: settings('OPEN') });
+    await user.type(await screen.findByLabelText('Password'), 'long-enough-password');
+    await user.type(screen.getByLabelText('Confirm password'), 'different-password');
+    await user.tab();
+    await user.tab();
+    expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText('Password'));
+    await user.type(screen.getByLabelText('Password'), 'different-password');
+    expect(screen.queryByText('Passwords do not match.')).toBeNull();
+  });
+
   it('posts, as required', async () => {
     renderRegister({ settings: settings('OPEN') });
     const form = (await screen.findByRole('button', { name: 'Register' })).closest('form');
