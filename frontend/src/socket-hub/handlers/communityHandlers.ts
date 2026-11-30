@@ -143,8 +143,12 @@ export const handleCommunityUpdated: SocketEventHandler<typeof ServerEvents.COMM
 };
 
 export const handleCommunityDeleted: SocketEventHandler<typeof ServerEvents.COMMUNITY_DELETED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
+  call,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+  // The server deletes the community's records but not the LiveKit room: a call in one of its channels would keep
+  // going. Leave it (the call bar's Leave), as the deleting tab does before it navigates away.
+  if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
 };

@@ -46,6 +46,8 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/community/create',
   '/community/:communityId',
   '/community/:communityId/edit',
+  '/community/:communityId/settings',
+  '/community/:communityId/settings/:section',
   '/community/:communityId/channel/:channelId',
   '/community/:communityId/channel/:channelId/search',
 ];

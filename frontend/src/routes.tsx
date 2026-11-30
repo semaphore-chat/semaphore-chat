@@ -94,6 +94,9 @@ export const AppRoutes: React.FC = () => (
         <Route path="community/:communityId">
           <Route index element={<CommunityPage />} />
           <Route path="edit" element={<EditCommunityPage />} />
+          {/* The new shell's community settings paths; the old page opens the section they name. */}
+          <Route path="settings" element={<EditCommunityPage />} />
+          <Route path="settings/:section" element={<EditCommunityPage />} />
           <Route path="channel/:channelId" element={<CommunityPage />} />
           {/* Phone full-screen message search; wider layouts just show the channel. */}
           <Route path="channel/:channelId/search" element={<CommunityPage />} />

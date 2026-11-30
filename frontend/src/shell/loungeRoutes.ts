@@ -16,8 +16,9 @@
  * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
  * show the `settings` and `stage` templates around placeholders) and the real screens at every
  * width: the community home (`COMMUNITY_HOME_PATH`), a channel's chat or room (`CHANNEL_CHAT_PATH`) the inbox
- * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab) and the user's settings (`USER_SETTINGS_PATH`,
- * `USER_SETTINGS_SECTION_PATH`). Every
+ * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab), the user's settings (`USER_SETTINGS_PATH`,
+ * `USER_SETTINGS_SECTION_PATH`), a community's settings (`COMMUNITY_SETTINGS_PATH`, `COMMUNITY_SETTINGS_SECTION_PATH`)
+ * and creating a community (`CREATE_COMMUNITY_PATH`). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
  * shell's not-found page, and only a fixture's descriptor may set `links`.
  * A real (non-fixture) route is never the new shell in the desktop app
@@ -122,19 +123,40 @@ export const DM_CONVERSATION_PATH = '/direct-messages/:dmGroupId';
 /** The old notifications page, now the inbox's Mentions tab (as Discord's inbox). */
 export const MENTIONS_PATH = '/notifications';
 
-/**
- * The old shell's static routes that a registered pattern would also match (`/community/create` is
- * `/community/:communityId` with `communityId = 'create'`). `chooseShell` ranks them with the registered
- * routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
- * The registry test walks every route of routes.tsx and fails when one is missing here.
- */
 /** The user's settings (`UserSettingsScreen`): the list of sections. */
 export const USER_SETTINGS_PATH = '/settings';
 
 /** One section of the user's settings (`/settings/voice` included, U1b). */
 export const USER_SETTINGS_SECTION_PATH = '/settings/:section';
 
-export const CLASSIC_STATIC_PATHS: readonly string[] = ['/community/create'];
+/**
+ * The old shell's static routes that a registered pattern would also match (as `/community/create` was
+ * `/community/:communityId` with `communityId = 'create'` until it was converted). `chooseShell` ranks them with the
+ * registered routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
+ * The registry test walks every route of routes.tsx and fails when one is missing here. None today.
+ */
+export const CLASSIC_STATIC_PATHS: readonly string[] = [];
+
+/**
+ * A community's settings (C4 U3a, `CommunitySettingsScreen`): the list of sections. The old shell shows the same
+ * path as its community settings page (`EditCommunityPage`), which also keeps `/community/:communityId/edit`: the
+ * sections the new shell has not converted yet open there (`?tab=`).
+ */
+export const COMMUNITY_SETTINGS_PATH = '/community/:communityId/settings';
+
+/** One section of a community's settings. */
+export const COMMUNITY_SETTINGS_SECTION_PATH = '/community/:communityId/settings/:section';
+
+/** A community's settings, or one of its sections. */
+export function communitySettingsPath(communityId: string, section?: string): string {
+  return section === undefined ? `/community/${communityId}/settings` : `/community/${communityId}/settings/${section}`;
+}
+
+/**
+ * Create a community (C4 U3a, `CreateCommunityScreen`). A static path: it outranks `COMMUNITY_HOME_PATH`
+ * (`/community/:communityId`) as in the old router.
+ */
+export const CREATE_COMMUNITY_PATH = '/community/create';
 
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
@@ -201,5 +223,21 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: MENTIONS_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InboxScreen').then((m) => ({ default: m.mentionsScreen })),
+  },
+  {
+    path: COMMUNITY_SETTINGS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/CommunitySettingsScreen'),
+  },
+  {
+    path: COMMUNITY_SETTINGS_SECTION_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () =>
+      import('./lounge/screens/CommunitySettingsScreen').then((m) => ({ default: m.communitySettingsSectionScreen })),
+  },
+  {
+    path: CREATE_COMMUNITY_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/CreateCommunityScreen'),
   },
 ];

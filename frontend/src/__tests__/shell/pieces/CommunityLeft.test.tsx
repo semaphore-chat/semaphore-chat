@@ -48,6 +48,14 @@ vi.mock('../../../data/voiceNotice', () => ({ useVoiceNotice: () => mocks.notice
 vi.mock('../../../features/roles/useUserPermissions', () => ({
   useCanPerformAction: (_type: string, _id: string | undefined, action: string) => mocks.permissions.has(action),
 }));
+// The settings menu's gate, from the same permission set (its own logic is tested in data/communitySettings.test).
+vi.mock('../../../data/communitySettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../data/communitySettings')>();
+  return {
+    ...actual,
+    useCommunitySettingsAccess: () => ({ ...actual.communitySettingsAccess(mocks.permissions, new Set()), ready: true }),
+  };
+});
 vi.mock('../../../hooks/useChannelPermissions', () => ({
   useChannelPermissions: () => ({ can: (capability: string) => (capability === 'connect' ? mocks.connect : true) }),
 }));
@@ -234,7 +242,7 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.queryByText('mods')).toBeNull();
   });
 
-  it('with UPDATE_COMMUNITY: the menu offers Community settings, which opens the classic edit page', async () => {
+  it('with UPDATE_COMMUNITY: the menu offers Community settings, which opens the new settings', async () => {
     mocks.permissions = new Set(['UPDATE_COMMUNITY']);
     serve();
     const { user } = renderLeft();
@@ -245,7 +253,19 @@ describe('CommunityLeft (connected)', () => {
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Community settings']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Community settings' }));
-    await waitFor(() => expect(location).toBe('/community/c-1/edit'));
+    await waitFor(() => expect(location).toBe('/community/c-1/settings'));
+  });
+
+  it('any section to manage offers the settings (invites only, as Discord); reading the members does not', async () => {
+    mocks.permissions = new Set(['CREATE_INVITE']);
+    serve();
+    const first = renderLeft();
+    expect(await screen.findByRole('button', { name: 'Couch Co-op, community menu' })).toBeInTheDocument();
+    first.unmount();
+    mocks.permissions = new Set(['READ_MEMBER', 'READ_SOUNDBOARD_SOUND', 'READ_ALIAS_GROUP']);
+    renderLeft();
+    await screen.findByText('9 around');
+    expect(screen.queryByRole('button', { name: /community menu/i })).toBeNull();
   });
 
   it('channel rows: links to the channel routes, the selected one current, mentions counted, private marked', async () => {

@@ -22,9 +22,17 @@ const ALL_SERVER_EVENTS = Object.values(ServerEvents) as (keyof ServerEventPaylo
  *
  * Must be called exactly once (inside SocketHubProvider).
  */
-export function useSocketHub(eventBus: EventBus) {
+export function useSocketHub(
+  eventBus: EventBus,
+  activeCall: { communityId: string | null; leave(): void } | null = null,
+) {
   const socket = useSocket();
   const queryClient = useQueryClient();
+
+  // The active call changes with call state, but subscribing again on every change would drop socket events: the
+  // handlers read it through a ref instead.
+  const activeCallRef = useRef(activeCall);
+  activeCallRef.current = activeCall;
 
   // Track first connect vs reconnect to skip unnecessary invalidation on initial load
   const hasConnectedRef = useRef(false);
@@ -79,11 +87,16 @@ export function useSocketHub(eventBus: EventBus) {
         // 1. Run cache handlers (if any)
         const handlers = handlerRegistry[event];
         if (handlers) {
+          const active = activeCallRef.current;
+          const call = active
+            ? { activeChannelCommunityId: active.communityId, leaveCall: () => activeCallRef.current?.leave() }
+            : undefined;
           for (const handler of handlers) {
             try {
-              await (handler as (p: typeof payload, qc: typeof queryClient) => void | Promise<void>)(
+              await (handler as (p: typeof payload, qc: typeof queryClient, context: typeof call) => void | Promise<void>)(
                 payload,
                 queryClient,
+                call,
               );
             } catch (err) {
               logger.error(`[SocketHub] Handler error for ${event}:`, err);

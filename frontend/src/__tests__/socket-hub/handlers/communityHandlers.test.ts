@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import {
   handleChannelsReordered,
   handleChannelPermissionsUpdated,
+  handleCommunityDeleted,
   handleMemberAddedToCommunity,
   handlePrivateChannelAdded,
   handlePrivateChannelRemoved,
@@ -104,5 +105,33 @@ describe('communityHandlers', () => {
       });
       expect(spy).toHaveBeenCalledTimes(6);
     });
+  });
+
+  it('COMMUNITY_DELETED leaves a call in that community', () => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const leaveCall = vi.fn();
+
+    handleCommunityDeleted({ communityId: 'c1' }, queryClient, {
+      activeChannelCommunityId: 'c1',
+      leaveCall,
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: [{ _id: 'communityControllerFindAllMine' }],
+    });
+    expect(leaveCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('COMMUNITY_DELETED does not hang up a call in another community', () => {
+    const queryClient = new QueryClient();
+    const leaveCall = vi.fn();
+
+    handleCommunityDeleted({ communityId: 'c1' }, queryClient, {
+      activeChannelCommunityId: 'c2',
+      leaveCall,
+    });
+
+    expect(leaveCall).not.toHaveBeenCalled();
   });
 });

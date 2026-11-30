@@ -12,6 +12,9 @@ import {
   CHANNEL_CHAT_PATH,
   CLASSIC_STATIC_PATHS,
   COMMUNITY_HOME_PATH,
+  COMMUNITY_SETTINGS_PATH,
+  COMMUNITY_SETTINGS_SECTION_PATH,
+  CREATE_COMMUNITY_PATH,
   DM_CONVERSATION_PATH,
   INBOX_PATH,
   MENTIONS_PATH,
@@ -77,6 +80,9 @@ describe('chooseShell', () => {
     '/direct-messages/x-dmGroupId',
     '/settings',
     '/settings/x-section',
+    '/community/create',
+    '/community/x-communityId/settings',
+    '/community/x-communityId/settings/x-section',
   ];
 
   it('with the new design on, a route that is not registered is the old shell', () => {
@@ -112,11 +118,33 @@ describe('chooseShell', () => {
     }
   });
 
-  it('/community/create and /community/:id/edit stay classic at every width', () => {
+  it('/community/:id/edit stays classic at every width (the sections not converted yet open there)', () => {
     for (const width of WIDTHS) {
-      for (const pathname of ['/community/create', '/community/create/', '/community/CREATE', '/community/x/edit']) {
-        expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
+      expect(chooseShell({ pathname: '/community/x/edit', enabled: true, width })).toEqual({ kind: 'classic' });
+    }
+  });
+
+  it('/community/create is the new shell at every width, never taken for a community, except in Electron', () => {
+    for (const width of WIDTHS) {
+      for (const pathname of ['/community/create', '/community/create/', '/community/CREATE']) {
+        const choice = chooseShell({ pathname, enabled: true, width });
+        expect(choice.kind === 'lounge' && choice.route.path, `${pathname} at ${width}`).toBe(CREATE_COMMUNITY_PATH);
+        expect(choice.kind === 'lounge' && choice.params, `${pathname} at ${width}`).toEqual({});
+        expect(chooseShell({ pathname, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
       }
+    }
+  });
+
+  it("a community's settings and their sections are the new shell at every width, except in Electron", () => {
+    for (const width of WIDTHS) {
+      const list = chooseShell({ pathname: '/community/c-1/settings', enabled: true, width });
+      expect(list.kind === 'lounge' && list.route.path).toBe(COMMUNITY_SETTINGS_PATH);
+      expect(list.kind === 'lounge' && list.params).toEqual({ communityId: 'c-1' });
+      const section = chooseShell({ pathname: '/community/c-1/settings/invites', enabled: true, width });
+      expect(section.kind === 'lounge' && section.route.path).toBe(COMMUNITY_SETTINGS_SECTION_PATH);
+      expect(section.kind === 'lounge' && section.params).toEqual({ communityId: 'c-1', section: 'invites' });
+      expect(chooseShell({ pathname: '/community/c-1/settings', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
+      expect(chooseShell({ pathname: '/community/c-1/settings/overview', enabled: false, width })).toEqual({ kind: 'classic' });
     }
   });
 
@@ -144,7 +172,7 @@ describe('chooseShell', () => {
         .map((match) => match.route.path)
         .filter((path): path is string => path !== undefined)
         .reduce((joined, path) => (path.startsWith('/') ? path : `${joined.replace(/\/$/, '')}/${path}`), '');
-    const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/channel/y', '/community/x'];
+    const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/settings', '/community/x/settings/invites', '/community/x/channel/y', '/community/x'];
     let claimed = 0;
     for (const pathname of samples) {
       for (const width of WIDTHS) {
@@ -154,14 +182,19 @@ describe('chooseShell', () => {
         expect(fullPattern(pathname), `${pathname} at ${width}: the old router's leaf is the Lounge route's pattern`).toBe(choice.route.path);
       }
     }
-    // The walk saw the real community home (so it bites), and the guard is what keeps create away.
+    // The walk saw the real community home and create (so it bites).
     expect(claimed).toBeGreaterThan(0);
-    expect(CLASSIC_STATIC_PATHS).toContain('/community/create');
+    // No old-shell route is a static sibling of a registered pattern now: /community/create is registered itself.
+    expect(CLASSIC_STATIC_PATHS).toEqual([]);
   });
 
-  it('the guard bites: without the static siblings ranked in, /community/create would be the community home', () => {
-    // The same match a plain matchPath makes; the ranking against CLASSIC_STATIC_PATHS is what stops it.
+  it('the ranking bites: a plain match would take /community/create for the community home; chooseShell does not', () => {
+    // The same match a plain matchPath makes; ranking the static create route above the param is what stops it.
     expect(matchPath({ path: COMMUNITY_HOME_PATH, end: true }, '/community/create')?.params).toEqual({ communityId: 'create' });
+    const homeOnly: LoungeRoute[] = [{ path: COMMUNITY_HOME_PATH, widths: ['wide'], load: fakeLoad }];
+    const both: LoungeRoute[] = [...homeOnly, { path: CREATE_COMMUNITY_PATH, widths: ['wide'], load: fakeLoad }];
+    const choice = chooseShell({ pathname: '/community/create', enabled: true, width: 'wide', routes: both });
+    expect(choice.kind === 'lounge' && choice.route.path).toBe(CREATE_COMMUNITY_PATH);
   });
 
   it('in Electron a real route is classic at every width; fixtures are unchanged', () => {
@@ -296,7 +329,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it('registers the fixtures, the community home, the channel chat, the user settings and the inbox at every width', () => {
+  it("registers the fixtures, the community home, the channel chat, the user settings, the inbox, a community's settings and create at every width", () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -311,7 +344,13 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       INBOX_PATH,
       DM_CONVERSATION_PATH,
       MENTIONS_PATH,
+      COMMUNITY_SETTINGS_PATH,
+      COMMUNITY_SETTINGS_SECTION_PATH,
+      CREATE_COMMUNITY_PATH,
     ]);
+    for (const path of [COMMUNITY_SETTINGS_PATH, COMMUNITY_SETTINGS_SECTION_PATH, CREATE_COMMUNITY_PATH]) {
+      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
+    }
     for (const path of [INBOX_PATH, MENTIONS_PATH, DM_CONVERSATION_PATH]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
