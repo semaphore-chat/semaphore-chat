@@ -346,6 +346,13 @@ class AppModel(
                 }
                 tapped?.let(::go)
                 call?.let(::goCall)
+                // A ring a push posted with no session to hand it to: core rings it now, if it is
+                // still going.
+                LastPushedRing.take()?.let { held ->
+                    if (ringRemainingMs(held.expiresAtMs, System.currentTimeMillis()) > 0) {
+                        runCatching { core.pushIncomingCall(held.toPushed()) }
+                    }
+                }
             }
             SessionState.SignedOut -> if (wasSignedIn) {
                 // Revoked, expired, or signed out elsewhere: back to sign-in, saying so.
@@ -423,7 +430,11 @@ class AppModel(
         // A ring this core never heard (the app started for it) rings here too; one it has is kept.
         if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
         openDm(tap.ring.dmGroupId)
-        if (tap.answer) answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
+        if (tap.answer) {
+            // Core holds the ring until the join runs: stop its ringtone now, without declining.
+            runCatching { core.stopRingFor(tap.ring.dmGroupId) }
+            answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
+        }
     }
 
     /** The screen took the Answer. */

@@ -125,16 +125,6 @@ class MainActivity : ComponentActivity() {
         // From the recents list Android replays the intent that launched the app, whatever the user
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        // A ring's notification: its Answer, or a tap on it (the DM, with the ring in the app).
-        val answer = intent.action == IncomingCallNotification.ACTION_ANSWER
-        if (answer || intent.action == IncomingCallNotification.ACTION_SHOW) {
-            val ring = RingExtras.of(intent.extras) ?: return
-            // Answered: the ring stops now, before the join (core stops its own as it joins).
-            if (answer) IncomingCallNotification.withdraw(this, ring.dmGroupId)
-            android.util.Log.i("SemaphoreRing", if (answer) "answer tapped" else "ring tapped")
-            SemaphoreHost.callTapped(CallTap(ring, answer))
-            return
-        }
         TapExtras.linkOf(intent.extras)?.let(SemaphoreHost::openTapped)
     }
 

@@ -176,6 +176,15 @@ class DeviceDmCallTest {
     }
 
     /** Pushes a DM call payload the fake server builds and encrypts, through the fake distributor. */
+    private var calls = 0
+
+    /**
+     * When the next call of the test started, on the fake server's clock (the host's): each call is
+     * later than the last, as a caller's second call is. Core drops a ring push for a call it just
+     * stopped, and tells that call's late push from a new call by its expiry.
+     */
+    private fun laterCall(): Long = System.currentTimeMillis() + 10_000L * ++calls
+
     private fun pushCall(server: String, token: String, json: String): JSONObject {
         val answer = control(server, "push_dm_call", json)
         deliver(token, Base64.decode(answer.getString("ciphertext"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
@@ -287,7 +296,7 @@ class DeviceDmCallTest {
             instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             until("in the background") { !SemaphoreHost.inForeground }
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
-            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the call notification") { posted(IncomingCallNotification.tag(dm)) != null }
             val ringing = checkNotNull(posted(IncomingCallNotification.tag(dm)))
             assertTrue("call style", IncomingCallNotification.isCallStyle(ringing))
@@ -316,7 +325,7 @@ class DeviceDmCallTest {
             runBlocking { SemaphoreHost.shutdownForTest() }
             assertTrue(SemaphoreHost.current() == null)
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
-            val cold = pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya"}""")
+            val cold = pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the cold call notification") { posted(IncomingCallNotification.tag(dm)) != null }
             tap(action(checkNotNull(posted(IncomingCallNotification.tag(dm))), Notification.EXTRA_DECLINE_INTENT, "Decline"))
             until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
@@ -324,7 +333,7 @@ class DeviceDmCallTest {
             assertTrue(cold.getString("declineToken").isNotEmpty())
 
             // 5. A cancel for a call that ended: the ring goes and "Missed call" stays.
-            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the ring") { posted(IncomingCallNotification.tag(dm)) != null }
             pushCall(server, token, """{"kind":"cancel","dmGroupId":"$dm","reason":"ended","callerName":"Priya"}""")
             until("the missed call") { posted(IncomingCallNotification.missedTag(dm)) != null }
@@ -336,7 +345,7 @@ class DeviceDmCallTest {
             until("the permission denied") {
                 !androidx.core.app.NotificationManagerCompat.from(context).canUseFullScreenIntent()
             }
-            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the ring without the full-screen intent") { posted(IncomingCallNotification.tag(dm)) != null }
             val denied = checkNotNull(posted(IncomingCallNotification.tag(dm)))
             Log.i(TAG, "full-screen intent denied: call style ${if (IncomingCallNotification.isCallStyle(denied)) "kept" else "refused, plain heads-up"}")

@@ -15,9 +15,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The full-screen ring the call notification opens on a locked or idle phone. It shows over the
@@ -39,6 +42,11 @@ class IncomingCallActivity : ComponentActivity() {
         if (ring == null) {
             finish()
             return
+        }
+        // The ring's own end, whatever else is or isn't posted.
+        lifecycleScope.launch {
+            awaitRingEnd(ring.expiresAtMs)
+            finish()
         }
         setContent {
             CoreTheme(DEFAULT_APPEARANCE) {
@@ -79,4 +87,9 @@ class IncomingCallActivity : ComponentActivity() {
         sendBroadcast(IncomingCallNotification.declineIntent(this, ring))
         finish()
     }
+}
+
+/** Returns when the ring is over ([ringRemainingMs] from [nowMs]); at once for one that already is. */
+internal suspend fun awaitRingEnd(expiresAtMs: Long, nowMs: () -> Long = System::currentTimeMillis) {
+    delay(ringRemainingMs(expiresAtMs, nowMs()))
 }

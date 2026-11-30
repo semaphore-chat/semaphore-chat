@@ -108,7 +108,12 @@ object SemaphoreHost {
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
 
-    /** A ring's notification, its Answer or the full-screen ring's Answer (MainActivity's intent). */
+    /** The tap held for a core that has not started yet (the tests of who may reach [callTapped]). */
+    internal fun pendingCallForTest(): CallTap? = synchronized(lifecycle) { pendingCall }
+
+    internal fun clearPendingCallForTest() = synchronized(lifecycle) { pendingCall = null }
+
+    /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
     fun callTapped(tap: CallTap) {
         val started = synchronized(lifecycle) {
             if (session == null) pendingCall = tap

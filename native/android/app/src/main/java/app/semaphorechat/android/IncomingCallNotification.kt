@@ -85,8 +85,9 @@ object RingText {
  * full-screen intent. While another call is up it goes to [NotifyChannels.CALL_WAITING] instead (a
  * short buzz, no ringtone).
  *
- * - Answer opens [MainActivity], which asks for the microphone if it must and joins; from the lock
- *   screen the system asks to unlock first, as that activity doesn't show over it.
+ * - Answer goes through [CallIntentActivity] (not exported) to [MainActivity], which asks for the
+ *   microphone if it must and joins; from the lock screen the system asks to unlock first, as
+ *   that activity doesn't show over it.
  * - Decline is a broadcast to [CallActionReceiver]: it works without opening the app.
  * - It times out at the ring's end, and is ongoing (Decline is the way to dismiss it).
  *
@@ -106,22 +107,19 @@ object IncomingCallNotification {
     private fun uri(kind: String, dmGroupId: String): Uri =
         Uri.Builder().scheme("semaphore-call").authority(kind).appendPath(dmGroupId).build()
 
-    /** Answer: [MainActivity] joins the call (the mic dialog needs an activity). */
+    /** Answer: [CallIntentActivity] hands it to the app, which joins the call (the mic dialog needs an activity). */
     fun answerIntent(context: Context, ring: Ring): Intent =
-        RingExtras.put(Intent(context, MainActivity::class.java), ring)
+        RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
             .setAction(ACTION_ANSWER)
             .setData(uri("answer", ring.dmGroupId))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     /** A tap on the notification: the DM, with the ring in the app. */
     fun showIntent(context: Context, ring: Ring): Intent =
-        TapExtras.put(
-            RingExtras.put(Intent(context, MainActivity::class.java), ring)
-                .setAction(ACTION_SHOW)
-                .setData(uri("show", ring.dmGroupId))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            TapExtras.of(MessageLink(null, Conversation.DirectMessage(ring.dmGroupId), null), null),
-        )
+        RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
+            .setAction(ACTION_SHOW)
+            .setData(uri("show", ring.dmGroupId))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     fun declineIntent(context: Context, ring: Ring): Intent =
         Intent(context, CallActionReceiver::class.java)
@@ -181,28 +179,37 @@ object IncomingCallNotification {
      * the ring never goes missing; the log says which was posted.
      */
     fun show(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean) {
+        // A ring that is over never posts: the notification would loop with no timeout.
+        if (remainingMs <= 0) {
+            Log.i(TAG, "not ringing: the ring is over")
+            return
+        }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) {
             Log.i(TAG, "not ringing: notifications are off")
             return
         }
         val fullScreen = NotificationManagerCompat.from(context).canUseFullScreenIntent()
+        // Before the post: the full-screen ring can open the moment it is posted, and it closes
+        // itself when its ring is not in [ActiveRings].
+        ActiveRings.shown(ring.dmGroupId)
         try {
             manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall))
             Log.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
         } catch (refused: IllegalArgumentException) {
             Log.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
-            runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
+            val plain = runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
+            if (plain.isFailure) ActiveRings.gone(ring.dmGroupId)
         } catch (refused: SecurityException) {
             Log.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
-            return
+            ActiveRings.gone(ring.dmGroupId)
         }
-        ActiveRings.shown(ring.dmGroupId)
     }
 
     fun withdraw(context: Context, dmGroupId: String) {
         context.getSystemService(NotificationManager::class.java)?.cancel(tag(dmGroupId), 0)
         ActiveRings.gone(dmGroupId)
+        LastPushedRing.clear(dmGroupId)
     }
 
     /** Whether the posted ring is the call-style one (the device test reads it). */
@@ -252,12 +259,13 @@ class CallActionReceiver : BroadcastReceiver() {
         val dm = intent.getStringExtra(EXTRA_DM) ?: return
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: RingTokens.get(dm)
         IncomingCallNotification.withdraw(context, dm)
-        val pending = goAsync()
+        // Null only where a test calls onReceive directly, with no broadcast behind it.
+        val pending: PendingResult? = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 decline(context.applicationContext, dm, token)
             } finally {
-                pending.finish()
+                pending?.finish()
             }
         }
     }

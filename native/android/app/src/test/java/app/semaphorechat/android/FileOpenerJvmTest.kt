@@ -35,7 +35,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import uniffi.semaphore.FileRange
@@ -46,7 +45,7 @@ import uniffi.semaphore.FileRange
  * size refusal, a receiver that won't start, sign-out clearing, and a picture that failed being
  * fetched again.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class FileOpenerJvmTest {
     private val app = RuntimeEnvironment.getApplication()

@@ -56,6 +56,17 @@
             </intent-filter>
         </activity>
 
+        <!-- The call notification's Answer and tap land here, not on the launcher activity: it is
+             not exported, so only this app's own PendingIntents reach it. It hands the tap on and
+             opens the app. -->
+        <activity
+            android:name=".CallIntentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- The full-screen ring the call notification opens on a locked or idle phone: over the
              lock screen, but only the ring (Answer unlocks first). Its own task, out of recents. -->
         <activity

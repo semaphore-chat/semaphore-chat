@@ -671,6 +671,7 @@ class SemaphorePushService : PushService() {
             Log.i(TAG, "dropped a call ring that is over")
             return
         }
+        LastPushedRing.put(shown)
         IncomingCallNotification.show(this, shown, remaining, inCall = false)
     }
 

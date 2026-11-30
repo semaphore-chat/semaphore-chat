@@ -219,6 +219,32 @@ object RingTokens {
 }
 
 /**
+ * The last ring a push posted as a notification with no signed-in session to hand it to. The app
+ * opening later hands it to core once signed in, so the in-app ring and the notification agree.
+ * Process-wide, as the push service and the session both reach it.
+ */
+object LastPushedRing {
+    @Volatile
+    private var ring: Ring? = null
+
+    fun put(ring: Ring) {
+        this.ring = ring
+    }
+
+    /** The held ring, once: it is cleared as it is taken. */
+    fun take(): Ring? = synchronized(this) { ring.also { ring = null } }
+
+    /** The ring for [dmGroupId] stopped (answered, declined, cancelled): nothing to hand over. */
+    fun clear(dmGroupId: String) = synchronized(this) {
+        if (ring?.dmGroupId == dmGroupId) ring = null
+    }
+
+    fun clear() {
+        ring = null
+    }
+}
+
+/**
  * The DM groups whose call notification is up, so the full-screen ring screen closes when its
  * ring stops (withdrawn, timed out, cancelled, answered elsewhere).
  */
