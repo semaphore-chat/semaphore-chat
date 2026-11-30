@@ -222,13 +222,13 @@ describe('ShellCall: the controls are the classic bar functions', () => {
     expect(actions.cancelReconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('Open call view goes to the classic voice room and reveals the tiles', () => {
+  it("Open call view goes to the call's route and reveals no classic tiles (the Lounge's route is the stage)", () => {
     renderWithKit(<ShellCall />);
     // The room's row is the control, at every width.
     expect(screen.queryByRole('button', { name: 'Open call view' })).toBeNull();
     click('Open call view, Squad Up');
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
-    expect(actions.revealVideoTiles).toHaveBeenCalledTimes(1);
+    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('touch hold-to-talk presses and releases through usePushToTalkStatus (the classic bar path)', () => {
@@ -414,6 +414,8 @@ describe('ShellCall: the call surface', () => {
     expect(screen.getAllByText('1 screen shared · 5 cameras on').length).toBeGreaterThan(0);
     click('See all in the call view');
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
+    // The Lounge's call view is the room on the stage: nothing to reveal on a classic stage.
+    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('shares come first, then cameras', async () => {

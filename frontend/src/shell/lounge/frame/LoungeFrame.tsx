@@ -12,7 +12,7 @@ import { useLocation } from 'react-router-dom';
 import { AppFrame, useWidthRange } from '../../../kit';
 import type { LoungeChoice } from '../../chooseShell';
 import type { LoungeRoute } from '../../loungeRoutes';
-import type { LoungeParams, LoungeScreen, StageScreen, UseScreenTitle } from '../screen';
+import type { ChannelScreen, LoungeParams, LoungeScreen, StageScreen, UseScreenTitle } from '../screen';
 import { ShellBanners } from '../pieces/ShellBanners';
 import { useShellBannersModel, visibleBanners } from '../pieces/shellBannersModel';
 import { ScreenBoundary } from './ScreenBoundary';
@@ -80,6 +80,21 @@ function TitleProbe({
   return null;
 }
 
+/** Runs a `byChannel` screen's `useKind`, in a component of its own per route, as the title probe. */
+function KindProbe({
+  useKind,
+  params,
+  onKind,
+}: {
+  useKind: ChannelScreen['useKind'];
+  params: LoungeParams;
+  onKind: (kind: 'chat' | 'stage' | null) => void;
+}): null {
+  const kind = useKind(params);
+  useLayoutEffect(() => onKind(kind), [onKind, kind]);
+  return null;
+}
+
 /** Runs a stage's `useShowsCall`, in a component of its own per route, as the title probe. */
 function ShowsCallProbe({
   useShowsCall,
@@ -105,6 +120,13 @@ function ScreenFrame({ choice, rootRef }: { choice: LoungeChoice; rootRef: RefOb
   const onTitle = useCallback((next: string | null) => setTitled({ choice, title: next }), [choice]);
   const routeKey = choice.route.path;
   useLayoutEffect(() => notePathname(pathname), [pathname]);
+  // A `byChannel` screen's kind, for the choice it was reported for (as the title). Until it reports, the chat.
+  const [kinds, setKinds] = useState<{ choice: LoungeChoice; kind: 'chat' | 'stage' | null } | null>(null);
+  const reportedKind = kinds !== null && kinds.choice === choice ? kinds.kind : null;
+  const onKind = useCallback((kind: 'chat' | 'stage' | null) => setKinds({ choice, kind }), [choice]);
+  // The descriptor of the template that really renders, so a byChannel screen is the chat or the room.
+  const active = screen.template === 'byChannel' ? (reportedKind === 'stage' ? screen.stage : screen.chat) : screen;
+  const kind = active.template === 'stage' ? 'stage' : 'chat';
   // A stage's "shows the call you are in", for the choice it was reported for (as the title).
   const [shows, setShows] = useState<{ choice: LoungeChoice; value: boolean } | null>(null);
   const showsCall = shows !== null && shows.choice === choice && shows.value;
@@ -112,17 +134,20 @@ function ScreenFrame({ choice, rootRef }: { choice: LoungeChoice; rootRef: RefOb
 
   return (
     <>
-      <TitleProbe key={`title:${routeKey}`} useTitle={screen.useTitle} params={choice.params} onTitle={onTitle} />
-      {screen.template === 'stage' && (
-        <ShowsCallProbe key={`shows:${routeKey}`} useShowsCall={screen.useShowsCall} params={choice.params} onValue={onShowsCall} />
+      {screen.template === 'byChannel' && (
+        <KindProbe key={`kind:${routeKey}`} useKind={screen.useKind} params={choice.params} onKind={onKind} />
       )}
-      {screen.template === 'bare' ? (
-        <screen.Body params={choice.params} />
-      ) : screen.template === 'settings' ? (
-        <SettingsFrame screen={screen} params={choice.params} resetKey={pathname} title={title} />
+      <TitleProbe key={`title:${routeKey}:${kind}`} useTitle={active.useTitle} params={choice.params} onTitle={onTitle} />
+      {active.template === 'stage' && (
+        <ShowsCallProbe key={`shows:${routeKey}:${kind}`} useShowsCall={active.useShowsCall} params={choice.params} onValue={onShowsCall} />
+      )}
+      {active.template === 'bare' ? (
+        <active.Body params={choice.params} />
+      ) : active.template === 'settings' ? (
+        <SettingsFrame screen={active} params={choice.params} resetKey={pathname} title={title} />
       ) : (
         // Three islands and a stage share one frame: between a channel and a room its pieces stay mounted.
-        <ThreeIslandsFrame screen={screen} params={choice.params} resetKey={pathname} title={title} showsCall={showsCall} />
+        <ThreeIslandsFrame screen={active} params={choice.params} resetKey={pathname} title={title} showsCall={showsCall} />
       )}
       <RouteFocus rootRef={rootRef} pathname={pathname} title={title} />
     </>

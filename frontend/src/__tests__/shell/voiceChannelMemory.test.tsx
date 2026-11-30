@@ -1,15 +1,9 @@
 /**
- * voiceChannelMemory: the voice channel ids the new shell has seen, which keep a voice channel's route on the old
- * shell's call view (chooseShell). A new snapshot only when something changed, so the shell choice re-renders rarely.
+ * voiceChannelMemory: the voice channel ids the new shell has seen, the first-render hint for a channel route's kind
+ * (`ChannelChatScreen`). A new snapshot only when something changed.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
-import {
-  forgetVoiceChannels,
-  knownVoiceChannels,
-  noteVoiceChannels,
-  useKnownVoiceChannels,
-} from '../../shell/voiceChannelMemory';
+import { forgetVoiceChannels, knownVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 
 beforeEach(() => forgetVoiceChannels());
 
@@ -28,19 +22,13 @@ describe('voiceChannelMemory', () => {
     expect(first.has('v-3')).toBe(false);
   });
 
-  it('re-renders a reader when an id is added or the memory is forgotten, not on a repeat', () => {
-    let renders = 0;
-    const { result } = renderHook(() => {
-      renders += 1;
-      return useKnownVoiceChannels();
-    });
-    expect(result.current.size).toBe(0);
-    act(() => noteVoiceChannels(['v-1']));
-    expect(result.current.has('v-1')).toBe(true);
-    const after = renders;
-    act(() => noteVoiceChannels(['v-1']));
-    expect(renders).toBe(after);
-    act(() => forgetVoiceChannels());
-    expect(result.current.size).toBe(0);
+  it('forgets every id when the session ends', () => {
+    noteVoiceChannels(['v-1', 'v-2']);
+    forgetVoiceChannels();
+    expect(knownVoiceChannels().size).toBe(0);
+    // A second forget is a no-op (the same empty snapshot).
+    const empty = knownVoiceChannels();
+    forgetVoiceChannels();
+    expect(knownVoiceChannels()).toBe(empty);
   });
 });

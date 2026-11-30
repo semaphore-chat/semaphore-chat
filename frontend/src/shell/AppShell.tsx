@@ -130,8 +130,8 @@ const AppShell: React.FC = () => {
   // can't authenticate; this is the reliable path).
   usePushResync();
 
-  // The connected channel call's route is the old shell's call view (`chooseShell`'s voice rule), whatever shell
-  // or width the call was joined in: "Open call view" never lands on the new shell's chat first.
+  // The connected channel call's channel is noted before its route first renders, so "Open call view" lands on the
+  // stage rather than the chat's loading rows (a first-render hint; the channel list answers on its own).
   const callChannelId =
     voiceState.contextType === VoiceSessionType.Channel ? (voiceState.currentChannelId ?? null) : null;
   useEffect(() => {

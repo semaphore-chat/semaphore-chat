@@ -64,7 +64,7 @@ export interface CallBarActions {
   cancel(): void;
   /** Stop your screen share (no-op when not sharing). Starting one needs the picker: classic only. */
   stopSharing(): void;
-  /** Go to the classic call view and show the video tiles. */
+  /** Go to the call's route (the Lounge's room on the stage, or the classic call view). */
   openCallView(): void;
   /** Touch hold-to-talk: start transmitting. False when nothing started (server-muted). */
   holdStart(): boolean;
@@ -103,9 +103,13 @@ function settle(what: string, action: () => Promise<unknown> | unknown): void {
 
 /**
  * @param touch the layout is touch-first: push-to-talk becomes hold-to-talk on the mic button.
+ * @param options.shell which shell's bar this is. The Lounge's call view is the channel route itself (the room on the
+ *   stage), so its Open call view only navigates: there is no classic stage to reveal the video tiles on. The classic
+ *   shell (the default) also reveals them.
  * @returns null when not in a call (or joining one).
  */
-export function useCallBarModel(touch: boolean): CallBarModel | null {
+export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'classic' } = {}): CallBarModel | null {
+  const shell = options.shell ?? 'classic';
   const navigate = useNavigate();
   const { state, actions } = useVoiceConnection();
   const { isMicrophoneEnabled, isScreenShareEnabled } = useLocalMediaState();
@@ -158,8 +162,8 @@ export function useCallBarModel(touch: boolean): CallBarModel | null {
   const { revealVideoTiles, toggleScreenShare } = actions;
   const openCallView = useCallback(() => {
     navigate(callViewPath);
-    revealVideoTiles();
-  }, [navigate, callViewPath, revealVideoTiles]);
+    if (shell === 'classic') revealVideoTiles();
+  }, [navigate, callViewPath, shell, revealVideoTiles]);
   const stopSharing = useCallback(() => {
     if (isScreenShareEnabled) settle('stop sharing', toggleScreenShare);
   }, [isScreenShareEnabled, toggleScreenShare]);

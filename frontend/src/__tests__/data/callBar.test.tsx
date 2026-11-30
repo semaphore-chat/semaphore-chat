@@ -70,7 +70,7 @@ beforeEach(() => {
   m.speaking = new Map();
 });
 
-const model = (touch = false) => renderHook(() => useCallBarModel(touch));
+const model = (touch = false, options?: { shell: 'lounge' | 'classic' }) => renderHook(() => useCallBarModel(touch, options));
 
 describe('useCallBarModel: the call', () => {
   it('is null when not in a call', () => {
@@ -148,10 +148,16 @@ describe('useCallBarModel: the call', () => {
     expect(actions.toggleScreenShare).toHaveBeenCalledTimes(1);
   });
 
-  it('Open call view goes to the classic call route and shows the tiles', () => {
+  it('Open call view goes to the call route and shows the tiles in the classic shell', () => {
     model().result.current!.actions.openCallView();
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
     expect(actions.revealVideoTiles).toHaveBeenCalled();
+  });
+
+  it('Open call view in the Lounge only navigates: the route is the room on the stage', () => {
+    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
+    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1');
+    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('Leave hangs up', () => {

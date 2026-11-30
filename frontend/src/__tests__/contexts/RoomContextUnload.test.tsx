@@ -1,0 +1,39 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render } from '@testing-library/react';
+import { RoomProvider } from '../../contexts/RoomContext';
+
+const state = { currentChannelId: null as string | null, currentDmGroupId: null as string | null, isConnected: false, isConnecting: false };
+
+vi.mock('../../contexts/VoiceContext', () => ({
+  useVoiceDispatch: () => ({ dispatch: vi.fn(), stateRef: { current: state } }),
+}));
+vi.mock('../../config/env', () => ({ getApiBaseUrl: () => 'http://api.test/api' }));
+vi.mock('../../utils/tokenService', () => ({ getAccessToken: () => 'tok' }));
+
+describe('RoomProvider unload', () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
+
+  beforeEach(() => {
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+    state.currentChannelId = null;
+    state.currentDmGroupId = null;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('POSTs the channel leave route (a DELETE is a 404) with keepalive', () => {
+    state.currentChannelId = 'chan-1';
+    render(<RoomProvider><div /></RoomProvider>);
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://api.test/api/channels/chan-1/voice-presence/leave');
+    expect(init).toMatchObject({ method: 'POST', keepalive: true });
+  });
+
+  it('sends nothing when not in a channel', () => {
+    render(<RoomProvider><div /></RoomProvider>);
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
