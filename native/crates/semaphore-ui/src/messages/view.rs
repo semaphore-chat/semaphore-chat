@@ -7,7 +7,9 @@ use super::announce;
 use super::fonts::Fonts;
 use super::format::TimeFormat;
 use super::media::{Media, MediaSource};
-use super::row::{Decor, ReplyPreview, Shared, render_empty, render_row, render_skeleton};
+use super::row::{
+    Decor, ReplyPreview, Separator, Shared, render_empty, render_row, render_skeleton,
+};
 use super::seen;
 use super::selection::{self, Motion, Pos, Selection, Unit, UnitDrag};
 use super::store::{RowChange, RowStore};
@@ -136,6 +138,9 @@ pub enum MessageListEvent {
     },
     OpenThread {
         message_id: String,
+        /// The row's "N replies" button, not its "Reply in thread" action: the owner returns
+        /// focus there when the thread closes.
+        from_replies: bool,
     },
     ToggleReaction {
         message_id: String,
@@ -240,6 +245,8 @@ pub struct MessageList {
     focus: FocusHandle,
     status: ListStatus,
     scrollbar: bool,
+    /// Open at the first row and stay there as rows arrive below (a thread: the parent first).
+    start_at_top: bool,
     /// Room under the last row (`set_bottom_room`).
     bottom_room: Pixels,
     auto: AutoScroll,
@@ -461,6 +468,9 @@ impl MessageList {
             menu_for: Cell::new(None),
             editing: RefCell::new(None),
             unread: Cell::new(None),
+            separator: RefCell::new(None),
+            thread_footers: Cell::new(true),
+            opener_for: Cell::new(None),
             highlight: Cell::new(None),
             hovered_reaction: RefCell::new(None),
             reaction_users: RefCell::new(HashMap::new()),
@@ -472,6 +482,8 @@ impl MessageList {
             seen_hovered: Cell::new(false),
             dm_peer_reads: RefCell::new(None),
             row_focus: RefCell::new(HashMap::new()),
+            thread_footer_focus: RefCell::new(HashMap::new()),
+            thread_action_focus: RefCell::new(HashMap::new()),
             roving: Cell::new(None),
             focusable: Cell::new(None),
             drawn: RefCell::new(Vec::new()),
@@ -503,6 +515,7 @@ impl MessageList {
             focus: list_focus,
             status: data.status,
             scrollbar: options.scrollbar,
+            start_at_top: false,
             bottom_room: px(8.),
             auto: AutoScroll::default(),
             dragging: false,
@@ -582,6 +595,106 @@ impl MessageList {
 
     pub fn unread_divider(&self) -> Option<UnreadDivider> {
         self.shared.unread.get()
+    }
+
+    /// A labelled break under the row with `after_seq`: the thread's "No replies yet"/"N replies",
+    /// between the parent and its replies. It waits for that row, as the unread divider does, and
+    /// the row after it starts a new group.
+    pub fn set_separator_after(
+        &mut self,
+        separator: Option<(i64, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let separator = separator.map(|(after_seq, label)| Separator { after_seq, label });
+        let old = self.shared.separator.replace(separator);
+        let new = self.shared.separator.borrow().clone();
+        if old == new {
+            return;
+        }
+        // The row the separator follows grows by it, and the one after it may lose its grouping.
+        for seq in [old, new].into_iter().flatten().map(|s| s.after_seq) {
+            let ix = self.shared.rows.borrow().index_of(seq);
+            if let Some(ix) = ix {
+                self.shared.frozen_decor.borrow_mut().remove(&seq);
+                let next = self.shared.rows.borrow().get(ix + 1).map(|row| row.seq);
+                if let Some(next) = next {
+                    self.shared.frozen_decor.borrow_mut().remove(&next);
+                }
+                let end = (ix + 2).min(self.shared.rows.borrow().len());
+                self.list.remeasure_items(ix..end);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether each row's "N replies" footer shows. A thread's list turns it off: its parent's
+    /// count is the separator under it.
+    pub fn set_thread_footers(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.shared.thread_footers.replace(on) != on {
+            self.list.remeasure();
+            cx.notify();
+        }
+    }
+
+    /// The break set by [`Self::set_separator_after`], for tests.
+    pub fn separator_after(&self) -> Option<(i64, String)> {
+        self.shared
+            .separator
+            .borrow()
+            .as_ref()
+            .map(|separator| (separator.after_seq, separator.label.clone()))
+    }
+
+    /// Focus goes back to what opened a thread on the row with `message_id`: its "N replies"
+    /// button when `from_replies`, else its "Reply in thread" action (or the other one when the
+    /// first is gone). Scrolls the row into view first. False when the row is gone.
+    pub fn focus_thread_opener(
+        &mut self,
+        message_id: &str,
+        from_replies: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let found = {
+            let rows = self.shared.rows.borrow();
+            rows.iter()
+                .find(|row| row.id.as_deref() == Some(message_id))
+                .map(|row| {
+                    let permissions = self.shared.permissions.get();
+                    // The toolbar's "Reply in thread" is what takes focus back: at a phone's
+                    // width with the pointer it is a sheet, which the button doesn't open.
+                    let drawn = permissions.threads
+                        && super::actions::message_actions(row, permissions)
+                            .contains(&MessageAction::Thread)
+                        && !(self.shared.phone.get() && !window.last_input_was_keyboard());
+                    (row.seq, row.reply_count, drawn)
+                })
+        };
+        let Some((seq, reply_count, action)) = found else {
+            return false;
+        };
+        if let Some(ix) = self.shared.rows.borrow().index_of(seq) {
+            self.list.scroll_to_reveal_item(ix);
+        }
+        self.shared.roving.set(Some(seq));
+        self.sync_focusable_row(cx);
+        let footer = reply_count > 0 && self.shared.thread_footers.get();
+        let use_footer = (from_replies && footer) || (!from_replies && !action && footer);
+        let handle = if use_footer {
+            self.shared.thread_footer_focus(seq, cx)
+        } else if action {
+            // The toolbar stays up for that row until focus moves on.
+            self.shared.opener_for.set(Some(seq));
+            self.shared.thread_action_focus(seq, cx)
+        } else {
+            // Neither control is drawn: the row takes focus, and `recover_focus` keeps it there
+            // if the frame is yet to draw the row's handle.
+            self.shared.focus_row.set(Some(seq));
+            self.shared.row_focus(seq, cx).handle
+        };
+        window.focus(&handle, cx);
+        cx.notify();
+        true
     }
 
     /// Tints a row the user jumped to. The owner clears it after a moment.
@@ -669,7 +782,10 @@ impl MessageList {
                 cx.emit(MessageListEvent::OpenReactionPicker { message_id, anchor })
             }
             MessageAction::Reply => cx.emit(MessageListEvent::Reply { message_id }),
-            MessageAction::Thread => cx.emit(MessageListEvent::OpenThread { message_id }),
+            MessageAction::Thread => cx.emit(MessageListEvent::OpenThread {
+                message_id,
+                from_replies: false,
+            }),
             MessageAction::Edit => cx.emit(MessageListEvent::Edit { message_id }),
             MessageAction::Pin => cx.emit(MessageListEvent::Pin { message_id }),
             MessageAction::Unpin => cx.emit(MessageListEvent::Unpin { message_id }),
@@ -962,6 +1078,19 @@ impl MessageList {
         cx.notify();
     }
 
+    /// Opens at the first row and stays there while rows arrive below: a thread shows its parent
+    /// first, not the newest reply. The reader's own reply still scrolls down to it.
+    pub fn set_start_at_top(&mut self, on: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.start_at_top, on) != on {
+            self.list.set_follow_mode(if on {
+                FollowMode::Normal
+            } else {
+                FollowMode::Tail
+            });
+            cx.notify();
+        }
+    }
+
     /// Whether the rows here stop short of the newest. The owner reads `Core::at_live_edge` after
     /// each change. While detached the list asks for newer rows near its end, offers a way back to the
     /// present, and doesn't follow the tail.
@@ -1042,7 +1171,11 @@ impl MessageList {
                 self.list.reset(count);
                 self.list
                     .splice_focusable(0..count, self.shared.row_handles(0..count, cx));
-                self.list.set_follow_mode(FollowMode::Tail);
+                if self.start_at_top {
+                    self.list.set_follow_mode(FollowMode::Normal);
+                } else {
+                    self.list.set_follow_mode(FollowMode::Tail);
+                }
             }
             RowChange::Splice { old, count } => {
                 self.list.splice_focusable(

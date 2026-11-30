@@ -6,6 +6,7 @@ use super::media::NoMedia;
 use super::selection::Pos;
 use super::view::{ListData, ListOptions, ListStatus, MessageList, MessageListEvent, init};
 use super::{ListPermissions, MessageAction};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{MessageRow, UnreadMarker};
 use std::cell::RefCell;
@@ -481,6 +482,225 @@ fn the_row_after_the_divider_shows_its_name_again(cx: &mut TestAppContext) {
     assert!(
         !grouped(&view, cx),
         "the divider between them starts a new run"
+    );
+}
+
+#[gpui_kit::test]
+fn the_thread_separator_follows_its_parent_and_names_the_count(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    view.update(cx, |list, cx| {
+        list.set_separator_after(Some((1, "No replies yet".into())), cx)
+    });
+    draw(cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.separator_after()),
+        Some((1, "No replies yet".to_owned()))
+    );
+    assert!(
+        cx.update(|window, _| !window.find_all_by_label("No replies yet").is_empty()),
+        "the count is drawn"
+    );
+    let bounds = |cx: &mut VisualTestContext, id: ElementId| {
+        let named = format!("{id:?}");
+        cx.update(|window, _| {
+            window
+                .try_find(id)
+                .unwrap_or_else(|| panic!("{named} not drawn"))
+                .bounds()
+        })
+    };
+    let parent = bounds(cx, ElementId::NamedInteger("message".into(), 1));
+    let separator = bounds(cx, "thread-separator".into());
+    let next = bounds(cx, ElementId::NamedInteger("message".into(), 2));
+    assert!(
+        parent.bottom() <= separator.top() && separator.bottom() <= next.top(),
+        "between the parent and the first reply"
+    );
+    // A count that changes is redrawn.
+    view.update(cx, |list, cx| {
+        list.set_separator_after(Some((1, "3 replies".into())), cx)
+    });
+    draw(cx);
+    assert!(
+        cx.update(|window, _| window.find_all_by_label("No replies yet").is_empty()),
+        "the old count is gone"
+    );
+    assert!(!cx.update(|window, _| window.find_all_by_label("3 replies").is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_first_pending_reply_sits_after_the_separator(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    let mut pending = fixture::message(4, fixture::me(), NOW_MS, Body::default().text("first!"));
+    pending.id = None;
+    pending.client_nonce = Some("n-first".into());
+    pending.send_state = semaphore_core::model::SendState::Pending;
+    view.update(cx, |list, cx| {
+        list.apply(
+            semaphore_core::model::ListOp::Insert {
+                index: 3,
+                rows: vec![pending],
+            },
+            cx,
+        )
+    });
+    view.update(cx, |list, cx| {
+        list.set_separator_after(Some((3, "1 reply".into())), cx)
+    });
+    draw(cx);
+    let separator =
+        cx.update(|window, _| window.try_find("thread-separator").expect("drawn").bounds());
+    let reply = cx.update(|window, _| {
+        window
+            .try_find(ElementId::NamedInteger("message".into(), 4))
+            .expect("drawn")
+            .bounds()
+    });
+    assert!(
+        separator.bottom() <= reply.top(),
+        "the pending reply is drawn after the count"
+    );
+}
+
+#[gpui_kit::test]
+fn the_row_after_the_thread_separator_starts_a_new_group(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    let sam = fixture::user("u-sam", "sam", None);
+    let next = fixture::message(4, sam, NOW_MS - 20_000, Body::default().text("again"));
+    view.update(cx, |list, cx| {
+        list.apply(
+            semaphore_core::model::ListOp::Insert {
+                index: 3,
+                rows: vec![next],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    let grouped = |view: &Entity<MessageList>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let rows = view.shared.rows.borrow();
+            view.shared
+                .decor_at(&rows, rows.index_of(4).unwrap())
+                .grouped
+        })
+    };
+    assert!(grouped(&view, cx), "sam's second message continues his run");
+    view.update(cx, |list, cx| {
+        list.set_separator_after(Some((3, "1 reply".into())), cx)
+    });
+    draw(cx);
+    assert!(
+        !grouped(&view, cx),
+        "the thread's count between them starts a new run"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_a_thread_gives_focus_to_the_rows_replies_button(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    let mut opener = rows()[2].clone();
+    opener.reply_count = 2;
+    view.update(cx, |list, cx| {
+        list.apply(
+            semaphore_core::model::ListOp::Replace {
+                index: 2,
+                rows: vec![opener],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    let message_id = id(3);
+    view.update_in(cx, |list, window, cx| {
+        assert!(list.focus_thread_opener(&message_id, true, window, cx));
+    });
+    draw(cx);
+    draw(cx);
+    let focused = cx.update(|window, _| {
+        window
+            .try_find(ElementId::NamedInteger("thread".into(), 3))
+            .is_some_and(|button| button.focused() == Some(true))
+    });
+    assert!(focused, "the \"2 replies\" button takes focus back");
+}
+
+#[gpui_kit::test]
+fn the_reply_action_that_opened_a_thread_keeps_the_focus_once_replies_come(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, _) = open(cx);
+    let mut opener = rows()[2].clone();
+    opener.reply_count = 2;
+    view.update(cx, |list, cx| {
+        list.apply(
+            semaphore_core::model::ListOp::Replace {
+                index: 2,
+                rows: vec![opener],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    let message_id = id(3);
+    view.update_in(cx, |list, window, cx| {
+        assert!(list.focus_thread_opener(&message_id, false, window, cx));
+    });
+    draw(cx);
+    draw(cx);
+    let focused = cx.update(|window, _| {
+        window
+            .try_find("message-action-thread")
+            .is_some_and(|button| button.focused() == Some(true))
+    });
+    assert!(focused, "the action takes focus, not the replies button");
+}
+
+#[gpui_kit::test]
+fn closing_a_thread_with_no_replies_gives_focus_to_its_reply_action(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    let message_id = id(1);
+    view.update_in(cx, |list, window, cx| {
+        assert!(list.focus_thread_opener(&message_id, false, window, cx));
+    });
+    draw(cx);
+    draw(cx);
+    let focused = cx.update(|window, _| {
+        window
+            .try_find("message-action-thread")
+            .is_some_and(|button| button.focused() == Some(true))
+    });
+    assert!(focused, "the \"Reply in thread\" action takes focus back");
+}
+
+/// On a phone the toolbar is one "More actions" button, not "Reply in thread" (that lives in the
+/// sheet): closing a thread opened from the action gives focus to the row itself, which is drawn.
+#[gpui_kit::test]
+fn closing_a_thread_at_a_phone_width_with_the_pointer_focuses_the_row(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    cx.simulate_resize(size(px(390.), px(800.)));
+    draw(cx);
+    draw(cx);
+    let at = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 3, byte: 1 }))
+        .expect("row 3 is painted");
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    draw(cx);
+    let message_id = id(3);
+    view.update_in(cx, |list, window, cx| {
+        assert!(list.focus_thread_opener(&message_id, false, window, cx));
+    });
+    draw(cx);
+    draw(cx);
+    let handle = view
+        .read_with(cx, |view, _| {
+            view.shared.row_focus.borrow().get(&3).cloned()
+        })
+        .expect("the row has a focus handle");
+    let focused = cx.update(|window, _| handle.is_focused(window));
+    assert!(
+        focused,
+        "the row takes focus: the action is in a sheet, not a button"
     );
 }
 

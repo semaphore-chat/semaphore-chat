@@ -72,6 +72,14 @@ pub(crate) struct Decor {
     pub grouped: bool,
 }
 
+/// A labelled break under one row: the thread's "No replies yet"/"N replies", between the parent
+/// and the replies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Separator {
+    pub after_seq: i64,
+    pub label: String,
+}
+
 /// What a row needs repainting, held until the row's `revision` changes.
 pub(crate) struct Prepared {
     revision: u64,
@@ -116,6 +124,13 @@ pub(crate) struct Shared {
     /// The row being edited, and the editor drawn in place of its text.
     pub editing: RefCell<Option<(i64, AnyView)>>,
     pub unread: Cell<Option<UnreadDivider>>,
+    /// A labelled break under one row (the thread's count between the parent and its replies).
+    pub separator: RefCell<Option<Separator>>,
+    /// "N replies" under a row. Off in a thread's own list, whose separator says the count.
+    pub thread_footers: Cell<bool>,
+    /// The row whose "Reply in thread" action takes focus back when its thread closes, so its
+    /// toolbar stays drawn until focus leaves it.
+    pub opener_for: Cell<Option<i64>>,
     /// A row just jumped to.
     pub highlight: Cell<Option<i64>>,
     /// The reaction chip under the pointer: seq and emoji.
@@ -139,6 +154,10 @@ pub(crate) struct Shared {
     pub dm_peer_reads: RefCell<Option<semaphore_core::model::DmPeerReadsView>>,
     /// Each row's focus handle, by seq, for the list's roving focus.
     pub row_focus: RefCell<HashMap<i64, FocusHandle>>,
+    /// The row's "N replies" button and its "Reply in thread" action: where focus goes back to
+    /// when the thread one of them opened closes.
+    pub thread_footer_focus: RefCell<HashMap<i64, FocusHandle>>,
+    pub thread_action_focus: RefCell<HashMap<i64, FocusHandle>>,
     /// The row that holds the roving focus (the list's one Tab stop); the newest when unset.
     pub roving: Cell<Option<i64>>,
     /// The row whose focus handle the list holds (`ListState::splice_focusable`), so it stays
@@ -188,14 +207,19 @@ impl Shared {
             .is_none_or(|prev| self.time.day(prev.sent_at_ms) != self.time.day(row.sent_at_ms));
         Decor {
             day: new_day.then(|| self.time.day_label(row.sent_at_ms).into()),
-            // The unread divider between two rows starts a new group: the row after it shows its
-            // name again.
+            // The unread divider between two rows starts a new group, and so does the thread's
+            // count between the parent and its first reply: the row after it shows its name again.
             grouped: previous.is_some_and(|prev| {
                 self.should_group(prev, row)
                     && self
                         .unread
                         .get()
                         .is_none_or(|divider| divider.after_seq != prev.seq)
+                    && self
+                        .separator
+                        .borrow()
+                        .as_ref()
+                        .is_none_or(|separator| separator.after_seq != prev.seq)
             }),
         }
     }
@@ -347,12 +371,36 @@ impl Shared {
         }
     }
 
+    /// The "N replies" button of the row with this seq, made the first time it is drawn.
+    pub(crate) fn thread_footer_focus(&self, seq: i64, cx: &mut App) -> FocusHandle {
+        self.thread_footer_focus
+            .borrow_mut()
+            .entry(seq)
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// The "Reply in thread" action of the row with this seq.
+    pub(crate) fn thread_action_focus(&self, seq: i64, cx: &mut App) -> FocusHandle {
+        self.thread_action_focus
+            .borrow_mut()
+            .entry(seq)
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
     /// Drops the handles of rows no longer loaded, once they are many.
     pub(crate) fn prune_row_focus(&self) {
         let rows = self.rows.borrow();
         let mut handles = self.row_focus.borrow_mut();
         if handles.len() > rows.len() * 2 + 64 {
             handles.retain(|seq, _| rows.by_seq(*seq).is_some());
+            self.thread_footer_focus
+                .borrow_mut()
+                .retain(|seq, _| rows.by_seq(*seq).is_some());
+            self.thread_action_focus
+                .borrow_mut()
+                .retain(|seq, _| rows.by_seq(*seq).is_some());
         }
     }
 
@@ -1272,9 +1320,10 @@ fn render_reaction_tooltip(users: Option<&ReactionUsers>, cx: &App) -> impl Into
         .when_some(more, |tip, more| tip.child(div().italic().child(more)))
 }
 
-/// The thread footer: "3 replies", a button that opens the thread.
-fn render_thread_footer(shared: &Rc<Shared>, row: &MessageRow) -> Option<AnyElement> {
-    if row.reply_count == 0 {
+/// The thread footer: "3 replies", a button that opens the thread. A thread's own list shows the
+/// count as its separator, so its rows have none (`MessageList::set_thread_footers`).
+fn render_thread_footer(shared: &Rc<Shared>, row: &MessageRow, cx: &mut App) -> Option<AnyElement> {
+    if row.reply_count == 0 || !shared.thread_footers.get() {
         return None;
     }
     let label = if row.reply_count == 1 {
@@ -1284,15 +1333,23 @@ fn render_thread_footer(shared: &Rc<Shared>, row: &MessageRow) -> Option<AnyElem
     };
     let event_shared = shared.clone();
     let message_id = row.id.clone();
+    let focus = shared.thread_footer_focus(row.seq, cx);
     Some(
         KitButton::new(("thread", row.seq as u64), label.clone())
             .text()
             .size(ControlSize::Sm)
             .start_icon(IconName::Forum)
             .accessibility_label(format!("{label}, open the thread"))
+            .track_focus(&focus)
             .on_click(move |_, _, cx| {
                 if let Some(message_id) = message_id.clone() {
-                    event_shared.emit(MessageListEvent::OpenThread { message_id }, cx);
+                    event_shared.emit(
+                        MessageListEvent::OpenThread {
+                            message_id,
+                            from_replies: true,
+                        },
+                        cx,
+                    );
                 }
             })
             .into_any_element(),
@@ -1378,7 +1435,7 @@ pub(crate) fn render_row(
         }
     }
     // The own latest message's "Seen by" goes under the thread footer.
-    let footer: Vec<AnyElement> = render_thread_footer(shared, &row)
+    let footer: Vec<AnyElement> = render_thread_footer(shared, &row, cx)
         .into_iter()
         .chain(render_seen(shared, &row, cx))
         .collect();
@@ -1514,22 +1571,42 @@ pub(crate) fn render_row(
     }
 
     let staged = shared.staged_delete.get() == Some(row.seq);
-    // One row's toolbar at a time: the list's hovered row (or the one whose menu is open or that
-    // asks "Delete?"), and the row the keyboard brought focus into. Rows left out get no actions
-    // at all, so a hover the kit row has not heard end yet, or a toolbar button pressed with the
-    // pointer that kept focus, can't show a second toolbar.
-    let toolbar_held =
-        staged || shared.menu_for.get() == Some(row.seq) || shared.hovered.get() == Some(row.seq);
+    // "Reply in thread" opened a thread from this row's action: the toolbar stays up so the action
+    // can take focus back, until focus moves elsewhere.
+    if shared.opener_for.get() == Some(row.seq) {
+        // The pointer moving onto another row takes the one toolbar with it; so does focus
+        // leaving this row's action. Two toolbars would share an id and the keyboard's place.
+        let hovered_elsewhere = shared
+            .hovered
+            .get()
+            .is_some_and(|hovered| hovered != row.seq);
+        let action_focused = shared.thread_action_focus(row.seq, cx).is_focused(window);
+        if hovered_elsewhere || (!focus_within && !action_focused) {
+            shared.opener_for.set(None);
+        }
+    }
+    // One row's toolbar at a time: the list's hovered row (or the one whose menu is open, that
+    // asks "Delete?", or whose thread action is the opener), and the row the keyboard brought
+    // focus into. Rows left out get no actions at all, so a hover the kit row has not heard end
+    // yet, or a toolbar button pressed with the pointer that kept focus, can't show a second
+    // toolbar.
+    let toolbar_held = staged
+        || shared.menu_for.get() == Some(row.seq)
+        || shared.hovered.get() == Some(row.seq)
+        || shared.opener_for.get() == Some(row.seq);
     let keyboard = focus_within && window.last_input_was_keyboard();
     if !is_editing && (toolbar_held || keyboard) {
         // The keyboard gets every action as a button, at any width: the menu and the phone's
         // sheet take no keys yet (they become kit pieces in PR 4).
+        // "Reply in thread" takes this handle, for focus to come back to when the thread closes.
+        let thread_focus = shared.thread_action_focus(row.seq, cx);
         let actions = toolbar_buttons(
             shared,
             &row,
             staged,
             shared.phone.get() && !keyboard,
             keyboard,
+            &thread_focus,
             cx,
         );
         if !actions.is_empty() {
@@ -1580,14 +1657,22 @@ pub(crate) fn render_row(
         .get()
         .filter(|divider| divider.after_seq == row.seq && ix + 1 < total)
         .map(|divider| ListSeparator::unread("unread-divider", unread_label(divider.count)));
+    // The thread's count: under the parent always, even with no replies under it.
+    let separator = shared
+        .separator
+        .borrow()
+        .as_ref()
+        .filter(|separator| separator.after_seq == row.seq)
+        .map(|separator| ListSeparator::day("thread-separator", separator.label.clone()));
 
-    let element = match (decor.day, divider) {
-        (None, None) => container.into_any_element(),
-        (day, divider) => div()
+    let element = match (decor.day, divider, separator) {
+        (None, None, None) => container.into_any_element(),
+        (day, divider, separator) => div()
             .w_full()
             .children(day.map(|label| ListSeparator::day(("day", row.seq as u64), label)))
             .child(container)
             .children(divider)
+            .children(separator)
             .into_any_element(),
     };
     super::painted::PaintedRow::new(seq, shared.clone(), element).into_any_element()

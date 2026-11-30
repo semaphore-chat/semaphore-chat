@@ -635,9 +635,13 @@ impl Render for Shell {
         // The side panel (pins, search, a thread) the owner opens: the right island at wide; below
         // it a drawer over the frame (a full-screen layer on a phone), whose definite height its
         // own list and header need (a Sheet's body takes its height from its content).
+        // A thread on a phone is a cover the conversation draws, over the channel and under no
+        // header: the shell adds no drawer and no channel header for it.
+        let covered = phone && self.side_panel_covers_centre;
         let panel = self.side_panel.clone();
         let (island_panel, drawer_panel) = match panel {
             Some(panel) if range.is_wide() => (Some(panel), None),
+            Some(_) if covered => (None, None),
             Some(panel) => (None, Some(panel)),
             None => (None, None),
         };
@@ -660,7 +664,9 @@ impl Render for Shell {
             None => "Inbox".into(),
         };
 
-        let header = self.header(phone, members_shown, cx);
+        let header = (!covered)
+            .then(|| self.header(phone, members_shown, cx))
+            .flatten();
         let has_header = header.is_some();
         // The composer takes focus only when the centre is drawn: a phone showing the left pane
         // keeps the request for when it shows the centre.
@@ -672,7 +678,7 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .children(header)
-            .when(phone && !has_header, |centre| {
+            .when(phone && !has_header && !covered, |centre| {
                 centre.child(div().flex_none().p(px(4.)).child(self.phone_back(cx)))
             })
             .child(div().flex_1().min_h_0().child(content));

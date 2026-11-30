@@ -1,77 +1,69 @@
-//! W1-ui-panels: the thread pane, from `ThreadPanel.tsx`. A header (title, reply count, the
-//! subscribe toggle, close), the parent message, the replies and the thread composer. The owner
-//! builds the three inner views: the parent and the replies are each a `MessageList` (the parent's
-//! holds one row), the composer a `Composer` in thread mode. It goes in `Shell::set_side_panel`.
+//! The thread `ThreadView.tsx`: one list holding the parent at row 0, the replies' count as a
+//! separator under it, then the replies; a header (Back on a phone, the heading, Follow and
+//! Close), and the thread composer. It goes in the shell's side panel at compact and wide, and
+//! on a phone over the channel as a `ChatPane` cover (the app draws that).
 //!
-//! A list fills whatever height it is given and can't size itself to one row, so the parent gets a
-//! fixed slot (`PARENT_SLOT`, changed with `set_parent_height`) and scrolls inside it when longer.
-//! The web's phone layout scrolls the parent with the replies; two separate lists can't, so a
-//! phone keeps the slot, a little shorter, with a back arrow in place of the close button.
+//! The parent is row 0 of the same list, so it scrolls with the replies, and the owner shifts
+//! core's reply ops past it. The separator says "No replies yet", "1 reply" or "N replies" and
+//! starts a new author group, as a day separator does.
 //!
-//! While core reads the thread (`ThreadInfo::state` loading) the parent and replies show
-//! skeletons; when it failed, an error with "Try again" (`Retry`). A ready thread with no replies
-//! shows the web's "No replies yet" in place of the replies list. The count comes from the server,
-//! so a first reply still on its way has a count of 0: the owner says how many rows the replies list
-//! holds (`set_reply_rows`), and any row there shows the list instead.
+//! While core reads the thread (`ThreadInfo::state` loading) the list region shows skeletons;
+//! when it failed, an error with "Try again" (`Retry`), or, for a parent that is gone, the
+//! web's "This thread is no longer available." A parent that the channel's loaded rows don't
+//! have yet is its own error (`thread-parent-error`), not an empty row.
 
 #[cfg(feature = "stories")]
 pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 
-use crate::kit::{Skeleton, Variant, spacing, text};
-use crate::panel::PanelClock;
-use crate::panel::common::{
-    design_icon, empty_block, error_block, icon_button, is_phone, relative_time,
-};
+use crate::kit::{ChatPane, Skeleton, Variant, spacing, text, type_text};
+use crate::panel::common::{empty_block, error_block, icon_button, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, ThreadInfo};
 use semaphore_design::Icon as DesignIcon;
-
-/// The parent's slot on a desktop: an avatar row and three lines of text.
-pub const PARENT_SLOT: f32 = 132.;
-/// The slot on a phone, where the replies need the room.
-const PARENT_SLOT_PHONE: f32 = 112.;
+use semaphore_design::lounge::TEXT_TITLE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadPaneEvent {
     /// The subscribe toggle: `Core::set_thread_subscribed`.
     SetSubscribed(bool),
-    /// The parent failed to load (`ThreadInfo::state` failed) and the user asked again.
+    /// The parent or the replies failed to load and the user asked again.
     Retry,
     Close,
 }
 
 pub struct ThreadPane {
-    parent: AnyView,
-    replies: AnyView,
+    /// The one list: the parent at row 0, then the replies.
+    list: AnyView,
     composer: AnyView,
     info: ThreadInfo,
-    /// The rows in the replies list, pending ones included.
-    reply_rows: usize,
-    parent_height: Option<f32>,
-    clock: PanelClock,
+    /// The parent's real row is known (not a stand-in for one still loading).
+    parent_loaded: bool,
+    /// "#general", for the heading's "in #general" and Back's name. None until known.
+    channel: Option<SharedString>,
+    /// The pane's own handle, so the app can tell whether the caret is in it (a phone's cover).
+    focus: FocusHandle,
 }
 
 impl ThreadPane {
-    pub fn new(
-        parent: AnyView,
-        replies: AnyView,
-        composer: AnyView,
-        _cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(list: AnyView, composer: AnyView, cx: &mut Context<Self>) -> Self {
         Self {
-            parent,
-            replies,
+            list,
             composer,
             info: ThreadInfo::default(),
-            reply_rows: 0,
-            parent_height: None,
-            clock: PanelClock::default(),
+            parent_loaded: true,
+            channel: None,
+            focus: cx.focus_handle(),
         }
+    }
+
+    /// Whether the caret is on something in this pane (its list, its composer, its buttons).
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     /// `Core::thread_info`, read again on `ViewChanged { Thread }`.
@@ -80,34 +72,27 @@ impl ThreadPane {
         cx.notify();
     }
 
-    /// How many rows the replies list holds, sent or pending. With none and a count of 0 the pane
-    /// says "No replies yet".
-    pub fn set_reply_rows(&mut self, rows: usize, cx: &mut Context<Self>) {
-        if self.reply_rows != rows {
-            self.reply_rows = rows;
+    /// Whether the parent's row is known. False shows the parent error as a placeholder over the
+    /// list, which keeps the replies and the composer: core reads the message through the
+    /// channel's rows, so a jump into a channel still loading has no parent to draw for a moment.
+    pub fn set_parent_loaded(&mut self, loaded: bool, cx: &mut Context<Self>) {
+        if self.parent_loaded != loaded {
+            self.parent_loaded = loaded;
             cx.notify();
         }
     }
 
-    /// The parent's slot, in pixels, in place of `PARENT_SLOT` (and the phone's shorter one).
-    pub fn set_parent_height(&mut self, height: Option<f32>, cx: &mut Context<Self>) {
-        self.parent_height = height;
-        cx.notify();
+    /// The channel the thread is in ("#general"), for the heading and Back.
+    pub fn set_channel(&mut self, channel: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.channel != channel {
+            self.channel = channel;
+            cx.notify();
+        }
     }
 
-    /// What "last reply 5 minutes ago" is measured from. The real clock unless a story fixes it.
-    pub fn set_clock(&mut self, clock: PanelClock, cx: &mut Context<Self>) {
-        self.clock = clock;
-        cx.notify();
-    }
-
-    fn summary(&self) -> Option<String> {
-        summary(&self.info, self.clock.now_ms())
-    }
-
-    /// Escape that nothing inside the pane took first: the replies list clears its own menu,
-    /// staged delete or selection, and the composer its dropdown, edit or reply, all before this.
-    /// With nothing of theirs to do, the key closes the thread, as its close button does.
+    /// Escape that nothing inside the pane took first: the list clears its own menu, staged
+    /// delete or selection, and the composer its dropdown, edit or reply, all before this. With
+    /// nothing of theirs to do, the key closes the thread, as its Close or Back does.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
             cx.emit(ThreadPaneEvent::Close);
@@ -115,23 +100,52 @@ impl ThreadPane {
         }
     }
 
+    fn back_label(&self) -> SharedString {
+        match &self.channel {
+            Some(channel) if channel.starts_with('#') => format!("Back to {channel}").into(),
+            Some(_) => "Back to the conversation".into(),
+            None => "Back to the channel".into(),
+        }
+    }
+
+    /// "Thread" and the channel, as the heading. It is a screen's `h2`: the channel's name is
+    /// the `h1` above it.
+    fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sem = cx.sem();
+        let secondary = sem.text_secondary;
+        let label: SharedString = match &self.channel {
+            Some(channel) => format!("Thread in {channel}").into(),
+            None => "Thread".into(),
+        };
+        div()
+            .id("thread-heading")
+            .test_support()
+            .role(Role::Heading)
+            .aria_label(label)
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .min_w_0()
+            .flex_1()
+            .child(
+                type_text(TEXT_TITLE, "Thread")
+                    .flex_shrink_0()
+                    .text_color(sem.text_primary),
+            )
+            .children(self.channel.as_ref().map(|channel| {
+                text(Variant::Caption, format!("in {channel}"))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(secondary)
+            }))
+    }
+
     fn header(&self, touch: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sem = cx.sem();
+        let (secondary, accent) = (sem.text_secondary, sem.primary);
+        let ready = self.info.state == LoadState::Ready && self.parent_loaded;
         let subscribed = self.info.subscribed;
-        let (primary, secondary, paper, divider, accent) = (
-            sem.text_primary,
-            sem.text_secondary,
-            sem.paper,
-            sem.divider,
-            sem.primary,
-        );
-        let ready = self.info.state == LoadState::Ready;
-        let label = if subscribed {
-            "Turn off notifications"
-        } else {
-            "Get notified about replies"
-        };
-        let bell = ready.then(|| {
+        let follow = ready.then(|| {
             icon_button(
                 "thread-subscribe",
                 if subscribed {
@@ -139,7 +153,7 @@ impl ThreadPane {
                 } else {
                     DesignIcon::NotificationsOff
                 },
-                label,
+                "Follow thread",
                 touch,
                 if subscribed { accent } else { secondary },
                 cx,
@@ -149,188 +163,102 @@ impl ThreadPane {
                 cx.emit(ThreadPaneEvent::SetSubscribed(!subscribed));
             }))
         });
-        let close = icon_button(
+        // A phone's cover has no Close: Back leaves the thread, as it leaves a screen.
+        let back = icon_button(
             "thread-close",
-            if touch {
-                DesignIcon::ArrowBack
-            } else {
-                DesignIcon::Close
-            },
-            if touch { "Back" } else { "Close thread" },
+            DesignIcon::ArrowBack,
+            self.back_label(),
             touch,
             secondary,
             cx,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Close)));
-        let title = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .flex_1()
-            .child(
-                text(Variant::H6, "Thread")
-                    .text_color(primary)
-                    .when(touch, |title| title.font_weight(FontWeight(600.))),
-            )
-            .children(self.summary().map(|summary| {
-                text(Variant::Caption, summary)
-                    .text_color(secondary)
-                    .truncate()
-            }));
+        let close = icon_button(
+            "thread-close",
+            DesignIcon::Close,
+            "Close thread",
+            touch,
+            secondary,
+            cx,
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Close)));
         let row = div()
             .id("thread-header")
-            .flex_shrink_0()
+            .test_support()
             .flex()
             .items_center()
             .gap(spacing(1.))
-            .min_h(px(if touch { 56. } else { 64. }))
-            .border_b_1()
-            .border_color(divider)
-            .bg(paper);
+            .min_w_0()
+            .min_h(px(if touch { 44. } else { 40. }));
         if touch {
-            // The phone's app bar: back, the title, then the bell.
-            row.px(px(4.)).child(close).child(title).children(bell)
+            row.child(back).child(self.heading(cx)).children(follow)
         } else {
-            row.px(spacing(2.))
-                .py(spacing(1.))
-                .child(design_icon(DesignIcon::ChatBubbleOutline, 24., accent))
-                .child(title)
-                .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(4.))
-                        .children(bell)
-                        .child(close),
-                )
+            row.child(self.heading(cx)).children(follow).child(close)
         }
     }
 
-    fn parent_slot(&self, touch: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let sem = cx.sem();
-        let height = self.parent_height.unwrap_or(if touch {
-            PARENT_SLOT_PHONE
-        } else {
-            PARENT_SLOT
-        });
-        let tint = sem.primary.opacity(0.04);
-        let content = match self.info.state {
-            LoadState::Loading => div()
-                .id("thread-parent-loading")
-                .test_support()
-                .role(Role::ProgressIndicator)
-                .aria_label("Loading the original message")
-                .px(spacing(2.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(Skeleton::sized("thread-parent-name", relative(0.4), 14.))
-                .child(Skeleton::sized("thread-parent-line", relative(0.9), 14.))
-                .child(Skeleton::sized("thread-parent-line-2", relative(0.7), 14.))
-                .into_any_element(),
-            _ => div()
-                .h(px(height))
-                .overflow_hidden()
-                .child(self.parent.clone())
-                .into_any_element(),
-        };
-        div()
-            .id("thread-original-message")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Original message")
-            .flex_shrink_0()
-            .pt(spacing(1.5))
-            .bg(tint)
-            .border_b_1()
-            .border_color(sem.divider)
-            .child(
-                text(Variant::Caption, "Original message")
-                    .px(spacing(2.))
-                    .mb(px(4.))
-                    .text_color(sem.text_secondary),
-            )
-            .child(content)
-    }
-
-    fn body(&self, touch: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// What the list region shows instead of the list, or None when the list shows.
+    fn state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.info.state {
             LoadState::Failed { error } => {
                 // Core reads a deleted parent as `NOT_FOUND`: nothing to try again.
                 let missing = error.code == "NOT_FOUND";
                 if missing {
-                    empty_block(
-                        DesignIcon::ErrorOutline,
-                        "This thread is no longer available.",
-                        "The original message was deleted.",
-                        cx,
+                    Some(
+                        empty_block(
+                            DesignIcon::ErrorOutline,
+                            "This thread is no longer available.",
+                            "The original message was deleted.",
+                            cx,
+                        )
+                        .id("thread-missing")
+                        .test_support()
+                        .role(Role::Status)
+                        .into_any_element(),
                     )
-                    .id("thread-missing")
-                    .test_support()
-                    .role(Role::Status)
-                    .into_any_element()
                 } else {
-                    error_block(
-                        "thread-retry",
-                        "Couldn't load this thread",
-                        "Check your connection and try again.",
-                        cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
-                        cx,
+                    Some(
+                        error_block(
+                            "thread-retry",
+                            "Couldn't load this thread",
+                            "Check your connection and try again.",
+                            cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
+                            cx,
+                        )
+                        .into_any_element(),
                     )
-                    .into_any_element()
                 }
             }
-            LoadState::Loading => div()
-                .id("thread-replies-loading")
-                .test_support()
-                .role(Role::ProgressIndicator)
-                .aria_label("Loading replies")
-                .p(spacing(2.))
-                .flex()
-                .flex_col()
-                .gap(spacing(2.))
-                .children((0..3usize).map(|index| {
-                    Skeleton::sized(("thread-reply-loading", index), relative(1.), 60.)
-                }))
-                .into_any_element(),
-            LoadState::Ready if self.info.reply_count == 0 && self.reply_rows == 0 => div()
-                .id("thread-no-replies")
-                .test_support()
-                .size_full()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .child(empty_block(
-                    DesignIcon::ChatBubbleOutline,
-                    "No replies yet",
-                    "Be the first to reply to this message",
-                    cx,
-                ))
-                .into_any_element(),
-            LoadState::Ready => div()
-                .size_full()
-                .when(!touch, |list| list.pt(spacing(0.5)))
-                .child(self.replies.clone())
-                .into_any_element(),
+            LoadState::Loading => Some(
+                div()
+                    .id("thread-replies-loading")
+                    .test_support()
+                    .role(Role::ProgressIndicator)
+                    .aria_label("Loading replies")
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(2.))
+                    .child(
+                        div()
+                            .id("thread-parent-loading")
+                            .test_support()
+                            .role(Role::ProgressIndicator)
+                            .aria_label("Loading the original message")
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(Skeleton::sized("thread-parent-name", relative(0.4), 14.))
+                            .child(Skeleton::sized("thread-parent-line", relative(0.9), 14.))
+                            .child(Skeleton::sized("thread-parent-line-2", relative(0.7), 14.)),
+                    )
+                    .children((0..3usize).map(|index| {
+                        Skeleton::sized(("thread-reply-loading", index), relative(1.), 60.)
+                    }))
+                    .into_any_element(),
+            ),
+            LoadState::Ready => None,
         }
     }
-}
-
-/// The header's second line: the reply count, and when the last one came.
-fn summary(info: &ThreadInfo, now_ms: i64) -> Option<String> {
-    if info.state != LoadState::Ready {
-        return None;
-    }
-    let count = match info.reply_count {
-        0 => return None,
-        1 => "1 reply".to_owned(),
-        n => format!("{n} replies"),
-    };
-    Some(match info.last_reply_at_ms {
-        Some(at) => format!("{count} · last {}", relative_time(now_ms, at)),
-        None => count,
-    })
 }
 
 impl EventEmitter<ThreadPaneEvent> for ThreadPane {}
@@ -340,11 +268,47 @@ impl Render for ThreadPane {
         let touch = is_phone(window);
         let sem = cx.sem();
         let (canvas, paper) = (sem.background_default, sem.paper);
-        let missing_parent = matches!(self.info.state, LoadState::Failed { .. });
-        let header = self.header(touch, cx);
-        let parent = (!missing_parent).then(|| self.parent_slot(touch, cx));
-        let body = self.body(touch, cx);
-        let ready = self.info.state == LoadState::Ready;
+        let state = self.state(cx);
+        let interactive = state.is_none();
+        let parent_missing = interactive && !self.parent_loaded;
+        let mut pane = ChatPane::new("thread-chat").header(self.header(touch, cx));
+        pane = match state {
+            Some(state) => pane.state(state),
+            // A parent the channel has not loaded yet is a row-shaped placeholder over the list:
+            // the replies and the composer stay there, whatever the parent is doing.
+            None if parent_missing => pane.list(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("thread-parent-error")
+                            .test_support()
+                            .flex_shrink_0()
+                            .child(error_block(
+                                "thread-parent-retry",
+                                "Couldn't load the original message",
+                                "Check your connection and try again.",
+                                cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
+                                cx,
+                            )),
+                    )
+                    .child(div().flex_1().min_h_0().child(self.list.clone())),
+            ),
+            None => pane.list(self.list.clone()),
+        };
+        if interactive {
+            pane = pane.composer(
+                div()
+                    .id("thread-composer")
+                    .test_support()
+                    .flex_shrink_0()
+                    .when(touch, |slot| slot.bg(paper))
+                    .child(self.composer.clone()),
+            );
+        }
         div()
             .id("thread-pane")
             .test_support()
@@ -355,20 +319,9 @@ impl Render for ThreadPane {
             .flex_col()
             .overflow_hidden()
             .bg(canvas)
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(header)
-            .children(parent)
-            .child(div().id("thread-scroll").flex_1().min_h_0().child(body))
-            .when(ready, |pane| {
-                pane.child(
-                    div()
-                        .id("thread-composer")
-                        .test_support()
-                        .flex_shrink_0()
-                        .when(touch, |slot| slot.bg(paper))
-                        .child(self.composer.clone()),
-                )
-            })
+            .child(pane)
     }
 }
 

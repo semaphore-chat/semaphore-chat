@@ -8,7 +8,7 @@ use crate::composer::{
 use crate::messages::fixture::{self, Body, NOW_MS};
 use crate::messages::{ListData, ListOptions, ListStatus, MessageList, NoMedia, TimeFormat};
 use core::prelude::v1::test;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, size};
 use semaphore_core::model::{Conversation, ErrorView, MentionCandidate};
 use std::cell::RefCell;
@@ -50,9 +50,10 @@ fn rig(cx: &mut TestAppContext, info: ThreadInfo, width: f32) -> Rig {
             cx,
             |_, cx| {
                 let slot = |cx: &mut App| -> AnyView { cx.new(|_| Slot).into() };
-                let (parent, replies, composer) = (slot(cx), slot(cx), slot(cx));
+                let (list, composer) = (slot(cx), slot(cx));
                 let pane = cx.new(|cx| {
-                    let mut pane = ThreadPane::new(parent, replies, composer, cx);
+                    let mut pane = ThreadPane::new(list, composer, cx);
+                    pane.set_channel(Some("#general".into()), cx);
                     pane.set_info(info, cx);
                     pane
                 });
@@ -90,6 +91,10 @@ impl Rig {
 
     fn has(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
         self.with(cx, |window, _| window.try_find(id).is_some())
+    }
+
+    fn has_label(&self, cx: &mut TestAppContext, label: &'static str) -> bool {
+        self.with(cx, |window, _| !window.find_all_by_label(label).is_empty())
     }
 }
 
@@ -153,29 +158,33 @@ fn a_deleted_parent_says_so_with_nothing_to_retry(cx: &mut TestAppContext) {
     let rig = rig(cx, failed("NOT_FOUND"), 400.);
     assert!(rig.has(cx, "thread-missing"));
     assert!(!rig.has(cx, "thread-retry"));
-    assert!(!rig.has(cx, "thread-original-message"));
+    assert!(!rig.has(cx, "thread-composer"));
 }
 
 #[gpui_kit::test]
-fn no_replies_shows_the_empty_state_and_the_composer(cx: &mut TestAppContext) {
+fn a_ready_thread_shows_the_list_and_the_composer(cx: &mut TestAppContext) {
     let rig = rig(cx, ready(false, 0), 400.);
-    assert!(rig.has(cx, "thread-no-replies"));
+    assert!(rig.has(cx, "thread-chat"));
     assert!(rig.has(cx, "thread-composer"));
+    assert!(!rig.has(cx, "thread-missing"));
+    assert!(!rig.has(cx, "thread-parent-error"));
+}
+
+#[gpui_kit::test]
+fn a_parent_the_channel_has_not_loaded_is_an_error_not_an_empty_row(cx: &mut TestAppContext) {
+    let rig = rig(cx, ready(false, 2), 400.);
     rig.with(cx, |_, cx| {
         rig.pane
-            .update(cx, |pane, cx| pane.set_info(ready(false, 1), cx))
+            .update(cx, |pane, cx| pane.set_parent_loaded(false, cx))
     });
-    assert!(!rig.has(cx, "thread-no-replies"));
-}
-
-#[gpui_kit::test]
-fn a_first_reply_on_its_way_shows_before_the_count_moves(cx: &mut TestAppContext) {
-    let rig = rig(cx, ready(false, 0), 400.);
-    assert!(rig.has(cx, "thread-no-replies"));
-    rig.with(cx, |_, cx| {
-        rig.pane.update(cx, |pane, cx| pane.set_reply_rows(1, cx))
-    });
-    assert!(!rig.has(cx, "thread-no-replies"));
+    assert!(rig.has(cx, "thread-parent-error"));
+    assert!(rig.has(cx, "thread-chat"), "the list is beside the error");
+    assert!(
+        rig.has(cx, "thread-composer"),
+        "the replies stay replyable while the parent loads"
+    );
+    rig.with(cx, |window, cx| window.click("thread-parent-retry", cx));
+    assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Retry]);
 }
 
 #[gpui_kit::test]
@@ -188,28 +197,20 @@ fn loading_shows_skeletons(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_phone_gets_a_back_arrow_that_closes(cx: &mut TestAppContext) {
     let rig = rig(cx, ready(true, 2), 390.);
+    assert!(rig.has_label(cx, "Thread in #general"));
+    assert!(rig.has_label(cx, "Back to #general"));
     rig.with(cx, |window, cx| window.click("thread-close", cx));
     assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Close]);
 }
 
-#[test]
-fn the_summary_counts_replies_and_dates_the_last() {
-    let now = 10 * 60_000;
-    let mut info = ready(false, 1);
-    assert_eq!(summary(&info, now).as_deref(), Some("1 reply"));
-    info.reply_count = 4;
-    info.last_reply_at_ms = Some(5 * 60_000);
-    assert_eq!(
-        summary(&info, now).as_deref(),
-        Some("4 replies · last 5 minutes ago")
-    );
-    info.reply_count = 0;
-    assert_eq!(summary(&info, now), None);
-    assert_eq!(
-        summary(&ThreadInfo::default(), now),
-        None,
-        "nothing while loading"
-    );
+#[gpui_kit::test]
+fn a_wide_thread_has_close_and_the_channel_in_its_heading(cx: &mut TestAppContext) {
+    let rig = rig(cx, ready(false, 2), 900.);
+    assert!(rig.has_label(cx, "Thread in #general"));
+    assert!(rig.has_label(cx, "Close thread"));
+    assert!(!rig.has_label(cx, "Back to #general"));
+    rig.with(cx, |window, cx| window.click("thread-close", cx));
+    assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Close]);
 }
 
 // ---- Escape: what nothing inside the pane took first closes it ----
@@ -254,7 +255,6 @@ fn escape_rig(cx: &mut TestAppContext, with_composer: bool) -> EscapeRig {
             },
             cx,
             |window, cx| {
-                let parent: AnyView = cx.new(|_| Slot).into();
                 let replies = cx.new(|cx| {
                     MessageList::new(
                         ListData {
@@ -301,9 +301,9 @@ fn escape_rig(cx: &mut TestAppContext, with_composer: bool) -> EscapeRig {
                     cx.new(|_| Slot).into()
                 };
                 let pane = cx.new(|cx| {
-                    let mut pane = ThreadPane::new(parent, replies.clone().into(), input, cx);
+                    let mut pane = ThreadPane::new(replies.clone().into(), input, cx);
+                    pane.set_channel(Some("#general".into()), cx);
                     pane.set_info(ready(true, 1), cx);
-                    pane.set_reply_rows(1, cx);
                     pane
                 });
                 let log = log.clone();
