@@ -16,6 +16,8 @@ export interface SelectedCandidatePair {
   protocol?: string;
   /** For a relay candidate: how we reach the TURN server (udp, tcp or tls). */
   relayProtocol?: string;
+  /** The selected pair's current round-trip time in milliseconds. */
+  rttMs?: number;
 }
 
 export interface IceTransportSummary {
@@ -77,6 +79,7 @@ export function summarizeIceStats(report: RTCStatsReport | undefined): IceTransp
       remoteType: candidateType(remote?.candidateType),
       protocol: typeof local?.protocol === 'string' ? local.protocol : undefined,
       relayProtocol: typeof local?.relayProtocol === 'string' ? local.relayProtocol : undefined,
+      rttMs: typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : undefined,
     };
   }
 

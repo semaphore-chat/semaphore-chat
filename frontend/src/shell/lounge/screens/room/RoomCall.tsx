@@ -18,6 +18,8 @@ export interface RoomCallProps {
   stage: VoiceStage;
   /** The room's controls (`RoomControls`). */
   controls: ReactNode;
+  /** The header's connection control (`RoomConnection`); absent in stories that do not show it. */
+  connection?: ReactNode;
   /** Start with the People Sheet open (stories). */
   peopleOpen?: boolean;
 }
@@ -35,7 +37,7 @@ export function hereLine(count: number): string {
   return count === 0 ? "Nobody's here yet" : `${count} here`;
 }
 
-export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCallProps): JSX.Element {
+export function RoomCall({ name, stage, controls, connection, peopleOpen = false }: RoomCallProps): JSX.Element {
   const [open, setOpen] = useState(peopleOpen);
   const { focus, strip, grid, people } = stage;
   const count = people.count;
@@ -55,6 +57,7 @@ export function RoomCall({ name, stage, controls, peopleOpen = false }: RoomCall
         </Text>
       </Stack>
       {people.youAreHere && <Pill tone="accent">{"You're here"}</Pill>}
+      {connection}
       <IconButton icon="Users" label={`Show people, ${count}`} onClick={() => setOpen(true)} />
     </>
   );

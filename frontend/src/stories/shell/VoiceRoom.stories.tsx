@@ -5,14 +5,17 @@
  * in an island, as the stage template puts it at every width. Fed by the pure pieces (`stageTiles`) and fake tracks
  * (canvas pictures, no LiveKit), so no call is needed.
  */
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import { AppFrame, Island } from '../../kit';
 import type { CallVideo } from '../../data/callVideo';
+import type { ConnectionStats } from '../../data/connectionQuality';
+import { describeConnectionQuality, type QualityInfo } from '../../features/voice/connectionQuality';
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
+import { RoomConnectionView } from '../../shell/lounge/screens/room/RoomConnection';
 import { RoomControlsView, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
@@ -145,6 +148,8 @@ interface CallProps {
   boardOpen?: boolean;
   more?: readonly RoomMoreAction[];
   moreOpen?: boolean;
+  /** The header's connection control; the default is a good, direct connection. */
+  connection?: ReactNode;
 }
 
 const BOARD_SOUNDS: SoundboardSound[] = ['Airhorn', 'Bruh', 'Sad trombone', 'Applause', 'Robot', 'Frog'].map(
@@ -155,6 +160,36 @@ const BOARD_SOUNDS: SoundboardSound[] = ['Airhorn', 'Bruh', 'Sad trombone', 'App
     emoji: ['📣', '😂', '🎺', '🎉', '🤖', null][index],
   }),
 );
+
+const DIRECT: ConnectionStats = { pingMs: 42, route: 'Direct' };
+const RELAY: ConnectionStats = { pingMs: 68, route: 'Relay' };
+
+/** The header's connection control with its panel state (the view is controlled, as the room's is). */
+function Connection({
+  info,
+  stats,
+  initialOpen = false,
+}: {
+  info: QualityInfo;
+  stats: ConnectionStats;
+  initialOpen?: boolean;
+}): JSX.Element {
+  const [open, setOpen] = useState(initialOpen);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <RoomConnectionView
+      info={info}
+      stats={stats}
+      open={open}
+      anchor={anchor}
+      onOpen={(element) => {
+        setAnchor(element);
+        setOpen(true);
+      }}
+      onClose={() => setOpen(false)}
+    />
+  );
+}
 
 const SHARE = fakeTile({
   watched: true,
@@ -177,6 +212,7 @@ function Call({
   boardOpen = false,
   more,
   moreOpen = false,
+  connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
   const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
@@ -210,6 +246,7 @@ function Call({
         <RoomCall
           name={name}
           stage={stage}
+          connection={connection}
           peopleOpen={peopleOpen}
           controls={
             <RoomControlsView
@@ -286,6 +323,49 @@ export const CallLongName = () => (
     remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
   />
 );
+
+/** The header's connection control: every quality the call can report. */
+export const CallConnectionExcellent = () => (
+  <Call connection={<Connection info={describeConnectionQuality('excellent')} stats={DIRECT} />} />
+);
+export const CallConnectionGood = () => (
+  <Call connection={<Connection info={describeConnectionQuality('good')} stats={DIRECT} />} />
+);
+export const CallConnectionPoor = () => (
+  <Call connection={<Connection info={describeConnectionQuality('poor')} stats={RELAY} />} />
+);
+export const CallConnectionLost = () => (
+  <Call connection={<Connection info={describeConnectionQuality('lost')} stats={{ pingMs: null, route: null }} />} />
+);
+/** Not measured yet: no bars lit, "Measuring…". */
+export const CallConnectionMeasuring = () => (
+  <Call connection={<Connection info={describeConnectionQuality('unknown')} stats={{ pingMs: null, route: null }} />} />
+);
+/** The room is reconnecting: no bars lit, "Reconnecting…". */
+export const CallConnectionReconnecting = () => (
+  <Call connection={<Connection info={describeConnectionQuality('good', true)} stats={RELAY} />} />
+);
+
+/** The connection panel open above its control (tablet and desktop): quality, ping and route. */
+export const CallConnectionOpen = () => (
+  <Call connection={<Connection info={describeConnectionQuality('good')} stats={DIRECT} initialOpen />} />
+);
+CallConnectionOpen.meta = { viewports: ['tablet', 'desktop'] };
+
+/** On a phone the panel is the Sheet, named Connection. */
+export const CallConnectionPhone = () => (
+  <Call connection={<Connection info={describeConnectionQuality('poor')} stats={RELAY} initialOpen />} />
+);
+CallConnectionPhone.meta = { viewports: ['phone'] };
+
+/** The light theme: the bars and the open panel. */
+export const CallConnectionLight = () => (
+  <Call
+    mode="light"
+    connection={<Connection info={describeConnectionQuality('excellent')} stats={DIRECT} initialOpen />}
+  />
+);
+CallConnectionLight.meta = { viewports: ['desktop'] };
 
 /** The controls row on a wider layout: the soundboard after Share (tablet and desktop). */
 export const ControlsSoundboard = () => <Call people={SHARE_PEOPLE} soundboard />;

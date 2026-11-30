@@ -45,6 +45,8 @@
  *        grow (the clip is audible), and the board stays open for the next press.
  *   V17. at 390, A opens More, then Soundboard, and plays a sound: the call is untouched (same Room and <audio>
  *        elements, no new getUserMedia) and B receives the clip.
+ *   V23. in a call on the stage, the header's connection control shows the local quality (at least two bars) and its
+ *        panel shows a ping in milliseconds and the route (Direct or Relay).
  *
  * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
  * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
@@ -1132,5 +1134,30 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // The board was opened from the stage's controls, not from the call: the call itself is the one tagged.
     await expectCallUntouched(a, before, 'A after playing a sound from More');
     await expectCallUntouched(b, onB, 'B after A played a sound from More');
+  });
+
+  test('V23: the stage header reports the connection quality, and its panel a ping and the route', async () => {
+    test.setTimeout(240_000);
+    await aOnRealHomeWithBInRoom(CH, { width: 1440, height: 900 });
+    await joinFromRoomCard(a, CH);
+    await waitForAudioFlow(a, b);
+    await waitForAudioFlow(b, a);
+    await callBar(a.page).getByRole('button', { name: /^Open call view, / }).click();
+    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+
+    const control = a.page.getByTestId('lounge-connection-quality');
+    await expect(control).toBeVisible({ timeout: 20_000 });
+    await expect
+      .poll(async () => Number(await control.getAttribute('data-bars')), {
+        timeout: 15_000,
+        message: 'the header never reported at least good quality',
+      })
+      .toBeGreaterThanOrEqual(2);
+
+    await a.page.getByRole('button', { name: /^Connection: / }).click();
+    const panel = a.page.getByRole('dialog', { name: 'Connection' });
+    await expect(panel).toBeVisible({ timeout: 10_000 });
+    await expect(panel).toContainText(/Ping: \d+ ms/, { timeout: 10_000 });
+    await expect(panel).toContainText(/Route: (Direct|Relay)/, { timeout: 10_000 });
   });
 });

@@ -7,7 +7,7 @@ const report = (stats: Stat[]) => new Map(stats.map((s) => [s.id, s])) as unknow
 
 const directUdp = report([
   { id: 'T1', type: 'transport', selectedCandidatePairId: 'CP1' },
-  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded' },
+  { id: 'CP1', type: 'candidate-pair', localCandidateId: 'L1', remoteCandidateId: 'R1', state: 'succeeded', currentRoundTripTime: 0.042 },
   { id: 'CP2', type: 'candidate-pair', localCandidateId: 'L2', remoteCandidateId: 'R1', state: 'failed' },
   { id: 'L1', type: 'local-candidate', candidateType: 'srflx', protocol: 'udp' },
   { id: 'L2', type: 'local-candidate', candidateType: 'host', protocol: 'udp' },
@@ -24,14 +24,14 @@ const relayedTls = report([
 describe('summarizeIceStats', () => {
   it('reads the selected pair from the transport', () => {
     expect(summarizeIceStats(directUdp)).toEqual({
-      selected: { localType: 'srflx', remoteType: 'host', protocol: 'udp', relayProtocol: undefined },
+      selected: { localType: 'srflx', remoteType: 'host', protocol: 'udp', relayProtocol: undefined, rttMs: 42 },
       localCandidateTypes: ['srflx', 'host'],
     });
   });
 
   it('falls back to the nominated, succeeded pair, and reports a TURN relay over TLS', () => {
     const summary = summarizeIceStats(relayedTls);
-    expect(summary?.selected).toEqual({ localType: 'relay', remoteType: 'host', protocol: 'udp', relayProtocol: 'tls' });
+    expect(summary?.selected).toEqual({ localType: 'relay', remoteType: 'host', protocol: 'udp', relayProtocol: 'tls', rttMs: undefined });
     expect(summary?.localCandidateTypes).toContain('relay');
   });
 
