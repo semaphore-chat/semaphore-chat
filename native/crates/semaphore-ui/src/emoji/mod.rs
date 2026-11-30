@@ -3,7 +3,9 @@
 //! grid. The composer and reactions both use it; the owner anchors it in a popover and closes it on
 //! `Picked` or `Dismissed`.
 //!
-//! - `data`: the web's categories and names (`assets/emoji/emoji.json`) and the search over them.
+//! The data and the search live in `semaphore_core::emoji`, so the mobile bindings read the same
+//! categories; this crate draws them.
+//!
 //! - `grid`: arrow, Home/End and Page keys over sections of uneven length.
 //!
 //! The picker is 300x400 on a desktop, as the web's popover, and fills what it's given on a phone
@@ -14,7 +16,6 @@
 //!
 //! Built-in emoji draw in the system's emoji font, through GPUI's fallback: the app bundles none.
 
-pub(crate) mod data;
 mod grid;
 #[cfg(feature = "stories")]
 mod stories;
@@ -25,7 +26,6 @@ use crate::kit::{Variant, spacing, text};
 use crate::messages::{CacheKind, Media, MediaSource, MediaState};
 use crate::panel::common::{design_icon, icon_button, is_phone};
 use crate::theme::SemTheme;
-use data::{Cell, Section, SectionKey, sections};
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{
@@ -35,21 +35,12 @@ use gpui_kit::component::input::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use grid::{COLUMNS, NavKey, Pos};
+use semaphore_core::emoji::{Cell, Section, SectionKey, label, sections};
 use semaphore_core::model::EmojiView;
 use semaphore_design::Icon as DesignIcon;
 use std::rc::Rc;
 
-/// `QUICK_REACTIONS`: the first eight of "Frequently Used".
-pub const QUICK_REACTIONS: [&str; 8] = [
-    "\u{1F44D}",
-    "\u{1F44E}",
-    "\u{2764}\u{FE0F}",
-    "\u{1F602}",
-    "\u{1F62E}",
-    "\u{1F622}",
-    "\u{1F621}",
-    "\u{1F44F}",
-];
+pub use semaphore_core::emoji::QUICK_REACTIONS;
 
 /// The web popover's size.
 const WIDTH: f32 = 300.;
@@ -368,7 +359,7 @@ impl EmojiPicker {
         let (id, label, content): (SharedString, String, AnyElement) = match cell {
             Cell::Unicode(emoji) => (
                 format!("emoji-{emoji}").into(),
-                data::label(emoji),
+                label(emoji),
                 div()
                     .text_size(px(if touch { 28. } else { 20. }))
                     .line_height(px(side))

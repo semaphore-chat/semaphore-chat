@@ -1252,7 +1252,7 @@ fn render_reactions(
                 }
             }
             None => (
-                crate::emoji::data::label(&reaction.emoji),
+                semaphore_core::emoji::label(&reaction.emoji),
                 reaction.emoji.clone(),
                 None,
             ),
