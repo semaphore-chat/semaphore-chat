@@ -4,7 +4,7 @@
  * move in the story (their state is local), as in the room; the profile and server actions are inert.
  */
 import { useState, type JSX } from 'react';
-import { Button, Popover, Stack, Text } from '../../kit';
+import { Button, IconButton, Popover, Stack, Text } from '../../kit';
 import { RoomShareVolumeView, RoomUserMenuView, type RoomUserMenuViewProps } from '../../shell/lounge/screens/room/RoomUserMenu';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -74,7 +74,7 @@ export const Deafened = () => <Menu options={{ deafened: true }} />;
 /** The same menu, light. */
 export const AnotherPersonLight = () => <Menu mode="light" />;
 
-/** The focused share's Volume button opens this small popover. */
+/** The focused share's volume button sits beside "Stop watching" and opens this small popover (as in the room). */
 export const ShareVolumePopover = () => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const stream = useVolume(80);
@@ -82,11 +82,20 @@ export const ShareVolumePopover = () => {
     <KitStage>
       <Stack gap="sm">
         <Text tone="secondary">dropbear is sharing with audio.</Text>
-        <div>
-          <Button ref={(node) => setAnchor(node)}>Stream volume for dropbear</Button>
-        </div>
+        <Stack direction="row" gap="xs" wrap>
+          <Button variant="soft" size="sm">
+            Stop watching
+          </Button>
+          <IconButton
+            ref={(node) => setAnchor(node)}
+            icon="Volume2"
+            label="Stream volume for dropbear"
+            size="sm"
+            variant="soft"
+          />
+        </Stack>
       </Stack>
-      <Popover open anchor={anchor} onClose={noop} label="Stream volume for dropbear" placement="bottom-start">
+      <Popover open anchor={anchor} onClose={noop} label="Stream volume for dropbear" placement="top-end">
         <RoomShareVolumeView
           percent={stream.percent}
           muted={stream.muted}
