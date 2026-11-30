@@ -1632,6 +1632,72 @@ fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn a_quote_whose_message_is_not_loaded_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
+    let sam = fixture::user("u-sam", "sam", None);
+    let url = "https://\u{0430}pple.com/";
+    let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
+    reply.reply_to = Some(ReplyToView {
+        message_id: "0190a0d4-0001-7000-8000-00000000abcd".into(),
+        author: sam.clone(),
+        text: format!("see {url}"),
+        deleted: false,
+    });
+    let replies = HashMap::from([(
+        2,
+        ReplyPreview {
+            author: "sam".into(),
+            text: format!("see {url}"),
+            deleted: false,
+        },
+    )]);
+    let (_view, cx) = open_with_replies(cx, vec![reply], replies, Rc::new(NoMedia));
+    settle(cx);
+    assert!(
+        has_label("Reply to sam: see https://xn--pple-43d.com/", cx),
+        "the quote reads core's text with links as the message draws them"
+    );
+}
+
+#[gpui_kit::test]
+fn a_quote_of_a_removed_message_does_not_show_its_words(cx: &mut TestAppContext) {
+    let sam = fixture::user("u-sam", "sam", None);
+    let mut quoted = fixture::message(
+        1,
+        sam.clone(),
+        NOW_MS - 2_000,
+        Body::default().text("words only moderators see"),
+    );
+    quoted.removed = true;
+    let quoted_id = quoted.id.clone().unwrap();
+    let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that one?"));
+    reply.reply_to = Some(ReplyToView {
+        message_id: quoted_id,
+        author: sam.clone(),
+        // What the server sends a reader who may not see a removed message.
+        text: String::new(),
+        deleted: false,
+    });
+    let replies = HashMap::from([(
+        2,
+        ReplyPreview {
+            author: "sam".into(),
+            text: String::new(),
+            deleted: false,
+        },
+    )]);
+    let (_view, cx) = open_with_replies(cx, vec![quoted, reply], replies, Rc::new(NoMedia));
+    settle(cx);
+    assert!(
+        has_label("Reply to sam: Message", cx),
+        "the quote keeps core's blank text"
+    );
+    assert!(
+        !has_label("Reply to sam: words only moderators see", cx),
+        "the quote does not read the removed row"
+    );
+}
+
 /// A view around the list that counts the Escape keys that reach it: what a pane's own Escape
 /// would see, under the list's focus and key context.
 struct EscapeWatcher {

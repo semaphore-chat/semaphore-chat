@@ -303,9 +303,17 @@ impl RowStep {
 
 /// Quotes show links the way messages do: when the quoted message is loaded, its words come from
 /// its segments through `plain_text`, as the panels' previews do, so a link reads as its checked
-/// label. A quote whose message isn't loaded keeps core's plain text.
+/// label. A quote whose message isn't loaded segments core's plain text the same way. A removed
+/// row keeps core's text: a moderator's copy must not put its words in a quote.
 fn resolve_quote_text(shared: &Shared) {
+    if shared.replies.borrow().is_empty() {
+        return;
+    }
     let rows = shared.rows.borrow();
+    let by_id: HashMap<&str, &MessageRow> = rows
+        .iter()
+        .filter_map(|row| row.id.as_deref().map(|id| (id, row.as_ref())))
+        .collect();
     let mut replies = shared.replies.borrow_mut();
     for (seq, reply) in replies.iter_mut() {
         if reply.deleted {
@@ -320,10 +328,11 @@ fn resolve_quote_text(shared: &Shared) {
         if quoted.deleted {
             continue;
         }
-        let Some(row) = rows.by_message_id(&quoted.message_id) else {
-            continue;
+        let text = match by_id.get(quoted.message_id.as_str()) {
+            Some(row) if row.removed => continue,
+            Some(row) => text::plain_text(row),
+            None => text::quote_fallback(&reply.text),
         };
-        let text = text::plain_text(row);
         if !text.is_empty() {
             reply.text = text;
         }

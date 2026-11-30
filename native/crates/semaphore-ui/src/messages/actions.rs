@@ -460,6 +460,7 @@ pub(crate) fn render_sheet(
     let close = close_menu(cx);
     let closed = close_menu(cx);
     let menu = Menu::new("Message actions", menu_entries(shared, row, true))
+        .id("message-sheet-menu")
         .inline()
         .on_close(move |_, window, cx| closed(window, cx));
     let mut sheet = Sheet::new("message-sheet", "Message actions")
