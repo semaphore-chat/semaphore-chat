@@ -74,6 +74,10 @@ export function PasswordField({
           disabled={disabled}
           aria-controls={inputId}
           onClick={() => setVisible((shown) => !shown)}
+          // Safari and Firefox on macOS do not focus a clicked <button>: without this, focus leaves
+          // the input, PasswordBlurGuard sees no relatedTarget and checks the field mid-edit. Keeping
+          // focus in the input also lets the user carry on typing with the password revealed.
+          onMouseDown={(event) => event.preventDefault()}
         />
       }
     />

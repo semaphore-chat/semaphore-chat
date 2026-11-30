@@ -1,7 +1,8 @@
 /**
  * The Lounge's auth screens: the kit's theme fed from the user's appearance settings, around one
- * screen (now only signing in). Its own lazy chunk (shell/loungeAuthChunk.ts), apart from the
- * signed-in shell's: with the design off nothing of it is requested.
+ * screen (signing in, registering, asking for a reset link, choosing a new password). Its own lazy
+ * chunk (shell/loungeAuthChunk.ts), apart from the signed-in shell's: with the design off nothing
+ * of it is requested.
  *
  * Import boundary (design §2): like shell/lounge/**, this chunk imports the kit through its index,
  * src/data and the router; never components/, pages/ or MUI.
@@ -10,12 +11,18 @@ import type { ComponentType, JSX } from 'react';
 import { KitProvider } from '../../../kit';
 import { useAppearance } from '../../../hooks/useAppearance';
 import type { AuthScreenId } from '../../AuthRoute';
+import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { LoginScreen } from './LoginScreen';
+import { RegisterScreen } from './RegisterScreen';
+import { ResetPasswordScreen } from './ResetPasswordScreen';
 
 export const LOUNGE_AUTH_MARKER = 'semaphore-lounge-auth';
 
 const SCREENS: Record<AuthScreenId, ComponentType> = {
   login: LoginScreen,
+  register: RegisterScreen,
+  forgotPassword: ForgotPasswordScreen,
+  resetPassword: ResetPasswordScreen,
 };
 
 export interface LoungeAuthRootProps {

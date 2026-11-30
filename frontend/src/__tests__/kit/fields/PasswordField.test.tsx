@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { PasswordField, type PasswordFieldProps } from '../../../kit';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
@@ -51,6 +51,28 @@ describe('PasswordField', () => {
     expect(hide).toHaveAttribute('aria-controls', input.id);
 
     await user.click(hide);
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
+  });
+
+  it('keeps focus in the input when the reveal button is pressed', async () => {
+    const { user } = renderWithKit(<Controlled />);
+    const input = screen.getByLabelText('Password');
+    const reveal = screen.getByRole('button', { name: 'Show password' });
+
+    input.focus();
+    // Prevented, so the browser never moves focus to the pressed button (Safari and Firefox on
+    // macOS would not have focused it either, leaving PasswordBlurGuard a null relatedTarget).
+    expect(fireEvent.mouseDown(reveal)).toBe(false);
+    expect(document.activeElement).toBe(input);
+
+    // The press still toggles, and so does the keyboard: Tab to the button, then Enter.
+    await user.click(reveal);
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+
+    input.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(reveal);
+    await user.keyboard('{Enter}');
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
   });
 

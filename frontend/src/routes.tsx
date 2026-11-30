@@ -44,9 +44,9 @@ export const AppRoutes: React.FC = () => (
   <Routes>
     {/* Public routes */}
     <Route path="/login" element={<PublicRoute><AuthRoute screen="login" classic={<LoginPage />} /></PublicRoute>} />
-    <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
-    <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage /></PublicRoute>} />
-    <Route path="/reset-password" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
+    <Route path="/register" element={<PublicRoute><AuthRoute screen="register" classic={<RegisterPage />} /></PublicRoute>} />
+    <Route path="/forgot-password" element={<PublicRoute><AuthRoute screen="forgotPassword" classic={<ForgotPasswordPage />} /></PublicRoute>} />
+    <Route path="/reset-password" element={<PublicRoute><AuthRoute screen="resetPassword" classic={<ResetPasswordPage />} /></PublicRoute>} />
     <Route path="/onboarding" element={<OnboardingPage />} />
     <Route path="/join/:inviteCode" element={<JoinInvitePage />} />
 

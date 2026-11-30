@@ -4,11 +4,11 @@
  * Plus useSignIn's session set-up: the tokens it stores after the server accepts a sign-in.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
-import { authErrorKind, useSignIn, type SignIn } from '../../data/auth';
+import { authErrorKind, isResetTokenShape, registrationErrorMessage, useForgotPassword, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
 import { setAccessToken, storeElectronRefreshToken } from '../../utils/tokenService';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
@@ -86,5 +86,278 @@ describe('useSignIn', () => {
     expect(await submitSignIn(result)).toBe(true);
     expect(setAccessToken).toHaveBeenCalledWith('at');
     expect(storeElectronRefreshToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('registrationErrorMessage', () => {
+  it('joins the server’s array of rule messages', () => {
+    expect(registrationErrorMessage({ message: ['one', 'two'] })).toBe('one, two');
+  });
+
+  it('passes a single message through, and falls back without one', () => {
+    expect(registrationErrorMessage({ message: 'Registration failed' })).toBe('Registration failed');
+    expect(registrationErrorMessage({})).toBe('Registration failed. Please try again.');
+    expect(registrationErrorMessage(undefined)).toBeNull();
+  });
+});
+
+describe('credential rules', () => {
+  it.each([
+    ['ab', null],
+    ['a'.repeat(32), null],
+    ['user_name-1', null],
+    ['a', 'Username must be at least 2 characters.'],
+    ['a'.repeat(33), 'Username must be at most 32 characters.'],
+    ['no spaces', 'Usernames can only contain letters, numbers, underscores, and hyphens.'],
+    ['bad!', 'Usernames can only contain letters, numbers, underscores, and hyphens.'],
+  ])('validateUsername(%s)', (value, expected) => {
+    expect(validateUsername(value)).toBe(expected);
+  });
+
+  it.each([
+    ['12345678', null],
+    ['a'.repeat(128), null],
+    ['1234567', 'Password must be at least 8 characters.'],
+    ['a'.repeat(129), 'Password must be at most 128 characters.'],
+  ])('validatePassword(%s)', (value, expected) => {
+    expect(validatePassword(value)).toBe(expected);
+  });
+
+  it('counts length by code point, as the server does', () => {
+    expect(validatePassword('\u{1F600}'.repeat(4))).toBe('Password must be at least 8 characters.');
+    // 200 UTF-16 units, but 100 code points: under the server's 128.
+    expect(validatePassword('\u{1F600}'.repeat(100))).toBeNull();
+  });
+});
+
+describe('isResetTokenShape', () => {
+  const token = 'a'.repeat(64);
+
+  it('accepts the server’s 32 random bytes as 64 lowercase hex characters', () => {
+    expect(isResetTokenShape(token)).toBe(true);
+  });
+
+  it('rejects anything else before a request is made', () => {
+    expect(isResetTokenShape('')).toBe(false);
+    expect(isResetTokenShape('a'.repeat(63))).toBe(false);
+    expect(isResetTokenShape('a'.repeat(65))).toBe(false);
+    expect(isResetTokenShape('A'.repeat(64))).toBe(false);
+    expect(isResetTokenShape('not-a-token')).toBe(false);
+  });
+});
+
+const usersUrl = 'http://localhost:3000/api/users';
+const forgotUrl = 'http://localhost:3000/api/auth/forgot-password';
+const resetUrl = 'http://localhost:3000/api/auth/reset-password';
+
+function renderRegister() {
+  return renderHook(() => useRegister(), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+async function submitRegister(result: { current: Register }, code?: string) {
+  let outcome: string | undefined;
+  await act(async () => {
+    outcome = await result.current.submit({
+      username: 'alice',
+      email: 'alice@example.com',
+      password: 'secret-password',
+      code,
+    });
+  });
+  return outcome;
+}
+
+describe('useRegister', () => {
+  beforeEach(() => {
+    vi.mocked(setAccessToken).mockClear();
+    vi.mocked(storeElectronRefreshToken).mockClear();
+  });
+
+  it('registers with the trimmed code, then signs in and stores the session', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post(usersUrl, async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ id: 'u1', username: 'alice' });
+      }),
+      http.post(loginUrl, () => HttpResponse.json({ accessToken: 'at', refreshToken: 'rt' })),
+    );
+    const { result } = renderRegister();
+
+    expect(await submitRegister(result, '  INVITE  ')).toBe('signedIn');
+    expect(bodies[0]).toMatchObject({
+      username: 'alice',
+      email: 'alice@example.com',
+      password: 'secret-password',
+      code: 'INVITE',
+    });
+    expect(setAccessToken).toHaveBeenCalledWith('at');
+    expect(storeElectronRefreshToken).toHaveBeenCalledWith('rt');
+  });
+
+  it('leaves the code out when there is none', async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post(usersUrl, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 'u1' });
+      }),
+    );
+    const { result } = renderRegister();
+
+    expect(await submitRegister(result)).toBe('signedIn');
+    expect(body).not.toHaveProperty('code');
+  });
+
+  it('reports a failed registration, with the server’s message, and stores nothing', async () => {
+    server.use(
+      http.post(usersUrl, () =>
+        HttpResponse.json(
+          { statusCode: 400, message: ['Username is taken', 'Choose another'] },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { result } = renderRegister();
+
+    expect(await submitRegister(result)).toBe('failed');
+    await waitFor(() =>
+      expect(result.current.error).toBe('Username is taken, Choose another'),
+    );
+    expect(setAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed sign-in after the account was created, storing nothing', async () => {
+    server.use(
+      http.post(usersUrl, () => HttpResponse.json({ id: 'u1' })),
+      http.post(loginUrl, () => HttpResponse.json({ message: 'refused' }, { status: 401 })),
+    );
+    const { result } = renderRegister();
+
+    expect(await submitRegister(result)).toBe('signInFailed');
+    expect(setAccessToken).not.toHaveBeenCalled();
+  });
+});
+
+function renderForgot() {
+  return renderHook(() => useForgotPassword(), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+async function submitForgot(result: { current: ForgotPassword }) {
+  let accepted: boolean | undefined;
+  await act(async () => {
+    accepted = await result.current.submit('alice@example.com');
+  });
+  return accepted;
+}
+
+describe('useForgotPassword', () => {
+  it('accepts the server’s answer and sends the email', async () => {
+    let body: unknown;
+    server.use(
+      http.post(forgotUrl, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ message: 'ok' });
+      }),
+    );
+    const { result } = renderForgot();
+
+    expect(await submitForgot(result)).toBe(true);
+    expect(body).toEqual({ email: 'alice@example.com' });
+  });
+
+  it('says too many requests for a 429', async () => {
+    server.use(http.post(forgotUrl, () =>
+      HttpResponse.json({ statusCode: 429, message: 'slow down' }, { status: 429 }),
+    ));
+    const { result } = renderForgot();
+
+    expect(await submitForgot(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('rateLimited'));
+  });
+
+  it('says the request failed for anything else', async () => {
+    server.use(http.post(forgotUrl, () => HttpResponse.error()));
+    const { result } = renderForgot();
+
+    expect(await submitForgot(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('failed'));
+  });
+});
+
+function renderReset() {
+  return renderHook(() => useResetPassword(), {
+    wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+  });
+}
+
+async function submitReset(result: { current: ResetPassword }) {
+  let accepted: boolean | undefined;
+  await act(async () => {
+    accepted = await result.current.submit('a'.repeat(64), 'new-password');
+  });
+  return accepted;
+}
+
+describe('useResetPassword', () => {
+  it('sends the token and the new password, and accepts the answer', async () => {
+    let body: unknown;
+    server.use(
+      http.post(resetUrl, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ message: 'ok' });
+      }),
+    );
+    const { result } = renderReset();
+
+    expect(await submitReset(result)).toBe(true);
+    expect(body).toEqual({ token: 'a'.repeat(64), newPassword: 'new-password' });
+  });
+
+  it('calls a 400 an expired or used token', async () => {
+    server.use(
+      http.post(resetUrl, () =>
+        HttpResponse.json(
+          { statusCode: 400, message: 'Invalid or expired reset token' },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { result } = renderReset();
+
+    expect(await submitReset(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('expired'));
+  });
+
+  it('calls a 400 with the rule messages a refused password, and keeps them', async () => {
+    server.use(
+      http.post(resetUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            message: ['Password must be at least 8 characters'],
+            errorCode: 'VALIDATION_FAILED',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { result } = renderReset();
+
+    expect(await submitReset(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('invalid'));
+    expect(result.current.message).toBe('Password must be at least 8 characters');
+  });
+
+  it('calls anything else a failed request', async () => {
+    server.use(http.post(resetUrl, () => HttpResponse.error()));
+    const { result } = renderReset();
+
+    expect(await submitReset(result)).toBe(false);
+    await waitFor(() => expect(result.current.error).toBe('failed'));
   });
 });

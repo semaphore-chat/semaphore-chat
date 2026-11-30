@@ -69,7 +69,7 @@ describe('AuthRoute', () => {
     renderRoute();
     expect(await screen.findByTestId('classic')).toBeInTheDocument();
     expect(warn).toHaveBeenCalledWith(
-      'The Lounge sign-in screen failed to load; showing the classic sign-in.',
+      'The Lounge auth screen failed to load; showing the classic screen.',
     );
   });
 

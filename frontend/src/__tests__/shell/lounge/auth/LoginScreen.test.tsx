@@ -174,3 +174,10 @@ describe('signing in', () => {
     expect(await screen.findByTestId('here')).toHaveTextContent(/^\/$/);
   });
 });
+
+describe('a notice from the previous screen', () => {
+  it('shows the account-created line as information', async () => {
+    renderLogin({ state: { notice: 'Account created. Sign in to continue.' } });
+    expect(await screen.findByText('Account created. Sign in to continue.')).toBeInTheDocument();
+  });
+});

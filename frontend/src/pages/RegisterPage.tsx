@@ -18,6 +18,7 @@ import {
   authControllerLoginMutation,
   instanceControllerGetPublicSettingsOptions,
 } from "../api-client/@tanstack/react-query.gen";
+import { registrationErrorMessage } from "../data/auth";
 
 const FormContainer = styled(Box)({
   display: "flex",
@@ -39,13 +40,6 @@ const FormBox = styled(Box)({
   width: "100%",
   maxWidth: "400px",
 });
-
-const getErrorMessage = (err: unknown): string => {
-  const msg = (err as Record<string, unknown>)?.message;
-  if (Array.isArray(msg)) return msg.join(', ');
-  if (typeof msg === 'string') return msg;
-  return 'Registration failed. Please try again.';
-};
 
 const RegisterPage: React.FC = () => {
   const [username, setUsername] = useState("");
@@ -132,7 +126,7 @@ const RegisterPage: React.FC = () => {
             sx={{ width: "100%", marginBottom: 2 }}
             role="alert"
           >
-            {getErrorMessage(error)}
+            {registrationErrorMessage(error)}
           </Alert>
         )}
         <TextField
