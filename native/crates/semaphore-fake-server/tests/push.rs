@@ -273,3 +273,110 @@ async fn the_control_defaults_and_validation_match_the_backends_payload() {
         "channelId or directMessageGroupId is required"
     );
 }
+
+#[tokio::test]
+async fn the_dm_call_control_builds_ring_and_cancel_payloads_and_a_token_declines_without_a_session()
+ {
+    let server = start("showcase").await;
+    let base = server.base_url();
+    let client = http();
+    let dm = semaphore_fake_server::entity_uuid("dm-priya");
+    let me = semaphore_fake_server::entity_uuid("me");
+    let priya = semaphore_fake_server::entity_uuid("u-priya");
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/push/subscribe",
+        subscribe_body(ENDPOINT, None),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    assert!(server.dm_call_join(&dm, &priya));
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/push_dm_call",
+        json!({ "dmGroupId": dm, "callerId": priya, "callerName": "Priya", "startedAt": 1_000u64 }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let token = body["declineToken"]
+        .as_str()
+        .expect("a decline token")
+        .to_owned();
+    let plaintext = URL_SAFE_NO_PAD
+        .decode(body["plaintext"].as_str().expect("plaintext"))
+        .expect("base64url");
+    let ring: Value = serde_json::from_slice(&plaintext).expect("the payload is JSON");
+    assert_eq!(
+        ring,
+        json!({
+            "title": "Priya is calling",
+            "body": "Incoming voice call",
+            "tag": format!("dm-call:{dm}"),
+            "data": {
+                "type": "DM_CALL_RING", "v": 1, "directMessageGroupId": dm, "callerId": priya,
+                "callerName": "Priya", "isGroup": false, "startedAt": 1_000, "expiresAt": 31_000,
+                "declineToken": token,
+            },
+        })
+    );
+    assert!(
+        ring["data"].get("notificationId").is_none(),
+        "old builds drop it"
+    );
+
+    // Public: no bearer. A token the server never issued is refused as the backend does.
+    let (status, body) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/voice-presence/push/decline",
+        Some(json!({ "token": "forged" })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 401, "{body}");
+    let (status, body) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/voice-presence/push/decline",
+        Some(json!({ "token": token })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({ "success": true, "message": "Call declined" }));
+    assert_eq!(server.token_declines(), vec![(dm.clone(), me.clone())]);
+    let (status, body) = post(&client, &base, "/__control/dm_call_declines", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    let pair = json!([{ "dmGroupId": dm, "userId": me }]);
+    assert_eq!(body["byToken"], pair);
+    assert_eq!(
+        body["declines"], pair,
+        "the same decline as the member's own route"
+    );
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/push_dm_call",
+        json!({ "kind": "cancel", "dmGroupId": dm, "callerName": "Priya" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let plaintext = URL_SAFE_NO_PAD
+        .decode(body["plaintext"].as_str().expect("plaintext"))
+        .expect("base64url");
+    let cancel: Value = serde_json::from_slice(&plaintext).expect("the payload is JSON");
+    assert_eq!(cancel["title"], "Missed call from Priya");
+    assert_eq!(
+        cancel["data"],
+        json!({
+            "type": "DM_CALL_CANCEL", "v": 1, "directMessageGroupId": dm, "reason": "ended",
+            "callerName": "Priya",
+        })
+    );
+}

@@ -13,7 +13,7 @@ use axum::response::Response;
 use axum::routing::{delete, get, post};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use semaphore_wire::types::{SubscribePushDto, UnsubscribePushDto};
+use semaphore_wire::types::{PushDeclineDmCallDto, SubscribePushDto, UnsubscribePushDto};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/push/vapid-public-key", get(vapid_key))
         .route("/api/push/subscribe", post(subscribe))
         .route("/api/push/unsubscribe", delete(unsubscribe))
+        .route("/api/voice-presence/push/decline", post(push_decline))
 }
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
@@ -29,6 +30,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/push/vapid-public-key") => "PushNotificationsController_getVapidPublicKey",
         ("POST", "/api/push/subscribe") => "PushNotificationsController_subscribe",
         ("DELETE", "/api/push/unsubscribe") => "PushNotificationsController_unsubscribe",
+        ("POST", "/api/voice-presence/push/decline") => "VoicePresencePushController_declineDmCall",
         _ => return None,
     })
 }
@@ -105,13 +107,25 @@ pub(super) fn message_control(inner: &Arc<Inner>, request: &Value) -> Response {
     }
 
     let user_id = field("userId").unwrap_or(&inner.scenario.me.id);
+    let payload = payload_body(request, notification_id);
+    encrypt_and_keep(inner, user_id, field("endpoint"), &payload, json!({}))
+}
+
+/// Encrypts `payload` to one of `user_id`'s subscriptions (`endpoint`, else the last one), keeps
+/// both forms for `FakeServer::push_messages`, and answers the control with them and `extra`'s
+/// fields: `{ "id", "endpoint", "ciphertext": base64url, "plaintext": base64url, ... }`.
+fn encrypt_and_keep(
+    inner: &Arc<Inner>,
+    user_id: &str,
+    endpoint: Option<&str>,
+    payload: &Value,
+    extra: Value,
+) -> Response {
     let mut push = lock(&inner.push);
-    let Some(subscription) = push.subscription(user_id, field("endpoint")).cloned() else {
+    let Some(subscription) = push.subscription(user_id, endpoint).cloned() else {
         return invalid("no push subscription is stored for this user");
     };
-
-    let payload = payload_body(request, notification_id);
-    let plaintext = match serde_json::to_vec(&payload) {
+    let plaintext = match serde_json::to_vec(payload) {
         Ok(bytes) => bytes,
         Err(_) => return inner.error(500, "UNKNOWN", "cannot serialize the payload", false),
     };
@@ -137,14 +151,139 @@ pub(super) fn message_control(inner: &Arc<Inner>, request: &Value) -> Response {
     });
     drop(push);
 
+    let mut answer = json!({
+        "id": id,
+        "endpoint": subscription.endpoint,
+        "ciphertext": URL_SAFE_NO_PAD.encode(&body),
+        "plaintext": URL_SAFE_NO_PAD.encode(&plaintext),
+    });
+    if let (Some(answer), Some(extra)) = (answer.as_object_mut(), extra.as_object()) {
+        answer.extend(
+            extra
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    json_response(StatusCode::OK, answer)
+}
+
+/// `POST /__control/push_dm_call`: a DM call's ring or cancel push, shaped as the backend's
+/// (`shared/src/payloads/push-payloads.ts`, #1001), encrypted to `userId`'s subscription
+/// (default the scenario's `me`) like `push_message`.
+///
+/// - `kind`: `"ring"` (default) or `"cancel"`; `dmGroupId` is required.
+/// - A ring takes `callerId`, `callerName`, `isGroup`, `startedAt` (default now, epoch ms) and
+///   `ringMs` (default 30 000), and carries a fresh decline token for `POST
+///   /api/voice-presence/push/decline` unless `declineToken` is `false`. The answer has the
+///   token as `declineToken`.
+/// - A cancel takes `reason` (`ended` default, `declined`, `answered`, or anything) and
+///   `callerName`.
+/// - `v` (default 1) and `type` override the schema version and the discriminator, for a test of
+///   a payload a build must ignore.
+pub(super) fn dm_call_control(inner: &Arc<Inner>, request: &Value) -> Response {
+    let field = |name: &str| request.get(name).and_then(Value::as_str);
+    let Some(group) = field("dmGroupId") else {
+        return invalid("dmGroupId is required");
+    };
+    let user_id = field("userId").unwrap_or(&inner.scenario.me.id).to_owned();
+    let caller_name = field("callerName").unwrap_or("Caller");
+    let v = request.get("v").cloned().unwrap_or(json!(1));
+    let tag = format!("dm-call:{group}");
+    let (payload, extra) = if field("kind").unwrap_or("ring") == "cancel" {
+        let reason = field("reason").unwrap_or("ended");
+        let title = if reason == "ended" {
+            format!("Missed call from {caller_name}")
+        } else {
+            "Call ended".to_owned()
+        };
+        let payload = json!({
+            "title": title,
+            "body": "Voice call",
+            "tag": tag,
+            "data": {
+                "type": field("type").unwrap_or("DM_CALL_CANCEL"),
+                "v": v,
+                "directMessageGroupId": group,
+                "reason": reason,
+                "callerName": caller_name,
+            },
+        });
+        (payload, json!({}))
+    } else {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        let started = request
+            .get("startedAt")
+            .and_then(Value::as_u64)
+            .unwrap_or(now);
+        let ring_ms = request
+            .get("ringMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(30_000);
+        let mut data = json!({
+            "type": field("type").unwrap_or("DM_CALL_RING"),
+            "v": v,
+            "directMessageGroupId": group,
+            "callerId": field("callerId").unwrap_or("caller"),
+            "callerName": caller_name,
+            "isGroup": request.get("isGroup").and_then(Value::as_bool).unwrap_or(false),
+            "startedAt": started,
+            "expiresAt": started + ring_ms,
+        });
+        let mut extra = json!({});
+        if request.get("declineToken").and_then(Value::as_bool) != Some(false) {
+            let token = lock(&inner.push).issue_decline_token(group, &user_id);
+            data["declineToken"] = json!(token);
+            extra = json!({ "declineToken": token });
+        }
+        let payload = json!({
+            "title": format!("{caller_name} is calling"),
+            "body": "Incoming voice call",
+            "tag": tag,
+            "data": data,
+        });
+        (payload, extra)
+    };
+    encrypt_and_keep(inner, &user_id, field("endpoint"), &payload, extra)
+}
+
+/// `POST /api/voice-presence/push/decline`: public (the token is the authorization), `200` and
+/// `SuccessMessageDto`. A token the `push_dm_call` control didn't hand out is `401`, as the
+/// backend answers an invalid or expired one; a call that no longer rings is `401` too. Otherwise
+/// the same decline as the member's own route (`dmVoiceCallDeclined`), recorded for
+/// `FakeServer::token_declines`.
+async fn push_decline(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
+    let dto = match typed::<PushDeclineDmCallDto>(&body) {
+        Ok(dto) => dto,
+        Err(response) => return response,
+    };
+    let token: &str = &dto.token;
+    let found = lock(&inner.push)
+        .decline_tokens
+        .iter()
+        .find(|(known, _, _)| known == token)
+        .map(|(_, group, user)| (group.clone(), user.clone()));
+    let Some((group, user)) = found else {
+        return inner.error(
+            401,
+            "UNAUTHENTICATED",
+            "Invalid or expired decline token",
+            false,
+        );
+    };
+    if crate::calls::dm_decline(&inner, &group, &user).is_err() {
+        return inner.error(
+            401,
+            "UNAUTHENTICATED",
+            "That call is no longer ringing",
+            false,
+        );
+    }
+    lock(&inner.push).token_declines.push((group, user));
     json_response(
         StatusCode::OK,
-        json!({
-            "id": id,
-            "endpoint": subscription.endpoint,
-            "ciphertext": URL_SAFE_NO_PAD.encode(&body),
-            "plaintext": URL_SAFE_NO_PAD.encode(&plaintext),
-        }),
+        json!({ "success": true, "message": "Call declined" }),
     )
 }
 

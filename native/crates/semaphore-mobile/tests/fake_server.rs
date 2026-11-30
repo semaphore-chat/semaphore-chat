@@ -11,7 +11,8 @@ use semaphore_core::{ConnectionState, CoreError, CoreEvent, NetworkState};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
 use semaphore_ffi::{CoreListener, SemaphoreCore, WallClock};
 use semaphore_mobile::{
-    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, start,
+    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, decline_pushed_call,
+    start,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -308,6 +309,41 @@ fn wait_signed_in_and_connected(app: &App) {
 }
 
 // ----- tests -------------------------------------------------------------------------------------
+
+#[test]
+fn a_pushed_ring_is_declined_with_its_token_and_no_core_or_session() {
+    let server = Server::start();
+    let dm = entity_uuid("dm-priya");
+    let me = entity_uuid("me");
+    assert!(server.server.dm_call_join(&dm, &entity_uuid("u-priya")));
+    let token = server.server.issue_decline_token(&dm, &me);
+
+    let forged = block_on(decline_pushed_call(
+        server.url(),
+        "forged".into(),
+        "Semaphore-Test".into(),
+    ));
+    let reason = forged
+        .expect_err("a token the server never issued")
+        .to_string();
+    assert!(reason.contains("(401)"), "{reason}");
+    assert!(
+        !reason.contains("forged"),
+        "the token stays out of the error: {reason}"
+    );
+
+    block_on(decline_pushed_call(
+        format!("{}/", server.url()),
+        token,
+        "Semaphore-Test".into(),
+    ))
+    .expect("declined");
+    assert_eq!(server.server.token_declines(), vec![(dm, me)]);
+    assert_eq!(
+        server.answered("VoicePresencePushController_declineDmCall", 200),
+        1
+    );
+}
 
 #[test]
 fn signs_in_lists_communities_and_hears_a_live_message() {

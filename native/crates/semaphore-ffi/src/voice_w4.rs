@@ -5,10 +5,10 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
-    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, ReplayMinutes,
-    ReplaySessionView, ReplayState, ReplayTrim, ShareTracks, SoundCue, SoundboardSound,
-    SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceJoinMode,
-    VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
+    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, PushedCallRing,
+    ReplayMinutes, ReplaySessionView, ReplayState, ReplayTrim, ShareTracks, SoundCue,
+    SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView,
+    VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -257,6 +257,15 @@ impl SemaphoreCore {
             .await
     }
 
+    pub async fn join_dm_call_with(
+        &self,
+        dm_group_id: String,
+        options: VoiceJoinOptions,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.join_dm_call_with(dm_group_id, options).await })
+            .await
+    }
+
     pub fn incoming_call(&self) -> Option<IncomingCallView> {
         self.sync(move |core| core.incoming_call())
     }
@@ -269,6 +278,18 @@ impl SemaphoreCore {
     pub fn decline_incoming_call(&self) {
         self.sync(move |core| {
             core.decline_incoming_call();
+        })
+    }
+
+    pub fn push_incoming_call(&self, ring: PushedCallRing) {
+        self.sync(move |core| {
+            core.push_incoming_call(ring);
+        })
+    }
+
+    pub fn push_call_cancelled(&self, dm_group_id: String) {
+        self.sync(move |core| {
+            core.push_call_cancelled(dm_group_id);
         })
     }
 

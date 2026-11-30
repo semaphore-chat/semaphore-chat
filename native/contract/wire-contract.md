@@ -57,6 +57,43 @@ Declared in `socket-events.json`, but not exercised end to end:
 
 ---
 
+## Push notifications
+
+A device registers a Web Push subscription with `POST /api/push/subscribe` (`endpoint`, `keys.p256dh`, `keys.auth`, and an optional `userAgent`). `GET /api/push/vapid-public-key` gives the instance's application server key, and `DELETE /api/push/unsubscribe` forgets a subscription. This is the same subscription the PWA's service worker makes; a UnifiedPush distributor hands an Android app one.
+
+The server sends each notification as a Web Push message whose body is `aes128gcm` (RFC 8291), encrypted to that subscription's `p256dh` and `auth`. The push service only stores and delivers the ciphertext; the UnifiedPush connector on the device decrypts it. The decrypted body is this JSON:
+
+```json
+{
+  "title": "Ada",
+  "body": "the first 100 characters of the message",
+  "tag": "<notificationId>",
+  "data": {
+    "notificationId": "...",
+    "channelId": "...",
+    "communityId": "...",
+    "directMessageGroupId": null,
+    "type": "USER_MENTION",
+    "markReadToken": "...",
+    "messageId": "...",
+    "parentMessageId": null
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `title`, `body` | What the notification shows. |
+| `tag` | The notification id; a repeat delivery of the same notification replaces itself. The native client groups by conversation instead (`channel:<id>` / `dm:<id>`). |
+| `data.notificationId` | The `Notification.id`. |
+| `data.channelId`, `data.directMessageGroupId` | The conversation. One is `null`: a channel message or thread reply names the channel, a DM names the group. |
+| `data.communityId` | The channel's community; absent for a DM. |
+| `data.type` | The Prisma `NotificationType`: `DIRECT_MESSAGE`, `USER_MENTION`, `SPECIAL_MENTION`, `CHANNEL_MESSAGE` or `THREAD_REPLY`. |
+| `data.markReadToken` | Optional, for the PWA's "Mark as read" action button. Absent when the server has no JWT secret to mint one. |
+| `data.messageId`, `data.parentMessageId` | What a tap opens: the message, and the thread for a `THREAD_REPLY` (`parentMessageId` is `null` otherwise). |
+
+The ids are `null` where they do not apply, and a reader ignores fields it does not know. An unknown `type` is a channel message, as rule 3 says. The native client reads this with `semaphore_core::notify::from_push_payload` (exported over UniFFI): it drops a payload over 4096 bytes, accepts no missing conversation or notification id, and never logs the title or body.
+
 ## Generating a client
 
 ### Rust (progenitor)

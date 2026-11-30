@@ -86,6 +86,57 @@ pub enum StartError {
     Failed { reason: String },
 }
 
+/// Why [`decline_pushed_call`] failed: `reason` is the server's answer (`CODE (status): message`)
+/// or why no request could be made. Never the token.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PushDeclineError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
+/// Declines a ringing DM call from its ring push's Decline button, with the push's decline token
+/// (`POST /api/voice-presence/push/decline`), for a device whose app has no core running. No
+/// session, socket or core is needed: the token is the authorization (this user, this call, 60 s).
+/// The server then tells the caller and this account's other devices, as a decline in the app
+/// does. Runs on a thread and runtime of its own, so it is safe to await from anywhere.
+#[uniffi::export]
+pub async fn decline_pushed_call(
+    server_url: String,
+    token: String,
+    user_agent: String,
+) -> Result<(), PushDeclineError> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("semaphore-decline".into())
+        .spawn(move || {
+            semaphore_net::install_crypto_provider();
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| format!("cannot start the runtime: {error}"))
+                .and_then(|runtime| {
+                    runtime
+                        .block_on(semaphore_net::decline_pushed_call(
+                            &server_url,
+                            &token,
+                            &user_agent,
+                        ))
+                        .map_err(|error| error.to_string())
+                });
+            let _ = sender.send(result);
+        })
+        .map_err(|error| PushDeclineError::Failed {
+            reason: format!("cannot start a thread: {error}"),
+        })?;
+    match receiver.await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(reason)) => Err(PushDeclineError::Failed { reason }),
+        Err(_) => Err(PushDeclineError::Failed {
+            reason: "declining the call panicked".to_owned(),
+        }),
+    }
+}
+
 /// What the host knows about itself.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MobileConfig {

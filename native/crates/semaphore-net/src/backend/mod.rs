@@ -806,4 +806,4 @@ mod session;
 mod social;
 mod soundboard;
 mod threads;
-mod voice;
+pub mod voice;

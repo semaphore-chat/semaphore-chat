@@ -23,8 +23,8 @@
 
 use crate::commands::notify::tag_for;
 use crate::model::{
-    Conversation, MessageLink, NotificationKind, NotificationSettings, NotifyLevel, NotifySound,
-    OsNotification,
+    CallCancelReason, Conversation, MessageLink, NotificationKind, NotificationSettings,
+    NotifyLevel, NotifySound, OsNotification, PushPayload, PushedCallCancel, PushedCallRing,
 };
 use serde_json::Value;
 
@@ -98,6 +98,90 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
         },
         parent_message_id: pushed_str(data, "parentMessageId").map(str::to_owned),
         sound: Some(sound),
+    })
+}
+
+/// The DM call payloads' schema version this build reads (`DM_CALL_PUSH_VERSION`).
+pub const DM_CALL_PUSH_VERSION: u64 = 1;
+
+/// What a decrypted Web Push payload is, or `None` when it is none this build understands.
+///
+/// A message notification is [`from_push_payload`]'s. The DM call payloads (#1001) are told apart
+/// by `data.type` and carry no notification id, which is why builds before them drop them:
+///
+/// ```text
+/// {"title", "body", "tag": "dm-call:<dmGroupId>",
+///  "data": {"type": "DM_CALL_RING", "v": 1, "directMessageGroupId", "callerId", "callerName",
+///           "isGroup", "startedAt", "expiresAt", "declineToken"?}}
+/// {"title", "body", "tag",
+///  "data": {"type": "DM_CALL_CANCEL", "v": 1, "directMessageGroupId",
+///           "reason": "ended" | "declined" | "answered", "callerName"}}
+/// ```
+///
+/// Compatibility: a call payload with a `v` above [`DM_CALL_PUSH_VERSION`] (or none) is dropped,
+/// as is an unknown `type` with no notification id. An unknown cancel `reason` still stops the
+/// ring. The same [`MAX_PUSH_PAYLOAD_BYTES`] cap applies, and nothing is logged.
+pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
+    if bytes.len() > MAX_PUSH_PAYLOAD_BYTES {
+        return None;
+    }
+    let payload: Value = serde_json::from_slice(bytes).ok()?;
+    let data = payload.get("data")?;
+    match data.get("type").and_then(Value::as_str) {
+        Some("DM_CALL_RING") => call_ring(data).map(|ring| PushPayload::CallRing { ring }),
+        Some("DM_CALL_CANCEL") => {
+            call_cancel(data).map(|cancel| PushPayload::CallCancel { cancel })
+        }
+        _ => from_push_payload(bytes).map(|notification| PushPayload::Message { notification }),
+    }
+}
+
+/// The version check every call payload passes first: an integer no newer than this build's.
+fn call_version_ok(data: &Value) -> bool {
+    data.get("v")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| (1..=DM_CALL_PUSH_VERSION).contains(&v))
+}
+
+fn call_ring(data: &Value) -> Option<PushedCallRing> {
+    if !call_version_ok(data) {
+        return None;
+    }
+    let started_at_ms = data.get("startedAt").and_then(Value::as_u64)?;
+    let expires_at_ms = data.get("expiresAt").and_then(Value::as_u64)?;
+    if expires_at_ms <= started_at_ms {
+        return None;
+    }
+    Some(PushedCallRing {
+        dm_group_id: pushed_str(data, "directMessageGroupId")?.to_owned(),
+        caller_id: pushed_str(data, "callerId")?.to_owned(),
+        caller_name: pushed_str(data, "callerName")?.to_owned(),
+        is_group: data
+            .get("isGroup")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        started_at_ms,
+        expires_at_ms,
+        decline_token: pushed_str(data, "declineToken").map(str::to_owned),
+    })
+}
+
+fn call_cancel(data: &Value) -> Option<PushedCallCancel> {
+    if !call_version_ok(data) {
+        return None;
+    }
+    let reason = match data.get("reason").and_then(Value::as_str) {
+        Some("ended") => CallCancelReason::Ended,
+        Some("declined") => CallCancelReason::Declined,
+        Some("answered") => CallCancelReason::Answered,
+        _ => CallCancelReason::Other,
+    };
+    Some(PushedCallCancel {
+        dm_group_id: pushed_str(data, "directMessageGroupId")?.to_owned(),
+        reason,
+        caller_name: pushed_str(data, "callerName")
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
@@ -779,6 +863,169 @@ mod tests {
             from_push_payload(&push_payload(no_conversation)).is_none(),
             "no conversation"
         );
+    }
+
+    const CALL_DM: &str = "00000000-0000-4000-8000-0000000000d7";
+
+    fn ring_data() -> Value {
+        serde_json::json!({
+            "type": "DM_CALL_RING",
+            "v": 1,
+            "directMessageGroupId": CALL_DM,
+            "callerId": "00000000-0000-4000-8000-0000000000a1",
+            "callerName": "Alice",
+            "isGroup": false,
+            "startedAt": 1_000_000u64,
+            "expiresAt": 1_030_000u64,
+            "declineToken": "decline-token",
+        })
+    }
+
+    fn call_payload(title: &str, data: Value) -> Vec<u8> {
+        serde_json::json!({
+            "title": title,
+            "body": "Incoming voice call",
+            "tag": format!("dm-call:{CALL_DM}"),
+            "data": data,
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn cancel_data(reason: &str) -> Value {
+        serde_json::json!({
+            "type": "DM_CALL_CANCEL",
+            "v": 1,
+            "directMessageGroupId": CALL_DM,
+            "reason": reason,
+            "callerName": "Alice",
+        })
+    }
+
+    #[test]
+    fn a_ring_push_is_a_call_ring_with_every_field() {
+        let parsed = parse_push(&call_payload("Alice is calling", ring_data()));
+        assert_eq!(
+            parsed,
+            Some(PushPayload::CallRing {
+                ring: PushedCallRing {
+                    dm_group_id: CALL_DM.into(),
+                    caller_id: "00000000-0000-4000-8000-0000000000a1".into(),
+                    caller_name: "Alice".into(),
+                    is_group: false,
+                    started_at_ms: 1_000_000,
+                    expires_at_ms: 1_030_000,
+                    decline_token: Some("decline-token".into()),
+                }
+            })
+        );
+        // The old reader drops it: there is no notification id.
+        assert!(from_push_payload(&call_payload("Alice is calling", ring_data())).is_none());
+    }
+
+    #[test]
+    fn a_ring_without_a_token_or_group_flag_still_rings() {
+        let mut data = ring_data();
+        data.as_object_mut().unwrap().remove("declineToken");
+        data.as_object_mut().unwrap().remove("isGroup");
+        let Some(PushPayload::CallRing { ring }) = parse_push(&call_payload("x", data)) else {
+            panic!("not a ring");
+        };
+        assert_eq!(ring.decline_token, None);
+        assert!(!ring.is_group);
+    }
+
+    #[test]
+    fn each_cancel_reason_maps_and_an_unknown_one_only_stops_the_ring() {
+        for (wire, reason) in [
+            ("ended", CallCancelReason::Ended),
+            ("declined", CallCancelReason::Declined),
+            ("answered", CallCancelReason::Answered),
+            ("hung-up-in-2030", CallCancelReason::Other),
+        ] {
+            assert_eq!(
+                parse_push(&call_payload("Missed call from Alice", cancel_data(wire))),
+                Some(PushPayload::CallCancel {
+                    cancel: PushedCallCancel {
+                        dm_group_id: CALL_DM.into(),
+                        reason,
+                        caller_name: "Alice".into(),
+                    }
+                }),
+                "{wire}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_call_payload_from_a_newer_or_unversioned_schema_is_dropped() {
+        for v in [
+            Value::from(2),
+            Value::Null,
+            Value::from("1"),
+            Value::from(0),
+        ] {
+            let mut ring = ring_data();
+            ring["v"] = v.clone();
+            assert!(parse_push(&call_payload("x", ring)).is_none(), "ring v={v}");
+            let mut cancel = cancel_data("ended");
+            cancel["v"] = v.clone();
+            assert!(
+                parse_push(&call_payload("x", cancel)).is_none(),
+                "cancel v={v}"
+            );
+        }
+        let mut ring = ring_data();
+        ring.as_object_mut().unwrap().remove("v");
+        assert!(parse_push(&call_payload("x", ring)).is_none(), "no v");
+    }
+
+    #[test]
+    fn a_ring_missing_what_it_needs_is_dropped() {
+        for field in [
+            "directMessageGroupId",
+            "callerId",
+            "callerName",
+            "startedAt",
+            "expiresAt",
+        ] {
+            let mut ring = ring_data();
+            ring.as_object_mut().unwrap().remove(field);
+            assert!(parse_push(&call_payload("x", ring)).is_none(), "{field}");
+        }
+        let mut backwards = ring_data();
+        backwards["expiresAt"] = Value::from(999_999u64);
+        assert!(
+            parse_push(&call_payload("x", backwards)).is_none(),
+            "expires first"
+        );
+        let mut cancel = cancel_data("ended");
+        cancel["directMessageGroupId"] = Value::from("");
+        assert!(
+            parse_push(&call_payload("x", cancel)).is_none(),
+            "empty DM id"
+        );
+    }
+
+    #[test]
+    fn an_unknown_type_without_a_notification_id_is_dropped_and_messages_still_parse() {
+        let mut unknown = ring_data();
+        unknown["type"] = Value::from("DM_CALL_VIDEO_RING");
+        assert!(parse_push(&call_payload("x", unknown)).is_none());
+
+        let message = push_payload(channel_data("USER_MENTION"));
+        assert_eq!(
+            parse_push(&message),
+            from_push_payload(&message).map(|notification| PushPayload::Message { notification })
+        );
+        assert!(parse_push(&message).is_some());
+    }
+
+    #[test]
+    fn a_call_payload_over_the_cap_is_dropped() {
+        let mut ring = call_payload("x", ring_data());
+        ring.resize(MAX_PUSH_PAYLOAD_BYTES + 1, b' ');
+        assert!(parse_push(&ring).is_none());
     }
 
     #[test]
