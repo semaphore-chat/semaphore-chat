@@ -13,6 +13,7 @@ const IN_CALL = [
   'voice-room--call-grid-of-nine',
   'voice-room--call-focused-share-with-strip',
   'voice-room--call-offered-share',
+  'voice-room--call-offered-camera',
   'voice-room--call-own-camera-and-share',
   'voice-room--call-long-name',
 ];

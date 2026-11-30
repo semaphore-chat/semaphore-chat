@@ -9,7 +9,7 @@
  * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind.
  */
 import type { JSX } from 'react';
-import { Button, MediaTile, type MediaTileStatus } from '../../../../kit';
+import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { VideoTile } from '../../call/VideoTile';
@@ -60,7 +60,7 @@ export function RoomTile({
   const status = marksOf(tile);
 
   if (tile.kind === 'avatar') {
-    return (
+    const person = (
       <AvatarPersonTile
         name={tile.name}
         avatarFileId={tile.avatarFileId}
@@ -68,6 +68,22 @@ export function RoomTile({
         deafened={tile.deafened}
         serverMuted={tile.serverMuted}
       />
+    );
+    // A camera published but not watched: the kit draws no action on an avatar tile (and no avatar on a camera
+    // tile without a video), so the Watch button sits under it, as its own button rather than inside the tile.
+    if (!tile.offered) return person;
+    return (
+      <Stack gap="xs">
+        {person}
+        <Button
+          variant="soft"
+          size="sm"
+          aria-label={`Watch ${tile.name}'s camera`}
+          onClick={() => watch({ identity: tile.identity, kind: 'camera' })}
+        >
+          Watch
+        </Button>
+      </Stack>
     );
   }
 

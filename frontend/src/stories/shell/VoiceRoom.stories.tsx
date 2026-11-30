@@ -194,6 +194,10 @@ export const CallFocusedShareLight = () => (
 );
 /** A share nobody watches yet: the Watch action on its tile (nothing is received until pressed). */
 export const CallOfferedShare = () => <Call people={SHARE_PEOPLE} remote={[fakeTile({ watched: false })]} />;
+/** A published camera nobody watches yet: Watch under the person's avatar (nothing is received until pressed). */
+export const CallOfferedCamera = () => (
+  <Call people={SHARE_PEOPLE} remote={[fakeTile({ id: 'u-pri:camera', identity: 'u-pri', name: 'pri', kind: 'camera', watched: false })]} />
+);
 /** Your own camera (mirrored) and your own share. */
 export const CallOwnCameraAndShare = () => <Call people={SHARE_PEOPLE} camera share />;
 /** The People Sheet open: marks and who is speaking. */

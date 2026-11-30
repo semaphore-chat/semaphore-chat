@@ -69,7 +69,10 @@ vi.mock('../../data/communities', async (importOriginal) => ({
 vi.mock('../../data/channels', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useCommunityChannels: () => ({
-    all: [{ id: 'vc-1', name: 'Squad Up', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' }],
+    all: [
+      { id: 'vc-1', name: 'Squad Up', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'vc-2', name: 'Movie Night', communityId: 'c-1', type: 'VOICE', isPrivate: false, createdAt: '2026-01-01T00:00:00.000Z' },
+    ],
     text: [],
     voice: [],
     status: 'success',
@@ -823,11 +826,13 @@ describe('the call across the templates (the real LoungeRoot)', () => {
     ];
     for (const [path, step, inStage] of steps) {
       await go(path);
+      if (path.endsWith('/vc-2')) await screen.findByTestId('lounge-room-prejoin');
       if (inStage) await screen.findByTestId('lounge-room-controls');
       else await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
       if (path.includes('/friends')) await screen.findByText('Back to the app');
       if (path.endsWith('/notifications')) await screen.findByRole('switch', { name: /Mention sounds/ });
       expectCallControls(`${step} at ${width}px`, inStage);
+      if (path.endsWith('/vc-2')) expect(screen.getByText(/Joining moves you from/)).toBeInTheDocument();
     }
     expect(consoleError).not.toHaveBeenCalled();
   });

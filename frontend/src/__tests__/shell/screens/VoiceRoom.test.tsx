@@ -102,6 +102,8 @@ import { setRecoveryPending } from '../../../data/voiceRecovery';
 import { NO_STAGE_CHROME, StageChromeContext } from '../../../shell/lounge/screen';
 import VoiceRoom from '../../../shell/lounge/screens/room/VoiceRoom';
 import { fakeCallBarModel, fakeTile } from '../../../stories/fixtures/callBarFixtures';
+import { createFakeElectronAPI } from '../../test-utils/fakeElectronAPI';
+import { setElectronAPIOverride } from '../../../utils/electronBridge';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
 const PARAMS = { communityId: 'c-1', channelId: 'vc-1' };
@@ -156,14 +158,18 @@ function track(): CallVideoTrack & { attach: ReturnType<typeof vi.fn>; detach: R
   };
 }
 
-function renderRoom(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME): ReturnType<typeof renderWithKit> {
-  return renderWithKit(
+function roomTree(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME) {
+  return (
     <StageChromeContext value={chrome}>
       <AppFrame>
         <VoiceRoom params={PARAMS} />
       </AppFrame>
-    </StageChromeContext>,
+    </StageChromeContext>
   );
+}
+
+function renderRoom(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME): ReturnType<typeof renderWithKit> {
+  return renderWithKit(roomTree(chrome));
 }
 
 function setDisplayMedia(on: boolean) {
@@ -245,6 +251,17 @@ describe('before joining', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Join muted' }));
     });
     expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, expect.any(String), { startMuted: true });
+  });
+
+  it('moves focus to the mic when the join lands and the call view replaces the pre-join', async () => {
+    const view = renderRoom();
+    await view.user.click(screen.getByRole('button', { name: 'Join room' }));
+    // The mocked connection tells the room nothing on its own: the provider's re-render is this rerender.
+    m.state = voiceState({ ...IN_ROOM });
+    m.people = peopleOf([person('me', 'you'), person('u-2', 'pri')], { youAreHere: true });
+    view.rerender(roomTree());
+    const mic = await screen.findByRole('button', { name: 'Mute' });
+    await waitFor(() => expect(mic).toHaveFocus());
   });
 
   it('rejoining after a reload disables Join', () => {
@@ -350,6 +367,15 @@ describe('in the call', () => {
     expect(within(screen.getByTestId('lounge-room-stage')).getByRole('group', { name: "dropbear's screen" })).toBeInTheDocument();
   });
 
+  it("offers a published camera you aren't watching on the person's avatar, and Watch subscribes it", async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-2', 'pri')], { youAreHere: true });
+    // stageTiles turns an unwatched published camera into an avatar tile with `offered: true`.
+    m.remote = { tiles: [fakeTile({ id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera', watched: false })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: "Watch pri's camera" }));
+    expect(m.watch).toHaveBeenCalledWith({ identity: 'u-2', kind: 'camera' });
+  });
+
   it('a watched strip tile is pressable and sets the focus; the focused one has Stop watching', async () => {
     const share = track();
     const cam = track();
@@ -408,6 +434,13 @@ describe('in the call', () => {
       await second.user.click(screen.getByRole('button', { name: 'Leave call' }));
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides Share in the desktop app on X11/macOS/Windows, whose source picker is classic', () => {
+      setElectronAPIOverride(createFakeElectronAPI({ getDesktopSources: vi.fn() }));
+      renderRoom();
+      expect(screen.queryByRole('button', { name: /Share your screen|Stop sharing/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
     });
 
     it('hides Share without getDisplayMedia', () => {

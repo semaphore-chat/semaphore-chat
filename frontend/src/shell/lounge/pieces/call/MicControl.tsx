@@ -1,10 +1,10 @@
-import type { JSX } from 'react';
+import type { JSX, Ref } from 'react';
 import { IconButton, useAnnounce } from '../../../../kit';
 import type { CallBarModel } from '../../../../data/callBar';
 import { micUnavailableReason } from './callBarLine';
 
 /** The mic: tap to mute, or press and hold on a touch layout under push-to-talk. Unavailable when it can do nothing. */
-export function MicControl({ model }: { model: CallBarModel }): JSX.Element {
+export function MicControl({ model, buttonRef }: { model: CallBarModel; buttonRef?: Ref<HTMLButtonElement> }): JSX.Element {
   const { mic, actions } = model;
   const announce = useAnnounce();
   const reason = micUnavailableReason(model);
@@ -14,6 +14,7 @@ export function MicControl({ model }: { model: CallBarModel }): JSX.Element {
   if (mic.mode === 'holdToTalk' && !mic.blocked) {
     return (
       <IconButton
+        ref={buttonRef}
         icon={live ? 'Mic' : 'MicOff'}
         label={mic.label}
         title={mic.description ?? undefined}
@@ -34,6 +35,7 @@ export function MicControl({ model }: { model: CallBarModel }): JSX.Element {
   }
   return (
     <IconButton
+      ref={buttonRef}
       icon={live ? 'Mic' : 'MicOff'}
       label={mic.label}
       title={mic.description ?? undefined}

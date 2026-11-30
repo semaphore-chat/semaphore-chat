@@ -6,9 +6,9 @@
  * `RoomControlsView` is the arrangement (a fake model drives it in the stories); `RoomControls` reads the call:
  * the same model the call bar renders (`useCallBarModel`), the camera and share toggles of the voice connection, and
  * what you may publish here. The camera shows only when `canVideo`; sharing only when `canShare` and the browser can
- * share a screen (`getDisplayMedia`).
+ * share a screen (`getDisplayMedia`) — not in the desktop app on X11/macOS/Windows, whose picker is classic.
  */
-import type { JSX } from 'react';
+import { useEffect, useRef, type JSX, type Ref } from 'react';
 import { IconButton, Spinner, Text, useWidthRange } from '../../../../kit';
 import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
@@ -17,6 +17,7 @@ import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
 import { logger } from '../../../../utils/logger';
+import { hasElectronFeature, isWayland } from '../../../../utils/platform';
 import { MicControl } from '../../pieces/call/MicControl';
 
 export interface RoomToggle {
@@ -31,9 +32,11 @@ export interface RoomControlsViewProps {
   camera?: RoomToggle;
   /** Absent: you may not share, or this browser cannot. */
   share?: RoomToggle;
+  /** The mic button (`RoomControls` focuses it when the call view replaces the pre-join). */
+  micRef?: Ref<HTMLButtonElement>;
 }
 
-export function RoomControlsView({ model, camera, share }: RoomControlsViewProps): JSX.Element {
+export function RoomControlsView({ model, camera, share, micRef }: RoomControlsViewProps): JSX.Element {
   if (model === null || model.phase === 'connecting') {
     return (
       <div data-testid="lounge-room-controls" role="status" style={{ display: 'contents' }}>
@@ -52,7 +55,7 @@ export function RoomControlsView({ model, camera, share }: RoomControlsViewProps
           <Text tone="secondary">{`Reconnecting (${model.reconnectAttempt ?? 1})…`}</Text>
         </div>
       )}
-      <MicControl model={model} />
+      <MicControl model={model} buttonRef={micRef} />
       <IconButton
         icon={model.deafened ? 'HeadphoneOff' : 'Headphones'}
         label="Deafen"
@@ -99,13 +102,26 @@ export function RoomControls(): JSX.Element {
   const { isCameraEnabled, isScreenShareEnabled } = useLocalMediaState();
   const { canVideo, canShare } = useVoicePublishPermissions();
   const { toggleVideo, toggleScreenShare } = actions;
+  const micRef = useRef<HTMLButtonElement>(null);
   const canGetDisplay = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  // The call view replaces the pre-join when the join lands: the Join button unmounts, focus falls to the
+  // document, and the mic (the first control here) takes it.
+  const ready = model !== null && model.phase !== 'connecting';
+  useEffect(() => {
+    if (ready && document.activeElement === document.body) micRef.current?.focus();
+  }, [ready]);
+  // The desktop app's source picker is a classic component the Lounge must not import, and toggleScreenShare
+  // bypasses it (it goes straight to the browser's picker). So there is no Share in the desktop app on
+  // X11/macOS/Windows; it comes with the desktop app's move to the new design. On Wayland the picker is the
+  // OS portal, which toggleScreenShare triggers.
+  const desktopPicker = hasElectronFeature('getDesktopSources') && !isWayland();
   return (
     <RoomControlsView
       model={model}
+      micRef={micRef}
       camera={canVideo ? { on: isCameraEnabled, toggle: () => settle('camera', toggleVideo) } : undefined}
       share={
-        canShare && canGetDisplay
+        canShare && canGetDisplay && !desktopPicker
           ? { on: isScreenShareEnabled, toggle: () => settle('share', toggleScreenShare) }
           : undefined
       }
