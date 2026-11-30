@@ -301,7 +301,7 @@ test.describe('The Lounge invite screen', () => {
     try {
       await page.goto('/#/join/not-a-real-code?design=lounge');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
-      await expect(page.getByText('This invite is invalid or has expired')).toBeVisible();
+      await expect(page.getByText('This invite link is invalid or has expired.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Go to Semaphore' })).toBeVisible();
       await expect(page.locator('input[name="username"]')).toHaveCount(0);
       await shot(page, testInfo, '5-invalid-invite');
