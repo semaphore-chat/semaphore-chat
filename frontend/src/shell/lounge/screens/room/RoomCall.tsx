@@ -26,8 +26,18 @@ export interface RoomCallProps {
   controls: ReactNode;
   /** The header's connection control (`RoomConnection`); absent in stories that do not show it. */
   connection?: ReactNode;
-  /** The community the room belongs to: the server-mute permission and the profile. */
-  communityId: string;
+  /**
+   * The community the room belongs to: the server-mute permission and the profile. Null in a DM call: no server mute
+   * in the menu (and the controls given to it carry no soundboard).
+   */
+  communityId: string | null;
+  /**
+   * `stage` (default): the call's own screen, with the room's name as its h1. `inline`: a call inside a conversation
+   * (a DM call under its header): no h1, since the conversation's header names the call, and a compact header row.
+   */
+  variant?: 'stage' | 'inline';
+  /** Inline: buttons at the end of the header row, before People (the size toggles). */
+  headerActions?: ReactNode;
   /** Start with the People Sheet open (stories). */
   peopleOpen?: boolean;
 }
@@ -89,7 +99,16 @@ function TileSlot({
   );
 }
 
-export function RoomCall({ name, stage, controls, connection, communityId, peopleOpen = false }: RoomCallProps): JSX.Element {
+export function RoomCall({
+  name,
+  stage,
+  controls,
+  connection,
+  communityId,
+  variant = 'stage',
+  headerActions,
+  peopleOpen = false,
+}: RoomCallProps): JSX.Element {
   const [open, setOpen] = useState(peopleOpen);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const { focus, strip, grid, people } = stage;
@@ -122,18 +141,29 @@ export function RoomCall({ name, stage, controls, connection, communityId, peopl
       point: at,
     });
 
+  const inline = variant === 'inline';
   const header = (
     <>
-      <Stack fill gap="xs">
-        <Text variant="title" as="h1" truncate>
-          {name}
-        </Text>
-        <Text variant="meta" tone="secondary">
-          {hereLine(count)}
-        </Text>
-      </Stack>
+      {inline ? (
+        // The conversation's header names the call: here only who is in it.
+        <Stack fill gap="xs">
+          <Text variant="meta" tone="secondary" truncate>
+            {hereLine(count)}
+          </Text>
+        </Stack>
+      ) : (
+        <Stack fill gap="xs">
+          <Text variant="title" as="h1" truncate>
+            {name}
+          </Text>
+          <Text variant="meta" tone="secondary">
+            {hereLine(count)}
+          </Text>
+        </Stack>
+      )}
       {people.youAreHere && <Pill tone="accent">{"You're here"}</Pill>}
       {connection}
+      {inline && headerActions}
       <IconButton icon="Users" label={`Show people, ${count}`} onClick={() => setOpen(true)} />
     </>
   );
@@ -177,6 +207,7 @@ export function RoomCall({ name, stage, controls, connection, communityId, peopl
     <>
       <StageLayout
         inIsland
+        compact={inline}
         stageLabel={name}
         header={header}
         stage={stageBody}

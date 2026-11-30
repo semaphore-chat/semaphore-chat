@@ -132,7 +132,7 @@ export interface RoomUserMenuProps {
   identity: string;
   name: string;
   avatarFileId: string | null;
-  communityId: string;
+  communityId: string | null;
   deafened?: boolean;
   /** The row button, or the tile the right-click opened on; focus returns here. */
   anchor: HTMLElement | null;

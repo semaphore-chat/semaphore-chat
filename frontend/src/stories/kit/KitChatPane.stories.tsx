@@ -1,12 +1,14 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AttachmentTile,
   ChatPane,
+  type ChatPaneCallSize,
   Composer,
   IconButton,
   Island,
   JumpToLatest,
   ListSeparator,
+  MediaTile,
   MessageRow,
   MessageText,
   Text,
@@ -134,6 +136,150 @@ export const Covered = () => (
 export const CoveredLight = () => (
   <OnPalette palette={PALETTES[1]}>
     <CoveredPane />
+  </OnPalette>
+);
+
+// --- a call at the top of the conversation (a DM call) ------------------------------------------------------
+
+/** What a call puts in the slot: two tiles on its stage, filling the box it is given. */
+const CallStage = () => (
+  <>
+    <button type="button" style={{ alignSelf: 'flex-start', margin: 8 }}>
+      Mute
+    </button>
+    <CallTiles />
+  </>
+);
+
+const CallTiles = () => (
+  <div
+    style={{
+      flex: 1,
+      minHeight: 0,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+      padding: 12,
+      boxSizing: 'border-box',
+      containerType: 'size',
+    }}
+  >
+    {['aiko', 'you'].map((name) => (
+      <div key={name} style={{ width: 'min(48cqw, calc(100cqh * 16 / 9))' }}>
+        <MediaTile kind="avatar" label={name} />
+      </div>
+    ))}
+  </div>
+);
+
+/** The size and the ratio are state, as a screen keeps them (the ratio saved by the caller). */
+const CallPane = ({
+  size: initialSize = 'split',
+  ratio = 0.5,
+  long = false,
+  keys = false,
+}: {
+  size?: ChatPaneCallSize;
+  ratio?: number;
+  long?: boolean;
+  /** Alt+1, Alt+2, Alt+3 set split, full, hidden (the browser test changes the size while the focus is in the pane). */
+  keys?: boolean;
+}) => {
+  const [callRatio, setCallRatio] = useState(ratio);
+  const [size, setSize] = useState<ChatPaneCallSize>(initialSize);
+  useEffect(() => {
+    if (!keys) return undefined;
+    const on = (event: KeyboardEvent) => {
+      const next = ({ Digit1: 'split', Digit2: 'full', Digit3: 'hidden' } as const)[event.code as 'Digit1'];
+      if (event.altKey && next !== undefined) setSize(next);
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [keys]);
+  return (
+    <div style={{ width: 720, maxWidth: '100%', height: 640 }}>
+      <Island as="div" padding="none" scroll>
+        <ChatPane
+          header={<Header />}
+          call={<CallStage />}
+          callSize={size}
+          callRatio={callRatio}
+          onCallRatio={setCallRatio}
+          list={long ? <LongRows /> : <Rows />}
+          typing={<TypingLine names={['aiko']} />}
+          jump={<JumpToLatest onJump={noop} newCount={3} />}
+          announcement="3 new messages"
+          composer={<Composer label="Message aiko" value="" onChange={noop} onSubmit={noop} cap="phone" />}
+        />
+      </Island>
+    </div>
+  );
+};
+
+const LongRows = () => (
+  <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 32 }}>
+    {Array.from({ length: 60 }, (_, i) => (
+      <MessageRow
+        key={i}
+        author={i % 2 ? 'aiko' : 'dropbear'}
+        avatarColour={i % 2 ? '#FF8FB8' : '#5FD49A'}
+        time={`8:${String(i % 60).padStart(2, '0')} PM`}
+        body={<MessageText segments={text(`message ${i}: a long chat keeps scrolling inside the lower part of the pane`)} />}
+      />
+    ))}
+  </div>
+);
+
+/** The call above the list with the separator between them (half and half). */
+export const CallSplit = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane />
+  </OnPalette>
+);
+export const CallSplitLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <CallPane />
+  </OnPalette>
+);
+/** The call at its largest (75%), and at its smallest (25%). */
+export const CallSplitLargest = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane ratio={0.75} />
+  </OnPalette>
+);
+export const CallSplitSmallest = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane ratio={0.25} />
+  </OnPalette>
+);
+/** A long chat under the call: only the lower part scrolls. */
+export const CallSplitLongChat = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane long />
+  </OnPalette>
+);
+/** The call fills the pane under the header; the list and composer are hidden and inert. */
+export const CallFull = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane size="full" />
+  </OnPalette>
+);
+export const CallFullLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <CallPane size="full" />
+  </OnPalette>
+);
+/** The size changes by Alt+1, Alt+2, Alt+3 (split, full, hidden): the focus moves with it. */
+export const CallSizeKeys = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane keys />
+  </OnPalette>
+);
+/** The call hidden: the pane is the conversation alone (the screen shows its own strip). */
+export const CallHidden = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CallPane size="hidden" />
   </OnPalette>
 );
 

@@ -4,6 +4,7 @@ import { tokens } from '../../theme/generated/tokens';
 import { Island } from '../surfaces/Island';
 import { Sheet } from '../overlays/Sheet';
 import { useToastClearance } from '../behaviour/hosts/toasts';
+import { transientProps } from '../theme/transientProps';
 import { isPresent } from './present';
 
 export interface StageLayoutProps {
@@ -29,6 +30,11 @@ export interface StageLayoutProps {
    * and controls fill the island it is in. `stageLabel` is then unused; the island names the main.
    */
   inIsland?: boolean;
+  /**
+   * A call inside a conversation (a DM call over its chat): the header, stage side padding and controls take the
+   * tighter `md` space and the header is only as tall as its row, so the stage keeps the room.
+   */
+  compact?: boolean;
 }
 
 /** Takes what the frame has left under a banner, so the island never outgrows it. */
@@ -47,22 +53,25 @@ const Column = styled('div')({
   flexDirection: 'column',
 });
 
-const Header = styled('div')({
+const Header = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean }>(({ $compact }) => ({
   flex: '0 0 auto',
   display: 'flex',
   alignItems: 'center',
   gap: `${tokens.space.md}px`,
-  minHeight: `${tokens.control.md + 2 * tokens.space.lg}px`,
+  minHeight: `${tokens.control.md + 2 * ($compact ? tokens.space.sm : tokens.space.lg)}px`,
   boxSizing: 'border-box',
-  padding: `0 ${tokens.space.lg}px`,
-});
+  padding: `0 ${$compact ? tokens.space.md : tokens.space.lg}px`,
+}));
 
 /**
  * Takes the rest of the height. Whatever the stage holds is centred and held inside it: never cropped, never wider.
  * It is a size container, so its content can size itself to the room with `cqw` and `cqh` (a 16:9 picture that
  * fits whichever of the width or the height runs out first).
  */
-const Stage = styled('div')({
+/** The least height at which a compact stage still shows its tiles. */
+const COMPACT_STAGE_MIN = 64;
+
+const Stage = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean }>(({ $compact }) => ({
   flex: '1 1 0',
   minWidth: 0,
   minHeight: 0,
@@ -72,29 +81,32 @@ const Stage = styled('div')({
   justifyContent: 'center',
   overflow: 'hidden',
   containerType: 'size',
-  padding: `0 ${tokens.space.lg}px`,
+  // Compact: room above and below for a tile's speaking ring, which the stage's clipping would cut.
+  padding: $compact ? `${tokens.space.xs}px ${tokens.space.md}px` : `0 ${tokens.space.lg}px`,
   '& > *': { maxWidth: '100%', maxHeight: '100%', minWidth: 0 },
-});
+  // A stage squeezed below a tile's smallest readable size shows nothing rather than slivers.
+  ...($compact && { [`@container (max-height: ${COMPACT_STAGE_MIN}px)`]: { '& > *': { visibility: 'hidden' } } }),
+}));
 
-const Strip = styled('div')({
+const Strip = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean }>(({ $compact }) => ({
   flex: '0 0 auto',
   display: 'flex',
   justifyContent: 'center',
   gap: `${tokens.space.md}px`,
-  padding: `${tokens.space.md}px ${tokens.space.lg}px 0`,
+  padding: `${tokens.space.md}px ${$compact ? tokens.space.md : tokens.space.lg}px 0`,
   overflowX: 'auto',
   overscrollBehaviorX: 'contain',
-});
+}));
 
-const Controls = styled('div')({
+const Controls = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean }>(({ $compact }) => ({
   flex: '0 0 auto',
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'center',
   gap: `${tokens.space.md}px`,
-  padding: `${tokens.space.lg}px`,
-});
+  padding: $compact ? `${tokens.space.sm}px ${tokens.space.md}px` : `${tokens.space.lg}px`,
+}));
 
 const noop = () => undefined;
 
@@ -117,15 +129,16 @@ export function StageLayout({
   sideOpen = false,
   onSideClose,
   inIsland = false,
+  compact = false,
 }: StageLayoutProps): JSX.Element {
   const controlsRef = useRef<HTMLDivElement>(null);
   useToastClearance(controlsRef);
   const column = (
     <Column>
-      <Header data-slot="header">{header}</Header>
-      <Stage data-slot="stage">{stage}</Stage>
-      {isPresent(strip) && <Strip data-slot="strip">{strip}</Strip>}
-      <Controls ref={controlsRef} data-slot="controls">
+      <Header data-slot="header" $compact={compact}>{header}</Header>
+      <Stage data-slot="stage" $compact={compact}>{stage}</Stage>
+      {isPresent(strip) && <Strip data-slot="strip" $compact={compact}>{strip}</Strip>}
+      <Controls ref={controlsRef} data-slot="controls" $compact={compact}>
         {controls}
       </Controls>
     </Column>

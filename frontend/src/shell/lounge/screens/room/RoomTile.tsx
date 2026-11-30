@@ -6,7 +6,9 @@
  *   share, puts it on stage (nothing is received until someone presses it, as in the classic app);
  * - a watched tile in the strip or the grid is pressable ("Show <name> on stage"); the focused remote one has
  *   "Stop watching";
- * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind.
+ * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind;
+ * - a DM member who is not in the call is an absent tile: greyed, "Calling…" (pulsing) while the call rings them and
+ *   "Not in the call" otherwise. It has no menu, no Watch and no actions.
  */
 import type { JSX } from 'react';
 import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
@@ -29,6 +31,7 @@ export function AvatarPersonTile({
   deafened = false,
   serverMuted = false,
   onOpenActions,
+  absent,
 }: {
   name: string;
   avatarFileId: string | null;
@@ -36,6 +39,8 @@ export function AvatarPersonTile({
   deafened?: boolean;
   serverMuted?: boolean;
   onOpenActions?: (at: { x: number; y: number }) => void;
+  /** Not in the call: greyed, with this note under the name. */
+  absent?: { note: string; pulse?: boolean };
 }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(avatarFileId);
   return (
@@ -46,6 +51,7 @@ export function AvatarPersonTile({
       avatarSrc={blobUrl ?? undefined}
       status={marksOf({ deafened, serverMuted })}
       onOpenActions={onOpenActions}
+      absent={absent}
     />
   );
 }
@@ -66,9 +72,18 @@ export function RoomTile({
   const { watch, stopWatchingTile, setFocus } = stage;
   const status = marksOf(tile);
 
-  // An absent DM member has no media either: the same avatar face, without an
-  // offer (a call that has not started publishes nothing).
-  if (tile.kind === 'avatar' || tile.kind === 'absent') {
+  // A DM member who is not in the call: nobody to act on, so no menu, no Watch and no actions.
+  if (tile.kind === 'absent') {
+    return (
+      <AvatarPersonTile
+        name={tile.name}
+        avatarFileId={tile.avatarFileId}
+        absent={tile.ringing ? { note: 'Calling…', pulse: true } : { note: 'Not in the call' }}
+      />
+    );
+  }
+
+  if (tile.kind === 'avatar') {
     const person = (
       <AvatarPersonTile
         name={tile.name}

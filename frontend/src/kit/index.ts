@@ -163,7 +163,8 @@ export type {
 export { JumpToLatest } from './chat/JumpToLatest';
 export type { JumpToLatestProps } from './chat/JumpToLatest';
 export { ChatPane } from './chat/ChatPane';
-export type { ChatPaneDropZone, ChatPaneProps } from './chat/ChatPane';
+export type { ChatPaneCallSize, ChatPaneDropZone, ChatPaneProps } from './chat/ChatPane';
+export { CALL_RATIO_MAX, CALL_RATIO_MIN, clampCallRatio } from './chat/callRatio';
 export { MessageQuote } from './chat/MessageQuote';
 export type { MessageQuoteProps } from './chat/MessageQuote';
 export { AttachmentTile } from './chat/AttachmentTile';
