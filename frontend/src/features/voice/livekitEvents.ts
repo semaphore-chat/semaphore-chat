@@ -95,6 +95,7 @@ export const ROOM_EVENT = {
   LocalTrackPublished: 'localTrackPublished' satisfies `${RoomEvent.LocalTrackPublished}`,
   LocalTrackUnpublished: 'localTrackUnpublished' satisfies `${RoomEvent.LocalTrackUnpublished}`,
   LocalTrackSubscribed: 'localTrackSubscribed' satisfies `${RoomEvent.LocalTrackSubscribed}`,
+  ActiveDeviceChanged: 'activeDeviceChanged' satisfies `${RoomEvent.ActiveDeviceChanged}`,
   Reconnecting: 'reconnecting' satisfies `${RoomEvent.Reconnecting}`,
   Reconnected: 'reconnected' satisfies `${RoomEvent.Reconnected}`,
   SignalConnected: 'signalConnected' satisfies `${RoomEvent.SignalConnected}`,

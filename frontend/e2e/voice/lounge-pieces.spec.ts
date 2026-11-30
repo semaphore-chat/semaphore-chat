@@ -1220,6 +1220,15 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     expect(await a.page.evaluate(() => window.__lkRoom?.state ?? 'none')).toBe('connected');
     expect(tokens, 'no token request for a device switch').toEqual([]);
 
+    // The meter follows the restarted track on the same publication (RoomEvent.ActiveDeviceChanged).
+    const meter = panel.getByRole('meter', { name: 'Microphone level' });
+    await expect
+      .poll(async () => Number((await meter.getAttribute('aria-valuenow')) ?? 0), {
+        timeout: 20_000,
+        message: 'the microphone meter never rose above 0 after the device switch',
+      })
+      .toBeGreaterThan(0);
+
     // B keeps hearing A: the switch replaced the capture, not the call.
     await waitForAudioFlow(b, a);
   });
@@ -1237,6 +1246,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       gum: window.__gumCount ?? -1,
       video: window.__gumVideoCount ?? -1,
     }));
+    expect(before.gum, 'getUserMedia probe installed').toBeGreaterThan(0);
 
     await roomControls(a.page).getByRole('button', { name: 'Voice settings' }).click();
     const panel = a.page.getByRole('dialog', { name: 'Voice settings' });

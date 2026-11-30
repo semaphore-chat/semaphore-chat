@@ -44,10 +44,16 @@ export function useMicLevel(active: boolean): number {
     const bumpLocalMute = (_publication: TrackPublication, participant: Participant) => {
       if (participant === room.localParticipant) bump();
     };
+    // A device switch restarts the capture track on the same publication and only emits this event.
+    const bumpActiveDevice = (kind: MediaDeviceKind) => {
+      if (kind === 'audioinput') bump();
+    };
     for (const event of ROOM_EVENTS) room.on(event, bump);
+    room.on(ROOM_EVENT.ActiveDeviceChanged, bumpActiveDevice);
     for (const event of MUTE_EVENTS) room.on(event, bumpLocalMute);
     return () => {
       for (const event of ROOM_EVENTS) room.off(event, bump);
+      room.off(ROOM_EVENT.ActiveDeviceChanged, bumpActiveDevice);
       for (const event of MUTE_EVENTS) room.off(event, bumpLocalMute);
     };
   }, [room]);
@@ -65,7 +71,10 @@ export function useMicLevel(active: boolean): number {
       setLevel(0);
       return;
     }
-    if (track === null) return;
+    if (track === null) {
+      setLevel(0);
+      return;
+    }
     const AudioContextCtor = globalThis.AudioContext;
     if (typeof AudioContextCtor !== 'function') return;
     const context = new AudioContextCtor();
@@ -80,6 +89,7 @@ export function useMicLevel(active: boolean): number {
       source.disconnect();
       analyser.disconnect();
       context.close().catch(() => undefined);
+      setLevel(0);
     };
   }, [active, track]);
 

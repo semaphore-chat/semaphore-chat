@@ -41,13 +41,17 @@ class FakeAudioContext {
 }
 
 let mic: MediaStreamTrack;
+let publication: { isMuted: boolean; track: { mediaStreamTrack: MediaStreamTrack } | undefined } | undefined;
+const handlers: Array<{ event: string; handler: (...args: unknown[]) => void }> = [];
 
 function room(): Record<string, unknown> {
   return {
     localParticipant: {
-      getTrackPublication: vi.fn(() => ({ isMuted: false, track: { mediaStreamTrack: mic } })),
+      getTrackPublication: vi.fn(() => publication),
     },
-    on: vi.fn(),
+    on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+      handlers.push({ event, handler });
+    }),
     off: vi.fn(),
   };
 }
@@ -55,7 +59,9 @@ function room(): Record<string, unknown> {
 beforeEach(() => {
   vi.useFakeTimers();
   opened.length = 0;
+  handlers.length = 0;
   mic = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+  publication = { isMuted: false, track: { mediaStreamTrack: mic } };
   m.room = room();
   m.state = { isConnected: true, room: m.room };
   Object.defineProperty(globalThis, 'AudioContext', { configurable: true, value: FakeAudioContext });
@@ -71,6 +77,13 @@ afterEach(() => {
   vi.useRealTimers();
   delete (globalThis as { AudioContext?: unknown }).AudioContext;
 });
+
+/** Fire a room event at the handlers the hook registered (`room.on` is a mock, not a real emitter). */
+function emitRoomEvent(event: string, ...args: unknown[]): void {
+  for (const registered of handlers) {
+    if (registered.event === event) registered.handler(...args);
+  }
+}
 
 describe('useMicLevel', () => {
   it('reads the published mic level while active', async () => {
@@ -130,5 +143,53 @@ describe('useMicLevel', () => {
     });
     expect(result.current).toBe(0);
     expect(opened).toHaveLength(0);
+  });
+
+  it('follows an audio input switch to the new track, closing the old context once', async () => {
+    const { result } = renderHook(() => useMicLevel(true));
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(result.current).toBe(100);
+    expect(opened).toHaveLength(1);
+
+    const next = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+    publication = { isMuted: false, track: { mediaStreamTrack: next } };
+    const streams: MediaStreamTrack[][] = [];
+    Object.defineProperty(globalThis, 'MediaStream', {
+      configurable: true,
+      value: class {
+        constructor(public readonly tracks: MediaStreamTrack[]) {
+          streams.push(tracks);
+        }
+      },
+    });
+
+    await act(async () => {
+      emitRoomEvent('activeDeviceChanged', 'audioinput');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+
+    expect(opened).toHaveLength(2);
+    expect(opened[0].close).toHaveBeenCalledTimes(1);
+    expect(streams[streams.length - 1]).toEqual([next]);
+    expect(result.current).toBe(100);
+  });
+
+  it('returns to 0 when the publication goes away', async () => {
+    const { result } = renderHook(() => useMicLevel(true));
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(result.current).toBe(100);
+
+    publication = undefined;
+    await act(async () => {
+      emitRoomEvent('localTrackUnpublished');
+    });
+
+    expect(result.current).toBe(0);
   });
 });
