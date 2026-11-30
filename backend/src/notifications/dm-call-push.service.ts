@@ -26,8 +26,11 @@ import { isDndActive } from './dnd.util';
 
 /** The ring window: a device that comes online later is not rung. */
 export const DM_CALL_RING_TTL_SECONDS = 30;
-/** A cancel may reach a device that was briefly offline for the ring. */
-export const DM_CALL_CANCEL_TTL_SECONDS = 60;
+/**
+ * A cancel may reach a device that was briefly offline for the ring. It only
+ * replaces the ringing notification (same tag), so a late one is harmless.
+ */
+export const DM_CALL_CANCEL_TTL_SECONDS = 24 * 60 * 60;
 /** At most one ring push per DM in this window (start/end/start spam). */
 export const DM_CALL_RING_COOLDOWN_SECONDS = 15;
 /** At most DM_CALL_RINGS_PER_CALLER ring pushes per caller per window. */
@@ -36,8 +39,10 @@ export const DM_CALL_CALLER_WINDOW_SECONDS = 10 * 60;
 /**
  * How long the server remembers who was rung (and by whom), so the end of
  * the call can still stop a web notification that stays up until touched.
+ * A day covers even a long call whose end event is lost; the end handler
+ * deletes both keys anyway.
  */
-export const DM_CALL_RUNG_TTL_SECONDS = 60 * 60;
+export const DM_CALL_RUNG_TTL_SECONDS = 24 * 60 * 60;
 
 /**
  * Rings DM call recipients whose app is closed, with a Web Push through the
@@ -248,11 +253,19 @@ export class DmCallPushService {
     if (fresh !== 'OK') return false;
 
     const callerKey = `dm_call_push:caller_rings:${callerId}`;
-    const count = await this.redis.incr(callerKey);
-    if (count === 1) {
+    // The count and its remaining window in one round trip. A counter with no
+    // window (a crash between INCR and EXPIRE) gets one on the next ring, so it
+    // can never block a caller for good. Not `EXPIRE … NX`: that needs Redis 7.
+    const results = await this.redis
+      .multi()
+      .incr(callerKey)
+      .ttl(callerKey)
+      .exec();
+    const count = results?.[0]?.[1];
+    if (results?.[1]?.[1] === -1) {
       await this.redis.expire(callerKey, DM_CALL_CALLER_WINDOW_SECONDS);
     }
-    return count <= DM_CALL_RINGS_PER_CALLER;
+    return typeof count === 'number' && count <= DM_CALL_RINGS_PER_CALLER;
   }
 
   /** Stop the ring on one user's devices, if they were rung and still are. */

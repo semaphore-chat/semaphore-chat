@@ -13,6 +13,7 @@ import {
   buildCallRingOptions,
   buildMissedCallNotification,
   getDeclineRequest,
+  DECLINE_TOKEN_TTL_MS,
 } from '../../utils/swPush';
 
 describe('swPush', () => {
@@ -309,7 +310,9 @@ describe('swPush', () => {
 
     describe('getDeclineRequest', () => {
       it('posts the token to the decline endpoint, with no credentials of its own', () => {
-        expect(getDeclineRequest(ring.data)).toEqual({
+        expect(
+          getDeclineRequest(ring.data, ring.data.startedAt + 1_000),
+        ).toEqual({
           url: '/api/voice-presence/push/decline',
           init: {
             method: 'POST',
@@ -317,6 +320,21 @@ describe('swPush', () => {
             body: JSON.stringify({ token: 'tok' }),
           },
         });
+      });
+
+      it('is null once the token has expired (a late press only closes the ring)', () => {
+        expect(
+          getDeclineRequest(
+            ring.data,
+            ring.data.startedAt + DECLINE_TOKEN_TTL_MS,
+          ),
+        ).not.toBeNull();
+        expect(
+          getDeclineRequest(
+            ring.data,
+            ring.data.startedAt + DECLINE_TOKEN_TTL_MS + 1,
+          ),
+        ).toBeNull();
       });
 
       it('is null without a token', () => {

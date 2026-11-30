@@ -43,6 +43,10 @@ class FakeRedis {
     this.ttls.set(key, seconds);
     return 1;
   }
+  ttl(key: string) {
+    if (!this.strings.has(key) && !this.sets.has(key)) return -2;
+    return this.ttls.get(key) ?? -1;
+  }
   sadd(key: string, ...members: string[]) {
     const set = this.sets.get(key) ?? new Set<string>();
     const before = set.size;
@@ -63,7 +67,9 @@ class FakeRedis {
       'set',
       'get',
       'del',
+      'incr',
       'expire',
+      'ttl',
       'sadd',
       'srem',
       'smembers',
@@ -312,6 +318,15 @@ describe('DmCallPushService', () => {
       expect(redis.ttls.get('dm_call_push:caller_rings:alice')).toBe(600);
     });
 
+    it('gives a counter left without a window one on the next ring', async () => {
+      // A crash between INCR and EXPIRE leaves a count with no expiry.
+      redis.strings.set('dm_call_push:caller_rings:alice', '10');
+
+      await service.onCallStarted(started());
+
+      expect(redis.ttls.get('dm_call_push:caller_rings:alice')).toBe(600);
+    });
+
     it('a suppressed ring leaves nothing to cancel', async () => {
       await service.onCallStarted(started());
       await service.onCallAnswered({ dmGroupId, userId: 'bob' });
@@ -351,7 +366,10 @@ describe('DmCallPushService', () => {
           callerName: 'Alice',
         },
       });
-      expect(cancels()[0][2]).toEqual({ urgency: 'high', ttlSeconds: 60 });
+      expect(cancels()[0][2]).toEqual({
+        urgency: 'high',
+        ttlSeconds: 24 * 60 * 60,
+      });
     });
 
     it('tells a member who answered to stop ringing, once, and not "missed" later', async () => {

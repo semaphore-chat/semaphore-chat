@@ -191,7 +191,7 @@ describe('DM call ring pushes (e2e)', () => {
     expect(cancel.payload.data).toMatchObject({ reason: 'ended', v: 1 });
     expect(cancel.payload.title).toMatch(/^Missed call from /);
     expect(cancel.payload.tag).toBe(`dm-call:${carolAndAlice}`);
-    expect(cancel.options).toMatchObject({ urgency: 'high', TTL: 60 });
+    expect(cancel.options).toMatchObject({ urgency: 'high', TTL: 86_400 });
   });
 
   it('does not ring a member who blocked the caller', async () => {
@@ -219,5 +219,28 @@ describe('DM call ring pushes (e2e)', () => {
       .expect(({ body }: { body: { message: string } }) =>
         expect(body.message).toBe('Invalid or expired action token'),
       );
+
+    const notification = await f.db.notification.create({
+      data: {
+        userId: f.id.bob,
+        type: 'DIRECT_MESSAGE',
+        directMessageGroupId: bobAndAlice,
+        authorId: f.id.alice,
+      },
+    });
+    const token = pushService.createActionToken(f.id.bob, notification.id);
+    expect(typeof token).toBe('string');
+
+    await f
+      .http()
+      .post('/api/notifications/push/mark-read')
+      .send({ token })
+      .expect(200)
+      .expect({ success: true, message: 'Notification marked as read' });
+
+    const updated = await f.db.notification.findUniqueOrThrow({
+      where: { id: notification.id },
+    });
+    expect(updated.read).toBe(true);
   });
 });

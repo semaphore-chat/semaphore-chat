@@ -143,15 +143,33 @@ export function buildMissedCallNotification(
 }
 
 /**
+ * How long a ring's decline token stays valid: the server signs it for 60 s
+ * (`DM_DECLINE_TOKEN_TTL_SECONDS`). A press after that would only be a 401,
+ * so the worker closes the notification without posting.
+ */
+export const DECLINE_TOKEN_TTL_MS = 60_000;
+
+/**
  * The fetch for a ring's Decline button, or null without a token. The token
  * is the auth (the worker holds no session).
  */
 export function getDeclineRequest(
   data: unknown,
+  now: number = Date.now(),
 ): { url: string; init: RequestInit } | null {
-  const token = (data as { declineToken?: unknown } | null | undefined)
-    ?.declineToken;
+  const payload = data as
+    | { declineToken?: unknown; startedAt?: unknown }
+    | null
+    | undefined;
+  const token = payload?.declineToken;
   if (typeof token !== 'string' || token === '') {
+    return null;
+  }
+  const startedAt = payload?.startedAt;
+  if (
+    typeof startedAt === 'number' &&
+    now > startedAt + DECLINE_TOKEN_TTL_MS
+  ) {
     return null;
   }
   return {
