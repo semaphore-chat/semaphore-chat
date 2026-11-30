@@ -569,6 +569,37 @@ names; the stack says "is talking" because it names a group.)
 Stories: `kit-avatar--stack`, `kit-avatar--stack-speaking`,
 `kit-avatar--stack-speaking-light`, `kit-avatar--stack-speaking-tinted`.
 
+## ProfileCover
+
+The top of a person's profile: their banner, with their avatar standing on its
+lower edge.
+
+**Use it when** you show one person's profile: the profile Sheet, a
+conversation's profile island, the preview in Settings > Profile.
+
+**Do not use it when** you show a person in a list or a header. Use an Avatar.
+Do not use it for a community's banner.
+
+The banner is 3:1 and the picture covers it (it is cropped, never stretched).
+With no banner picture it is the person's colour (`personColour`), or the
+neutral fill without one. The avatar is `xl`, ringed in the colour of what the
+cover sits on. Put the name and handle under the cover: the banner names
+nothing, and the avatar is decorative unless it has a `presence`, when it is
+named with it ("Aiko, online") like any Avatar with a presence.
+
+Web only for now: the native kit follows in #1005.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`name`|text|none (required)|Whose profile: the avatar's initials when there is no picture.|
+|`colour`|`#rrggbb`|none|The person's colour: the avatar's fill, and the banner's when there is no banner picture.|
+|`avatarSrc`|a picture address|none|The avatar picture.|
+|`bannerSrc`|a picture address|none|The banner picture.|
+|`presence`|`online`, `away`, `offline`, `speaking`|none|The avatar's presence dot; it also names the avatar.|
+
+Stories: `kit-profile-cover--covers`, `kit-profile-cover--covers-light`,
+`kit-profile-cover--covers-tinted`.
+
 ## MediaTile
 
 A 16:9 rounded box for one participant's video, a shared screen, or, when they

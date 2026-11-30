@@ -4,10 +4,10 @@
  * call the mic and deafen STATE as status (an icon and words, no buttons: the call controls live on the
  * call bar at every width). The state comes from the call bar model, the one model both shells read, so
  * push-to-talk, server mute and a missing SPEAK permission read as they do on the classic bar.
- * The account menu at its end (a "more" button): Settings and Your profile (the classic screens), and Sign
+ * The account menu at its end (a "more" button): Settings, Your profile (your profile Sheet), and Sign
  * out…, asked first (the frame's sign-out question, `../signOutConfirm`).
  */
-import { startTransition, useRef, useState, type JSX } from 'react';
+import { startTransition, useContext, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, Card, Icon, IconButton, Menu, Skeleton, Stack, Text, personColour, type MenuEntry } from '../../../../kit';
 import { useSignOutRequest } from '../signOutRequest';
@@ -16,6 +16,7 @@ import { callFromModel, callState } from './lines';
 import { useConnectionState } from '../../../../data/connection';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { UserProfileContext } from '../../../../contexts/UserProfileContext';
 
 /** Your mic in the call, as status. */
 export type UserCardMic = 'on' | 'muted' | 'serverMuted' | 'blocked' | 'pushToTalk';
@@ -137,6 +138,7 @@ export function UserCardConnected(): JSX.Element {
   const model = useCallBarModel(false);
   const { blobUrl } = useAuthenticatedImage(user?.avatarUrl ?? null);
   const requestSignOut = useSignOutRequest();
+  const openProfile = useContext(UserProfileContext)?.openProfile;
 
   // While a join runs the card says so (the model already names the room being joined).
   const line = model ? `${model.phase === 'connecting' ? 'Joining' : 'In'} ${model.place.name}` : (user?.status ?? null);
@@ -149,7 +151,8 @@ export function UserCardConnected(): JSX.Element {
       line={line || null}
       call={model ? callFromModel(model) : null}
       onSettings={() => startTransition(() => navigate('/settings'))}
-      onProfile={() => startTransition(() => navigate('/profile'))}
+      // Your own profile Sheet (#848 C4, U2), with Edit profile; the old shell's dialog only where there is no Lounge provider.
+      onProfile={() => (user && openProfile ? openProfile(user.id) : startTransition(() => navigate('/profile')))}
       onSignOut={requestSignOut}
     />
   );

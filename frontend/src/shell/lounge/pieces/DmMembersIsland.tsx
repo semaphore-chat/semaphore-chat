@@ -1,7 +1,7 @@
 /**
- * A conversation's right content (C4 I2b): the other person (a 1:1) or the group's members. The 1:1 card reuses
- * the members island's pieces — the kit `Avatar` with `personColour` and the authenticated picture — and opens the
- * same profile the channel's rows do (`UserProfileContext`). A group lists its members, with presence, as a keyboard
+ * A conversation's right content (C4 I2b): the other person (a 1:1) or the group's members. A 1:1 shows the other
+ * person's profile itself (`ProfileView`, #848 C4 U2); a group's rows open the same profile Sheet the channel's rows
+ * do (`UserProfileContext`). A group lists its members, with presence, as a keyboard
  * list; the reader's own row says so. A phone gets the same content in a Sheet (the template), and at wide it is the
  * right island.
  *
@@ -9,8 +9,11 @@
  * it lands). A group that cannot be read (403/404) shows the failure, never a made-up list.
  */
 import { useCallback, useContext, useMemo, type JSX } from 'react';
-import { Avatar, Button, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowFocus } from '../../../kit';
+import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowFocus } from '../../../kit';
 import { useBulkPresence } from '../../../data/members';
+import { toPublicProfile, useProfile } from '../../../data/profile';
+import { ProfileActions } from './profile/ProfileActions';
+import { ProfileViewConnected } from './profile/ProfileView';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { useDmGroup } from '../../../hooks/useDmGroup';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
@@ -73,14 +76,7 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
 
   if (!group.isGroup && other !== undefined) {
     return (
-      <OtherPersonCard
-        id={other.id}
-        name={personName(other)}
-        username={other.username}
-        avatarFileId={other.avatarUrl ?? null}
-        online={onlineMap?.[other.id] === true}
-        {...(openProfile ? { onOpenProfile } : {})}
-      />
+      <OtherPersonProfile person={other} online={onlineMap?.[other.id] === true} />
     );
   }
 
@@ -101,40 +97,19 @@ interface Person {
   avatarUrl?: string | null;
 }
 
-interface OtherPersonCardProps {
-  id: string;
-  name: string;
-  username: string;
-  avatarFileId: string | null;
-  online: boolean;
-  onOpenProfile?: (id: string) => void;
-}
-
-/** The 1:1's other person: their picture, name, handle and presence, and the way to their profile. */
-function OtherPersonCard({ id, name, username, avatarFileId, online, onOpenProfile }: OtherPersonCardProps): JSX.Element {
-  const { blobUrl } = useAuthenticatedImage(avatarFileId);
+/**
+ * The 1:1's other person: their profile, as the profile Sheet shows it (Discord's conversation profile panel), with
+ * the friend button. The conversation's own member entry stands in until the full profile loads.
+ */
+function OtherPersonProfile({ person, online }: { person: Person; online: boolean }): JSX.Element {
+  const load = useProfile(person.id);
+  const profile = load.state === 'ready' ? load.profile : toPublicProfile(person);
   return (
-    <Stack gap="lg">
-      <Stack gap="xs">
-        <Text variant="title" as="h2">
-          {name}
-        </Text>
-        <Text variant="meta" tone="secondary">
-          @{username}
-        </Text>
-      </Stack>
-      <Stack gap="sm" align="start">
-        <Avatar name={name} src={blobUrl ?? undefined} colour={personColour(id)} size="xl" presence={online ? 'online' : 'offline'} />
-        <Text variant="body" as="p">
-          {online ? 'Online' : 'Offline'}
-        </Text>
-        {onOpenProfile !== undefined && (
-          <Button variant="soft" onClick={() => onOpenProfile(id)}>
-            View profile
-          </Button>
-        )}
-      </Stack>
-    </Stack>
+    <ProfileViewConnected
+      profile={profile}
+      presence={online ? 'online' : 'offline'}
+      actions={<ProfileActions userId={person.id} own={false} inConversation />}
+    />
   );
 }
 

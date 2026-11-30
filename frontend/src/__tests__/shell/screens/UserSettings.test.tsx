@@ -11,6 +11,7 @@ import { nearestAccent } from '@semaphore-chat/shared';
 import { server } from '../../msw/server';
 import { createAppearanceSettings, renderWithProviders } from '../../test-utils';
 import { KitProvider } from '../../../kit';
+import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ToastRegion } from '../../../kit/display/ToastRegion';
 import { SettingsFrame } from '../../../shell/lounge/frame/SettingsFrame';
 import { userSettingsListScreen, userSettingsSectionScreen } from '../../../shell/lounge/screens/UserSettingsScreen';
@@ -165,7 +166,8 @@ function ClassicProbe(): React.JSX.Element {
 function renderAt(path: string) {
   return renderWithProviders(
     <ThemeProvider>
-      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+      <FileCacheProvider>
+    <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
         <Routes>
           <Route path="/settings" element={<Settings section={false} />} />
           <Route path="/settings/:section" element={<Settings section />} />
@@ -175,6 +177,7 @@ function renderAt(path: string) {
         <ClassicProbe />
         <ToastRegion />
       </KitProvider>
+    </FileCacheProvider>
     </ThemeProvider>,
     { routerProps: { initialEntries: [path] } },
   );
@@ -184,13 +187,13 @@ const nav = () => screen.getByRole('navigation', { name: 'Settings sections' });
 const toast = () => document.querySelector<HTMLElement>('[data-kit-toast-region]');
 
 describe('User settings: the nav', () => {
-  it('lists the sections in the old page’s order, Back first; the list path shows Notifications at wide', async () => {
+  it('lists Profile first, then the old page’s sections, Back first; the list path shows Profile at wide', async () => {
     renderAt('/settings');
-    await screen.findByRole('switch', { name: /Desktop notifications/ });
+    await screen.findByRole('textbox', { name: /Display name/ });
     const rows = within(nav()).getAllByRole('button').map((row) => row.textContent);
     expect(rows[0]).toContain('Back');
-    expect(rows.slice(1)).toEqual(['Notifications', 'Voice & video', 'Appearance', 'Privacy', 'Sessions']);
-    expect(within(nav()).getByRole('button', { name: /^Notifications/ })).toHaveAttribute('aria-current');
+    expect(rows.slice(1)).toEqual(['Profile', 'Notifications', 'Voice & video', 'Appearance', 'Privacy', 'Sessions']);
+    expect(within(nav()).getByRole('button', { name: /^Profile/ })).toHaveAttribute('aria-current');
   });
 
   it('a row opens its section, Voice & video included', async () => {
@@ -207,7 +210,7 @@ describe('User settings: the nav', () => {
     const { loadRemoteContent: _omit, ...old } = createAppearanceSettings();
     appearance = old;
     renderAt('/settings/privacy');
-    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Profile', level: 2 })).toBeInTheDocument();
     await waitFor(() => expect(within(nav()).queryByRole('button', { name: /^Privacy/ })).toBeNull());
   });
 

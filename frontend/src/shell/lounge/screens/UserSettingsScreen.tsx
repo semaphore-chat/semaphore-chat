@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { usePrivacySettings } from '../../../data/privacySettings';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
+import { ProfileSection } from './settings/ProfileSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { VoiceVideoSection } from './settings/VoiceVideoSection';
 import { AppearanceSection } from './settings/AppearanceSection';
@@ -86,6 +87,8 @@ function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
   const { supported: privacy } = usePrivacySettings();
   const section = sectionFor(params.section, privacy);
   switch (section.id) {
+    case 'profile':
+      return <ProfileSection />;
     case 'notifications':
       return <NotificationsSection />;
     case 'voice':

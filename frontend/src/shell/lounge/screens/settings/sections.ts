@@ -6,7 +6,7 @@ import { USER_SETTINGS_PATH } from '../../../loungeRoutes';
 
 export { USER_SETTINGS_PATH };
 
-export type UserSettingsSectionId = 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions';
+export type UserSettingsSectionId = 'profile' | 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions';
 
 export interface UserSettingsSection {
   readonly id: UserSettingsSectionId;
@@ -14,10 +14,11 @@ export interface UserSettingsSection {
 }
 
 /**
- * In the nav's order, the old Settings page's. Privacy is left out on a server without the setting
+ * In the nav's order, the old Settings page's, after Profile (first, as Discord's; #848 C4, U2). Privacy is left out on a server without the setting
  * (`usePrivacySettings().supported`).
  */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
+  { id: 'profile', name: 'Profile' },
   { id: 'notifications', name: 'Notifications' },
   { id: 'voice', name: 'Voice & video' },
   { id: 'appearance', name: 'Appearance' },

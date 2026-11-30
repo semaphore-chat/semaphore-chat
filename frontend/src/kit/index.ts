@@ -37,6 +37,8 @@ export { Avatar } from './display/Avatar';
 export type { AvatarProps, AvatarSize, Presence } from './display/Avatar';
 export { AvatarStack } from './display/AvatarStack';
 export type { AvatarStackProps } from './display/AvatarStack';
+export { ProfileCover } from './display/ProfileCover';
+export type { ProfileCoverProps } from './display/ProfileCover';
 export { MediaTile } from './display/MediaTile';
 export type { MediaTileControl, MediaTileProps, MediaTileStatus } from './display/MediaTile';
 export { Badge } from './display/Badge';
