@@ -33,6 +33,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -135,8 +136,8 @@ class DeviceVoiceTest {
             compose.waitUntil(DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
-            // It stays subscribed: nothing in the engine may unsubscribe a tile that is on screen
-            // (every subscribe call is also a message to the server), so check for a while.
+            // It stays subscribed: the room auto-subscribes and nothing in the engine unsubscribes,
+            // so a track on screen must not lose its subscription; check for a while.
             val stable = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
             while (System.currentTimeMillis() < stable) {
                 assertTrue(
@@ -209,6 +210,18 @@ class DeviceVoiceTest {
                 if (!off) Thread.sleep(250)
             }
             assertTrue("LiveKit sees our camera muted or gone after turning it off", off)
+            // Core's own report drops it too: the server's muted flag was true even before the fix,
+            // so only this catches a last frame kept on our own tile.
+            val reportDeadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            while (System.currentTimeMillis() < reportDeadline &&
+                core.voice().participants.first { it.isSelf }.camera != null
+            ) {
+                Thread.sleep(250)
+            }
+            assertNull(
+                "core's report has no camera for us after it is turned off",
+                core.voice().participants.first { it.isSelf }.camera,
+            )
         } finally {
             leaveAndClose(scenario)
         }

@@ -351,10 +351,11 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * Subscribes a demanded track that is not subscribed yet. An undemanded track is left as it
-     * is, as the desktop engine does: its renderer is detached when its tile is off screen, and
-     * adaptive stream pauses a track with no renderer, so it costs no downlink and no decode.
-     * Unsubscribing it would be a round trip each way for nothing.
+     * The room connects with autoSubscribe, so every remote video track is already subscribed.
+     * The demands decide which tiles attach a renderer; adaptive stream pauses every track with
+     * no renderer at the SFU, so it costs no downlink and no decode. Nothing is unsubscribed, as
+     * on the desktop engine: that would be a round trip each way for nothing. The subscribe call
+     * below is only a guard for a demanded track that somehow is not subscribed.
      *
      * Runs only when the demands or the set of video tracks changed: every subscribe sends the
      * server an update, so it must not repeat for a speaker event. Tracks that arrive late are a
