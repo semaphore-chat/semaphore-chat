@@ -87,6 +87,9 @@ fun ComposerField(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
     onAttach: (() -> Unit)? = null,
+    /** With it, an emoji button before Send opens the picker; [emojiOpen] says it is open (the button is then on, and closes it). */
+    onEmoji: (() -> Unit)? = null,
+    emojiOpen: Boolean = false,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -124,6 +127,14 @@ fun ComposerField(
                 ),
                 interactionSource = interaction,
                 modifier = Modifier.fillMaxWidth().testTag(ComposerText.FIELD_TAG).semantics { contentDescription = placeholder },
+            )
+        }
+        onEmoji?.let {
+            IconButton(
+                Icons.Smile,
+                label = EmojiPickerText.ADD_EMOJI,
+                onClick = it,
+                selected = emojiOpen,
             )
         }
         IconButton(

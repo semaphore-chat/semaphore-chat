@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import androidx.compose.foundation.lazy.LazyListState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
@@ -141,7 +142,13 @@ fun attachmentModel(view: AttachmentView, rules: ChatRules): AttachmentModel {
 }
 
 /** Core's row as the chat screen draws it. [reactionLabel] names a built-in reaction in words. */
-fun chatMessage(row: MessageRow, meId: String?, rules: ChatRules, reactionLabel: (String) -> String = { it }): ChatMessage {
+fun chatMessage(
+    row: MessageRow,
+    meId: String?,
+    rules: ChatRules,
+    reactionLabel: (String) -> String = { it },
+    customEmoji: (String) -> CustomEmojiRef? = { null },
+): ChatMessage {
     val mentionsMe = !row.mine && row.segs.any { seg ->
         when (val kind = seg.kind) {
             is SegKind.UserMention -> kind.userId == meId
@@ -183,19 +190,32 @@ fun chatMessage(row: MessageRow, meId: String?, rules: ChatRules, reactionLabel:
         mine = row.mine,
         pinned = row.pinned,
         copyText = row.display,
-        reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji)) },
+        reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
     )
 }
 
-/** Core's reaction as drawn: a community emoji is a placeholder until its image can be drawn. */
-fun reactionModel(view: ReactionView, label: String = view.emoji): ReactionModel {
-    val custom = view.customEmojiId != null || view.emoji.startsWith("custom:")
+/** A community emoji as a reaction draws it: its name and the file its image loads from. */
+data class CustomEmojiRef(val name: String, val fileId: String)
+
+/** The community emoji a reaction is, by its id (`customEmojiId`, else the `custom:<id>` key), or null for a built-in one. */
+fun customEmojiId(view: ReactionView): String? =
+    view.customEmojiId ?: view.emoji.takeIf { it.startsWith("custom:") }?.removePrefix("custom:")
+
+/**
+ * Core's reaction as drawn. A community emoji is drawn as its image when [customEmoji] knows it
+ * (the community's emoji list has loaded and still has it), else as the unknown-emoji
+ * placeholder, as the web does.
+ */
+fun reactionModel(view: ReactionView, label: String = view.emoji, customEmoji: (String) -> CustomEmojiRef? = { null }): ReactionModel {
+    val id = customEmojiId(view) ?: return ReactionModel(key = view.emoji, emoji = view.emoji, label = label, count = view.count.toInt(), mine = view.me)
+    val known = customEmoji(id)
     return ReactionModel(
         key = view.emoji,
-        emoji = if (custom) ReactionText.CUSTOM_EMOJI else view.emoji,
-        label = if (custom) ReactionText.CUSTOM_LABEL else label,
+        emoji = ReactionText.CUSTOM_EMOJI,
+        label = known?.name ?: ReactionText.CUSTOM_LABEL,
         count = view.count.toInt(),
         mine = view.me,
+        customFileId = known?.fileId,
     )
 }
 
@@ -208,6 +228,7 @@ fun reactionModel(view: ReactionView, label: String = view.emoji): ReactionModel
 class RowMapper(
     private val rules: ChatRules,
     private val reactionLabel: (String) -> String = { it },
+    private val customEmoji: (String) -> CustomEmojiRef? = { null },
 ) {
     private val cache = HashMap<Long, Pair<MessageRow, ChatMessage>>()
 
@@ -218,6 +239,9 @@ class RowMapper(
         }
     }
 
+    /** Forgets every mapped message: what they were drawn from (the community's emoji) changed. */
+    fun forget() = cache.clear()
+
     fun map(rows: List<MessageRow>, meId: String?): List<ChatMessage> {
         val seen = HashSet<Long>(rows.size)
         val mapped = rows.map { row ->
@@ -226,7 +250,7 @@ class RowMapper(
             if (cached != null && cached.first == row) {
                 cached.second
             } else {
-                chatMessage(row, meId, rules, reactionLabel).also { cache[row.seq] = row to it }
+                chatMessage(row, meId, rules, reactionLabel, customEmoji).also { cache[row.seq] = row to it }
             }
         }
         cache.keys.retainAll(seen)
@@ -267,7 +291,13 @@ class ConversationStore(
     private var mapped: List<ChatMessage> = emptyList()
     /** Names for built-in reactions, read from core's emoji labels once per emoji. Under [lock]. */
     private val reactionNames = HashMap<String, String>()
-    private val mapper = RowMapper(rules, ::reactionName)
+    private val mapper = RowMapper(rules, ::reactionName, ::customEmoji)
+    /** The community's emoji by id, read from core once and again when it says they changed. Under [lock]; null: not read. */
+    private var customEmojis: Map<String, CustomEmojiRef>? = null
+    private val emojiVersion = MutableStateFlow(0)
+
+    /** The emoji picker's data for this conversation's community (built-ins only in a DM). */
+    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion) }
     private var face: ChatFace = ChatFace.Loading
     private var opening = false
     private var loadingOlder = false
@@ -319,7 +349,29 @@ class ConversationStore(
     fun refresh(connection: ConnectionState, views: Set<ViewKey> = emptySet(), requested: Boolean = false) = synchronized(lock) {
         this.connection = connection
         if (requested || rightsViewsChanged(views)) cachedRights = readRights()
+        if (emojiViewsChanged(views)) {
+            // Custom emoji reactions drawn before the list arrived are drawn again with their images.
+            customEmojis = null
+            mapper.forget()
+            mapped = mapper.map(rows, meId)
+            emojiVersion.value++
+        }
         publish()
+    }
+
+    /** Whether [views] say the community's emoji changed (core: `Mentionables` says when to read them again). */
+    private fun emojiViewsChanged(views: Set<ViewKey>): Boolean {
+        val community = communityId ?: return false
+        return views.any { it is ViewKey.Mentionables && it.communityId == community }
+    }
+
+    /** A community emoji by id, from the list core holds. Under [lock]. */
+    private fun customEmoji(id: String): CustomEmojiRef? {
+        val community = communityId ?: return null
+        val known = customEmojis ?: runCatching {
+            core.searchEmoji("", community).filterIsInstance<EmojiHit.Custom>().associate { it.id to CustomEmojiRef(it.name, it.fileId) }
+        }.getOrDefault(emptyMap()).also { customEmojis = it }
+        return known[id]
     }
 
     /** Whether [views] changed what [readRights] reads: the community's channels or this channel's moderation. */
@@ -597,7 +649,7 @@ class ConversationStore(
             messageId,
             ordered.map { reaction ->
                 val users = core.reactionUsers(messageId, reaction.emoji)
-                val shown = reactionModel(reaction, reactionName(reaction.emoji))
+                val shown = reactionModel(reaction, reactionName(reaction.emoji), ::customEmoji)
                 ReactionPeopleGroup(
                     key = reaction.emoji,
                     emoji = shown.emoji,
@@ -605,6 +657,7 @@ class ConversationStore(
                     count = shown.count,
                     people = users.users.map { ReactionPerson(it.id, nameOf(it)) },
                     more = users.more.toInt(),
+                    customFileId = shown.customFileId,
                 )
             },
         )
