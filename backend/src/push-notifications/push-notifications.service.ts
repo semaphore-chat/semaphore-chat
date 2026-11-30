@@ -38,6 +38,19 @@ const ACTION_TOKEN_KEY_INFO = 'semaphore-push-action-v1';
 
 const ACTION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
+/**
+ * Domain-separation string for the key that signs DM call decline tokens.
+ * A separate key means a mark-read token can never pass as a decline token,
+ * or the other way round.
+ */
+const DM_DECLINE_TOKEN_KEY_INFO = 'semaphore-push-dm-decline-v1';
+
+/** A decline button is only useful while the call rings (30 s). */
+export const DM_DECLINE_TOKEN_TTL_SECONDS = 60;
+
+/** What a push lives for at the push service when the caller sets nothing. */
+const DEFAULT_PUSH_TTL_SECONDS = 60 * 60 * 24;
+
 /** Browsers' push endpoints are far shorter; the column has no other limit. */
 const MAX_ENDPOINT_LENGTH = 2048;
 
@@ -115,6 +128,25 @@ interface ActionTokenPayload {
   u: string;
   n: string;
   exp: number;
+}
+
+interface DmDeclineTokenPayload {
+  u: string;
+  /** The DM group */
+  g: string;
+  /** The call's id (VoicePresenceService.getDmCallId) */
+  c: string;
+  exp: number;
+}
+
+/** Options for one send. */
+export interface PushSendOptions {
+  urgency?: PushUrgency;
+  /**
+   * How long the push service keeps the message for an offline device
+   * (RFC 8030 TTL). Defaults to 24 hours.
+   */
+  ttlSeconds?: number;
 }
 
 export interface PushNotificationPayload {
@@ -436,7 +468,7 @@ export class PushNotificationsService implements OnModuleInit {
   async sendToUser(
     userId: string,
     payload: PushNotificationPayload,
-    options: { urgency?: PushUrgency } = {},
+    options: PushSendOptions = {},
   ): Promise<{ sent: number; failed: number }> {
     if (!this.isConfigured) {
       this.logger.debug('Push notifications not configured, skipping');
@@ -461,7 +493,12 @@ export class PushNotificationsService implements OnModuleInit {
       const chunk = subscriptions.slice(start, start + SEND_CHUNK_SIZE);
       const results = await Promise.allSettled(
         chunk.map((sub) =>
-          this.sendToSubscription(sub, payload, options.urgency ?? 'normal'),
+          this.sendToSubscription(
+            sub,
+            payload,
+            options.urgency ?? 'normal',
+            options.ttlSeconds ?? DEFAULT_PUSH_TTL_SECONDS,
+          ),
         ),
       );
 
@@ -496,6 +533,7 @@ export class PushNotificationsService implements OnModuleInit {
     subscription: PushSubscription,
     payload: PushNotificationPayload,
     urgency: PushUrgency,
+    ttlSeconds: number,
   ): Promise<void> {
     // Rows from before endpoints were validated, or on a port no longer
     // listed in PUSH_PRIVATE_HOSTS: drop them like a dead subscription
@@ -520,7 +558,7 @@ export class PushNotificationsService implements OnModuleInit {
       },
       JSON.stringify(payload),
       {
-        TTL: 60 * 60 * 24, // 24 hours
+        TTL: ttlSeconds,
         urgency,
         // RFC 8291, which every current push service and UnifiedPush's
         // connector decrypt. Explicit rather than the library's default.
@@ -551,56 +589,43 @@ export class PushNotificationsService implements OnModuleInit {
   }
 
   /**
-   * Derive the HMAC signing key for push action tokens from JWT_SECRET.
-   * Computed lazily (not cached at construction time) so it always reflects
-   * the current config, even if JWT_SECRET is loaded after this service is
-   * constructed.
+   * Derive an HMAC signing key from JWT_SECRET for one kind of push token,
+   * named by its domain-separation string. Computed lazily (not cached at
+   * construction time) so it always reflects the current config, even if
+   * JWT_SECRET is loaded after this service is constructed.
    */
-  private getActionTokenKey(): Buffer | null {
+  private getTokenKey(keyInfo: string): Buffer | null {
     const jwtSecret = this.configService.get<string>('JWT_SECRET');
     if (!jwtSecret) {
       return null;
     }
-    return createHmac('sha256', jwtSecret)
-      .update(ACTION_TOKEN_KEY_INFO)
-      .digest();
+    return createHmac('sha256', jwtSecret).update(keyInfo).digest();
   }
 
-  /**
-   * Create a signed, scoped action token that authorizes marking a single
-   * notification as read from an unauthenticated push-notification action
-   * button. Not single-use — see design doc for rationale.
-   */
-  createActionToken(userId: string, notificationId: string): string | null {
-    const key = this.getActionTokenKey();
+  /** `<base64url JSON>.<base64url HMAC>` under the key for `keyInfo`. */
+  private signToken(keyInfo: string, payload: object): string | null {
+    const key = this.getTokenKey(keyInfo);
     if (!key) {
       return null;
     }
-
-    const payload: ActionTokenPayload = {
-      u: userId,
-      n: notificationId,
-      exp: Math.floor(Date.now() / 1000) + ACTION_TOKEN_TTL_SECONDS,
-    };
-
     const payloadB64 = Buffer.from(JSON.stringify(payload)).toString(
       'base64url',
     );
     const signature = createHmac('sha256', key)
       .update(payloadB64)
       .digest('base64url');
-
     return `${payloadB64}.${signature}`;
   }
 
   /**
-   * Verify a push action token. Never throws — returns null for any
-   * malformed, tampered, or expired token.
+   * The payload of a token signed under `keyInfo` whose `exp` (seconds) is
+   * still ahead, or null. Never throws.
    */
-  verifyActionToken(
+  private verifyToken(
+    keyInfo: string,
     token: string,
-  ): { userId: string; notificationId: string } | null {
-    const key = this.getActionTokenKey();
+  ): Record<string, unknown> | null {
+    const key = this.getTokenKey(keyInfo);
     if (!key) {
       return null;
     }
@@ -624,29 +649,93 @@ export class PushNotificationsService implements OnModuleInit {
       return null;
     }
 
-    let payload: ActionTokenPayload;
+    let payload: unknown;
     try {
       payload = JSON.parse(
         Buffer.from(payloadB64, 'base64url').toString('utf8'),
-      ) as ActionTokenPayload;
+      );
     } catch {
       return null;
     }
 
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return null;
+    }
+    const claims = payload as Record<string, unknown>;
     if (
-      !payload ||
-      typeof payload.u !== 'string' ||
-      typeof payload.n !== 'string' ||
-      typeof payload.exp !== 'number'
+      typeof claims.exp !== 'number' ||
+      claims.exp <= Math.floor(Date.now() / 1000)
     ) {
       return null;
     }
+    return claims;
+  }
 
-    if (payload.exp <= Math.floor(Date.now() / 1000)) {
+  /**
+   * Create a signed, scoped action token that authorizes marking a single
+   * notification as read from an unauthenticated push-notification action
+   * button. Not single-use — see design doc for rationale.
+   */
+  createActionToken(userId: string, notificationId: string): string | null {
+    const payload: ActionTokenPayload = {
+      u: userId,
+      n: notificationId,
+      exp: Math.floor(Date.now() / 1000) + ACTION_TOKEN_TTL_SECONDS,
+    };
+    return this.signToken(ACTION_TOKEN_KEY_INFO, payload);
+  }
+
+  /**
+   * Verify a push action token. Never throws — returns null for any
+   * malformed, tampered, or expired token.
+   */
+  verifyActionToken(
+    token: string,
+  ): { userId: string; notificationId: string } | null {
+    const claims = this.verifyToken(ACTION_TOKEN_KEY_INFO, token);
+    if (
+      !claims ||
+      typeof claims.u !== 'string' ||
+      typeof claims.n !== 'string'
+    ) {
       return null;
     }
+    return { userId: claims.u, notificationId: claims.n };
+  }
 
-    return { userId: payload.u, notificationId: payload.n };
+  /**
+   * A token that lets the service worker's Decline button decline one DM
+   * call for one user without a session: bound to the call's id, so it
+   * cannot decline a later call in the same DM, and short-lived.
+   */
+  createDmDeclineToken(
+    userId: string,
+    dmGroupId: string,
+    callId: string,
+  ): string | null {
+    const payload: DmDeclineTokenPayload = {
+      u: userId,
+      g: dmGroupId,
+      c: callId,
+      exp: Math.floor(Date.now() / 1000) + DM_DECLINE_TOKEN_TTL_SECONDS,
+    };
+    return this.signToken(DM_DECLINE_TOKEN_KEY_INFO, payload);
+  }
+
+  /** The claims of a valid DM decline token, or null. Never throws. */
+  verifyDmDeclineToken(
+    token: string,
+  ): { userId: string; dmGroupId: string; callId: string } | null {
+    const claims = this.verifyToken(DM_DECLINE_TOKEN_KEY_INFO, token);
+    if (
+      !claims ||
+      typeof claims.u !== 'string' ||
+      typeof claims.g !== 'string' ||
+      typeof claims.c !== 'string'
+    ) {
+      return null;
+    }
+    return { userId: claims.u, dmGroupId: claims.g, callId: claims.c };
   }
 
   /**

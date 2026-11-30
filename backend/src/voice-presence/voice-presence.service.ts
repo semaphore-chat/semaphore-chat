@@ -19,7 +19,18 @@ import {
   VOICE_USER_LEFT,
   VoiceUserLeftEvent,
 } from '@/common/events/voice-presence.events';
+import {
+  DM_CALL_ANSWERED,
+  DM_CALL_DECLINED,
+  DM_CALL_ENDED,
+  DM_CALL_STARTED,
+  DmCallAnsweredEvent,
+  DmCallDeclinedEvent,
+  DmCallEndedEvent,
+  DmCallStartedEvent,
+} from '@/common/events/dm-call.events';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
+import { randomUUID } from 'node:crypto';
 import { RoomName } from '@/common/utils/room-name.util';
 
 /**
@@ -86,6 +97,13 @@ export class VoicePresenceService {
     'dm_voice_presence:user_dms';
   private readonly DM_VOICE_PRESENCE_DECLINES_PREFIX =
     'dm_voice_presence:declines';
+  private readonly DM_VOICE_CALL_ID_PREFIX = 'dm_voice_presence:call_id';
+  /**
+   * How long a call's id is kept: longer than a push decline token lives
+   * (60 s), so a token for this call stays checkable, and a new call
+   * overwrites it.
+   */
+  private readonly DM_VOICE_CALL_ID_TTL = 120;
   private readonly VOICE_PRESENCE_TTL = 90; // 90 seconds (3 missed heartbeats at 30s interval)
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
@@ -758,8 +776,19 @@ export class VoicePresenceService {
     const isFirstUser = addedToCall && memberCount === 1;
 
     if (isFirstUser) {
-      // A new call: any decline left over from a previous one is void
-      await this.redis.del(this.dmDeclinesKey(dmGroupId));
+      // A new call: any decline left over from a previous one is void, and
+      // it gets its own id (push decline tokens are bound to it)
+      const callId = randomUUID();
+      await this.redis
+        .multi()
+        .del(this.dmDeclinesKey(dmGroupId))
+        .set(
+          this.dmCallIdKey(dmGroupId),
+          callId,
+          'EX',
+          this.DM_VOICE_CALL_ID_TTL,
+        )
+        .exec();
 
       // First user joining - emit "call started" event
       this.websocketService.sendToRoom(
@@ -776,6 +805,16 @@ export class VoicePresenceService {
           },
         },
       );
+      this.eventEmitter.emit(DM_CALL_STARTED, {
+        dmGroupId,
+        callId,
+        startedAt: Date.now(),
+        starter: {
+          id: user.id,
+          username: user.username,
+          displayName: user.displayName,
+        },
+      } satisfies DmCallStartedEvent);
       this.logger.log(
         `[Webhook] User ${userId} started DM voice call in ${dmGroupId}`,
       );
@@ -789,6 +828,12 @@ export class VoicePresenceService {
           user: toWireVoiceUser(voiceUser),
         },
       );
+      if (addedToCall) {
+        this.eventEmitter.emit(DM_CALL_ANSWERED, {
+          dmGroupId,
+          userId,
+        } satisfies DmCallAnsweredEvent);
+      }
       this.logger.log(
         `[Webhook] User ${userId} joined DM voice call ${dmGroupId}`,
       );
@@ -1051,10 +1096,26 @@ export class VoicePresenceService {
       ServerEvents.DM_VOICE_CALL_DECLINED,
       { dmGroupId, userId, isGroup: group?.isGroup ?? true },
     );
+    this.eventEmitter.emit(DM_CALL_DECLINED, {
+      dmGroupId,
+      userId,
+    } satisfies DmCallDeclinedEvent);
 
     this.logger.log(
       `User ${userId} declined the DM voice call in ${dmGroupId}`,
     );
+  }
+
+  /**
+   * The id of the DM call that is ringing now, or null when none started in
+   * the last DM_VOICE_CALL_ID_TTL seconds.
+   */
+  async getDmCallId(dmGroupId: string): Promise<string | null> {
+    return this.redis.get(this.dmCallIdKey(dmGroupId));
+  }
+
+  private dmCallIdKey(dmGroupId: string): string {
+    return `${this.DM_VOICE_CALL_ID_PREFIX}:${dmGroupId}`;
   }
 
   /** Where this call's declines are remembered (a Redis set of user ids). */
@@ -1077,12 +1138,18 @@ export class VoicePresenceService {
   ): Promise<void> {
     if (removed !== 1 || remaining !== 0) return;
 
-    await this.redis.del(this.dmDeclinesKey(dmGroupId));
+    await this.redis.del(
+      this.dmDeclinesKey(dmGroupId),
+      this.dmCallIdKey(dmGroupId),
+    );
     this.websocketService.sendToRoom(
       RoomName.dmGroup(dmGroupId),
       ServerEvents.DM_VOICE_CALL_ENDED,
       { dmGroupId },
     );
+    this.eventEmitter.emit(DM_CALL_ENDED, {
+      dmGroupId,
+    } satisfies DmCallEndedEvent);
     this.logger.log(`DM voice call ${dmGroupId} ended`);
   }
 

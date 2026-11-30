@@ -12,6 +12,12 @@ import { LivekitService } from '@/livekit/livekit.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { VOICE_USER_LEFT } from '@/common/events/voice-presence.events';
+import {
+  DM_CALL_ANSWERED,
+  DM_CALL_DECLINED,
+  DM_CALL_ENDED,
+  DM_CALL_STARTED,
+} from '@/common/events/dm-call.events';
 
 describe('VoicePresenceService', () => {
   let service: VoicePresenceService;
@@ -1067,10 +1073,14 @@ describe('VoicePresenceService', () => {
         ServerEvents.DM_VOICE_CALL_ENDED,
         { dmGroupId },
       );
-      // The call's declines die with it
+      // The call's declines and its id die with it
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
+        `dm_voice_presence:call_id:${dmGroupId}`,
       );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+      });
     });
 
     it('announces the call ended once, not on every later leave', async () => {
@@ -1199,6 +1209,10 @@ describe('VoicePresenceService', () => {
         ServerEvents.DM_VOICE_CALL_DECLINED,
         { dmGroupId, userId: guest, isGroup: false },
       );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_DECLINED, {
+        dmGroupId,
+        userId: guest,
+      });
     });
 
     it.each([
@@ -1408,6 +1422,80 @@ describe('VoicePresenceService', () => {
       });
     });
 
+    it('gives a new DM call an id and tells the push side it started', async () => {
+      const dmGroupId = 'dm-push';
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: dmGroupId,
+      });
+      mockRedis.get.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
+
+      await service.handleWebhookParticipantJoined(dmGroupId, mockUser.id);
+
+      const idWrite = mockMulti.set.mock.calls.find(
+        ([key]) => key === `dm_voice_presence:call_id:${dmGroupId}`,
+      );
+      expect(idWrite).toEqual([
+        `dm_voice_presence:call_id:${dmGroupId}`,
+        expect.any(String),
+        'EX',
+        120,
+      ]);
+      expect(mockMulti.del).toHaveBeenCalledWith(
+        `dm_voice_presence:declines:${dmGroupId}`,
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_STARTED, {
+        dmGroupId,
+        callId: idWrite![1],
+        startedAt: expect.any(Number),
+        starter: {
+          id: mockUser.id,
+          username: mockUser.username,
+          displayName: mockUser.displayName,
+        },
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        DM_CALL_ANSWERED,
+        expect.anything(),
+      );
+    });
+
+    it('tells the push side when a second member joins the DM call', async () => {
+      const dmGroupId = 'dm-push';
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: dmGroupId,
+      });
+      mockRedis.get.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
+      // SET, SADD members (added), SADD user DMs, SCARD -> two in the call
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 'OK'],
+        [null, 1],
+        [null, 1],
+        [null, 2],
+      ]);
+
+      await service.handleWebhookParticipantJoined(dmGroupId, mockUser.id);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ANSWERED, {
+        dmGroupId,
+        userId: mockUser.id,
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        DM_CALL_STARTED,
+        expect.anything(),
+      );
+    });
+
+    it('reads the ringing call id back', async () => {
+      mockRedis.get.mockResolvedValue('call-7');
+
+      await expect(service.getDmCallId('dm-push')).resolves.toBe('call-7');
+      expect(mockRedis.get).toHaveBeenCalledWith(
+        'dm_voice_presence:call_id:dm-push',
+      );
+    });
+
     it('announces the DM call only once when two users join at the same time', async () => {
       const dmGroupId = 'dm-race';
       const users: Record<string, typeof mockUser> = {
@@ -1455,6 +1543,11 @@ describe('VoicePresenceService', () => {
         });
         chain.scard.mockImplementation(() => {
           ops.push(() => [null, members.size]);
+          return chain;
+        });
+        // A new call clears its declines and stores its id
+        chain.del.mockImplementation(() => {
+          ops.push(() => [null, 0]);
           return chain;
         });
         chain.exec.mockImplementation(() => {
@@ -1828,7 +1921,11 @@ describe('VoicePresenceService', () => {
       ]);
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
+        `dm_voice_presence:call_id:${dmGroupId}`,
       );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+      });
     });
   });
 });
