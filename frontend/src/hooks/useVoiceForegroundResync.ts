@@ -34,7 +34,7 @@ interface ResyncActions {
     isPrivate: boolean,
     createdAt: string,
     options?: ResyncJoinOptions,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   joinDmVoice: (dmGroupId: string, dmGroupName: string, options?: ResyncJoinOptions) => Promise<void>;
   /** End the call without a hang-up and record why (no REST leave). */
   endVoiceSession: (reason: VoiceEndReason, error?: string | null) => Promise<void>;

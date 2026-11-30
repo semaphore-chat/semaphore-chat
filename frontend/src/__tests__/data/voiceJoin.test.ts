@@ -85,4 +85,12 @@ describe('the pending join', () => {
     await expect(result.current(channel)).resolves.toBe('failed');
     expect(getPendingVoiceJoin()).toBeNull();
   });
+
+  it("is busy, not joined, when another join path already holds the single slot", async () => {
+    // handleJoinVoiceChannel reports false when it could not claim the slot (Retry, a recovery, a classic join).
+    m.joinVoiceChannel.mockResolvedValue(false);
+    const { result } = renderHook(() => useJoinVoiceRoom());
+    await expect(result.current(channel)).resolves.toBe('busy');
+    expect(getPendingVoiceJoin()).toBeNull();
+  });
 });

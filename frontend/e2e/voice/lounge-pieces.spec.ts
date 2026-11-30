@@ -140,15 +140,18 @@ async function testCommunityId(p: Participant): Promise<string> {
   return community!.id;
 }
 /**
- * Samples whether a stage join control ("Join room", "Join muted", "Listen in") is enabled, every 20 ms, until
- * stopped. The cards' own Join is not one of them (it reads "Join <room>"): the stage's pre-join is what must never
- * flash an enabled Join while a join runs.
+ * Samples whether a stage join control ("Join room", "Join muted", "Listen in") is enabled, every 20 ms, from the
+ * card's own Join press (armed by a capture-phase click on "Join <room>") until stopped. The cards' own Join is not
+ * one of them: the stage's pre-join is what must never flash an enabled Join while a join runs, and nothing before
+ * the press can belong to this join (the previous screen's pre-join may still be up).
  */
 async function startEnabledJoinSampler(page: Page): Promise<void> {
   await page.evaluate(() => {
     const stageNames = /^(Join room|Join muted|Listen in)$/;
     const samples: boolean[] = [];
+    let armed = false;
     const sample = () => {
+      if (!armed) return;
       for (const button of document.querySelectorAll<HTMLButtonElement>('button')) {
         if (stageNames.test((button.textContent ?? '').trim()) && !button.disabled) {
           samples.push(true);
@@ -157,7 +160,13 @@ async function startEnabledJoinSampler(page: Page): Promise<void> {
       }
       samples.push(false);
     };
-    sample();
+    document.addEventListener(
+      'click',
+      (e) => {
+        if ((e.target as Element).closest('button[aria-label^="Join "]')) armed = true;
+      },
+      { capture: true },
+    );
     const timer = setInterval(sample, 20);
     window.__stopJoinSampler = () => {
       clearInterval(timer);
@@ -670,15 +679,22 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const tokens = countTokenRequests(a.page);
 
     const joinFromCard = async (step: string) => {
+      // The previous screen (the last leg's pre-join) is gone before the card is on screen.
+      await expect(a.page.getByTestId('lounge-room-prejoin'), step).toHaveCount(0);
       await startEnabledJoinSampler(a.page);
       await joinButton(a.page, CH).click();
       await expect(a.page, step).toHaveURL(stageUrl(id, roomId), { timeout: 20_000 });
       await expect(roomControls(a.page), step).toBeVisible({ timeout: 20_000 });
-      await expect.poll(() => state(a), { ...POLL, message: `${step}: the join connects` }).toBe('connected');
+      // The call's own controls mean the join is over: sampling stops there, not at LiveKit's connected.
+      await expect(
+        roomControls(a.page).getByRole('button', { name: 'Leave call' }),
+        step,
+      ).toBeVisible({ timeout: 20_000 });
       const samples = await enabledJoinSamples(a.page);
       // Sampling ran across the whole join, and no sample saw an enabled stage Join.
       expect(samples.length, step).toBeGreaterThan(1);
       expect(samples.filter(Boolean), `${step}: an enabled stage Join shown during the join`).toEqual([]);
+      await expect.poll(() => state(a), { ...POLL, message: `${step}: the join connects` }).toBe('connected');
     };
 
     // At 1440, from a text channel's chat.
@@ -695,6 +711,10 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await a.page.setViewportSize(PHONE);
     await goTo(a.page, `/community/${id}`);
     await expect(joinButton(a.page, CH)).toBeVisible({ timeout: 20_000 });
+    // The phone community home is on screen (its heading is the left island's), not the stage that was up before.
+    await expect(
+      shell(a.page).getByRole('heading', { name: 'Test Community', level: 2, exact: true }),
+    ).toBeVisible({ timeout: 20_000 });
     await joinFromCard('from the phone community list');
     expect(tokens.requests, 'one token request for the join from the phone list').toHaveLength(2);
   });

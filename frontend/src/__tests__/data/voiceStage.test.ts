@@ -140,6 +140,10 @@ describe('roomMode', () => {
     expect(roomMode(state(), 'ch-1', false, null)).toBe('prejoin');
   });
 
+  it('a pending join that has connected here is inCall: its controls are live, not a spinner', () => {
+    expect(roomMode(state({ isConnected: true, currentChannelId: 'ch-1' }), 'ch-1', false, 'ch-1')).toBe('inCall');
+  });
+
   it('a DM call is prejoin for this channel', () => {
     expect(
       roomMode(

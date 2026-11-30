@@ -205,7 +205,7 @@ export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): Voice
   };
 }
 
-/** `busy`: a join started from this hook is still running (a double tap). */
+/** `busy`: a join is still running (a double tap, or another join path holds the single slot). */
 export type JoinVoiceRoomOutcome = 'joined' | 'alreadyHere' | 'failed' | 'busy';
 
 /**
@@ -234,8 +234,10 @@ export function useJoinVoiceRoom(): (
       if (getPendingVoiceJoin() !== null) return 'busy';
       setPendingVoiceJoin(channel.id);
       try {
-        await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
-        return 'joined';
+        const started = await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
+        // False: another join path (Retry, a recovery, classic) already held the single slot, so this press
+        // started nothing — 'busy', never 'joined'.
+        return started === false ? 'busy' : 'joined';
       } catch (error) {
         logger.error('Failed to join voice channel:', error);
         playSound(Sounds.error);

@@ -21,6 +21,8 @@ export interface RoomPreJoinProps {
   elsewhere: string | null;
   /** A join from this screen is running. */
   joining: boolean;
+  /** Some other join is running (another room's card, Retry, a recovery): nothing here can start one. */
+  locked?: boolean;
   onJoin(options?: { startMuted?: boolean }): void;
 }
 
@@ -32,21 +34,22 @@ export function RoomPreJoin({
   rejoining,
   elsewhere,
   joining,
+  locked = false,
   onJoin,
 }: RoomPreJoinProps): JSX.Element {
-  const locked = rejoining || joining;
+  const unavailable = rejoining || joining || locked;
   const buttons =
     mode === 'full' ? (
       <>
-        <Button variant="primary" disabled={locked} loading={joining} onClick={() => onJoin()}>
+        <Button variant="primary" disabled={unavailable} loading={joining} onClick={() => onJoin()}>
           Join room
         </Button>
-        <Button variant="soft" disabled={locked} onClick={() => onJoin({ startMuted: true })}>
+        <Button variant="soft" disabled={unavailable} onClick={() => onJoin({ startMuted: true })}>
           Join muted
         </Button>
       </>
     ) : mode === 'listen-only' ? (
-      <Button variant="primary" disabled={locked} loading={joining} onClick={() => onJoin({ startMuted: true })}>
+      <Button variant="primary" disabled={unavailable} loading={joining} onClick={() => onJoin({ startMuted: true })}>
         Listen in
       </Button>
     ) : null;

@@ -10,11 +10,11 @@
  * when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`).
  */
 import { memo, useCallback, useMemo, type JSX } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AvatarStack, Button, Card, Icon, ListRow, Pill, Stack, Text, personColour, useWidthRange } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
-import { usePendingVoiceJoin } from '../../../../data/voiceJoin';
+import { getPendingVoiceJoin, usePendingVoiceJoin } from '../../../../data/voiceJoin';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
@@ -156,20 +156,25 @@ export function VoiceRoomCardConnected({ room, communityId }: VoiceRoomCardConne
   const { can } = useChannelPermissions(communityId, room.id);
   const join = useJoinVoiceRoom();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { state, actions } = useVoiceConnection();
   const { user } = useCurrentUser();
   const pendingJoin = usePendingVoiceJoin();
   const [a, b, c] = useStackSources(people);
 
   const joining = pendingJoin === room.id || (state.isConnecting && state.currentChannelId === room.id);
+  const route = roomRoute(communityId, room.id);
 
   // The card's Join joins and opens the room's stage in the same press: the stage then shows the join
   // (its pending join) and, on a failure, its pre-join with the call slot's notice. A second press is
-  // 'busy' in the shared join; the route is the same, so navigating again changes nothing.
+  // 'busy' in the shared join. A join already running for another room does nothing here: this press
+  // neither joins nor moves you. On the room's own route, arrive is a replace, not a duplicate entry.
   const onJoin = useCallback(() => {
+    const pending = getPendingVoiceJoin();
+    if (pending !== null && pending !== room.id) return;
     void join(room, communityId);
-    navigate(roomRoute(communityId, room.id));
-  }, [join, room, communityId, navigate]);
+    navigate(route, { replace: pathname === route });
+  }, [join, room, communityId, route, pathname, navigate]);
 
   const shown = useMemo(
     () => people.map((p, i) => ({ id: p.id, name: p.name, src: [a, b, c][i] })),

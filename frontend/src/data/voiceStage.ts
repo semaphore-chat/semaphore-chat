@@ -43,7 +43,11 @@ export function roomMode(
   recoveryPending: boolean,
   pendingJoin: string | null = null,
 ): RoomMode {
-  const joining = (state.isConnecting && state.connectingChannelId === channelId) || pendingJoin === channelId;
+  // In this room and connected, the pending join is the one that just connected: it is not joining any more (the
+  // store clears only after presence), so the room is inCall and its controls are live.
+  const connectedHere =
+    state.isConnected && state.contextType === VoiceSessionType.Channel && state.currentChannelId === channelId;
+  const joining = (state.isConnecting && state.connectingChannelId === channelId) || (pendingJoin === channelId && !connectedHere);
   if (joining) return 'joining';
   const inRoom =
     state.contextType === VoiceSessionType.Channel &&

@@ -16,6 +16,7 @@ import { useVoiceStage } from '../../../../data/voiceStage';
 import { useRecoveryPending } from '../../../../data/voiceRecovery';
 import { usePendingVoiceJoin, voiceJoinMode } from '../../../../data/voiceJoin';
 import { useJoinVoiceRoom, useVoiceRoomPeople } from '../../../../data/voiceRoom';
+import { VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import type { Channel } from '../../../../types/channel.type';
@@ -35,9 +36,10 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
   const people = useVoiceRoomPeople(channel);
   const { can } = useChannelPermissions(communityId, channel.id);
   const join = useJoinVoiceRoom();
-  // The shared join's pending state: while it runs, the stage is joining (below) and this pre-join is locked, so
-  // there is never an enabled Join during it.
-  const joining = usePendingVoiceJoin() === channel.id;
+  // The shared join's pending state: while any join runs, this pre-join is locked, so there is never an enabled
+  // Join during it (a join for another room locks this one too).
+  const pendingJoin = usePendingVoiceJoin();
+  const joining = pendingJoin === channel.id;
   const mode = voiceJoinMode({ connect: can('connect'), speak: can('speak') });
   const inCallElsewhere = state.isConnected || state.isConnecting;
   const elsewhere = inCallElsewhere ? state.channelName || state.dmGroupName || null : null;
@@ -58,6 +60,7 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
       rejoining={rejoining}
       elsewhere={elsewhere}
       joining={joining}
+      locked={pendingJoin !== null}
       onJoin={onJoin}
     />
   );
@@ -69,7 +72,11 @@ function Room({ channel, communityId }: { channel: Channel; communityId: string 
   const pendingJoin = usePendingVoiceJoin();
   const mode = roomMode(state, channel.id, recovering, pendingJoin);
   if (mode === 'joining' || mode === 'inCall') {
-    return <ConnectedCall channel={channel} communityId={communityId} joining={pendingJoin === channel.id} />;
+    // In this room, a pending join is the same join that connected: the call is here already, so its controls
+    // replace the spinner as soon as LiveKit connects (the pending store clears later, after presence).
+    const connectedHere =
+      state.isConnected && state.contextType === VoiceSessionType.Channel && state.currentChannelId === channel.id;
+    return <ConnectedCall channel={channel} communityId={communityId} joining={pendingJoin === channel.id && !connectedHere} />;
   }
   return <ConnectedPreJoin channel={channel} communityId={communityId} rejoining={mode === 'rejoining'} />;
 }
