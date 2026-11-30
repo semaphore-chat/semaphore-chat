@@ -21,7 +21,7 @@ import android.view.View
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -208,10 +208,10 @@ class DeviceChatTest {
         compose.onNode(hasContentDescription("React with thumbs up")).performClick()
 
         // The chip under the message, the reader's own, and the sheet closed.
-        val chip = hasContentDescription("\uD83D\uDC4D reaction, 1")
+        val chip = hasContentDescription("thumbs up reaction, 1")
         waitFor(chip, DeviceSignIn.timeoutMs)
         compose.onAllNodes(hasContentDescription("React with thumbs up")).assertCountEquals(0)
-        compose.onNode(chip).assertIsSelected()
+        compose.onNode(chip).assertIsOn()
 
         // A tap on the chip takes it back: no reaction left, so no chip.
         compose.onNode(chip).performClick()
