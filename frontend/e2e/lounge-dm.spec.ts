@@ -9,7 +9,7 @@
  *
  * Run: scripts/run-e2e.sh lounge-dm
  */
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, API_BASE, TEST_USER, openSession, shot, deleteWorlds } from './fixtures';
 import { loungeWorld, registerFreshUser, type LoungeWorld } from './fixtures/lounge';
 
@@ -20,6 +20,9 @@ const WIDE = { width: 1440, height: 900 };
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hashUrl = (path: string) => new RegExp(`#${escapeRe(path)}$`);
+/** The conversation's message list: the inbox beside it shows every preview too, so text is scoped to the rows. */
+const messages = (page: Page) => page.getByRole('list', { name: 'Messages' });
+const row = (page: Page, text: string) => messages(page).getByRole('article').filter({ hasText: text });
 
 interface DmWorld extends LoungeWorld {
   /** The owner's conversation with the member. */
@@ -80,7 +83,7 @@ test.describe('The Lounge conversation', () => {
       await ownerRow.click();
       await expect(member.page).toHaveURL(hashUrl(`/direct-messages/${world.ownerDmId}`), EVENTUAL);
       await expect(member.page.getByRole('heading', { name: world.ownerName, level: 1 })).toBeVisible(EVENTUAL);
-      await expect(member.page.getByText('are you coming friday?')).toBeVisible(EVENTUAL);
+      await expect(row(member.page, 'are you coming friday?')).toBeVisible(EVENTUAL);
       // The inbox is beside it, this conversation's row current.
       await expect(ownerRow).toHaveAttribute('aria-current', /.*/);
 
@@ -91,8 +94,8 @@ test.describe('The Lounge conversation', () => {
       const field = member.page.getByRole('textbox', { name: 'Message' });
       await field.fill('on my way');
       await member.page.getByRole('button', { name: 'Send message' }).click();
-      await expect(member.page.getByRole('article').filter({ hasText: 'on my way' })).toBeVisible(EVENTUAL);
-      await expect(owner.page.getByRole('article').filter({ hasText: 'on my way' })).toBeVisible(EVENTUAL);
+      await expect(row(member.page, 'on my way')).toBeVisible(EVENTUAL);
+      await expect(row(owner.page, 'on my way')).toBeVisible(EVENTUAL);
       expect(await member.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
       await shot(member.page, testInfo, 'i2b-conversation-wide');
 
@@ -108,8 +111,8 @@ test.describe('The Lounge conversation', () => {
       await expect(owner.page).toHaveURL(hashUrl(`/direct-messages/${world.ownerOtherDmId}`), EVENTUAL);
       await expect(owner.page.getByRole('heading', { name: world.friend.username, level: 1 })).toBeVisible(EVENTUAL);
       await expect(member.page.getByText(/is typing/)).toHaveCount(0, EVENTUAL);
-      await expect(owner.page.getByRole('article').filter({ hasText: 'the other friday plan' })).toBeVisible(EVENTUAL);
-      await expect(owner.page.getByRole('article').filter({ hasText: 'are you coming friday?' })).toHaveCount(0);
+      await expect(row(owner.page, 'the other friday plan')).toBeVisible(EVENTUAL);
+      await expect(row(owner.page, 'are you coming friday?')).toHaveCount(0);
       // The first conversation keeps no draft from the typing either.
       await expect(owner.page.getByRole('textbox', { name: 'Message' })).toHaveValue('');
 
@@ -118,8 +121,9 @@ test.describe('The Lounge conversation', () => {
       await inbox.getByRole('link', { name: new RegExp(`^${escapeRe(world.friend.username)}`) }).click();
       await expect(member.page).toHaveURL(hashUrl(`/direct-messages/${world.friendDmId}`), EVENTUAL);
       await expect(member.page.getByRole('heading', { name: world.friend.username, level: 1 })).toBeVisible(EVENTUAL);
-      await expect(member.page.getByText('the other conversation')).toBeVisible(EVENTUAL);
+      await expect(row(member.page, 'the other conversation')).toBeVisible(EVENTUAL);
       await expect(member.page.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+      // The draft must be nowhere on the page: not in the conversation, not even a preview.
       await expect(member.page.getByText('a draft for the first conversation')).toHaveCount(0);
       await expect(member.page.getByText(/is typing/)).toHaveCount(0);
       // The first conversation's draft is still its own.
