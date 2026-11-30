@@ -80,6 +80,14 @@ describe('absentTiles', () => {
     });
   });
 
+  it('a member who declined the ring is absent but no longer ringing; the others still ring', () => {
+    const tiles = absentTiles([member('a'), member('b')], { people: [] }, 'me', true, new Set(['b']));
+    expect(tiles.map((tile) => [tile.id, tile.ringing])).toEqual([
+      ['a:absent', true],
+      ['b:absent', false],
+    ]);
+  });
+
   it('marks every absent member while the call rings', () => {
     const tiles = absentTiles([member('a'), member('b')], { people: [] }, 'me', true);
     expect(tiles.every((tile) => tile.ringing === true)).toBe(true);

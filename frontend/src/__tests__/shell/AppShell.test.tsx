@@ -143,8 +143,8 @@ vi.mock('../../components/Mobile/Tablet/TabletContentArea', () => ({
   TabletContentArea: () => <div data-testid="tablet-content" />,
 }));
 
-// The classic page a DM call in the Lounge switches to (routes.tsx's lazy module): the test asserts the app-level
-// Suspense fallback never shows across the switch, without rendering the real page.
+// The classic DM page (routes.tsx's lazy module): a DM call in the Lounge no longer switches to it (C4 V3d); the
+// test asserts it stays unmounted, without rendering the real page.
 vi.mock('../../pages/DirectMessagesPage', () => ({
   default: () => <div data-testid="classic-dm-page" />,
 }));
@@ -496,7 +496,7 @@ describe('with the new design on', () => {
     expect(lounge.loaded).toBeGreaterThan(0);
   });
 
-  it('a DM call starting in its Lounge conversation switches to the classic page, never the app loading fallback', async () => {
+  it('a DM call connecting in its Lounge conversation keeps the Lounge: no classic page, no app loading fallback', async () => {
     createViewport(1440);
     setNewDesignStored(true);
     const { container } = renderShell({
@@ -515,8 +515,9 @@ describe('with the new design on', () => {
         payload: { dmGroupId: 'dm-1', dmGroupName: 'Aiko' },
       }),
     );
-    expect(await screen.findByTestId('classic-dm-page')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
+    await flush();
+    expect(screen.queryByTestId('classic-dm-page')).toBeNull();
+    expect(loungeShell(container)).toHaveAttribute('data-route', DM_CONVERSATION_PATH);
     // App's top-level Suspense would have hidden (and cleaned up) the whole signed-in tree.
     expect(appSuspended.shown).toBe(0);
   });

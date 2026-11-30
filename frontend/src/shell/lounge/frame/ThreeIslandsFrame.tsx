@@ -14,7 +14,8 @@
  * dock, the left island and the call bar mounted at compact and wide. A stage has no right island; on a phone it is
  * the full stage (no dock bar). On the room of the call you are in, the stage's own controls replace the call bar at
  * every width (the Voice mock-up), but only on evidence: the stage's controls register while mounted
- * (`useStageCallControls`), so a crashed or loading stage leaves the call bar on screen.
+ * (`useStageCallControls`), so a crashed or loading stage leaves the call bar on screen. A conversation showing its call
+ * inline (a DM's, C4 V3d) registers its controls the same way while the call is shown, and the bar makes way for it.
  */
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { ESCAPE_PRIORITY, ThreeIslands, useScreenEscape, useWidthRange } from '../../../kit';
@@ -167,28 +168,32 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
     [rightChoice, range, showRight, panel, panelTarget],
   );
 
-  // How many of the stage's call controls are mounted and shown (`useStageCallControls`): the only evidence that lets
-  // the frame leave out its call bar.
-  const [stageControls, setStageControls] = useState(0);
+  const stage = screen.template === 'stage';
+  const Centre = stage ? screen.Stage : screen.Centre;
+  // How many of the centre's call controls are mounted and shown (`useStageCallControls`): the only evidence that lets
+  // the frame leave out its call bar. Counted per centre component: on a switch the next screen's first render must
+  // not read the last one's controls, whose cleanup has not run yet (the bar would leave for a render and remount).
+  const [callControls, setCallControls] = useState<{ owner: unknown; count: number }>({ owner: null, count: 0 });
   const stageChrome = useMemo<StageChrome>(
     () => ({
       registerCallControls: () => {
-        setStageControls((n) => n + 1);
-        return () => setStageControls((n) => n - 1);
+        setCallControls((now) => ({ owner: Centre, count: now.owner === Centre ? now.count + 1 : 1 }));
+        return () =>
+          setCallControls((now) => (now.owner === Centre ? { owner: Centre, count: now.count - 1 } : now));
       },
     }),
-    [],
+    [Centre],
   );
+  const stageControls = callControls.owner === Centre ? callControls.count : 0;
 
-  const stage = screen.template === 'stage';
-  const Centre = stage ? screen.Stage : screen.Centre;
   const right = stage ? null : screen.right;
   const communityId = params.communityId ?? null;
   const phone = range === 'phone';
   // The full stage on a phone: the room alone.
   const fullStage = stage && phone;
-  // The room of the call you are in, with its own controls on screen: they replace the call bar, at every width.
-  const stageHasCall = stage && showsCall && stageControls > 0;
+  // The call's own controls on screen replace the call bar, at every width: the room of the call you are in, or a
+  // conversation showing its call inline (a DM call; only its controls register on a three-islands screen).
+  const stageHasCall = stageControls > 0 && (!stage || showsCall);
   const defaultRight =
     right === 'members' ? (
       communityId === null ? undefined : <MembersIslandConnected communityId={communityId} />

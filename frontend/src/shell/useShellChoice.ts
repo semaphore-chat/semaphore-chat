@@ -1,7 +1,6 @@
-import { useDeferredValue, useContext, useEffect, useMemo } from 'react';
+import { useDeferredValue, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useNewDesignSetting } from '../contexts/ThemeContext';
-import { VoiceSessionType, VoiceStateContext } from '../contexts/VoiceContext';
 import { isElectron } from '../utils/platform';
 import { chooseShell, type ShellChoice } from './chooseShell';
 import { parseDesignParam, useDesignPreview } from './designPreview';
@@ -37,19 +36,10 @@ export function useShellChoice(): ShellChoice {
   const width = useShellWidthRange();
   // The desktop app shows only the fixtures in the new shell (real screens are web-only for now).
   const electron = isElectron();
-  // The call you are in (or joining) when it is a DM's: that conversation stays the old shell's, whose page shows the
-  // call's video (the new shell's stage is a channel's room). A join in flight has no `currentDmGroupId` yet, so the
-  // reducer's `connectingDmGroupId` stands in. Read straight from the context (not `useVoice`, which throws): the
-  // shell choice is rendered outside a VoiceProvider in some of the app's tests.
-  const voice = useContext(VoiceStateContext);
-  const callDmGroupId =
-    voice !== null && (voice.isConnected ? voice.contextType === VoiceSessionType.Dm : voice.isConnecting)
-      ? (voice.currentDmGroupId ?? voice.connectingDmGroupId ?? null)
-      : null;
   // The route the current path would show in the new shell at this width, without the deferral.
   const upcoming = useMemo(
-    () => chooseShell({ pathname, enabled, width, electron, callDmGroupId }),
-    [pathname, enabled, width, electron, callDmGroupId],
+    () => chooseShell({ pathname, enabled, width, electron }),
+    [pathname, enabled, width, electron],
   );
   const upcomingRoute = upcoming.kind === 'lounge' ? upcoming.route : null;
 
@@ -61,28 +51,18 @@ export function useShellChoice(): ShellChoice {
   }, [enabled]);
 
   useEffect(() => {
-    // The classic page a call in a DM switches to (routes.tsx's lazy DirectMessagesPage): loaded ahead of the
-    // shell change, which is the same module's chunk, so the deferred render below has it ready.
-    if (callDmGroupId !== null) {
-      import('../pages/DirectMessagesPage').catch(() => undefined);
-    }
-  }, [callDmGroupId]);
-
-  useEffect(() => {
     // Likewise: the frame's own load of the screen retries and shows a failure.
     upcomingRoute?.load().catch(() => undefined);
   }, [upcomingRoute]);
 
   // Deferred: the setting (a plain setState), the preview and the width (useSyncExternalStore) change
-  // in synchronous renders. So does the voice state (a reducer dispatch), which is why the call's DM
-  // group is deferred too: switching shells mounts the other one, whose page may still be a lazy
+  // in synchronous renders. Switching shells mounts the other one, whose page may still be a lazy
   // chunk; in a synchronous render it would suspend up to App's top-level Suspense, which hides and
-  // cleans up the whole signed-in tree, the call included. A deferred render that suspends shows no
+  // cleans up the whole signed-in tree, a call included. A deferred render that suspends shows no
   // fallback: the current screen stays until the new one is ready, as with a router navigation
   // (pathname changes are transitions already).
   const shellEnabled = useDeferredValue(enabled);
   const shellWidth = useDeferredValue(width);
-  const shellCallDmGroupId = useDeferredValue(callDmGroupId);
   return useMemo(
     () =>
       chooseShell({
@@ -90,8 +70,7 @@ export function useShellChoice(): ShellChoice {
         enabled: shellEnabled,
         width: shellWidth,
         electron,
-        callDmGroupId: shellCallDmGroupId,
       }),
-    [pathname, shellEnabled, shellWidth, electron, shellCallDmGroupId],
+    [pathname, shellEnabled, shellWidth, electron],
   );
 }

@@ -7,15 +7,22 @@
  * States: a 1:1 with day, unread and reply separators and a picture, light, a group, long names (the header and the
  * rows cut with an ellipsis), loading, and a failed load with Try again. The conversation's call (C4 V3): who is in
  * it (Join call), its ring, your own call coming back, a join moving you from another call, and the header's call
- * buttons while it joins.
+ * buttons while it joins. In the call (C4 V3d): the call inline at the top (split, full on a phone), full size,
+ * hidden ("Show the call" in the header), a group's absent members ringing or declined, a focused share, light.
  */
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
+import type { Room } from 'livekit-client';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
 import { useNavigate } from 'react-router-dom';
 import { IncomingCallProvider, useIncomingCall } from '../../contexts/IncomingCallContext';
 import { VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { dmPlaceKey } from '../../data/callPlace';
 import { setRecoveryPending } from '../../data/voiceRecovery';
+import { declineDmCallRing, resetDmCallRings, startDmCallRing } from '../../data/dmCallRing';
+import { RoomContext } from '../../contexts/RoomContextDef';
+import { SpeakingProvider } from '../../contexts/SpeakingContext';
+import { createMediaRoom, dmVoiceState, type VoicePersona } from '../fixtures/edge/voice';
+import type { ScenarioUser } from '../fixtures/types';
 import { DM_CONVERSATION_PATH, LOUNGE_ROUTES } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -143,6 +150,12 @@ interface CallStory {
   /** Your saved call for this conversation is being recovered. */
   recovering?: boolean;
   voiceState?: Partial<VoiceState>;
+  /** You are in this conversation's call: its LiveKit room (a fake). */
+  room?: Room;
+  /** The call rings its absent members (`DM_VOICE_CALL_STARTED`), less these, who declined. */
+  ringing?: { declined?: string[] };
+  /** A button of the inline call to press once it shows (its size: "Hide the call", "Make the call full size"). */
+  press?: string;
 }
 
 /** The server's DM voice presence, which `useCallPeople` reads while you are not in the call. */
@@ -180,6 +193,46 @@ function Recovering({ dmGroupId }: { dmGroupId: string }): JSX.Element {
   return <></>;
 }
 
+/** The ring a call-started event would bring for the call's absent members, and the declines after it. */
+function Ring({ dmGroupId, declined = [] }: { dmGroupId: string; declined?: string[] }): JSX.Element {
+  useEffect(() => {
+    startDmCallRing(dmGroupId);
+    for (const id of declined) declineDmCallRing(dmGroupId, id);
+    return () => resetDmCallRings();
+  }, [dmGroupId, declined]);
+  return <></>;
+}
+
+/** Presses a button (by its accessible name) once it shows: a size the inline call starts at only on a press. */
+function Press({ label }: { label: string }): JSX.Element {
+  useEffect(() => {
+    let frames = 0;
+    let handle = 0;
+    const look = () => {
+      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      if (button) {
+        button.click();
+        return;
+      }
+      // Bounded: the call shows within a few frames of the screen's first render, or the story shows it unpressed.
+      if (++frames < 300) handle = requestAnimationFrame(look);
+    };
+    handle = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(handle);
+  }, [label]);
+  return <></>;
+}
+
+/** In the call: the fake room and the speaking state the stage reads. */
+function InRoom({ room, children }: { room: Room | undefined; children: ReactNode }): JSX.Element {
+  if (room === undefined) return <>{children}</>;
+  return (
+    <RoomContext.Provider value={{ room, setRoom: () => {}, getRoom: () => room }}>
+      <SpeakingProvider>{children}</SpeakingProvider>
+    </RoomContext.Provider>
+  );
+}
+
 /** The story's router on the conversation's path (so the inbox marks its row current), then the frame. */
 function Frame({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: string; call: CallStory }): JSX.Element {
   const navigate = useNavigate();
@@ -195,13 +248,17 @@ function FrameOnly({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: strin
   const root = useRef<HTMLDivElement>(null);
   return (
     <KitFrameStage mode={mode}>
-      <IncomingCallProvider>
-        {call.ring && <Ringing {...call.ring} />}
-        {call.recovering && <Recovering dmGroupId={dmGroupId} />}
-        <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={{ kind: 'lounge', route, params: { dmGroupId } }} rootRef={root} />
-        </div>
-      </IncomingCallProvider>
+      <InRoom room={call.room}>
+        <IncomingCallProvider>
+          {call.ring && <Ringing {...call.ring} />}
+          {call.recovering && <Recovering dmGroupId={dmGroupId} />}
+          {call.ringing && <Ring dmGroupId={dmGroupId} {...(call.ringing.declined ? { declined: call.ringing.declined } : {})} />}
+          {call.press !== undefined && <Press label={call.press} />}
+          <div ref={root} style={{ display: 'contents' }}>
+            <LoungeFrame choice={{ kind: 'lounge', route, params: { dmGroupId } }} rootRef={root} />
+          </div>
+        </IncomingCallProvider>
+      </InRoom>
     </KitFrameStage>
   );
 }
@@ -264,7 +321,7 @@ export const CallRingingLight = story('dm-gracie', 'light', [], {
   ring: { dmGroupId: 'dm-gracie', callerName: 'gracie' },
 });
 
-/** A join for this conversation is running: both header buttons are disabled. */
+/** A join for this conversation is running: the call is inline already, its controls saying "Joining…". */
 export const CallJoining = story('dm-gracie', 'dark', [], {
   voiceState: { isConnecting: true, connectingDmGroupId: 'dm-gracie' },
 });
@@ -287,3 +344,58 @@ export const LoadError = story(
   'dark',
   [http.get('/api/messages/group/:groupId', () => HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 }))],
 );
+
+// --- in the call (C4 V3d) ------------------------------------------------------------------------------------------
+
+const persona = (id: string, extra: Omit<VoicePersona, 'user'> = {}): VoicePersona => ({
+  user: { id, avatarUrl: null, ...PEOPLE[id] } as unknown as ScenarioUser,
+  ...extra,
+});
+
+/** You and gracie in the call; gracie speaking. */
+const withGracie = (): CallStory => ({
+  room: createMediaRoom(persona('me'), [persona('u-gracie', { speaking: true })]),
+  voiceState: dmVoiceState('dm-gracie', 'gracie'),
+});
+
+/** In the call with gracie: inline at the top, split with the chat (full size on a phone); the call's controls
+ *  stand in for the call bar, and the header's call buttons make way for them. */
+export const InCall = story('dm-gracie', 'dark', [], withGracie());
+
+/** The same, light. */
+export const InCallLight = story('dm-gracie', 'light', [], withGracie());
+
+/** Made full size: the call fills the pane under the header; "Show the call with the chat" goes back. */
+export const InCallFull = story('dm-gracie', 'dark', [], { ...withGracie(), press: 'Make the call full size' });
+
+/** Hidden: the chat alone, the header offers "Show the call", and the frame's call bar is back. */
+export const InCallHidden = story('dm-gracie', 'dark', [], { ...withGracie(), press: 'Hide the call' });
+
+/** The same, light. */
+export const InCallHiddenLight = story('dm-gracie', 'light', [], { ...withGracie(), press: 'Hide the call' });
+
+/** gracie shares her screen and you watch it: the share is the focus, the people in the strip. */
+export const InCallShare = story('dm-gracie', 'dark', [], {
+  room: createMediaRoom(persona('me'), [persona('u-gracie', { screen: true, speaking: true })], { screens: ['u-gracie'] }),
+  voiceState: dmVoiceState('dm-gracie', 'gracie', { watchingScreenShares: new Set(['u-gracie']), watchingCameras: new Set() }),
+});
+
+/** A group call you just started: dropbear is still being called ("Calling…"), pri declined ("Not in the call"). */
+export const InCallGroupRinging = story('dm-squad', 'dark', [], {
+  room: createMediaRoom(persona('me'), []),
+  voiceState: dmVoiceState('dm-squad', 'dropbear, pri'),
+  ringing: { declined: ['u-pri'] },
+});
+
+/** The same, light. */
+export const InCallGroupRingingLight = story('dm-squad', 'light', [], {
+  room: createMediaRoom(persona('me'), []),
+  voiceState: dmVoiceState('dm-squad', 'dropbear, pri'),
+  ringing: { declined: ['u-pri'] },
+});
+
+/** A group call after the ring: the members not in it read "Not in the call"; dropbear is here. */
+export const InCallGroupAbsent = story('dm-squad', 'dark', [], {
+  room: createMediaRoom(persona('me'), [persona('u-dropbear')]),
+  voiceState: dmVoiceState('dm-squad', 'dropbear, pri'),
+});

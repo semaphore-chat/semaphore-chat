@@ -388,6 +388,35 @@ describe('ThreeIslandsFrame: the stage template', () => {
     ['wide', WIDTH.wide],
     ['compact', WIDTH.compact],
     ['phone', WIDTH.phone],
+  ])("at %s, a conversation showing its call inline (a DM call): its controls replace the call bar, and hiding the call brings it back", (_name, width) => {
+    mockViewport(width);
+    const inline = { shown: true };
+    const dmScreen: ThreeIslandsScreen = {
+      ...chatScreen,
+      right: null,
+      Centre: () => (
+        <>
+          <h1>aiko</h1>
+          {inline.shown && <RoomControls />}
+        </>
+      ),
+      useTitle: () => 'aiko',
+    };
+    const { rerender } = renderWithProviders(wrap(frame(dmScreen, false, 'ch-1', 'aiko')));
+    expect(screen.getByRole('button', { name: 'Leave' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deafen' })).toBeNull();
+    expect(document.querySelector('[data-slot="call-bar"]')).toBeNull();
+
+    // Hidden: the call's controls no longer stand in for the bar.
+    inline.shown = false;
+    rerender(wrap(frame({ ...dmScreen }, false, 'ch-1', 'aiko')));
+    expect(screen.getByRole('button', { name: 'Deafen' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['wide', WIDTH.wide],
+    ['compact', WIDTH.compact],
+    ['phone', WIDTH.phone],
   ])("at %s, your call's room with its controls mounted: they replace the call bar", (_name, width) => {
     mockViewport(width);
     renderWithProviders(wrap(frame(stageScreen, true)));

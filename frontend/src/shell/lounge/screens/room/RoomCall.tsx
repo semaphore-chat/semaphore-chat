@@ -161,7 +161,8 @@ export function RoomCall({
           </Text>
         </Stack>
       )}
-      {people.youAreHere && <Pill tone="accent">{"You're here"}</Pill>}
+      {/* Inline, the call is only shown while you are in it: the pill would say nothing (and crowd a phone's row). */}
+      {people.youAreHere && !inline && <Pill tone="accent">{"You're here"}</Pill>}
       {connection}
       {inline && headerActions}
       <IconButton icon="Users" label={`Show people, ${count}`} onClick={() => setOpen(true)} />

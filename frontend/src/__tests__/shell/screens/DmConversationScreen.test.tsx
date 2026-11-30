@@ -63,6 +63,20 @@ const dmCall = vi.hoisted(() => ({
 }));
 vi.mock('../../../data/dmCall', () => ({ useDmCall: () => dmCall.current }));
 
+// The inline call is its own piece (DmInlineCall's test): here a stand-in with its size and its size buttons.
+vi.mock('../../../shell/lounge/screens/room/DmInlineCall', () => ({
+  DmInlineCall: (props: { size: string; joining: boolean; name: string; onSize(size: string): void }) => (
+    <div data-testid="dm-inline-call" data-size={props.size} data-joining={String(props.joining)} data-name={props.name}>
+      <button type="button" onClick={() => props.onSize(props.size === 'full' ? 'split' : 'full')}>
+        Toggle full size
+      </button>
+      <button type="button" onClick={() => props.onSize('hidden')}>
+        Hide the call
+      </button>
+    </div>
+  ),
+}));
+
 vi.mock('../../../data/members', () => ({
   useBulkPresence: () => ({ data: { presence: state.presence } }),
 }));
@@ -254,18 +268,66 @@ describe('DmConversation', () => {
     expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
   });
 
-  it.each(['joining', 'rejoining'])('the header is disabled while the call is %s', (mode) => {
-    setCall({ mode });
+  it('the header is disabled while the call is rejoining', () => {
+    setCall({ mode: 'rejoining' });
     setup();
     expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
+    expect(screen.queryByTestId('dm-inline-call')).toBeNull();
   });
 
-  it('a pending join disables both header buttons', () => {
-    setCall({ pending: true });
+  it.each([
+    ['joining', { mode: 'joining' }, false],
+    ['in the call', { mode: 'inCall' }, false],
+    ['a join pressed here', { pending: true }, true],
+  ])('%s: the call is inline, and the header call buttons make way for its controls', (_name, call, joining) => {
+    setCall(call);
     setup();
-    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
+    const inline = screen.getByTestId('dm-inline-call');
+    expect(inline).toHaveAttribute('data-joining', String(joining));
+    expect(inline).toHaveAttribute('data-name', 'Aiko');
+    expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
+    // No prompt while the call is here.
+    expect(screen.queryByRole('button', { name: 'Join call' })).toBeNull();
+  });
+
+  it('on a phone the call opens full size; hidden, the header offers Show the call, which brings it back', async () => {
+    setCall({ mode: 'inCall' });
+    const { user } = setup();
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'full');
+    await user.click(screen.getByRole('button', { name: 'Hide the call' }));
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'hidden');
+    await user.click(screen.getByRole('button', { name: 'Show the call' }));
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'full');
+    expect(screen.queryByRole('button', { name: 'Show the call' })).toBeNull();
+  });
+
+  it('at wide the call opens split with the chat, at the saved ratio; a resize is saved under the old key', async () => {
+    mockViewport(WIDTH.wide);
+    localStorage.setItem('semaphore_dm_stage_ratio', JSON.stringify(0.6));
+    setCall({ mode: 'inCall' });
+    setup();
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'split');
+    const separator = screen.getByRole('separator', { name: 'Resize the call' });
+    expect(separator).toHaveAttribute('aria-valuenow', '60');
+    fireEvent.keyDown(separator, { key: 'End' });
+    expect(JSON.parse(localStorage.getItem('semaphore_dm_stage_ratio') ?? 'null')).toBe(0.75);
+    localStorage.removeItem('semaphore_dm_stage_ratio');
+  });
+
+  it('a call that ends takes its size with it: the next one opens at the default', async () => {
+    mockViewport(WIDTH.wide);
+    setCall({ mode: 'inCall' });
+    const { user, show } = setup();
+    await user.click(screen.getByRole('button', { name: 'Toggle full size' }));
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'full');
+    setCall();
+    show('dm-a');
+    expect(screen.queryByTestId('dm-inline-call')).toBeNull();
+    setCall({ mode: 'inCall' });
+    show('dm-a');
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'split');
   });
 
   it('a failed start says so in a danger toast', async () => {

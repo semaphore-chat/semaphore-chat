@@ -106,16 +106,20 @@ export interface StageTiles {
   grid: StageTile[];
 }
 
+const NO_DECLINES: ReadonlySet<string> = new Set();
+
 /**
  * Pure: a DM's members who are not in the call, in the members' order. The
  * caller excludes the current user (or passes the id as `youId`); someone in
- * the call already has a tile. `ringing` marks them while the call rings.
+ * the call already has a tile. `ringing` marks them while the call rings,
+ * except the members in `declined`, who turned it down.
  */
 export function absentTiles(
   members: readonly Member[],
   people: Pick<VoiceRoomPeople, 'people'>,
   youId: string,
   ringing = false,
+  declined: ReadonlySet<string> = NO_DECLINES,
 ): StageTile[] {
   const inCall = new Set(people.people.map((person) => person.id));
   return members
@@ -133,7 +137,7 @@ export function absentTiles(
       speaking: false,
       deafened: false,
       serverMuted: false,
-      ringing,
+      ringing: ringing && !declined.has(member.id),
     }));
 }
 
@@ -267,6 +271,8 @@ export interface VoiceStage extends StageTiles {
 export interface CallStageExtra {
   members?: Member[];
   ringing?: boolean;
+  /** Members who declined the ring: absent, but no longer "Calling…". */
+  declined?: ReadonlySet<string>;
 }
 
 /**
@@ -331,9 +337,9 @@ function useStageFor(
   const absent = useMemo(
     () =>
       extra?.members
-        ? absentTiles(extra.members, people, youId, extra.ringing === true)
+        ? absentTiles(extra.members, people, youId, extra.ringing === true, extra.declined)
         : [],
-    [extra?.members, extra?.ringing, people, youId],
+    [extra?.members, extra?.ringing, extra?.declined, people, youId],
   );
   // Turning the camera off mutes its track but leaves it published, so the
   // track alone is not "camera on".

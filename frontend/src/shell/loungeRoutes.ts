@@ -115,8 +115,7 @@ export const INBOX_PATH = '/direct-messages';
 
 /**
  * A conversation (C4 I2b): the chat on the three islands, the inbox beside it and the other person's profile (or a
- * group's members) in the right island. A DM call stays the old shell's (`chooseShell`'s `callDmGroupId`): only the
- * old page shows its video.
+ * group's members) in the right island. The conversation's call shows inline at its top (C4 V3d).
  */
 export const DM_CONVERSATION_PATH = '/direct-messages/:dmGroupId';
 

@@ -160,7 +160,7 @@ describe('useCallBarModel: the call', () => {
     expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
-  it('Open call view in the Lounge reveals the tiles for a DM call: its view is the classic route (chooseShell keeps that conversation on the old shell while the call is live)', () => {
+  it('Open call view in the Lounge only navigates for a DM call too: the conversation shows its call inline', () => {
     m.state = {
       ...IN_CHANNEL,
       contextType: VoiceSessionType.Dm,
@@ -170,7 +170,7 @@ describe('useCallBarModel: the call', () => {
     };
     model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
     expect(mockNavigate).toHaveBeenCalledWith('/direct-messages/dm-1');
-    expect(actions.revealVideoTiles).toHaveBeenCalled();
+    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('Leave hangs up', () => {
