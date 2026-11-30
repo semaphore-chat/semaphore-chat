@@ -8,7 +8,7 @@
  * with Retry when it fails, a redirect to sign-in when the instance no longer needs setup,
  * and the classic message when the server neither requires nor sends a setup token.
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, LinearProgress, SingleColumn, Spinner, Stack, Text } from '../../../kit';
 import {
@@ -77,10 +77,13 @@ function OnboardingFlow({ setupToken, setupTokenRequired, onComplete }: Onboardi
 export function OnboardingScreen(): JSX.Element | null {
   const { status, loading, error, retry, refresh } = useOnboardingStatus();
   const navigate = useNavigate();
+  // Set once this visit finishes setup: the refreshed status then says setup isn't needed, and the admin goes into
+  // the app, not to sign-in.
+  const completed = useRef(false);
   const redirectToLogin = !loading && !error && status !== undefined && !status.needsSetup;
 
   useEffect(() => {
-    if (redirectToLogin) navigate('/login', { replace: true });
+    if (redirectToLogin && !completed.current) navigate('/login', { replace: true });
   }, [redirectToLogin, navigate]);
 
   if (loading) {
@@ -126,6 +129,7 @@ export function OnboardingScreen(): JSX.Element | null {
       setupToken={setupToken}
       setupTokenRequired={status.setupTokenRequired}
       onComplete={async () => {
+        completed.current = true;
         await refresh();
         navigate('/', { replace: true });
       }}

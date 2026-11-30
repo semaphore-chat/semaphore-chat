@@ -211,7 +211,8 @@ describe('the step flow', () => {
     await user.type(screen.getByLabelText('Setup token'), 'secret-token');
     await user.click(screen.getByRole('button', { name: 'Complete setup' }));
 
-    const root = await screen.findByTestId('root-needs-setup', {}, { timeout: 4000 });
+    // Setup, the 2 s success pause, the sign-in and the status refresh: slow on a loaded CI runner.
+    const root = await screen.findByTestId('root-needs-setup', {}, { timeout: 10_000 });
     expect(root).toHaveTextContent('false');
   });
 });
