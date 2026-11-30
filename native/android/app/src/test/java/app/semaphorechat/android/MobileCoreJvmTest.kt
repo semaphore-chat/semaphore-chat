@@ -109,6 +109,7 @@ class MobileCoreJvmTest {
                 secrets,
                 Clock,
                 events,
+                null,
             )
         }
 

@@ -272,9 +272,12 @@ export function AuthGate() {
   }
 
   if (authState === AuthState.Unauthenticated) {
-    // The desktop app's browser sign-in comes back here after the login
+    // Back where they were, except after a server sign-out that gave a reason (revoked, banned,
+    // signed out elsewhere): the next account must not inherit the last one's page. A plain expiry
+    // keeps it. The desktop app's browser sign-in comes back here after the login.
+    const isDesktopLogin = location.pathname === DESKTOP_LOGIN_PATH;
     const returnTo =
-      location.pathname === DESKTOP_LOGIN_PATH
+      isDesktopLogin || (!signOutReason && location.pathname !== "/")
         ? `${location.pathname}${location.search}`
         : undefined;
     const state: LoginLocationState | undefined =

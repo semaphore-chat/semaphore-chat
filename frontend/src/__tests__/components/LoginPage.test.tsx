@@ -227,7 +227,7 @@ describe('LoginPage', () => {
     });
 
     /** Render as the desktop app; `result` is what main hands back. */
-    function renderDesktop(result: Promise<BrowserLoginResult>) {
+    function renderDesktop(result: Promise<BrowserLoginResult>, state?: unknown) {
       const api = createFakeElectronAPI({
         startBrowserLogin: vi.fn((_req: { instanceUrl: string; codeChallenge: string }) => result),
         cancelBrowserLogin: vi.fn(() => Promise.resolve()),
@@ -235,7 +235,13 @@ describe('LoginPage', () => {
       });
       // isElectron() for the API base URL and the active server
       setElectronAPIOverride(api);
-      return { api, ...renderWithProviders(<LoginPage />, { electronAPI: api }) };
+      return {
+        api,
+        ...renderWithProviders(<LoginPage />, {
+          electronAPI: api,
+          ...(state ? { routerProps: { initialEntries: [{ pathname: '/login', state }] } } : {}),
+        }),
+      };
     }
 
     it('offers it first, shows the server, keeps the password form', async () => {
@@ -290,6 +296,24 @@ describe('LoginPage', () => {
       expect(await pkceChallenge(tokenBody!.codeVerifier)).toBe(request.codeChallenge);
       expect(getAccessToken()).toBe('desktop-access');
       expect(api.storeRefreshToken).toHaveBeenCalledWith(expect.stringContaining('"token":"desktop-refresh"'));
+    });
+
+    it('lands on the page the user was going to, as the password form does', async () => {
+      server.use(
+        http.post('http://localhost:3000/api/auth/desktop/token', () =>
+          HttpResponse.json({ accessToken: 'desktop-access', refreshToken: 'desktop-refresh' }),
+        ),
+      );
+      let handBack!: (result: BrowserLoginResult) => void;
+      const { user } = renderDesktop(
+        new Promise((resolve) => { handBack = resolve; }),
+        { returnTo: '/settings' },
+      );
+
+      await user.click(await screen.findByRole('button', { name: /sign in with browser/i }));
+      handBack({ status: 'code', code: CODE });
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/settings'));
     });
 
     it('can be cancelled while waiting', async () => {
@@ -351,10 +375,34 @@ describe('LoginPage', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/desktop-login?challenge=x'));
   });
 
+  it('returns to the page the user was on after login', async () => {
+    const { user } = renderWithProviders(<LoginPage />, {
+      routerProps: {
+        initialEntries: [{ pathname: '/login', state: { returnTo: '/settings?tab=x' } }],
+      },
+    });
+    await user.type(screen.getByLabelText(/username/i), 'testuser');
+    await user.type(screen.getByLabelText(/password/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /login/i }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/settings?tab=x'));
+  });
+
   it('ignores any other return path', async () => {
     const { user } = renderWithProviders(<LoginPage />, {
       routerProps: {
         initialEntries: [{ pathname: '/login', state: { returnTo: 'https://evil.example' } }],
+      },
+    });
+    await user.type(screen.getByLabelText(/username/i), 'testuser');
+    await user.type(screen.getByLabelText(/password/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /login/i }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
+  });
+
+  it('refuses a return path back into the sign-in flow', async () => {
+    const { user } = renderWithProviders(<LoginPage />, {
+      routerProps: {
+        initialEntries: [{ pathname: '/login', state: { returnTo: '/login' } }],
       },
     });
     await user.type(screen.getByLabelText(/username/i), 'testuser');

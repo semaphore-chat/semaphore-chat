@@ -168,6 +168,18 @@ describe('signing in', () => {
     expect(await screen.findByTestId('here')).toHaveTextContent('/desktop-login?challenge=abc');
   });
 
+  it('goes to the page the user was on, replacing the sign-in page', async () => {
+    const { user } = renderLogin({ state: { returnTo: '/settings?tab=x' } });
+    await signIn(user, 'correct-password');
+    expect(await screen.findByTestId('here')).toHaveTextContent('/settings?tab=x');
+  });
+
+  it('refuses a returnTo that is not a page of this app', async () => {
+    const { user } = renderLogin({ state: { returnTo: '//evil.example/settings' } });
+    await signIn(user, 'correct-password');
+    expect(await screen.findByTestId('here')).toHaveTextContent(/^\/$/);
+  });
+
   it('goes home without a returnTo', async () => {
     const { user } = renderLogin();
     await signIn(user, 'correct-password');

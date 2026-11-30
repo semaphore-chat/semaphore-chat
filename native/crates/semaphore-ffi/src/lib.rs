@@ -57,12 +57,17 @@ mod chat;
 mod design;
 mod dms;
 mod gifs_w7;
+mod media;
 mod notify;
 mod onboarding;
 mod profile;
 mod reading;
 mod social;
 mod voice_w4;
+
+/// The host's voice engine (Kotlin or Swift), plugged into a networked core as its media engine
+/// (`semaphore-mobile`'s `start`). `SemaphoreCore::ingest_media_report` takes what it sees.
+pub use media::{ForeignMedia, MediaEngineHost};
 
 #[uniffi::remote(Enum)]
 pub enum Conversation {
@@ -1311,6 +1316,7 @@ mod tests {
             ("design.rs", include_str!("design.rs")),
             ("dms.rs", include_str!("dms.rs")),
             ("gifs_w7.rs", include_str!("gifs_w7.rs")),
+            ("media.rs", include_str!("media.rs")),
             ("notify.rs", include_str!("notify.rs")),
             ("onboarding.rs", include_str!("onboarding.rs")),
             ("profile.rs", include_str!("profile.rs")),
@@ -1346,7 +1352,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 139, "async exports found");
-        assert_eq!(syncs, 102, "sync exports found");
+        assert_eq!(syncs, 103, "sync exports found");
     }
 
     #[test]

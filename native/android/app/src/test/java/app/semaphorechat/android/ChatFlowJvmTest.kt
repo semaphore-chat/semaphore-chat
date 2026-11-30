@@ -136,6 +136,7 @@ class ChatFlowJvmTest {
             MemorySecrets(),
             Clock,
             pipe,
+            null,
         )
     }
 
@@ -471,6 +472,7 @@ class ChatFlowJvmTest {
                 MemorySecrets(),
                 Clock,
                 pipe,
+                null,
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
