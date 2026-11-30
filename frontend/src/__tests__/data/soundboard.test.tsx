@@ -93,6 +93,16 @@ describe('useSoundboard', () => {
     expect(voice.playSoundboard).toHaveBeenCalledWith('f-1');
   });
 
+  it('trims a blank emoji to null', async () => {
+    server.use(
+      http.get(`${BASE}/api/soundboard/community/c-1`, () => HttpResponse.json([{ ...SOUNDS[0], emoji: '  ' }])),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useSoundboard('c-1', true), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.sounds[0]?.emoji).toBeNull();
+  });
+
   it('logs a failed play instead of throwing', async () => {
     server.use(http.get(`${BASE}/api/soundboard/community/c-1`, () => HttpResponse.json(SOUNDS)));
     voice.playSoundboard.mockRejectedValue(new Error('no room'));

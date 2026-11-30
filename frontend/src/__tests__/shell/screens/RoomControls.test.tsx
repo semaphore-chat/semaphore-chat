@@ -98,13 +98,15 @@ describe('RoomControlsView on a phone', () => {
   });
 
   it('More lists the actions that do not fit; a row closes it and opens its feature', async () => {
-    const { user } = setup();
+    const { user, openSoundboard } = setup();
     await user.click(screen.getByRole('button', { name: 'More' }));
     const sheet = await screen.findByRole('dialog', { name: 'More' });
     expect(within(sheet).getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
     const soundboard = within(sheet).getByRole('button', { name: 'Soundboard' });
     await user.click(soundboard);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
+    expect(openSoundboard).toHaveBeenCalledTimes(1);
+    expect(openSoundboard).toHaveBeenCalledWith(null);
   });
 
   it('the More row runs its action once the Sheet has closed', async () => {
@@ -112,8 +114,35 @@ describe('RoomControlsView on a phone', () => {
     const { user } = setup({ more: [{ id: 'soundboard', label: 'Soundboard', icon: 'Music', onSelect: run }] });
     await user.click(screen.getByRole('button', { name: 'More' }));
     await user.click(await screen.findByRole('button', { name: 'Soundboard' }));
-    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    // The action waits for the Sheet's exit: two Sheets must not be open at once.
+    expect(screen.getByRole('dialog', { name: 'More' })).toBeInTheDocument();
+    expect(run).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  });
+
+  it('drops a chosen row when the width leaves phone before the Sheet exits', async () => {
+    const run = vi.fn();
+    const props = {
+      model: fakeCallBarModel(),
+      more: [{ id: 'soundboard', label: 'Soundboard', icon: 'Music' as const, onSelect: run }],
+    };
+    const { user, rerender } = renderWithKit(<RoomControlsView {...props} />);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('button', { name: 'Soundboard' }));
+
+    // Off phone the Sheet unmounts mid-exit, so its onExited never runs; back on phone, a plain close must not
+    // fire the row chosen before the width changed.
+    layout.range = 'wide';
+    rerender(<RoomControlsView {...props} />);
+    layout.range = 'phone';
+    rerender(<RoomControlsView {...props} />);
+
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByRole('dialog', { name: 'More' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('starts with More open when a story asks it to', async () => {

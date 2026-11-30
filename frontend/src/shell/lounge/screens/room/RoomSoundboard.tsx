@@ -52,9 +52,9 @@ export function RoomSoundboardView({ status, sounds, play, retry }: RoomSoundboa
     {
       id: 'sounds',
       items: sounds.map((sound) => ({
-        id: sound.fileId,
+        id: sound.id,
         label: sound.name,
-        glyph: sound.emoji ?? '🔊',
+        glyph: sound.emoji?.trim() || '🔊',
       })),
     },
   ];
@@ -67,7 +67,15 @@ export function RoomSoundboardView({ status, sounds, play, retry }: RoomSoundboa
         empty={<Text tone="secondary">No sounds yet. An admin can add some in community settings.</Text>}
         errorTitle="Couldn't load the soundboard"
       >
-        <PickerGrid label="Sounds" variant="labelled" sections={sections} onPick={(item) => play(item.id)} />
+        <PickerGrid
+          label="Sounds"
+          variant="labelled"
+          sections={sections}
+          onPick={(item) => {
+            const picked = sounds.find((sound) => sound.id === item.id);
+            if (picked !== undefined) play(picked.fileId);
+          }}
+        />
       </LoadState>
     </div>
   );

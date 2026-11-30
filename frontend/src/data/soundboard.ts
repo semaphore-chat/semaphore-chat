@@ -1,7 +1,7 @@
 /**
  * The soundboard of the voice channel you are in: the community's sounds, listed while the board is open, and
- * playing one to everyone in the call. The stage's room shows it, and the classic voice bar's button uses the same
- * list query and the same voice action, so the two cannot drift.
+ * playing one to everyone in the call. The classic voice bar's button uses the same query options and the same
+ * playSoundboard action, but its own component.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js), and no livekit-client values: the
  * voice connection hands over `playSoundboard`.
@@ -66,7 +66,7 @@ export function useSoundboard(communityId: string | null, open: boolean): Soundb
         id: sound.id,
         fileId: sound.fileId,
         name: sound.name,
-        emoji: sound.emoji ?? null,
+        emoji: sound.emoji?.trim() || null,
       })),
     [data],
   );

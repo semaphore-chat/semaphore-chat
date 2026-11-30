@@ -76,6 +76,13 @@ export function RoomControlsView({
   const [moreShown, setMoreShown] = useState(moreOpen);
   // A More row opens its feature once the Sheet has closed: two Sheets must not be open at once.
   const [after, setAfter] = useState<(() => void) | null>(null);
+  // Off the phone range the Sheet unmounts mid-exit, so its onExited never runs: drop the pending action here
+  // instead of letting it fire on the next unrelated close.
+  useEffect(() => {
+    if (phone) return;
+    setMoreShown(false);
+    setAfter(null);
+  }, [phone]);
   if (model === null || model.phase === 'connecting') {
     return (
       <div data-testid="lounge-room-controls" role="status" style={{ display: 'contents' }}>
@@ -138,7 +145,10 @@ export function RoomControlsView({
           label="More"
           size="lg"
           aria-expanded={moreShown}
-          onClick={() => setMoreShown(true)}
+          onClick={() => {
+            setAfter(null);
+            setMoreShown(true);
+          }}
         />
       )}
       <IconButton

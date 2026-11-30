@@ -69,6 +69,22 @@ describe('RoomSoundboardView', () => {
     expect(screen.getByRole('button', { name: 'Airhorn' })).toBeInTheDocument();
   });
 
+  it('shows the speaker glyph for a blank emoji', () => {
+    view('ready', [{ id: 's-1', fileId: 'f-1', name: 'Airhorn', emoji: '' }]);
+    expect(screen.getByRole('button', { name: 'Airhorn' }).textContent).toContain('🔊');
+  });
+
+  it('keeps two sounds that share a file: both render and play it', async () => {
+    const { play, user } = view('ready', [
+      { id: 's-1', fileId: 'f-1', name: 'Airhorn', emoji: null },
+      { id: 's-2', fileId: 'f-1', name: 'Big airhorn', emoji: null },
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Airhorn' }));
+    await user.click(screen.getByRole('button', { name: 'Big airhorn' }));
+    expect(play).toHaveBeenNthCalledWith(1, 'f-1');
+    expect(play).toHaveBeenNthCalledWith(2, 'f-1');
+  });
+
   it('holds many sounds and long names (the cell ellipsises, its name is whole)', async () => {
     const many = Array.from({ length: 30 }, (_, index) => sound(index));
     many[3] = sound(3, 'The extremely long airhorn sound from the Friday night raid');
