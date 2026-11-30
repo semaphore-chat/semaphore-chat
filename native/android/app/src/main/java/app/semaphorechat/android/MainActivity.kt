@@ -39,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,8 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
@@ -154,11 +155,14 @@ private fun AppRoot() {
     val context = LocalContext.current
     var session by remember { mutableStateOf(SemaphoreHost.current()) }
     var startError by remember { mutableStateOf<String?>(null) }
+    // The start returns from a worker: carry on on the main thread (see UiDispatcher).
     LaunchedEffect(Unit) {
         if (session == null) {
-            runCatching { SemaphoreHost.get(context) }
-                .onSuccess { session = it }
-                .onFailure { startError = it.message ?: it.javaClass.name }
+            withContext(UiDispatcher) {
+                runCatching { SemaphoreHost.get(context) }
+                    .onSuccess { session = it }
+                    .onFailure { startError = it.message ?: it.javaClass.name }
+            }
         }
     }
     val loaded = session
@@ -175,7 +179,7 @@ private fun AppRoot() {
         return
     }
     val model = loaded.model
-    val appearance by model.store.appearance.collectAsState()
+    val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
         KitRoot { Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) } }
     }
@@ -183,24 +187,27 @@ private fun AppRoot() {
 
 @Composable
 private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
-    val stack by model.navigator.stack.collectAsState()
+    val stack by model.navigator.stack.collectOnMain()
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
     BackHandler(enabled = stack.size > 1) { model.back() }
     var notice by remember { mutableStateOf<String?>(null) }
+    // Emitted from CoreStore's collector, a worker: collected on the main thread.
     LaunchedEffect(model) {
-        model.store.notices.collect { if (it is CoreNotice.CommunityRemoved) notice = it.message }
+        withContext(UiDispatcher) {
+            model.store.notices.collect { if (it is CoreNotice.CommunityRemoved) notice = it.message }
+        }
     }
     SignedInNotifications(model)
 
     Box {
         when (val route = stack.last()) {
             Route.Start -> {
-                val start by model.start.collectAsState()
+                val start by model.start.collectOnMain()
                 StartScreen(start, onRetry = model::retryRestore, onOtherServer = model::useAnotherServer)
             }
             Route.Connect -> {
-                val state by model.connect.collectAsState()
+                val state by model.connect.collectOnMain()
                 ConnectScreen(
                     state,
                     onUrlChange = model::onUrlChange,
@@ -210,7 +217,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 )
             }
             Route.SignIn -> {
-                val state by model.signIn.collectAsState()
+                val state by model.signIn.collectOnMain()
                 state?.let {
                     SignInScreen(
                         it,
@@ -223,12 +230,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 }
             }
             is Route.Community -> {
-                val communities by model.store.communities.collectAsState()
-                val allOpen by model.allOpen.collectAsState()
-                val query by model.sheetQuery.collectAsState()
+                val communities by model.store.communities.collectOnMain()
+                val allOpen by model.allOpen.collectOnMain()
+                val query by model.sheetQuery.collectOnMain()
                 val community = route.id?.let { id -> (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } }
                 val home = community?.let {
-                    val channels by remember(it.id) { model.store.watch(it.id) }.collectAsState()
+                    val channels by remember(it.id) { model.store.watch(it.id) }.collectOnMain()
                     CommunityHomeModel(it, channels)
                 }
                 LoungeScreen(
@@ -246,8 +253,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 )
             }
             is Route.Channel -> {
-                val communities by model.store.communities.collectAsState()
-                val channels by remember(route.communityId) { model.store.watch(route.communityId) }.collectAsState()
+                val communities by model.store.communities.collectOnMain()
+                val channels by remember(route.communityId) { model.store.watch(route.communityId) }.collectOnMain()
                 val channel = (channels as? Load.Ready)?.value?.text?.firstOrNull { it.id == route.channelId }
                 val communityName = (communities as? Load.Ready)?.value
                     ?.firstOrNull { it.id == route.communityId }?.name.orEmpty()
@@ -273,7 +280,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
 @Composable
 private fun SignedInNotifications(model: AppModel) {
     val context = LocalContext.current
-    val session by model.store.session.collectAsState()
+    val session by model.store.session.collectOnMain()
     val signedIn = session is SessionState.SignedIn
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val refresh = {
@@ -295,13 +302,13 @@ private fun ChannelChat(model: AppModel, links: LinkOpener, communityId: String,
     val context = LocalContext.current
     val chat = remember(channelId) { model.chat(channelId) }
     val composer = remember(communityId, channelId) { model.composer(communityId, channelId) }
-    val composerState by composer.state.collectAsState()
+    val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
     val scope = rememberCoroutineScope()
     // The system's pickers: no storage permission, a content URI per file, read only when sent.
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
-            scope.launch {
+            scope.launch(UiDispatcher) {
                 // A pick that can't even be read (the provider refuses the query, the grant was
                 // revoked) is named in the tray instead of vanishing from the send.
                 val (files, unreadable) = withContext(Dispatchers.IO) {
@@ -324,9 +331,9 @@ private fun ChannelChat(model: AppModel, links: LinkOpener, communityId: String,
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     LaunchedEffect(chat) { chat.open() }
-    val state by chat.state.collectAsState()
+    val state by chat.state.collectOnMain()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val resumed = lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    val resumed = lifecycle.currentStateFlow.collectOnMain().value.isAtLeast(Lifecycle.State.RESUMED)
     // Shown while the app is resumed: core counts unread and the newest row is marked read only
     // then. Leaving closes the conversation in core, so it counts as unread again.
     LaunchedEffect(chat, resumed) {
@@ -364,7 +371,7 @@ private fun ChannelChat(model: AppModel, links: LinkOpener, communityId: String,
             onAttachFiles = { pickFiles.launch(arrayOf("*/*")) },
             onRemoveFile = composer::removeFile,
             onOpenAttachment = { file ->
-                scope.launch {
+                scope.launch(UiDispatcher) {
                     if (!session.files.open(file.fileId, file.name, file.mimeType)) {
                         Toast.makeText(context, "Couldn't open ${displayName(file.name)}", Toast.LENGTH_SHORT).show()
                     }
