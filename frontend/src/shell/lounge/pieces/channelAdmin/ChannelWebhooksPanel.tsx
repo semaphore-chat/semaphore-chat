@@ -28,7 +28,14 @@ import { logger } from '../../../../utils/logger';
 
 const created = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-export function ChannelWebhooksPanel({ channelId }: { channelId: string }): JSX.Element {
+export interface ChannelWebhooksPanelProps {
+  channelId: string;
+  /** The create's secret URL, owned by the editor so a tab switch does not lose it. */
+  secretUrl: string | null;
+  onSecretUrlChange(secretUrl: string | null): void;
+}
+
+export function ChannelWebhooksPanel({ channelId, secretUrl, onSecretUrlChange }: ChannelWebhooksPanelProps): JSX.Element {
   const { webhooks, query, create, remove, creating } = useChannelWebhooks(channelId);
   // An avatar address points at another site: with remote content off, the initial only.
   const remote = useLoadRemoteContent();
@@ -38,7 +45,6 @@ export function ChannelWebhooksPanel({ channelId }: { channelId: string }): JSX.
   const [avatarUrl, setAvatarUrl] = useState('');
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [secretUrl, setSecretUrl] = useState<string | null>(null);
   const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
   const confirm = useConfirmDestructive({
     title: `Delete ${target?.name ?? 'this webhook'}?`,
@@ -56,7 +62,7 @@ export function ChannelWebhooksPanel({ channelId }: { channelId: string }): JSX.
     setFailure(null);
     if (error !== null) return;
     try {
-      setSecretUrl(await create({ name, avatarUrl }));
+      onSecretUrlChange(await create({ name, avatarUrl }));
       setName('');
       setAvatarUrl('');
       setTried(false);
@@ -144,7 +150,7 @@ export function ChannelWebhooksPanel({ channelId }: { channelId: string }): JSX.
               <Button variant="primary" startIcon={<Icon name="Copy" size="sm" />} onClick={() => void copy(secretUrl)}>
                 Copy URL
               </Button>
-              <Button variant="ghost" onClick={() => setSecretUrl(null)}>
+              <Button variant="ghost" onClick={() => onSecretUrlChange(null)}>
                 Done
               </Button>
             </Stack>

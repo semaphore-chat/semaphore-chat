@@ -56,6 +56,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser';
 import { invalidateChannelMembershipQueries, invalidateChannelQueries } from '../utils/queryInvalidation';
 import { invalidateChannelPermissionQueries } from '../socket-hub/handlers/communityHandlers';
 import { getHttpStatus } from '../utils/httpError';
+import { getErrorMessage } from '../utils/format';
 import type { HeldActions } from './communitySettings';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -116,7 +117,9 @@ export function channelNameError(name: string): string | null {
 /** Pure: words for a failed create or rename (the server's 409 is a name already taken). */
 export function channelSaveMessage(error: unknown, verb: 'create' | 'save'): string {
   if (getHttpStatus(error) === 409) return 'A channel with that name already exists. Pick another name.';
-  if (getHttpStatus(error) === 403) return verb === 'create' ? "You can't create channels here any more." : "You can't change this channel any more.";
+  if (getHttpStatus(error) === 403) {
+    return verb === 'create' ? "You can't create channels here any more." : getErrorMessage(error, "You can't change this channel any more.");
+  }
   return verb === 'create' ? "Couldn't create the channel. Try again." : "Couldn't save the channel. Try again.";
 }
 
@@ -514,7 +517,8 @@ export function useChannelWebhooks(
   const queryClient = useQueryClient();
   const query = useQuery({ ...webhooksControllerFindAllForChannelOptions({ path: { channelId } }), enabled });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: webhooksControllerFindAllForChannelQueryKey({ path: { channelId } }) });
-  const createMutation = useMutation({ ...webhooksControllerCreateMutation(), onSuccess: invalidate });
+  // The create's result carries the secret URL: keep it out of the mutation cache, so it does not outlive the panel.
+  const createMutation = useMutation({ ...webhooksControllerCreateMutation(), onSuccess: invalidate, gcTime: 0 });
   const { mutateAsync: createWebhook } = createMutation;
   const { mutateAsync: removeWebhook } = useMutation({ ...webhooksControllerRemoveMutation(), onSuccess: invalidate });
   // The secret URL comes back once, from the create: it is returned, never cached.

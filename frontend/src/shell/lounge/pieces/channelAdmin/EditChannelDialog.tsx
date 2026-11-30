@@ -9,7 +9,7 @@
  * user did not touch. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
 import { useId, useState, type JSX } from 'react';
-import { Alert, Button, Stack, Tabs, TextField, tabElementId } from '../../../../kit';
+import { Alert, Button, Stack, Tabs, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import type { DetectedPreset } from '@semaphore-chat/shared';
 import {
   CHANNEL_NAME_MAX,
@@ -27,6 +27,7 @@ import {
 } from '../../../../data/channelAdmin';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
+import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
 import { AdaptiveDialog } from './AdaptiveDialog';
 import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
@@ -56,6 +57,10 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const [preset, setPreset] = useState<PresetDraft | null>(null);
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // A 409 from the PATCH belongs on the name field, not in the tab-wide alert.
+  const [nameFailure, setNameFailure] = useState<string | null>(null);
+  // The create's secret URL lives here so the Webhooks tab unmounting does not lose it.
+  const [webhookSecret, setWebhookSecret] = useState<string | null>(null);
   const { save, saving } = useSaveChannel();
   const presetData = useChannelPresetData(channel.communityId, channel.id, { enabled: open && managePermissions });
   // The preset as it first loaded is the draft's base (adjusted during render: no effect, StrictMode-safe).
@@ -69,12 +74,24 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase);
   const dirty = body !== null || presetDirty;
 
+  const confirmClose = useConfirmDestructive({
+    title: 'Close the channel editor?',
+    description: "You haven't copied the webhook URL. Close anyway?",
+    confirmLabel: 'Close anyway',
+    run: async () => onClose(),
+  });
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (webhookSecret !== null) {
+      confirmClose.request();
+      return;
+    }
+    onClose();
   };
   const submit = async () => {
     setTried(true);
     setFailure(null);
+    setNameFailure(null);
     if (nameError !== null) {
       setTab('general');
       return;
@@ -85,8 +102,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       onClose();
     } catch (cause) {
       logger.error('Failed to save the channel:', cause);
-      if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
-        setFailure("The channel was saved, but its permissions weren't. Try again.");
+      if (cause instanceof ChannelSaveError && cause.step === 'channel' && getHttpStatus(cause.cause) === 409) {
+        setTab('general');
+        setNameFailure(channelSaveMessage(cause.cause, 'save'));
+      } else if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
+        setFailure(body !== null ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.");
       } else {
         setFailure(channelSaveMessage(cause instanceof ChannelSaveError ? cause.cause : cause, 'save'));
       }
@@ -114,16 +134,19 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       />
     );
   } else if (shown === 'webhooks') {
-    panel = <ChannelWebhooksPanel channelId={channel.id} />;
+    panel = <ChannelWebhooksPanel channelId={channel.id} secretUrl={webhookSecret} onSecretUrlChange={setWebhookSecret} />;
   } else {
     panel = (
       <TextField
         label="Channel name"
         value={name}
-        onChange={setName}
+        onChange={(next) => {
+          setName(next);
+          setNameFailure(null);
+        }}
         required
         maxLength={CHANNEL_NAME_MAX + 20}
-        error={tried ? (nameError ?? undefined) : undefined}
+        error={nameFailure ?? (tried ? (nameError ?? undefined) : undefined)}
         disabled={saving}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
@@ -136,29 +159,32 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   }
 
   return (
-    <AdaptiveDialog
-      open={open}
-      onClose={close}
-      title={channel.type === 'TEXT' ? `Edit #${base.name}` : `Edit ${base.name}`}
-      size="md"
-      actions={
-        <>
-          <Button variant="ghost" onClick={close} disabled={saving}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty}>
-            Save changes
-          </Button>
-        </>
-      }
-    >
-      <Stack gap="lg">
-        {tabs.length > 1 && <Tabs id={tabsId} label="Channel settings" tabs={tabs} value={shown} onChange={(id) => setTab(id as EditTab)} />}
-        <div id={`${uid}-panel`} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? tabElementId(tabsId, shown) : undefined}>
-          {panel}
-        </div>
-        {failure !== null && <Alert severity="danger">{failure}</Alert>}
-      </Stack>
-    </AdaptiveDialog>
+    <>
+      <AdaptiveDialog
+        open={open}
+        onClose={close}
+        title={channel.type === 'TEXT' ? `Edit #${base.name}` : `Edit ${base.name}`}
+        size="md"
+        actions={
+          <>
+            <Button variant="ghost" onClick={close} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty}>
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <Stack gap="lg">
+          {tabs.length > 1 && <Tabs id={tabsId} label="Channel settings" tabs={tabs} value={shown} onChange={(id) => setTab(id as EditTab)} />}
+          <div id={`${uid}-panel`} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? tabElementId(tabsId, shown) : undefined}>
+            {panel}
+          </div>
+          {failure !== null && <Alert severity="danger">{failure}</Alert>}
+        </Stack>
+      </AdaptiveDialog>
+      {confirmClose.dialog}
+    </>
   );
 }

@@ -34,6 +34,7 @@ import {
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import type { Channel } from '../../../../types/channel.type';
 import { logger } from '../../../../utils/logger';
+import { getErrorMessage } from '../../../../utils/format';
 import { SectionHeading } from '../settings/parts';
 import { channelLabel } from './ChannelsSection';
 
@@ -190,7 +191,7 @@ export function PrivateChannelsSection({ communityId, rights }: { communityId: s
     run: async () => {
       if (target !== null && channel !== null) await remove(channel.id, target.userId);
     },
-    errorMessage: () => "Couldn't remove them. Try again.",
+    errorMessage: (error) => getErrorMessage(error, "Couldn't remove them. Try again."),
   });
 
   let body: JSX.Element;

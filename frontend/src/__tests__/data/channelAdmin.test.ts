@@ -77,9 +77,14 @@ describe('channel names', () => {
   it('says a taken name for the server’s 409, and words for the rest', () => {
     expect(channelSaveMessage(httpError(409), 'create')).toMatch(/already exists/);
     expect(channelSaveMessage(httpError(403), 'create')).toMatch(/can't create/);
-    expect(channelSaveMessage(httpError(403), 'save')).toMatch(/can't change/);
+    expect(channelSaveMessage({ status: 403 }, 'save')).toMatch(/can't change/);
     expect(channelSaveMessage(new Error('offline'), 'create')).toBe("Couldn't create the channel. Try again.");
     expect(channelSaveMessage(new Error('offline'), 'save')).toBe("Couldn't save the channel. Try again.");
+  });
+
+  it('a refused save shows the server’s own message', () => {
+    const refused = { status: 403, data: { message: 'Only moderators can make this channel private.' } };
+    expect(channelSaveMessage(refused, 'save')).toBe('Only moderators can make this channel private.');
   });
 
   it('a channel’s route', () => {
