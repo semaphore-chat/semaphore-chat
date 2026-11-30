@@ -24,6 +24,8 @@ const hashUrl = (path: string) => new RegExp(`#${escapeRe(path)}$`);
 interface DmWorld extends LoungeWorld {
   /** The owner's conversation with the member. */
   ownerDmId: string;
+  /** The owner's other conversation (with F), to switch to. */
+  ownerOtherDmId: string;
   /** The member's conversation with F. */
   friendDmId: string;
   friend: { id: string; username: string; token: string };
@@ -54,9 +56,11 @@ async function dmWorld(request: APIRequestContext): Promise<DmWorld> {
   };
   const ownerDmId = await createDm(request, world.owner.token, [world.member.id]);
   await sendDm(request, world.owner.token, ownerDmId, 'are you coming friday?');
+  const ownerOtherDmId = await createDm(request, world.owner.token, [friend.id]);
+  await sendDm(request, world.owner.token, ownerOtherDmId, 'the other friday plan');
   const friendDmId = await createDm(request, world.member.token, [friend.id]);
   await sendDm(request, friend.token, friendDmId, 'the other conversation');
-  return { ...world, ownerDmId, friendDmId, friend: { id: friend.id, username: friend.username, token: friend.token }, ownerName: profile.displayName || profile.username };
+  return { ...world, ownerDmId, ownerOtherDmId, friendDmId, friend: { id: friend.id, username: friend.username, token: friend.token }, ownerName: profile.displayName || profile.username };
 }
 
 test.afterEach(async ({ request }) => deleteWorlds(request));
@@ -91,6 +95,23 @@ test.describe('The Lounge conversation', () => {
       await expect(owner.page.getByRole('article').filter({ hasText: 'on my way' })).toBeVisible(EVENTUAL);
       expect(await member.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
       await shot(member.page, testInfo, 'i2b-conversation-wide');
+
+      // The owner types in this conversation but sends nothing: the member sees the typing line in it.
+      const ownerField = owner.page.getByRole('textbox', { name: 'Message' });
+      await ownerField.pressSequentially('still thinking about friday');
+      await expect(member.page.getByText(/is typing/)).toBeVisible(EVENTUAL);
+
+      // The owner switches conversation; the typing line is gone for the member, and nothing of the first
+      // conversation (its message above all) shows in the one the owner switched to.
+      const ownerInbox = owner.page.getByRole('navigation', { name: 'Inbox', exact: true });
+      await ownerInbox.getByRole('link', { name: new RegExp(`^${escapeRe(world.friend.username)}`) }).click();
+      await expect(owner.page).toHaveURL(hashUrl(`/direct-messages/${world.ownerOtherDmId}`), EVENTUAL);
+      await expect(owner.page.getByRole('heading', { name: world.friend.username, level: 1 })).toBeVisible(EVENTUAL);
+      await expect(member.page.getByText(/is typing/)).toHaveCount(0, EVENTUAL);
+      await expect(owner.page.getByRole('article').filter({ hasText: 'the other friday plan' })).toBeVisible(EVENTUAL);
+      await expect(owner.page.getByRole('article').filter({ hasText: 'are you coming friday?' })).toHaveCount(0);
+      // The first conversation keeps no draft from the typing either.
+      await expect(owner.page.getByRole('textbox', { name: 'Message' })).toHaveValue('');
 
       // A draft in this conversation; then the other one from the inbox. Nothing of the first comes with it.
       await field.fill('a draft for the first conversation');

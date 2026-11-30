@@ -17,6 +17,7 @@ import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { SpanType } from '../../../types/message.type';
+import { VoiceSessionType } from '../../../contexts/VoiceContext';
 
 vi.mock('virtua', async () => {
   const ReactMod = await import('react');
@@ -51,9 +52,24 @@ vi.mock('../../../data/chat/useConversation', () => ({
 vi.mock('../../../hooks/useDmGroup', () => ({
   useDmGroup: (id: string | undefined) => {
     if (id === undefined || state.groupPending.has(id)) return { data: undefined, isPending: true, error: null };
-    if (state.groupErrors[id] !== undefined) return { data: undefined, isPending: false, error: state.groupErrors[id] };
+    if (state.groupErrors[id] !== undefined) return { data: state.groups[id], isPending: false, error: state.groupErrors[id] };
     return { data: state.groups[id], isPending: false, error: null };
   },
+}));
+
+const voice = vi.hoisted(() => ({
+  state: {
+    isConnected: false,
+    isConnecting: false,
+    contextType: null as string | null,
+    currentDmGroupId: null as string | null,
+    connectingDmGroupId: null as string | null,
+  },
+  actions: { joinDmVoice: vi.fn() },
+}));
+
+vi.mock('../../../hooks/useVoiceConnection', () => ({
+  useVoiceConnection: () => voice,
 }));
 
 vi.mock('../../../data/members', () => ({
@@ -175,6 +191,12 @@ beforeEach(() => {
   state.groupErrors = {};
   state.presence = { 'u-aiko': true };
   openProfile.mockClear();
+  voice.state.isConnected = false;
+  voice.state.isConnecting = false;
+  voice.state.contextType = null;
+  voice.state.currentDmGroupId = null;
+  voice.state.connectingDmGroupId = null;
+  voice.actions.joinDmVoice.mockReset().mockResolvedValue(undefined);
   state.groups = { 'dm-a': oneToOne(), 'dm-b': oneToOne('dm-b'), 'dm-g': group() };
   state.conversations = {
     'dm-a': makeConversation({ orderedMessages: [dmMessage('m-1', 'are you coming friday?')] }),
@@ -197,6 +219,26 @@ describe('DmConversation', () => {
     setup(['/direct-messages/dm-g'], 'dm-g');
     expect(screen.getByRole('heading', { level: 1, name: 'Aiko, dropbear' })).toBeInTheDocument();
     expect(screen.getByText('3 members')).toBeInTheDocument();
+  });
+
+  it('the header starts a call for the conversation, and reads Join call while that call runs', async () => {
+    const { user, show } = setup();
+    await user.click(screen.getByRole('button', { name: 'Start call' }));
+    expect(voice.actions.joinDmVoice).toHaveBeenCalledWith('dm-a', 'Aiko');
+
+    voice.state.isConnected = true;
+    voice.state.contextType = VoiceSessionType.Dm;
+    voice.state.currentDmGroupId = 'dm-a';
+    show('dm-a');
+    expect(screen.getByRole('button', { name: 'Join call' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
+  });
+
+  it('a refetch error that is not 403/404 keeps the cached group: the composer stays', () => {
+    state.groupErrors['dm-a'] = { status: 500 };
+    setup();
+    expect(screen.getByTestId('dm-composer')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Aiko' })).toBeInTheDocument();
   });
 
   it('loading shows skeleton rows and says so, in the conversation’s header frame', () => {
@@ -286,5 +328,12 @@ describe('DmMembersIsland', () => {
     state.groupErrors['dm-missing'] = { status: 404 };
     show('dm-missing');
     expect(screen.getByRole('heading', { name: 'Conversation not found' })).toBeInTheDocument();
+  });
+
+  it('a refetch error that is not 403/404 keeps the cached group instead of the failure view', () => {
+    state.groupErrors['dm-a'] = { status: 500 };
+    show('dm-a');
+    expect(screen.getByRole('heading', { name: 'Aiko' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Couldn't load this conversation" })).toBeNull();
   });
 });

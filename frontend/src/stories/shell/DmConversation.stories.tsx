@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
 import { useNavigate } from 'react-router-dom';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
+import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { DM_CONVERSATION_PATH, LOUNGE_ROUTES } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -171,6 +172,18 @@ export const Group = story('dm-squad');
 
 /** Long names: the header and every row cut with an ellipsis. */
 export const LongNames = story('dm-long');
+
+/** A call already running in this conversation: the header's button reads Join call. */
+export const JoinCall = defineComponent(bigCommunityScenario, () => <Frame mode="dark" dmGroupId="dm-gracie" />, {
+  maxWidth: false,
+  voiceState: {
+    isConnected: true,
+    contextType: VoiceSessionType.Dm,
+    currentDmGroupId: 'dm-gracie',
+    dmGroupName: 'gracie',
+  },
+  extraHandlers: [...dmHandlers, ...loungeInboxHandlers, ...loungeCommunityHandlers],
+});
 
 /** Still loading the messages: skeleton rows under the known header. */
 export const Loading = story(

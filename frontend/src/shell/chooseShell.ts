@@ -28,9 +28,10 @@ export interface ChooseShellInput {
    */
   electron?: boolean;
   /**
-   * The DM group of the call you are in (`VoiceState.currentDmGroupId`, whether connecting or connected), or null.
-   * A conversation that is that call stays the old shell's: only the old page shows a DM call's video (its video
-   * tiles are revealed there), and the new shell's stage is a channel's room.
+   * The DM group of the call you are in or joining (`VoiceState.currentDmGroupId`, else
+   * `connectingDmGroupId`), or null. A conversation that is that call stays the old shell's: only the
+   * old page shows a DM call's video (its video tiles are revealed there), and the new shell's stage
+   * is a channel's room.
    */
   callDmGroupId?: string | null;
   routes?: readonly LoungeRoute[];
@@ -59,7 +60,7 @@ function rankedTable(routes: readonly LoungeRoute[]): RankedRoute[] {
  * A path nothing matches is the old shell's. In the desktop app only a fixture
  * can be the new shell. A channel route is the new shell's whatever the
  * channel's type: the screen picks the chat or the room. A conversation whose
- * DM group is the call you are in stays the old shell's.
+ * DM group is the call you are in or joining stays the old shell's.
  */
 export function chooseShell({
   pathname,

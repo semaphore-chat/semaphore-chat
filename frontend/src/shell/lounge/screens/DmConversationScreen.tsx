@@ -23,6 +23,7 @@ import {
   AvatarStack,
   Button,
   ChatPane,
+  IconButton,
   JumpToLatest,
   Skeleton,
   Stack,
@@ -49,9 +50,11 @@ import { useUsers } from '../../../hooks/useUser';
 import { useSendMessage } from '../../../hooks/useSendMessage';
 import { removeOptimisticRow, retryOptimisticMessage } from '../../../hooks/useOptimisticSendMessage';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
+import { useVoiceConnection } from '../../../hooks/useVoiceConnection';
 import { getDmHeaderName, getDmOtherUser } from '../../../utils/dmHelpers';
 import { getFileUrl } from '../../../utils/fileHelpers';
 import { getHttpStatus } from '../../../utils/httpError';
+import { logger } from '../../../utils/logger';
 import type { Message } from '../../../types/message.type';
 import { previousPathname } from '../../routeMemory';
 import { useLoungeLinks } from '../links';
@@ -152,13 +155,31 @@ function DmHeader({
   const { data: group, error } = useDmGroup(dmGroupId);
   const { user } = useCurrentUser();
   const me = user?.id;
+  const { state: voice, actions: voiceActions } = useVoiceConnection();
   const presence = useBulkPresence(group !== undefined);
   const other = getDmOtherUser(group, me);
   const otherOnline = other === undefined ? null : (presence.data?.presence?.[other.id] === true);
   const { blobUrl } = useAuthenticatedImage(other?.avatarUrl ?? null);
   const groupFailure = error === null || error === undefined ? null : getHttpStatus(error);
   const unavailable = group === undefined && (groupFailure === 404 || groupFailure === 403);
-  const title = unavailable ? 'Conversation' : (getDmHeaderName(group, me) ?? null);
+  const groupName = getDmHeaderName(group, me);
+  const title = unavailable ? 'Conversation' : (groupName ?? null);
+  const callDmGroupId = voice.isConnected
+    ? voice.contextType === VoiceSessionType.Dm
+      ? voice.currentDmGroupId
+      : null
+    : voice.isConnecting
+      ? voice.connectingDmGroupId
+      : null;
+  const inThisCall = callDmGroupId === dmGroupId;
+  // As DMVoiceControls: a join needs the conversation's name, and a call elsewhere has to be left first.
+  const canStartCall = groupName !== undefined && !(voice.isConnected && !inThisCall);
+  const startCall = useCallback(() => {
+    if (!canStartCall || groupName === undefined) return;
+    voiceActions.joinDmVoice(dmGroupId, groupName).catch((error: unknown) => {
+      logger.error('Failed to join DM voice call:', error);
+    });
+  }, [canStartCall, groupName, voiceActions, dmGroupId]);
   const others = (group?.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
   const groupPeople = (others.length > 0 ? others : (group?.members ?? []).map((member) => member.user)).map((member) => ({
     name: member.displayName || member.username,
@@ -201,6 +222,15 @@ function DmHeader({
       isPrivate={false}
       backLabel="Back to the inbox"
       membersLabel="Details"
+      actions={
+        <IconButton
+          icon="Headphones"
+          label={inThisCall ? 'Join call' : 'Start call'}
+          variant="ghost"
+          disabled={!canStartCall}
+          onClick={startCall}
+        />
+      }
       {...(onBack ? { onBack } : {})}
       {...(onShowMembers ? { onShowMembers } : {})}
       {...(membersShown === undefined ? {} : { membersShown })}
@@ -226,7 +256,11 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const { data: group, error: groupError } = useDmGroup(dmGroupId);
   const conversation = useConversation({ target: { kind: 'dm', dmGroupId }, chatPath });
   const { rightOpen, setRightOpen, showRight, panel: shownPanel } = useScreenChrome();
-  const writable = !conversation.error && groupError === null;
+  // A cached group still stands when a refetch fails for another reason; a 403/404 is the conversation itself being
+  // gone or closed to this reader, and then there is nothing to write to.
+  const groupFailure = groupError === null || groupError === undefined ? null : getHttpStatus(groupError);
+  const groupUnavailable = groupFailure === 404 || groupFailure === 403;
+  const writable = !conversation.error && !groupUnavailable;
   const writableRef = useRef(writable);
   writableRef.current = writable;
 
@@ -379,8 +413,8 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     return user?.displayName || user?.username || 'Someone';
   });
 
-  const groupFailure = groupError === null || groupError === undefined ? null : getHttpStatus(groupError);
-  const face: ChatFace = groupFailure === 404 ? 'gone' : groupFailure === 403 ? 'noAccess' : faceOf(conversation);
+  const face: ChatFace =
+    groupUnavailable && group === undefined ? (groupFailure === 404 ? 'gone' : 'noAccess') : faceOf(conversation);
 
   // Members: a toggle for the island at wide, the Sheet below it (as the channel chat's).
   const membersShown = range === 'wide' ? rightOpen && shownPanel === null : undefined;

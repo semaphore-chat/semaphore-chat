@@ -20,7 +20,7 @@ import { renderWithProviders } from '../test-utils';
 import { BottomChromeProvider } from '../../contexts/BottomChromeContext';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
-import { VoiceSessionType } from '../../contexts/VoiceContext';
+import { VoiceActionType, VoiceSessionType, useVoiceDispatch, type VoiceAction } from '../../contexts/VoiceContext';
 import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
 import { STORAGE_KEY } from '../../theme/constants';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
@@ -143,12 +143,18 @@ vi.mock('../../components/Mobile/Tablet/TabletContentArea', () => ({
   TabletContentArea: () => <div data-testid="tablet-content" />,
 }));
 
+// The classic page a DM call in the Lounge switches to (routes.tsx's lazy module): the test asserts the app-level
+// Suspense fallback never shows across the switch, without rendering the real page.
+vi.mock('../../pages/DirectMessagesPage', () => ({
+  default: () => <div data-testid="classic-dm-page" />,
+}));
+
 import AppShell from '../../shell/AppShell';
 import { AppRoutes } from '../../routes';
 import { DesignPreviewPage } from '../../pages/debug/PWADebugPage';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
-import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
+import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { readShownShellKind } from '../../shell/shownShellKind';
 
@@ -270,7 +276,11 @@ const IN_A_CALL = {
 };
 
 /** Handles on the router and the theme from inside the tree. */
-const handles: { navigate?: ReturnType<typeof useNavigate>; setNewDesign?: (on: boolean) => void } = {};
+const handles: {
+  navigate?: ReturnType<typeof useNavigate>;
+  setNewDesign?: (on: boolean) => void;
+  dispatch?: (action: VoiceAction) => void;
+} = {};
 
 /** App's top-level Suspense fallback: counts how often it is shown (it hides, and cleans up, the whole signed-in tree). */
 const appSuspended = { shown: 0 };
@@ -291,8 +301,12 @@ function renewSlowPage() {
 function Handles() {
   handles.navigate = useNavigate();
   handles.setNewDesign = useTheme().setNewDesign;
+  handles.dispatch = useVoiceDispatch().dispatch;
   return null;
 }
+
+/** The classic DM page routes.tsx lazy-loads for the conversation route. */
+const ClassicDmPage = React.lazy(() => import('../../pages/DirectMessagesPage'));
 
 interface RenderOptions {
   route?: string;
@@ -301,6 +315,8 @@ interface RenderOptions {
   withRoutes?: boolean;
   /** With routes: the `*` page is a lazy chunk not loaded yet. */
   slowPageRoute?: boolean;
+  /** With routes: the `*` page is the classic DM page routes.tsx lazy-loads. */
+  dmPageRoute?: boolean;
 }
 
 function renderShell({
@@ -308,6 +324,7 @@ function renderShell({
   inCall = true,
   withRoutes = false,
   slowPageRoute = false,
+  dmPageRoute = false,
   entries,
 }: RenderOptions & { entries?: string[] } = {}) {
   const { room, track } = createRoom();
@@ -320,7 +337,12 @@ function renderShell({
       <Route path="/" element={<AppShell />}>
         <Route path="debug/design" element={<DesignPreviewPage />} />
         <Route index element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
-        <Route path="*" element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
+        <Route
+          path="*"
+          element={
+            dmPageRoute ? <ClassicDmPage /> : slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />
+          }
+        />
       </Route>
     </Routes>
   ) : (
@@ -472,6 +494,31 @@ describe('with the new design on', () => {
     renderShell({ route: '/friends', inCall: false });
     await flush();
     expect(lounge.loaded).toBeGreaterThan(0);
+  });
+
+  it('a DM call starting in its Lounge conversation switches to the classic page, never the app loading fallback', async () => {
+    createViewport(1440);
+    setNewDesignStored(true);
+    const { container } = renderShell({
+      route: '/direct-messages/dm-1',
+      inCall: false,
+      withRoutes: true,
+      dmPageRoute: true,
+    });
+    await flush();
+    expect(loungeShell(container)).toHaveAttribute('data-route', DM_CONVERSATION_PATH);
+
+    // The voice reducer's own dispatch, as joinDmVoice's SetDmConnected lands: a synchronous render of the shell.
+    act(() =>
+      handles.dispatch!({
+        type: VoiceActionType.SetDmConnected,
+        payload: { dmGroupId: 'dm-1', dmGroupName: 'Aiko' },
+      }),
+    );
+    expect(await screen.findByTestId('classic-dm-page')).toBeInTheDocument();
+    expect(loungeShell(container)).toBeNull();
+    // App's top-level Suspense would have hidden (and cleaned up) the whole signed-in tree.
+    expect(appSuspended.shown).toBe(0);
   });
 });
 

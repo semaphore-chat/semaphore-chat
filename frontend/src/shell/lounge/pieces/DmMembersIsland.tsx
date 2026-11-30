@@ -65,9 +65,11 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
   const onOpenProfile = useCallback((id: string) => openProfile?.(id), [openProfile]);
   const other = getDmOtherUser(group, me);
 
-  if (isPending) return <IslandSkeleton />;
-  if (error !== null) return <Failure status={getHttpStatus(error) ?? null} />;
-  if (group === undefined) return <IslandSkeleton />;
+  // A cached group still stands when a refetch fails for another reason; only 403/404 (and no cache) is the failure.
+  if (group === undefined) {
+    if (isPending || error === null) return <IslandSkeleton />;
+    return <Failure status={getHttpStatus(error) ?? null} />;
+  }
 
   if (!group.isGroup && other !== undefined) {
     return (

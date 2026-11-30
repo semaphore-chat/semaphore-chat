@@ -37,6 +37,8 @@ export interface ChatHeaderProps {
   notifications?: ChannelNotifications;
   /** The More button, for the screen (the search panel gives focus back to it when it closes). */
   moreRef?: RefObject<HTMLButtonElement | null>;
+  /** Screen-specific controls after the title, before Members: a conversation's call button. */
+  actions?: ReactNode;
 }
 
 const LEVELS: ChannelLevelChoice[] = ['all', 'mentions', 'none', 'default'];
@@ -56,6 +58,7 @@ export function ChatHeader({
   pinnedCount,
   notifications,
   moreRef,
+  actions,
 }: ChatHeaderProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
@@ -135,6 +138,7 @@ export function ChatHeader({
         </Stack>
         {isPrivate && <Icon name="Lock" size="sm" tone="secondary" label="Private channel" />}
       </Stack>
+      {actions}
       {onShowMembers !== undefined && (
         <IconButton
           icon="Users"

@@ -43,6 +43,7 @@ const defaultVoiceState: VoiceState & { room: null } = {
   contextType: VoiceSessionType.Channel,
   currentChannelId: 'ch-1',
   connectingChannelId: null,
+  connectingDmGroupId: null,
   channelName: 'General Voice',
   communityId: 'c1',
   isPrivate: false,
