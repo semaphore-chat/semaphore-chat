@@ -104,6 +104,7 @@ if [ "${1:-}" != --inner ]; then
     -v "$(native_cache_mount "${NATIVE_GRADLE_CACHE:-semaphore-android-gradle}" /cache/gradle)" \
     -v semaphore-android-home:/cache/home \
     -e "CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}" \
+    -e "CI=${CI:-false}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
 
@@ -240,6 +241,7 @@ gradle_status=0
   -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \
   -Pandroid.testInstrumentationRunnerArguments.tlsSha256="$tls_sha" \
   -Pandroid.testInstrumentationRunnerArguments.trustedServer="$TRUSTED_SERVER" \
+  -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
   || gradle_status=$?
 
 # DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state, and

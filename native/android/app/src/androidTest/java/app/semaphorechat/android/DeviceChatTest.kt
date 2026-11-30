@@ -22,7 +22,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -37,9 +36,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.ChatText
-import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
-import app.semaphorechat.android.screens.SignInText
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -107,7 +103,7 @@ class DeviceChatTest {
         compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
     }
 
-    private fun until(what: String, timeoutMs: Long = 60_000, condition: () -> Boolean) {
+    private fun until(what: String, timeoutMs: Long = DeviceSignIn.timeoutMs, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
@@ -162,25 +158,15 @@ class DeviceChatTest {
         repeat(30) { postAs(server, channel, author, "device filler $it", broadcast = false) }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor(hasText(ConnectText.TITLE))
-        compose.onNode(hasSetTextAction()).performTextInput(server)
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
-        waitFor(hasText(INSECURE_WARNING))
-        compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
-        waitFor(hasText(SignInText.USERNAME))
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("me")
-        fields[1].performTextInput("pw")
-        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
+        DeviceSignIn.signIn(compose, server)
 
         // Couch Co-op opens first; its #general.
-        waitFor(hasText("Couch Co-op"))
-        waitFor(hasText("general") and hasClickAction())
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
         compose.onNode(hasText("general") and hasClickAction()).performClick()
-        waitFor(hasText("device filler 29"))
+        waitFor(hasText("device filler 29"), DeviceSignIn.timeoutMs)
 
         postAs(server, channel, author, "a live one from the device test")
-        waitFor(hasText("a live one from the device test"))
+        waitFor(hasText("a live one from the device test"), DeviceSignIn.timeoutMs)
 
         control(server, "emit", """{"event":"userTyping","payload":{"channelId":"$channel","userId":"$author","isTyping":true}}""")
         waitFor(hasText("is typing…", substring = true))
@@ -193,7 +179,7 @@ class DeviceChatTest {
             compose.waitForIdle()
             check(++swipes < 80) { "never reached the channel's start" }
         }
-        waitFor(hasText("patch notes are up", substring = true))
+        waitFor(hasText("patch notes are up", substring = true), DeviceSignIn.timeoutMs)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
@@ -205,18 +191,8 @@ class DeviceChatTest {
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor(hasText(ConnectText.TITLE))
-        compose.onNode(hasSetTextAction()).performTextInput(server)
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
-        waitFor(hasText(INSECURE_WARNING))
-        compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
-        waitFor(hasText(SignInText.USERNAME))
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("me")
-        fields[1].performTextInput("pw")
-        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
-        waitFor(hasText("Couch Co-op"))
-        waitFor(hasText("general") and hasClickAction())
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
         val field = hasTestTag(ComposerText.FIELD_TAG)
         val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
         // Send stays disabled until the list's first page is there (no row could carry the text
@@ -227,7 +203,7 @@ class DeviceChatTest {
             compose.onNode(hasText("general") and hasClickAction()).performClick()
             waitFor(field)
             compose.onNode(field).performTextInput("sent from the device")
-            waitFor(send and isEnabled())
+            waitFor(send and isEnabled(), DeviceSignIn.timeoutMs)
         } finally {
             control(server, "delay_route", """{"operationId":"MessagesController_findAllForChannel","ms":0}""")
         }
@@ -235,7 +211,7 @@ class DeviceChatTest {
         // Sent: the field clears at once, and the row is confirmed (no longer "Sending…").
         compose.onNode(send).performClick()
         waitFor(hasText("sent from the device") and !field)
-        compose.waitUntil(30_000) {
+        compose.waitUntil(DeviceSignIn.timeoutMs) {
             compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() &&
                 compose.onAllNodes(field and hasText("sent from the device")).fetchSemanticsNodes().isEmpty()
         }
@@ -245,11 +221,11 @@ class DeviceChatTest {
         compose.onNode(field).performTextInput("retried from the device")
         waitFor(send and isEnabled())
         compose.onNode(send).performClick()
-        waitFor(hasText(ChatKitText.NOT_SENT))
+        waitFor(hasText(ChatKitText.NOT_SENT), DeviceSignIn.timeoutMs)
         compose.onNode(hasText(ChatKitText.RETRY) and hasClickAction()).performClick()
-        compose.waitUntilDoesNotExist(hasText(ChatKitText.NOT_SENT), 30_000)
-        compose.waitUntil(30_000) { compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() }
-        compose.waitUntilExactlyOneExists(hasText("retried from the device"), 30_000)
+        compose.waitUntilDoesNotExist(hasText(ChatKitText.NOT_SENT), DeviceSignIn.timeoutMs)
+        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() }
+        compose.waitUntilExactlyOneExists(hasText("retried from the device"), DeviceSignIn.timeoutMs)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
@@ -262,19 +238,10 @@ class DeviceChatTest {
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor(hasText(ConnectText.TITLE))
-        compose.onNode(hasSetTextAction()).performTextInput(server)
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
-        waitFor(hasText(INSECURE_WARNING))
-        compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
-        waitFor(hasText(SignInText.USERNAME))
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("me")
-        fields[1].performTextInput("pw")
-        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
-        waitFor(hasText("general") and hasClickAction())
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
         compose.onNode(hasText("general") and hasClickAction()).performClick()
-        waitFor(hasContentDescription(AttachmentText.ATTACH) and hasClickAction())
+        waitFor(hasContentDescription(AttachmentText.ATTACH) and hasClickAction(), DeviceSignIn.timeoutMs)
 
         val session = checkNotNull(SemaphoreHost.current())
         val core = session.host.core()
@@ -302,7 +269,7 @@ class DeviceChatTest {
             chat.state.value.messages.lastOrNull()?.let { it.state == MessageState.Sent && it.attachments.singleOrNull()?.name == "red square.png" } == true
         }
         val sent = chat.state.value.messages.last().attachments.single()
-        waitFor(hasContentDescription("red square.png") or hasText("red square.png"))
+        waitFor(hasContentDescription("red square.png") or hasText("red square.png"), DeviceSignIn.timeoutMs)
         // Decoded on a real runtime from core's authenticated fetch.
         val full = session.images.image(sent.fileId, false, sent.sizeBytes)
         until("the picture decoded") { full.value !is ImageLoad.Loading }
