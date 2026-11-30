@@ -257,12 +257,7 @@ const AppearanceSettings: React.FC = () => {
   );
 };
 
-interface SettingsPageProps {
-  /** The section to open on (`/settings/voice`); defaults to the route's `:section`. */
-  section?: string;
-}
-
-const SettingsPage: React.FC<SettingsPageProps> = ({ section: sectionProp }) => {
+const SettingsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [isElectronApp, setIsElectronApp] = useState(false);
   const { isDesktop } = useResponsive();
@@ -279,9 +274,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ section: sectionProp }) => 
     ...(isElectronApp ? [{ id: 'settings-desktop-app', label: 'Desktop app' }] : []),
   ];
   const [activeSection, scrollToSection] = useScrollSpy(sections.map((section) => section.id));
-  // `/settings/:section` (the new shell's links, e.g. its "Voice & video" row): open on that section.
-  const { section: sectionParam } = useParams<{ section?: string }>();
-  const section = sectionProp ?? sectionParam;
+  // `/settings/:section` (the old shell's nav links, and the new shell's when the design is off): open on that section.
+  const { section } = useParams<{ section?: string }>();
   const sectionId = section && sections.some((entry) => entry.id === `settings-${section}`) ? `settings-${section}` : undefined;
   useEffect(() => {
     if (sectionId) scrollToSection(sectionId);

@@ -49,7 +49,13 @@ function setMediaDevices(devices: FakeMediaDevices | undefined): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.state = { selectedAudioInputId: null, selectedAudioOutputId: null, selectedVideoInputId: null };
+  localStorage.clear();
+  m.state = {
+    isConnected: false,
+    selectedAudioInputId: null,
+    selectedAudioOutputId: null,
+    selectedVideoInputId: null,
+  };
   md = new FakeMediaDevices();
   setMediaDevices(md);
   Object.defineProperty(HTMLMediaElement.prototype, 'setSinkId', { configurable: true, value: undefined });
@@ -97,7 +103,12 @@ describe('useCallDevices', () => {
   });
 
   it('takes the selection from the voice state and switches through the voice connection', async () => {
-    m.state = { selectedAudioInputId: 'mic-2', selectedAudioOutputId: 'spk-1', selectedVideoInputId: 'cam-1' };
+    m.state = {
+      isConnected: true,
+      selectedAudioInputId: 'mic-2',
+      selectedAudioOutputId: 'spk-1',
+      selectedVideoInputId: 'cam-1',
+    };
     const { result } = renderHook(() => useCallDevices());
     await waitFor(() => expect(result.current.inputs).toHaveLength(2));
     expect(result.current.selected).toEqual({ input: 'mic-2', output: 'spk-1', camera: 'cam-1' });
@@ -109,6 +120,26 @@ describe('useCallDevices', () => {
     expect(actions.switchAudioInputDevice).toHaveBeenCalledWith('mic-1');
     expect(actions.switchAudioOutputDevice).toHaveBeenCalledWith('spk-1');
     expect(actions.switchVideoInputDevice).toHaveBeenCalledWith('cam-1');
+  });
+
+  it('outside a call, saves the choice for the next one in the old page’s store', async () => {
+    const { result } = renderHook(() => useCallDevices());
+    await waitFor(() => expect(result.current.inputs).toHaveLength(2));
+    expect(result.current.selected).toEqual({ input: null, output: null, camera: null });
+    act(() => {
+      result.current.switchInput('mic-2');
+      result.current.switchOutput('spk-1');
+      result.current.switchCamera('cam-1');
+    });
+    expect(actions.switchAudioInputDevice).not.toHaveBeenCalled();
+    expect(actions.switchAudioOutputDevice).not.toHaveBeenCalled();
+    expect(actions.switchVideoInputDevice).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.selected).toEqual({ input: 'mic-2', output: 'spk-1', camera: 'cam-1' }));
+    expect(JSON.parse(localStorage.getItem('semaphore_device_preferences') ?? '{}')).toMatchObject({
+      audioInputDeviceId: 'mic-2',
+      audioOutputDeviceId: 'spk-1',
+      videoInputDeviceId: 'cam-1',
+    });
   });
 
   it('is unlabelled while the browser hides names, naming each device by kind instead', async () => {

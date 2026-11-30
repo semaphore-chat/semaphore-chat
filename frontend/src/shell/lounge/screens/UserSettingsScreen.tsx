@@ -5,8 +5,7 @@
  *
  * The list path shows the list on a phone and the first section beside it at compact and wide; a section's path shows
  * that section, with Back to the list on a phone. Back in the nav (and Escape at compact and wide) leaves settings to
- * where they were opened from, as Discord's settings close. "Voice & video" opens the old shell's section
- * (`/settings/voice`) until the new shell has its own (U1b).
+ * where they were opened from, as Discord's settings close.
  */
 import { useEffect, startTransition, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -14,11 +13,11 @@ import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY }
 import { usePrivacySettings } from '../../../data/privacySettings';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
 import { NotificationsSection } from './settings/NotificationsSection';
+import { VoiceVideoSection } from './settings/VoiceVideoSection';
 import { AppearanceSection } from './settings/AppearanceSection';
 import { PrivacySection } from './settings/PrivacySection';
 import { SessionsSection } from './settings/SessionsSection';
 import {
-  CLASSIC_VOICE_SETTINGS_PATH,
   USER_SETTINGS_PATH,
   USER_SETTINGS_SECTIONS,
   forgetSettingsReturn,
@@ -79,12 +78,6 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
           onClick={() => go(userSettingsPath(section.id))}
         />
       ))}
-      <ListRow
-        primary="Voice & video"
-        secondary="Opens the classic settings for now"
-        trailing={<Icon name="ExternalLink" size="sm" tone="secondary" />}
-        onClick={() => go(CLASSIC_VOICE_SETTINGS_PATH)}
-      />
     </Stack>
   );
 }
@@ -95,6 +88,8 @@ function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
   switch (section.id) {
     case 'notifications':
       return <NotificationsSection />;
+    case 'voice':
+      return <VoiceVideoSection />;
     case 'appearance':
       return <AppearanceSection />;
     case 'privacy':

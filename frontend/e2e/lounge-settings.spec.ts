@@ -2,7 +2,7 @@
  * The new shell's user settings (#848 C4, U1a) on the real routes `/settings` and `/settings/:section`, with the
  * account's new design on: a saved notification change survives a reload, a colour picked here is what the old
  * shell shows (its nearest named accent) once the design is off again, signing out of the other devices ends them,
- * and "Voice & video" opens the old page's section until U1b.
+ * and Voice & video's input mode and sensitivity survive a reload without opening a device on their own.
  *
  * Each test signs in a fresh user, so the shared `testuser`'s settings never change.
  *
@@ -10,7 +10,7 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, API_BASE, openSession, shot } from './fixtures';
-import { registerFreshUser, type FreshUser } from './fixtures/lounge';
+import { countGetUserMedia, registerFreshUser, type FreshUser } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -110,14 +110,36 @@ test.describe('The Lounge user settings', () => {
     await context.close();
   });
 
-  test('Back leaves settings; Voice & video opens the old page on its section', async ({ browser, request }) => {
+  test('Voice & video: input mode and sensitivity survive a reload; nothing opens a device on its own', async ({ browser, request }, testInfo) => {
+    const { page, context } = await openSettings(browser, request, '/settings/voice');
+    // Count getUserMedia from the next load, and prove this section's own load did not ask for anything.
+    await page.addInitScript(countGetUserMedia);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Voice & video', level: 2 })).toBeVisible(EVENTUAL);
+    const sensitivity = page.getByRole('slider', { name: 'Sensitivity' });
+    await expect(sensitivity).toBeVisible(EVENTUAL);
+    await sensitivity.focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await expect(sensitivity).toHaveValue('98');
+    await page.getByRole('radio', { name: 'Push to talk' }).check();
+    await expect(page.getByText('Push-to-talk key')).toBeVisible();
+    await shot(page, testInfo, 'voice-push-to-talk');
+    expect(await page.evaluate(() => window.__gumCount ?? -1)).toBe(0);
+    expect(await page.evaluate(() => window.__gumVideoCount ?? -1)).toBe(0);
+
+    await page.reload();
+    await expect(page.getByRole('radio', { name: 'Push to talk' })).toBeChecked(EVENTUAL);
+    await expect(page.getByRole('slider', { name: 'Sensitivity' })).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Voice activity' }).check();
+    await expect(page.getByRole('slider', { name: 'Sensitivity' })).toHaveValue('98');
+    expect(await page.evaluate(() => window.__gumCount ?? -1)).toBe(0);
+    await context.close();
+  });
+
+  test('Back leaves settings', async ({ browser, request }) => {
     const { page, context } = await openSettings(browser, request, '/settings');
     await expect(page.getByRole('heading', { name: 'Notifications', level: 2 })).toBeVisible(EVENTUAL);
-    await nav(page).getByRole('button', { name: /Voice & video/ }).click();
-    await expect(page).toHaveURL(/#\/settings\/voice$/);
-    await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-    await expect(page.getByText('Voice & Video').first()).toBeVisible(EVENTUAL);
-
     await page.goto('/#/settings/sessions');
     await expect(nav(page)).toBeVisible(EVENTUAL);
     await nav(page).getByRole('button', { name: /^Back/ }).click();

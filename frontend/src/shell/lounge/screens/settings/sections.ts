@@ -6,16 +6,20 @@ import { USER_SETTINGS_PATH } from '../../../loungeRoutes';
 
 export { USER_SETTINGS_PATH };
 
-export type UserSettingsSectionId = 'notifications' | 'appearance' | 'privacy' | 'sessions';
+export type UserSettingsSectionId = 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions';
 
 export interface UserSettingsSection {
   readonly id: UserSettingsSectionId;
   readonly name: string;
 }
 
-/** In the nav's order. Privacy is left out on a server without the setting (`usePrivacySettings().supported`). */
+/**
+ * In the nav's order, the old Settings page's. Privacy is left out on a server without the setting
+ * (`usePrivacySettings().supported`).
+ */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'notifications', name: 'Notifications' },
+  { id: 'voice', name: 'Voice & video' },
   { id: 'appearance', name: 'Appearance' },
   { id: 'privacy', name: 'Privacy' },
   { id: 'sessions', name: 'Sessions' },
@@ -27,8 +31,8 @@ export function userSettingsPath(section: string): string {
 }
 
 /**
- * The old shell's voice and video settings, until the new shell has its own (U1b): `/settings/voice` is not a Lounge
- * route (`CLASSIC_STATIC_PATHS`), so it opens the old Settings page on that section.
+ * The voice and video section's path. It is the new shell's now (U1b), as is this row; the stage's quick panel still
+ * links here ("More voice settings"), which lands on this section.
  */
 export const CLASSIC_VOICE_SETTINGS_PATH = '/settings/voice';
 

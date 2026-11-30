@@ -124,16 +124,21 @@ describe('chooseShell', () => {
     }
   });
 
-  it('the user settings are the new shell at every width, except the old voice section (until U1b) and in Electron', () => {
+  it('the user settings, voice and video included, are the new shell at every width, except in Electron', () => {
     for (const width of WIDTHS) {
-      for (const pathname of ['/settings', '/settings/notifications', '/settings/appearance', '/settings/sessions']) {
+      for (const pathname of [
+        '/settings',
+        '/settings/notifications',
+        '/settings/voice',
+        '/settings/appearance',
+        '/settings/sessions',
+      ]) {
         expect(chooseShell({ pathname, enabled: true, width }).kind, `${pathname} at ${width}`).toBe('lounge');
         expect(chooseShell({ pathname, enabled: true, width, electron: true }).kind).toBe('classic');
         expect(chooseShell({ pathname, enabled: false, width }).kind).toBe('classic');
       }
-      expect(chooseShell({ pathname: '/settings/voice', enabled: true, width })).toEqual({ kind: 'classic' });
     }
-    expect(CLASSIC_STATIC_PATHS).toContain('/settings/voice');
+    expect(CLASSIC_STATIC_PATHS).not.toContain('/settings/voice');
   });
 
   it("no Lounge route claims a path the old router gives to another route (every route of routes.tsx, and samples)", () => {

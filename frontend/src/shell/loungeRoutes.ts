@@ -132,13 +132,10 @@ export const MENTIONS_PATH = '/notifications';
 /** The user's settings (`UserSettingsScreen`): the list of sections. */
 export const USER_SETTINGS_PATH = '/settings';
 
-/**
- * One section of the user's settings. `/settings/voice` is the old shell's (`CLASSIC_STATIC_PATHS`): the new shell's
- * "Voice & video" row opens it until the new shell has its own (U1b).
- */
+/** One section of the user's settings (`/settings/voice` included, U1b). */
 export const USER_SETTINGS_SECTION_PATH = '/settings/:section';
 
-export const CLASSIC_STATIC_PATHS: readonly string[] = ['/community/create', '/settings/voice'];
+export const CLASSIC_STATIC_PATHS: readonly string[] = ['/community/create'];
 
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {

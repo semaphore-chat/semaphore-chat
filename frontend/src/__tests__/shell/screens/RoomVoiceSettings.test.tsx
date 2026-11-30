@@ -1,7 +1,7 @@
 /**
  * The stage's voice settings panel (`RoomVoiceSettingsView`): the device pickers (speakers only where supported,
  * the camera only where the call may use video), the permission line and Allow microphone, the microphone meter with
- * its sensitivity mark, the way to the classic settings, and a disconnected previous device.
+ * its sensitivity mark, the way to Voice & video, and a disconnected previous device.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';

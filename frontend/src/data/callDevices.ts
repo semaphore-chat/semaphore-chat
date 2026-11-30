@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
+import { getCachedItem, setCachedItem } from '../utils/storage';
 import { logger } from '../utils/logger';
 
 /** One device, as the pickers list it: what to choose it by, and what it is called. */
@@ -43,6 +44,24 @@ export interface CallDevices {
   switchInput(deviceId: string): void;
   switchOutput(deviceId: string): void;
   switchCamera(deviceId: string): void;
+}
+
+/** The device preferences the old page (`useDeviceSettings`) and the voice actions read and write. */
+const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
+
+interface DevicePreferences {
+  audioInputDeviceId?: string;
+  audioOutputDeviceId?: string;
+  videoInputDeviceId?: string;
+}
+
+function readPreferences(): DevicePreferences {
+  return getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY) ?? {};
+}
+
+/** "default" is the old page's default choice; the pickers show it as "System default" (no value). */
+function chosen(deviceId: string | undefined): string | null {
+  return deviceId === undefined || deviceId === 'default' ? null : deviceId;
 }
 
 /** What a device is called when the browser hides its label (before the microphone is granted). */
@@ -87,6 +106,8 @@ function switched(what: string, action: (deviceId: string) => Promise<unknown>, 
 export function useCallDevices(): CallDevices {
   const { state, actions } = useVoiceConnection();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  // Outside a call the voice state has no selection; the old page's saved devices stand in until a call switches.
+  const [preferences, setPreferences] = useState<DevicePreferences>(readPreferences);
 
   const refresh = useCallback(async () => {
     const md = mediaDevices();
@@ -127,25 +148,49 @@ export function useCallDevices(): CallDevices {
   const cameras = useMemo(() => ofKind(devices, 'videoinput'), [devices]);
   const selected = useMemo<CallDevicesSelection>(
     () => ({
-      input: state.selectedAudioInputId,
-      output: state.selectedAudioOutputId,
-      camera: state.selectedVideoInputId,
+      input: state.selectedAudioInputId ?? chosen(preferences.audioInputDeviceId),
+      output: state.selectedAudioOutputId ?? chosen(preferences.audioOutputDeviceId),
+      camera: state.selectedVideoInputId ?? chosen(preferences.videoInputDeviceId),
     }),
-    [state.selectedAudioInputId, state.selectedAudioOutputId, state.selectedVideoInputId],
+    [
+      state.selectedAudioInputId,
+      state.selectedAudioOutputId,
+      state.selectedVideoInputId,
+      preferences.audioInputDeviceId,
+      preferences.audioOutputDeviceId,
+      preferences.videoInputDeviceId,
+    ],
   );
 
+  /** Outside a call there is no room to switch, so the choice is saved for the next one (the old page's store). */
+  const remember = useCallback((patch: DevicePreferences): void => {
+    const next = { ...readPreferences(), ...patch };
+    setCachedItem(DEVICE_PREFERENCES_KEY, next);
+    setPreferences(next);
+  }, []);
+
   const { switchAudioInputDevice, switchAudioOutputDevice, switchVideoInputDevice } = actions;
+  const connected = state.isConnected;
   const switchInput = useCallback(
-    (deviceId: string) => switched('switch microphone', switchAudioInputDevice, deviceId),
-    [switchAudioInputDevice],
+    (deviceId: string) => {
+      if (connected) switched('switch microphone', switchAudioInputDevice, deviceId);
+      else remember({ audioInputDeviceId: deviceId });
+    },
+    [connected, remember, switchAudioInputDevice],
   );
   const switchOutput = useCallback(
-    (deviceId: string) => switched('switch speakers', switchAudioOutputDevice, deviceId),
-    [switchAudioOutputDevice],
+    (deviceId: string) => {
+      if (connected) switched('switch speakers', switchAudioOutputDevice, deviceId);
+      else remember({ audioOutputDeviceId: deviceId });
+    },
+    [connected, remember, switchAudioOutputDevice],
   );
   const switchCamera = useCallback(
-    (deviceId: string) => switched('switch camera', switchVideoInputDevice, deviceId),
-    [switchVideoInputDevice],
+    (deviceId: string) => {
+      if (connected) switched('switch camera', switchVideoInputDevice, deviceId);
+      else remember({ videoInputDeviceId: deviceId });
+    },
+    [connected, remember, switchVideoInputDevice],
   );
 
   return {
