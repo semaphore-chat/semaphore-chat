@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { Button } from '../../kit';
 import { MediaTile } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
@@ -215,5 +215,52 @@ describe('MediaTile (K3)', () => {
   it('an avatar tile draws no action (no room over the avatar and its label)', () => {
     renderWithKit(<MediaTile kind="avatar" label="pri" action={<button type="button">Ring</button>} />);
     expect(screen.queryByRole('button', { name: 'Ring' })).toBeNull();
+  });
+
+  it('onOpenActions gets the viewport point of a right-click, with the browser menu held back', () => {
+    const onOpenActions = vi.fn();
+    renderWithKit(<MediaTile kind="camera" label="pri" onOpenActions={onOpenActions} />);
+    const stopped = fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 120, clientY: 90 });
+    expect(stopped).toBe(false);
+    expect(onOpenActions).toHaveBeenCalledWith({ x: 120, y: 90 });
+  });
+
+  it.each([
+    ['the menu key (button -1)', { button: -1, clientX: 50, clientY: 60 }],
+    ['a contextmenu at 0,0', { clientX: 0, clientY: 0 }],
+  ])('onOpenActions from the keyboard opens at the tile, not the event point: %s', (_case, init) => {
+    const onOpenActions = vi.fn();
+    renderWithKit(<MediaTile kind="camera" label="pri" onOpenActions={onOpenActions} />);
+    const tile = screen.getByRole('group', { name: 'pri' });
+    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue({
+      x: 10,
+      y: 100,
+      left: 10,
+      top: 100,
+      right: 210,
+      bottom: 220,
+      width: 200,
+      height: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.contextMenu(tile, init);
+    expect(onOpenActions).toHaveBeenCalledWith({ x: 10, y: 220 });
+  });
+
+  it('onOpenActions also works on a pressable tile, which stays one button named by pressLabel', () => {
+    const onOpenActions = vi.fn();
+    renderWithKit(
+      <MediaTile kind="camera" label="pri" pressLabel="Show pri on stage" onPress={() => undefined} onOpenActions={onOpenActions} />,
+    );
+    const tile = screen.getByRole('button', { name: 'Show pri on stage' });
+    expect(tile.querySelectorAll('button')).toHaveLength(0);
+    fireEvent.contextMenu(tile, { clientX: 5, clientY: 6 });
+    expect(onOpenActions).toHaveBeenCalledWith({ x: 5, y: 6 });
+  });
+
+  it('without onOpenActions the browser menu is left alone', () => {
+    renderWithKit(<MediaTile kind="camera" label="pri" />);
+    const notStopped = fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 1, clientY: 2 });
+    expect(notStopped).toBe(true);
   });
 });

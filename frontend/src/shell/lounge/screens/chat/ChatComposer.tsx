@@ -33,8 +33,8 @@ import {
 import type { GifResultDto } from '../../../../api-client/types.gen';
 import { pickText, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { ACCEPTED_FILE_TYPES } from '../../../../constants/messages';
-import { VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useChannelComposer, type ComposerNoticeKind } from '../../../../data/chat/useChannelComposer';
+import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
 import { useThreadReplySend } from '../../../../data/chat/useThreadReplySend';
 import { useTouchFirst } from '../../../../data/touchFirst';
 import { useMessageFileUpload } from '../../../../hooks/useMessageFileUpload';
@@ -60,9 +60,10 @@ function toSuggestion(mention: MentionSuggestion): Suggestion {
   };
 }
 
-export interface ChatComposerProps {
-  communityId: string;
-  channelId: string;
+export type ChatComposerProps = (
+  | { target: ChatTarget; communityId?: undefined; channelId?: undefined }
+  | { communityId: string; channelId: string; target?: undefined }
+) & {
   me: string;
   /** The field: Escape in the message list comes back to it. */
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -71,7 +72,7 @@ export interface ChatComposerProps {
   onCancelReply: () => void;
   /**
    * A reply in this message's thread (the thread view's composer): the thread's draft and send, no quote reply.
-   * `onSent` runs once the server has the reply.
+   * `onSent` runs once the server has the reply. Channels only (a DM has no threads).
    */
   thread?: { parentMessageId: string; onSent?: () => void };
   /** Files dragged over the conversation: the composer is the drop target. */
@@ -80,7 +81,7 @@ export interface ChatComposerProps {
   dropInto?: DropInto;
   /** ↑ in the empty field (hardware keyboard): edit the reader's last message; false when there is none. */
   onEditLastMessage?: () => boolean;
-}
+};
 
 function useReplyBanner(replyTo: Message | null, onCancel: () => void): ComposerBanner | undefined {
   const { data: author } = useQuery({
@@ -93,22 +94,16 @@ function useReplyBanner(replyTo: Message | null, onCancel: () => void): Composer
   return { kind: 'reply', title: `Replying to ${name}`, detail: line || undefined, cancelLabel: 'Cancel reply', onCancel };
 }
 
-export function ChatComposer({
-  communityId,
-  channelId,
-  me,
-  inputRef,
-  replyTo,
-  onCancelReply,
-  thread,
-  dropActive = false,
-  dropInto,
-  onEditLastMessage,
-}: ChatComposerProps): JSX.Element {
+export function ChatComposer(props: ChatComposerProps): JSX.Element {
+  const { me, inputRef, replyTo, onCancelReply, thread, dropActive = false, dropInto, onEditLastMessage } = props;
+  // A `target` (a channel or a DM group), or the channel's `communityId` + `channelId` (the thread's and the chat's).
+  const target: ChatTarget = props.target ?? { kind: 'channel', channelId: props.channelId, communityId: props.communityId };
+  const communityId = target.kind === 'channel' ? target.communityId : '';
+  const channelId = target.kind === 'channel' ? target.channelId : '';
   const toasts = useToasts();
   const announce = useAnnounce();
   const onError = useCallback((message: string) => void toasts.show({ tone: 'danger', message }), [toasts]);
-  const { handleSendMessage } = useMessageFileUpload({ contextType: VoiceSessionType.Channel, contextId: channelId, authorId: me, onError });
+  const { handleSendMessage } = useMessageFileUpload({ ...chatTargetContext(target), authorId: me, onError });
   const range = useWidthRange();
   const touch = useTouchFirst(range);
   const keyboardUp = useKeyboardInset() > 0;
@@ -130,8 +125,7 @@ export function ChatComposer({
     [handleSendMessage, onCancelReply, replyId, threadId, sendInThread, onSent],
   );
   const composer = useChannelComposer({
-    communityId,
-    channelId,
+    target,
     thread: threadId !== undefined ? { parentMessageId: threadId } : undefined,
     inputRef,
     send,

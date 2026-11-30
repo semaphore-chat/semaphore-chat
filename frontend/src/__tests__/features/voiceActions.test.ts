@@ -179,6 +179,7 @@ function createMockDeps(overrides: Partial<{
       contextType: VoiceSessionType.Channel,
       currentChannelId: 'channelId' in overrides ? (overrides.channelId ?? null) : 'ch-1',
       connectingChannelId: null,
+      connectingDmGroupId: null,
       channelName: 'General',
       communityId: 'c1',
       isPrivate: false,

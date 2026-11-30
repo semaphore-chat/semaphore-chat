@@ -160,7 +160,7 @@ describe('useCallBarModel: the call', () => {
     expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
-  it('Open call view in the Lounge reveals the tiles for a DM call: its view is the classic route', () => {
+  it('Open call view in the Lounge reveals the tiles for a DM call: its view is the classic route (chooseShell keeps that conversation on the old shell while the call is live)', () => {
     m.state = {
       ...IN_CHANNEL,
       contextType: VoiceSessionType.Dm,

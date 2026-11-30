@@ -1,6 +1,4 @@
-import React, { useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import React from "react";
 import {
   Alert,
   Box,
@@ -12,16 +10,9 @@ import {
   Typography,
 } from "@mui/material";
 import { DesktopWindowsOutlined } from "@mui/icons-material";
-import { authControllerAuthorizeDesktopLoginMutation } from "../api-client/@tanstack/react-query.gen";
-import { useCurrentUser } from "../hooks/useCurrentUser";
-import { useLogout } from "../hooks/useLogout";
-import {
-  DESKTOP_LOGIN_PATH,
-  desktopCallbackUrl,
-  desktopCancelUrl,
-  parseDesktopLoginParams,
-} from "../utils/desktopLogin";
-import { logger } from "../utils/logger";
+import { useDesktopLogin, type DesktopLoginPhase } from "../data/desktopLogin";
+
+export type { DesktopLoginPhase };
 
 export interface DesktopLoginPageProps {
   /** Sends the browser to the app's loopback listener. A seam for tests and stories. */
@@ -31,14 +22,6 @@ export interface DesktopLoginPageProps {
   /** Start with the password filled in (stories). */
   initialPassword?: string;
 }
-
-/**
- * Replace, not assign: neither the callback URL (with its code) nor this
- * confirm page stays in the browser's history, so Back can't replay either.
- */
-const defaultRedirect = (url: string) => window.location.replace(url);
-
-export type DesktopLoginPhase = "confirm" | "handing-over" | "cancelled";
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
@@ -80,19 +63,17 @@ function Card({ children }: { children: React.ReactNode }) {
  * Nothing happens without the confirm click: a link someone else sent can't
  * sign anything in on its own, and the code only ever goes to 127.0.0.1. The
  * account password is asked for again: a session alone can't approve a device.
+ *
+ * The states and the hand-over are headless (`data/desktopLogin`); this page
+ * is only the classic look.
  */
 const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
-  redirect = defaultRedirect,
+  redirect,
   initialPhase = "confirm",
   initialPassword = "",
 }) => {
-  const [searchParams] = useSearchParams();
-  const params = useMemo(() => parseDesktopLoginParams(searchParams), [searchParams]);
-  const { user, isLoading: userLoading } = useCurrentUser();
-  const { handleLogout, logoutLoading } = useLogout();
-  const [phase, setPhase] = useState<DesktopLoginPhase>(initialPhase);
-  const [password, setPassword] = useState(initialPassword);
-  const authorize = useMutation(authControllerAuthorizeDesktopLoginMutation());
+  const { params, phase, password, setPassword, user, userLoading, pending, error, wrongPassword, canApprove, approve, cancel, notMe, logoutLoading } =
+    useDesktopLogin({ redirect, initialPhase, initialPassword });
 
   if (!params) {
     return (
@@ -107,26 +88,6 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
       </Card>
     );
   }
-
-  const approve = async () => {
-    try {
-      const { code } = await authorize.mutateAsync({
-        body: { codeChallenge: params.challenge, codeChallengeMethod: "S256", password },
-      });
-      setPhase("handing-over");
-      redirect(desktopCallbackUrl(params, code));
-    } catch (err) {
-      logger.error("[DesktopLogin] approving the desktop sign-in failed:", err);
-    }
-  };
-
-  const cancel = () => {
-    setPhase("cancelled");
-    redirect(desktopCancelUrl(params));
-  };
-
-  const notMe = () =>
-    void handleLogout({ returnTo: `${DESKTOP_LOGIN_PATH}?${searchParams.toString()}` });
 
   if (phase === "handing-over") {
     return (
@@ -156,8 +117,6 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
   }
 
   const who = user ? user.displayName || user.username : null;
-  const wrongPassword =
-    (authorize.error as { statusCode?: number } | null)?.statusCode === 403;
 
   return (
     <Card>
@@ -186,7 +145,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
         component="form"
         onSubmit={(event: React.FormEvent) => {
           event.preventDefault();
-          if (password && !authorize.isPending && user) void approve();
+          void approve();
         }}
       >
         {/* For password managers: which account the password belongs to */}
@@ -206,31 +165,31 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
           fullWidth
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          disabled={authorize.isPending}
+          disabled={pending}
         />
         {/* Two inputs and no submit button: Enter wouldn't submit without it */}
         <button type="submit" hidden />
       </Box>
-      {authorize.isError && (
+      {error ? (
         <Alert severity="error" role="alert">
           {wrongPassword
             ? "That password isn't right. Try again."
             : "Couldn't approve the sign-in. Try again, or start over from the desktop app."}
         </Alert>
-      )}
+      ) : null}
       <Button
         variant="contained"
         size="large"
         onClick={() => void approve()}
-        disabled={authorize.isPending || userLoading || !user || !password}
+        disabled={!canApprove}
       >
-        {authorize.isPending ? (
+        {pending ? (
           <CircularProgress size={24} color="inherit" aria-label="Signing in" />
         ) : (
           "Sign in to the desktop app"
         )}
       </Button>
-      <Button variant="text" onClick={cancel} disabled={authorize.isPending}>
+      <Button variant="text" onClick={cancel} disabled={pending}>
         Cancel
       </Button>
       <Typography variant="body2" color="text.secondary" textAlign="center">
@@ -239,7 +198,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
           variant="text"
           size="small"
           onClick={notMe}
-          disabled={logoutLoading || authorize.isPending}
+          disabled={logoutLoading || pending}
           sx={{ verticalAlign: "baseline", minWidth: 0, padding: "0 4px" }}
         >
           Sign out and use another account

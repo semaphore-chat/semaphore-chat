@@ -1,0 +1,558 @@
+/**
+ * A conversation (C4 I2b), `/direct-messages/:dmGroupId`: the chat on the three islands, at every width (web only:
+ * the desktop app keeps every real route on the old shell). The inbox is beside it, the conversation's row current;
+ * on a phone the chat is the pane and Back returns to the inbox.
+ *
+ * The centre is the channel chat's own pieces on a DM target (`useConversation`, `ChatComposer`, the rows and their
+ * actions): the message list, the composer, the typing line, read marks and attachments. What a DM does not have is
+ * left out: no pins (the server refuses them) and no threads (the old DM page opens none), so there are no pinned
+ * and no thread panels, and the header has no More menu. The header shows the other person (a 1:1) or the group's
+ * compact name; the right island is the other person's profile or the group's members (`DmMembersIsland`).
+ *
+ * The body is keyed by the conversation, as the channel's is by community and channel: a switch starts the next one
+ * with no typing line, draft, reply, edit or scroll left from the last.
+ *
+ * A DM call stays the old shell's (`chooseShell`'s `callDmGroupId`): only the old page shows its video, so this
+ * screen is shown when the call is elsewhere (or there is none).
+ */
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Avatar,
+  AvatarStack,
+  Button,
+  ChatPane,
+  IconButton,
+  JumpToLatest,
+  Skeleton,
+  Stack,
+  Text,
+  TypingLine,
+  personColour,
+  useToasts,
+  useWidthRange,
+} from '../../../kit';
+import { useConversation, type Conversation } from '../../../data/chat/useConversation';
+import { createEditingStore } from '../../../data/chat/editingStore';
+import { useReplyAndEdit } from '../../../data/chat/useReplyAndEdit';
+import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
+import { findLastEditableMessage } from '../../../data/chat/lastEditable';
+import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
+import { useBulkPresence } from '../../../data/members';
+import { useTouchFirst } from '../../../data/touchFirst';
+import { VoiceSessionType } from '../../../contexts/VoiceContext';
+import { UserProfileContext } from '../../../contexts/UserProfileContext';
+import { useCurrentUser } from '../../../hooks/useCurrentUser';
+import { useDmGroup } from '../../../hooks/useDmGroup';
+import { useHapticFeedback } from '../../../hooks/useHapticFeedback';
+import { useUsers } from '../../../hooks/useUser';
+import { useSendMessage } from '../../../hooks/useSendMessage';
+import { removeOptimisticRow, retryOptimisticMessage } from '../../../hooks/useOptimisticSendMessage';
+import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
+import { useVoiceConnection } from '../../../hooks/useVoiceConnection';
+import { getDmHeaderName, getDmOtherUser } from '../../../utils/dmHelpers';
+import { getFileUrl } from '../../../utils/fileHelpers';
+import { getHttpStatus } from '../../../utils/httpError';
+import { logger } from '../../../utils/logger';
+import type { Message } from '../../../types/message.type';
+import { previousPathname } from '../../routeMemory';
+import { useLoungeLinks } from '../links';
+import { useScreenChrome, type LoungeParams, type LoungeScreenProps, type ThreeIslandsScreen } from '../screen';
+import { DmMembersIsland } from '../pieces/DmMembersIsland';
+import { ChatHeader } from './chat/ChatHeader';
+import { ChatList } from './chat/ChatList';
+import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
+import { ChatComposer } from './chat/ChatComposer';
+import { MessageActionsSheet, type ActionsMenuPlacement } from './chat/MessageActionsSheet';
+import { MessageMediaViewer, type ViewerRequest } from './chat/MessageMediaViewer';
+import { ReactionPeopleSheet, type ReactionPeopleRequest } from './chat/ReactionPeopleSheet';
+import { ReactionPickerSheet, type ReactionPickerRequest } from './chat/ReactionPickerSheet';
+import { useComposerDrop } from './chat/composerDrop';
+import { focusIsAtRest, hasKeyboardFocus } from './chat/focusRules';
+import type { OpenActionsRequest } from '../../../kit';
+
+const NO_MESSAGES: Message[] = [];
+const noSend = () => undefined;
+
+/** Where the chat is: skeleton rows, the list, an empty conversation, or why it cannot be shown. */
+type ChatFace = 'loading' | 'list' | 'empty' | 'gone' | 'noAccess' | 'error';
+
+function faceOf(conversation: Conversation): ChatFace {
+  if (conversation.isLoading) return 'loading';
+  if (conversation.error) {
+    const status = getHttpStatus(conversation.error);
+    return status === 404 ? 'gone' : status === 403 ? 'noAccess' : 'error';
+  }
+  return conversation.orderedMessages.length > 0 ? 'list' : 'empty';
+}
+
+function LoadingRows(): JSX.Element {
+  return (
+    <Stack gap="lg">
+      <span role="status">
+        <Text variant="small" tone="secondary">
+          Loading messages
+        </Text>
+      </span>
+      {Array.from({ length: 6 }, (_, i) => (
+        <Stack key={i} direction="row" gap="md">
+          <Skeleton shape="circle" size="md" />
+          <Stack gap="xs" fill>
+            <Skeleton shape="text" lines={i % 2 === 0 ? 2 : 1} />
+          </Stack>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function StateMessage({ title, line, action }: { title: string; line?: string; action?: JSX.Element }): JSX.Element {
+  return (
+    <Stack gap="sm" align="start">
+      <Text variant="title" as="h2">
+        {title}
+      </Text>
+      {line !== undefined && <Text tone="secondary">{line}</Text>}
+      {action}
+    </Stack>
+  );
+}
+
+/** Back (a phone only) to the inbox: a step back when the inbox was the screen before, else a replace. */
+function useDmBack(): { onBack: (() => void) | undefined; goInbox: () => void } {
+  const navigate = useNavigate();
+  const phone = useWidthRange() === 'phone';
+  const onBack = useCallback(() => {
+    if (previousPathname() === INBOX_PATH) navigate(-1);
+    else navigate(INBOX_PATH, { replace: true });
+  }, [navigate]);
+  const goInbox = useCallback(() => navigate(INBOX_PATH, { replace: true }), [navigate]);
+  return { onBack: phone ? onBack : undefined, goInbox };
+}
+
+/** "3 members", "1 member". */
+function membersText(count: number): string {
+  return count === 1 ? '1 member' : `${count} members`;
+}
+
+/**
+ * The conversation's header: the other person's avatar, name and presence (a 1:1), or the group's avatars and
+ * compact name with its member count. The title skeleton holds until the group (and the reader, whose name the
+ * compact form leaves out) is known.
+ */
+function DmHeader({
+  dmGroupId,
+  onBack,
+  onShowMembers,
+  membersShown,
+}: {
+  dmGroupId: string;
+  onBack?: () => void;
+  onShowMembers?: () => void;
+  membersShown?: boolean;
+}): JSX.Element {
+  const { data: group, error } = useDmGroup(dmGroupId);
+  const { user } = useCurrentUser();
+  const me = user?.id;
+  const { state: voice, actions: voiceActions } = useVoiceConnection();
+  const presence = useBulkPresence(group !== undefined);
+  const other = getDmOtherUser(group, me);
+  const otherOnline = other === undefined ? null : (presence.data?.presence?.[other.id] === true);
+  const { blobUrl } = useAuthenticatedImage(other?.avatarUrl ?? null);
+  const groupFailure = error === null || error === undefined ? null : getHttpStatus(error);
+  const unavailable = group === undefined && (groupFailure === 404 || groupFailure === 403);
+  const groupName = getDmHeaderName(group, me);
+  const title = unavailable ? 'Conversation' : (groupName ?? null);
+  const callDmGroupId = voice.isConnected
+    ? voice.contextType === VoiceSessionType.Dm
+      ? voice.currentDmGroupId
+      : null
+    : voice.isConnecting
+      ? voice.connectingDmGroupId
+      : null;
+  const inThisCall = callDmGroupId === dmGroupId;
+  // As DMVoiceControls: a join needs the conversation's name, and a call elsewhere has to be left first.
+  const canStartCall = groupName !== undefined && !(voice.isConnected && !inThisCall);
+  const startCall = useCallback(() => {
+    if (!canStartCall || groupName === undefined) return;
+    voiceActions.joinDmVoice(dmGroupId, groupName).catch((error: unknown) => {
+      logger.error('Failed to join DM voice call:', error);
+    });
+  }, [canStartCall, groupName, voiceActions, dmGroupId]);
+  const others = (group?.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
+  const groupPeople = (others.length > 0 ? others : (group?.members ?? []).map((member) => member.user)).map((member) => ({
+    name: member.displayName || member.username,
+    colour: personColour(member.id),
+  }));
+
+  const leading =
+    unavailable ? undefined : group === undefined ? (
+      <Skeleton shape="circle" size="md" />
+    ) : group.isGroup ? (
+      <span aria-hidden="true">
+        <AvatarStack max={2} size="sm" people={groupPeople} />
+      </span>
+    ) : other !== undefined ? (
+      <Avatar
+        decorative
+        name={other.displayName || other.username}
+        src={blobUrl ?? undefined}
+        colour={personColour(other.id)}
+        presence={otherOnline === null ? undefined : otherOnline ? 'online' : 'offline'}
+      />
+    ) : undefined;
+
+  const subtitle =
+    unavailable || group === undefined
+      ? undefined
+      : group.isGroup
+        ? membersText(group.members?.length ?? 0)
+        : otherOnline === null
+          ? undefined
+          : otherOnline
+            ? 'Online'
+            : 'Offline';
+
+  return (
+    <ChatHeader
+      title={title}
+      subtitle={subtitle}
+      leading={leading}
+      isPrivate={false}
+      backLabel="Back to the inbox"
+      membersLabel="Details"
+      actions={
+        <IconButton
+          icon="Phone"
+          label={inThisCall ? 'Join call' : 'Start call'}
+          variant="ghost"
+          disabled={!canStartCall}
+          onClick={startCall}
+        />
+      }
+      {...(onBack ? { onBack } : {})}
+      {...(onShowMembers ? { onShowMembers } : {})}
+      {...(membersShown === undefined ? {} : { membersShown })}
+    />
+  );
+}
+
+function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: string }): JSX.Element {
+  const range = useWidthRange();
+  const drop = useComposerDrop();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const links = useLoungeLinks();
+  const openProfile = useContext(UserProfileContext)?.openProfile;
+  const toasts = useToasts();
+  const reportOpenError = useCallback((message: string) => void toasts.show({ tone: 'danger', message }), [toasts]);
+  const opener = useAttachmentOpener(reportOpenError);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [editing] = useState(createEditingStore);
+  const haptics = useHapticFeedback();
+  const hapticsRef = useRef(haptics);
+  hapticsRef.current = haptics;
+  const { data: group, error: groupError } = useDmGroup(dmGroupId);
+  const conversation = useConversation({ target: { kind: 'dm', dmGroupId }, chatPath });
+  const { rightOpen, setRightOpen, showRight, panel: shownPanel } = useScreenChrome();
+  // A cached group still stands when a refetch fails for another reason; a 403/404 is the conversation itself being
+  // gone or closed to this reader, and then there is nothing to write to.
+  const groupFailure = groupError === null || groupError === undefined ? null : getHttpStatus(groupError);
+  const groupUnavailable = groupFailure === 404 || groupFailure === 403;
+  const writable = !conversation.error && !groupUnavailable;
+  const writableRef = useRef(writable);
+  writableRef.current = writable;
+
+  // A message's actions: one host for the list; a Menu when the device is not touch-first.
+  const [actionsFor, setActionsFor] = useState<Message | null>(null);
+  const [actionsMenu, setActionsMenu] = useState<ActionsMenuPlacement | undefined>(undefined);
+  const actionsRow = useRef<HTMLElement | null>(null);
+  const touchRef = useRef(true);
+  const openActions = useCallback((message: Message, request: OpenActionsRequest, anchor?: HTMLElement | null) => {
+    if (!writableRef.current) return;
+    const active = document.activeElement;
+    actionsRow.current = active instanceof HTMLElement ? active : null;
+    if (request.via === 'touch') hapticsRef.current.longPress();
+    setActionsMenu(
+      touchRef.current || request.via === 'touch'
+        ? undefined
+        : { anchor: anchor ?? actionsRow.current, ...(request.via === 'pointer' ? { point: { x: request.x, y: request.y } } : {}) },
+    );
+    setActionsFor(message);
+  }, []);
+  const closeActions = useCallback(() => setActionsFor(null), []);
+  const [viewer, setViewer] = useState<ViewerRequest | null>(null);
+  const openViewer = useCallback((message: Message, fileId: string) => setViewer({ message, fileId }), []);
+  const closeViewer = useCallback(() => setViewer(null), []);
+  const [reactionPeople, setReactionPeople] = useState<ReactionPeopleRequest | null>(null);
+  const showReactions = useCallback(
+    (message: Message, reactionKey?: string, returnTo?: HTMLElement | null) =>
+      setReactionPeople({ message, ...(reactionKey ? { reactionKey } : {}), returnTo: returnTo ?? null }),
+    [],
+  );
+  const showReactionsFromActions = useCallback(
+    (message: Message) => showReactions(message, undefined, actionsRow.current),
+    [showReactions],
+  );
+  const closeReactions = useCallback(() => setReactionPeople(null), []);
+  const [reactionPicker, setReactionPicker] = useState<ReactionPickerRequest | null>(null);
+  const moreReactions = useCallback((message: Message) => setReactionPicker({ message, returnTo: actionsRow.current }), []);
+  const closeReactionPicker = useCallback(() => setReactionPicker(null), []);
+  const pickReaction = useCallback((message: Message, returnTo: HTMLElement | null) => setReactionPicker({ message, returnTo }), []);
+  const touch = useTouchFirst(range);
+  touchRef.current = touch;
+
+  // Reply (the shared quote-reply state): sending goes through the composer.
+  const { replyToMessage, handleQuoteReply, handleCancelReply } = useReplyAndEdit({
+    contextType: VoiceSessionType.Dm,
+    contextId: dmGroupId,
+    authorId: conversation.me,
+    messages: NO_MESSAGES,
+    onSendMessage: noSend,
+  });
+  const focusComposer = useCallback(() => {
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  }, []);
+  const onReply = useCallback(
+    (message: Message) => {
+      handleQuoteReply(message);
+      focusComposer();
+    },
+    [handleQuoteReply, focusComposer],
+  );
+  const onReplyRef = useRef(onReply);
+  onReplyRef.current = onReply;
+  const replyFromRow = useCallback((message: Message) => onReplyRef.current(message), []);
+  const onEdit = useCallback((message: Message) => editing.start(message.id), [editing]);
+
+  // ↑ in the empty composer: the reader's newest editable message opens in place, scrolled into view.
+  const orderedRef = useRef(conversation.orderedMessages);
+  orderedRef.current = conversation.orderedMessages;
+  const listRef = conversation.listRef;
+  const me = conversation.me;
+  const editLastMessage = useCallback((): boolean => {
+    const last = findLastEditableMessage([...orderedRef.current].reverse(), me);
+    if (last === null) return false;
+    editing.start(last.id);
+    listRef.current?.scrollToMessage(last.id);
+    return true;
+  }, [editing, listRef, me]);
+  const escapeToInput = useCallback(() => inputRef.current?.focus({ preventScroll: true }), []);
+
+  // One sender for the list's Retry (read through a ref, so the rows' shared context stays stable).
+  const { sendMessage: rawSend } = useSendMessage(VoiceSessionType.Dm);
+  const rawSendRef = useRef(rawSend);
+  rawSendRef.current = rawSend;
+  const retrySend = useCallback((message: Message) => retryOptimisticMessage(queryClient, rawSendRef.current, message), [queryClient]);
+  const removeFailed = useCallback((message: Message) => removeOptimisticRow(queryClient, message), [queryClient]);
+
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const openProfileRef = useRef(openProfile);
+  openProfileRef.current = openProfile;
+  const hasProfile = openProfile !== undefined;
+  const showMessage = useCallback(
+    (messageId: string) => navigateRef.current(`${chatPath}?highlight=${messageId}`, { replace: true }),
+    [chatPath],
+  );
+  const openPath = useCallback((path: string) => navigateRef.current(path), []);
+  const openProfileStable = useCallback((userId: string) => openProfileRef.current?.(userId), []);
+  const segments = useMemo(
+    () => ({
+      fileUrl: getFileUrl,
+      channelHref: (target: { communityId: string; id: string }) => links.channel(target.communityId, target.id),
+    }),
+    [links],
+  );
+  const shared = useMemo<ChatRowShared>(
+    () => ({
+      me: conversation.me,
+      communityId: '',
+      writable,
+      segments,
+      showMessage,
+      openPath,
+      ...(hasProfile ? { openProfile: openProfileStable } : {}),
+      opener,
+      openActions,
+      pointerFirst: !touch,
+      reply: replyFromRow,
+      pickReaction,
+      openViewer,
+      showReactions,
+      editing,
+      retrySend,
+      removeFailed,
+    }),
+    [
+      conversation.me,
+      writable,
+      segments,
+      showMessage,
+      openPath,
+      hasProfile,
+      openProfileStable,
+      opener,
+      openActions,
+      touch,
+      replyFromRow,
+      pickReaction,
+      openViewer,
+      showReactions,
+      editing,
+      retrySend,
+      removeFailed,
+    ],
+  );
+
+  const { onBack, goInbox } = useDmBack();
+  const typingUsers = useUsers(conversation.typingUserIds);
+  const typingNames = conversation.typingUserIds.map((_, i) => {
+    const user = typingUsers[i]?.data;
+    return user?.displayName || user?.username || 'Someone';
+  });
+
+  const face: ChatFace =
+    groupUnavailable && group === undefined ? (groupFailure === 404 ? 'gone' : 'noAccess') : faceOf(conversation);
+
+  // Members: a toggle for the island at wide, the Sheet below it (as the channel chat's).
+  const membersShown = range === 'wide' ? rightOpen && shownPanel === null : undefined;
+  const onMembers = useCallback(() => {
+    if (membersShown === true) {
+      setRightOpen(false);
+      return;
+    }
+    if (range === 'wide') {
+      (shownPanel?.closeAll ?? shownPanel?.onClose)?.();
+      setRightOpen(true);
+      return;
+    }
+    showRight();
+  }, [membersShown, range, setRightOpen, shownPanel, showRight]);
+
+  // B4: at wide, on a pointer-first device, the composer takes focus once on entry (unless the reader is elsewhere).
+  const composerShown = writable && (face === 'list' || face === 'empty');
+  const entryFocused = useRef(false);
+  useEffect(() => {
+    if (touch || !composerShown || entryFocused.current) return;
+    const handle = requestAnimationFrame(() => {
+      entryFocused.current = true;
+      if (range !== 'wide') return;
+      const active = document.activeElement;
+      if (active?.closest('[role="dialog"], [aria-modal="true"]')) return;
+      const pressed = active !== null && active.closest('nav') !== null && !hasKeyboardFocus(active);
+      if (!focusIsAtRest(active) && !pressed) return;
+      inputRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [touch, range, composerShown]);
+  const retry = useCallback(() => {
+    void queryClient.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' });
+  }, [queryClient]);
+
+  const state =
+    face === 'loading' ? (
+      <LoadingRows />
+    ) : face === 'empty' ? (
+      <StateMessage title="No messages yet." line="Start the conversation!" />
+    ) : face === 'gone' ? (
+      <StateMessage
+        title="Conversation not found"
+        line="It may have been deleted, or the link is wrong."
+        action={<Button onClick={goInbox}>Go to your inbox</Button>}
+      />
+    ) : face === 'noAccess' ? (
+      <StateMessage
+        title="You don't have access to this conversation"
+        line="You're not a member of this conversation."
+        action={<Button onClick={goInbox}>Go to your inbox</Button>}
+      />
+    ) : face === 'error' ? (
+      <StateMessage title="Couldn't load messages" action={<Button onClick={retry}>Try again</Button>} />
+    ) : undefined;
+
+  const header = (
+    <DmHeader
+      dmGroupId={dmGroupId}
+      {...(onBack ? { onBack } : {})}
+      {...(group === undefined || face === 'gone' || face === 'noAccess' ? {} : { onShowMembers: onMembers })}
+      {...(membersShown === undefined ? {} : { membersShown })}
+    />
+  );
+
+  return (
+    <ChatRowContext value={shared}>
+      <ChatPane
+        header={header}
+        state={state}
+        list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} /> : undefined}
+        typing={<TypingLine names={typingNames} />}
+        jump={
+          face === 'list' && conversation.jump.shown ? (
+            <JumpToLatest onJump={conversation.jump.onJump} newCount={conversation.jump.newCount} />
+          ) : undefined
+        }
+        announcement={conversation.announcement}
+        dropZone={drop.dropZone}
+        composer={
+          composerShown ? (
+            <ChatComposer
+              target={{ kind: 'dm', dmGroupId }}
+              me={conversation.me}
+              inputRef={inputRef}
+              replyTo={replyToMessage}
+              onCancelReply={handleCancelReply}
+              dropActive={drop.active}
+              dropInto={drop.into}
+              onEditLastMessage={editLastMessage}
+            />
+          ) : undefined
+        }
+      />
+      <MessageActionsSheet
+        message={actionsFor}
+        me={conversation.me}
+        communityId=""
+        menu={actionsMenu}
+        onDone={closeActions}
+        onReply={onReply}
+        onEdit={onEdit}
+        onShowReactions={showReactionsFromActions}
+        onMoreReactions={moreReactions}
+      />
+      <ReactionPickerSheet request={reactionPicker} me={conversation.me} communityId="" touch={touch} onDone={closeReactionPicker} />
+      <MessageMediaViewer request={viewer} opener={opener} onDone={closeViewer} />
+      <ReactionPeopleSheet request={reactionPeople} me={conversation.me} emoji={segments} onDone={closeReactions} />
+    </ChatRowContext>
+  );
+}
+
+/** The route's title: the conversation's compact name, or null until it can be told. */
+export function useDmConversationTitle(params: LoungeParams): string | null {
+  const { data: group } = useDmGroup(params.dmGroupId ?? '');
+  const { user } = useCurrentUser();
+  return getDmHeaderName(group, user?.id) ?? null;
+}
+
+/**
+ * The screen's centre: one conversation per DM group (a switch starts the next one fresh). It reads the path for
+ * `chatPath`, so a `?highlight=` jump clears back onto the conversation's own route.
+ */
+export function DmConversation({ params }: LoungeScreenProps): JSX.Element {
+  const dmGroupId = params.dmGroupId ?? '';
+  // The chat's own path (where clearing `?highlight=` leads): the conversation's route.
+  return <DmChatBody key={dmGroupId} dmGroupId={dmGroupId} chatPath={dmConversationPath(dmGroupId)} />;
+}
+
+const dmConversationScreen: ThreeIslandsScreen = {
+  template: 'threeIslands',
+  place: 'inbox',
+  phonePane: 'centre',
+  Centre: DmConversation,
+  right: DmMembersIsland,
+  rightLabel: 'Details',
+  useTitle: useDmConversationTitle,
+};
+
+export default dmConversationScreen;

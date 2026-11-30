@@ -890,7 +890,7 @@ export async function joinDmVoice(
   const attempt = startAttempt({ type: 'dm', dmGroupId }, quiet);
 
   try {
-    dispatch({ type: VoiceActionType.SetConnecting, payload: true });
+    dispatch({ type: VoiceActionType.SetConnecting, payload: true, dmGroupId });
 
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).

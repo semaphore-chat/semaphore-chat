@@ -20,6 +20,7 @@ const defaultVoiceState: VoiceState = {
   contextType: null,
   currentChannelId: null,
   connectingChannelId: null,
+  connectingDmGroupId: null,
   channelName: null,
   communityId: null,
   isPrivate: null,

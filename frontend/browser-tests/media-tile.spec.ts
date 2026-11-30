@@ -61,3 +61,18 @@ test('voice room tiles: nothing is cut off at 160 px, and the pressable tile fil
   expect(pressable).not.toBeNull();
   expect(Math.abs((pressable?.width ?? 0) / (pressable?.height ?? 1) - 16 / 9)).toBeLessThan(0.02);
 });
+
+test('a right-click on the tile opens the actions menu at the cursor', async ({ page }) => {
+  await openStory(page, 'kit-media-tile--open-actions', { width: 800, height: 600 });
+  const tile = page.getByRole('group', { name: 'dropbear' }).first();
+  const box = await tile.boundingBox();
+  expect(box).not.toBeNull();
+  await tile.click({ button: 'right', position: { x: 80, y: 60 } });
+  const menu = page.getByRole('menu', { name: 'Tile actions' });
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Watch screen' })).toBeVisible();
+  const at = await menu.boundingBox();
+  expect(at).not.toBeNull();
+  expect(Math.abs((at?.x ?? 0) - ((box?.x ?? 0) + 80))).toBeLessThan(8);
+  expect(Math.abs((at?.y ?? 0) - ((box?.y ?? 0) + 60))).toBeLessThan(8);
+});

@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconSize
@@ -129,7 +129,7 @@ fun MediaTile(
             images.image(fileId, thumbnail, sizeBytes)
         }
     }
-    val load by flow.collectAsState()
+    val load by flow.collectOnMain()
     if (load == ImageLoad.Failed) {
         FileTile(name, size, if (video) Icons.Video else Icons.Image, onOpen, modifier)
         return

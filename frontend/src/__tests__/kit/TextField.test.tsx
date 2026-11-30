@@ -189,6 +189,11 @@ describe('TextField', () => {
     expect(input).toHaveAttribute('placeholder', 'Your name');
   });
 
+  it('spellCheck={false} turns the browser spelling aid off', () => {
+    renderWithKit(<Controlled spellCheck={false} />);
+    expect(screen.getByLabelText('Display name')).toHaveAttribute('spellcheck', 'false');
+  });
+
   it('calls onKeyDown', async () => {
     const onKeyDown = vi.fn();
     const { user } = renderWithKit(<Controlled onKeyDown={onKeyDown} />);

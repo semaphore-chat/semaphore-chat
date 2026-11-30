@@ -51,6 +51,7 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     contextType: VoiceSessionType.Channel,
     currentChannelId: 'chan-1',
     connectingChannelId: null,
+    connectingDmGroupId: null,
     channelName: 'General Voice',
     communityId: 'comm-1',
     isPrivate: false,
