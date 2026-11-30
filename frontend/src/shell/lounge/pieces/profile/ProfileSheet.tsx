@@ -1,0 +1,62 @@
+/**
+ * The new shell's profile (#848 C4, U2), in place of the old profile dialog: a kit Sheet (centred above phone width,
+ * a bottom sheet on a phone) with the person's `ProfileView` and its actions. Opened through `UserProfileContext`
+ * (`LoungeProfileProvider`), so a members row, a message author, a mention, the voice tile menu and the account
+ * menu's "Your profile" all open it.
+ */
+import type { JSX } from 'react';
+import { Alert, Sheet, Stack, Text, type SheetCloseReason } from '../../../../kit';
+import { useOnline, useProfile } from '../../../../data/profile';
+import { ProfileActions } from './ProfileActions';
+import { ProfileSkeleton, ProfileViewConnected } from './ProfileView';
+
+export const PROFILE_SHEET_TITLE = 'Profile';
+
+function ProfileBody({ userId, open, onLeave }: { userId: string; open: boolean; onLeave: () => void }): JSX.Element {
+  const load = useProfile(userId);
+  const online = useOnline(userId, open && load.state === 'ready');
+  switch (load.state) {
+    case 'loading':
+      return <ProfileSkeleton />;
+    case 'notFound':
+      return (
+        <Stack gap="xs">
+          <Text variant="title" as="h2">
+            User not found
+          </Text>
+          <Text tone="secondary" as="p">
+            This account may have been deleted.
+          </Text>
+        </Stack>
+      );
+    case 'error':
+      return (
+        <Alert severity="danger" action={{ label: 'Try again', onClick: load.retry }}>
+          Couldn&apos;t load this profile.
+        </Alert>
+      );
+    case 'ready':
+      return (
+        <ProfileViewConnected
+          profile={load.profile}
+          {...(online === undefined ? {} : { presence: online ? 'online' : 'offline' })}
+          actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
+        />
+      );
+  }
+}
+
+export interface ProfileSheetProps {
+  /** Whose profile; null before one was opened. Kept while the Sheet closes, so its content stays as it was. */
+  userId: string | null;
+  open: boolean;
+  onClose(reason: SheetCloseReason): void;
+}
+
+export function ProfileSheet({ userId, open, onClose }: ProfileSheetProps): JSX.Element {
+  return (
+    <Sheet open={open && userId !== null} onClose={onClose} title={PROFILE_SHEET_TITLE}>
+      {userId !== null && <ProfileBody key={userId} userId={userId} open={open} onLeave={() => onClose('button')} />}
+    </Sheet>
+  );
+}
