@@ -3,7 +3,7 @@
  * the text channels and the voice rooms. The user's own card is the island's footer (the frame puts
  * `UserCardConnected` in ThreeIslands' `leftFooter` at compact and wide). The frame gives it the route's ids (no `useParams` in a piece).
  *
- * Data: `useCommunity`, `useCommunityActions` (the menu), `useCommunityPresence` (the header's
+ * Data: `useCommunity`, `useCommunitySettingsAccess` (the menu), `useCommunityPresence` (the header's
  * "N around", no number while it is unknown), `useCommunityChannels` (only the server's
  * filtered list), `useUnreadSummary`, a `VoiceRoomCardConnected` per room.
  *
@@ -14,7 +14,9 @@
 import { startTransition, useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, Stack, Text, useQueryLoadState, useWidthRange } from '../../../../kit';
-import { useCommunity, useCommunityActions } from '../../../../data/communities';
+import { useCommunity } from '../../../../data/communities';
+import { hasCommunitySettings, useCommunitySettingsAccess } from '../../../../data/communitySettings';
+import { communitySettingsPath } from '../../../loungeRoutes';
 import { sortCommunityChannels, useCommunityChannels } from '../../../../data/channels';
 import type { Channel } from '../../../../types/channel.type';
 import { useCommunityPresence, useIdentityCache } from '../../../../data/members';
@@ -88,7 +90,8 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { community, status: communityStatus, error: communityError } = useCommunity(communityId);
-  const { canEdit } = useCommunityActions(communityId);
+  // "Community settings" when any of its sections is the user's to manage (Discord); each section keeps its own gate.
+  const canOpenSettings = hasCommunitySettings(useCommunitySettingsAccess(communityId));
   // The community's own online count: no member pages, no instance-wide presence for a header.
   const aroundCount = useCommunityPresence(communityId).data?.onlineCount ?? null;
   const { text, voice, status, error, query } = useCommunityChannels(communityId);
@@ -118,10 +121,10 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   // An unchanged channel keeps its object, so its memoised row skips the render.
   const channelItems = useIdentityCache(freshItems, sameChannelItem);
 
-  const actions = useMemo<CommunityAction[]>(() => (canEdit ? ['settings'] : []), [canEdit]);
+  const actions = useMemo<CommunityAction[]>(() => (canOpenSettings ? ['settings'] : []), [canOpenSettings]);
   const onAction = useCallback(
     (action: CommunityAction) => {
-      if (action === 'settings') startTransition(() => navigate(`/community/${communityId}/edit`));
+      if (action === 'settings') startTransition(() => navigate(communitySettingsPath(communityId)));
     },
     [navigate, communityId],
   );

@@ -28,7 +28,6 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -203,17 +202,28 @@ class FileOpenerJvmTest {
     }
 
     @Test
-    fun aPictureThatFailedIsForgottenSoTheNextDrawFetchesAgain() = runBlocking {
+    fun aFailureIsServedForAMinuteAndThenFetchedAgain() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             var fetches = 0
-            val loader = AttachmentLoader({ _, _ -> fetches++; throw IllegalStateException("offline") }, scope, maxSide = 320)
+            var clock = 1_000L
+            val loader = AttachmentLoader(
+                { _, _ -> fetches++; throw IllegalStateException("offline") },
+                scope,
+                maxSide = 320,
+                now = { clock },
+            )
             val a = loader.image("f1", false, null)
             assertTrue(withTimeout(5_000) { a.first { it !is ImageLoad.Loading } } is ImageLoad.Failed)
             assertEquals(1, fetches)
+            // Scrolling back over the broken picture is served from the negative cache.
             val b = loader.image("f1", false, null)
-            assertNotSame("a failure is not cached", a, b)
-            assertTrue(withTimeout(5_000) { b.first { it !is ImageLoad.Loading } } is ImageLoad.Failed)
+            assertEquals("a fresh failure is reused", ImageLoad.Failed, b.value)
+            assertEquals("nothing fetched again", 1, fetches)
+            // A minute later it is forgotten, and the next draw fetches again.
+            clock += 60_000
+            val c = loader.image("f1", false, null)
+            assertTrue(withTimeout(5_000) { c.first { it !is ImageLoad.Loading } } is ImageLoad.Failed)
             assertEquals(2, fetches)
             loader.clear()
         } finally {

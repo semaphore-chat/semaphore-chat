@@ -10,10 +10,12 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useContext, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { VoiceSessionType } from '../contexts/VoiceContext';
+import { VoiceSessionType, VoiceStateContext, useOptionalVoiceDispatch } from '../contexts/VoiceContext';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
+import { useOptionalRoom } from '../hooks/useRoom';
+import { leaveVoiceChannel } from '../features/voice/voiceActions';
 import { useLocalMediaState } from '../hooks/useLocalMediaState';
 import { usePushToTalkStatus } from '../hooks/usePushToTalk';
 import { useVoicePublishPermissions } from '../hooks/useVoicePublishPermissions';
@@ -27,6 +29,39 @@ export type CallPhase = 'connecting' | 'connected' | 'reconnecting';
 export type CallPlace =
   | { kind: 'channel'; name: string; channelId: string; communityId: string | null }
   | { kind: 'dm'; name: string; dmGroupId: string };
+
+/** The active call, when it is a channel call, and the call bar's Leave. */
+export interface ActiveChannelCall {
+  /** The community of the channel the call is in; null when the call is a DM (or there is no call). */
+  communityId: string | null;
+  /** Leaves the call, as the call bar's Leave does (REST presence leave, then the room). */
+  leave(): void;
+}
+
+/**
+ * The active channel call and its leave action, or null outside the voice providers (a test, a story, the
+ * marketing page). Used where a screen or socket handler must hang up before the call's route or community goes
+ * away; the leave path is the call bar's own (`leaveVoiceChannel`).
+ */
+export function useActiveChannelCall(): ActiveChannelCall | null {
+  const state = useContext(VoiceStateContext);
+  const dispatchContext = useOptionalVoiceDispatch();
+  const roomContext = useOptionalRoom();
+  const leave = useCallback(() => {
+    if (!dispatchContext || !roomContext) return;
+    leaveVoiceChannel({
+      dispatch: dispatchContext.dispatch,
+      getVoiceState: () => dispatchContext.stateRef.current,
+      getRoom: roomContext.getRoom,
+      setRoom: roomContext.setRoom,
+    }).catch((error: unknown) => logger.warn('[Voice] Leaving the call failed:', error));
+  }, [dispatchContext, roomContext]);
+  if (!state || !dispatchContext || !roomContext) return null;
+  return {
+    communityId: state.contextType === VoiceSessionType.Channel ? state.communityId : null,
+    leave,
+  };
+}
 
 export type MicMode = 'toggle' | 'pushToTalkKey' | 'holdToTalk';
 

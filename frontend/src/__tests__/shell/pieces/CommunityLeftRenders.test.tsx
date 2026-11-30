@@ -51,6 +51,11 @@ vi.mock('../../../hooks/useVoiceConnection', () => ({
 vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => null }));
 vi.mock('../../../data/voiceNotice', () => ({ useVoiceNotice: () => null }));
 vi.mock('../../../features/roles/useUserPermissions', () => ({ useCanPerformAction: () => false }));
+vi.mock('../../../data/communitySettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../data/communitySettings')>();
+  const none = { ...actual.communitySettingsAccess(new Set(), new Set()), ready: true };
+  return { ...actual, useCommunitySettingsAccess: () => none };
+});
 vi.mock('../../../hooks/useChannelPermissions', () => ({ useChannelPermissions: () => ({ can: () => true }) }));
 vi.mock('../../../hooks/useCurrentUser', () => ({
   useCurrentUser: () => ({ user: { id: 'u-alexk', username: 'alexk', displayName: null, avatarUrl: null, status: null } }),

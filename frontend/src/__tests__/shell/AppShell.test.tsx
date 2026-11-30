@@ -154,7 +154,7 @@ import { AppRoutes } from '../../routes';
 import { DesignPreviewPage } from '../../pages/debug/PWADebugPage';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
-import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
+import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, CREATE_COMMUNITY_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { readShownShellKind } from '../../shell/shownShellKind';
 
@@ -564,14 +564,18 @@ describe('the phone community home (/community/:communityId)', () => {
     expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
   });
 
-  it('/community/create at phone with the setting on is the old shell', async () => {
+  it('/community/create at phone with the setting on is the new shell’s create screen, never the community home', async () => {
     const load = stubHomeLoad();
+    const create = LOUNGE_ROUTES.find((route) => route.path === CREATE_COMMUNITY_PATH)!;
+    const createLoad = vi.spyOn(create, 'load').mockResolvedValue({
+      default: { template: 'bare', Body: () => null, useTitle: () => null },
+    });
     createViewport(390);
     setNewDesignStored(true);
     const { container } = renderShell({ route: '/community/create', inCall: false });
     await flush();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.getByTestId('mobile-screen')).toBeInTheDocument();
+    expect(loungeShell(container)).toHaveAttribute('data-route', CREATE_COMMUNITY_PATH);
+    expect(createLoad).toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   });
 

@@ -3,8 +3,8 @@
  * on a Card as in the mock-ups. While the members are not on screen beside the list (a phone, compact, or
  * wide with the island closed) and the frame can show them, "N around" is a text Button that opens them
  * ("12 around, show members"; "Members" with no count); with the members island shown it is plain text. When the user may do something to the community, a menu button at
- * its end opens a Menu of exactly those actions (today only "Community settings", the classic app's
- * edit, `useCommunityActions`). With no permitted action there is no button at all: the header is a
+ * its end opens a Menu of exactly those actions (today only "Community settings", shown when any of its
+ * sections is the user's to manage, `useCommunitySettingsAccess`). With no permitted action there is no button at all: the header is a
  * plain heading.
  */
 import { useRef, useState, type JSX } from 'react';
@@ -19,7 +19,7 @@ export interface CommunityHeaderProps {
   src?: string;
   /** Online members in the whole community; null when no source knows it (no number then). */
   aroundCount: number | null;
-  /** What the user may do here (from `useCommunityActions`), in menu order. */
+  /** What the user may do here (from `useCommunitySettingsAccess`), in menu order. */
   actions: readonly CommunityAction[];
   onAction(action: CommunityAction): void;
   /** Opens the members (the frame's right content: the Sheet below wide, the island at wide). None: no button. */

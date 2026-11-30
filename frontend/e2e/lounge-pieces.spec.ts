@@ -591,7 +591,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     }
   });
 
-  test('/community/create at 390 px with the new design on is the old create page', async ({ browser, request }, testInfo) => {
+  test('/community/create at 390 px with the new design on is the new shell\'s create screen, not a community', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await sessionOnFixture(browser, TEST_USER, PHONE, world.c1.id, world.c1.name, { where: 'real' });
     try {
@@ -599,10 +599,10 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await dock(page).getByRole('button', { name: 'All communities', exact: true }).click();
       await allSheet(page).getByRole('link', { name: 'Create a community', exact: true }).click();
       await expect(page).toHaveURL(/#\/community\/create$/, EVENTUAL);
-      await expect(page.getByText('Create Community').first()).toBeVisible(EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
+      await expect(page.getByRole('textbox', { name: /Community name/ })).toBeVisible(EVENTUAL);
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
       await expect(page.getByText("You're not a member of this community")).toHaveCount(0);
-      await shot(page, testInfo, 'r2-create-is-classic');
+      await shot(page, testInfo, 'r2-create-is-lounge');
     } finally {
       await context.close();
     }

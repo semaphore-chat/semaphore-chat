@@ -10,9 +10,11 @@ package app.semaphorechat.android
 import androidx.compose.foundation.lazy.LazyListState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
+import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatConnection
@@ -22,7 +24,13 @@ import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.JumpLabel
 import app.semaphorechat.android.screens.MessageState
+import app.semaphorechat.android.screens.MessageActionText
+import app.semaphorechat.android.screens.MessageRights
 import app.semaphorechat.android.screens.QuoteItem
+import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPeopleGroup
+import app.semaphorechat.android.screens.ReactionPeopleModel
+import app.semaphorechat.android.screens.ReactionPerson
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
@@ -36,15 +44,18 @@ import uniffi.semaphore.AttachmentView
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.EmojiHit
 import uniffi.semaphore.ListOp
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
+import uniffi.semaphore.ReactionView
 import uniffi.semaphore.SegKind
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SendState
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.TextSeg
 import uniffi.semaphore.UserView
+import uniffi.semaphore.ViewKey
 
 /** The chat's pure rules, from Rust through the FFI; a fake in the JVM's pure tests. */
 interface ChatRules {
@@ -130,8 +141,14 @@ fun attachmentModel(view: AttachmentView, rules: ChatRules): AttachmentModel {
     return AttachmentModel(view.fileId, view.filename, view.mimeType, view.sizeBytes.toLong(), look, width, height, view.hasThumbnail)
 }
 
-/** Core's row as the chat screen draws it. */
-fun chatMessage(row: MessageRow, meId: String?, rules: ChatRules): ChatMessage {
+/** Core's row as the chat screen draws it. [reactionLabel] names a built-in reaction in words. */
+fun chatMessage(
+    row: MessageRow,
+    meId: String?,
+    rules: ChatRules,
+    reactionLabel: (String) -> String = { it },
+    customEmoji: (String) -> CustomEmojiRef? = { null },
+): ChatMessage {
     val mentionsMe = !row.mine && row.segs.any { seg ->
         when (val kind = seg.kind) {
             is SegKind.UserMention -> kind.userId == meId
@@ -170,6 +187,35 @@ fun chatMessage(row: MessageRow, meId: String?, rules: ChatRules): ChatMessage {
             )
         },
         clientNonce = row.clientNonce,
+        mine = row.mine,
+        pinned = row.pinned,
+        copyText = row.display,
+        reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
+    )
+}
+
+/** A community emoji as a reaction draws it: its name and the file its image loads from. */
+data class CustomEmojiRef(val name: String, val fileId: String)
+
+/** The community emoji a reaction is, by its id (`customEmojiId`, else the `custom:<id>` key), or null for a built-in one. */
+fun customEmojiId(view: ReactionView): String? =
+    view.customEmojiId ?: view.emoji.takeIf { it.startsWith("custom:") }?.removePrefix("custom:")
+
+/**
+ * Core's reaction as drawn. A community emoji is drawn as its image when [customEmoji] knows it
+ * (the community's emoji list has loaded and still has it), else as the unknown-emoji
+ * placeholder, as the web does.
+ */
+fun reactionModel(view: ReactionView, label: String = view.emoji, customEmoji: (String) -> CustomEmojiRef? = { null }): ReactionModel {
+    val id = customEmojiId(view) ?: return ReactionModel(key = view.emoji, emoji = view.emoji, label = label, count = view.count.toInt(), mine = view.me)
+    val known = customEmoji(id)
+    return ReactionModel(
+        key = view.emoji,
+        emoji = ReactionText.CUSTOM_EMOJI,
+        label = known?.name ?: ReactionText.CUSTOM_LABEL,
+        count = view.count.toInt(),
+        mine = view.me,
+        customFileId = known?.fileId,
     )
 }
 
@@ -179,7 +225,11 @@ fun chatMessage(row: MessageRow, meId: String?, rules: ChatRules): ChatMessage {
  * within one window, but a window core forgot and loaded again numbers its rows the same way, for
  * other messages. A reset whose rows carry other ids under seqs the cache holds empties it.
  */
-class RowMapper(private val rules: ChatRules) {
+class RowMapper(
+    private val rules: ChatRules,
+    private val reactionLabel: (String) -> String = { it },
+    private val customEmoji: (String) -> CustomEmojiRef? = { null },
+) {
     private val cache = HashMap<Long, Pair<MessageRow, ChatMessage>>()
 
     /** A reset arrived: if it isn't the window the cache was filled from, forget everything. */
@@ -189,6 +239,9 @@ class RowMapper(private val rules: ChatRules) {
         }
     }
 
+    /** Forgets every mapped message: what they were drawn from (the community's emoji) changed. */
+    fun forget() = cache.clear()
+
     fun map(rows: List<MessageRow>, meId: String?): List<ChatMessage> {
         val seen = HashSet<Long>(rows.size)
         val mapped = rows.map { row ->
@@ -197,7 +250,7 @@ class RowMapper(private val rules: ChatRules) {
             if (cached != null && cached.first == row) {
                 cached.second
             } else {
-                chatMessage(row, meId, rules).also { cache[row.seq] = row to it }
+                chatMessage(row, meId, rules, reactionLabel, customEmoji).also { cache[row.seq] = row to it }
             }
         }
         cache.keys.retainAll(seen)
@@ -221,6 +274,8 @@ class ConversationStore(
     private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     private val rules: ChatRules = ChatRules.Native,
+    /** The channel's community, to read whether the reader may react there; null for a DM. */
+    private val communityId: String? = null,
     /**
      * Runs a command's result after the list changes core sent before the command returned
      * (CoreStore's collector): otherwise "loaded", and core's flags read with it, could be
@@ -234,7 +289,15 @@ class ConversationStore(
     private val lock = Any()
     private val rows = ArrayList<MessageRow>()
     private var mapped: List<ChatMessage> = emptyList()
-    private val mapper = RowMapper(rules)
+    /** Names for built-in reactions, read from core's emoji labels once per emoji. Under [lock]. */
+    private val reactionNames = HashMap<String, String>()
+    private val mapper = RowMapper(rules, ::reactionName, ::customEmoji)
+    /** The community's emoji by id, read from core once and again when it says they changed. Under [lock]; null: not read. */
+    private var customEmojis: Map<String, CustomEmojiRef>? = null
+    private val emojiVersion = MutableStateFlow(0)
+
+    /** The emoji picker's data for this conversation's community (built-ins only in a DM). */
+    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion) }
     private var face: ChatFace = ChatFace.Loading
     private var opening = false
     private var loadingOlder = false
@@ -250,6 +313,17 @@ class ConversationStore(
     private var typingCheck: Job? = null
     /** Failed sends whose Retry is running: drawn busy. */
     private val retrying = HashSet<String>()
+    /** Reactions whose toggle is on its way ("messageId|key"): drawn busy, taps ignored. */
+    private val reacting = HashSet<String>()
+    /** The message whose "who reacted" is open, and the reaction whose group comes first. */
+    private var peopleFor: Pair<String, String?>? = null
+    private var actionProblem: String? = null
+    /**
+     * What the reader may do here, read from core when the views it comes from change (and first
+     * on publish), not on every publish. Volatile: a publish off the collector reads it.
+     */
+    @Volatile
+    private var cachedRights: MessageRights? = null
     private val meId: String? by lazy { (core.session() as? SessionState.SignedIn)?.me?.id }
 
     private val stateFlow = MutableStateFlow(ChatModel())
@@ -267,10 +341,58 @@ class ConversationStore(
         publish()
     }
 
-    /** Re-reads what core keeps beside the rows: the edges, the typing line, the connection. */
-    fun refresh(connection: ConnectionState) = synchronized(lock) {
+    /**
+     * Re-reads what core keeps beside the rows: the edges, the typing line, the connection.
+     * [views] are the views the burst changed and [requested] says a refresh asked for everything:
+     * only then (and on the first publish) are the rights read again.
+     */
+    fun refresh(connection: ConnectionState, views: Set<ViewKey> = emptySet(), requested: Boolean = false) = synchronized(lock) {
         this.connection = connection
+        if (requested || rightsViewsChanged(views)) cachedRights = readRights()
+        if (emojiViewsChanged(views)) {
+            // `Mentionables` also fires for member searches: only a different list is a change.
+            // Otherwise every @mention search would redraw reactions and re-read the picker.
+            val fresh = readCustomEmojis()
+            if (fresh != null && fresh != customEmojis) {
+                // Custom emoji reactions drawn before the list arrived are drawn again with their images.
+                customEmojis = fresh
+                mapper.forget()
+                mapped = mapper.map(rows, meId)
+                emojiVersion.value++
+            }
+        }
         publish()
+    }
+
+    /** Whether [views] say the community's emoji changed (core: `Mentionables` says when to read them again). */
+    private fun emojiViewsChanged(views: Set<ViewKey>): Boolean {
+        val community = communityId ?: return false
+        return views.any { it is ViewKey.Mentionables && it.communityId == community }
+    }
+
+    /** The community's emoji by id, in the order core lists them; null when the read failed. Under [lock]. */
+    private fun readCustomEmojis(): Map<String, CustomEmojiRef>? {
+        val community = communityId ?: return null
+        return runCatching {
+            core.searchEmoji("", community).filterIsInstance<EmojiHit.Custom>().associate { it.id to CustomEmojiRef(it.name, it.fileId) }
+        }.getOrNull()
+    }
+
+    /** A community emoji by id, from the list core holds. Under [lock]. */
+    private fun customEmoji(id: String): CustomEmojiRef? {
+        val known = customEmojis ?: readCustomEmojis()?.also { customEmojis = it } ?: return null
+        return known[id]
+    }
+
+    /** Whether [views] changed what [readRights] reads: the community's channels or this channel's moderation. */
+    private fun rightsViewsChanged(views: Set<ViewKey>): Boolean {
+        if (views.isEmpty()) return false
+        val channel = conversation as? Conversation.Channel ?: return false
+        val community = communityId
+        return views.any { view ->
+            (view is ViewKey.Channels && (community == null || view.communityId == community)) ||
+                (view is ViewKey.ChannelModeration && view.channelId == channel.id)
+        }
     }
 
     /** Opens the conversation (core sends its rows as a reset), or opens it again on return. */
@@ -420,6 +542,137 @@ class ConversationStore(
         scope.launch { runCatching { core.removeUpload(clientNonce, id) } }
     }
 
+    /**
+     * Toggles the reader's reaction. Core shows it at once (a list change) and puts it back if the
+     * server refuses; meanwhile the chip is busy. A failure is said above the composer.
+     */
+    fun react(messageId: String, key: String) {
+        val token = "$messageId|$key"
+        synchronized(lock) {
+            if (!reacting.add(token)) return
+            actionProblem = null
+            publish()
+        }
+        scope.launch {
+            var failure: String? = null
+            try {
+                core.toggleReaction(messageId, key)
+            } catch (error: CoreException) {
+                failure = MessageActionText.COULDNT_REACT
+            } catch (error: Exception) {
+                // A UniFFI internal failure is not a CoreException: the chip must not stay busy.
+                failure = MessageActionText.COULDNT_REACT
+            } finally {
+                // Cleared here, whatever the call did: no chip can stay busy forever.
+                synchronized(lock) { reacting.remove(token) }
+                onCollector {
+                    synchronized(lock) {
+                        if (failure != null) actionProblem = failure
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Deletes a message (the author's own, or a moderator's removal). Nothing changes until the server agrees. */
+    fun delete(messageId: String) = command(MessageActionText.COULDNT_DELETE) { core.deleteMessage(messageId, null) }
+
+    fun pin(messageId: String) = command(MessageActionText.COULDNT_PIN) { core.pinMessage(messageId, null) }
+
+    fun unpin(messageId: String) = command(MessageActionText.COULDNT_PIN) { core.unpinMessage(messageId, null) }
+
+    private fun command(problem: String, run: suspend () -> Unit) {
+        synchronized(lock) {
+            actionProblem = null
+            publish()
+        }
+        scope.launch {
+            val failed = try {
+                run()
+                false
+            } catch (error: CoreException) {
+                true
+            }
+            if (failed) {
+                onCollector {
+                    synchronized(lock) {
+                        actionProblem = problem
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissProblem() = synchronized(lock) {
+        actionProblem = null
+        publish()
+    }
+
+    /** A reaction chip the reader may not toggle was tapped: say why above the composer. */
+    fun cannotReact() = synchronized(lock) {
+        actionProblem = MessageActionText.CANNOT_REACT
+        publish()
+    }
+
+    /** Opens "who reacted" for a message: [first] is the reaction whose group comes first. */
+    fun showPeople(messageId: String, first: String?) = synchronized(lock) {
+        peopleFor = messageId to first
+        publish()
+    }
+
+    fun hidePeople() = synchronized(lock) {
+        peopleFor = null
+        publish()
+    }
+
+    /** The built-in emoji's name in words from core's emoji label, kept per emoji. Under [lock]. */
+    private fun reactionName(emoji: String): String {
+        if (emoji.startsWith("custom:")) return ReactionText.CUSTOM_LABEL
+        reactionNames[emoji]?.let { return it }
+        val label = runCatching {
+            core.searchEmoji(emoji, communityId).filterIsInstance<EmojiHit.Unicode>().firstOrNull { it.emoji == emoji }?.label
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: emoji
+        reactionNames[emoji] = label
+        return label
+    }
+
+    /** What the reader may do to others' messages here, read from core. Under [lock]. */
+    private fun readRights(): MessageRights = when (conversation) {
+        is Conversation.DirectMessage -> MessageRights(inDm = true)
+        is Conversation.Channel -> {
+            val allowed = core.channelModeration(conversation.id).allowed
+            val react = communityId?.let { id -> core.channels(id).firstOrNull { it.id == conversation.id }?.permissions?.react } ?: true
+            MessageRights(canReact = react, pin = allowed.pin, unpin = allowed.unpin, removeAny = allowed.removeAny)
+        }
+        is Conversation.Thread -> MessageRights()
+    }
+
+    /** The open "who reacted": each reaction's first people by name, the asked one first. Under [lock]. */
+    private fun readPeople(): ReactionPeopleModel? {
+        val (messageId, first) = peopleFor ?: return null
+        val row = rows.firstOrNull { it.id == messageId } ?: return null
+        val reactions = row.reactions.filter { it.count > 0u }
+        val ordered = reactions.sortedByDescending { it.emoji == first }
+        return ReactionPeopleModel(
+            messageId,
+            ordered.map { reaction ->
+                val users = core.reactionUsers(messageId, reaction.emoji)
+                val shown = reactionModel(reaction, reactionName(reaction.emoji), ::customEmoji)
+                ReactionPeopleGroup(
+                    key = reaction.emoji,
+                    emoji = shown.emoji,
+                    label = shown.label,
+                    count = shown.count,
+                    people = users.users.map { ReactionPerson(it.id, nameOf(it)) },
+                    more = users.more.toInt(),
+                    customFileId = shown.customFileId,
+                )
+            },
+        )
+    }
+
     /** Builds the state from what is held and what core says now. Under [lock]. */
     private fun publish() {
         val atLiveEdge = core.atLiveEdge(conversation)
@@ -427,12 +680,17 @@ class ConversationStore(
         val typingNames = core.typingUsers(conversation).map(::nameOf)
         stateFlow.value = ChatModel(
             face = face,
-            messages = if (retrying.isEmpty()) {
+            messages = if (retrying.isEmpty() && reacting.isEmpty()) {
                 mapped
             } else {
                 mapped.map { message ->
                     val state = message.state
-                    if (state is MessageState.Failed && message.clientNonce in retrying) message.copy(state = state.copy(retrying = true)) else message
+                    val busy = if (reacting.isEmpty() || message.reactions.isEmpty()) {
+                        message
+                    } else {
+                        message.copy(reactions = message.reactions.map { it.copy(busy = "${message.id}|${it.key}" in reacting) })
+                    }
+                    if (state is MessageState.Failed && message.clientNonce in retrying) busy.copy(state = state.copy(retrying = true)) else busy
                 }
             },
             atLiveEdge = atLiveEdge,
@@ -446,6 +704,9 @@ class ConversationStore(
                 ConnectionState.DISCONNECTED -> ChatConnection.Reconnecting
                 else -> ChatConnection.Live
             },
+            rights = cachedRights ?: readRights().also { cachedRights = it },
+            people = readPeople(),
+            actionProblem = actionProblem,
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.
         if (typingNames.isNotEmpty() && typingCheck?.isActive != true) {
