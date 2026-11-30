@@ -17,7 +17,6 @@ import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { SpanType } from '../../../types/message.type';
-import { VoiceSessionType } from '../../../contexts/VoiceContext';
 
 vi.mock('virtua', async () => {
   const ReactMod = await import('react');
@@ -57,20 +56,12 @@ vi.mock('../../../hooks/useDmGroup', () => ({
   },
 }));
 
-const voice = vi.hoisted(() => ({
-  state: {
-    isConnected: false,
-    isConnecting: false,
-    contextType: null as string | null,
-    currentDmGroupId: null as string | null,
-    connectingDmGroupId: null as string | null,
-  },
-  actions: { joinDmVoice: vi.fn() },
+const dmCall = vi.hoisted(() => ({
+  start: vi.fn(),
+  join: vi.fn(),
+  current: null as unknown,
 }));
-
-vi.mock('../../../hooks/useVoiceConnection', () => ({
-  useVoiceConnection: () => voice,
-}));
+vi.mock('../../../data/dmCall', () => ({ useDmCall: () => dmCall.current }));
 
 vi.mock('../../../data/members', () => ({
   useBulkPresence: () => ({ data: { presence: state.presence } }),
@@ -183,6 +174,20 @@ function setup(entries = ['/direct-messages/dm-a'], dmGroupId = 'dm-a') {
   return { ...view, show: (id: string) => view.rerender(ui(id)) };
 }
 
+/** The conversation's call, as `useDmCall` would report it, with this test's overrides. */
+function setCall(overrides: Record<string, unknown> = {}): void {
+  dmCall.current = {
+    mode: 'idle',
+    people: { people: [], count: 0 },
+    prompt: null,
+    start: dmCall.start,
+    join: dmCall.join,
+    elsewhere: null,
+    pending: false,
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   mockViewport(WIDTH.phone);
   forgetRouteMemory();
@@ -191,12 +196,9 @@ beforeEach(() => {
   state.groupErrors = {};
   state.presence = { 'u-aiko': true };
   openProfile.mockClear();
-  voice.state.isConnected = false;
-  voice.state.isConnecting = false;
-  voice.state.contextType = null;
-  voice.state.currentDmGroupId = null;
-  voice.state.connectingDmGroupId = null;
-  voice.actions.joinDmVoice.mockReset().mockResolvedValue(undefined);
+  dmCall.start.mockReset().mockResolvedValue('joined');
+  dmCall.join.mockReset().mockResolvedValue('joined');
+  setCall();
   state.groups = { 'dm-a': oneToOne(), 'dm-b': oneToOne('dm-b'), 'dm-g': group() };
   state.conversations = {
     'dm-a': makeConversation({ orderedMessages: [dmMessage('m-1', 'are you coming friday?')] }),
@@ -221,17 +223,98 @@ describe('DmConversation', () => {
     expect(screen.getByText('3 members')).toBeInTheDocument();
   });
 
-  it('the header starts a call for the conversation, and reads Join call while that call runs', async () => {
+  it('the header starts a voice and a video call, and reads Join call while someone is in it', async () => {
     const { user, show } = setup();
     await user.click(screen.getByRole('button', { name: 'Start call' }));
-    expect(voice.actions.joinDmVoice).toHaveBeenCalledWith('dm-a', 'Aiko');
+    expect(dmCall.start).toHaveBeenCalledWith({ video: false });
+    await user.click(screen.getByRole('button', { name: 'Start video call' }));
+    expect(dmCall.start).toHaveBeenCalledWith({ video: true });
 
-    voice.state.isConnected = true;
-    voice.state.contextType = VoiceSessionType.Dm;
-    voice.state.currentDmGroupId = 'dm-a';
+    setCall({ mode: 'available' });
     show('dm-a');
-    expect(screen.getByRole('button', { name: 'Join call' })).toBeInTheDocument();
+    // The header's and the prompt's: both join the same call.
+    expect(screen.getAllByRole('button', { name: 'Join call' })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
+  });
+
+  it.each(['joining', 'rejoining'])('the header is disabled while the call is %s', (mode) => {
+    setCall({ mode });
+    setup();
+    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
+  });
+
+  it('a pending join disables both header buttons', () => {
+    setCall({ pending: true });
+    setup();
+    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
+  });
+
+  it('a failed start says so in a danger toast', async () => {
+    dmCall.start.mockResolvedValue('failed');
+    const { user } = setup();
+    await user.click(screen.getByRole('button', { name: 'Start call' }));
+    expect(await screen.findByText("Couldn't join the call. Try again.")).toBeInTheDocument();
+  });
+
+  it('available: the prompt names who is in the call and its Join joins it', async () => {
+    setCall({
+      mode: 'available',
+      people: {
+        people: [
+          { id: 'u-aiko', name: 'Aiko', avatarFileId: null, deafened: false, serverMuted: false },
+          { id: 'u-dropbear', name: 'dropbear', avatarFileId: null, deafened: false, serverMuted: false },
+        ],
+        count: 2,
+      },
+    });
+    const { user } = setup();
+    expect(screen.getByText('2 in the call')).toBeInTheDocument();
+    expect(screen.getByText('Aiko, dropbear')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: 'Join call' })[1]);
+    expect(dmCall.join).toHaveBeenCalledTimes(1);
+  });
+
+  it('ringing: the prompt names the caller; Join accepts and Decline declines', async () => {
+    const accept = vi.fn().mockResolvedValue(undefined);
+    const decline = vi.fn();
+    setCall({
+      mode: 'ringing',
+      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', callerAvatarFileId: null, groupName: 'Aiko', accept, decline },
+    });
+    const { user } = setup();
+    expect(screen.getByText('Aiko is calling…')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Join call' }));
+    expect(accept).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(decline).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejoining: the prompt says so and has nothing to press', () => {
+    setCall({ mode: 'rejoining' });
+    setup();
+    expect(screen.getByText('Rejoining…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Join call' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
+  });
+
+  it('elsewhere: Join says it moves you from the other call, and stays enabled', async () => {
+    setCall({
+      mode: 'available',
+      elsewhere: 'Movie Night',
+      people: {
+        people: [{ id: 'u-aiko', name: 'Aiko', avatarFileId: null, deafened: false, serverMuted: false }],
+        count: 1,
+      },
+    });
+    const { user } = setup();
+    expect(screen.getByText('Joining moves you from Movie Night')).toBeInTheDocument();
+    const joins = screen.getAllByRole('button', { name: 'Join call' });
+    expect(joins[0]).toBeEnabled();
+    await user.click(joins[1]);
+    expect(dmCall.join).toHaveBeenCalledTimes(1);
   });
 
   it('a refetch error that is not 403/404 keeps the cached group: the composer stays', () => {

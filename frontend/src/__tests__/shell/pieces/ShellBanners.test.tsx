@@ -23,8 +23,21 @@ vi.mock('../../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, useNavigate: () => navigate };
+});
+
 const ring = vi.hoisted(() => ({
-  prompt: null as null | { callerName: string; callerAvatarFileId: null; groupName: string; accept: () => Promise<void>; decline: () => void },
+  prompt: null as null | {
+    dmGroupId: string;
+    callerName: string;
+    callerAvatarFileId: null;
+    groupName: string;
+    accept: () => Promise<void>;
+    decline: () => void;
+  },
 }));
 vi.mock('../../../data/incomingCall', () => ({ useIncomingCallPrompt: () => ring.prompt }));
 const connection = vi.hoisted(() => ({ state: 'connected' as 'connected' | 'connecting' | 'reconnecting' }));
@@ -231,6 +244,7 @@ describe('visibleBanners (the cap rule)', () => {
 describe('useShellBannersModel (from the shared state)', () => {
   beforeEach(() => {
     ring.prompt = null;
+    navigate.mockReset();
     connection.state = 'connected';
     pwa.online = true;
     pwa.webUpdate = null;
@@ -298,10 +312,20 @@ describe('useShellBannersModel (from the shared state)', () => {
   it('follows the ringing call, the sign-in notice and the update store', () => {
     const accept = vi.fn(async () => undefined);
     const decline = vi.fn();
-    ring.prompt = { callerName: 'Priya Diallo', callerAvatarFileId: null, groupName: 'Hangout', accept, decline };
+    ring.prompt = {
+      dmGroupId: 'dm-hangout',
+      callerName: 'Priya Diallo',
+      callerAvatarFileId: null,
+      groupName: 'Hangout',
+      accept,
+      decline,
+    };
     const { result } = renderHook(() => useShellBannersModel());
     expect(result.current.incomingCall).toMatchObject({ callerName: 'Priya Diallo', groupName: 'Hangout' });
     result.current.incomingCall?.onJoin();
+    expect(navigate).toHaveBeenCalledWith('/direct-messages/dm-hangout');
+    // The conversation is on screen before the call takes it over.
+    expect(navigate.mock.invocationCallOrder[0]).toBeLessThan(accept.mock.invocationCallOrder[0]);
     result.current.incomingCall?.onDecline();
     expect(accept).toHaveBeenCalledTimes(1);
     expect(decline).toHaveBeenCalledTimes(1);

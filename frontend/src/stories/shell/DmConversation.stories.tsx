@@ -5,13 +5,17 @@
  * right island is the other person's profile (a 1:1) or the group's members, a Sheet on a phone.
  *
  * States: a 1:1 with day, unread and reply separators and a picture, light, a group, long names (the header and the
- * rows cut with an ellipsis), loading, and a failed load with Try again.
+ * rows cut with an ellipsis), loading, and a failed load with Try again. The conversation's call (C4 V3): who is in
+ * it (Join call), its ring, your own call coming back, a join moving you from another call, and the header's call
+ * buttons while it joins.
  */
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
 import { useNavigate } from 'react-router-dom';
-import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
-import { VoiceSessionType } from '../../contexts/VoiceContext';
+import { IncomingCallProvider, useIncomingCall } from '../../contexts/IncomingCallContext';
+import { VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
+import { dmPlaceKey } from '../../data/callPlace';
+import { setRecoveryPending } from '../../data/voiceRecovery';
 import { DM_CONVERSATION_PATH, LOUNGE_ROUTES } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -130,22 +134,70 @@ const dmHandlers: HttpHandler[] = [
   http.get('/api/file/:id/thumbnail', () => new HttpResponse(PICTURE_SVG, { headers: { 'Content-Type': 'image/svg+xml' } })),
 ];
 
+/** The conversation's call as this screen sees it: who is in it, its ring, or your own call coming back. */
+interface CallStory {
+  /** People already in this conversation's call (the server's presence). */
+  inCall?: string[];
+  /** The ring for this conversation. */
+  ring?: { dmGroupId: string; callerName: string };
+  /** Your saved call for this conversation is being recovered. */
+  recovering?: boolean;
+  voiceState?: Partial<VoiceState>;
+}
+
+/** The server's DM voice presence, which `useCallPeople` reads while you are not in the call. */
+const presenceOf = (dmGroupId: string, userIds: readonly string[]): HttpHandler =>
+  http.get('/api/dm-groups/:dmGroupId/voice-presence', () =>
+    HttpResponse.json({
+      dmGroupId,
+      users: userIds.map((id) => ({
+        id,
+        ...(PEOPLE[id] ?? { username: id, displayName: null }),
+        avatarUrl: null,
+        joinedAt: AT,
+        isDeafened: false,
+        isServerMuted: false,
+      })),
+      count: userIds.length,
+    }),
+  );
+
+/** The ring a socket event would bring: the provider's prompt for this conversation. */
+function Ringing({ dmGroupId, callerName }: { dmGroupId: string; callerName: string }): JSX.Element {
+  const { showIncomingCall } = useIncomingCall();
+  useEffect(() => {
+    showIncomingCall({ dmGroupId, dmGroupName: callerName, callerName, callerAvatar: null, startedAt: Date.now() });
+  }, [dmGroupId, callerName, showIncomingCall]);
+  return <></>;
+}
+
+/** The saved connection's recovery, which only the recovery hook writes in the app. */
+function Recovering({ dmGroupId }: { dmGroupId: string }): JSX.Element {
+  useEffect(() => {
+    setRecoveryPending(dmPlaceKey(dmGroupId));
+    return () => setRecoveryPending(null);
+  }, [dmGroupId]);
+  return <></>;
+}
+
 /** The story's router on the conversation's path (so the inbox marks its row current), then the frame. */
-function Frame({ mode, dmGroupId }: { mode: ModeName; dmGroupId: string }): JSX.Element {
+function Frame({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: string; call: CallStory }): JSX.Element {
   const navigate = useNavigate();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     navigate(`/direct-messages/${dmGroupId}`, { replace: true });
     setReady(true);
   }, [dmGroupId, navigate]);
-  return ready ? <FrameOnly mode={mode} dmGroupId={dmGroupId} /> : <></>;
+  return ready ? <FrameOnly mode={mode} dmGroupId={dmGroupId} call={call} /> : <></>;
 }
 
-function FrameOnly({ mode, dmGroupId }: { mode: ModeName; dmGroupId: string }): JSX.Element {
+function FrameOnly({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: string; call: CallStory }): JSX.Element {
   const root = useRef<HTMLDivElement>(null);
   return (
     <KitFrameStage mode={mode}>
       <IncomingCallProvider>
+        {call.ring && <Ringing {...call.ring} />}
+        {call.recovering && <Recovering dmGroupId={dmGroupId} />}
         <div ref={root} style={{ display: 'contents' }}>
           <LoungeFrame choice={{ kind: 'lounge', route, params: { dmGroupId } }} rootRef={root} />
         </div>
@@ -154,11 +206,18 @@ function FrameOnly({ mode, dmGroupId }: { mode: ModeName; dmGroupId: string }): 
   );
 }
 
-const story = (dmGroupId: string, mode: ModeName = 'dark', extra: HttpHandler[] = []) =>
-  defineComponent(bigCommunityScenario, () => <Frame mode={mode} dmGroupId={dmGroupId} />, {
+const story = (dmGroupId: string, mode: ModeName = 'dark', extra: HttpHandler[] = [], call: CallStory = {}) =>
+  defineComponent(bigCommunityScenario, () => <Frame mode={mode} dmGroupId={dmGroupId} call={call} />, {
     maxWidth: false,
+    ...(call.voiceState ? { voiceState: call.voiceState } : {}),
     // First match wins: the story's own, then the conversation's, then the inbox's and the community's.
-    extraHandlers: [...extra, ...dmHandlers, ...loungeInboxHandlers, ...loungeCommunityHandlers],
+    extraHandlers: [
+      ...(call.inCall ? [presenceOf(dmGroupId, call.inCall)] : []),
+      ...extra,
+      ...dmHandlers,
+      ...loungeInboxHandlers,
+      ...loungeCommunityHandlers,
+    ],
   });
 
 /** A 1:1: the other person's profile in the right island, the day and unread separators, a reply and a picture. */
@@ -173,16 +232,32 @@ export const Group = story('dm-squad');
 /** Long names: the header and every row cut with an ellipsis. */
 export const LongNames = story('dm-long');
 
-/** A call already running in this conversation: the header's button reads Join call. */
-export const JoinCall = defineComponent(bigCommunityScenario, () => <Frame mode="dark" dmGroupId="dm-gracie" />, {
-  maxWidth: false,
+/** gracie is in this conversation's call: the header reads Join call and the prompt says who is in it. */
+export const JoinCall = story('dm-gracie', 'dark', [], { inCall: ['u-gracie'] });
+
+/** gracie is calling this conversation: Join and Decline in the prompt. */
+export const CallRinging = story('dm-gracie', 'dark', [], {
+  ring: { dmGroupId: 'dm-gracie', callerName: 'gracie' },
+});
+
+/** Your own call for this conversation came back after a reload: "Rejoining…", nothing to press. */
+export const CallRejoining = story('dm-gracie', 'dark', [], { recovering: true });
+
+/** gracie's call is there to join while you are in another (the prompt says Join moves you), and the header's
+ *  buttons stay enabled. */
+export const CallElsewhere = story('dm-gracie', 'dark', [], {
+  inCall: ['u-gracie'],
   voiceState: {
     isConnected: true,
     contextType: VoiceSessionType.Dm,
-    currentDmGroupId: 'dm-gracie',
-    dmGroupName: 'gracie',
+    currentDmGroupId: 'dm-squad',
+    dmGroupName: 'Squad',
   },
-  extraHandlers: [...dmHandlers, ...loungeInboxHandlers, ...loungeCommunityHandlers],
+});
+
+/** A join for this conversation is running: both header buttons are disabled. */
+export const CallJoining = story('dm-gracie', 'dark', [], {
+  voiceState: { isConnecting: true, connectingDmGroupId: 'dm-gracie' },
 });
 
 /** Still loading the messages: skeleton rows under the known header. */

@@ -4,8 +4,10 @@
  * every state without a store.
  */
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { WidthRange } from '../../../kit';
 import { useConnectionState } from '../../../data/connection';
+import { dmConversationPath } from '../../../data/inbox';
 import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useAppUpdate } from '../../../data/appUpdate';
 import { useDesktopSignInBanner } from '../../../data/signInNotice';
@@ -112,6 +114,7 @@ function useConnectionProblem(): ConnectionProblem | null {
 }
 
 export function useShellBannersModel(): ShellBannersModel {
+  const navigate = useNavigate();
   const call = useIncomingCallPrompt();
   const connection = useConnectionProblem();
   const signIn = useDesktopSignInBanner();
@@ -122,7 +125,11 @@ export function useShellBannersModel(): ShellBannersModel {
     incomingCall: call && {
       callerName: call.callerName,
       groupName: call.groupName,
-      onJoin: () => void call.accept(),
+      // The conversation the call is in (where the call has a stage while it runs), then answer it.
+      onJoin: () => {
+        navigate(dmConversationPath(call.dmGroupId));
+        void call.accept();
+      },
       onDecline: call.decline,
     },
     connection,
