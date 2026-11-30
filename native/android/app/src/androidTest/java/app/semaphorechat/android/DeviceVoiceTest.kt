@@ -34,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -116,7 +117,7 @@ class DeviceVoiceTest {
                 core.voice().participants.any { it.identity == demo }
             }
             assertNotNull("LiveKit has our participant", waitForServerParticipant(identity))
-            assertTrue("the demo participant publishes audio", LiveKitAdmin.micTrack(waitForServerParticipant(demo)) != null)
+            awaitDemoMic()
 
             // The subscribe side: the engine holds the demo participant's audio track, subscribed.
             val session = checkNotNull(SemaphoreHost.current())
@@ -194,6 +195,23 @@ class DeviceVoiceTest {
             Thread.sleep(250)
         }
         return null
+    }
+
+    /**
+     * Waits, bounded, for the demo participant's MICROPHONE track on the server. The failure says
+     * what LiveKit listed (every participant and its tracks), so a CI failure is diagnosable.
+     */
+    private fun awaitDemoMic() {
+        val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val demoParticipant = liveKit.participants(room).firstOrNull { it.optString("identity") == demo }
+            if (LiveKitAdmin.micTrack(demoParticipant) != null) return
+            Thread.sleep(250)
+        }
+        fail(
+            "the demo participant publishes audio: no MICROPHONE track for '$demo' within ${DeviceSignIn.timeoutMs / 1000}s. " +
+                "LiveKit lists in room $room: ${liveKit.describe(room)}",
+        )
     }
 
     /**
@@ -280,6 +298,18 @@ private class LiveKitAdmin(private val url: String, private val key: String, pri
             connection.disconnect()
         }
     }
+
+    /** What the server lists, for a failure message: each participant, its state and its tracks. */
+    fun describe(room: String): String = runCatching {
+        participants(room).joinToString("; ", prefix = "[", postfix = "]") { p ->
+            val tracks = p.optJSONArray("tracks") ?: JSONArray()
+            val listed = (0 until tracks.length()).joinToString(",") {
+                val t = tracks.getJSONObject(it)
+                "${t.optString("source")}:${t.optString("type")}${if (t.optBoolean("muted", false)) "(muted)" else ""}"
+            }
+            "${p.optString("identity")} ${p.optString("state")} tracks=[$listed]"
+        }
+    }.getOrElse { "unreadable: $it" }
 
     private fun adminToken(room: String): String {
         val now = System.currentTimeMillis() / 1000

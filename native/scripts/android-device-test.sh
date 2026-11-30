@@ -94,6 +94,8 @@ if [ "${1:-}" != --inner ]; then
   export LK_STACK_NAME="native-android-lk-$checkout"
   voice_room="$(entity_uuid vc-squad)"
   remove_container() {
+    if [ -n "$watcher_pid" ]; then kill "$watcher_pid" 2>/dev/null || true; fi
+    rm -rf "$signal_dir"
     docker rm -f "$container" >/dev/null 2>&1 || true
     if [ "$lk_up" = 1 ]; then bash "$LK_STACK" down >/dev/null 2>&1 || true; fi
   }
@@ -102,6 +104,11 @@ if [ "${1:-}" != --inner ]; then
   # never removes the network or anything it did not start.
   trap remove_container EXIT
   trap 'exit 143' INT TERM
+  # The inner script writes `go` just before Gradle; the watcher below joins the demo participant
+  # then and writes `joined` (or `failed`), which the inner script waits for. A directory under the
+  # checkout, which the container mounts at the same path.
+  signal_dir="$NATIVE_DIR/android/.device-test-signal"
+  watcher_pid=""
   # A leftover of a killed run in this checkout (and a second run here would share the build dirs).
   remove_container
 
@@ -113,7 +120,10 @@ if [ "${1:-}" != --inner ]; then
   lk_url="$(bash "$LK_STACK" up 40)"
   lk_key="$(bash "$LK_STACK" key)"
   lk_secret="$(bash "$LK_STACK" secret)"
-  bash "$LK_STACK" join-demo "$voice_room" demo
+  # The demo participant is NOT joined here: it publishes a five-minute file as its microphone and
+  # the CLI unpublishes the track when the file ends (it stays in the room, silent). A cold CI
+  # runner spends longer than that building before the tests start, so the demo joins when the
+  # container says it is about to run them (see the signal below).
 
   # --device /dev/kvm: the emulator accelerates in hardware, as it does in CI. --group-add: the
   # container's user has no supplementary groups, so a /dev/kvm that is 0660 root:kvm needs the
@@ -137,8 +147,23 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_LK_KEY=$lk_key" \
     -e "SEMAPHORE_LK_SECRET=$lk_secret" \
     -e "SEMAPHORE_VOICE_ROOM=$voice_room" \
+    -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
+
+  mkdir -p "$signal_dir"
+  (
+    until [ -e "$signal_dir/go" ]; do
+      docker ps -q --filter "name=^$container\$" | grep -q . || exit 0
+      sleep 1
+    done
+    if bash "$LK_STACK" join-demo "$voice_room" demo >"$signal_dir/join.log" 2>&1; then
+      touch "$signal_dir/joined"
+    else
+      touch "$signal_dir/failed"
+    fi
+  ) &
+  watcher_pid=$!
 
   # In the background and waited for: bash runs a trap when `wait` is interrupted, not while a
   # foreground command (docker logs -f, docker wait) is running.
@@ -178,6 +203,7 @@ LK_URL="${SEMAPHORE_LK_URL:?set by the outer script}"
 LK_KEY="${SEMAPHORE_LK_KEY:?set by the outer script}"
 LK_SECRET="${SEMAPHORE_LK_SECRET:?set by the outer script}"
 VOICE_ROOM="${SEMAPHORE_VOICE_ROOM:?set by the outer script}"
+DEMO_SIGNAL="${SEMAPHORE_DEMO_SIGNAL:?set by the outer script}"
 
 
 emulator_pid=""
@@ -268,6 +294,17 @@ echo "=== microphone permission for DeviceVoiceTest"
 "$ADB" install -r -t "$APP/build/outputs/apk/debug/app-debug.apk" >/dev/null
 "$ADB" shell pm grant app.semaphorechat.android android.permission.RECORD_AUDIO
 "$ADB" shell pm grant app.semaphorechat.android android.permission.BLUETOOTH_CONNECT
+
+# The demo participant joins now, not at the start: its tone is five minutes long, and the build
+# above can take longer than that on a cold runner.
+echo "=== demo participant joins LiveKit"
+touch "$DEMO_SIGNAL/go"
+for _ in $(seq 1 240); do
+  [ -e "$DEMO_SIGNAL/joined" ] && break
+  if [ -e "$DEMO_SIGNAL/failed" ]; then cat "$DEMO_SIGNAL/join.log" >&2; echo "android-device-test: the demo participant did not join" >&2; exit 1; fi
+  sleep 0.5
+done
+[ -e "$DEMO_SIGNAL/joined" ] || { echo "android-device-test: the demo participant never joined" >&2; exit 1; }
 
 echo "=== gradle connectedDebugAndroidTest"
 rm -rf "$APP/build/outputs/androidTest-results"
