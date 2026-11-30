@@ -14,8 +14,18 @@ import {
   Stack,
   Text,
 } from '../../../kit';
-import { useDesktopLogin, type DesktopLoginPhase } from '../../../data/desktopLogin';
+import { useDesktopLogin, type DesktopLoginErrorKind, type DesktopLoginPhase } from '../../../data/desktopLogin';
 import { usePublicSettings } from '../../../data/auth';
+
+/** Fixed copy per refusal: a server message is never shown. */
+const REFUSAL_COPY: Record<DesktopLoginErrorKind, string> = {
+  wrongPassword: "That password isn't right. Try again.",
+  rateLimited: 'Too many attempts. Wait a minute, then try again.',
+  sessionEnded:
+    'Your session has ended. Sign in again, then start over from the desktop app.',
+  network: "Couldn't reach the server. Check your connection and try again.",
+  failed: "Couldn't approve the sign-in. Try again, or start over from the desktop app.",
+};
 
 export interface DesktopLoginScreenProps {
   /** Sends the browser to the app's loopback listener. A seam for tests and stories. */
@@ -31,7 +41,7 @@ export function DesktopLoginScreen({
   initialPhase,
   initialPassword,
 }: DesktopLoginScreenProps = {}): JSX.Element {
-  const { params, phase, password, setPassword, user, userLoading, pending, error, wrongPassword, serverMessage, approve, cancel, notMe, logoutLoading } =
+  const { params, phase, password, setPassword, user, userLoading, pending, error, errorKind, approve, cancel, notMe, logoutLoading } =
     useDesktopLogin({ redirect, initialPhase, initialPassword });
   const settings = usePublicSettings();
   const brand = settings?.name || undefined;
@@ -116,13 +126,8 @@ export function DesktopLoginScreen({
         Only continue if you just chose &ldquo;Sign in with browser&rdquo; in the desktop app
         yourself. Never continue from a link someone sent you.
       </Alert>
-      {error ? (
-        <Alert severity="danger">
-          {wrongPassword
-            ? "That password isn't right. Try again."
-            : (serverMessage ??
-              "Couldn't approve the sign-in. Try again, or start over from the desktop app.")}
-        </Alert>
+      {error && errorKind ? (
+        <Alert severity="danger">{REFUSAL_COPY[errorKind]}</Alert>
       ) : null}
       <form method="post" onSubmit={handleSubmit}>
         <Stack gap="md">

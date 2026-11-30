@@ -7,7 +7,7 @@
  * The page's own `utils/desktopLogin` stays where it is: it validates the link's parameters and builds the
  * two loopback URLs, and the screens import it for their return-to check.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { authControllerAuthorizeDesktopLoginMutation } from '../api-client/@tanstack/react-query.gen';
@@ -40,6 +40,17 @@ export interface DesktopLoginOptions {
   initialPassword?: string;
 }
 
+/**
+ * Why the last approve failed, in terms the screens can render with their own fixed copy: a server
+ * message is never shown to the reader.
+ */
+export type DesktopLoginErrorKind =
+  | 'wrongPassword'
+  | 'rateLimited'
+  | 'sessionEnded'
+  | 'network'
+  | 'failed';
+
 /** The signed-in account, as the confirm screen names it. */
 export interface DesktopLoginUser {
   username: string;
@@ -61,8 +72,8 @@ export interface DesktopLogin {
   error: unknown;
   /** The server refused the account password (403). */
   wrongPassword: boolean;
-  /** The server's own message for a refusal, when it sent one. */
-  serverMessage: string | null;
+  /** Which refusal the last approve hit, or null when it has not failed. */
+  errorKind: DesktopLoginErrorKind | null;
   /** Everything the confirm form needs before it can approve. */
   canApprove: boolean;
   /** Mints a code for the link's challenge and hands the browser to the app. */
@@ -74,13 +85,21 @@ export interface DesktopLogin {
   logoutLoading: boolean;
 }
 
-/** NestJS sends a string, or an array of rule messages (joined here as the classic pages do). */
-function messageOf(error: unknown): string | null {
+/** Classify the failure by HTTP status; an error with no status is a fetch that never reached the server. */
+function kindOf(error: unknown): DesktopLoginErrorKind | null {
   if (!error) return null;
-  const message = (error as Record<string, unknown>).message;
-  if (Array.isArray(message)) return message.join(', ');
-  if (typeof message === 'string') return message;
-  return null;
+  const status = getHttpStatus(error);
+  if (status === undefined) return 'network';
+  switch (status) {
+    case 403:
+      return 'wrongPassword';
+    case 429:
+      return 'rateLimited';
+    case 401:
+      return 'sessionEnded';
+    default:
+      return 'failed';
+  }
 }
 
 /**
@@ -99,10 +118,15 @@ export function useDesktopLogin({
   const [phase, setPhase] = useState<DesktopLoginPhase>(initialPhase);
   const [password, setPassword] = useState(initialPassword);
   const authorize = useMutation(authControllerAuthorizeDesktopLoginMutation());
+  // Synchronous re-entry guard: `authorize.isPending` only turns true after a render.
+  const inFlight = useRef(false);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
   const approve = useCallback(async () => {
     // A link with no parameters has nothing to approve, and the form can't be shown for it.
-    if (!params || !password || !user || authorize.isPending) return;
+    if (!params || !password || !user || inFlight.current || phase !== 'confirm') return;
+    inFlight.current = true;
     try {
       const { code } = await authorize.mutateAsync({
         body: { codeChallenge: params.challenge, codeChallengeMethod: 'S256', password },
@@ -112,14 +136,16 @@ export function useDesktopLogin({
     } catch (err) {
       // Never the password: only the failure itself.
       logger.error('[DesktopLogin] approving the desktop sign-in failed:', err);
+    } finally {
+      if (phaseRef.current === 'confirm') inFlight.current = false;
     }
-  }, [params, password, user, authorize, redirect]);
+  }, [params, password, user, authorize, phase, redirect]);
 
   const cancel = useCallback(() => {
-    if (!params) return;
+    if (!params || authorize.isPending || inFlight.current || phase !== 'confirm') return;
     setPhase('cancelled');
     redirect(desktopCancelUrl(params));
-  }, [params, redirect]);
+  }, [params, authorize.isPending, phase, redirect]);
 
   const notMe = useCallback(() => {
     void handleLogout({ returnTo: `${DESKTOP_LOGIN_PATH}?${searchParams.toString()}` });
@@ -136,7 +162,7 @@ export function useDesktopLogin({
     pending: authorize.isPending,
     error,
     wrongPassword: getHttpStatus(error) === 403,
-    serverMessage: messageOf(error),
+    errorKind: kindOf(error),
     canApprove: Boolean(password) && !authorize.isPending && !userLoading && Boolean(user),
     approve,
     cancel,

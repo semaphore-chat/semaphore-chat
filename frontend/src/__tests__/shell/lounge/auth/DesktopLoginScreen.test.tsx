@@ -152,10 +152,13 @@ describe('DesktopLoginScreen', () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
-  it("shows the server's own message when it refuses for another reason", async () => {
+  it('says the session ended when the server refuses for that reason, without echoing its text', async () => {
     server.use(
       http.post(`${BASE_URL}/api/auth/desktop/authorize`, () =>
-        HttpResponse.json({ message: 'Sign in again to approve this' }, { status: 401 }),
+        HttpResponse.json(
+          { statusCode: 401, message: 'Sign in again to approve this' },
+          { status: 401 },
+        ),
       ),
     );
     const { user } = renderScreen();
@@ -163,7 +166,62 @@ describe('DesktopLoginScreen', () => {
     await user.type(screen.getByLabelText('Password'), 'hunter2');
     await user.click(approveButton());
 
-    expect(await screen.findByText('Sign in again to approve this')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Your session has ended. Sign in again, then start over from the desktop app.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Sign in again to approve this')).toBeNull();
+  });
+
+  it('asks the reader to wait a minute when the server rate-limits the attempt', async () => {
+    server.use(
+      http.post(`${BASE_URL}/api/auth/desktop/authorize`, () =>
+        HttpResponse.json({ statusCode: 429, message: 'ThrottlerException' }, { status: 429 }),
+      ),
+    );
+    const { user } = renderScreen();
+
+    await user.type(screen.getByLabelText('Password'), 'hunter2');
+    await user.click(approveButton());
+
+    expect(
+      await screen.findByText('Too many attempts. Wait a minute, then try again.'),
+    ).toBeInTheDocument();
+  });
+
+  it('a request that never reaches the server says so', async () => {
+    server.use(
+      http.post(`${BASE_URL}/api/auth/desktop/authorize`, () => HttpResponse.error()),
+    );
+    const { user, redirect } = renderScreen();
+
+    await user.type(screen.getByLabelText('Password'), 'hunter2');
+    await user.click(approveButton());
+
+    expect(
+      await screen.findByText("Couldn't reach the server. Check your connection and try again."),
+    ).toBeInTheDocument();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it('any other refusal shows the generic line', async () => {
+    server.use(
+      http.post(`${BASE_URL}/api/auth/desktop/authorize`, () =>
+        HttpResponse.json({ statusCode: 500, message: 'Internal server error' }, { status: 500 }),
+      ),
+    );
+    const { user } = renderScreen();
+
+    await user.type(screen.getByLabelText('Password'), 'hunter2');
+    await user.click(approveButton());
+
+    expect(
+      await screen.findByText(
+        "Couldn't approve the sign-in. Try again, or start over from the desktop app.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Internal server error')).toBeNull();
   });
 
   it('cancel tells the app to stop waiting', async () => {

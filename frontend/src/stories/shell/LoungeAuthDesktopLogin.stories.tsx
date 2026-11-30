@@ -24,9 +24,10 @@ import { withHangingEndpoint } from '../fixtures/edge/states';
 
 const LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&port=51234`;
 
-const approveRefused = (status: number, message: string): HttpHandler =>
+const approveRefused = (status: number): HttpHandler =>
   http.post('/api/auth/desktop/authorize', () =>
-    HttpResponse.json({ statusCode: status, message }, { status }),
+    // The server's text deliberately differs from the fixed copy the screen shows.
+    HttpResponse.json({ statusCode: status, message: 'Request failed' }, { status }),
   );
 
 const longNameScenario = buildScenario({
@@ -111,13 +112,13 @@ export const DesktopLoginBrokenLink = story({
 
 /** The account password is asked for again, and this one was wrong. */
 export const DesktopLoginWrongPassword = story({
-  approve: approveRefused(403, 'Wrong password'),
+  approve: approveRefused(403),
   fill: true,
 });
 
-/** The server refused to approve and said why. */
+/** The approval's session had ended: the screen's own copy, never the server's text. */
 export const DesktopLoginApproveFailed = story({
-  approve: approveRefused(401, 'Sign in again to approve this'),
+  approve: approveRefused(401),
   fill: true,
 });
 

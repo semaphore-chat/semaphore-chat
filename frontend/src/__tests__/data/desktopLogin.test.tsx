@@ -64,6 +64,7 @@ async function approveAndSettle(result: { current: { approve(): Promise<void> } 
 
 describe('useDesktopLogin', () => {
   let authorizeBody: unknown;
+  let authorizeCalls: number;
 
   beforeEach(() => {
     mockLogout.mockReset();
@@ -72,8 +73,10 @@ describe('useDesktopLogin', () => {
       isLoading: false,
     });
     authorizeBody = undefined;
+    authorizeCalls = 0;
     server.use(
       http.post('http://localhost:3000/api/auth/desktop/authorize', async ({ request }) => {
+        authorizeCalls += 1;
         authorizeBody = await request.json();
         return HttpResponse.json({ code, expiresInSeconds: 60 });
       }),
@@ -115,15 +118,18 @@ describe('useDesktopLogin', () => {
     expect(result.current.phase).toBe('confirm');
     expect(result.current.error).toBeTruthy();
     expect(result.current.wrongPassword).toBe(true);
-    expect(result.current.serverMessage).toBe('Wrong password');
+    expect(result.current.errorKind).toBe('wrongPassword');
     expect(result.current.password).toBe('hunter2');
     expect(redirect).not.toHaveBeenCalled();
   });
 
-  it("a refusal that is not the password carries the server's own message", async () => {
+  it('a refusal that is not the password reports its kind, not the server text', async () => {
     server.use(
       http.post('http://localhost:3000/api/auth/desktop/authorize', () =>
-        HttpResponse.json({ message: 'Sign in again to approve this' }, { status: 401 }),
+        HttpResponse.json(
+          { statusCode: 401, message: 'Sign in again to approve this' },
+          { status: 401 },
+        ),
       ),
     );
     const { result } = renderDesktopLogin();
@@ -134,7 +140,53 @@ describe('useDesktopLogin', () => {
     await waitFor(() => expect(result.current.error).toBeTruthy());
 
     expect(result.current.wrongPassword).toBe(false);
-    expect(result.current.serverMessage).toBe('Sign in again to approve this');
+    expect(result.current.errorKind).toBe('sessionEnded');
+    expect(result.current).not.toHaveProperty('serverMessage');
+  });
+
+  it('reports a rate limit as its own kind', async () => {
+    server.use(
+      http.post('http://localhost:3000/api/auth/desktop/authorize', () =>
+        HttpResponse.json({ statusCode: 429, message: 'ThrottlerException' }, { status: 429 }),
+      ),
+    );
+    const { result } = renderDesktopLogin();
+
+    await typePassword(result);
+    await approveAndSettle(result);
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+
+    expect(result.current.errorKind).toBe('rateLimited');
+  });
+
+  it('a request that never reaches the server is a network failure', async () => {
+    server.use(
+      http.post('http://localhost:3000/api/auth/desktop/authorize', () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { result } = renderDesktopLogin();
+
+    await typePassword(result);
+    await approveAndSettle(result);
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+
+    expect(result.current.errorKind).toBe('network');
+  });
+
+  it('any other refusal is a plain failure', async () => {
+    server.use(
+      http.post('http://localhost:3000/api/auth/desktop/authorize', () =>
+        HttpResponse.json({ statusCode: 500, message: 'Internal server error' }, { status: 500 }),
+      ),
+    );
+    const { result } = renderDesktopLogin();
+
+    await typePassword(result);
+    await approveAndSettle(result);
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+
+    expect(result.current.errorKind).toBe('failed');
   });
 
   it('a broken link has nothing to approve and never calls the server', async () => {
@@ -149,6 +201,57 @@ describe('useDesktopLogin', () => {
     expect(authorizeBody).toBeUndefined();
     expect(redirect).not.toHaveBeenCalled();
     expect(result.current.phase).toBe('confirm');
+  });
+
+  it('approve without a typed password never asks the server', async () => {
+    const { result, redirect } = renderDesktopLogin();
+
+    await approveAndSettle(result);
+
+    expect(authorizeBody).toBeUndefined();
+    expect(redirect).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe('confirm');
+  });
+
+  it('approve without a loaded account never asks the server', async () => {
+    mockUser.mockReturnValue({ user: undefined, isLoading: false });
+    const { result, redirect } = renderDesktopLogin();
+
+    await typePassword(result);
+    await approveAndSettle(result);
+
+    expect(authorizeBody).toBeUndefined();
+    expect(redirect).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe('confirm');
+  });
+
+  it('approve after cancelling never asks the server', async () => {
+    const { result, redirect } = renderDesktopLogin();
+
+    await typePassword(result);
+    await act(async () => {
+      result.current.cancel();
+    });
+    expect(result.current.phase).toBe('cancelled');
+    redirect.mockClear();
+
+    await approveAndSettle(result);
+
+    expect(authorizeBody).toBeUndefined();
+    expect(redirect).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe('cancelled');
+  });
+
+  it('two approvals in one go reach the server once', async () => {
+    const { result, redirect } = renderDesktopLogin();
+
+    await typePassword(result);
+    await act(async () => {
+      await Promise.all([result.current.approve(), result.current.approve()]);
+    });
+
+    expect(authorizeCalls).toBe(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
   });
 
   it('cancel tells the app to stop waiting and moves to the cancelled phase', async () => {
