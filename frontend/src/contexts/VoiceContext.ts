@@ -102,6 +102,8 @@ export interface VoiceState {
   currentChannelId: string | null;
   /** The channel a channel join in flight is for; null until it connects or the join ends. */
   connectingChannelId: string | null;
+  /** The DM group a DM join in flight is for; null until it connects or the join ends. */
+  connectingDmGroupId: string | null;
   channelName: string | null;
   communityId: string | null;
   isPrivate: boolean | null;
@@ -164,7 +166,7 @@ export enum VoiceActionType {
 }
 
 export type VoiceAction =
-  | { type: VoiceActionType.SetConnecting; payload: boolean; channelId?: string }
+  | { type: VoiceActionType.SetConnecting; payload: boolean; channelId?: string; dmGroupId?: string }
   | { type: VoiceActionType.SetConnected; payload: { channelId: string; channelName: string; communityId: string; isPrivate: boolean; createdAt: string } }
   | { type: VoiceActionType.SetDmConnected; payload: { dmGroupId: string; dmGroupName: string } }
   | { type: VoiceActionType.SetDisconnected; payload?: { reason: VoiceEndReason; error?: string | null } }

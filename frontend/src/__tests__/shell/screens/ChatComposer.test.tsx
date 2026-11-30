@@ -16,6 +16,7 @@ import {
   userControllerGetUserByIdQueryKey,
 } from '../../../api-client/@tanstack/react-query.gen';
 import type { ComposerAvailability } from '../../../hooks/useComposerAvailability';
+import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { SpanType, type Message } from '../../../types/message.type';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
@@ -40,7 +41,13 @@ const sendSpy = vi.hoisted(() =>
       }),
   ),
 );
-vi.mock('../../../hooks/useMessageFileUpload', () => ({ useMessageFileUpload: () => ({ handleSendMessage: sendSpy }) }));
+const uploadOptions = vi.hoisted(() => ({ current: null as null | { contextType: string; contextId: string } }));
+vi.mock('../../../hooks/useMessageFileUpload', () => ({
+  useMessageFileUpload: (options: { contextType: string; contextId: string }) => {
+    uploadOptions.current = options;
+    return { handleSendMessage: sendSpy };
+  },
+}));
 const availability = vi.hoisted(() => ({ current: { state: 'ok', channelName: 'lobby', canAttach: true } as ComposerAvailability }));
 vi.mock('../../../hooks/useComposerAvailability', () => ({ useComposerAvailability: () => availability.current }));
 const typing = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
@@ -242,5 +249,23 @@ describe('ChatComposer', () => {
     const click = vi.spyOn(input, 'click');
     await user.click(attach);
     expect(click).not.toHaveBeenCalled();
+  });
+
+  it('on a DM target the send goes to the group (the DM context), with the DM’s own draft and no channel label', async () => {
+    availability.current = { state: 'ok', canAttach: true } as ComposerAvailability;
+    const inputRef = createRef<HTMLTextAreaElement>();
+    const { user } = renderWithProviders(
+      <FileCacheProvider>
+        <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+          <ChatComposer target={{ kind: 'dm', dmGroupId: 'dm-1' }} me="me" inputRef={inputRef} replyTo={null} onCancelReply={() => undefined} />
+        </KitProvider>
+      </FileCacheProvider>,
+      { queryClient: createTestQueryClient() },
+    );
+    expect(uploadOptions.current).toMatchObject({ contextType: VoiceSessionType.Dm, contextId: 'dm-1' });
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(field, 'hello{Enter}');
+    await waitFor(() => expect(sendSpy).toHaveBeenCalledWith('hello', [{ type: SpanType.PLAINTEXT, text: 'hello' }], [], undefined));
+    expect(field).toHaveValue('');
   });
 });

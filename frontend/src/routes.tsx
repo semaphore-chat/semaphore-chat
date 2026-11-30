@@ -47,15 +47,19 @@ export const AppRoutes: React.FC = () => (
     <Route path="/register" element={<PublicRoute><AuthRoute screen="register" classic={<RegisterPage />} /></PublicRoute>} />
     <Route path="/forgot-password" element={<PublicRoute><AuthRoute screen="forgotPassword" classic={<ForgotPasswordPage />} /></PublicRoute>} />
     <Route path="/reset-password" element={<PublicRoute><AuthRoute screen="resetPassword" classic={<ResetPasswordPage />} /></PublicRoute>} />
-    <Route path="/onboarding" element={<OnboardingPage />} />
+    <Route path="/onboarding" element={<AuthRoute screen="onboarding" classic={<OnboardingPage />} />} />
     <Route path="/join/:inviteCode" element={<AuthRoute screen="joinInvite" classic={<JoinInvitePage />} />} />
 
     {/* Authenticated routes — AuthGate validates token + mounts providers */}
     <Route element={<AuthGate />}>
       {/* Debug routes — outside Layout so they render on mobile too */}
       <Route path="debug/pwa" element={<PWADebugPage />} />
-      {/* Sign in with browser for the desktop app: full-page, outside Layout */}
-      <Route path="desktop-login" element={<DesktopLoginPage />} />
+      {/* Sign in with browser for the desktop app: full-page, outside Layout. Inside AuthGate (it
+          needs a session and the providers), with the Lounge's screen behind the design preview. */}
+      <Route
+        path="desktop-login"
+        element={<AuthRoute screen="desktopLogin" classic={<DesktopLoginPage />} />}
+      />
 
       <Route path="/" element={<AppShell />}>
         <Route index element={<HomePage />} />

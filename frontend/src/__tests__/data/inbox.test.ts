@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { DmGroupResponseDto, NotificationDto } from '../../api-client/types.gen';
 import {
+  dmGroupIdFromPath,
   inboxRows,
   inboxTabFromLocation,
   inboxTabPath,
@@ -83,6 +84,14 @@ describe('legacyGroupRedirect', () => {
   it('turns ?group= (and its highlight) into the conversation route', () => {
     expect(legacyGroupRedirect('?group=dm-1')).toBe('/direct-messages/dm-1');
     expect(legacyGroupRedirect('?group=dm-1&highlight=msg-9')).toBe('/direct-messages/dm-1?highlight=msg-9');
+  });
+
+  it('reads the conversation a path shows (the inbox island marks it current)', () => {
+    expect(dmGroupIdFromPath('/direct-messages/dm-1')).toBe('dm-1');
+    expect(dmGroupIdFromPath('/direct-messages/dm-1/')).toBe('dm-1');
+    expect(dmGroupIdFromPath('/direct-messages')).toBeNull();
+    expect(dmGroupIdFromPath('/direct-messages/dm-1/more')).toBeNull();
+    expect(dmGroupIdFromPath('/notifications')).toBeNull();
   });
 
   it('ignores a search with no group, or ids that are not ids', () => {

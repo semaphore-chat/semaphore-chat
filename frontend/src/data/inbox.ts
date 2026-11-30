@@ -50,17 +50,24 @@ export function inboxTabPath(tab: InboxTab): string {
   return tab === 'messages' ? `${INBOX_PATH}?${INBOX_TAB_PARAM}=messages` : INBOX_PATH;
 }
 
-/** The old shell's conversation route (the new shell's comes with I2b). */
+/** A conversation's route: the Lounge's (I2b), and the old shell's for a DM call. */
 export function dmConversationPath(dmGroupId: string): string {
   return `/direct-messages/${dmGroupId}`;
+}
+
+const DM_PATH = /^\/direct-messages\/([^/]+)\/?$/;
+
+/** The conversation a path shows, or null when it is not a conversation's route. Pure. */
+export function dmGroupIdFromPath(pathname: string): string | null {
+  return DM_PATH.exec(pathname)?.[1] ?? null;
 }
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /**
  * The old deep link `/direct-messages?group=<id>[&highlight=<message id>]` (notification clicks, the OS
- * notification, the call bar's way back) as the conversation's own route, which the old shell shows. Null when the
- * search names no conversation. Pure.
+ * notification, the call bar's way back) as the conversation's own route. Null when the search names no
+ * conversation. Pure.
  */
 export function legacyGroupRedirect(search: string): string | null {
   const params = new URLSearchParams(search);

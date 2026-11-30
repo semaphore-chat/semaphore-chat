@@ -20,6 +20,7 @@ pub enum LoungeIcon {
     Video,
     VideoOff,
     ScreenShare,
+    Phone,
     PhoneOff,
     Settings,
     ChevronDown,
@@ -77,7 +78,7 @@ pub enum LoungeIcon {
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 64] = [
+    pub const ALL: [LoungeIcon; 65] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
@@ -89,6 +90,7 @@ impl LoungeIcon {
         LoungeIcon::Video,
         LoungeIcon::VideoOff,
         LoungeIcon::ScreenShare,
+        LoungeIcon::Phone,
         LoungeIcon::PhoneOff,
         LoungeIcon::Settings,
         LoungeIcon::ChevronDown,
@@ -158,6 +160,7 @@ impl LoungeIcon {
             Self::Video => "Video",
             Self::VideoOff => "VideoOff",
             Self::ScreenShare => "ScreenShare",
+            Self::Phone => "Phone",
             Self::PhoneOff => "PhoneOff",
             Self::Settings => "Settings",
             Self::ChevronDown => "ChevronDown",
@@ -228,6 +231,7 @@ impl LoungeIcon {
             Self::Video => "lucide/video.svg",
             Self::VideoOff => "lucide/video-off.svg",
             Self::ScreenShare => "lucide/screen-share.svg",
+            Self::Phone => "lucide/phone.svg",
             Self::PhoneOff => "lucide/phone-off.svg",
             Self::Settings => "lucide/settings.svg",
             Self::ChevronDown => "lucide/chevron-down.svg",
@@ -298,6 +302,7 @@ impl LoungeIcon {
             Self::Video => include_bytes!("../assets/lucide/video.svg"),
             Self::VideoOff => include_bytes!("../assets/lucide/video-off.svg"),
             Self::ScreenShare => include_bytes!("../assets/lucide/screen-share.svg"),
+            Self::Phone => include_bytes!("../assets/lucide/phone.svg"),
             Self::PhoneOff => include_bytes!("../assets/lucide/phone-off.svg"),
             Self::Settings => include_bytes!("../assets/lucide/settings.svg"),
             Self::ChevronDown => include_bytes!("../assets/lucide/chevron-down.svg"),
