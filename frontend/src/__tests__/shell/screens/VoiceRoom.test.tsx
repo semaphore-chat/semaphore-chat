@@ -239,9 +239,25 @@ describe('before joining', () => {
     renderRoom();
     const join = screen.getByRole('button', { name: 'Join room' });
     fireEvent.click(join);
+    // The press makes the room joining at once: the Join button is gone, so a second press can only be the
+    // shared join's 'busy'.
     fireEvent.click(join);
     expect(m.joinVoiceChannel).toHaveBeenCalledTimes(1);
     expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, '2026-01-01T00:00:00.000Z', undefined);
+    await act(async () => finish());
+  });
+
+  it('a join for this room that is still running is joining: no Join on the stage, and it says "Joining…"', async () => {
+    let finish: () => void = () => {};
+    m.joinVoiceChannel.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    renderRoom();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Join room' }));
+    });
+    expect(screen.queryByRole('button', { name: 'Join room' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Join muted' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Listen in' })).toBeNull();
+    expect(screen.getByText('Joining…')).toBeInTheDocument();
     await act(async () => finish());
   });
 

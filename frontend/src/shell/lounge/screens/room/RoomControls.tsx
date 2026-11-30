@@ -69,6 +69,11 @@ export interface RoomControlsViewProps {
   more?: readonly RoomMoreAction[];
   /** Start with More open (stories and tests). */
   moreOpen?: boolean;
+  /**
+   * A join for this room is running (from a card, or this stage's own press): nothing to press yet, and the row
+   * says "Joining…". It covers the gap before the connection reports `isConnecting` (a call elsewhere being left).
+   */
+  joining?: boolean;
   /** The mic button (`RoomControls` focuses it when the call view replaces the pre-join). */
   micRef?: Ref<HTMLButtonElement>;
 }
@@ -81,6 +86,7 @@ export function RoomControlsView({
   voiceSettings,
   more,
   moreOpen = false,
+  joining = false,
   micRef,
 }: RoomControlsViewProps): JSX.Element {
   const phone = useWidthRange() === 'phone';
@@ -94,7 +100,7 @@ export function RoomControlsView({
     setMoreShown(false);
     setAfter(null);
   }, [phone]);
-  if (model === null || model.phase === 'connecting') {
+  if (joining || model === null || model.phase === 'connecting') {
     return (
       <div data-testid="lounge-room-controls" role="status" style={{ display: 'contents' }}>
         <Spinner size="sm" />
@@ -210,7 +216,7 @@ function settle(what: string, action: () => Promise<unknown>): void {
   action().catch((error: unknown) => logger.warn(`[Voice] Room: ${what} failed:`, error));
 }
 
-export function RoomControls(): JSX.Element {
+export function RoomControls({ joining = false }: { joining?: boolean }): JSX.Element {
   useStageCallControls();
   const range = useWidthRange();
   const touch = useTouchFirst(range);
@@ -286,6 +292,7 @@ export function RoomControls(): JSX.Element {
     <>
       <RoomControlsView
         model={model}
+        joining={joining}
         micRef={micRef}
         camera={
           canVideo

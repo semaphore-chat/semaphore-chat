@@ -75,6 +75,7 @@ export const TWELVE = [
 
 export function room(overrides: Partial<VoiceRoomCardProps> & { name: string }): VoiceRoomCardProps {
   return {
+    href: '#/community/c-1/channel/room',
     people: [],
     youId: YOU,
     speaking: new Set(),

@@ -74,6 +74,7 @@ function Frame() {
               <VoiceRoomCard
                 key="squad"
                 name="Squad Up"
+                href="#/community/c-1/channel/vc-squad"
                 people={[]}
                 youId="me"
                 speaking={new Set()}

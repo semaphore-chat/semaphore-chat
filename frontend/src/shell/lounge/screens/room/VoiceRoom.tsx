@@ -5,14 +5,16 @@
  * - joining and inCall: `RoomCall`, with the room's own controls (which tell the frame to leave its call bar out).
  *
  * Nothing joins on arrival: the only join is a press on a join button. Arriving on the room you are already in just
- * shows the call. One lazy chunk (the room and its tiles); it holds no livekit-client values.
+ * shows the call. A join started from a card is pending here from the press (its stage shows "Joining…" at once,
+ * with no enabled Join), and a failure leaves you on this pre-join with the call slot's notice. One lazy chunk (the
+ * room and its tiles); it holds no livekit-client values.
  */
-import { useCallback, useState, type JSX } from 'react';
+import { useCallback, type JSX } from 'react';
 import { Text } from '../../../../kit';
 import { roomMode } from '../../../../data/voiceStage';
 import { useVoiceStage } from '../../../../data/voiceStage';
 import { useRecoveryPending } from '../../../../data/voiceRecovery';
-import { voiceJoinMode } from '../../../../data/voiceJoin';
+import { usePendingVoiceJoin, voiceJoinMode } from '../../../../data/voiceJoin';
 import { useJoinVoiceRoom, useVoiceRoomPeople } from '../../../../data/voiceRoom';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
@@ -23,9 +25,9 @@ import { RoomCall } from './RoomCall';
 import { RoomControls } from './RoomControls';
 import { RoomPreJoin } from './RoomPreJoin';
 
-function ConnectedCall({ channel }: { channel: Channel }): JSX.Element {
+function ConnectedCall({ channel, joining }: { channel: Channel; joining: boolean }): JSX.Element {
   const stage = useVoiceStage(channel);
-  return <RoomCall name={channel.name} stage={stage} controls={<RoomControls />} />;
+  return <RoomCall name={channel.name} stage={stage} controls={<RoomControls joining={joining} />} />;
 }
 
 function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channel; communityId: string; rejoining: boolean }): JSX.Element {
@@ -33,18 +35,16 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
   const people = useVoiceRoomPeople(channel);
   const { can } = useChannelPermissions(communityId, channel.id);
   const join = useJoinVoiceRoom();
-  const [pending, setPending] = useState(false);
+  // The shared join's pending state: while it runs, the stage is joining (below) and this pre-join is locked, so
+  // there is never an enabled Join during it.
+  const joining = usePendingVoiceJoin() === channel.id;
   const mode = voiceJoinMode({ connect: can('connect'), speak: can('speak') });
   const inCallElsewhere = state.isConnected || state.isConnecting;
   const elsewhere = inCallElsewhere ? state.channelName || state.dmGroupName || null : null;
 
   const onJoin = useCallback(
     (options?: { startMuted?: boolean }) => {
-      setPending(true);
-      // A press while a join runs is 'busy': that one leaves the running join to clear the flag.
-      void join(channel, communityId, options).then((outcome) => {
-        if (outcome !== 'busy') setPending(false);
-      });
+      void join(channel, communityId, options);
     },
     [join, channel, communityId],
   );
@@ -57,7 +57,7 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
       mode={mode}
       rejoining={rejoining}
       elsewhere={elsewhere}
-      joining={pending}
+      joining={joining}
       onJoin={onJoin}
     />
   );
@@ -66,8 +66,9 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
 function Room({ channel, communityId }: { channel: Channel; communityId: string }): JSX.Element {
   const { state } = useVoiceConnection();
   const recovering = useRecoveryPending(channel.id);
-  const mode = roomMode(state, channel.id, recovering);
-  if (mode === 'joining' || mode === 'inCall') return <ConnectedCall channel={channel} />;
+  const pendingJoin = usePendingVoiceJoin();
+  const mode = roomMode(state, channel.id, recovering, pendingJoin);
+  if (mode === 'joining' || mode === 'inCall') return <ConnectedCall channel={channel} joining={pendingJoin === channel.id} />;
   return <ConnectedPreJoin channel={channel} communityId={communityId} rejoining={mode === 'rejoining'} />;
 }
 

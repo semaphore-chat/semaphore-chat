@@ -150,6 +150,8 @@ interface CallProps {
   settingsOpen?: boolean;
   more?: readonly RoomMoreAction[];
   moreOpen?: boolean;
+  /** A join for this room is running (from a card): "Joining…" in the controls. */
+  joining?: boolean;
 }
 
 const BOARD_SOUNDS: SoundboardSound[] = ['Airhorn', 'Bruh', 'Sad trombone', 'Applause', 'Robot', 'Frog'].map(
@@ -212,6 +214,7 @@ function Call({
   settingsOpen = false,
   more,
   moreOpen = false,
+  joining = false,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
   const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
@@ -259,6 +262,7 @@ function Call({
               voiceSettings={voiceSettings || settingsOpen ? { open: settingsOpen, onOpen: noop } : undefined}
               more={more}
               moreOpen={moreOpen}
+              joining={joining}
             />
           }
         />
@@ -331,6 +335,9 @@ export const CallLongName = () => (
     remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
   />
 );
+
+/** The stage while its join runs (started from a card): the controls say "Joining…", never an enabled Join. */
+export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;
 
 /** The controls row on a wider layout: the soundboard after Share (tablet and desktop). */
 export const ControlsSoundboard = () => <Call people={SHARE_PEOPLE} soundboard />;

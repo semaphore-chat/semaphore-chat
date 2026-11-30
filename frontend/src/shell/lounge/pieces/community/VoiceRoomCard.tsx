@@ -1,22 +1,30 @@
 /**
- * A voice room in the left island (design §3.3): a plain Card with the room's name, who is in it
- * (an AvatarStack, and their names), and Join or Leave. The room you are in wears the accent outline
- * ("You're here") and shows who is talking; speaking is only known in your own room. Joining stays on
- * this screen (design PA-2): the call view is the call bar's "Open call view".
+ * A voice room in the left island (design §3.3): a plain Card whose name is a link to the room's stage
+ * (a ListRow: the kit's link row), who is in it (an AvatarStack, and their names), and Join or Leave.
+ * The room you are in wears the accent outline ("You're here") and shows who is talking; speaking is
+ * only known in your own room. Joining opens the room's stage (design PA-2): the card's Join starts the
+ * join and goes there at once, so the stage shows the join and then the call; the name goes there
+ * without joining, to look at the pre-join or return to your room.
  *
- * A clickable Card cannot hold a second control (the guide), so the card is plain and Join / Leave
- * are its buttons. Join is offered only when the classic pre-join screen would offer it
- * (`useChannelPermissions(...).can('connect')`).
+ * A clickable Card cannot hold a second control (the guide), so the card is plain. Join is offered only
+ * when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`).
  */
-import { memo, useCallback, useMemo, useState, type JSX } from 'react';
-import { AvatarStack, Button, Card, Icon, Pill, Stack, Text, personColour, useWidthRange } from '../../../../kit';
+import { memo, useCallback, useMemo, type JSX } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AvatarStack, Button, Card, Icon, ListRow, Pill, Stack, Text, personColour, useWidthRange } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
+import { usePendingVoiceJoin } from '../../../../data/voiceJoin';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { peopleLine, talkingLine } from './lines';
+
+/** The room's stage: the channel route the name link and Join open. */
+function roomRoute(communityId: string, channelId: string): string {
+  return `/community/${communityId}/channel/${channelId}`;
+}
 
 export interface VoiceRoomPersonView {
   id: string;
@@ -26,6 +34,8 @@ export interface VoiceRoomPersonView {
 
 export interface VoiceRoomCardProps {
   name: string;
+  /** The room's stage, as a link href (`#/community/:communityId/channel/:roomId`). */
+  href: string;
   people: readonly VoiceRoomPersonView[];
   /** Your user id, to say "You" (null before your profile loads). */
   youId: string | null;
@@ -42,6 +52,7 @@ export interface VoiceRoomCardProps {
 
 function VoiceRoomCardView({
   name,
+  href,
   people,
   youId,
   speaking,
@@ -78,20 +89,22 @@ function VoiceRoomCardView({
 
   return (
     <Card selected={youAreHere}>
-      <Stack direction="row" gap="sm">
-        <Icon name="Volume2" tone="secondary" />
-        <Stack gap="xs" fill align="start">
-          <Text variant="name" as="h3" truncate>
-            {name}
-          </Text>
-          {youAreHere && (
-            <Pill tone="accent" size="sm">
-              You're here
-            </Pill>
-          )}
-        </Stack>
-        {action}
-      </Stack>
+      <ListRow
+        strong
+        primary={name}
+        href={href}
+        leading={<Icon name="Volume2" tone="secondary" />}
+        trailing={
+          <>
+            {youAreHere && (
+              <Pill tone="accent" size="sm">
+                You're here
+              </Pill>
+            )}
+            {action}
+          </>
+        }
+      />
       {people.length > 0 ? (
         <Stack direction="row" gap="sm">
           <AvatarStack people={stack} size="sm" />
@@ -144,36 +157,33 @@ export function VoiceRoomCardConnected({ room, communityId }: VoiceRoomCardConne
   const { people, speaking, youAreHere } = useVoiceRoomPeople(room);
   const { can } = useChannelPermissions(communityId, room.id);
   const join = useJoinVoiceRoom();
+  const navigate = useNavigate();
   const { state, actions } = useVoiceConnection();
   const { user } = useCurrentUser();
-  // How many joins from this card are running.
-  const [pending, setPending] = useState(0);
+  const pendingJoin = usePendingVoiceJoin();
   const [a, b, c] = useStackSources(people);
 
-  const joining = pending > 0 || (state.isConnecting && state.currentChannelId === room.id);
+  const joining = pendingJoin === room.id || (state.isConnecting && state.currentChannelId === room.id);
 
-  // A failed join says nothing here: the join records it in the voice state, and the call slot's voice notice (the
-  // one place a failed join shows in the Lounge) says why, with Retry.
-  const startJoin = useCallback(async (): Promise<void> => {
-    setPending((n) => n + 1);
-    try {
-      await join(room, communityId);
-    } finally {
-      setPending((n) => n - 1);
-    }
-  }, [join, room, communityId]);
+  // The card's Join joins and opens the room's stage in the same press: the stage then shows the join
+  // (its pending join) and, on a failure, its pre-join with the call slot's notice. A second press is
+  // 'busy' in the shared join; the route is the same, so navigating again changes nothing.
+  const onJoin = useCallback(() => {
+    void join(room, communityId);
+    navigate(roomRoute(communityId, room.id));
+  }, [join, room, communityId, navigate]);
 
   const shown = useMemo(
     () => people.map((p, i) => ({ id: p.id, name: p.name, src: [a, b, c][i] })),
     [people, a, b, c],
   );
-  const onJoin = useCallback(() => void startJoin(), [startJoin]);
   const { leaveVoiceChannel } = actions;
   const onLeave = useCallback(() => leaveVoiceChannel(), [leaveVoiceChannel]);
 
   return (
     <VoiceRoomCard
       name={room.name}
+      href={`#${roomRoute(communityId, room.id)}`}
       people={shown}
       youId={user?.id ?? null}
       speaking={speaking}
