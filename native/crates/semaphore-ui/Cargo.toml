@@ -15,7 +15,7 @@ image = { version = "0.25", default-features = false }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
 semaphore-core.workspace = true
 semaphore-design.workspace = true
-# Reads the emoji picker's data (`assets/emoji/emoji.json`, exported from the web client).
+# Reads the scenarios `shell/fixtures.rs` loads.
 serde_json.workspace = true
 unicode-segmentation = "1"
 

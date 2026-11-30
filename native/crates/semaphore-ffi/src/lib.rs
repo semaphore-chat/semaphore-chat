@@ -56,6 +56,7 @@ mod admin_w6;
 mod chat;
 mod design;
 mod dms;
+mod emoji;
 mod gifs_w7;
 mod media;
 mod notify;
@@ -1320,6 +1321,7 @@ mod tests {
             ("admin_w6.rs", include_str!("admin_w6.rs")),
             ("design.rs", include_str!("design.rs")),
             ("dms.rs", include_str!("dms.rs")),
+            ("emoji.rs", include_str!("emoji.rs")),
             ("gifs_w7.rs", include_str!("gifs_w7.rs")),
             ("media.rs", include_str!("media.rs")),
             ("notify.rs", include_str!("notify.rs")),
@@ -1357,7 +1359,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 139, "async exports found");
-        assert_eq!(syncs, 104, "sync exports found");
+        assert_eq!(syncs, 106, "sync exports found");
     }
 
     #[test]
