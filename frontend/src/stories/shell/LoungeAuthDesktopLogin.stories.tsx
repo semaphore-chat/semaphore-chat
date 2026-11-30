@@ -1,0 +1,131 @@
+/**
+ * The Lounge's desktop sign-in screen (shell/lounge/auth/DesktopLoginScreen.tsx) on the real kit:
+ * the confirm card with its warning, the account still loading, the two refusals the server can send,
+ * a link that cannot work, the hand-over, the cancelled state, a long account name and the light theme.
+ *
+ * The failure stories submit the real form against the mock server's refusal, so the alert is the one
+ * the app shows, not a fixture.
+ */
+import { Route, Routes } from 'react-router-dom';
+import { http, HttpResponse, type HttpHandler } from 'msw';
+import { DesktopLoginScreen } from '../../shell/lounge/auth/DesktopLoginScreen';
+import type { DesktopLoginPhase } from '../../data/desktopLogin';
+import type { ModeName } from '../../theme/derive/derivePalette';
+import type { LadleStoryComponent } from '../fixtures/screenStory';
+import { AutoFill } from '../fixtures/AutoFill';
+import { AuthenticatedShell } from '../fixtures/AuthenticatedShell';
+import { PublicShell } from '../fixtures/PublicShell';
+import { KitFrameStage } from '../fixtures/kitStory';
+import { makeHandlers } from '../fixtures/handlers';
+import { buildScenario } from '../fixtures/builder';
+import type { Scenario } from '../fixtures/types';
+import { bigCommunityScenario } from '../fixtures/scenarios';
+import { withHangingEndpoint } from '../fixtures/edge/states';
+
+const LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&port=51234`;
+
+const approveRefused = (status: number, message: string): HttpHandler =>
+  http.post('/api/auth/desktop/authorize', () =>
+    HttpResponse.json({ statusCode: status, message }, { status }),
+  );
+
+const longNameScenario = buildScenario({
+  seed: 'desktop-login-long-name',
+  meOverrides: {
+    displayName: 'Maximiliana Wolfeschlegelsteinhausenbergerdorff the Third',
+    username: 'maximiliana_wolfeschlegelsteinhausenbergerdorff',
+  },
+});
+
+interface StoryOptions {
+  mode?: ModeName;
+  scenario?: Scenario;
+  /** The route the card opens on: the broken-link story replaces the query. */
+  search?: string;
+  /** Replaces the account request: the loading state. */
+  profileRequest?: HttpHandler;
+  approve?: HttpHandler;
+  /** Fills the password once the card is up and submits it: the refusal stories. */
+  fill?: boolean;
+  initialPhase?: DesktopLoginPhase;
+  initialPassword?: string;
+}
+
+function story({
+  mode = 'dark',
+  scenario = bigCommunityScenario,
+  search = LINK,
+  profileRequest,
+  approve,
+  fill,
+  initialPhase,
+  initialPassword,
+}: StoryOptions = {}): LadleStoryComponent {
+  const Screen: LadleStoryComponent = () => (
+    <PublicShell path={search}>
+      <KitFrameStage mode={mode}>
+        {/* The real route is inside AuthGate: the screen's sign-out needs VoiceProvider. */}
+        <AuthenticatedShell>
+          <Routes>
+            <Route
+              path="/desktop-login"
+              element={
+                <DesktopLoginScreen
+                  redirect={() => {}}
+                  initialPhase={initialPhase}
+                  initialPassword={initialPassword}
+                />
+              }
+            />
+          </Routes>
+        </AuthenticatedShell>
+      </KitFrameStage>
+      {fill && (
+        <AutoFill fields={{ password: 'correct horse' }} submit="Sign in to the desktop app" />
+      )}
+    </PublicShell>
+  );
+  Screen.msw = [
+    ...(approve ? [approve] : []),
+    ...(profileRequest ? [profileRequest] : []),
+    ...makeHandlers(scenario),
+  ];
+  return Screen;
+}
+
+/** The confirm card: who the app signs in as, the warning, the password, sign in and cancel. */
+export const DesktopLoginConfirm = story();
+
+/** A long display name and username wrap inside the column (phone width too). */
+export const DesktopLoginLongName = story({ scenario: longNameScenario });
+
+/** The account is still loading: a spinner where the account line goes. */
+export const DesktopLoginLoadingAccount = story({
+  profileRequest: withHangingEndpoint('get', '/api/users/profile'),
+});
+
+/** A damaged or incomplete link: nothing to approve. */
+export const DesktopLoginBrokenLink = story({
+  search: '/desktop-login?state=abc&port=1',
+});
+
+/** The account password is asked for again, and this one was wrong. */
+export const DesktopLoginWrongPassword = story({
+  approve: approveRefused(403, 'Wrong password'),
+  fill: true,
+});
+
+/** The server refused to approve and said why. */
+export const DesktopLoginApproveFailed = story({
+  approve: approveRefused(401, 'Sign in again to approve this'),
+  fill: true,
+});
+
+/** After confirming: the browser is on its way back to the app. */
+export const DesktopLoginHandingOver = story({ initialPhase: 'handing-over' });
+
+/** Cancelled in the browser: the app stops waiting. */
+export const DesktopLoginCancelled = story({ initialPhase: 'cancelled' });
+
+/** The screen in the light theme. */
+export const DesktopLoginLight = story({ mode: 'light' });

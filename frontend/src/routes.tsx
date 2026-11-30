@@ -54,8 +54,12 @@ export const AppRoutes: React.FC = () => (
     <Route element={<AuthGate />}>
       {/* Debug routes — outside Layout so they render on mobile too */}
       <Route path="debug/pwa" element={<PWADebugPage />} />
-      {/* Sign in with browser for the desktop app: full-page, outside Layout */}
-      <Route path="desktop-login" element={<DesktopLoginPage />} />
+      {/* Sign in with browser for the desktop app: full-page, outside Layout. Inside AuthGate (it
+          needs a session and the providers), with the Lounge's screen behind the design preview. */}
+      <Route
+        path="desktop-login"
+        element={<AuthRoute screen="desktopLogin" classic={<DesktopLoginPage />} />}
+      />
 
       <Route path="/" element={<AppShell />}>
         <Route index element={<HomePage />} />
