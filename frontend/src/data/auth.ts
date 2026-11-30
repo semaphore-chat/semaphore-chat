@@ -483,7 +483,7 @@ export function isResetTokenShape(token: string): boolean {
  * variation selectors left out. Counting UTF-16 units instead would refuse an emoji password the
  * server accepts, or accept one it refuses.
  */
-function countedLength(value: string): number {
+export function countedLength(value: string): number {
   return Array.from(value).length - (value.match(/[\uFE0E\uFE0F]/g)?.length ?? 0);
 }
 

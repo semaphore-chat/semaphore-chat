@@ -14,6 +14,7 @@ import type { AuthScreenId } from '../../AuthRoute';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { JoinInviteScreen } from './JoinInviteScreen';
 import { LoginScreen } from './LoginScreen';
+import { OnboardingScreen } from './OnboardingScreen';
 import { RegisterScreen } from './RegisterScreen';
 import { ResetPasswordScreen } from './ResetPasswordScreen';
 
@@ -25,6 +26,7 @@ const SCREENS: Record<AuthScreenId, ComponentType> = {
   joinInvite: JoinInviteScreen,
   forgotPassword: ForgotPasswordScreen,
   resetPassword: ResetPasswordScreen,
+  onboarding: OnboardingScreen,
 };
 
 export interface LoungeAuthRootProps {

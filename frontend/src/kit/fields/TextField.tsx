@@ -38,6 +38,8 @@ export interface TextFieldProps {
   endAdornment?: ReactNode;
   name?: string;
   autoComplete?: string;
+  /** Turns the browser's spelling aid off, e.g. for a secret the user must copy exactly. */
+  spellCheck?: boolean;
   maxLength?: number;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   onBlur?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
@@ -68,6 +70,7 @@ export function TextField({
   endAdornment,
   name,
   autoComplete,
+  spellCheck,
   maxLength,
   onKeyDown,
   onBlur,
@@ -115,6 +118,7 @@ export function TextField({
           endAdornment={endAdornment}
           inputProps={{
             maxLength,
+            spellCheck,
             'aria-invalid': invalid ? true : undefined,
             'aria-describedby': describedBy,
             'aria-required': required ? true : undefined,
