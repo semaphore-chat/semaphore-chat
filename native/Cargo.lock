@@ -8359,6 +8359,7 @@ name = "semaphore-ffi"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "log",
  "semaphore-core",
  "semaphore-design",
  "semaphore-wire",

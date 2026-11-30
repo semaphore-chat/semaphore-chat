@@ -21,6 +21,8 @@ uniffi = "0.32"
 async-trait.workspace = true
 # MediaError's Display, for `uniffi::Error`.
 thiserror.workspace = true
+# src/media.rs logs a host setter's failure, which core's infallible setters can't return.
+log.workspace = true
 
 [dev-dependencies]
 # src/design.rs reads the shared vectors, design/vectors/colour.json.

@@ -72,17 +72,25 @@ impl From<ShareStarted> for ScreenShareStarted {
 /// `call`; every [`MediaReport`] handed to `SemaphoreCore::ingest_media_report` carries the number
 /// of the `connect` it belongs to. A dropped connection is the engine's to rejoin: core hands it
 /// `SemaphoreCore::voice_token` for the fresh token that takes.
+///
+/// A setter that fails returns the `Err`: core's `MediaEngine` setters return nothing, so
+/// [`ForeignMedia`] logs it and carries on. `ingest_media_report` may be called from any thread,
+/// including from inside these callbacks.
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
 pub trait MediaEngineHost: Send + Sync {
+    /// Joins the room at `url` with `token`, as the call numbered `call`.
+    ///
+    /// Returns once connected (the room's connect has resumed); a failure before that is the Err.
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), MediaError>;
-    async fn disconnect(&self);
-    fn set_muted(&self, muted: bool);
+    /// Leaves the room, stopping the camera and the screen share with it.
+    async fn disconnect(&self) -> Result<(), MediaError>;
+    fn set_muted(&self, muted: bool) -> Result<(), MediaError>;
     /// Deafening mutes the mic too. Undeafening restores what the mic was.
-    fn set_deafened(&self, deafened: bool);
+    fn set_deafened(&self, deafened: bool) -> Result<(), MediaError>;
     /// Replaces what's on screen. An SDK that chooses layers by itself can use this for pausing
     /// alone.
-    fn set_video_demands(&self, demands: Vec<VideoDemand>);
+    fn set_video_demands(&self, demands: Vec<VideoDemand>) -> Result<(), MediaError>;
     /// Sends the camera, or stops it. Only during a call; a rejoin republishes it.
     async fn set_camera(&self, on: bool) -> Result<(), MediaError>;
     /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
@@ -91,12 +99,12 @@ pub trait MediaEngineHost: Send + Sync {
         &self,
         request: ScreenShareRequest,
     ) -> Result<ShareStarted, MediaError>;
-    async fn stop_screen_share(&self);
+    async fn stop_screen_share(&self) -> Result<(), MediaError>;
     /// How loud this participant plays here, 0 to 200 percent (100 is as sent). Remembered across
     /// calls.
-    fn set_participant_volume(&self, identity: String, percent: u32);
+    fn set_participant_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
     /// The same for the audio of their screen share, which is kept apart from the mic's.
-    fn set_screen_share_volume(&self, identity: String, percent: u32);
+    fn set_screen_share_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
 }
 
 /// The call's state, as the engine sees it.
@@ -122,6 +130,8 @@ pub enum MediaStatus {
 pub struct MediaParticipant {
     /// The LiveKit identity: core's user id.
     pub identity: String,
+    /// Whether this is us: the local participant, which the report lists first.
+    pub is_self: bool,
     /// Their display name as the engine knows it, or empty. Core shows its own when presence lists
     /// them, and this otherwise.
     pub name: String,
@@ -133,6 +143,9 @@ pub struct MediaParticipant {
     /// Whether they're sending the audio that goes with their screen.
     pub screen_share_audio: bool,
     pub quality: ConnectionQuality,
+    /// A moderator server-muted them, as the room shows it. Core also merges presence's, which
+    /// outlives the call.
+    pub server_muted: bool,
 }
 
 /// What this client sends, and what the room lets it send.
@@ -144,6 +157,9 @@ pub struct MediaLocal {
     pub screen_on: bool,
     /// The screen's system audio is published too. Its absence leaves the screen on.
     pub screen_audio_on: bool,
+    /// Why the screen's system audio didn't start, or stopped. Set with the screen still on; core
+    /// shows the failure in place of the audio, as the desktop engine does.
+    pub screen_audio_error: Option<String>,
     /// The room's publish permissions. False until the engine has heard otherwise.
     pub may_camera: bool,
     pub may_share: bool,
@@ -161,12 +177,24 @@ pub struct MediaReport {
     /// The mic is muted: the voice bar's mute button.
     pub muted: bool,
     pub deafened: bool,
+    /// Everyone in the call, the local participant first: their own speaking, camera and screen
+    /// share are in their entry like anyone else's.
     pub participants: Vec<MediaParticipant>,
     pub local: MediaLocal,
 }
 
 fn share(on: bool) -> LocalShare {
     if on { LocalShare::On } else { LocalShare::Off }
+}
+
+/// The screen share's audio as core shows it: a failure first, with the screen still on, then
+/// what's being sent. The desktop engine reports it the same way.
+fn share_audio(on: bool, error: Option<String>) -> LocalShare {
+    match (on, error) {
+        (_, Some(message)) => LocalShare::Failed { message },
+        (true, None) => LocalShare::On,
+        (false, None) => LocalShare::Off,
+    }
 }
 
 impl MediaParticipant {
@@ -179,7 +207,7 @@ impl MediaParticipant {
                 display_name: None,
                 avatar_file_id: None,
             },
-            is_self: false,
+            is_self: self.is_self,
             speaking: self.speaking,
             muted: self.muted,
             deafened: self.deafened,
@@ -187,7 +215,7 @@ impl MediaParticipant {
             screen_share: self.screen_share,
             screen_share_audio: self.screen_share_audio,
             quality: self.quality,
-            server_muted: false,
+            server_muted: self.server_muted,
             volume_percent: 100,
             screen_share_volume_percent: 100,
         }
@@ -220,7 +248,10 @@ impl MediaReport {
             local: LocalMediaView {
                 camera: share(self.local.camera_on),
                 screen: share(self.local.screen_on),
-                screen_audio: share(self.local.screen_audio_on),
+                screen_audio: share_audio(
+                    self.local.screen_audio_on,
+                    self.local.screen_audio_error,
+                ),
                 may_camera: self.local.may_camera,
                 may_share: self.local.may_share,
                 may_speak: self.local.may_speak,
@@ -229,6 +260,14 @@ impl MediaReport {
             },
             ..VoiceView::default()
         }
+    }
+}
+
+/// A setter's failure: core's `MediaEngine` setters return nothing, so the log keeps the reason
+/// and the engine's next report shows the state.
+fn logged(what: &str, result: Result<(), MediaError>) {
+    if let Err(error) = result {
+        log::warn!(target: "voice", "the media engine's {what} failed: {error}");
     }
 }
 
@@ -252,19 +291,19 @@ impl MediaEngine for ForeignMedia {
     }
 
     async fn disconnect(&self) {
-        self.0.disconnect().await;
+        logged("disconnect", self.0.disconnect().await);
     }
 
     fn set_muted(&self, muted: bool) {
-        self.0.set_muted(muted);
+        logged("set_muted", self.0.set_muted(muted));
     }
 
     fn set_deafened(&self, deafened: bool) {
-        self.0.set_deafened(deafened);
+        logged("set_deafened", self.0.set_deafened(deafened));
     }
 
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
-        self.0.set_video_demands(demands);
+        logged("set_video_demands", self.0.set_video_demands(demands));
     }
 
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
@@ -284,15 +323,21 @@ impl MediaEngine for ForeignMedia {
     }
 
     async fn stop_screen_share(&self) {
-        self.0.stop_screen_share().await;
+        logged("stop_screen_share", self.0.stop_screen_share().await);
     }
 
     fn set_participant_volume(&self, identity: String, percent: u32) {
-        self.0.set_participant_volume(identity, percent);
+        logged(
+            "set_participant_volume",
+            self.0.set_participant_volume(identity, percent),
+        );
     }
 
     fn set_screen_share_volume(&self, identity: String, percent: u32) {
-        self.0.set_screen_share_volume(identity, percent);
+        logged(
+            "set_screen_share_volume",
+            self.0.set_screen_share_volume(identity, percent),
+        );
     }
 }
 
@@ -316,14 +361,14 @@ mod tests {
         NotifyBackend, OnboardingBackend, ReplayBackend, RolesBackend, SearchBackend,
         SessionBackend, SocialBackend, SoundboardBackend, ThreadsBackend, VoiceBackend,
     };
-    use semaphore_core::model::ConnectionQuality;
+    use semaphore_core::model::{ConnectionQuality, LocalShare};
     use semaphore_core::platform::{Clock, CoreEvent, EventSink};
     use semaphore_core::realtime::{Realtime, RealtimeError};
     use semaphore_core::{Core, Services};
     use semaphore_wire::enums::MessagePageDirection;
     use semaphore_wire::types as wire;
     use serde_json::json;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, Weak};
 
     /// Every call core's join makes reaches the host, in order.
     #[derive(Default)]
@@ -332,31 +377,55 @@ mod tests {
         muted: Mutex<Vec<bool>>,
         deafened: Mutex<Vec<bool>>,
         connect_error: Mutex<Option<MediaError>>,
+        disconnect_error: Mutex<Option<MediaError>>,
         camera_error: Mutex<Option<MediaError>>,
         share: Mutex<Option<ShareStarted>>,
+        /// A report to hand core from inside `connect`: a call that ends as it starts.
+        early_report: Mutex<Option<MediaReport>>,
+        /// The core to report into, for `early_report`.
+        core: Mutex<Option<Weak<SemaphoreCore>>>,
     }
 
     #[async_trait]
     impl MediaEngineHost for RecordingHost {
         async fn connect(&self, url: String, token: String, call: u64) -> Result<(), MediaError> {
             self.connects.lock().unwrap().push((url, token, call));
+            if let Some(report) = self.early_report.lock().unwrap().take() {
+                let core = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .expect("the test wires the core in before the join");
+                core.ingest_media_report(call, report);
+            }
             match self.connect_error.lock().unwrap().take() {
                 Some(error) => Err(error),
                 None => Ok(()),
             }
         }
 
-        async fn disconnect(&self) {}
+        async fn disconnect(&self) -> Result<(), MediaError> {
+            match self.disconnect_error.lock().unwrap().take() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
 
-        fn set_muted(&self, muted: bool) {
+        fn set_muted(&self, muted: bool) -> Result<(), MediaError> {
             self.muted.lock().unwrap().push(muted);
+            Ok(())
         }
 
-        fn set_deafened(&self, deafened: bool) {
+        fn set_deafened(&self, deafened: bool) -> Result<(), MediaError> {
             self.deafened.lock().unwrap().push(deafened);
+            Ok(())
         }
 
-        fn set_video_demands(&self, _demands: Vec<VideoDemand>) {}
+        fn set_video_demands(&self, _demands: Vec<VideoDemand>) -> Result<(), MediaError> {
+            Ok(())
+        }
 
         async fn set_camera(&self, _on: bool) -> Result<(), MediaError> {
             match self.camera_error.lock().unwrap().take() {
@@ -377,11 +446,25 @@ mod tests {
                 .unwrap_or(ShareStarted::NotAsked))
         }
 
-        async fn stop_screen_share(&self) {}
+        async fn stop_screen_share(&self) -> Result<(), MediaError> {
+            Ok(())
+        }
 
-        fn set_participant_volume(&self, _identity: String, _percent: u32) {}
+        fn set_participant_volume(
+            &self,
+            _identity: String,
+            _percent: u32,
+        ) -> Result<(), MediaError> {
+            Ok(())
+        }
 
-        fn set_screen_share_volume(&self, _identity: String, _percent: u32) {}
+        fn set_screen_share_volume(
+            &self,
+            _identity: String,
+            _percent: u32,
+        ) -> Result<(), MediaError> {
+            Ok(())
+        }
     }
 
     struct FixedClock;
@@ -424,9 +507,15 @@ mod tests {
 
     struct FakeRealtime;
 
-    /// Only what signing in and joining a channel call touch; everything else is a default the
-    /// call never reaches.
-    struct FakeBackend;
+    /// Only what signing in, joining a channel call and reading its presence touch; everything
+    /// else is a default the call never reaches.
+    #[derive(Default)]
+    struct FakeBackend {
+        /// The roster the channel-presence read answers with.
+        presence: Mutex<Vec<wire::ChannelVoicePresenceUserDto>>,
+        /// Every channel whose presence core asked to leave, in order.
+        leaves: Mutex<Vec<String>>,
+    }
 
     #[async_trait]
     impl SessionBackend for FakeBackend {
@@ -512,7 +601,7 @@ mod tests {
         async fn notifications_controller_get_unread_count(
             &self,
         ) -> BackendResult<wire::UnreadCountResponseDto> {
-            unreachable!("the test never reads the notification count")
+            Ok(serde_json::from_value(json!({ "count": 0 })).unwrap())
         }
         async fn membership_controller_search_community_members(
             &self,
@@ -634,9 +723,14 @@ mod tests {
 
         async fn voice_presence_controller_get_channel_presence(
             &self,
-            _channel_id: String,
+            channel_id: String,
         ) -> BackendResult<wire::ChannelVoicePresenceResponseDto> {
-            unreachable!("joining a call doesn't read its presence")
+            let users = self.presence.lock().unwrap().clone();
+            Ok(wire::ChannelVoicePresenceResponseDto {
+                channel_id,
+                count: users.len() as i64,
+                users,
+            })
         }
 
         async fn voice_presence_controller_join_presence(
@@ -660,9 +754,15 @@ mod tests {
 
         async fn voice_presence_controller_leave_presence(
             &self,
-            _channel_id: String,
+            channel_id: String,
         ) -> BackendResult<wire::RefreshPresenceResponseDto> {
-            unreachable!("the test never leaves")
+            self.leaves.lock().unwrap().push(channel_id.clone());
+            Ok(serde_json::from_value(json!({
+                "channelId": channel_id,
+                "message": "ok",
+                "success": true,
+            }))
+            .unwrap())
         }
 
         async fn voice_presence_controller_update_deafen_state(
@@ -711,14 +811,15 @@ mod tests {
             .unwrap()
     }
 
-    /// A core with the host as its media engine, through the adapter.
-    fn core_over(host: Arc<RecordingHost>) -> SemaphoreCore {
+    /// A core with the host as its media engine, through the adapter, and the backend it reads
+    /// presence through.
+    fn core_over_with(host: Arc<RecordingHost>, backend: Arc<FakeBackend>) -> SemaphoreCore {
         let media: Arc<dyn MediaEngine> = Arc::new(ForeignMedia::new(host));
         let core = Core::with_services(
             Arc::new(FixedClock),
             Arc::new(NoEvents),
             Services {
-                backend: Arc::new(FakeBackend),
+                backend,
                 realtime: Arc::new(FakeRealtime),
                 media: Some(media),
             },
@@ -727,6 +828,10 @@ mod tests {
             core,
             runtime: None,
         }
+    }
+
+    fn core_over(host: Arc<RecordingHost>) -> SemaphoreCore {
+        core_over_with(host, Arc::new(FakeBackend::default()))
     }
 
     fn participant(identity: &str) -> MediaParticipant {
@@ -878,10 +983,10 @@ mod tests {
                 ),
                 (
                     ShareStarted::Failed {
-                        message: "the picker was cancelled".into(),
+                        message: "system audio unavailable".into(),
                     },
                     ScreenShareStarted {
-                        audio: Some(Err("the picker was cancelled".into())),
+                        audio: Some(Err("system audio unavailable".into())),
                     },
                 ),
             ];
@@ -897,6 +1002,212 @@ mod tests {
                     .unwrap();
                 assert_eq!(report, expected);
             }
+        });
+    }
+
+    /// Signed in and in channel `chan`, as call 1.
+    async fn in_call(host: Arc<RecordingHost>, backend: Arc<FakeBackend>) -> SemaphoreCore {
+        let core = core_over_with(host, backend);
+        core.sign_in("http://server".into(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        core.join_voice("chan".into()).await.unwrap();
+        core
+    }
+
+    /// The engine's first entry is us, and it says so. With no presence read there is no other
+    /// list, so `voice()` shows exactly the engine's.
+    #[test]
+    fn the_reports_self_entry_is_marked_self() {
+        runtime().block_on(async {
+            let core = in_call(
+                Arc::new(RecordingHost::default()),
+                Arc::new(FakeBackend::default()),
+            )
+            .await;
+            core.ingest_media_report(
+                1,
+                connected(vec![MediaParticipant {
+                    is_self: true,
+                    server_muted: true,
+                    ..participant("me")
+                }]),
+            );
+
+            let voice = core.voice();
+            assert_eq!(voice.participants.len(), 1);
+            assert!(voice.participants[0].is_self);
+            assert!(voice.participants[0].server_muted);
+        });
+    }
+
+    /// Core's `LocalShare` for the screen's audio: a failure first, with the screen still on, then
+    /// what's published. The desktop engine reports it this way too.
+    #[test]
+    fn screen_audio_maps_a_failure_before_what_is_on() {
+        let cases = [
+            (false, None, LocalShare::Off),
+            (true, None, LocalShare::On),
+            (
+                true,
+                Some("the call refused the screen's audio"),
+                LocalShare::Failed {
+                    message: "the call refused the screen's audio".into(),
+                },
+            ),
+            (
+                false,
+                Some("the system muted it"),
+                LocalShare::Failed {
+                    message: "the system muted it".into(),
+                },
+            ),
+        ];
+        for (on, error, expected) in cases {
+            let mut report = connected(Vec::new());
+            report.local.screen_audio_on = on;
+            report.local.screen_audio_error = error.map(str::to_owned);
+            assert_eq!(report.into_voice_view().local.screen_audio, expected);
+        }
+    }
+
+    /// A rejoin and then the call's own end reach the view: the attempt counting up, and the reason
+    /// once the room is gone.
+    #[test]
+    fn reconnecting_and_a_kick_show_in_the_view() {
+        runtime().block_on(async {
+            let core = in_call(
+                Arc::new(RecordingHost::default()),
+                Arc::new(FakeBackend::default()),
+            )
+            .await;
+            core.ingest_media_report(1, connected(Vec::new()));
+            core.ingest_media_report(
+                1,
+                MediaReport {
+                    status: MediaStatus::Reconnecting { attempt: 3 },
+                    ..connected(Vec::new())
+                },
+            );
+
+            let voice = core.voice();
+            assert_eq!(voice.status, VoiceStatus::Reconnecting);
+            assert_eq!(voice.reconnect_attempt, Some(3));
+
+            core.ingest_media_report(
+                1,
+                MediaReport {
+                    status: MediaStatus::Disconnected {
+                        reason: Some("kicked".into()),
+                    },
+                    ..connected(Vec::new())
+                },
+            );
+
+            let voice = core.voice();
+            assert_eq!(voice.status, VoiceStatus::Disconnected);
+            assert_eq!(voice.room, None);
+            assert_eq!(
+                voice
+                    .ended
+                    .as_ref()
+                    .and_then(|ended| ended.error.as_deref()),
+                Some("kicked")
+            );
+        });
+    }
+
+    /// Core's setters can't fail, so a host whose `disconnect` errors is logged and swallowed: the
+    /// leave still reaches the server.
+    #[test]
+    fn a_disconnect_that_fails_still_leaves_the_call() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost {
+                disconnect_error: Mutex::new(Some(MediaError::Failed {
+                    reason: "the room is already gone".into(),
+                })),
+                ..RecordingHost::default()
+            });
+            let backend = Arc::new(FakeBackend::default());
+            let core = in_call(host, backend.clone()).await;
+
+            core.leave_voice().await.unwrap();
+            assert_eq!(*backend.leaves.lock().unwrap(), ["chan"]);
+            assert_eq!(core.voice().room, None);
+        });
+    }
+
+    /// Core's `MediaStatus::Connecting` contract: a `Disconnected` while joining fails the join with
+    /// its reason, even though `connect` itself returned Ok. Core remembers it
+    /// (`call_ended_early`) and `join_voice` returns it once the connect is back.
+    #[test]
+    fn a_call_that_ends_inside_connect_fails_the_join() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost {
+                early_report: Mutex::new(Some(MediaReport {
+                    status: MediaStatus::Disconnected {
+                        reason: Some("kicked".into()),
+                    },
+                    muted: false,
+                    deafened: false,
+                    participants: Vec::new(),
+                    local: MediaLocal::default(),
+                })),
+                ..RecordingHost::default()
+            });
+            let core = Arc::new(core_over(host.clone()));
+            *host.core.lock().unwrap() = Some(Arc::downgrade(&core));
+            core.sign_in("http://server".into(), "me".into(), "pw".into())
+                .await
+                .unwrap();
+
+            assert_eq!(
+                core.join_voice("chan".into()).await,
+                Err(CoreError::Failed {
+                    message: "kicked".into()
+                })
+            );
+            let voice = core.voice();
+            assert_eq!(voice.room, None);
+            assert_eq!(voice.error.as_deref(), Some("kicked"));
+        });
+    }
+
+    /// Presence names the people in the call; the engine's own name for the same identity doesn't
+    /// replace it.
+    #[test]
+    fn presence_names_win_over_the_engines() {
+        runtime().block_on(async {
+            let backend = Arc::new(FakeBackend::default());
+            *backend.presence.lock().unwrap() = vec![
+                serde_json::from_value(json!({
+                    "id": "me",
+                    "username": "me",
+                    "displayName": "Me Myself",
+                    "avatarUrl": null,
+                    "joinedAt": "2026-09-22T18:00:00.000Z",
+                    "isDeafened": false,
+                    "isServerMuted": false,
+                }))
+                .unwrap(),
+            ];
+            let core = in_call(Arc::new(RecordingHost::default()), backend).await;
+            // Presence is the driver's to read; a host runs it, so run it here.
+            core.core.run_until_idle().await;
+
+            core.ingest_media_report(
+                1,
+                connected(vec![MediaParticipant {
+                    name: "the engine's name".into(),
+                    ..participant("me")
+                }]),
+            );
+
+            let voice = core.voice();
+            assert_eq!(voice.participants.len(), 1);
+            let me = &voice.participants[0];
+            assert_eq!(me.user.username, "me");
+            assert_eq!(me.user.display_name.as_deref(), Some("Me Myself"));
         });
     }
 }
