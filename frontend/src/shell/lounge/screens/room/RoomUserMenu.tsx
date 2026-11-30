@@ -1,0 +1,224 @@
+/**
+ * The voice user menu on the Lounge's stage: the header (picture and name),
+ * "Mute for me", "User volume", "Stream volume" when they share audio, "View
+ * profile", and "Server mute"/"Server unmute" for a moderator. Yours has only
+ * "View profile", as classic's menu does.
+ *
+ * `RoomUserMenuView` is the arrangement (stories and tests feed it a model);
+ * `RoomUserMenu` reads the person's volume (`useParticipantVolume`) and the
+ * server-side half (`useVoiceUserMenu`) and opens in `RoomOverlay`: a Popover
+ * at the row button or the right-click point, a Sheet on a phone or a
+ * touch-first layout. Kick, Timeout and Ban are moderation's (M1/M2), not here.
+ *
+ * The kit Menu cannot hold a slider, so this is a Popover, not a Menu.
+ */
+import { useState, type JSX } from 'react';
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  Icon,
+  IconButton,
+  Popover,
+  Slider,
+  Stack,
+  Text,
+} from '../../../../kit';
+import { useParticipantVolume, type ParticipantVolume } from '../../../../data/participantVolume';
+import { useVoiceUserMenu } from '../../../../data/voiceUserMenu';
+import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { RoomOverlay } from './RoomOverlay';
+
+export interface RoomUserMenuViewProps {
+  name: string;
+  avatarSrc?: string;
+  /** This is you: only "View profile". */
+  isLocal: boolean;
+  deafened?: boolean;
+  serverMuted: boolean;
+  canServerMute: boolean;
+  /** Your volume for their mic; absent for yourself. */
+  volume?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
+  /** Your volume for their share's audio; absent unless they share with audio. */
+  stream?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
+  onViewProfile(): void;
+  onToggleServerMute(): void;
+}
+
+const PANEL = { minWidth: '16rem', maxWidth: '100%', boxSizing: 'border-box' } as const;
+
+export function RoomUserMenuView({
+  name,
+  avatarSrc,
+  isLocal,
+  deafened = false,
+  serverMuted,
+  canServerMute,
+  volume,
+  stream,
+  onViewProfile,
+  onToggleServerMute,
+}: RoomUserMenuViewProps): JSX.Element {
+  return (
+    <div style={PANEL}>
+      <Stack gap="md">
+        <Stack direction="row" gap="sm" fill>
+          <Avatar name={name} src={avatarSrc} size="md" decorative />
+          <Stack gap="xs" fill align="start">
+            <Text variant="bodyStrong" truncate>
+              {name}
+            </Text>
+            {(deafened || serverMuted) && (
+              <Stack direction="row" gap="xs">
+                {deafened && <Icon name="HeadphoneOff" size="sm" tone="secondary" label="Deafened" />}
+                {serverMuted && <Icon name="MicOff" size="sm" tone="secondary" label="Server muted" />}
+              </Stack>
+            )}
+          </Stack>
+        </Stack>
+
+        {!isLocal && volume && (
+          <>
+            <Checkbox checked={volume.muted} onChange={() => volume.toggleMuted()} label="Mute for me" />
+            <Slider
+              label="User volume"
+              value={volume.percent}
+              min={0}
+              max={200}
+              onChange={volume.setPercent}
+              formatValue={(value) => `${value}%`}
+            />
+            {stream && (
+              <Slider
+                label="Stream volume"
+                value={stream.percent}
+                min={0}
+                max={200}
+                onChange={stream.setPercent}
+                formatValue={(value) => `${value}%`}
+              />
+            )}
+          </>
+        )}
+
+        <Button variant="ghost" size="md" fullWidth onClick={onViewProfile}>
+          View profile
+        </Button>
+
+        {!isLocal && canServerMute && (
+          <Button variant="quietDanger" size="md" fullWidth onClick={onToggleServerMute}>
+            {serverMuted ? 'Server unmute' : 'Server mute'}
+          </Button>
+        )}
+      </Stack>
+    </div>
+  );
+}
+
+export interface RoomUserMenuProps {
+  open: boolean;
+  identity: string;
+  name: string;
+  avatarFileId: string | null;
+  communityId: string;
+  /** The row button, or the tile the right-click opened on; focus returns here. */
+  anchor: HTMLElement | null;
+  /** Open at this viewport point instead of beside `anchor` (a right-click at the cursor). */
+  point?: { x: number; y: number };
+  onClose(): void;
+}
+
+export function RoomUserMenu({
+  open,
+  identity,
+  name,
+  avatarFileId,
+  communityId,
+  anchor,
+  point,
+  onClose,
+}: RoomUserMenuProps): JSX.Element {
+  const { blobUrl } = useAuthenticatedImage(avatarFileId);
+  const volume = useParticipantVolume(identity, 'voice');
+  const stream = useParticipantVolume(identity, 'share');
+  const user = useVoiceUserMenu(identity, communityId);
+  return (
+    <RoomOverlay open={open} anchor={anchor} point={point} title={`Options for ${name}`} onClose={onClose}>
+      <RoomUserMenuView
+        name={name}
+        avatarSrc={blobUrl ?? undefined}
+        isLocal={user.isLocal}
+        serverMuted={user.serverMuted}
+        canServerMute={user.canServerMute}
+        volume={user.isLocal ? undefined : volume}
+        stream={!user.isLocal && stream.hasTrack ? stream : undefined}
+        onViewProfile={() => {
+          onClose();
+          user.openProfile();
+        }}
+        onToggleServerMute={() => {
+          onClose();
+          void user.toggleServerMute();
+        }}
+      />
+    </RoomOverlay>
+  );
+}
+
+export interface RoomShareVolumeViewProps {
+  percent: number;
+  muted: boolean;
+  onSetPercent(percent: number): void;
+  onToggleMuted(): void;
+}
+
+/** The small panel behind a focused share's Volume button: mute and the stream's volume. */
+export function RoomShareVolumeView({
+  percent,
+  muted,
+  onSetPercent,
+  onToggleMuted,
+}: RoomShareVolumeViewProps): JSX.Element {
+  return (
+    <div style={PANEL}>
+      <Stack gap="sm">
+        <Checkbox checked={muted} onChange={() => onToggleMuted()} label="Mute for me" />
+        <Slider
+          label="Stream volume"
+          value={percent}
+          min={0}
+          max={200}
+          onChange={onSetPercent}
+          formatValue={(value) => `${value}%`}
+        />
+      </Stack>
+    </div>
+  );
+}
+
+/** The focused remote share's Volume button (only when its share has audio) and its popover. */
+export function RoomShareVolumeButton({ identity, name }: { identity: string; name: string }): JSX.Element | null {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const stream = useParticipantVolume(identity, 'share');
+  if (!stream.hasTrack) return null;
+  const label = `Stream volume for ${name}`;
+  return (
+    <>
+      <IconButton
+        icon={stream.muted ? 'VolumeX' : 'Volume2'}
+        label={label}
+        size="sm"
+        variant="soft"
+        onClick={(event) => setAnchor(event.currentTarget)}
+      />
+      <Popover open={anchor !== null} anchor={anchor} onClose={() => setAnchor(null)} label={label} placement="top-end">
+        <RoomShareVolumeView
+          percent={stream.percent}
+          muted={stream.muted}
+          onSetPercent={stream.setPercent}
+          onToggleMuted={stream.toggleMuted}
+        />
+      </Popover>
+    </>
+  );
+}

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useRoom } from './useRoom';
+import { useOptionalRoom } from './useRoom';
 import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
 import type { Participant, RemoteParticipant, Track } from 'livekit-client';
 
@@ -30,7 +30,7 @@ export interface ParticipantMediaState {
 export const useParticipantTracks = (
   participantIdentity: string | undefined
 ): ParticipantMediaState => {
-  const { room } = useRoom();
+  const room = useOptionalRoom()?.room ?? null;
   const [mediaState, setMediaState] = useState<ParticipantMediaState>({
     isCameraEnabled: false,
     isMicrophoneEnabled: false,

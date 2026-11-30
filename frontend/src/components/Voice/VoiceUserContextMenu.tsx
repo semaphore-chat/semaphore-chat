@@ -20,7 +20,6 @@ import { useCanPerformAction } from "../../features/roles/useUserPermissions";
 import { RBAC_ACTIONS } from "../../constants/rbacActions";
 import { useVoiceConnection } from "../../hooks/useVoiceConnection";
 import { useParticipantTracks } from "../../hooks/useParticipantTracks";
-import { TRACK_SOURCE } from "../../features/voice/livekitEvents";
 import BanDialog from "../Moderation/BanDialog";
 import TimeoutDialog from "../Moderation/TimeoutDialog";
 import KickConfirmDialog from "../Moderation/KickConfirmDialog";
@@ -28,8 +27,10 @@ import { livekitControllerMuteParticipant } from "../../api-client/sdk.gen";
 import { useNotification } from "../../contexts/NotificationContext";
 import type { VoicePresenceUserDto } from "../../api-client/types.gen";
 import { VOLUME_STORAGE_PREFIX } from "../../constants/voice";
-import { audioBoostManager, boostKey } from "../../features/voice/audioBoostManager";
-import { isBoostableAudioTrack } from "../../features/voice/isBoostableAudioTrack";
+import {
+  applyParticipantVolume,
+  setStoredVolumePercent,
+} from "../../features/voice/volumeStorage";
 import { logger } from "../../utils/logger";
 
 function getStoredVolume(userId: string): number | null {
@@ -38,14 +39,6 @@ function getStoredVolume(userId: string): number | null {
     return stored !== null ? parseFloat(stored) : null;
   } catch {
     return null;
-  }
-}
-
-function setStoredVolume(userId: string, volume: number): void {
-  try {
-    localStorage.setItem(`${VOLUME_STORAGE_PREFIX}${userId}`, String(volume));
-  } catch {
-    // ignore storage errors
   }
 }
 
@@ -111,16 +104,14 @@ const VoiceUserContextMenu: React.FC<VoiceUserContextMenuProps> = ({
   const applyVolume = useCallback(
     (vol: number) => {
       if (!participant || isLocalUser) return;
-
-      participant.audioTrackPublications.forEach((pub) => {
-        if (
-          pub.track &&
-          pub.source === TRACK_SOURCE.Microphone &&
-          isBoostableAudioTrack(pub.track)
-        ) {
-          audioBoostManager.applyVolume(pub.track, boostKey(user.id, pub.source), vol);
-        }
-      });
+      // The menu already holds this person's participant; the shared helper
+      // takes a room, so hand it a one-person view of the same publications.
+      applyParticipantVolume(
+        { remoteParticipants: new Map([[participant.identity, participant]]) },
+        user.id,
+        "voice",
+        vol,
+      );
     },
     [participant, isLocalUser, user.id],
   );
@@ -129,7 +120,7 @@ const VoiceUserContextMenu: React.FC<VoiceUserContextMenuProps> = ({
     const val = newValue as number;
     setVolume(val);
     applyVolume(val);
-    setStoredVolume(user.id, val / 100);
+    setStoredVolumePercent(user.id, "voice", val);
   };
 
   const handleLocalMuteToggle = () => {
@@ -138,14 +129,14 @@ const VoiceUserContextMenu: React.FC<VoiceUserContextMenuProps> = ({
       const restored = previousVolume > 0 ? previousVolume : 100;
       setVolume(restored);
       applyVolume(restored);
-      setStoredVolume(user.id, restored / 100);
+      setStoredVolumePercent(user.id, "voice", restored);
       showNotification(`Unmuted ${user.displayName || user.username}`, "info");
     } else {
       // Mute: save current volume and set to 0
       setPreviousVolume(volume);
       setVolume(0);
       applyVolume(0);
-      setStoredVolume(user.id, 0);
+      setStoredVolumePercent(user.id, "voice", 0);
       showNotification(`Muted ${user.displayName || user.username}`, "info");
     }
     onClose();

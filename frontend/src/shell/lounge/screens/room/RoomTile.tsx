@@ -13,6 +13,7 @@ import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit'
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { VideoTile } from '../../call/VideoTile';
+import { RoomShareVolumeButton } from './RoomUserMenu';
 
 export type RoomTileStage = Pick<VoiceStage, 'watch' | 'stopWatchingTile' | 'setFocus'>;
 
@@ -27,12 +28,14 @@ export function AvatarPersonTile({
   speaking = false,
   deafened = false,
   serverMuted = false,
+  onOpenActions,
 }: {
   name: string;
   avatarFileId: string | null;
   speaking?: boolean;
   deafened?: boolean;
   serverMuted?: boolean;
+  onOpenActions?: (at: { x: number; y: number }) => void;
 }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(avatarFileId);
   return (
@@ -42,6 +45,7 @@ export function AvatarPersonTile({
       speaking={speaking}
       avatarSrc={blobUrl ?? undefined}
       status={marksOf({ deafened, serverMuted })}
+      onOpenActions={onOpenActions}
     />
   );
 }
@@ -50,11 +54,14 @@ export function RoomTile({
   tile,
   stage,
   focused = false,
+  onOpenActions,
 }: {
   tile: StageTile;
   stage: RoomTileStage;
   /** This is the tile on stage (with "Stop watching"), not one of the strip or grid. */
   focused?: boolean;
+  /** A right-click (or the menu key) on the tile: open the person's menu at that point. */
+  onOpenActions?: (at: { x: number; y: number }) => void;
 }): JSX.Element {
   const { watch, stopWatchingTile, setFocus } = stage;
   const status = marksOf(tile);
@@ -67,6 +74,7 @@ export function RoomTile({
         speaking={tile.speaking}
         deafened={tile.deafened}
         serverMuted={tile.serverMuted}
+        onOpenActions={onOpenActions}
       />
     );
     // A camera published but not watched: the kit draws no action on an avatar tile (and no avatar on a camera
@@ -95,6 +103,7 @@ export function RoomTile({
         label={tile.kind === 'screen' ? `${tile.name}'s screen` : tile.name}
         speaking={tile.speaking}
         status={status}
+        onOpenActions={onOpenActions}
         action={
           <Button
             variant="soft"
@@ -117,6 +126,7 @@ export function RoomTile({
     status,
     mirrored: tile.isLocal && tile.kind === 'camera',
     label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
+    onOpenActions,
   };
   if (tile.isLocal) return <VideoTile {...video} />;
   if (focused) {
@@ -124,16 +134,19 @@ export function RoomTile({
       <VideoTile
         {...video}
         action={
-          <Button
-            variant="soft"
-            size="sm"
-            onClick={() => {
-              stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
-              setFocus(null);
-            }}
-          >
-            Stop watching
-          </Button>
+          <Stack direction="row" gap="xs" wrap>
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={() => {
+                stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
+                setFocus(null);
+              }}
+            >
+              Stop watching
+            </Button>
+            {tile.kind === 'screen' && <RoomShareVolumeButton identity={tile.identity} name={tile.name} />}
+          </Stack>
         }
       />
     );

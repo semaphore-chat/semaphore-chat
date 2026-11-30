@@ -15,9 +15,11 @@ export type VideoTileProps = {
   status?: readonly MediaTileStatus[];
   /** Instead of the tile's own words ("Your screen"). */
   label?: string;
+  /** A right-click (or the menu key) on the tile: open its actions at that point. */
+  onOpenActions?: (at: { x: number; y: number }) => void;
 } & MediaTileControl;
 
-export function VideoTile({ tile, mirrored, status, label, ...control }: VideoTileProps): JSX.Element {
+export function VideoTile({ tile, mirrored, status, label, onOpenActions, ...control }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
   const attach = useCallback(
@@ -41,6 +43,7 @@ export function VideoTile({ tile, mirrored, status, label, ...control }: VideoTi
       videoRef={track ? attach : undefined}
       mirrored={mirrored}
       status={status}
+      onOpenActions={onOpenActions}
       {...control}
     />
   );

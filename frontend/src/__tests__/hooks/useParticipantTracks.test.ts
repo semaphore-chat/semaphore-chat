@@ -55,6 +55,7 @@ let currentRoom: typeof mockRoom | null = mockRoom;
 
 vi.mock('../../hooks/useRoom', () => ({
   useRoom: () => ({ room: currentRoom, setRoom: vi.fn(), getRoom: vi.fn() }),
+  useOptionalRoom: () => ({ room: currentRoom, setRoom: vi.fn(), getRoom: vi.fn() }),
 }));
 
 vi.mock('livekit-client', () => ({
