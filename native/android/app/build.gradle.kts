@@ -64,9 +64,11 @@ android {
 }
 
 /**
- * The notices the bundled design files must travel with, as one text asset
- * (`assets/open_source_licences.txt`): the fonts' SIL Open Font License (design/fonts) and the
- * icons' licence (design/icons). An "Open source licences" screen can show it later.
+ * The notices the bundled dependencies must travel with, as one text asset
+ * (`assets/open_source_licences.txt`): the fonts' SIL Open Font License (design/fonts), the
+ * icons' licence (design/icons), and the Apache-2.0 libraries the Android build bundles (the
+ * UnifiedPush connector and Tink, in src/main/licences). An "Open source licences" screen can
+ * show it later.
  */
 abstract class OpenSourceLicences : DefaultTask() {
     @get:InputFiles
@@ -81,6 +83,7 @@ abstract class OpenSourceLicences : DefaultTask() {
             val title = when (file.parentFile.name) {
                 "fonts" -> "Fonts: Figtree and Bricolage Grotesque"
                 "icons" -> "Icons: Lucide"
+                "licences" -> "UnifiedPush connector and Tink (Apache-2.0)"
                 else -> file.parentFile.name
             }
             "$title\n${"=".repeat(title.length)}\n\n${file.readText().trim()}"
@@ -94,6 +97,7 @@ val openSourceLicences by tasks.registering(OpenSourceLicences::class) {
     notices.from(
         layout.projectDirectory.file("../../../design/fonts/LICENSE-OFL.txt"),
         layout.projectDirectory.file("../../../design/icons/LICENSE"),
+        layout.projectDirectory.file("src/main/licences/unifiedpush-connector-and-tink-license.txt"),
     )
     output.set(layout.buildDirectory.file("generated/licenceAssets/open_source_licences.txt"))
 }
@@ -176,6 +180,14 @@ dependencies {
     // are written against kotlinx.coroutines. Compose brings it in transitively; declared here
     // because the bindings need it.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // UnifiedPush (D8): the distributor protocol, the Web Push key pair and the aes128gcm
+    // (RFC 8291) decryption, so a push arrives without Play Services or the socket. The connector
+    // names the JVM tink in its POM; the Android build uses tink-android, the same API without
+    // protobuf (and the connector already bundles the fixed_webpush classes it calls).
+    implementation("org.unifiedpush.android:connector:3.0.10") {
+        exclude(group = "com.google.crypto.tink", module = "tink")
+    }
+    implementation("com.google.crypto.tink:tink-android:1.17.0")
     // The JVM half of rustls-platform-verifier: SemaphoreApp (through NativeLib) hands it to the Rust TLS verifier
     // through libsemaphore_mobile.so's nativeInit. Version from Cargo.lock, as above.
     implementation("org.rustls:rustls-platform-verifier:${rustlsAndroidVersion.get()}")

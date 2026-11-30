@@ -21,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.net.URI
+import org.unifiedpush.android.connector.UnifiedPush
 
 /**
  * A foreground service that keeps core's connection open while the app is in the background, so
@@ -127,10 +128,20 @@ class ConnectionService : Service() {
                 .setContentText(NotifyText.CONNECTED)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .build()
+            val hasDistributor = runCatching { UnifiedPush.getDistributors(context) }
+                .getOrDefault(emptyList()).isNotEmpty()
+            val bigText = if (hasDistributor) {
+                NotifyText.STAYS_CONNECTED
+            } else {
+                "${NotifyText.STAYS_CONNECTED}\n${NotifyText.INSTALL_DISTRIBUTOR}"
+            }
             return NotificationCompat.Builder(context, NotifyChannels.CONNECTION)
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle(titleOf(host))
                 .setContentText(NotifyText.STAYS_CONNECTED)
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(bigText),
+                )
                 .setOngoing(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

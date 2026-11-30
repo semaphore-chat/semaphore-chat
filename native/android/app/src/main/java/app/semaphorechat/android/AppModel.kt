@@ -73,6 +73,10 @@ class AppModel(
     /** The server the last session was on (semaphore-mobile remembers it), or null. */
     private val lastServer: String?,
     private val networks: NetworkWatch = NetworkWatch.None,
+    /** A session just signed in on [server] (restored or new): the push decision has its origin. */
+    private val onSignedIn: (String) -> Unit = {},
+    /** A signed-in session ended (not the signed-out read a cold start makes): forget its push. */
+    private val onSignedOut: () -> Unit = {},
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
 ) {
     val navigator = Navigator(Route.Start)
@@ -301,6 +305,9 @@ class AppModel(
                 startState.value = StartState.Starting
                 navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)
+                // After `server` is set: the push decision needs the origin the subscription
+                // belongs to, and the UI's effect may run before this collector.
+                server?.let(onSignedIn)
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
                     pendingLink.also { pendingLink = null }
@@ -315,6 +322,7 @@ class AppModel(
                 }
                 val url = server
                 server = null
+                onSignedOut()
                 allOpenState.value = false
                 if (url == null) toConnect("", SESSION_ENDED) else scope.launch { refused(url) }
             }

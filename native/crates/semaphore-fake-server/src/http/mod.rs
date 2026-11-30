@@ -708,6 +708,11 @@ async fn control(
         }
         // D8: a real Web Push message for a stored subscription, for a client or device test.
         "push_message" => return push::message_control(&inner, &request),
+        // D8: the server forgetting subscriptions (its cleanup, a sign-out elsewhere, a revoke).
+        "push_clear" => {
+            lock(&inner.push).subscriptions.clear();
+            return json_response(StatusCode::OK, json!({ "cleared": true }));
+        }
         "idle" => inner.idle().await,
         "requests" => {
             return json_response(StatusCode::OK, json!({ "requests": inner.requests() }));

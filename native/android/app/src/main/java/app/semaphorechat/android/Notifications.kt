@@ -64,6 +64,8 @@ object NotifyText {
     const val NEW_REPLY = "New reply"
     const val CONNECTED = "Connected"
     const val STAYS_CONNECTED = "Semaphore stays connected to receive notifications"
+    const val INSTALL_DISTRIBUTOR =
+        "Install a UnifiedPush distributor such as ntfy to receive notifications without this connection."
 }
 
 /**

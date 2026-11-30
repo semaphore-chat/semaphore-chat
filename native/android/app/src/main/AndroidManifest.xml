@@ -17,6 +17,7 @@
     <application
         android:name=".SemaphoreApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -41,6 +42,17 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a persistent connection to the user's self-hosted chat server so that messages and mentions arrive as notifications without Google Play Services push." />
+        </service>
+
+        <!-- The connector's PushService: the distributor binds this (same app only) with the
+             PUSH_EVENT action and hands over endpoints and decrypted messages. A push arrives
+             without a core and without the socket. -->
+        <service
+            android:name=".SemaphorePushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
         </service>
 
         <!-- Serves only cache/open (res/xml/file_paths.xml), read-only, to the app an attachment

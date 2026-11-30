@@ -12,6 +12,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.NotificationKind
+import uniffi.semaphore.NotificationSettingsPatch
 import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.OsNotification
 import uniffi.semaphore.SessionState
@@ -179,6 +181,57 @@ class NotifyFlowJvmTest {
             val clearedBefore = notifier.cleared
             runBlocking { core.signOut() }
             until("the sign-out cleared them") { notifier.cleared > clearedBefore }
+        } finally {
+            scope.cancel()
+            pipe.close()
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun thePushSoundCacheFollowsCoreSettings() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(
+                    dataDir = Files.createTempDirectory("semaphore-sound").toFile().path,
+                    userAgent = "Semaphore-Android/0.0.0 (JVM test)",
+                    deviceName = "JVM sound test",
+                    appVersion = "0.0.0",
+                ),
+                MemorySecrets(),
+                Clock,
+                pipe,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val core = host.core()
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("sign-in") { core.session() is SessionState.SignedIn }
+            runBlocking {
+                core.updateNotificationSettings(
+                    NotificationSettingsPatch(
+                        desktopEnabled = null,
+                        playSound = false,
+                        sound = null,
+                        dnd = null,
+                        dndStart = null,
+                        dndEnd = null,
+                        dndTimezone = null,
+                        defaultLevel = null,
+                        dmNotifications = null,
+                    ),
+                )
+            }
+            until("sound off on the server") { !core.notificationSettings().settings.playSound }
+
+            // The push payload cannot carry settings, so CoreStore hands its read to the cache.
+            val cached = AtomicReference<Boolean?>()
+            val store = CoreStore(core, scope, pipe.events, onPlaySound = { cached.set(it) })
+            store.refresh()
+            until("the cached sound setting") { cached.get() == false }
         } finally {
             scope.cancel()
             pipe.close()

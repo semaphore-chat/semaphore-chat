@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+     The fake distributor the push device test enables (DevicePushTest): a receiver in the test
+     APK for the distributor actions the UnifiedPush AND_3 protocol defines. It answers only
+     while DevicePushTest has written its "respond" marker file, so the other device tests see a
+     distributor that never registers: the app stays on the socket service, as they expect. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="app.semaphorechat.android.FakeDistributor"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+                <action android:name="org.unifiedpush.android.distributor.UNREGISTER" />
+                <action android:name="org.unifiedpush.android.distributor.MESSAGE_ACK" />
+                <action android:name="app.semaphorechat.android.test.SET_RESPOND" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

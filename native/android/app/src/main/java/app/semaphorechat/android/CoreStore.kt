@@ -82,6 +82,8 @@ class CoreStore(
     events: ReceiveChannel<CoreEvent>,
     /** Where core's notifications are shown and withdrawn (AndroidNotifier in the app). */
     private val notifier: Notifier = Notifier.None,
+    /** Core's `play_sound`, cached for push, whose payload cannot carry a user's settings. */
+    private val onPlaySound: (Boolean) -> Unit = {},
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -235,6 +237,11 @@ class CoreStore(
             ended = false
         }
         sessionState.value = session
+        // A push can arrive with no core running: keep the one setting its payload cannot carry.
+        // Reading the settings also asks core to load them once per session.
+        if (session is SessionState.SignedIn) {
+            onPlaySound(core.notificationSettings().settings.playSound)
+        }
         val connection = core.connection()
         connectionState.value = connection
         // The edges, the typing line and the connection line, which change without a list change.
