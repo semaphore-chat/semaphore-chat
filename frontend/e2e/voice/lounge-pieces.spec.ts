@@ -1522,7 +1522,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(sheet).toBeVisible({ timeout: 20_000 });
 
     // B's row: the mic is subscribed and its inbound packets rise between two reads.
-    const bRow = sheet.locator('tr', { hasText: b.identity });
+    const bRow = sheet.getByRole('region', { name: `${b.name}, inbound audio` });
     await expect(bRow).toContainText('subscribed', { timeout: 15_000 });
     const packets = sheet.getByTestId(`voice-debug-packets-${b.identity}`);
     const packetsOf = async () => {
@@ -1559,7 +1559,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await a.page.keyboard.press('Control+Shift+KeyD');
     const chatSheet = a.page.getByRole('dialog', { name: 'Voice debug' });
     await expect(chatSheet).toBeVisible({ timeout: 20_000 });
-    await expect(chatSheet.locator('tr', { hasText: b.identity })).toContainText('subscribed');
+    await expect(chatSheet.getByRole('region', { name: `${b.name}, inbound audio` })).toContainText('subscribed');
     await a.page.keyboard.press('Escape');
     await expect(chatSheet).toBeHidden({ timeout: 10_000 });
     await expectCallUntouched(a, before, 'the chat with the debug sheet');
