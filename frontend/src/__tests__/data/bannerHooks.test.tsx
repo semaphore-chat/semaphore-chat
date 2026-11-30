@@ -38,7 +38,7 @@ import { dismissDesktopSignInNotice, showDesktopSignInNotice, useDesktopSignInBa
 beforeEach(() => {
   call.incoming = null;
   call.dismissCall.mockReset();
-  call.joinDmVoice.mockReset().mockResolvedValue(undefined);
+  call.joinDmVoice.mockReset().mockResolvedValue('joined');
   call.decline.mockReset().mockResolvedValue(undefined);
   call.playSound.mockReset();
   dismissDesktopSignInNotice();
@@ -75,7 +75,7 @@ describe('useIncomingCallPrompt', () => {
     expect(renderHook(() => useIncomingCallPrompt()).result.current).toBeNull();
   });
 
-  it('accept joins the DM call, then stops the ringing; a failed join keeps it ringing', async () => {
+  it('accept joins the DM call, then stops the ringing when the join landed', async () => {
     call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Hangout', callerName: 'pri', callerAvatar: 'f-1', startedAt: 1 };
     const { result } = renderHook(() => useIncomingCallPrompt());
     expect(result.current).toMatchObject({
@@ -84,13 +84,33 @@ describe('useIncomingCallPrompt', () => {
       groupName: 'Hangout',
       callerAvatarFileId: 'f-1',
     });
-    await act(() => result.current!.accept());
+    let outcome: string | undefined;
+    await act(async () => {
+      outcome = await result.current!.accept();
+    });
+    expect(outcome).toBe('joined');
     expect(call.joinDmVoice).toHaveBeenCalledWith('dm-1', 'Hangout');
     expect(call.dismissCall).toHaveBeenCalledTimes(1);
+  });
 
+  it('accept keeps ringing when the join did not land: busy, cancelled or a throw', async () => {
+    call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Hangout', callerName: 'pri', callerAvatar: null, startedAt: 1 };
+    const { result } = renderHook(() => useIncomingCallPrompt());
+    for (const outcome of ['busy', 'cancelled'] as const) {
+      call.joinDmVoice.mockResolvedValueOnce(outcome);
+      let got: string | undefined;
+      await act(async () => {
+        got = await result.current!.accept();
+      });
+      expect(got).toBe(outcome);
+    }
     call.joinDmVoice.mockRejectedValueOnce(new Error('no'));
-    await act(() => result.current!.accept());
-    expect(call.dismissCall).toHaveBeenCalledTimes(1);
+    let failed: string | undefined;
+    await act(async () => {
+      failed = await result.current!.accept();
+    });
+    expect(failed).toBe('failed');
+    expect(call.dismissCall).not.toHaveBeenCalled();
   });
 
   it('decline stops the ringing at once, plays the sound and tells the server', () => {

@@ -223,7 +223,7 @@ describe('DmConversation', () => {
     expect(screen.getByText('3 members')).toBeInTheDocument();
   });
 
-  it('the header starts a voice and a video call, and reads Join call while someone is in it', async () => {
+  it('the header starts a voice and a video call, and reads Join while someone is in it', async () => {
     const { user, show } = setup();
     await user.click(screen.getByRole('button', { name: 'Start call' }));
     expect(dmCall.start).toHaveBeenCalledWith({ video: false });
@@ -234,7 +234,24 @@ describe('DmConversation', () => {
     show('dm-a');
     // The header's and the prompt's: both join the same call.
     expect(screen.getAllByRole('button', { name: 'Join call' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Join with video' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
+  });
+
+  it('the header offers no call to start while the group is loading', () => {
+    state.groupPending.add('dm-a');
+    setup();
+    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
+  });
+
+  it('a conversation that is gone has no call controls', () => {
+    delete state.groups['dm-a'];
+    state.groupErrors['dm-a'] = { status: 404 };
+    setup();
+    expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
   });
 
   it.each(['joining', 'rejoining'])('the header is disabled while the call is %s', (mode) => {
@@ -277,7 +294,7 @@ describe('DmConversation', () => {
   });
 
   it('ringing: the prompt names the caller; Join accepts and Decline declines', async () => {
-    const accept = vi.fn().mockResolvedValue(undefined);
+    const accept = vi.fn().mockResolvedValue('joined');
     const decline = vi.fn();
     setCall({
       mode: 'ringing',
@@ -285,10 +302,25 @@ describe('DmConversation', () => {
     });
     const { user } = setup();
     expect(screen.getByText('Aiko is calling…')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Join call' }));
+    // The header's Join and the prompt's: the prompt's answers the ring.
+    expect(screen.getByRole('button', { name: 'Join with video' })).toBeInTheDocument();
+    const joins = screen.getAllByRole('button', { name: 'Join call' });
+    await user.click(joins[joins.length - 1]);
     expect(accept).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Decline' }));
     expect(decline).toHaveBeenCalledTimes(1);
+  });
+
+  it('a ringing Join that did not land says so in a danger toast', async () => {
+    const accept = vi.fn().mockResolvedValue('busy');
+    setCall({
+      mode: 'ringing',
+      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', callerAvatarFileId: null, groupName: 'Aiko', accept, decline: vi.fn() },
+    });
+    const { user } = setup();
+    const joins = screen.getAllByRole('button', { name: 'Join call' });
+    await user.click(joins[joins.length - 1]);
+    expect(await screen.findByText("Couldn't join the call. Try again.")).toBeInTheDocument();
   });
 
   it('rejoining: the prompt says so and has nothing to press', () => {
@@ -310,9 +342,14 @@ describe('DmConversation', () => {
       },
     });
     const { user } = setup();
-    expect(screen.getByText('Joining moves you from Movie Night')).toBeInTheDocument();
+    // The prompt's visible line and the header's visually hidden description.
+    expect(screen.getAllByText('Joining moves you from Movie Night')).toHaveLength(2);
     const joins = screen.getAllByRole('button', { name: 'Join call' });
     expect(joins[0]).toBeEnabled();
+    expect(joins[0]).toHaveAccessibleDescription('Joining moves you from Movie Night');
+    expect(screen.getByRole('button', { name: 'Join with video' })).toHaveAccessibleDescription(
+      'Joining moves you from Movie Night',
+    );
     await user.click(joins[1]);
     expect(dmCall.join).toHaveBeenCalledTimes(1);
   });

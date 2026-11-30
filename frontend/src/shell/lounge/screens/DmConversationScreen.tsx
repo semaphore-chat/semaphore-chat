@@ -12,13 +12,14 @@
  * The body is keyed by the conversation, as the channel's is by community and channel: a switch starts the next one
  * with no typing line, draft, reply, edit or scroll left from the last.
  *
- * The conversation's call is read headlessly (`useDmCall`): the header offers voice and video starts, reading Join
- * call while someone else is in it, and under the header the prompt says whose call you can join, who is calling, or
- * that your own is coming back (design C4 V3). Joining from this screen is allowed while you are in another call:
- * the join moves you. A call you are in stays the old shell's (`chooseShell`'s `callDmGroupId`): only the old page
- * shows its video, so this screen is shown when the call is elsewhere (or there is none).
+ * The conversation's call is read headlessly (`useDmCall`): the header offers voice and video joins, reading
+ * Join call (Join with video) while someone else is in it or it rings, and under the header the prompt says
+ * whose call you can join, who is calling, or that your own is coming back (design C4 V3). Joining from this
+ * screen is allowed while you are in another call: the join moves you. A call you are in stays the old shell's
+ * (`chooseShell`'s `callDmGroupId`): only the old page shows its video, so this screen is shown when the call is
+ * elsewhere (or there is none).
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -35,6 +36,7 @@ import {
   personColour,
   useToasts,
   useWidthRange,
+  visuallyHidden,
 } from '../../../kit';
 import { useConversation, type Conversation } from '../../../data/chat/useConversation';
 import { createEditingStore } from '../../../data/chat/editingStore';
@@ -171,10 +173,14 @@ function DmHeader({
   const unavailable = group === undefined && (groupFailure === 404 || groupFailure === 403);
   const groupName = getDmHeaderName(group, me);
   const title = unavailable ? 'Conversation' : (groupName ?? null);
-  // One join at a time, and nothing to start while this call is coming back.
-  const callBusy = call.mode === 'joining' || call.mode === 'rejoining' || call.pending;
-  const voiceLabel = call.mode === 'available' ? 'Join call' : 'Start call';
+  // One join at a time, and nothing to start while the group (and its name) is unknown or this call is coming back.
+  const callBusy = groupName === undefined || call.mode === 'joining' || call.mode === 'rejoining' || call.pending;
+  const inCall = call.mode === 'available' || call.mode === 'ringing';
+  const voiceLabel = inCall ? 'Join call' : 'Start call';
+  const videoLabel = inCall ? 'Join with video' : 'Start video call';
   const voicePress = call.mode === 'available' ? call.join : () => call.start({ video: false });
+  const elsewhereHintId = useId();
+  const describedBy = call.elsewhere === null ? undefined : elsewhereHintId;
   const others = (group?.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
   const groupPeople = (others.length > 0 ? others : (group?.members ?? []).map((member) => member.user)).map((member) => ({
     name: member.displayName || member.username,
@@ -218,22 +224,31 @@ function DmHeader({
       backLabel="Back to the inbox"
       membersLabel="Details"
       actions={
-        <Stack direction="row" gap="xs">
-          <IconButton
-            icon="Phone"
-            label={voiceLabel}
-            variant="ghost"
-            disabled={callBusy}
-            onClick={() => onCall(voicePress)}
-          />
-          <IconButton
-            icon="Video"
-            label="Start video call"
-            variant="ghost"
-            disabled={callBusy}
-            onClick={() => onCall(() => call.start({ video: true }))}
-          />
-        </Stack>
+        unavailable ? undefined : (
+          <Stack direction="row" gap="xs">
+            {call.elsewhere !== null && (
+              <span id={elsewhereHintId} style={visuallyHidden}>
+                {`Joining moves you from ${call.elsewhere}`}
+              </span>
+            )}
+            <IconButton
+              icon="Phone"
+              label={voiceLabel}
+              variant="ghost"
+              disabled={callBusy}
+              aria-describedby={describedBy}
+              onClick={() => onCall(voicePress)}
+            />
+            <IconButton
+              icon="Video"
+              label={videoLabel}
+              variant="ghost"
+              disabled={callBusy}
+              aria-describedby={describedBy}
+              onClick={() => onCall(() => call.start({ video: true }))}
+            />
+          </Stack>
+        )
       }
       {...(onBack ? { onBack } : {})}
       {...(onShowMembers ? { onShowMembers } : {})}
@@ -511,7 +526,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
           ? {}
           : {
               onJoin: () => {
-                if (ringing) void call.prompt?.accept();
+                if (ringing) void onCall(async () => ((await call.prompt?.accept()) === 'joined' ? 'joined' : 'failed'));
                 else void onCall(call.join);
               },
             })}
