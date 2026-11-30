@@ -13,6 +13,7 @@ import { useAppearance } from '../../../hooks/useAppearance';
 import type { AuthScreenId } from '../../AuthRoute';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { LoginScreen } from './LoginScreen';
+import { OnboardingScreen } from './OnboardingScreen';
 import { RegisterScreen } from './RegisterScreen';
 import { ResetPasswordScreen } from './ResetPasswordScreen';
 
@@ -23,6 +24,7 @@ const SCREENS: Record<AuthScreenId, ComponentType> = {
   register: RegisterScreen,
   forgotPassword: ForgotPasswordScreen,
   resetPassword: ResetPasswordScreen,
+  onboarding: OnboardingScreen,
 };
 
 export interface LoungeAuthRootProps {
