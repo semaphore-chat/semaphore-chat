@@ -69,4 +69,31 @@ class NavigatorTest {
         assertTrue(ServerSummary("http://x", null, false, false).insecure)
         assertFalse(ServerSummary("https://x", null, false, false).insecure)
     }
+
+    @Test
+    fun theInboxIsAPlaceAndAConversationSitsOverIt() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.openInbox()
+        assertEquals(listOf<Route>(Route.Inbox), navigator.stack.value)
+        assertTrue(navigator.inInbox)
+        assertNull("the inbox is no community", navigator.community)
+        navigator.openDm("dm-a")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-a")), navigator.stack.value)
+        // Another conversation (a notification) replaces it, over the inbox still.
+        navigator.openDm("dm-b")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-b")), navigator.stack.value)
+        navigator.openDm("dm-b")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-b")), navigator.stack.value)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Inbox, navigator.top)
+        assertFalse("the inbox's root goes to the platform", navigator.pop())
+
+        // From a community's channel, a conversation starts the inbox's stack afresh.
+        navigator.openCommunity("c1")
+        navigator.push(Route.Channel("c1", "general"))
+        assertFalse(navigator.inInbox)
+        navigator.openDm("dm-a")
+        assertEquals(listOf(Route.Inbox, Route.Dm("dm-a")), navigator.stack.value)
+    }
 }

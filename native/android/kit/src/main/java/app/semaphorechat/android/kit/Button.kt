@@ -3,6 +3,7 @@
 package app.semaphorechat.android.kit
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -169,6 +170,7 @@ fun IconButton(
     enabled: Boolean = true,
     badge: Int? = null,
     interactionSource: MutableInteractionSource? = null,
+    current: Boolean = false,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -219,11 +221,7 @@ fun IconButton(
             .minimumInteractiveComponentSize()
             .semantics {
                 // The count is part of the name: a bell with 3 on it is not just "Notifications".
-                contentDescription = if (badge != null && badge > 0) {
-                    "$label, ${if (badge > 99) "99+" else badge.toString()}"
-                } else {
-                    label
-                }
+                contentDescription = iconButtonName(label, current, badge)
                 if (selected != null) this.selected = isSelected
                 if (busy) stateDescription = "Busy"
             }
@@ -239,6 +237,7 @@ fun IconButton(
         Box(
             modifier = Modifier
                 .size(side)
+                .then(if (current) Modifier.currentRing() else Modifier)
                 .focusRing(interaction, CircleShape)
                 .clip(CircleShape)
                 .alpha(if (enabled) 1f else Tokens.State.Disabled)
@@ -260,6 +259,26 @@ fun IconButton(
             )
         }
     }
+}
+
+/**
+ * An icon button's accessible name: the label, ", current" for the place you are in (a dock item),
+ * and the count it wears ("Inbox, current, 3"), as the web's.
+ */
+fun iconButtonName(label: String, current: Boolean, badge: Int?): String = listOfNotNull(
+    label,
+    if (current) "current" else null,
+    badge?.takeIf { it > 0 }?.let { if (it > 99) "99+" else it.toString() },
+).joinToString(", ")
+
+/**
+ * The current ring (the web's IconButton `current`): `border.selected` of accent with a gap of
+ * the same width inside it, drawn as DockItem draws its ring, so the dock's items match.
+ */
+@Composable
+private fun Modifier.currentRing(): Modifier {
+    val ring = Tokens.Border.Selected
+    return this.border(ring, Kit.palette.accent, CircleShape).padding(ring * 2)
 }
 
 /** A small count in the danger colour, capped at 99+. */
