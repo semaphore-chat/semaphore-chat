@@ -12,10 +12,14 @@
  * The body is keyed by the conversation, as the channel's is by community and channel: a switch starts the next one
  * with no typing line, draft, reply, edit or scroll left from the last.
  *
- * A DM call stays the old shell's (`chooseShell`'s `callDmGroupId`): only the old page shows its video, so this
- * screen is shown when the call is elsewhere (or there is none).
+ * The conversation's call is read headlessly (`useDmCall`): the header offers voice and video joins, reading
+ * Join call (Join with video) while someone else is in it or it rings, and under the header the prompt says
+ * whose call you can join, who is calling, or that your own is coming back (design C4 V3). Joining from this
+ * screen is allowed while you are in another call: the join moves you. A call you are in stays the old shell's
+ * (`chooseShell`'s `callDmGroupId`): only the old page shows its video, so this screen is shown when the call is
+ * elsewhere (or there is none).
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -32,12 +36,14 @@ import {
   personColour,
   useToasts,
   useWidthRange,
+  visuallyHidden,
 } from '../../../kit';
 import { useConversation, type Conversation } from '../../../data/chat/useConversation';
 import { createEditingStore } from '../../../data/chat/editingStore';
 import { useReplyAndEdit } from '../../../data/chat/useReplyAndEdit';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
+import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
 import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
 import { useBulkPresence } from '../../../data/members';
 import { useTouchFirst } from '../../../data/touchFirst';
@@ -50,7 +56,6 @@ import { useUsers } from '../../../hooks/useUser';
 import { useSendMessage } from '../../../hooks/useSendMessage';
 import { removeOptimisticRow, retryOptimisticMessage } from '../../../hooks/useOptimisticSendMessage';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
-import { useVoiceConnection } from '../../../hooks/useVoiceConnection';
 import { getDmHeaderName, getDmOtherUser } from '../../../utils/dmHelpers';
 import { getFileUrl } from '../../../utils/fileHelpers';
 import { getHttpStatus } from '../../../utils/httpError';
@@ -60,6 +65,7 @@ import { previousPathname } from '../../routeMemory';
 import { useLoungeLinks } from '../links';
 import { useScreenChrome, type LoungeParams, type LoungeScreenProps, type ThreeIslandsScreen } from '../screen';
 import { DmMembersIsland } from '../pieces/DmMembersIsland';
+import { DmCallPrompt } from './room/DmCallPrompt';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatList } from './chat/ChatList';
 import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
@@ -143,11 +149,15 @@ function membersText(count: number): string {
  */
 function DmHeader({
   dmGroupId,
+  call,
+  onCall,
   onBack,
   onShowMembers,
   membersShown,
 }: {
   dmGroupId: string;
+  call: DmCall;
+  onCall: (press: () => Promise<DmCallOutcome>) => void;
   onBack?: () => void;
   onShowMembers?: () => void;
   membersShown?: boolean;
@@ -155,7 +165,6 @@ function DmHeader({
   const { data: group, error } = useDmGroup(dmGroupId);
   const { user } = useCurrentUser();
   const me = user?.id;
-  const { state: voice, actions: voiceActions } = useVoiceConnection();
   const presence = useBulkPresence(group !== undefined);
   const other = getDmOtherUser(group, me);
   const otherOnline = other === undefined ? null : (presence.data?.presence?.[other.id] === true);
@@ -164,22 +173,14 @@ function DmHeader({
   const unavailable = group === undefined && (groupFailure === 404 || groupFailure === 403);
   const groupName = getDmHeaderName(group, me);
   const title = unavailable ? 'Conversation' : (groupName ?? null);
-  const callDmGroupId = voice.isConnected
-    ? voice.contextType === VoiceSessionType.Dm
-      ? voice.currentDmGroupId
-      : null
-    : voice.isConnecting
-      ? voice.connectingDmGroupId
-      : null;
-  const inThisCall = callDmGroupId === dmGroupId;
-  // As DMVoiceControls: a join needs the conversation's name, and a call elsewhere has to be left first.
-  const canStartCall = groupName !== undefined && !(voice.isConnected && !inThisCall);
-  const startCall = useCallback(() => {
-    if (!canStartCall || groupName === undefined) return;
-    voiceActions.joinDmVoice(dmGroupId, groupName).catch((error: unknown) => {
-      logger.error('Failed to join DM voice call:', error);
-    });
-  }, [canStartCall, groupName, voiceActions, dmGroupId]);
+  // One join at a time, and nothing to start while the group (and its name) is unknown or this call is coming back.
+  const callBusy = groupName === undefined || call.mode === 'joining' || call.mode === 'rejoining' || call.pending;
+  const inCall = call.mode === 'available' || call.mode === 'ringing';
+  const voiceLabel = inCall ? 'Join call' : 'Start call';
+  const videoLabel = inCall ? 'Join with video' : 'Start video call';
+  const voicePress = call.mode === 'available' ? call.join : () => call.start({ video: false });
+  const elsewhereHintId = useId();
+  const describedBy = call.elsewhere === null ? undefined : elsewhereHintId;
   const others = (group?.members ?? []).filter((member) => member.user.id !== me).map((member) => member.user);
   const groupPeople = (others.length > 0 ? others : (group?.members ?? []).map((member) => member.user)).map((member) => ({
     name: member.displayName || member.username,
@@ -223,13 +224,31 @@ function DmHeader({
       backLabel="Back to the inbox"
       membersLabel="Details"
       actions={
-        <IconButton
-          icon="Phone"
-          label={inThisCall ? 'Join call' : 'Start call'}
-          variant="ghost"
-          disabled={!canStartCall}
-          onClick={startCall}
-        />
+        unavailable ? undefined : (
+          <Stack direction="row" gap="xs">
+            {call.elsewhere !== null && (
+              <span id={elsewhereHintId} style={visuallyHidden}>
+                {`Joining moves you from ${call.elsewhere}`}
+              </span>
+            )}
+            <IconButton
+              icon="Phone"
+              label={voiceLabel}
+              variant="ghost"
+              disabled={callBusy}
+              aria-describedby={describedBy}
+              onClick={() => onCall(voicePress)}
+            />
+            <IconButton
+              icon="Video"
+              label={videoLabel}
+              variant="ghost"
+              disabled={callBusy}
+              aria-describedby={describedBy}
+              onClick={() => onCall(() => call.start({ video: true }))}
+            />
+          </Stack>
+        )
       }
       {...(onBack ? { onBack } : {})}
       {...(onShowMembers ? { onShowMembers } : {})}
@@ -246,6 +265,20 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const links = useLoungeLinks();
   const openProfile = useContext(UserProfileContext)?.openProfile;
   const toasts = useToasts();
+  const call = useDmCall(dmGroupId);
+  const onCall = useCallback(
+    async (press: () => Promise<DmCallOutcome>) => {
+      try {
+        const outcome = await press();
+        if (outcome !== 'failed') return;
+        logger.error('Failed to join DM voice call:', outcome);
+      } catch (error) {
+        logger.error('Failed to join DM voice call:', error);
+      }
+      void toasts.show({ tone: 'danger', message: "Couldn't join the call. Try again." });
+    },
+    [toasts],
+  );
   const reportOpenError = useCallback((message: string) => void toasts.show({ tone: 'danger', message }), [toasts]);
   const opener = useAttachmentOpener(reportOpenError);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -472,13 +505,47 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       <StateMessage title="Couldn't load messages" action={<Button onClick={retry}>Try again</Button>} />
     ) : undefined;
 
+  // The prompt under the header: someone in the call, the ring for this DM, or this DM's call coming back.
+  const promptMode =
+    call.mode === 'available' || call.mode === 'ringing' || call.mode === 'rejoining' ? call.mode : null;
+  const ringing = promptMode === 'ringing';
+  const promptPeople = ringing
+    ? call.prompt === null
+      ? []
+      : [{ name: call.prompt.callerName }]
+    : call.people.people.map((person) => ({ name: person.name, colour: personColour(person.id) }));
+  const callPrompt =
+    promptMode === null ? undefined : (
+      <DmCallPrompt
+        mode={promptMode}
+        people={promptPeople}
+        {...(promptMode === 'available' ? { count: call.people.count } : {})}
+        {...(ringing && call.prompt !== null ? { caller: call.prompt.callerName } : {})}
+        elsewhere={call.elsewhere}
+        {...(promptMode === 'rejoining'
+          ? {}
+          : {
+              onJoin: () => {
+                if (ringing) void onCall(async () => ((await call.prompt?.accept()) === 'joined' ? 'joined' : 'failed'));
+                else void onCall(call.join);
+              },
+            })}
+        {...(ringing ? { onDecline: () => call.prompt?.decline() } : {})}
+      />
+    );
+
   const header = (
-    <DmHeader
-      dmGroupId={dmGroupId}
-      {...(onBack ? { onBack } : {})}
-      {...(group === undefined || face === 'gone' || face === 'noAccess' ? {} : { onShowMembers: onMembers })}
-      {...(membersShown === undefined ? {} : { membersShown })}
-    />
+    <Stack gap="sm">
+      <DmHeader
+        dmGroupId={dmGroupId}
+        call={call}
+        onCall={onCall}
+        {...(onBack ? { onBack } : {})}
+        {...(group === undefined || face === 'gone' || face === 'noAccess' ? {} : { onShowMembers: onMembers })}
+        {...(membersShown === undefined ? {} : { membersShown })}
+      />
+      {callPrompt}
+    </Stack>
   );
 
   return (

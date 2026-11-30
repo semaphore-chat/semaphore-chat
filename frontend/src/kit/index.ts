@@ -95,6 +95,7 @@ export { useSystemBack } from './behaviour/hosts/systemBack';
 export { useAnnounce } from './behaviour/hosts/announce';
 export { useToastClearance, useToasts } from './behaviour/hosts/toasts';
 export { useKitPalette } from './theme/useKitPalette';
+export { visuallyHidden } from './theme/a11y';
 export { personColour } from './theme/personColour';
 export type { Palette as KitPalette } from '../theme/derive/derivePalette';
 export type { ToastRequest, Toasts } from './behaviour/hosts/toasts';
