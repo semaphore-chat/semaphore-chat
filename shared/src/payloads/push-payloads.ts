@@ -1,0 +1,80 @@
+/**
+ * Web Push payloads for DM calls (`DM_CALL_RING`, `DM_CALL_CANCEL`).
+ *
+ * The backend encrypts this JSON to each push subscription (`aes128gcm`,
+ * RFC 8291) and sends it through the server's own VAPID sender: to the
+ * browser's push service for the web PWA, or to a UnifiedPush distributor
+ * for the native Android app. Message notification pushes keep their own
+ * shape (`{title, body, tag, data: {notificationId, type, ...}}`).
+ *
+ * Compatibility contract:
+ * - The discriminator is `data.type`; these payloads also carry `data.v`
+ *   (the schema version, 1). A reader ignores a `type` it does not know, and
+ *   a `v` above the one it understands.
+ * - These payloads never carry `data.notificationId`. Native builds before
+ *   D10 PR 6 (`semaphore-core::notify::from_push_payload`) require it, so
+ *   they drop call pushes safely instead of showing them as a message.
+ * - An old web service worker shows any payload with a `title`: the ring as
+ *   a plain notification that opens the DM, and the cancel as a "Missed
+ *   call" / "Call ended" notification that replaces it (same `tag`).
+ * - No avatars, message content, DM name or other members are sent.
+ */
+
+/** Current version of the DM call push payloads. */
+export const DM_CALL_PUSH_VERSION = 1;
+
+/** One notification tag per DM call, so a repeat replaces the last one. */
+export function dmCallPushTag(dmGroupId: string): string {
+  return `dm-call:${dmGroupId}`;
+}
+
+/** "X is calling": high urgency, TTL 30 s (the ring window). */
+export interface DmCallRingPushPayload {
+  title: string;
+  body: string;
+  /** `dmCallPushTag(dmGroupId)` */
+  tag: string;
+  data: {
+    type: 'DM_CALL_RING';
+    v: number;
+    directMessageGroupId: string;
+    callerId: string;
+    /** Display name, else username; bidi controls stripped */
+    callerName: string;
+    isGroup: boolean;
+    /** Epoch ms */
+    startedAt: number;
+    /** Epoch ms: stop ringing after this */
+    expiresAt: number;
+    /**
+     * Authorizes POST /api/voice-presence/push/decline for this user and
+     * this call only, for 60 s. Absent when the server has no JWT_SECRET.
+     */
+    declineToken?: string;
+  };
+}
+
+/**
+ * Why a ring stops: the call ended without this user joining (`ended`),
+ * this user declined it (`declined`) or joined it (`answered`) somewhere.
+ */
+export type DmCallCancelReason = 'ended' | 'declined' | 'answered';
+
+/**
+ * Stop ringing. Sent once per rung user. `ended` is shown as "Missed call
+ * from X"; `declined` and `answered` only close the ringing notification.
+ */
+export interface DmCallCancelPushPayload {
+  title: string;
+  body: string;
+  tag: string;
+  data: {
+    type: 'DM_CALL_CANCEL';
+    v: number;
+    directMessageGroupId: string;
+    reason: DmCallCancelReason;
+    callerName: string;
+  };
+}
+
+export type DmCallPushPayload = DmCallRingPushPayload | DmCallCancelPushPayload;

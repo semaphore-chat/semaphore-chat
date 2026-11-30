@@ -1,9 +1,18 @@
 import { describe, it, expect } from 'vitest';
+import type {
+  DmCallCancelPushPayload,
+  DmCallRingPushPayload,
+} from '@semaphore-chat/shared';
 import {
   getNavigationHash,
   supportsNotificationActions,
   buildNotificationOptions,
   getMarkReadRequest,
+  classifyPush,
+  shouldShowRing,
+  buildCallRingOptions,
+  buildMissedCallNotification,
+  getDeclineRequest,
 } from '../../utils/swPush';
 
 describe('swPush', () => {
@@ -139,6 +148,181 @@ describe('swPush', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: 'tok123' }),
         },
+      });
+    });
+  });
+
+  describe('DM call pushes', () => {
+    const ring: DmCallRingPushPayload = {
+      title: 'Alice is calling',
+      body: 'Incoming voice call',
+      tag: 'dm-call:g1',
+      data: {
+        type: 'DM_CALL_RING',
+        v: 1,
+        directMessageGroupId: 'g1',
+        callerId: 'alice',
+        callerName: 'Alice',
+        isGroup: false,
+        startedAt: 1_000_000,
+        expiresAt: 1_030_000,
+        declineToken: 'tok',
+      },
+    };
+    const cancel = (
+      reason: DmCallCancelPushPayload['data']['reason'],
+    ): DmCallCancelPushPayload => ({
+      title: reason === 'ended' ? 'Missed call from Alice' : 'Call ended',
+      body: reason === 'ended' ? 'Tap to open the conversation' : '',
+      tag: 'dm-call:g1',
+      data: {
+        type: 'DM_CALL_CANCEL',
+        v: 1,
+        directMessageGroupId: 'g1',
+        reason,
+        callerName: 'Alice',
+      },
+    });
+
+    describe('classifyPush', () => {
+      it('recognises a ring and a cancel', () => {
+        expect(classifyPush(ring)?.kind).toBe('ring');
+        expect(classifyPush(cancel('ended'))?.kind).toBe('cancel');
+      });
+
+      it('treats a message push (no version) as a notification', () => {
+        const message = {
+          title: 'Message from Bob',
+          body: 'hi',
+          data: { notificationId: 'n1', type: 'DIRECT_MESSAGE' },
+        };
+        expect(classifyPush(message)).toEqual({
+          kind: 'notification',
+          payload: message,
+        });
+      });
+
+      it('shows a call push of a newer version as a plain notification', () => {
+        const newer = { ...ring, data: { ...ring.data, v: 2 } };
+        expect(classifyPush(newer)?.kind).toBe('notification');
+      });
+
+      it('treats an unknown type as a notification', () => {
+        const odd = { ...ring, data: { ...ring.data, type: 'DM_CALL_SOMETHING' } };
+        expect(classifyPush(odd)?.kind).toBe('notification');
+      });
+
+      it('needs the DM id to treat a push as a call', () => {
+        const noGroup = {
+          ...ring,
+          data: { ...ring.data, directMessageGroupId: '' },
+        };
+        expect(classifyPush(noGroup)?.kind).toBe('notification');
+      });
+
+      it('rejects what is not a notification at all', () => {
+        expect(classifyPush(null)).toBeNull();
+        expect(classifyPush('x')).toBeNull();
+        expect(classifyPush({ body: 'no title' })).toBeNull();
+      });
+    });
+
+    describe('shouldShowRing', () => {
+      it('rings while no window of the app is visible', () => {
+        expect(shouldShowRing(ring, 1_010_000, false)).toBe(true);
+      });
+
+      it('leaves the ring to the app when a window is visible', () => {
+        expect(shouldShowRing(ring, 1_010_000, true)).toBe(false);
+      });
+
+      it('allows for a skewed clock, then drops a ring long past its window', () => {
+        expect(shouldShowRing(ring, 1_059_000, false)).toBe(true);
+        expect(shouldShowRing(ring, 1_061_000, false)).toBe(false);
+      });
+    });
+
+    describe('buildCallRingOptions', () => {
+      it('keeps ringing until touched, under the per-DM tag, alerting again on a repeat', () => {
+        const options = buildCallRingOptions(ring, true);
+        expect(options).toMatchObject({
+          body: 'Incoming voice call',
+          tag: 'dm-call:g1',
+          requireInteraction: true,
+          renotify: true,
+          data: ring.data,
+        });
+        expect(options.vibrate.length).toBeGreaterThan(3);
+      });
+
+      it('offers Join and Decline', () => {
+        expect(buildCallRingOptions(ring, true).actions).toEqual([
+          { action: 'join', title: 'Join' },
+          { action: 'decline', title: 'Decline' },
+        ]);
+      });
+
+      it('offers only Join without a decline token', () => {
+        const noToken: DmCallRingPushPayload = {
+          ...ring,
+          data: { ...ring.data, declineToken: undefined },
+        };
+        expect(buildCallRingOptions(noToken, true).actions).toEqual([
+          { action: 'join', title: 'Join' },
+        ]);
+      });
+
+      it('has no actions where the platform has none', () => {
+        expect(buildCallRingOptions(ring, false).actions).toBeUndefined();
+      });
+
+      it('opens the DM when tapped', () => {
+        expect(getNavigationHash(buildCallRingOptions(ring, true).data)).toBe(
+          '#/direct-messages/g1',
+        );
+      });
+    });
+
+    describe('buildMissedCallNotification', () => {
+      it('leaves "Missed call" in place of the ring when the call ended', () => {
+        const missed = buildMissedCallNotification(cancel('ended'));
+        expect(missed).toEqual({
+          title: 'Missed call from Alice',
+          options: expect.objectContaining({
+            body: 'Tap to open the conversation',
+            tag: 'dm-call:g1',
+            requireInteraction: false,
+          }),
+        });
+        expect(getNavigationHash(missed!.options.data)).toBe(
+          '#/direct-messages/g1',
+        );
+      });
+
+      it.each(['declined', 'answered'] as const)(
+        'shows nothing when the call was %s',
+        (reason) => {
+          expect(buildMissedCallNotification(cancel(reason))).toBeNull();
+        },
+      );
+    });
+
+    describe('getDeclineRequest', () => {
+      it('posts the token to the decline endpoint, with no credentials of its own', () => {
+        expect(getDeclineRequest(ring.data)).toEqual({
+          url: '/api/voice-presence/push/decline',
+          init: {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: 'tok' }),
+          },
+        });
+      });
+
+      it('is null without a token', () => {
+        expect(getDeclineRequest({})).toBeNull();
+        expect(getDeclineRequest(undefined)).toBeNull();
+        expect(getDeclineRequest({ declineToken: 5 })).toBeNull();
       });
     });
   });

@@ -4,6 +4,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import { PushActionsController } from './push-actions.controller';
 import { NotificationsService } from './notifications.service';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
+import { IS_PUBLIC_KEY } from '@/auth/public.decorator';
 
 describe('PushActionsController', () => {
   let controller: PushActionsController;
@@ -26,6 +27,12 @@ describe('PushActionsController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('is public: the global JWT guard must not stop the service worker, which has no session', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, PushActionsController)).toBe(
+      true,
+    );
   });
 
   describe('markRead', () => {

@@ -10,6 +10,7 @@ import { NotificationsService } from './notifications.service';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
 import { PushMarkReadDto } from './dto/push-mark-read.dto';
 import { SuccessMessageDto } from '@/common/dto/common-response.dto';
+import { Public } from '@/auth/public.decorator';
 
 /**
  * Endpoints hit by the service worker's push-notification action buttons.
@@ -23,6 +24,7 @@ import { SuccessMessageDto } from '@/common/dto/common-response.dto';
  * for the full design rationale.
  */
 @Controller('notifications/push')
+@Public()
 export class PushActionsController {
   constructor(
     private readonly notificationsService: NotificationsService,

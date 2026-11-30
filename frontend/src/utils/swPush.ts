@@ -5,6 +5,11 @@
  * globals, no workbox imports) and a plain Node/jsdom test runner.
  */
 
+import type {
+  DmCallCancelPushPayload,
+  DmCallRingPushPayload,
+} from '@semaphore-chat/shared';
+
 // Push notification types
 export interface PushNotificationData {
   title: string;
@@ -19,6 +24,143 @@ export interface PushNotificationData {
     directMessageGroupId?: string | null;
     type?: string;
     markReadToken?: string;
+    v?: number;
+  };
+}
+
+/** The DM call push payload version this service worker understands. */
+export const SUPPORTED_DM_CALL_PUSH_VERSION = 1;
+
+/**
+ * A ring whose `expiresAt` passed more than this long ago is not shown: the
+ * push service already drops it after its 30 s TTL, so this only guards
+ * against a delayed delivery, with room for a skewed device clock.
+ */
+export const RING_CLOCK_SKEW_MS = 30_000;
+
+export type ClassifiedPush =
+  | { kind: 'ring'; payload: DmCallRingPushPayload }
+  | { kind: 'cancel'; payload: DmCallCancelPushPayload }
+  | { kind: 'notification'; payload: PushNotificationData };
+
+/**
+ * What a decoded push is. DM call pushes (`DM_CALL_RING`, `DM_CALL_CANCEL`)
+ * of a version this worker knows get their own handling; anything else,
+ * including a call push of a newer version, is shown as a plain
+ * notification, which is what an older worker does with it.
+ */
+export function classifyPush(raw: unknown): ClassifiedPush | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as PushNotificationData;
+  if (typeof payload.title !== 'string') return null;
+  const data = payload.data;
+  const known =
+    typeof data?.v === 'number' && data.v <= SUPPORTED_DM_CALL_PUSH_VERSION;
+  const groupId = data?.directMessageGroupId;
+  if (known && typeof groupId === 'string' && groupId !== '') {
+    if (data?.type === 'DM_CALL_RING') {
+      return { kind: 'ring', payload: raw as DmCallRingPushPayload };
+    }
+    if (data?.type === 'DM_CALL_CANCEL') {
+      return { kind: 'cancel', payload: raw as DmCallCancelPushPayload };
+    }
+  }
+  return { kind: 'notification', payload };
+}
+
+/**
+ * Whether to show a ring as an OS notification. Not when a window of the
+ * app is visible (the app rings in-app over the socket), and not when it is
+ * long past its ring window.
+ */
+export function shouldShowRing(
+  payload: DmCallRingPushPayload,
+  now: number,
+  hasVisibleClient: boolean,
+): boolean {
+  if (hasVisibleClient) return false;
+  const expiresAt = payload.data.expiresAt;
+  if (typeof expiresAt === 'number' && now > expiresAt + RING_CLOCK_SKEW_MS) {
+    return false;
+  }
+  return true;
+}
+
+/** Notification options for an incoming DM call: Join and Decline. */
+export function buildCallRingOptions(
+  payload: DmCallRingPushPayload,
+  supportsActions: boolean,
+): NotificationOptions & {
+  vibrate: number[];
+  renotify: boolean;
+  actions?: { action: string; title: string }[];
+} {
+  const options: NotificationOptions & {
+    vibrate: number[];
+    renotify: boolean;
+    actions?: { action: string; title: string }[];
+  } = {
+    body: payload.body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: payload.tag,
+    data: payload.data,
+    // Ring-like; a repeat with the same tag alerts again
+    vibrate: [500, 250, 500, 250, 500, 250, 500],
+    renotify: true,
+    requireInteraction: true,
+  };
+  if (supportsActions) {
+    options.actions = [
+      { action: 'join', title: 'Join' },
+      ...(payload.data.declineToken
+        ? [{ action: 'decline', title: 'Decline' }]
+        : []),
+    ];
+  }
+  return options;
+}
+
+/**
+ * The "Missed call" notification an `ended` cancel leaves in place of the
+ * ring, or null for `declined`/`answered`, which only close the ring.
+ */
+export function buildMissedCallNotification(
+  payload: DmCallCancelPushPayload,
+): { title: string; options: NotificationOptions } | null {
+  if (payload.data.reason !== 'ended') return null;
+  return {
+    title: payload.title,
+    options: {
+      body: payload.body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: payload.tag,
+      data: payload.data,
+      requireInteraction: false,
+    },
+  };
+}
+
+/**
+ * The fetch for a ring's Decline button, or null without a token. The token
+ * is the auth (the worker holds no session).
+ */
+export function getDeclineRequest(
+  data: unknown,
+): { url: string; init: RequestInit } | null {
+  const token = (data as { declineToken?: unknown } | null | undefined)
+    ?.declineToken;
+  if (typeof token !== 'string' || token === '') {
+    return null;
+  }
+  return {
+    url: '/api/voice-presence/push/decline',
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    },
   };
 }
 

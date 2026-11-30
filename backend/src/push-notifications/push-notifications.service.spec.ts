@@ -662,6 +662,29 @@ describe('PushNotificationsService', () => {
       );
     });
 
+    it('passes the TTL it is given', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-1',
+          userId,
+          endpoint: 'https://push1.example.com/x',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockResolvedValue({});
+
+      await service.sendToUser(userId, payload, {
+        urgency: 'high',
+        ttlSeconds: 30,
+      });
+
+      expect(webpush.sendNotification).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ urgency: 'high', TTL: 30 }),
+      );
+    });
+
     it('drops a stored subscription on a port that is no longer listed', async () => {
       mockDatabase.pushSubscription.findMany.mockResolvedValue([
         {
@@ -1023,6 +1046,93 @@ describe('PushNotificationsService', () => {
         const claims = service.verifyActionToken(`${payloadB64}.${signature}`);
 
         expect(claims).toBeNull();
+      });
+
+      it('should reject a DM decline token (a different key)', () => {
+        const token = service.createDmDeclineToken(userId, 'dm-1', 'call-1');
+
+        expect(service.verifyActionToken(token!)).toBeNull();
+      });
+    });
+
+    describe('DM decline tokens', () => {
+      it('round-trips the user, the DM and the call', () => {
+        const token = service.createDmDeclineToken(userId, 'dm-1', 'call-1');
+
+        expect(service.verifyDmDeclineToken(token!)).toEqual({
+          userId,
+          dmGroupId: 'dm-1',
+          callId: 'call-1',
+        });
+      });
+
+      it('is null without JWT_SECRET', () => {
+        configService.get.mockReturnValue(undefined);
+
+        expect(
+          service.createDmDeclineToken(userId, 'dm-1', 'call-1'),
+        ).toBeNull();
+      });
+
+      it('expires after 60 seconds', () => {
+        const now = Date.now();
+        const spy = jest.spyOn(Date, 'now').mockReturnValue(now);
+        const token = service.createDmDeclineToken(userId, 'dm-1', 'call-1');
+
+        spy.mockReturnValue(now + 59_000);
+        expect(service.verifyDmDeclineToken(token!)).not.toBeNull();
+        spy.mockReturnValue(now + 61_000);
+        expect(service.verifyDmDeclineToken(token!)).toBeNull();
+        spy.mockRestore();
+      });
+
+      it('rejects a mark-read token (a different key)', () => {
+        const token = service.createActionToken(userId, 'dm-1');
+
+        expect(service.verifyDmDeclineToken(token!)).toBeNull();
+      });
+
+      it('rejects a tampered payload', () => {
+        const token = service.createDmDeclineToken(userId, 'dm-1', 'call-1');
+        const [, signature] = token!.split('.');
+        const forged = Buffer.from(
+          JSON.stringify({
+            u: 'someone-else',
+            g: 'dm-1',
+            c: 'call-1',
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+        ).toString('base64url');
+
+        expect(
+          service.verifyDmDeclineToken(`${forged}.${signature}`),
+        ).toBeNull();
+      });
+
+      it('rejects a correctly signed token that lacks the call id', () => {
+        const key = createHmac('sha256', jwtSecret)
+          .update('semaphore-push-dm-decline-v1')
+          .digest();
+        const payloadB64 = Buffer.from(
+          JSON.stringify({
+            u: userId,
+            g: 'dm-1',
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+        ).toString('base64url');
+        const signature = createHmac('sha256', key)
+          .update(payloadB64)
+          .digest('base64url');
+
+        expect(
+          service.verifyDmDeclineToken(`${payloadB64}.${signature}`),
+        ).toBeNull();
+      });
+
+      it('rejects malformed tokens without throwing', () => {
+        for (const bad of ['', 'a', 'a.b.c', '.', 'bm90LWpzb24.x']) {
+          expect(service.verifyDmDeclineToken(bad)).toBeNull();
+        }
       });
     });
   });

@@ -10,8 +10,13 @@ import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
 import {
+  buildCallRingOptions,
+  buildMissedCallNotification,
   buildNotificationOptions,
+  classifyPush,
+  getDeclineRequest,
   getMarkReadRequest,
+  shouldShowRing,
   getNavigationHash,
   supportsNotificationActions,
   type PushNotificationData,
@@ -110,6 +115,16 @@ function setBadgeFlag(on: boolean): Promise<void> {
   return fn.call(nav).catch(() => {});
 }
 
+/** Whether a window of the app is visible (it then rings in-app). */
+function hasVisibleClient(): Promise<boolean> {
+  return self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((clients) =>
+      clients.some((c) => (c as WindowClient).visibilityState === 'visible'),
+    )
+    .catch(() => false);
+}
+
 // Handle push notifications
 self.addEventListener('push', (event: PushEvent) => {
   if (!event.data) {
@@ -117,20 +132,58 @@ self.addEventListener('push', (event: PushEvent) => {
     return;
   }
 
-  let data: PushNotificationData;
+  let classified: ReturnType<typeof classifyPush>;
   try {
-    data = event.data.json() as PushNotificationData;
+    classified = classifyPush(event.data.json());
   } catch {
     console.error('[SW] Failed to parse push data');
+    return;
+  }
+  if (!classified) {
+    console.error('[SW] Push data is not a notification');
     return;
   }
 
   // In SW scope the global `Notification` constructor exists but isn't in
   // the `webworker` lib types under that name in all contexts — cast as needed.
-  const options = buildNotificationOptions(
-    data,
-    supportsNotificationActions(Notification as unknown),
-  );
+  const supportsActions = supportsNotificationActions(Notification as unknown);
+
+  if (classified.kind === 'ring') {
+    const ring = classified.payload;
+    event.waitUntil(
+      hasVisibleClient().then((visible) => {
+        if (!shouldShowRing(ring, Date.now(), visible)) return;
+        return self.registration.showNotification(
+          ring.title,
+          buildCallRingOptions(ring, supportsActions),
+        );
+      }),
+    );
+    return;
+  }
+
+  if (classified.kind === 'cancel') {
+    const cancel = classified.payload;
+    // Stop the ring. An `ended` call leaves "Missed call from X" in its
+    // place; `declined`/`answered` close it and show nothing.
+    event.waitUntil(
+      self.registration
+        .getNotifications({ tag: cancel.tag })
+        .then((open) => {
+          open.forEach((notification) => notification.close());
+          const missed = buildMissedCallNotification(cancel);
+          if (!missed) return;
+          return self.registration.showNotification(
+            missed.title,
+            missed.options,
+          );
+        }),
+    );
+    return;
+  }
+
+  const data = classified.payload;
+  const options = buildNotificationOptions(data, supportsActions);
 
   event.waitUntil(
     Promise.all([
@@ -148,6 +201,16 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
   event.notification.close();
 
   const data = event.notification.data as PushNotificationData['data'];
+
+  if (event.action === 'decline') {
+    // Best-effort decline of a ringing DM call, without opening a window.
+    // The token in the ring payload is the auth.
+    const request = getDeclineRequest(data);
+    if (request) {
+      event.waitUntil(fetch(request.url, request.init).catch(() => {}));
+    }
+    return;
+  }
 
   if (event.action === 'mark-read') {
     // Best-effort: mark the notification read server-side without opening or

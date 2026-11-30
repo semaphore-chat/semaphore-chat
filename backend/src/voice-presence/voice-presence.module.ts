@@ -12,6 +12,8 @@ import { UserModule } from '@/user/user.module';
 import { RolesModule } from '@/roles/roles.module';
 import { DatabaseModule } from '@/database/database.module';
 import { LivekitCoreModule } from '@/livekit/livekit-core.module';
+import { PushNotificationsModule } from '@/push-notifications/push-notifications.module';
+import { VoicePresencePushController } from './voice-presence-push.controller';
 
 @Module({
   imports: [
@@ -22,11 +24,13 @@ import { LivekitCoreModule } from '@/livekit/livekit-core.module';
     RolesModule,
     DatabaseModule,
     LivekitCoreModule,
+    PushNotificationsModule,
   ],
   controllers: [
     VoicePresenceController,
     UserVoicePresenceController,
     DmVoicePresenceController,
+    VoicePresencePushController,
   ],
   providers: [VoicePresenceService],
   exports: [VoicePresenceService],
