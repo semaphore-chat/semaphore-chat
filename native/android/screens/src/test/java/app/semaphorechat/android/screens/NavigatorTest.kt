@@ -23,6 +23,16 @@ class NavigatorTest {
     }
 
     @Test
+    fun theCallScreenIsACommunityScreenAndBackLeavesItNotTheCall() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Voice("c1", "vc-squad"))
+        assertEquals("c1", navigator.community)
+        assertTrue(navigator.canPop)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Community("c1"), navigator.top)
+    }
+
+    @Test
     fun pushingTheTopAgainAddsNothing() {
         val navigator = Navigator(Route.Connect)
         navigator.push(Route.SignIn)

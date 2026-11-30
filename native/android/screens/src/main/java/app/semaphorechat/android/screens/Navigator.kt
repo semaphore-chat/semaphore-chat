@@ -20,6 +20,8 @@ sealed interface Route {
     /** A community's home, or, with no id, the no-communities state. */
     data class Community(val id: String?) : Route
     data class Channel(val communityId: String, val channelId: String) : Route
+    /** A voice channel's call, while you are in it (or joining it). Back leaves the screen, not the call. */
+    data class Voice(val communityId: String, val channelId: String) : Route
 }
 
 /**
@@ -78,6 +80,7 @@ class Navigator(initial: Route = Route.Start) {
         get() = when (val route = top) {
             is Route.Community -> route.id
             is Route.Channel -> route.communityId
+            is Route.Voice -> route.communityId
             else -> null
         }
 }

@@ -21,6 +21,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import app.semaphorechat.android.voice.LiveKitMediaEngine
+import app.semaphorechat.android.voice.LiveKitRoomGateway
+import app.semaphorechat.android.voice.MediaEngineCore
+import uniffi.semaphore.MediaReport
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
@@ -49,9 +53,20 @@ object SemaphoreHost {
         val images: AttachmentLoader,
         /** Opens sent files in other apps. */
         val files: FileOpener,
+        /** The call's state and controls, and the LiveKit room behind them. */
+        val voice: VoiceStore,
+        private val gateway: LiveKitRoomGateway,
     ) {
+        /**
+         * How many remote audio tracks of [identity] the room has subscribed (the engine's own
+         * view: the device test asserts a call hears the other participant).
+         */
+        fun subscribedAudioTracks(identity: String): Int =
+            gateway.snapshot().participants.firstOrNull { it.identity == identity }?.audioTracks?.size ?: 0
+
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
+            runCatching { gateway.disconnect() }
             events.close()
             scope.cancel()
             host.shutdown()
@@ -108,7 +123,10 @@ object SemaphoreHost {
     fun foregrounded() {
         val resume = synchronized(lifecycle) {
             if (state.foregrounded() == HostLifecycle.Action.Resume) session else null
-        } ?: return
+        }
+        // A call service start put off while in the background is made now, while visible.
+        session?.voice?.foregrounded()
+        if (resume == null) return
         resume.host.core().resume()
         // The views went stale while the socket was closed; read them again.
         resume.model.store.refresh()
@@ -201,6 +219,12 @@ object SemaphoreHost {
         // noBackupFilesDir: neither the remembered server nor the sealed secrets go into backups.
         val base = app.noBackupFilesDir
         val events = EventPipe()
+        val modelScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The engine needs core, and core needs the engine to start: the engine's reports and
+        // tokens reach core once `start` has returned it.
+        val mediaCore = PendingMediaCore()
+        val gateway = LiveKitRoomGateway(app)
+        val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
         val started = start(
             MobileConfig(
                 dataDir = File(base, "core").path,
@@ -211,17 +235,26 @@ object SemaphoreHost {
             KeystoreSecretStore(File(base, "secrets")),
             SystemClock,
             events,
-            null,
+            engine,
         )
         val core = started.core()
+        mediaCore.core = core
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val network = connectivity?.let { watchNetwork(it, core) }
-        val modelScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
+        val voice = VoiceStore(
+            core = AndroidVoiceCore(core),
+            events = events.observed,
+            scope = modelScope,
+            platform = AndroidCallPlatform(app),
+            outputs = VoiceOutputs.of(gateway.audioOutputs),
+            voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
+            inForeground = { SemaphoreHost.inForeground },
+        )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
             onPlaySound = { PrefsPushStore(app).playSound = it }) {
             images.clear()
@@ -231,6 +264,7 @@ object SemaphoreHost {
             // when the tap that started the app is still pending. AppModel.openLink decides (a tap
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
+            voice.sessionEnded()
         }
         val model = AppModel(
             core = core,
@@ -241,10 +275,11 @@ object SemaphoreHost {
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
             onSignedIn = { PushController.refresh(app) },
             onSignedOut = { PushController.sessionEnded(app) },
+            voice = voice,
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway)
         var tapped: MessageLink? = null
         val suspend = synchronized(lifecycle) {
             session = startedSession
@@ -298,6 +333,21 @@ object SemaphoreHost {
         runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }
             .getOrNull()
             ?: "0.0.0"
+}
+
+/**
+ * Core's media hooks for [LiveKitMediaEngine] until `start` has returned the core that wants
+ * them: the engine is built first, since core takes it at start.
+ */
+private class PendingMediaCore : MediaEngineCore {
+    @Volatile
+    var core: SemaphoreCore? = null
+
+    override fun ingestMediaReport(call: ULong, report: MediaReport) {
+        core?.ingestMediaReport(call, report)
+    }
+
+    override suspend fun voiceToken(): String = checkNotNull(core) { "core is starting" }.voiceToken()
 }
 
 /**

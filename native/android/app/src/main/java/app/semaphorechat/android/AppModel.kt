@@ -78,6 +78,8 @@ class AppModel(
     /** A signed-in session ended (not the signed-out read a cold start makes): forget its push. */
     private val onSignedOut: () -> Unit = {},
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
+    /** The call's state and controls over core, when the app has a voice engine. */
+    val voice: VoiceStore? = null,
 ) {
     val navigator = Navigator(Route.Start)
 
@@ -120,6 +122,16 @@ class AppModel(
                 if (notice is CoreNotice.ChannelRemoved) {
                     val top = navigator.top
                     if (top is Route.Channel && top.channelId == notice.channelId) navigator.pop()
+                }
+            }
+        }
+        voice?.let { voice ->
+            // A joined (or retried) call opens its screen; a call that ends on its own closes it,
+            // and the bar's notice says why on the screen underneath.
+            voice.onJoined = ::openVoiceRoom
+            scope.launch {
+                voice.call.collect { call ->
+                    if (call == null && navigator.top is Route.Voice) navigator.pop()
                 }
             }
         }
@@ -355,6 +367,22 @@ class AppModel(
     fun openChannel(id: String) {
         val community = navigator.community ?: return
         navigator.push(Route.Channel(community, id))
+    }
+
+    /** The Join button of a voice room: its pre-join sheet, read from core. */
+    fun openVoicePrejoin(communityId: String, channelId: String, micDenied: Boolean) {
+        voice?.openPrejoin(communityId, channelId, micDenied)
+    }
+
+    /** The call's screen (a join's, a retry's, or the call bar's tap). */
+    fun openVoiceRoom(room: VoiceRoomRef) {
+        val community = room.communityId ?: navigator.community ?: return
+        navigator.push(Route.Voice(community, room.channelId))
+    }
+
+    /** The call bar's tap: the call's own screen, while there is one. */
+    fun openCurrentCall() {
+        voice?.currentRoom()?.let(::openVoiceRoom)
     }
 
     /** A text channel's chat: its list, kept for as long as the session. */
