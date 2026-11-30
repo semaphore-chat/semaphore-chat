@@ -15,20 +15,15 @@ import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
 import app.semaphorechat.android.screens.Route
-import app.semaphorechat.android.screens.SignInText
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -149,17 +144,7 @@ class DeviceNotifyTest {
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
-            waitFor(hasText(ConnectText.TITLE))
-            compose.onNode(hasSetTextAction()).performTextInput(server)
-            compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
-            waitFor(hasText(INSECURE_WARNING))
-            compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
-            waitFor(hasText(SignInText.USERNAME))
-            val fields = compose.onAllNodes(hasSetTextAction())
-            fields[0].performTextInput("me")
-            fields[1].performTextInput("pw")
-            compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
-            waitFor(hasText("Couch Co-op"))
+            DeviceSignIn.signIn(compose, server)
 
             // Signed in with notifications allowed: the service runs, with its ongoing notification.
             until("the connection service") { ConnectionService.running && SemaphoreHost.keepsConnected }
@@ -180,7 +165,7 @@ class DeviceNotifyTest {
             assertEquals(ConnectionState.CONNECTED, core.connection())
 
             mention(server, channel, author, me, "a mention from the background")
-            until("the mention in the shade") { posted("channel:$channel") != null }
+            until("the mention in the shade", DeviceSignIn.timeoutMs) { posted("channel:$channel") != null }
             val shown = posted("channel:$channel")!!.notification
             assertEquals(NotifyChannels.MENTIONS, shown.channelId)
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, shown.visibility)

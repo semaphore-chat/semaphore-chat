@@ -188,7 +188,7 @@ class AppFlowJvmTest {
         model.onUsernameChange("me")
         model.onPasswordChange("pw")
         model.signIn()
-        until("the Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+        until("the Lounge", flowTimeoutMs) { (model.navigator.top as? Route.Community)?.id != null }
     }
 
     private fun launch(
@@ -211,8 +211,11 @@ class AppFlowJvmTest {
         return Run(host, AppModel(host.core(), store, scope, last, host.lastServer(), networks, networkDebounceMs = 100), scope, pipe)
     }
 
-    private fun until(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 15_000_000_000L
+    /** The CI JVM runs on a shared, slower machine: what fits in 15 s locally gets 60 s there. */
+    private val flowTimeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 15_000
+
+    private fun until(what: String, timeoutMs: Long = flowTimeoutMs, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
@@ -529,7 +532,9 @@ class AppFlowJvmTest {
 
             // Signed in, a tap opens its channel at once.
             val store = model.store
-            until("the communities") { store.communities.value is Load.Ready }
+            until("Lumen Studio in the communities") {
+                (store.communities.value as? Load.Ready)?.value?.any { it.name == "Lumen Studio" } == true
+            }
             val lumen = (store.communities.value as Load.Ready).value.first { it.name == "Lumen Studio" }
             val channels = store.watch(lumen.id)
             until("Lumen's channels") { channels.value is Load.Ready }
