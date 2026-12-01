@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
@@ -126,6 +127,8 @@ fun LoungeScreen(
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
     inboxCount: Int = 0,
     onOpenInbox: () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
 ) {
     LoungeFrame(
         communities = communities,
@@ -139,6 +142,8 @@ fun LoungeScreen(
         onOpenInbox = onOpenInbox,
         onOpenAll = onOpenAll,
         onCloseAll = onCloseAll,
+        onOpenSettings = onOpenSettings,
+        onSignOut = onSignOut,
     ) {
         Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
     }
@@ -161,6 +166,8 @@ internal fun LoungeFrame(
     onOpenInbox: () -> Unit,
     onOpenAll: () -> Unit,
     onCloseAll: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
     pane: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -179,6 +186,8 @@ internal fun LoungeFrame(
             onQuery = onSheetQuery,
             onOpenCommunity = onOpenCommunity,
             onClose = onCloseAll,
+            onOpenSettings = onOpenSettings,
+            onSignOut = onSignOut,
         )
     }
 }
@@ -398,6 +407,8 @@ private fun AllCommunitiesSheet(
     onQuery: (String) -> Unit,
     onOpenCommunity: (String) -> Unit,
     onClose: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
 ) {
     Sheet(open = open, onClose = onClose, title = LoungeText.ALL) {
         val all = (communities as? Load.Ready)?.value
@@ -420,7 +431,7 @@ private fun AllCommunitiesSheet(
                 if (shown.isEmpty()) {
                     Text(LoungeText.NO_MATCH, tone = TextTone.Secondary)
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     items(shown, key = { it.id }) { community ->
                         ListRow(
                             community.name,
@@ -456,5 +467,36 @@ private fun AllCommunitiesSheet(
                 }
             }
         }
+        // The account's places at the foot (the web's phone sheet: Settings, then Sign out…), in
+        // every state of the list: someone with no communities can still sign out.
+        if (onOpenSettings != null || onSignOut != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                if (onOpenSettings != null) {
+                    ListRow(
+                        SettingsText.TITLE,
+                        leading = { Icon(Icons.Settings, size = IconSize.Md) },
+                        onClick = {
+                            onClose()
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.testTag(LoungeTags.SETTINGS),
+                    )
+                }
+                if (onSignOut != null) {
+                    ListRow(
+                        SettingsText.SIGN_OUT_ROW,
+                        leading = { Icon(Icons.LogOut, size = IconSize.Md) },
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag(LoungeTags.SIGN_OUT),
+                    )
+                }
+            }
+        }
     }
+}
+
+/** Test tags of the sheet's foot rows. */
+object LoungeTags {
+    const val SETTINGS = "sheet-settings"
+    const val SIGN_OUT = "sheet-sign-out"
 }

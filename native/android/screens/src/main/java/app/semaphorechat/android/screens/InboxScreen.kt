@@ -83,6 +83,8 @@ fun InboxScreen(
     onOpenCommunity: (String) -> Unit,
     onOpenAll: () -> Unit,
     onCloseAll: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
 ) {
     LoungeFrame(
         communities = communities,
@@ -96,6 +98,8 @@ fun InboxScreen(
         onOpenInbox = {},
         onOpenAll = onOpenAll,
         onCloseAll = onCloseAll,
+        onOpenSettings = onOpenSettings,
+        onSignOut = onSignOut,
     ) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
             InboxPane(inbox, format, actions)

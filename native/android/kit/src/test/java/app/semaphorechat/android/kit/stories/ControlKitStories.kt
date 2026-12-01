@@ -1,0 +1,130 @@
+// Semaphore Chat's Android Compose kit. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.kit.stories
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.RadioGroup
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.Slider
+import app.semaphorechat.android.kit.Switch
+
+private val none: (Boolean) -> Unit = {}
+private val noneString: (String) -> Unit = {}
+private val noneFloat: (Float) -> Unit = {}
+
+@Composable
+private fun Page(content: @Composable () -> Unit) {
+    Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) { content() }
+}
+
+private val LEVELS = listOf(
+    RadioOption("all", "All messages", "Get notified for every message in channels."),
+    RadioOption("mentions", "Only @mentions", "Only get notified when someone mentions you."),
+    RadioOption("none", "Nothing", "No channel notifications. You can still choose per channel."),
+)
+
+private val MODES = listOf(RadioOption("light", "Light"), RadioOption("dark", "Dark"))
+
+private fun percent(value: Float) = "${value.toInt()}%"
+
+val CONTROL_KIT_STORIES: List<Story> = listOf(
+    Story("kit-switch-states") {
+        Page {
+            Switch(true, none, "Notifications", description = "Show notifications for new messages and mentions.")
+            Switch(false, none, "Direct messages", description = "Get notified for every direct message.")
+            Switch(true, none, "Notification sounds")
+            Switch(false, none, "Do Not Disturb")
+            Switch(true, none, "Match system", description = "Follow your device's light or dark setting.", enabled = false)
+            Switch(false, none, "Background notifications", description = "Not available on this device.", enabled = false)
+        }
+    },
+    Story("kit-switch-long-label") {
+        Page {
+            Switch(
+                true,
+                none,
+                "Show notifications for every new message and mention in every channel of every community I am in",
+                description = "A long description that has to wrap onto a second line and then a third on a narrow phone screen without moving the switch.",
+            )
+            Switch(false, none, "Short")
+        }
+    },
+    Story("kit-switch-on-card") {
+        Page {
+            Card {
+                Switch(true, none, "Notification sounds", description = "Play a sound when a notification arrives.")
+                Switch(false, none, "Do Not Disturb", enabled = false)
+            }
+        }
+    },
+    Story("kit-switch-hidden-label") {
+        Page {
+            Switch(true, none, "Mute", labelHidden = true)
+            Switch(false, none, "Mute", labelHidden = true, enabled = false)
+        }
+    },
+    Story("kit-radio-group-states") {
+        Page {
+            RadioGroup("Default for channels", "mentions", noneString, LEVELS)
+            RadioGroup("Disabled", "all", noneString, LEVELS, enabled = false)
+        }
+    },
+    Story("kit-radio-group-horizontal") {
+        Page {
+            RadioGroup("Mode", "dark", noneString, MODES, horizontal = true)
+            RadioGroup("Mode", "light", noneString, MODES, horizontal = true, enabled = false)
+            RadioGroup("Mode", "dark", noneString, MODES, labelHidden = true, horizontal = true)
+        }
+    },
+    Story("kit-radio-group-option-disabled-long") {
+        Page {
+            RadioGroup(
+                "Sound",
+                "default",
+                noneString,
+                listOf(
+                    RadioOption("default", "Default"),
+                    RadioOption("mention", "Mention", enabled = false),
+                    RadioOption(
+                        "dm",
+                        "A direct message sound with a name long enough that it wraps on a narrow phone screen",
+                        "And a description that goes on and on to show how the circle keeps its place beside the first line.",
+                    ),
+                ),
+            )
+        }
+    },
+    Story("kit-slider-states") {
+        Page {
+            Slider("Volume", 0f, noneFloat, formatValue = ::percent)
+            Slider("Volume", 40f, noneFloat, formatValue = ::percent)
+            Slider("Volume", 100f, noneFloat, formatValue = ::percent)
+            Slider("Volume", 60f, noneFloat, formatValue = ::percent, enabled = false)
+        }
+    },
+    Story("kit-slider-long-label") {
+        Page {
+            Slider(
+                "Microphone input volume for the headset connected to this phone over Bluetooth",
+                70f,
+                noneFloat,
+                formatValue = ::percent,
+            )
+            Slider("Hidden label", 25f, noneFloat, labelHidden = true)
+        }
+    },
+    Story("kit-slider-on-card") {
+        Page {
+            Card {
+                Slider("Output volume", 80f, noneFloat, formatValue = ::percent)
+                Slider("Output volume", 80f, noneFloat, formatValue = ::percent, enabled = false)
+            }
+        }
+    },
+)

@@ -1,0 +1,213 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens.stories
+
+import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.AppearanceActions
+import app.semaphorechat.android.screens.AppearanceModel
+import app.semaphorechat.android.screens.AppearanceScreen
+import app.semaphorechat.android.screens.ChannelLevel
+import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.IntensityChoice
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.ModeChoice
+import app.semaphorechat.android.screens.NotificationValues
+import app.semaphorechat.android.screens.NotificationsActions
+import app.semaphorechat.android.screens.NotificationsForm
+import app.semaphorechat.android.screens.NotificationsScreen
+import app.semaphorechat.android.screens.PictureKind
+import app.semaphorechat.android.screens.PictureState
+import app.semaphorechat.android.screens.ProfileActions
+import app.semaphorechat.android.screens.ProfileDraft
+import app.semaphorechat.android.screens.ProfileField
+import app.semaphorechat.android.screens.ProfileForm
+import app.semaphorechat.android.screens.ProfileScreen
+import app.semaphorechat.android.screens.SessionConfirm
+import app.semaphorechat.android.screens.SessionItem
+import app.semaphorechat.android.screens.SessionsActions
+import app.semaphorechat.android.screens.SessionsModel
+import app.semaphorechat.android.screens.SessionsScreen
+import app.semaphorechat.android.screens.SettingsAccount
+import app.semaphorechat.android.screens.SettingsListScreen
+import app.semaphorechat.android.screens.SettingsNotice
+import app.semaphorechat.android.screens.SignOutDialog
+import app.semaphorechat.android.screens.SignOutPhase
+import app.semaphorechat.android.screens.SoundChoice
+
+private val none: () -> Unit = {}
+private val ACCOUNT = SettingsAccount("u-me", "Alex Rivera", "alex")
+
+@Composable
+private fun ListScreen(dialog: SignOutPhase = SignOutPhase.Idle) {
+    SettingsListScreen(ACCOUNT, none, {}, none)
+    SignOutDialog(dialog, none, none)
+}
+
+private fun notifications(form: NotificationsForm = NotificationsForm()) = Load.Ready(form)
+
+@Composable
+private fun Notifications(form: Load<NotificationsForm>) = NotificationsScreen(form, NotificationsActions(), none)
+
+private val DIRTY = NotificationsForm(
+    values = NotificationValues(channelLevel = ChannelLevel.All, doNotDisturb = true, sound = SoundChoice.Mention),
+    dirty = true,
+    changes = 3,
+)
+
+@Composable
+private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, AppearanceActions(), none)
+
+private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
+    SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
+
+private val SESSIONS = listOf(
+    item("s1", "Pixel 8 · Semaphore Android", current = true),
+    item("s2", "Firefox on Linux"),
+    item("s3", "Semaphore Desktop on Windows"),
+)
+
+@Composable
+private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActions(), none)
+
+private val PROFILE = ProfileForm(
+    username = "alex",
+    draft = ProfileDraft("Alex Rivera", "Shipping on Friday", "Designer. Likes mechanical keyboards and long walks."),
+    avatar = PictureState(PictureKind.Keep, saved = true),
+    banner = PictureState(),
+)
+
+@Composable
+private fun Profile(form: Load<ProfileForm>) = ProfileScreen(form, ProfileActions(), none)
+
+val SETTINGS_STORIES: List<Story> = listOf(
+    Story("settings-list") { ListScreen() },
+    Story("settings-list-sign-out-confirm") { ListScreen(SignOutPhase.Confirming) },
+    Story("settings-list-sign-out-working") { ListScreen(SignOutPhase.Working) },
+    Story("settings-list-sign-out-failed") { ListScreen(SignOutPhase.Failed("Couldn't sign out. Try again.")) },
+    Story("settings-list-long-name") {
+        SettingsListScreen(SettingsAccount("u-x", "Alexandria Rivera-Montgomery the Third of Somewhere Far Away", "alexandria.rivera.montgomery"), none, {}, none)
+    },
+    Story("settings-lounge-sheet-foot") {
+        LoungeScreen(
+            communities = Load.Ready(listOf(CommunitySummary("c-lumen", "Lumen Studio"))),
+            home = null,
+            allOpen = true,
+            sheetQuery = "",
+            onSheetQuery = {},
+            onOpenCommunity = {},
+            onOpenAll = none,
+            onCloseAll = none,
+            onOpenChannel = {},
+            onRetry = none,
+            onOpenWeb = none,
+            onOpenSettings = none,
+            onSignOut = none,
+        )
+    },
+    Story("settings-lounge-sheet-foot-no-communities") {
+        LoungeScreen(Load.Ready(emptyList()), null, true, "", {}, {}, none, none, {}, none, none, onOpenSettings = none, onSignOut = none)
+    },
+
+    Story("settings-notifications") { Notifications(notifications()) },
+    Story("settings-notifications-loading") { Notifications(Load.Loading) },
+    Story("settings-notifications-error") { Notifications(Load.Failed("x")) },
+    Story("settings-notifications-dirty") { Notifications(notifications(DIRTY)) },
+    Story("settings-notifications-saving") { Notifications(notifications(DIRTY.copy(saving = true))) },
+    Story("settings-notifications-save-failed") { Notifications(notifications(DIRTY.copy(saveFailed = true))) },
+    Story("settings-notifications-flagged") { Notifications(notifications(DIRTY.copy(flagged = true))) },
+    Story("settings-notifications-saved") {
+        Notifications(notifications(NotificationsForm(notice = SettingsNotice("Notification settings saved", true))))
+    },
+    Story("settings-notifications-time-error") {
+        Notifications(
+            notifications(
+                DIRTY.copy(values = DIRTY.values.copy(dndStart = "25:99", dndEnd = "8am")),
+            ),
+        )
+    },
+    Story("settings-notifications-muted-off") {
+        Notifications(
+            notifications(
+                NotificationsForm(
+                    NotificationValues(enabled = false, dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
+                ),
+            ),
+        )
+    },
+
+    Story("settings-appearance") { Appearance(AppearanceModel()) },
+    Story("settings-appearance-light-vibrant") {
+        Appearance(AppearanceModel(ModeChoice.Light, colourHex = "#06b6d4", intensity = IntensityChoice.Vibrant))
+    },
+    Story("settings-appearance-match-system") { Appearance(AppearanceModel(ModeChoice.Light, matchSystem = true)) },
+    Story("settings-appearance-older-server") { Appearance(AppearanceModel(colourSettings = false, colourHex = "#3b82f6")) },
+    Story("settings-appearance-custom-colour") { Appearance(AppearanceModel(colourHex = "#8e75ff")) },
+
+    Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
+    Story("settings-sessions-loading") { Sessions(SessionsModel()) },
+    Story("settings-sessions-error") { Sessions(SessionsModel(Load.Failed("x"))) },
+    Story("settings-sessions-alone") { Sessions(SessionsModel(Load.Ready(SESSIONS.take(1)))) },
+    Story("settings-sessions-long-list") {
+        Sessions(SessionsModel(Load.Ready(SESSIONS.take(1) + List(14) { item("x$it", "Device number ${it + 1} with a rather long name to wrap") })))
+    },
+    Story("settings-sessions-confirm-one") { Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.One("s2", "Firefox on Linux"))) },
+    Story("settings-sessions-confirm-others") { Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.Others(2))) },
+    Story("settings-sessions-confirm-busy") { Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.Others(2, busy = true))) },
+    Story("settings-sessions-confirm-failed") {
+        Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.One("s2", "Firefox on Linux", error = "Couldn't sign out of Firefox on Linux. Try again.")))
+    },
+    Story("settings-sessions-notice") {
+        Sessions(SessionsModel(Load.Ready(SESSIONS.take(2)), notice = SettingsNotice("Signed out of Semaphore Desktop on Windows", true)))
+    },
+
+    Story("settings-profile") { Profile(Load.Ready(PROFILE)) },
+    Story("settings-profile-loading") { Profile(Load.Loading) },
+    Story("settings-profile-error") { Profile(Load.Failed("x")) },
+    Story("settings-profile-dirty") {
+        Profile(
+            Load.Ready(
+                PROFILE.copy(
+                    dirty = true,
+                    changes = 2,
+                    avatar = PictureState(PictureKind.Replace, true, "IMG_2041.jpg"),
+                    banner = PictureState(PictureKind.Remove, true),
+                ),
+            ),
+        )
+    },
+    Story("settings-profile-validation-error") {
+        Profile(
+            Load.Ready(
+                PROFILE.copy(
+                    draft = ProfileDraft("   ", "", ""),
+                    errors = mapOf(ProfileField.DisplayName to "Enter a display name."),
+                    dirty = true,
+                    changes = 1,
+                ),
+            ),
+        )
+    },
+    Story("settings-profile-saving") {
+        Profile(Load.Ready(PROFILE.copy(dirty = true, changes = 1, saving = true, uploading = "Uploading your avatar…")))
+    },
+    Story("settings-profile-save-failed") {
+        Profile(Load.Ready(PROFILE.copy(dirty = true, changes = 1, saveError = "Couldn't save your profile. Try again.")))
+    },
+    Story("settings-profile-picture-problem") {
+        Profile(Load.Ready(PROFILE.copy(avatarProblem = "Pick a JPEG, PNG, GIF or WebP image.", bannerProblem = "Pick an image of 10 MB or less.")))
+    },
+    Story("settings-profile-long-text") {
+        Profile(
+            Load.Ready(
+                PROFILE.copy(
+                    draft = ProfileDraft("A display name of exactly thirty-two", "S".repeat(128), "About me. ".repeat(50).take(500)),
+                ),
+            ),
+        )
+    },
+    Story("settings-profile-saved") {
+        Profile(Load.Ready(PROFILE.copy(notice = SettingsNotice("Profile saved", true))))
+    },
+)
