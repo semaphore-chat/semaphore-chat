@@ -70,7 +70,15 @@ import app.semaphorechat.android.kit.standOutFill
 object ComposerText {
     /** `semaphore_design::chat::submit_label(Send)`. */
     const val SEND = "Send message"
+    /** Send while editing: the edit is saved (Discord's checkmark). */
+    const val SAVE = "Save edit"
+    const val EDIT_PLACEHOLDER = "Edit message"
+    fun replyingTo(author: String) = "Replying to $author"
+    const val EDITING = "Editing message"
+    const val CANCEL_REPLY = "Cancel reply"
+    const val CANCEL_EDIT = "Cancel edit"
     const val FIELD_TAG = "composer-field"
+    const val BANNER_TAG = "composer-banner"
     fun placeholder(channel: String) = if (channel.isEmpty()) "Message" else "Message #$channel"
 }
 
@@ -97,6 +105,9 @@ fun ComposerField(
     focusRequester: FocusRequester? = null,
     /** The field gained or lost focus (the screen closes the emoji panel when it gains it). */
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    /** Send's picture and spoken name: a checkmark and "Save edit" while an edit is open. */
+    sendIcon: ImageVector = Icons.Send,
+    sendLabel: String = ComposerText.SEND,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -150,12 +161,49 @@ fun ComposerField(
             )
         }
         IconButton(
-            Icons.Send,
-            label = ComposerText.SEND,
+            sendIcon,
+            label = sendLabel,
             onClick = onSend,
             variant = if (canSend) IconButtonVariant.Primary else IconButtonVariant.Ghost,
             enabled = canSend,
         )
+    }
+}
+
+/**
+ * The bar above the field while a reply or an edit is open (the web's `ComposerBanner`, Discord's
+ * reply bar): an [icon], the [title] ("Replying to Ava", "Editing message"), the replied message's
+ * first line as [detail], and an X that ends the mode, spoken as [cancelLabel].
+ */
+@Composable
+fun ComposerBanner(
+    icon: ImageVector,
+    title: String,
+    detail: String?,
+    cancelLabel: String,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Radius.Field))
+            .background(Kit.palette.standOutFill(Kit.surface))
+            .padding(start = Tokens.Space.Md, end = Tokens.Space.Xs)
+            .testTag(ComposerText.BANNER_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        Icon(icon, size = IconSize.Sm)
+        Column(
+            Modifier.weight(1f).padding(vertical = Tokens.Space.Xs).semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+            },
+        ) {
+            Text(title, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+            detail?.takeIf { it.isNotBlank() }?.let { Text(it, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true) }
+        }
+        IconButton(Icons.X, label = cancelLabel, onClick = onCancel)
     }
 }
 

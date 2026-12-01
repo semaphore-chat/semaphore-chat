@@ -605,6 +605,12 @@ class ConversationStore(
         }
     }
 
+    /** Says [text] on the problem line above the composer (a refused edit). */
+    fun showProblem(text: String) = synchronized(lock) {
+        actionProblem = text
+        publish()
+    }
+
     fun dismissProblem() = synchronized(lock) {
         actionProblem = null
         publish()

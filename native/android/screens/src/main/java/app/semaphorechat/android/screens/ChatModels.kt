@@ -255,6 +255,17 @@ data class MentionSuggestion(
     val insertText: String,
 )
 
+/** What Send does: send a new message, send one as a reply, or save an edit. */
+sealed interface ComposerMode {
+    data object Normal : ComposerMode
+
+    /** Replying to [messageId]: [author] and the first [line] of its words, as they were when the reply started. */
+    data class Replying(val messageId: String, val author: String, val line: String) : ComposerMode
+
+    /** Editing the reader's own [messageId]. [allowBlank]: it has attachments, so its words may be emptied. */
+    data class Editing(val messageId: String, val allowBlank: Boolean = false) : ComposerMode
+}
+
 /** The composer beside its text: who may post, and the suggestions for the mention being typed. */
 data class ComposerModel(
     val access: ComposerAccess = ComposerAccess.Open,
@@ -265,6 +276,7 @@ data class ComposerModel(
     val canAttach: Boolean = true,
     /** Why the last pick was refused ("Maximum 10 files per message"), until the next pick or send. */
     val fileProblem: String? = null,
+    val mode: ComposerMode = ComposerMode.Normal,
 )
 
 /** The suggestion list's heading (`MentionDropdown`): what all of them are, or "Suggestions". */

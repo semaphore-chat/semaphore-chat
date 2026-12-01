@@ -447,13 +447,62 @@ describe('CommunityLeft (connected)', () => {
     expect(await screen.findByRole('link', { name: /^general\b/ })).toBeInTheDocument();
   });
 
-  it('no channels: the empty state, with no "Create channel" even for someone who may create one', async () => {
+  it('no channels: the empty state; someone who may create one gets the heading\'s "+", not a button in the list', async () => {
     mocks.permissions = new Set(['CREATE_CHANNEL', 'UPDATE_COMMUNITY']);
     serve({ channels: [] });
     renderLeft(null);
     expect(await screen.findByText(/No channels yet/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /create channel/i })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Create channel' })).toHaveLength(1);
     expect(screen.queryByRole('link', { name: /create channel/i })).toBeNull();
+  });
+});
+
+describe('CommunityLeft (managing channels, U3a part 2)', () => {
+  it('a plain member has no "+" and no gear', async () => {
+    serve();
+    renderLeft();
+    await screen.findByRole('link', { name: /^clips\b/ });
+    expect(screen.queryByRole('button', { name: 'Create channel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create voice room' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
+  });
+
+  it('CREATE_CHANNEL: the "+" on Channels opens Create channel on Text; the one on Voice rooms on Voice', async () => {
+    mocks.permissions = new Set(['CREATE_CHANNEL']);
+    serve();
+    const { user } = renderLeft();
+    await user.click(await screen.findByRole('button', { name: 'Create channel' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Create channel' });
+    expect(within(dialog).getByRole('radio', { name: /Text/ })).toBeChecked();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create channel' })).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Create voice room' }));
+    dialog = await screen.findByRole('dialog', { name: 'Create channel' });
+    expect(within(dialog).getByRole('radio', { name: /Voice/ })).toBeChecked();
+    expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
+  });
+
+  it('UPDATE_CHANNEL: a gear on each channel and room opens its editor; no "+" without CREATE_CHANNEL', async () => {
+    mocks.permissions = new Set(['UPDATE_CHANNEL']);
+    serve();
+    const { user } = renderLeft();
+    await user.click(await screen.findByRole('button', { name: 'Edit #clips' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit #clips' });
+    expect(within(dialog).getByRole('textbox', { name: /Channel name/ })).toHaveValue('clips');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit #clips' })).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Edit Squad Up' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit Squad Up' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create channel' })).toBeNull();
+  });
+
+  it('the gear is outside the row\'s link and out of the Tab order: the list stays one Tab stop', async () => {
+    mocks.permissions = new Set(['UPDATE_CHANNEL']);
+    serve();
+    renderLeft();
+    const gear = await screen.findByRole('button', { name: 'Edit #clips' });
+    expect(gear.closest('a')).toBeNull();
+    expect(gear).toHaveAttribute('tabindex', '-1');
   });
 });
 

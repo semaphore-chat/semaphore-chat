@@ -37,6 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -71,6 +76,7 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.chat.ComposerBanner
 import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
 import app.semaphorechat.android.kit.chat.ComposerText
@@ -216,6 +222,14 @@ class ChatActions(
     val onCannotReact: () -> Unit = {},
     /** The failed-action line was dismissed. */
     val onDismissProblem: () -> Unit = {},
+    /** Reply to a message: the composer shows the reply bar and sends with it. */
+    val onReply: (ChatMessage) -> Unit = {},
+    /** Edit the reader's own message in the composer. */
+    val onEdit: (ChatMessage) -> Unit = {},
+    /** Ends the composer's reply or edit (the bar's X, Back, Escape). */
+    val onCancelMode: () -> Unit = {},
+    /** An edit ended because its message is no longer in the list: the chat says so. */
+    val onEditEnded: () -> Unit = {},
 )
 
 /**
@@ -269,7 +283,8 @@ fun ChatScreen(
     var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
     val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
-    val actionModel = actionMessage?.let { messageActions(it, chat.rights) }
+    val canPost = composer.access == ComposerAccess.Open
+    val actionModel = actionMessage?.let { messageActions(it, chat.rights, canPost) }
     // The message went (deleted, or its window reset) or lost every action: close the sheet.
     val stale = actionKey != null && (actionMessage == null || actionModel == null)
     LaunchedEffect(stale) {
@@ -281,6 +296,17 @@ fun ChatScreen(
     // The same for the picker: its message went, or the reader may no longer react to it.
     val reactStale = reactKey != null && (reactMessage?.id == null || !chat.rights.canReact || emoji == null)
     LaunchedEffect(reactStale) { if (reactStale) reactKey = null }
+    // The message being edited went (deleted, removed, its window reset): the edit ends, and the
+    // chat says why on its problem line.
+    val editing = composer.mode as? ComposerMode.Editing
+    val editGone = editing != null && chat.face == ChatFace.Ready &&
+        chat.messages.none { it.id == editing.messageId && !it.removed }
+    LaunchedEffect(editGone) {
+        if (editGone) {
+            actions.onCancelMode()
+            actions.onEditEnded()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -325,10 +351,11 @@ fun ChatScreen(
                 emojiOpen = emojiPanel,
                 onEmojiOpenChange = { emojiPanel = it },
             ) {
+                val saving = composer.mode is ComposerMode.Editing
                 actions.onSend()
                 // What was sent lands at the bottom: go there, as Discord does. From history the
-                // store brings the newest rows back before it sends.
-                scope.launch { listState.scrollToItem(0) }
+                // store brings the newest rows back before it sends. A saved edit stays where it is.
+                if (!saving) scope.launch { listState.scrollToItem(0) }
             }
         }
     }
@@ -431,10 +458,38 @@ private fun ComposerArea(
             if (restore) fieldFocus.requestFocus()
         }
     }
-    // Back closes the panel before it leaves the screen.
+    val mode = composer.mode
+    // A reply or edit just started (not one kept from before): the field takes focus, keyboard up.
+    var lastMode by remember { mutableStateOf(mode) }
+    LaunchedEffect(mode) {
+        if (mode != lastMode && mode != ComposerMode.Normal && composer.access == ComposerAccess.Open) {
+            runCatching { fieldFocus.requestFocus() }
+            keyboard?.show()
+        }
+        lastMode = mode
+    }
+    // Back: a sheet first (composed after this), then the emoji panel, then the reply or edit,
+    // then the screen. Handlers registered later win, so the mode's goes in before the panel's.
+    BackHandler(enabled = mode != ComposerMode.Normal && composer.access == ComposerAccess.Open) { actions.onCancelMode() }
     BackHandler(enabled = emojiOpen) { onEmojiOpenChange(false) }
     Column(
-        Modifier.fillMaxWidth().padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm),
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm)
+            // Escape: the emoji panel first, then the reply or edit. Here, not on the field: the
+            // panel's search has the focus while it is open, and the field closes the panel when it
+            // takes focus, so the field never sees Escape with the panel up.
+            .onPreviewKeyEvent { event ->
+                if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    when {
+                        emojiOpen -> { onEmojiOpenChange(false); true }
+                        mode != ComposerMode.Normal -> { actions.onCancelMode(); true }
+                        else -> false
+                    }
+                }
+            },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         when (val access = composer.access) {
@@ -479,19 +534,40 @@ private fun ComposerArea(
                         }
                     }
                 }
+                when (mode) {
+                    is ComposerMode.Replying -> ComposerBanner(
+                        Icons.Reply,
+                        ComposerText.replyingTo(mode.author),
+                        mode.line,
+                        ComposerText.CANCEL_REPLY,
+                        onCancel = actions.onCancelMode,
+                    )
+                    is ComposerMode.Editing -> ComposerBanner(
+                        Icons.Pencil,
+                        ComposerText.EDITING,
+                        null,
+                        ComposerText.CANCEL_EDIT,
+                        onCancel = actions.onCancelMode,
+                    )
+                    ComposerMode.Normal -> Unit
+                }
                 composer.fileProblem?.let {
                     Text(it, variant = TextVariant.Small, tone = TextTone.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 ComposerField(
                     value = draft,
                     onValueChange = actions.onDraftChange,
-                    placeholder = ComposerText.placeholder(channel),
+                    placeholder = if (mode is ComposerMode.Editing) ComposerText.EDIT_PLACEHOLDER else ComposerText.placeholder(channel),
                     // The keyboard is up when it takes room at the bottom (`isImeVisible` reads true
                     // where no insets are dispatched at all, as under Robolectric).
                     maxLines = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) ComposerCaps.KEYBOARD_ROWS else ComposerCaps.PHONE_ROWS,
-                    canSend = ready && (draft.text.isNotBlank() || composer.files.isNotEmpty()),
+                    canSend = ready && when (mode) {
+                        is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
+                        else -> draft.text.isNotBlank() || composer.files.isNotEmpty()
+                    },
                     onSend = onSend,
-                    onAttach = onAttach.takeIf { composer.canAttach },
+                    // An edit can't add files.
+                    onAttach = onAttach.takeIf { composer.canAttach && mode !is ComposerMode.Editing },
                     onEmoji = emoji?.let {
                         {
                             if (!emojiOpen) {
@@ -504,6 +580,8 @@ private fun ComposerArea(
                     },
                     emojiOpen = emojiOpen,
                     focusRequester = fieldFocus,
+                    sendIcon = if (mode is ComposerMode.Editing) Icons.Check else Icons.Send,
+                    sendLabel = if (mode is ComposerMode.Editing) ComposerText.SAVE else ComposerText.SEND,
                     // Tapping the field swaps the panel for the keyboard.
                     onFocusChanged = { focused ->
                         if (focused) {

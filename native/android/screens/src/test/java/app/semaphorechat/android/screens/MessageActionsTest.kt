@@ -57,6 +57,27 @@ class MessageActionsTest {
     }
 
     @Test
+    fun replyIsForAnySentMessageAndEditForYourOwnWhileYouMayPost() {
+        val theirs = messageActions(message(), channel)!!
+        assertTrue(theirs.canReply)
+        assertFalse("only the author edits", theirs.canEdit)
+        val mine = messageActions(message(mine = true), channel)!!
+        assertTrue(mine.canReply && mine.canEdit)
+        assertTrue("in a DM too", messageActions(message(mine = true), dm)!!.canEdit)
+        // Nothing to reply with or edit in while the reader can't post (read-only, timed out).
+        val blocked = messageActions(message(mine = true), channel, canPost = false)!!
+        assertFalse(blocked.canReply)
+        assertFalse(blocked.canEdit)
+        assertTrue("copy stays", blocked.canCopy)
+        // Not on a send still on its way or failed (no id the server knows), nor a removed one.
+        val pending = messageActions(message(mine = true, id = null, state = MessageState.Pending), channel)
+        assertTrue(pending == null || (!pending.canReply && !pending.canEdit))
+        val failed = messageActions(message(mine = true, state = MessageState.Failed("x")), channel)
+        assertTrue(failed == null || (!failed.canReply && !failed.canEdit))
+        assertNull(messageActions(message(mine = true, removed = true), channel))
+    }
+
+    @Test
     fun reactingFollowsTheChannelsPermission() {
         assertTrue(messageActions(message(), channel)!!.canReact)
         // A read-only channel or a timeout: copy stays, reacting goes.
@@ -100,8 +121,9 @@ class MessageActionsTest {
 
     @Test
     fun nothingToOfferGivesNoModel() {
-        // Someone else's wordless message, no reactions, in a read-only channel, no rights.
-        assertNull(messageActions(message(copy = ""), MessageRights(canReact = false)))
+        // Someone else's wordless message, no reactions, in a read-only channel (no posting, so no
+        // Reply either), no rights.
+        assertNull(messageActions(message(copy = ""), MessageRights(canReact = false), canPost = false))
     }
 
     @Test

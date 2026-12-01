@@ -808,6 +808,13 @@ private fun ConversationChat(
             onHidePeople = chat::hidePeople,
             onCannotReact = chat::cannotReact,
             onDismissProblem = chat::dismissProblem,
+            onReply = { message -> message.id?.let { composer.reply(it, message.author, message.copyText) } },
+            onEdit = { message ->
+                val id = message.id
+                if (id != null && !composer.startEdit(id, message.attachments.isNotEmpty())) chat.showProblem(MessageActionText.COULDNT_EDIT)
+            },
+            onCancelMode = composer::cancelMode,
+            onEditEnded = { chat.showProblem(MessageActionText.EDIT_GONE) },
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
