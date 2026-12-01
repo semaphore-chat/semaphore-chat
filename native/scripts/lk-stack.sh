@@ -63,7 +63,7 @@ up() {
 down() { docker rm -f "$NAME" "$NAME-demo" >/dev/null 2>&1 || true; }
 
 # A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
-# microphone and keeps the room, and the five-minute tone outlasts a device test.
+# microphone and keeps the room, and the 30-minute tone outlasts the whole device-test run.
 join-demo() {
   local room="${1:?room}" who="${2:-demo}"
   docker rm -f "$NAME-demo" >/dev/null 2>&1 || true
