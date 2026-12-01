@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.kit.stories.storyEmojiData
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
@@ -63,15 +64,20 @@ private fun Chat(
     actionsFor: Long? = null,
     confirming: Boolean = false,
     moreHook: Boolean = false,
+    reactFor: Long? = null,
+    panel: Boolean = false,
 ) {
     WithImages {
         ChatScreen(
             header,
             chat,
             FORMAT,
-            if (moreHook) ChatActions(onMoreReactions = {}) else ChatActions(),
+            ChatActions(),
             initialActionsFor = actionsFor,
             initialConfirming = confirming,
+            emoji = if (moreHook || reactFor != null || panel) storyEmojiData() else null,
+            initialReactFor = reactFor,
+            initialEmojiPanel = panel,
         )
     }
 }
@@ -127,6 +133,42 @@ val ACTION_STORIES: List<Story> = listOf(
     Story("screen-actions-delete-confirm") { Chat(ready(THREAD), actionsFor = 2, confirming = true) },
     Story("screen-actions-delete-replies") {
         Chat(ready(THREAD.map { if (it.key == 2L) it.copy(replyCount = 3) else it }), actionsFor = 2, confirming = true)
+    },
+    // The emoji picker (D10 PR 5): "More reactions" as a sheet, and the composer's panel under the field.
+    Story("screen-emoji-reaction-sheet") { Chat(ready(THREAD), reactFor = 1) },
+    Story("screen-emoji-composer-panel") { Chat(ready(THREAD), panel = true) },
+    // Community emoji reactions drawn as their images (and one that can't be), in the chips.
+    Story("screen-reactions-custom") {
+        Chat(
+            ready(
+                listOf(
+                    THREAD[0].copy(
+                        reactions = listOf(
+                            reaction("👍", 3),
+                            reaction("❓", 14, mine = true, key = "custom:e1", label = "party_parrot").copy(customFileId = "emoji-1"),
+                            reaction("❓", 2, key = "custom:e2", label = "ship_it").copy(customFileId = "emoji-2"),
+                            reaction("❓", 1, key = "custom:e9", label = "Custom emoji"),
+                        ),
+                    ),
+                    THREAD[1],
+                    THREAD[2],
+                ),
+            ),
+        )
+    },
+    Story("screen-reaction-people-custom") {
+        Chat(
+            ready(
+                THREAD,
+                people = ReactionPeopleModel(
+                    "m1",
+                    listOf(
+                        ReactionPeopleGroup("custom:e1", "❓", "party_parrot", 14, listOf(ReactionPerson("u-me", "You"), ReactionPerson("u-sam", "Sam")), more = 12, customFileId = "emoji-1"),
+                        ReactionPeopleGroup("👍", "👍", "thumbs up", 3, listOf(ReactionPerson("u-noor", "Noor")), more = 2),
+                    ),
+                ),
+            ),
+        )
     },
     Story("screen-reaction-people") { Chat(ready(THREAD, people = PEOPLE)) },
     Story("screen-actions-problem") { Chat(ready(THREAD, problem = "Couldn't delete the message. Try again.")) },

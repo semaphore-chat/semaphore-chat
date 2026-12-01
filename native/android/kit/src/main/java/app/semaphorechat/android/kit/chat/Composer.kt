@@ -30,6 +30,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +90,13 @@ fun ComposerField(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
     onAttach: (() -> Unit)? = null,
+    /** With it, an emoji button before Send opens the picker; [emojiOpen] says it is open (the button is then on, and closes it). */
+    onEmoji: (() -> Unit)? = null,
+    emojiOpen: Boolean = false,
+    /** With it, the caller moves focus here (back from the emoji panel). */
+    focusRequester: FocusRequester? = null,
+    /** The field gained or lost focus (the screen closes the emoji panel when it gains it). */
+    onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -123,7 +133,20 @@ fun ComposerField(
                     imeAction = ImeAction.Default,
                 ),
                 interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth().testTag(ComposerText.FIELD_TAG).semantics { contentDescription = placeholder },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
+                    .testTag(ComposerText.FIELD_TAG)
+                    .semantics { contentDescription = placeholder },
+            )
+        }
+        onEmoji?.let {
+            IconButton(
+                Icons.Smile,
+                label = EmojiPickerText.ADD_EMOJI,
+                onClick = it,
+                selected = emojiOpen,
             )
         }
         IconButton(

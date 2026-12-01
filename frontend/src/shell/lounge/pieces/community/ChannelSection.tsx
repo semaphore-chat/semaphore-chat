@@ -9,7 +9,7 @@
  * Rows are memoised: an unread change re-renders the row it touched, a presence or voice event none.
  */
 import { memo, useCallback, useMemo, useRef, type JSX } from 'react';
-import { Badge, Icon, ListRow, LoadState, Skeleton, Stack, Text, useListFocus, type LoadController, type RowFocus } from '../../../../kit';
+import { Badge, Icon, IconButton, ListRow, LoadState, Skeleton, Stack, Text, useListFocus, type LoadController, type RowFocus } from '../../../../kit';
 import { LOUNGE_ROW_ATTRIBUTE } from '../../../routeMemory';
 import { sameRowFocus } from '../sameRowFocus';
 import { channelTrailingLabel } from './lines';
@@ -41,6 +41,10 @@ export interface ChannelSectionProps {
    * so a slow phone shows the tap was taken.
    */
   busyId?: string | null;
+  /** "+" on the heading: create a channel (`CREATE_CHANNEL`). Absent: no "+". */
+  onCreate?(): void;
+  /** A gear on each row, on hover or focus (Discord's): edit the channel (`UPDATE_CHANNEL`). Absent: no gear. Keep it stable. */
+  onEdit?(id: string): void;
 }
 
 const SKELETON_ROWS = 6;
@@ -62,9 +66,10 @@ interface ChannelRowProps {
   focus: RowFocus;
   marker: (element: HTMLElement | null) => void;
   busy?: boolean;
+  onEdit?(id: string): void;
 }
 
-function ChannelRowView({ channel, selected, href, focus, marker, busy = false }: ChannelRowProps): JSX.Element {
+function ChannelRowView({ channel, selected, href, focus, marker, busy = false, onEdit }: ChannelRowProps): JSX.Element {
   // The classic rule: the channel you are in shows neither unread nor mentions.
   const mentions = selected ? 0 : channel.mentions;
   const icon = channel.announcement ? 'Megaphone' : channel.isPrivate ? 'Lock' : 'Hash';
@@ -78,6 +83,7 @@ function ChannelRowView({ channel, selected, href, focus, marker, busy = false }
       leading={<Icon name={icon} />}
       trailing={mentions > 0 ? <Badge count={mentions} tone="accent" label={mentions === 1 ? '1 mention' : `${mentions} mentions`} /> : undefined}
       trailingLabel={channelTrailingLabel(channel, mentions)}
+      hoverTrailing={onEdit && <IconButton icon="Settings" label={`Edit #${channel.name}`} size="sm" onClick={() => onEdit(channel.id)} />}
       focus={focus}
       busy={busy}
     />
@@ -93,8 +99,27 @@ export const ChannelRow = memo(
     a.href === b.href &&
     a.marker === b.marker &&
     a.busy === b.busy &&
+    a.onEdit === b.onEdit &&
     sameRowFocus(a.focus, b.focus),
 );
+
+/** A section's heading in the left island, with a "+" at its end for someone who may create there. */
+export function SectionTitle({ title, onCreate, createLabel }: { title: string; onCreate?: () => void; createLabel: string }): JSX.Element {
+  const heading = (
+    <Text variant="section" tone="secondary" as="h2">
+      {title}
+    </Text>
+  );
+  if (onCreate === undefined) return heading;
+  return (
+    <Stack direction="row" gap="xs">
+      <Stack gap="xs" fill>
+        {heading}
+      </Stack>
+      <IconButton icon="Plus" label={createLabel} size="sm" onClick={onCreate} />
+    </Stack>
+  );
+}
 
 /** Marks a row's link for RouteFocus (`data-lounge-row`), one stable ref per id. */
 function useRowMarkers(): (id: string) => (element: HTMLElement | null) => void {
@@ -117,6 +142,8 @@ export function ChannelSection({
   state,
   hasRooms = false,
   busyId = null,
+  onCreate,
+  onEdit,
 }: ChannelSectionProps): JSX.Element {
   const rows = useMemo(() => channels.map((channel) => ({ id: channel.id, label: channel.name, disabled: false })), [channels]);
   const list = useListFocus({ rows, selected: selectedId, onSelect: onActivate });
@@ -124,9 +151,7 @@ export function ChannelSection({
 
   return (
     <Stack gap="xs">
-      <Text variant="section" tone="secondary" as="h2">
-        Channels
-      </Text>
+      <SectionTitle title="Channels" onCreate={onCreate} createLabel="Create channel" />
       <LoadState
         state={state}
         label="Channels"
@@ -148,6 +173,7 @@ export function ChannelSection({
               focus={list.rowFocus(channel.id)}
               marker={marker(channel.id)}
               busy={channel.id === busyId}
+              onEdit={onEdit}
             />
           ))}
         </div>

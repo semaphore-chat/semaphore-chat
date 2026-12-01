@@ -100,6 +100,8 @@ fun ReactionChip(
     unavailable: Boolean = false,
     onShowPeople: (() -> Unit)? = null,
     onUnavailable: (() -> Unit)? = null,
+    /** A community emoji's image (its file id): drawn in place of [emoji], which stands in if it won't load. */
+    customFileId: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -143,7 +145,11 @@ fun ReactionChip(
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicText(emoji, style = type.copy(fontSize = Tokens.Icon.Md.value.sp, fontWeight = FontWeight.Normal))
+            if (customFileId != null) {
+                EmojiImage(customFileId, Tokens.Icon.Md, fallback = emoji)
+            } else {
+                BasicText(emoji, style = type.copy(fontSize = Tokens.Icon.Md.value.sp, fontWeight = FontWeight.Normal))
+            }
             BasicText(ReactionText.drawn(count), style = type)
         }
     }

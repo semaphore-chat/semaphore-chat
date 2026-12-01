@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -145,8 +146,9 @@ fun sampleSize(width: Int, height: Int, maxSide: Int): Int {
  * The tiles' pictures, through core's `file` (the session's auth and refresh). Decoded pictures
  * are kept in a memory cache bounded by their bytes; nothing is written to disk. A picture that
  * isn't an image, is too big by desktop's rules, or fails to fetch is [ImageLoad.Failed], and the
- * tile draws its file row instead; a failure is forgotten, so the next draw tries again. At most
- * [PARALLEL] fetches and decodes run at once.
+ * tile draws its file row instead. A failure is remembered for [FAILED_TTL_MS], so scrolling back
+ * over a broken picture does not fetch it again, and forgotten after it, so the next draw tries
+ * again. At most [PARALLEL] fetches and decodes run at once.
  */
 class AttachmentLoader(
     /** The file's bytes, or its small copy: core's `file`, or a test's. */
@@ -154,9 +156,13 @@ class AttachmentLoader(
     private val scope: CoroutineScope,
     /** Pixels on the longer side a decoded picture needs at most (a 320 dp box on this screen). */
     private val maxSide: Int,
+    /** The clock the failure cache reads, in milliseconds: a test's own. */
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
 ) : AttachmentImages {
     private val lock = Any()
     private val flows = HashMap<Pair<String, Boolean>, MutableStateFlow<ImageLoad>>()
+    /** When each key last failed: the negative cache, so a broken picture is not refetched. */
+    private val failures = HashMap<Pair<String, Boolean>, Long>()
     private val gate = Semaphore(PARALLEL)
     private val decoded = object : LruCache<Pair<String, Boolean>, ImageBitmap>(cacheBytes()) {
         override fun sizeOf(key: Pair<String, Boolean>, value: ImageBitmap) = value.width * value.height * 4
@@ -173,6 +179,13 @@ class AttachmentLoader(
         val key = fileId to thumbnail
         synchronized(lock) {
             flows[key]?.let { return it }
+            // A failure less than a minute old stands: scrolling back over a broken picture costs
+            // no fetch. An older one is forgotten and the picture tried again.
+            val failedAt = failures[key]
+            if (failedAt != null) {
+                if (now() - failedAt < FAILED_TTL_MS) return MutableStateFlow(ImageLoad.Failed)
+                failures.remove(key)
+            }
             // What the message says the file is: a full picture over the decode limits costs nothing
             // to refuse. A thumbnail is small whatever the file is.
             if (!thumbnail && sizeBytes != null && sizeBytes > MAX_IMAGE_BYTES) {
@@ -223,23 +236,29 @@ class AttachmentLoader(
 
     private fun stale(started: Int): Boolean = synchronized(lock) { generation != started }
 
-    /** Forgets the failure, so the next draw of the tile fetches again. */
+    /** Remembers the failure for [FAILED_TTL_MS], so the tile's next draw is served from it. */
     private fun failed(key: Pair<String, Boolean>): ImageLoad {
-        synchronized(lock) { flows.remove(key) }
+        synchronized(lock) {
+            flows.remove(key)
+            failures[key] = now()
+        }
         return ImageLoad.Failed
     }
 
-    /** The session ended: forget every picture, which was another account's. */
+    /** The session ended: forget every picture, which was another account's, and every failure. */
     fun clear() {
         synchronized(lock) {
             generation++
             flows.clear()
+            failures.clear()
         }
         decoded.evictAll()
     }
 
     private companion object {
         const val PARALLEL = 4
+        /** How long a failed picture is served from the negative cache instead of fetched again. */
+        const val FAILED_TTL_MS = 60_000L
 
         /** An eighth of the heap, as Android's guidance for a bitmap cache suggests. */
         fun cacheBytes(): Int = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

@@ -21,6 +21,7 @@ import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.STORY_THEMES
+import app.semaphorechat.android.kit.stories.storyEmojiData
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,8 +74,8 @@ class MessageActionsSheetTest {
                             onPin = { calls.pinned += it },
                             onShowPeople = { id, first -> calls.people += id to first },
                             onCannotReact = { calls.cannotReact++ },
-                            onMoreReactions = if (more) ({}) else null,
                         ),
+                        emoji = if (more) storyEmojiData() else null,
                     )
                 }
             }
@@ -231,7 +232,7 @@ class MessageActionsSheetTest {
     }
 
     @Test
-    fun moreReactionsIsAHookShownOnlyWhenGiven() {
+    fun moreReactionsIsDrawnOnlyWithEmojiData() {
         show(ready(message(1, "hook", mine = false)), Calls())
         rule.onNodeWithText("hook").performTouchInput { longClick() }
         rule.onNodeWithContentDescription(MessageActionText.MORE_REACTIONS).assertDoesNotExist()

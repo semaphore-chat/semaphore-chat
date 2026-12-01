@@ -229,9 +229,9 @@ describe('Community settings: the nav', () => {
   });
 
   it('a visible section the new shell has not converted opens the classic page on its tab', async () => {
-    communityActions = ['CREATE_CHANNEL'];
-    renderAt('/community/c-1/settings/channels');
-    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=channels'));
+    communityActions = ['UPDATE_ROLE'];
+    renderAt('/community/c-1/settings/roles');
+    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=roles'));
   });
 
   it('with nothing to manage it says so, with Back', async () => {

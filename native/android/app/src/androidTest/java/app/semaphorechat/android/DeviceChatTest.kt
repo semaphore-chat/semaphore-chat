@@ -222,6 +222,40 @@ class DeviceChatTest {
     }
 
     @Test
+    fun moreReactionsOpensThePickerAndAPickReacts() {
+        val server = argument("server")
+        val channel = argument("channel")
+        val author = argument("author")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        postAs(server, channel, author, "pick a reaction for this")
+        waitFor(hasText("pick a reaction for this"), DeviceSignIn.timeoutMs)
+
+        // Long press, then "More reactions": the picker sheet, with the search field on top.
+        compose.onNode(hasText("pick a reaction for this")).performTouchInput { longClick() }
+        waitFor(hasContentDescription("More reactions"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("More reactions")).performClick()
+        waitFor(hasContentDescription("Search emoji"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("Search emoji")).performTextInput("thumbs up")
+        // "thumbs up" is in more than one category: any of them reacts.
+        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction())[0].performClick()
+
+        // The picker closed, and the chip is the reader's own.
+        val chip = hasContentDescription("thumbs up reaction, 1")
+        waitFor(chip, DeviceSignIn.timeoutMs)
+        compose.onAllNodes(hasContentDescription("Search emoji")).assertCountEquals(0)
+        compose.onNode(chip).assertIsOn()
+        closeAndAwaitDetach(scenario)
+        runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    @Test
     fun aSentMessageIsConfirmedAndAFailedOneSaysNotSentAndRetrySendsIt() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
