@@ -5,7 +5,7 @@ use super::{MemberSummary, RoomPerson};
 use crate::shell::MemberRow;
 use semaphore_core::model::{ChannelKind, ChannelRow, CommunityRow};
 use semaphore_design::LoungeIcon;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The dock's name, and its "All communities" button's and the sheet's title.
 pub const DOCK_LABEL: &str = "Communities";
@@ -86,13 +86,13 @@ pub fn inbox_count(dm_unread: u32, communities: &[CommunityRow]) -> u32 {
     })
 }
 
-/// "9 around"; none when no source knows the number.
+/// "9 online" (the people online, shown under "Who's around"); none when no source knows the number.
 pub fn around_line(count: Option<u32>) -> Option<String> {
-    count.map(|count| format!("{} around", grouped(count)))
+    count.map(|count| format!("{} online", grouped(count)))
 }
 
 /// The header's members button (while the members are not beside the list): its visible words
-/// and its name. "12 around" / "12 around, show members"; with no count "Members" for both.
+/// and its name. "12 online" / "12 online, show members"; with no count "Members" for both.
 pub fn members_button_text(count: Option<u32>) -> (String, String) {
     match around_line(count) {
         Some(line) => (line.clone(), format!("{line}, show members")),
@@ -233,22 +233,35 @@ pub fn member_line(member: &MemberSummary) -> Option<String> {
     member.in_room.as_ref().map(|room| format!("In {room}"))
 }
 
-/// The members island's three groups.
+/// One group of the members island.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberGroup {
+    /// A role's name as written, or "Online" / "Offline". The island adds the count.
+    pub title: String,
+    pub members: Vec<MemberSummary>,
+}
+
+/// The members island's groups, Discord's way, empty ones left out: one per role (its online
+/// members, in the roles' order), then Online (online, no role), then Offline (everyone offline,
+/// role or not).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberGroups {
-    /// Members with a hoisted role, highest role first.
-    pub hosts: Vec<MemberSummary>,
-    /// Online, without one.
-    pub around: Vec<MemberSummary>,
-    /// Offline, without one.
-    pub away: Vec<MemberSummary>,
+    pub groups: Vec<MemberGroup>,
 }
 
 impl MemberGroups {
-    /// Online members, hosts included.
+    /// Online members, in every group.
     pub fn online(&self) -> u32 {
-        let hosts = self.hosts.iter().filter(|member| member.online).count();
-        (hosts + self.around.len()) as u32
+        self.groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .filter(|member| member.online)
+            .count() as u32
+    }
+
+    /// Every member listed, in order.
+    pub fn members(&self) -> impl Iterator<Item = &MemberSummary> {
+        self.groups.iter().flat_map(|group| &group.members)
     }
 }
 
@@ -262,8 +275,8 @@ fn shown_name(row: &MemberRow) -> String {
         .to_owned()
 }
 
-/// Groups the shell's member rows for the island: hosts by role position (highest first), then
-/// by name; Around and Away by name. "In <room>" comes from the community's voice channels.
+/// Groups the shell's member rows for the island: `group_summaries` over each row's display role.
+/// "In <room>" comes from the community's voice channels.
 pub fn group_members(rows: &[MemberRow], channels: &[ChannelRow]) -> MemberGroups {
     let room_of = |user_id: &str| {
         channels
@@ -272,9 +285,7 @@ pub fn group_members(rows: &[MemberRow], channels: &[ChannelRow]) -> MemberGroup
             .find(|channel| channel.voice_users.iter().any(|user| user.id == user_id))
             .map(|channel| channel.name.clone())
     };
-    let mut hosts: Vec<(i32, MemberSummary)> = Vec::new();
-    let mut groups = MemberGroups::default();
-    for row in rows {
+    group_summaries(rows.iter().map(|row| {
         let summary = MemberSummary {
             id: row.user.id.clone(),
             name: shown_name(row),
@@ -284,22 +295,58 @@ pub fn group_members(rows: &[MemberRow], channels: &[ChannelRow]) -> MemberGroup
             status: row.status.clone(),
             in_room: room_of(&row.user.id),
         };
-        match &row.display_role {
-            Some((_, position)) => hosts.push((*position, summary)),
-            None if row.online => groups.around.push(summary),
-            None => groups.away.push(summary),
-        }
-    }
-    let by_name =
-        |a: &MemberSummary, b: &MemberSummary| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    hosts.sort_by(|(pa, a), (pb, b)| pb.cmp(pa).then_with(|| by_name(a, b)));
-    groups.hosts = hosts.into_iter().map(|(_, member)| member).collect();
-    groups.around.sort_by(by_name);
-    groups.away.sort_by(by_name);
-    groups
+        (
+            summary,
+            row.display_role.as_ref().map(|(_, position)| *position),
+        )
+    }))
 }
 
-/// The community's "N around": only when the list holds every member (core has no community-wide
+/// Discord's groups from members and their display role's position (`summary.role` is its name):
+/// a group per role (named as the role is, by position, lower first, then by name), holding its
+/// **online** members; "Online" for the online members without a role; "Offline" for every offline
+/// member, role or not. Each group by name, case-insensitively; empty ones are left out.
+pub fn group_summaries(
+    members: impl IntoIterator<Item = (MemberSummary, Option<i32>)>,
+) -> MemberGroups {
+    // (position, role name) -> its online members.
+    let mut roles: BTreeMap<(i32, String), Vec<MemberSummary>> = BTreeMap::new();
+    let (mut online, mut offline) = (Vec::new(), Vec::new());
+    for (summary, position) in members {
+        match (&summary.role, position) {
+            _ if !summary.online => offline.push(summary),
+            (Some(name), Some(position)) => roles
+                .entry((position, name.clone()))
+                .or_default()
+                .push(summary),
+            _ => online.push(summary),
+        }
+    }
+    let by_name = |members: &mut Vec<MemberSummary>| {
+        members.sort_by_cached_key(|member| member.name.to_lowercase());
+    };
+    let mut groups: Vec<MemberGroup> = roles
+        .into_iter()
+        .map(|((_, title), mut members)| {
+            by_name(&mut members);
+            MemberGroup { title, members }
+        })
+        .collect();
+    by_name(&mut online);
+    by_name(&mut offline);
+    groups.push(MemberGroup {
+        title: "Online".into(),
+        members: online,
+    });
+    groups.push(MemberGroup {
+        title: "Offline".into(),
+        members: offline,
+    });
+    groups.retain(|group| !group.members.is_empty());
+    MemberGroups { groups }
+}
+
+/// The community's "N online": only when the list holds every member (core has no community-wide
 /// online count, the web's presence endpoint); none otherwise.
 pub fn around_count(groups: &MemberGroups, truncated: bool) -> Option<u32> {
     (!truncated).then(|| groups.online())

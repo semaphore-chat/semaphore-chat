@@ -694,7 +694,7 @@ Four rules came with them:
   is noted by the app shell, so "Open call view" never needs the list.
 - **Right content needs a way in on a phone.** A phone screen whose descriptor
   has right content (the members) gives a control that opens it: the community
-  header's "N around" (`useScreenChrome().setRightOpen(true)`), plain text only
+  header's "N online" (`useScreenChrome().setRightOpen(true)`), plain text only
   while the members island is beside the list at wide. The kit Sheet returns
   focus to that control when it closes.
 
@@ -702,6 +702,21 @@ Moving between two screens of the same template keeps the dock, the left island
 (its scroll and focus), the members and the call bar mounted. Only the centre
 changes. Every screen still names its template in its pull request (see "The
 rule").
+
+**The members island ("Who's around").** Grouped the way Discord does, on the web
+(`MembersIsland`) and in the native client (`members_island.rs`) alike. One group
+for each role a member can show, titled with the role's name as written and
+in the roles' order (a lower position first), holding that role's **online**
+members: "Admin — 3". Then "Online — N", the online members with no role. Then
+"Offline — N", every offline member, role or not (the row still shows the role
+pill). A member is listed under the highest role they show, once. Each group is
+sorted by display name, ignoring case, and an empty group is not drawn. Group
+titles are headings. An offline row is greyed: its avatar is drawn at half
+opacity and its name takes `textDim`, the ink made for offline states, which keeps
+4.5:1 on the island (the name is not faded with an alpha, which would drop it
+under 4.5:1). Its accessible name says "offline" and keeps the last-seen line
+on the web. The header's count reads "N online" and shows only when a source
+knows the whole community's number.
 
 **Test fixtures.** A path under `/__lounge` is a hidden fixture, never a real
 route: with the new design off it is the old shell's "Page not found". The

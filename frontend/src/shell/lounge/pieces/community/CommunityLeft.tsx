@@ -4,10 +4,10 @@
  * `UserCardConnected` in ThreeIslands' `leftFooter` at compact and wide). The frame gives it the route's ids (no `useParams` in a piece).
  *
  * Data: `useCommunity`, `useCommunitySettingsAccess` (the menu), `useCommunityPresence` (the header's
- * "N around", no number while it is unknown), `useCommunityChannels` (only the server's
+ * "N online", no number while it is unknown), `useCommunityChannels` (only the server's
  * filtered list), `useUnreadSummary`, a `VoiceRoomCardConnected` per room.
  *
- * The header's "N around" opens the frame's members (`useScreenChrome`) while they are not beside the list. A
+ * The header's "N online" opens the frame's members (`useScreenChrome`) while they are not beside the list. A
  * tapped channel row is busy until its screen (the old shell's chat) takes over. The community is remembered for
  * the classic Home tab (`utils/lastCommunity`).
  */

@@ -4,7 +4,7 @@
 //! the UI review's phone, tablet and desktop sizes show the three width ranges. The dock's All
 //! button, the members button and the header's menu work.
 
-use super::lines::{CallStatus, MemberGroups, Mic};
+use super::lines::{CallStatus, MemberGroups, Mic, group_summaries};
 use super::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityLeft,
     CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, MemberSummary,
@@ -264,83 +264,106 @@ fn away(id: &str, name: &str) -> MemberSummary {
     }
 }
 
-fn mockup_members() -> MemberGroups {
-    MemberGroups {
-        hosts: vec![
-            with(
-                member("u-samira", "Samira"),
-                Some("admin"),
-                Some("keeping the server warm"),
-                None,
-            ),
-            with(
-                member("u-dropbear", "dropbear"),
-                Some("mod"),
-                Some("back at 9"),
-                Some("Squad Up"),
-            ),
-            with(
-                member("u-gracie", "gracie"),
-                Some("mod"),
-                Some("work tomorrow"),
-                None,
-            ),
-        ],
-        around: vec![
-            with(
-                member("u-aiko", "aiko"),
-                None,
-                Some("needs her headset back"),
-                None,
-            ),
-            with(member(YOU, "alexk"), None, None, Some("Squad Up")),
-            with(
-                member("u-chlo", "chlo"),
-                None,
-                Some("listening to lo-fi"),
-                None,
-            ),
-            with(member("u-kwam3", "kwam3"), None, None, Some("AFK")),
-            with(
-                member("u-pri", "pri"),
-                None,
-                Some("downloading 40gb update"),
-                Some("Squad Up"),
-            ),
-            with(
-                member("u-tomatillo", "tomatillo"),
-                None,
-                Some("playing Deep Rock"),
-                None,
-            ),
-        ],
-        away: vec![
-            away("u-diego", "Diego"),
-            away("u-noahbody", "noahbody"),
-            away("u-zara", "zara"),
-        ],
+/// A lower position ranks higher; a role the stories don't know sorts last.
+fn role_position(role: &str) -> i32 {
+    match role {
+        "Admin" => 0,
+        "Moderators" => 1,
+        "Event hosts" => 2,
+        _ => 9,
     }
 }
 
-/// `count` members: a few hosts, a third around, the rest away.
+/// Members as the island lists them: `group_summaries` over their roles.
+fn grouped(members: Vec<MemberSummary>) -> MemberGroups {
+    group_summaries(members.into_iter().map(|member| {
+        let position = member.role.as_deref().map(role_position);
+        (member, position)
+    }))
+}
+
+fn mockup_people() -> Vec<MemberSummary> {
+    vec![
+        with(
+            member("u-samira", "Samira"),
+            Some("Admin"),
+            Some("keeping the server warm"),
+            None,
+        ),
+        with(
+            member("u-dropbear", "dropbear"),
+            Some("Moderators"),
+            Some("back at 9"),
+            Some("Squad Up"),
+        ),
+        with(
+            member("u-gracie", "gracie"),
+            Some("Moderators"),
+            Some("work tomorrow"),
+            None,
+        ),
+        with(
+            member("u-aiko", "aiko"),
+            None,
+            Some("needs her headset back"),
+            None,
+        ),
+        with(member(YOU, "alexk"), None, None, Some("Squad Up")),
+        with(
+            member("u-chlo", "chlo"),
+            None,
+            Some("listening to lo-fi"),
+            None,
+        ),
+        with(member("u-kwam3", "kwam3"), None, None, Some("AFK")),
+        with(
+            member("u-pri", "pri"),
+            None,
+            Some("downloading 40gb update"),
+            Some("Squad Up"),
+        ),
+        with(
+            member("u-tomatillo", "tomatillo"),
+            None,
+            Some("playing Deep Rock"),
+            None,
+        ),
+        away("u-diego", "Diego"),
+        away("u-noahbody", "noahbody"),
+        away("u-zara", "zara"),
+        // A moderator who is offline sits under Offline, role pill kept.
+        MemberSummary {
+            role: Some("Moderators".into()),
+            ..away("u-lena", "Lena")
+        },
+    ]
+}
+
+/// The mock-up: Admin (1), Moderators (2), Online (6) and Offline (4, one a moderator).
+fn mockup_members() -> MemberGroups {
+    grouped(mockup_people())
+}
+
+/// `count` members: three roles, a third online, the rest offline (the roles' people included).
 fn many_members(count: usize) -> MemberGroups {
-    let mut groups = MemberGroups::default();
-    for i in 0..count {
-        let mut one = member(&format!("u-{}", i + 1), &format!("member-{}", i + 1));
-        one.online = i % 3 == 0;
-        if i % 5 == 0 {
-            one.status = Some("around tonight".into());
-        }
-        if i < 4 {
-            one.role = Some(if i == 0 { "admin" } else { "mod" }.into());
-            groups.hosts.push(one);
-        } else if one.online {
-            groups.around.push(one);
-        } else {
-            groups.away.push(one);
-        }
-    }
-    groups
+    grouped(
+        (0..count)
+            .map(|i| {
+                let mut one = member(&format!("u-{}", i + 1), &format!("member-{}", i + 1));
+                one.online = i % 3 == 0;
+                if i % 5 == 0 {
+                    one.status = Some("around tonight".into());
+                }
+                one.role = match i {
+                    0 => Some("Admin".into()),
+                    1..=3 => Some("Moderators".into()),
+                    4..=7 => Some("Event hosts".into()),
+                    _ => None,
+                };
+                one
+            })
+            .collect(),
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -948,24 +971,43 @@ pub fn stories() -> Vec<Story> {
             }
             scene
         }),
-        story!("members-island-no-hosts", || {
-            let mut groups = mockup_members();
-            groups.hosts.clear();
-            members(groups, Some(6))
+        story!("members-island-several-roles", || {
+            let mut people = mockup_people();
+            people.push(with(
+                member("u-tess", "Tess"),
+                Some("Event hosts"),
+                None,
+                None,
+            ));
+            people.push(with(
+                member("u-bo", "bo"),
+                Some("Event hosts"),
+                Some("running trivia"),
+                None,
+            ));
+            members(grouped(people), Some(11))
         }),
-        story!("members-island-only-away", || {
-            let mut groups = mockup_members();
-            groups.hosts.clear();
-            groups.around.clear();
-            members(groups, Some(0))
+        story!("members-island-no-roles", || {
+            let people = mockup_people()
+                .into_iter()
+                .filter(|member| member.role.is_none())
+                .collect();
+            members(grouped(people), Some(6))
+        }),
+        story!("members-island-all-offline", || {
+            let people = mockup_people()
+                .into_iter()
+                .filter(|member| !member.online)
+                .collect();
+            members(grouped(people), Some(0))
         }),
         story!("members-island-long-status", || {
-            let mut groups = mockup_members();
-            groups.around[0].status = Some(
+            let mut people = mockup_people();
+            people[3].status = Some(
                 "back in a bit, the cat knocked the router off the shelf again and it is somehow my fault".into(),
             );
-            groups.hosts[0].name = LONG_NAME.into();
-            members(groups, Some(9))
+            people[0].name = LONG_NAME.into();
+            members(grouped(people), Some(9))
         }),
         story!("members-island-loading", || {
             let mut scene = members(MemberGroups::default(), None);

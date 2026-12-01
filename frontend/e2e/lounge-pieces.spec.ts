@@ -77,9 +77,9 @@ async function serverUnreadCount(request: APIRequestContext, token: string, chan
   return rows.find((row) => row.channelId === channelId)?.unreadCount ?? 0;
 }
 
-/** The "N around" count of the left island's header. */
+/** The "N online" count of the left island's header. */
 async function aroundCount(page: Page): Promise<number> {
-  const text = await leftIsland(page).getByText(/^\d+ around$/).textContent();
+  const text = await leftIsland(page).getByText(/^\d+ online$/).textContent();
   return Number.parseInt(text ?? '', 10);
 }
 
@@ -192,7 +192,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await expect(left.getByRole('link', { name: startsWith('lobby') })).toBeVisible(EVENTUAL);
       await expect(left.getByRole('link', { name: 'hangout', exact: true })).toBeVisible();
       await expect(left.getByRole('link', { name: startsWith('staff') })).toHaveCount(0);
-      await expect(left.getByText(/^\d+ around$/)).toBeVisible(EVENTUAL);
+      await expect(left.getByText(/^\d+ online$/)).toBeVisible(EVENTUAL);
       expect(await aroundCount(member.page)).toBeGreaterThanOrEqual(1);
       await expect(member.page.getByRole('button', { name: `${world.c1.name}, community menu` })).toHaveCount(0);
       await shot(member.page, testInfo, 'p3-member-left-island');
@@ -311,7 +311,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     });
   }
 
-  test('members and presence: a newcomer moves from Away to Around when they sign in, and "N around" follows', async ({
+  test('members and presence: a newcomer moves from Offline to Online when they sign in, and "N online" follows', async ({
     browser,
     request,
   }, testInfo) => {
@@ -321,21 +321,22 @@ test.describe('The Lounge pieces on the community fixture', () => {
     try {
       const { page } = owner;
       const members = membersIsland(page);
-      const row = (scope: Locator, state: 'away' | 'online') =>
+      const row = (scope: Locator, state: 'offline' | 'online') =>
         scope.getByRole('button', { name: new RegExp(`^${escapeRe(world.member.username)}\\s*, ${state}`) });
       /** A group of the members island: its h3 and the rows under it (the heading's parent holds both). */
-      const group = (title: 'Around' | 'Away') => members.getByRole('heading', { name: title, level: 3, exact: true }).locator('xpath=..');
-      await expect(row(group('Away'), 'away')).toBeVisible(EVENTUAL);
+      const group = (title: 'Online' | 'Offline', scope: Locator = members) =>
+        scope.getByRole('heading', { name: new RegExp(`^${title} — \\d+$`), level: 3 }).locator('xpath=..');
+      await expect(row(group('Offline'), 'offline')).toBeVisible(EVENTUAL);
       await expect(row(members, 'online')).toHaveCount(0);
       // C1 has exactly two members, the owner (online, this page) and N (never online).
-      await expect.poll(() => aroundCount(page).catch(() => -1), { ...EVENTUAL, message: '"1 around": only the owner' }).toBe(1);
-      await shot(page, testInfo, 'p6-newcomer-away');
+      await expect.poll(() => aroundCount(page).catch(() => -1), { ...EVENTUAL, message: '"1 online": only the owner' }).toBe(1);
+      await shot(page, testInfo, 'p6-newcomer-offline');
 
       newcomer = await sessionOnFixture(browser, world.member, WIDE, world.c1.id, world.c1.name);
-      await expect(row(group('Around'), 'online')).toBeVisible(EVENTUAL);
-      await expect(row(members, 'away')).toHaveCount(0);
-      await expect.poll(() => aroundCount(page), { ...EVENTUAL, message: '"2 around": the owner and N' }).toBe(2);
-      await shot(page, testInfo, 'p6-newcomer-around');
+      await expect(row(group('Online'), 'online')).toBeVisible(EVENTUAL);
+      await expect(row(members, 'offline')).toHaveCount(0);
+      await expect.poll(() => aroundCount(page), { ...EVENTUAL, message: '"2 online": the owner and N' }).toBe(2);
+      await shot(page, testInfo, 'p6-newcomer-online');
 
       // Below wide the members are a Sheet, opened from the centre's Members button.
       await page.setViewportSize(COMPACT);
@@ -343,7 +344,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await page.getByRole('button', { name: 'Members', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'Members', exact: true });
       await expect(sheet).toBeVisible();
-      await expect(row(sheet.getByRole('heading', { name: 'Around', level: 3, exact: true }).locator('xpath=..'), 'online')).toBeVisible();
+      await expect(row(group('Online', sheet), 'online')).toBeVisible();
       await shot(page, testInfo, 'p6-members-sheet-compact');
     } finally {
       await newcomer?.context.close();
@@ -608,20 +609,20 @@ test.describe('The Lounge pieces on the community fixture', () => {
     }
   });
 
-  test('at 390 px the header\'s "N around" opens the members Sheet, and Escape returns focus to it (real path)', async ({
+  test('at 390 px the header\'s "N online" opens the members Sheet, and Escape returns focus to it (real path)', async ({
     browser,
     request,
   }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await sessionOnFixture(browser, TEST_USER, PHONE, world.c1.id, world.c1.name, { where: 'real' });
     try {
-      const button = leftIsland(page).getByRole('button', { name: /^\d+ around, show members$/ });
+      const button = leftIsland(page).getByRole('button', { name: /^\d+ online, show members$/ });
       await expect(button).toBeVisible(EVENTUAL);
       await button.click();
       const sheet = page.getByRole('dialog', { name: 'Members', exact: true });
       await expect(sheet).toBeVisible();
-      // The owner is the community's host.
-      await expect(sheet.getByRole('heading', { name: 'Hosts', level: 3, exact: true })).toBeVisible(EVENTUAL);
+      // The owner is online and holds the community's admin role: her group is named for it.
+      await expect(sheet.getByRole('heading', { name: 'Community Admin — 1', level: 3, exact: true })).toBeVisible(EVENTUAL);
       await shot(page, testInfo, 'r3-members-sheet');
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);

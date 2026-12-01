@@ -159,7 +159,7 @@ describe('CommunityLeft render counts', () => {
     serve();
     const { queryClient } = renderLeft();
     await screen.findByRole('link', { name: 'lfg' });
-    await screen.findByText('1 around');
+    await screen.findByText('1 online');
     counts.rows.clear();
     unread = [{ channelId: 'ch-lfg', communityId: 'c-1', channelType: 'TEXT', unreadCount: 1, mentionCount: 0 }];
     await act(async () => {
@@ -171,14 +171,14 @@ describe('CommunityLeft render counts', () => {
     expect(counts.rows.get('clips') ?? 0).toBe(0);
   });
 
-  it('a presence change updates "N around" and re-renders no channel row', async () => {
+  it('a presence change updates "N online" and re-renders no channel row', async () => {
     serve();
     const { queryClient } = renderLeft();
-    await screen.findByText('1 around');
+    await screen.findByText('1 online');
     counts.rows.clear();
     online = ['u-dropbear', 'u-aiko'];
     act(() => handleUserOnline({ userId: 'u-aiko' } as never, queryClient));
-    await screen.findByText('2 around');
+    await screen.findByText('2 online');
     expect([...counts.rows.values()].reduce((a, b) => a + b, 0)).toBe(0);
   });
 

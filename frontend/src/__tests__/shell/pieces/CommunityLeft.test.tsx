@@ -227,7 +227,7 @@ describe('CommunityLeft (connected)', () => {
     const heading = await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
     expect(heading.closest('button, a')).toBeNull();
     expect(screen.queryByRole('button', { name: /community menu/i })).toBeNull();
-    expect(screen.getByText('9 around')).toBeInTheDocument();
+    expect(screen.getByText('9 online')).toBeInTheDocument();
   });
 
   it('only the channels the server returned: a private channel the user is not in never shows', async () => {
@@ -264,7 +264,7 @@ describe('CommunityLeft (connected)', () => {
     first.unmount();
     mocks.permissions = new Set(['READ_MEMBER', 'READ_SOUNDBOARD_SOUND', 'READ_ALIAS_GROUP']);
     renderLeft();
-    await screen.findByText('9 around');
+    await screen.findByText('9 online');
     expect(screen.queryByRole('button', { name: /community menu/i })).toBeNull();
   });
 
@@ -507,11 +507,11 @@ describe('CommunityLeft (managing channels, U3a part 2)', () => {
 });
 
 describe('CommunityLeft (the phone community home, PR 9b)', () => {
-  it('the header\'s "N around" opens the frame\'s members', async () => {
+  it('the header\'s "N online" opens the frame\'s members', async () => {
     serve();
     const showRight = vi.fn();
     const { user } = renderLeft('ch-general', { ...NO_SCREEN_CHROME, rightOpen: false, showRight });
-    await user.click(await screen.findByRole('button', { name: '9 around, show members' }));
+    await user.click(await screen.findByRole('button', { name: '9 online, show members' }));
     // `showRight` opens them and moves focus into the island (the button goes away at wide).
     expect(showRight).toHaveBeenCalledTimes(1);
   });
@@ -605,7 +605,7 @@ describe('the pieces (views)', () => {
     );
     expect(screen.getByRole('heading', { name: 'Couch Co-op' })).toBeInTheDocument();
     expect(screen.queryByText(/around/)).toBeNull();
-    expect(aroundLine(1204)).toBe('1,204 around');
+    expect(aroundLine(1204)).toBe('1,204 online');
   });
 
   it('voice card: speaking only in your own room, named in the stack and the line', () => {
