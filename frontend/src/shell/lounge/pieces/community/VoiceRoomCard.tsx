@@ -11,7 +11,7 @@
  */
 import { memo, useCallback, useMemo, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AvatarStack, Button, Card, Icon, ListRow, Pill, Stack, Text, personColour, useWidthRange } from '../../../../kit';
+import { AvatarStack, Button, Card, Icon, IconButton, ListRow, Pill, Stack, Text, personColour, useWidthRange } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
 import { getPendingVoiceJoin, usePendingVoiceJoin } from '../../../../data/voiceJoin';
@@ -48,6 +48,8 @@ export interface VoiceRoomCardProps {
   joining: boolean;
   onJoin(): void;
   onLeave(): void;
+  /** Opens the channel editor (someone with `UPDATE_CHANNEL`): a gear on hover or focus, as Discord's. */
+  onEdit?(): void;
 }
 
 function VoiceRoomCardView({
@@ -61,6 +63,7 @@ function VoiceRoomCardView({
   joining,
   onJoin,
   onLeave,
+  onEdit,
 }: VoiceRoomCardProps): JSX.Element {
   // A touch-sized button on a phone; the column's compact rows elsewhere.
   const size = useWidthRange() === 'phone' ? 'md' : 'sm';
@@ -95,6 +98,7 @@ function VoiceRoomCardView({
         href={href}
         leading={<Icon name="Volume2" tone="secondary" />}
         trailing={action}
+        hoverTrailing={onEdit && <IconButton icon="Settings" label={`Edit ${name}`} size="sm" onClick={onEdit} />}
       />
       {youAreHere && (
         <Stack direction="row" gap="sm">
@@ -148,10 +152,12 @@ export const VoiceRoomCard = memo(VoiceRoomCardView);
 export interface VoiceRoomCardConnectedProps {
   room: Channel;
   communityId: string;
+  /** Opens the editor on this room; absent: no gear (no `UPDATE_CHANNEL`). Keep it stable. */
+  onEdit?(room: Channel): void;
 }
 
 /** A room card with live presence, permissions and the shared join. */
-export function VoiceRoomCardConnected({ room, communityId }: VoiceRoomCardConnectedProps): JSX.Element {
+export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomCardConnectedProps): JSX.Element {
   const { people, speaking, youAreHere } = useVoiceRoomPeople(room);
   const { can } = useChannelPermissions(communityId, room.id);
   const join = useJoinVoiceRoom();
@@ -182,6 +188,7 @@ export function VoiceRoomCardConnected({ room, communityId }: VoiceRoomCardConne
   );
   const { leaveVoiceChannel } = actions;
   const onLeave = useCallback(() => leaveVoiceChannel(), [leaveVoiceChannel]);
+  const editRoom = useCallback(() => onEdit?.(room), [onEdit, room]);
 
   return (
     <VoiceRoomCard
@@ -195,6 +202,7 @@ export function VoiceRoomCardConnected({ room, communityId }: VoiceRoomCardConne
       joining={joining}
       onJoin={onJoin}
       onLeave={onLeave}
+      onEdit={onEdit ? editRoom : undefined}
     />
   );
 }

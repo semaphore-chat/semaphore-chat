@@ -11,7 +11,7 @@
  * tapped channel row is busy until its screen (the old shell's chat) takes over. The community is remembered for
  * the classic Home tab (`utils/lastCommunity`).
  */
-import { startTransition, useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, Stack, Text, useQueryLoadState, useWidthRange } from '../../../../kit';
 import { useCommunity } from '../../../../data/communities';
@@ -29,7 +29,8 @@ import { rememberActivatedRow } from '../../../routeMemory';
 import { useScreenChrome } from '../../screen';
 import { useLoungeLinks } from '../../links';
 import { CommunityHeader, type CommunityAction, type CommunityHeaderProps } from './CommunityHeader';
-import { ChannelSection, type ChannelItem, type ChannelSectionProps } from './ChannelSection';
+import { ChannelSection, SectionTitle, type ChannelItem, type ChannelSectionProps } from './ChannelSection';
+import { useChannelDialogs } from '../channelAdmin/useChannelDialogs';
 import { VoiceRoomCardConnected } from './VoiceRoomCard';
 
 export interface CommunityLeftProps {
@@ -45,10 +46,14 @@ export interface CommunityLeftViewProps {
   channels: ChannelSectionProps;
   /** The voice room cards, in order; none: no "Voice rooms" section. */
   rooms: readonly ReactNode[];
+  /** "+" on the voice rooms' heading (`CREATE_CHANNEL`): create a room. */
+  onCreateRoom?(): void;
   onLeave(): void;
+  /** The channel dialogs (create, edit), rendered once with the island. */
+  dialogs?: ReactNode;
 }
 
-export function CommunityLeftView({ access, header, channels, rooms, onLeave }: CommunityLeftViewProps): JSX.Element {
+export function CommunityLeftView({ access, header, channels, rooms, onCreateRoom, onLeave, dialogs }: CommunityLeftViewProps): JSX.Element {
   if (access === 'notMember') {
     return (
       <Stack gap="md">
@@ -70,12 +75,11 @@ export function CommunityLeftView({ access, header, channels, rooms, onLeave }: 
       <ChannelSection {...channels} />
       {rooms.length > 0 && (
         <Stack gap="sm">
-          <Text variant="section" tone="secondary" as="h2">
-            Voice rooms
-          </Text>
+          <SectionTitle title="Voice rooms" onCreate={onCreateRoom} createLabel="Create voice room" />
           {rooms}
         </Stack>
       )}
+      {dialogs}
     </Stack>
   );
 }
@@ -91,7 +95,9 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   const { pathname } = useLocation();
   const { community, status: communityStatus, error: communityError } = useCommunity(communityId);
   // "Community settings" when any of its sections is the user's to manage (Discord); each section keeps its own gate.
-  const canOpenSettings = hasCommunitySettings(useCommunitySettingsAccess(communityId));
+  const settingsAccess = useCommunitySettingsAccess(communityId);
+  const canOpenSettings = hasCommunitySettings(settingsAccess);
+  const rights = settingsAccess.channels;
   // The community's own online count: no member pages, no instance-wide presence for a header.
   const aroundCount = useCommunityPresence(communityId).data?.onlineCount ?? null;
   const { text, voice, status, error, query } = useCommunityChannels(communityId);
@@ -164,6 +170,23 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     if (voice.length > 0) noteVoiceChannels(voice.map((room) => room.id));
   }, [voice]);
 
+  // "+" on the headings and a gear on each row, with the Channels section's gates (Discord's sidebar).
+  const { openCreate, openEdit, dialogs } = useChannelDialogs(communityId, { webhooks: rights.webhooks });
+  // The latest list, read when a gear is pressed: the callback keeps its identity, so no memoised row renders again.
+  const latestChannels = useRef(query.data);
+  useEffect(() => {
+    latestChannels.current = query.data;
+  }, [query.data]);
+  const onCreateChannel = useCallback(() => openCreate('TEXT'), [openCreate]);
+  const onCreateRoom = useCallback(() => openCreate('VOICE'), [openCreate]);
+  const onEditChannel = useCallback(
+    (id: string) => {
+      const channel = latestChannels.current?.find((entry) => entry.id === id);
+      if (channel) openEdit(channel);
+    },
+    [openEdit],
+  );
+
   const notMember =
     (communityStatus === 'error' && isPermanentAccessError(communityError)) ||
     (status === 'error' && isPermanentAccessError(error));
@@ -189,11 +212,15 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
         state: channelsState,
         hasRooms: voice.length > 0,
         busyId,
+        onCreate: rights.create ? onCreateChannel : undefined,
+        onEdit: rights.update ? onEditChannel : undefined,
       }}
       rooms={voice.map((room) => (
-        <VoiceRoomCardConnected key={room.id} room={room} communityId={communityId} />
+        <VoiceRoomCardConnected key={room.id} room={room} communityId={communityId} onEdit={rights.update ? openEdit : undefined} />
       ))}
+      onCreateRoom={rights.create ? onCreateRoom : undefined}
       onLeave={() => startTransition(() => navigate('/'))}
+      dialogs={rights.create || rights.update ? dialogs : undefined}
     />
   );
 }
