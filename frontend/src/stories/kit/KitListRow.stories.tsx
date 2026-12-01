@@ -6,8 +6,9 @@ const hash = <Icon name="Hash" />;
 
 const StatesBody = () => (
   <>
-    <Row label="Channel rows: default, selected, unread, muted, disabled">
+    <Row label="Channel rows: compact, default, selected, unread, muted, disabled">
       <div style={{ width: 288, maxWidth: '100%' }}><Island padding="md">
+        <ListRow size="sm" primary="compact" leading={hash} onClick={noop} />
         <ListRow primary="lfg" leading={hash} onClick={noop} />
         <ListRow primary="general" leading={hash} selected href="#general" />
         <ListRow primary="clips" leading={hash} unread onClick={noop} trailing={<Badge count={2} tone="accent" label="2 unread" />} />

@@ -76,6 +76,7 @@ function ChannelRowView({ channel, selected, href, focus, marker, busy = false, 
   return (
     <ListRow
       ref={marker}
+      size="sm"
       primary={channel.name}
       href={href}
       selected={selected}

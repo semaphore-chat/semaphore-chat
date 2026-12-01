@@ -109,6 +109,12 @@ fn unread(count: u32) -> Badge {
 
 fn list_row_states(cx: &App) -> AnyElement {
     let rows = island(LAYOUT_LEFT_COLUMN, cx)
+        .child(
+            ListRow::new("compact", "compact")
+                .size(RowSize::Sm)
+                .leading(hash(cx))
+                .on_click(noop),
+        )
         .child(ListRow::new("lfg", "lfg").leading(hash(cx)).on_click(noop))
         .child(
             ListRow::new("general", "general")

@@ -41,7 +41,7 @@ const Scroll = styled('div')({
 
 /**
  * The screen's one column. `margin: auto` centres it in the free room and gives way when it is taller, so the
- * card scrolls instead of being cropped. The frame's gutter is the phone's 16 px side margin.
+ * card scrolls instead of being cropped. The frame's gutter is the phone's 8 px side margin.
  */
 const Column = styled('main', { shouldForwardProp: transientProps })<{ $width: keyof typeof COLUMN_WIDTH }>(
   ({ $width }) => ({

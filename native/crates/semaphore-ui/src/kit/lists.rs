@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::Icon as IconName;
 use semaphore_design::lounge::{
-    self as t, AVATAR_SM, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_LG, CONTROL_MD, ICON_SM,
+    self as t, AVATAR_SM, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_MD, CONTROL_SM, ICON_SM,
     RADIUS_CARD, RADIUS_FULL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, STATE_HOVER,
     STATE_HOVER_ON_FILL, STATE_PRESSED, STATE_PRESSED_ON_FILL,
 };
@@ -22,10 +22,12 @@ use std::rc::Rc;
 /// A row's height and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowSize {
+    /// One compact line, `control.sm` high, fully rounded.
+    Sm,
     /// One line, `control.md` high, fully rounded.
     #[default]
     Md,
-    /// Room for two lines, `control.lg` high, the card radius.
+    /// Room for two lines, `control.md` plus `space.xs` (44 px), the card radius.
     Lg,
 }
 
@@ -276,8 +278,9 @@ impl RenderOnce for ListRow {
         let working = self.busy && interactive && !self.disabled;
         let paint = RowPaint::of(sem, self.selected, self.unread || self.strong, self.muted);
         let (height, radius) = match self.size {
+            RowSize::Sm => (CONTROL_SM, RADIUS_FULL),
             RowSize::Md => (CONTROL_MD, RADIUS_FULL),
-            RowSize::Lg => (CONTROL_LG, RADIUS_CARD),
+            RowSize::Lg => (CONTROL_MD + SPACE_XS, RADIUS_CARD),
         };
         let (name, description) = row_name(
             &self.primary,

@@ -196,7 +196,7 @@ pub const BREAKPOINT_NARROW: f32 = 1024.0;
 pub const BREAKPOINT_DOCKED: f32 = 1200.0;
 
 /// `layout.gutter`, px.
-pub const LAYOUT_GUTTER: f32 = 16.0;
+pub const LAYOUT_GUTTER: f32 = 8.0;
 
 /// `layout.leftColumn`, px.
 pub const LAYOUT_LEFT_COLUMN: f32 = 288.0;
@@ -235,7 +235,7 @@ pub const AVATAR_XS: f32 = 20.0;
 pub const AVATAR_SM: f32 = 28.0;
 
 /// `avatar.md`, px.
-pub const AVATAR_MD: f32 = 36.0;
+pub const AVATAR_MD: f32 = 32.0;
 
 /// `avatar.lg`, px.
 pub const AVATAR_LG: f32 = 44.0;

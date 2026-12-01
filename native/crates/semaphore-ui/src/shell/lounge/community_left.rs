@@ -6,7 +6,7 @@ use super::lines::{around_line, channel_trailing_label, members_button_text, men
 use super::{Act, Face, IdAct, Rows, VoiceRoomCard, column, focused, text_line};
 use crate::kit::{
     Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, Button, ButtonSize, Card, ControlSize, Icon,
-    IconButton, IconButtonVariant, ListRow, Menu, MenuItem, Skeleton,
+    IconButton, IconButtonVariant, ListRow, Menu, MenuItem, RowSize, Skeleton,
 };
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -366,6 +366,7 @@ impl RenderOnce for ChannelSection {
                     SharedString::from(format!("channel-{}", channel.id)),
                     channel.name.clone(),
                 )
+                .size(RowSize::Sm)
                 .selected(selected)
                 .unread(!selected && channel.unread)
                 .leading(Icon::lounge(icon))

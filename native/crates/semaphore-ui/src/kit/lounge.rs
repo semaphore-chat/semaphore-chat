@@ -33,8 +33,8 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Padding {
     None,
-    Md,
     #[default]
+    Md,
     Lg,
 }
 
@@ -107,7 +107,7 @@ impl Island {
         Self {
             id: id.into(),
             landmark: Landmark::None,
-            padding: Padding::Lg,
+            padding: Padding::Md,
             scroll: false,
             footer: None,
             children: Vec::new(),

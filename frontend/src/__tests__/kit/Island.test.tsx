@@ -74,14 +74,14 @@ describe('Island look', () => {
     expect(pad('lg')).toBeGreaterThan(pad('md'));
   });
 
-  it('defaults to lg padding', () => {
+  it('defaults to md padding', () => {
     renderWithKit(
       <>
         <Island>default</Island>
-        <Island padding="lg">lg</Island>
+        <Island padding="md">md</Island>
       </>,
     );
-    expect(getComputedStyle(screen.getByText('default')).paddingTop).toBe(getComputedStyle(screen.getByText('lg')).paddingTop);
+    expect(getComputedStyle(screen.getByText('default')).paddingTop).toBe(getComputedStyle(screen.getByText('md')).paddingTop);
   });
 
   it('has no border and casts a shadow', () => {

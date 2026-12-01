@@ -189,7 +189,7 @@ describe('IconButton badge and current', () => {
     const button = screen.getByRole('button', { name: 'Inbox, current, 2 unread' });
     expect(button).toHaveAttribute('aria-current', 'page');
     expect(button).not.toHaveAttribute('aria-pressed');
-    expect(rawCssFor(button)).toMatch(/box-shadow:\s*0 0 0 2px [^,]+,\s*0 0 0 4px/);
+    expect(rawCssFor(button)).toMatch(/box-shadow:\s*0 0 0 4px [^,]+,\s*0 0 0 6px/);
   });
 
   it('without current: no ring, no aria-current', () => {
@@ -207,15 +207,15 @@ describe('focus on a current item', () => {
       .filter(Boolean)
       .pop();
 
-  it('IconButton: the focus ring is offset past the current ring (2 px gap + 2 px ring), then the focus offset', () => {
+  it('IconButton: the focus ring is offset past the current ring (4 px gap + 2 px ring), then the focus offset', () => {
     renderWithKit(
       <>
         <IconButton icon="Inbox" label="current" current />
         <IconButton icon="Inbox" label="plain" />
       </>,
     );
-    // The current ring's band reaches 4 px out; the outline starts at 6 px, so a 2 px surface gap separates them.
-    expect(focusOffset(screen.getByRole('button', { name: 'current, current' }))).toBe('6px');
+    // The current ring's band reaches 6 px out; the outline starts at 8 px, so a 2 px surface gap separates them.
+    expect(focusOffset(screen.getByRole('button', { name: 'current, current' }))).toBe('8px');
     expect(focusOffset(screen.getByRole('button', { name: 'plain' }))).toBe('2px');
   });
 

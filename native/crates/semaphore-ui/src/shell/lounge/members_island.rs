@@ -11,7 +11,7 @@
 
 use super::lines::{MemberGroups, around_line, member_line};
 use super::{Face, IdAct, MemberSummary, Rows, column, focused, text_line};
-use crate::kit::{Avatar, ListRow, Pill, PillSize, Presence, RowSize};
+use crate::kit::{Avatar, AvatarSize, ListRow, Pill, PillSize, Presence, RowSize};
 use crate::shell::press::{LONG_PRESS, Press, moved_too_far};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -105,6 +105,7 @@ fn member_row(
             .when(offline, |avatar| avatar.opacity(OFFLINE_AVATAR_OPACITY))
             .child(
                 Avatar::new(member.name.clone())
+                    .size(AvatarSize::Md)
                     .colour(person_colour(Some(&member.id)))
                     .file(member.file.as_deref())
                     .presence(if offline {

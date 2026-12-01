@@ -198,7 +198,7 @@ object Tokens {
 
     object Layout {
         /** `layout.gutter`, dp. */
-        val Gutter: Dp = 16.dp
+        val Gutter: Dp = 8.dp
         /** `layout.leftColumn`, dp. */
         val LeftColumn: Dp = 288.dp
         /** `layout.rightColumn`, dp. */
@@ -230,7 +230,7 @@ object Tokens {
         /** `avatar.sm`, dp. */
         val Sm: Dp = 28.dp
         /** `avatar.md`, dp. */
-        val Md: Dp = 36.dp
+        val Md: Dp = 32.dp
         /** `avatar.lg`, dp. */
         val Lg: Dp = 44.dp
         /** `avatar.xl`, dp. */
