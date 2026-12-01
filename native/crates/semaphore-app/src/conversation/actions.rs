@@ -183,6 +183,8 @@ impl ConversationPane {
                     });
                 }
             }
+            // "Jump to latest" came, went or counts something else: it is drawn by the pane.
+            MessageListEvent::JumpChanged => cx.notify(),
             MessageListEvent::JumpToPresent => {
                 if let Some(conversation) = paged {
                     self.exec.fire(async move {

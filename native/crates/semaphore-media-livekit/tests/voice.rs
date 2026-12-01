@@ -324,6 +324,41 @@ async fn speaking_follows_the_mic_for_self_and_others() {
     .await;
 }
 
+/// A mic's noise floor isn't speech. At the default threshold (0, no gate) any level counts as
+/// above it, which lit our own ring for the whole call; the ring is the server's speaker detection
+/// there, as everyone else's ring of us is. A hum at about -60 dBFS: on the old local ring, lit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quiet_mic_never_lights_our_own_ring() {
+    let url = server!();
+    let room = room_name("quiet-ring");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    let self_lit = |peer: &Peer| {
+        peer.snapshot()
+            .voice
+            .participants
+            .iter()
+            .any(|p| p.is_self && p.speaking)
+    };
+    eventually("a sees itself speaking", WAIT, || self_lit(&a)).await;
+    let mut hum = ToneMic::new(523.0, 0.001);
+    a.io.set_mic(Box::new(move |frame| hum.fill(frame)));
+    eventually("a's ring goes out on the hum", WAIT, || !self_lit(&a)).await;
+    holds("and stays out", Duration::from_secs(3), || !self_lit(&a)).await;
+    assert!(
+        b.snapshot()
+            .voice
+            .participants
+            .iter()
+            .all(|p| p.identity != "a" || !p.speaking),
+        "b doesn't see a speaking either"
+    );
+    // Speech lights it again.
+    let mut tone = ToneMic::new(523.0, AMPLITUDE);
+    a.io.set_mic(Box::new(move |frame| tone.fill(frame)));
+    eventually("a's ring is back on speech", WAIT, || self_lit(&a)).await;
+}
+
 /// The server sends only who changed. With two steady tones, b going quiet sends b alone, and the
 /// SDK's event lists no one: a, still talking, must stay lit for c.
 #[tokio::test(flavor = "multi_thread")]

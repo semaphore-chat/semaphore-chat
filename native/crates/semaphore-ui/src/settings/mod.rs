@@ -32,6 +32,7 @@ pub use appearance::{accent_name, base_presets, presets_for, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
 pub use sessions::{session_details, session_device_name};
+pub use shell::SettingsNav;
 pub use voice::{mic_quality_label, share_size_label};
 
 use crate::kit::Severity;
@@ -109,6 +110,9 @@ pub struct SettingsScreen {
     appearance: Entity<AppearanceSettings>,
     sessions: Entity<SessionsSettings>,
     desktop: Entity<DesktopAppSettings>,
+    /// Beside a phone's width, the nav drawn in the shell's left island (as the web's settings
+    /// list), and this screen only the open tab in the centre island. `None` draws both here.
+    sidebar_nav: Option<Entity<SettingsNav>>,
 }
 
 impl EventEmitter<SettingsShellEvent> for SettingsScreen {}
@@ -123,7 +127,21 @@ impl SettingsScreen {
             appearance: cx.new(AppearanceSettings::new),
             sessions: cx.new(SessionsSettings::new),
             desktop: cx.new(DesktopAppSettings::new),
+            sidebar_nav: None,
         }
+    }
+
+    /// The nav for the shell's left island, from now on drawn there rather than beside the open
+    /// tab (a phone still draws its list of tabs here: it has no left island beside the centre).
+    pub fn sidebar_nav(&mut self, cx: &mut Context<Self>) -> Entity<SettingsNav> {
+        if let Some(nav) = &self.sidebar_nav {
+            return nav.clone();
+        }
+        let screen = cx.entity();
+        let nav = cx.new(|cx| SettingsNav::new(screen, cx));
+        self.sidebar_nav = Some(nav.clone());
+        cx.notify();
+        nav
     }
 
     /// The route's tab. On a phone this opens it, rather than showing the list.

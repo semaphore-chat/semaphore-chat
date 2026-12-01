@@ -235,18 +235,15 @@ export const useSpeakingDetection = () => {
 
           if (isVoiceActivity) {
             // ---------- Gated mode: drive both indicator and track.enabled ----------
+            // What the gate says about the indicator this tick: null leaves it as it is.
+            let gateSpeaking: boolean | null = null;
             if (gateOpenRef.current) {
               // Gate is open — check if we should close
               const closeThreshold = Math.max(0, threshold - HYSTERESIS_OFFSET);
               if (level > closeThreshold) {
                 lastAboveThresholdRef.current = now;
                 // Keep speaking indicator on while gate is open and transmitting
-                setSpeakingMap((prev) => {
-                  if (prev.get(local.identity) === true) return prev;
-                  const newMap = new Map(prev);
-                  newMap.set(local.identity, true);
-                  return newMap;
-                });
+                gateSpeaking = true;
               } else {
                 const elapsed = now - lastAboveThresholdRef.current;
                 if (elapsed >= HOLD_OPEN_MS) {
@@ -256,12 +253,7 @@ export const useSpeakingDetection = () => {
                   // Re-acquire track ref to avoid stale closure after LiveKit track replacement
                   const currentTrackOff = currentMicPub?.track?.mediaStreamTrack;
                   if (currentTrackOff) currentTrackOff.enabled = false;
-                  setSpeakingMap((prev) => {
-                    if (prev.get(local.identity) === false) return prev;
-                    const newMap = new Map(prev);
-                    newMap.set(local.identity, false);
-                    return newMap;
-                  });
+                  gateSpeaking = false;
                 }
               }
             } else {
@@ -275,14 +267,21 @@ export const useSpeakingDetection = () => {
                   // Re-acquire track ref to avoid stale closure after LiveKit track replacement
                   const currentTrackOn = currentMicPub?.track?.mediaStreamTrack;
                   if (currentTrackOn) currentTrackOn.enabled = true;
-                  setSpeakingMap((prev) => {
-                    if (prev.get(local.identity) === true) return prev;
-                    const newMap = new Map(prev);
-                    newMap.set(local.identity, true);
-                    return newMap;
-                  });
+                  gateSpeaking = true;
                 }
               }
+            }
+            // With no threshold (0, the default) any mic's noise floor is above it, so the gate
+            // would keep the indicator lit for the whole call: it follows LiveKit's own speaker
+            // detection instead, as remote participants' indicators do (and the native client).
+            const shown = threshold === 0 ? local.isSpeaking : gateSpeaking;
+            if (shown !== null) {
+              setSpeakingMap((prev) => {
+                if (prev.get(local.identity) === shown) return prev;
+                const newMap = new Map(prev);
+                newMap.set(local.identity, shown);
+                return newMap;
+              });
             }
           } else {
             // ---------- Non-gated mode (PTT): indicator only ----------

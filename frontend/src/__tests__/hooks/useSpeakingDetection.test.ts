@@ -70,6 +70,8 @@ const mockMicPublication = {
 
 const mockLocalParticipant = {
   identity: 'user-1',
+  // LiveKit's own speaker detection for us (the server's word), read at threshold 0.
+  isSpeaking: false,
   getTrackPublication: vi.fn().mockReturnValue(mockMicPublication),
   on: vi.fn((event: string, handler: Handler) => {
     if (!participantHandlers.has(event)) participantHandlers.set(event, new Set());
@@ -147,6 +149,7 @@ describe('useSpeakingDetection', () => {
       },
     };
     mockMicPublication.isMuted = false;
+    mockLocalParticipant.isSpeaking = false;
     mockLocalParticipant.getTrackPublication.mockReturnValue(mockMicPublication);
   });
 
@@ -177,6 +180,43 @@ describe('useSpeakingDetection', () => {
     audioLevel = 50; // Above threshold 25
     act(() => tickRAF(1));
     expect(result.current.isSpeaking('user-1')).toBe(true);
+  });
+
+  it('at threshold 0 (the default), follows LiveKit isSpeaking, not the mic noise floor', () => {
+    storedSettings = {
+      semaphore_voice_settings: { inputMode: 'voice_activity', voiceActivityThreshold: 0 },
+    };
+    const { result } = renderSpeaking();
+
+    // A mic's noise floor is above 0: it used to light the indicator for the whole call.
+    audioLevel = 4;
+    act(() => tickRAF(3));
+    expect(result.current.isSpeaking('user-1')).toBe(false);
+    // The gate still sends it (threshold 0 never shuts on a level above 0).
+    expect(mockMediaStreamTrack.enabled).toBe(true);
+
+    mockLocalParticipant.isSpeaking = true;
+    act(() => tickRAF(1));
+    expect(result.current.isSpeaking('user-1')).toBe(true);
+
+    mockLocalParticipant.isSpeaking = false;
+    act(() => tickRAF(1));
+    expect(result.current.isSpeaking('user-1')).toBe(false);
+  });
+
+  it('at threshold 0, a mute still turns the indicator off at once', () => {
+    storedSettings = {
+      semaphore_voice_settings: { inputMode: 'voice_activity', voiceActivityThreshold: 0 },
+    };
+    const { result } = renderSpeaking();
+    mockLocalParticipant.isSpeaking = true;
+    audioLevel = 50;
+    act(() => tickRAF(1));
+    expect(result.current.isSpeaking('user-1')).toBe(true);
+
+    mockMicPublication.isMuted = true;
+    act(() => tickRAF(1));
+    expect(result.current.isSpeaking('user-1')).toBe(false);
   });
 
   // ------------------------------------------------------------------

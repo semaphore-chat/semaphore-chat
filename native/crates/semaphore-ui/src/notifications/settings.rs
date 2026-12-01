@@ -391,7 +391,6 @@ impl Render for NotificationSettingsSection {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.paper)
             .child(
                 div()
                     .id("notification-settings-scroll")
