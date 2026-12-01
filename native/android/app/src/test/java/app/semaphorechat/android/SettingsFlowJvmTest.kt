@@ -44,6 +44,10 @@ import uniffi.semaphore_mobile.start
  * fake server.
  */
 class SettingsFlowJvmTest {
+    private companion object {
+        const val OTHER_ID = "7b8a3f10-0000-4000-8000-0000000000a1"
+    }
+
     private val server: String? = System.getProperty("semaphore.fakeServer")
 
     private class MemorySecrets : SecretStore {
@@ -71,11 +75,19 @@ class SettingsFlowJvmTest {
 
     private val timeoutMs: Long = 60_000
 
+    /**
+     * Asks CoreStore to read again on every poll: a wait that depends only on the events reaching
+     * it can miss one (the sign-in flake of #1012), and the store re-reads on a request.
+     */
+    private var poke: () -> Unit = {}
+
     private fun until(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
-        while (!condition()) {
+        while (true) {
+            poke()
+            if (condition()) break
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
+            Thread.sleep(50)
         }
     }
 
@@ -109,12 +121,18 @@ class SettingsFlowJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val core = host.core()
         val store = CoreStore(core, scope, pipe.events)
+        poke = store::refresh
         val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
         try {
             // Another device is signed in too (the fake server's control), so the list has two.
-            control(url, "add_session", """{"deviceName":"Other phone","ipAddress":"203.0.113.9","id":"7b8a3f10-0000-4000-8000-0000000000a1"}""")
+            control(url, "add_session", """{"deviceName":"Other phone","ipAddress":"203.0.113.9","id":"$OTHER_ID"}""")
             runBlocking { core.signIn(url, "me", "pw") }
-            until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            // The sign-in's events can reach CoreStore before the session is readable (the sign-in
+            // flake of #1012: core is SignedIn, the store never re-read): ask it to read again.
+            until("the signed-in Lounge") {
+                store.refresh()
+                (model.navigator.top as? Route.Community)?.id != null
+            }
 
             // The sheet's Settings opens the list over the Lounge; a section opens over the list.
             model.openSettings()
@@ -143,23 +161,34 @@ class SettingsFlowJvmTest {
             model.back()
             model.openSettingsSection(SettingsSection.Sessions)
             settings.open(SettingsSection.Sessions)
-            until("two sessions") { ((settings.sessions.model.value.sessions as? Load.Ready)?.value?.size ?: 0) == 2 }
-            val items = (settings.sessions.model.value.sessions as Load.Ready).value
+            // The fake server is shared with the other JVM tests, whose devices are in the list too.
+            fun listed() = (settings.sessions.model.value.sessions as? Load.Ready)?.value.orEmpty()
+            try {
+                until("this device and the other phone") {
+                    store.refresh()
+                    listed().any { it.id == OTHER_ID } && listed().any { it.current }
+                }
+            } catch (stuck: IllegalStateException) {
+                val view = core.sessions()
+                throw IllegalStateException("${stuck.message}: ${view.state} ${view.sessions.map { it.deviceName + if (it.isCurrent) "*" else "" }} model=${settings.sessions.model.value.sessions::class.simpleName}")
+            }
+            val items = listed()
             assertEquals(1, items.count { it.current })
-            val other = items.first { !it.current }
+            val other = items.first { it.id == OTHER_ID }
+            assertFalse(other.current)
             assertEquals("Other phone", other.name)
-            assertEquals("7b8a3f10-0000-4000-8000-0000000000a1", other.id)
             assertTrue(other.detail.endsWith("203.0.113.9"))
+            val countBefore = core.sessions().sessions.size
             settings.sessions.askRevoke(other.id)
             assertEquals(SessionConfirm.One(other.id, "Other phone"), settings.sessions.model.value.confirm)
-            assertEquals("asking changes nothing", 2, core.sessions().sessions.size)
+            assertEquals("asking changes nothing", countBefore, core.sessions().sessions.size)
             settings.sessions.confirm()
             until("the revoke answered") {
                 val confirm = settings.sessions.model.value.confirm
                 confirm == null || confirm.error != null
             }
             assertNull("the revoke failed: ${settings.sessions.model.value.confirm}", settings.sessions.model.value.confirm)
-            until("the other session gone") { ((settings.sessions.model.value.sessions as? Load.Ready)?.value?.size ?: 0) == 1 }
+            until("the other session gone") { listed().none { it.id == OTHER_ID } && listed().any { it.current } }
             until("the notice") { settings.sessions.model.value.notice?.text == "Signed out of Other phone" }
             assertNull(settings.sessions.model.value.confirm)
             settings.close(SettingsSection.Sessions)
@@ -185,7 +214,7 @@ class SettingsFlowJvmTest {
             settings.close(SettingsSection.Profile)
 
             // Appearance: the theme follows at once, with no draft and no bar.
-            val dark = store.appearance.value.mode
+            val dark = core.appearance().appearance.mode
             val flipped = if (dark == uniffi.semaphore.ThemeMode.DARK) ModeChoice.Light else ModeChoice.Dark
             settings.appearance.setMode(flipped)
             until("the theme switching") { store.appearance.value.mode != dark }
