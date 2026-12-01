@@ -22,6 +22,7 @@ import { useFileUpload } from '../hooks/useFileUpload';
 import { RBAC_ACTIONS } from '../constants/rbacActions';
 import { invalidateCommunityQueries } from '../utils/queryInvalidation';
 import type { QueryStatus } from './channels';
+import { channelAdminRights, type ChannelAdminRights } from './channelAdmin';
 
 /** Every section of a community's settings, converted to the new shell or not yet. */
 export type CommunitySectionId =
@@ -50,6 +51,8 @@ export interface CommunitySettingsAccess {
   deleteInvite: boolean;
   /** Delete any invite: the instance's `DELETE_INSTANCE_INVITE`. */
   deleteAnyInvite: boolean;
+  /** What the user may do to the channels: the Channels and Private channels sections, and the channel list. */
+  channels: ChannelAdminRights;
 }
 
 const holds = (held: HeldActions, action: string) => held === 'all' || held.has(action);
@@ -83,6 +86,7 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
     deleteCommunity: holds(community, A.DELETE_COMMUNITY),
     deleteInvite: holds(community, A.DELETE_INVITE),
     deleteAnyInvite: holds(instance, A.DELETE_INSTANCE_INVITE),
+    channels: channelAdminRights(community),
   };
 }
 

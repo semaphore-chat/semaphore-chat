@@ -300,3 +300,32 @@ describe('ListRow in a keyboard list (focus)', () => {
     });
   });
 });
+
+describe('ListRow hoverTrailing (Discord’s channel gear)', () => {
+  it('sits beside the link, after `trailing`, reachable and named', () => {
+    renderWithKit(
+      <ListRow
+        primary="clips"
+        href="#clips"
+        trailing={<Badge count={2} tone="accent" label="2 mentions" />}
+        hoverTrailing={<IconButton icon="Settings" label="Edit #clips" size="sm" />}
+      />,
+    );
+    const gear = screen.getByRole('button', { name: 'Edit #clips' });
+    expect(gear.closest('a')).toBeNull();
+    const slot = gear.closest('[data-row-hover]');
+    expect(slot).not.toBeNull();
+    expect(slot?.previousElementSibling).toHaveTextContent('2');
+  });
+
+  it('guard: hidden where the device hovers until the row is hovered or holds focus', () => {
+    renderWithKit(<ListRow primary="clips" href="#clips" hoverTrailing={<IconButton icon="Settings" label="Edit #clips" size="sm" />} />);
+    const slot = screen.getByRole('button', { name: 'Edit #clips' }).closest('[data-row-hover]') as HTMLElement;
+    const hidden = rulesFor(slot, '').filter((rule) => rule.style.opacity === '0');
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(hidden.every((rule) => (rule.parentRule as CSSMediaRule | null)?.conditionText?.includes('hover: hover') ?? false)).toBe(true);
+    const row = slot.closest('a')?.parentElement ?? slot.parentElement!.parentElement!;
+    expect(rulesFor(row, ':hover [data-row-hover]').some((rule) => rule.style.opacity === '1')).toBe(true);
+    expect(rulesFor(row, ':focus-within [data-row-hover]').some((rule) => rule.style.opacity === '1')).toBe(true);
+  });
+});

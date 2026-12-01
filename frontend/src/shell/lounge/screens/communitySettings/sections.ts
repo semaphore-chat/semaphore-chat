@@ -1,8 +1,8 @@
 /**
  * A community's settings' sections (`/community/:communityId/settings/:section`, C4 U3a), in the nav's order (Discord's:
- * the community, then its people, then moderation). The new shell shows Overview and Invites; every other section is
- * still the old page's, and its row opens that page on the section (`/community/:id/edit?tab=`), until it is converted
- * (Channels and Private channels: U3a part 2; Members and Roles: U3b; Moderation: M2).
+ * the community, then its people, then moderation). The new shell shows Overview, Channels, Private channels and
+ * Invites; every other section is still the old page's, and its row opens that page on the section
+ * (`/community/:id/edit?tab=`), until it is converted (Members and Roles: U3b; Moderation: M2).
  */
 import type { CommunitySectionId, CommunitySettingsAccess } from '../../../../data/communitySettings';
 
@@ -15,8 +15,8 @@ export interface CommunitySection {
 
 export const COMMUNITY_SECTIONS: readonly CommunitySection[] = [
   { id: 'overview', name: 'Overview', converted: true },
-  { id: 'channels', name: 'Channels', converted: false },
-  { id: 'private-channels', name: 'Private channels', converted: false },
+  { id: 'channels', name: 'Channels', converted: true },
+  { id: 'private-channels', name: 'Private channels', converted: true },
   { id: 'roles', name: 'Roles', converted: false },
   { id: 'custom-emoji', name: 'Custom emoji', converted: false },
   { id: 'soundboard', name: 'Soundboard', converted: false },
