@@ -23,6 +23,7 @@ use semaphore_design::lounge::{
 };
 use semaphore_design::{Icon as IconName, LoungeIcon, Palette};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A button's size: `sm`, `md` (the default) or `lg`.
 pub type ButtonSize = ControlSize;
@@ -422,6 +423,7 @@ pub struct IconButton {
     lounge: Option<LoungeIcon>,
     badge: Option<(u32, SharedString)>,
     current: bool,
+    danger_when_hot: bool,
 }
 
 impl IconButton {
@@ -445,7 +447,15 @@ impl IconButton {
             lounge: None,
             badge: None,
             current: false,
+            danger_when_hot: false,
         }
+    }
+
+    /// A destructive action among quiet ones (a message's Delete in its toolbar): a ghost button at
+    /// rest, the danger colour only while hovered or focused, as the web's quiet danger.
+    pub fn danger_when_hot(mut self) -> Self {
+        self.danger_when_hot = true;
+        self
     }
 
     /// Draws a Lounge glyph in place of `icon` (the web kit's lucide names: Inbox, LayoutGrid).
@@ -573,12 +583,27 @@ impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.sem().roles;
         let state = Availability::of(self.disabled, self.loading, self.unavailable);
-        let look = icon_button_look(
-            &p,
-            self.variant,
-            self.selected,
-            Surface::or_current(self.on, cx),
-        );
+        let on = Surface::or_current(self.on, cx);
+        // Hovered or focused, for `danger_when_hot`: kept per button, as the pointer leaves it.
+        let hot = self.danger_when_hot.then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(self.id.clone()), "hot".into()),
+                cx,
+                |_, _| false,
+            )
+        });
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| focus_handle(&self.id, window, cx));
+        let is_hot = hot.as_ref().is_some_and(|hot| *hot.read(cx)) || {
+            self.danger_when_hot && focus.is_focused(window)
+        };
+        let look = if is_hot && !self.selected {
+            button_look(&p, ButtonVariant::QuietDanger, on)
+        } else {
+            icon_button_look(&p, self.variant, self.selected, on)
+        };
         let ink = self
             .color
             .filter(|_| !self.selected)
@@ -589,7 +614,17 @@ impl RenderOnce for IconButton {
             self.current,
             self.badge.as_ref().map(|(_, words)| words.as_ref()),
         );
-        let mut button = pill(self.id, self.focus, look, &p, state, window, cx)
+        let mut button = pill(self.id, Some(focus), look, &p, state, window, cx)
+            .when_some(hot, |button, hot| {
+                button.on_hover(move |hovered, _, cx| {
+                    hot.update(cx, |hot, cx| {
+                        if *hot != *hovered {
+                            *hot = *hovered;
+                            cx.notify();
+                        }
+                    });
+                })
+            })
             .selected(self.selected)
             .accessibility_label(label)
             .when_some(self.tab_stop, |button, stop| button.tab_stop(stop))

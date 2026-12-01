@@ -687,9 +687,15 @@ fn render_image(
         tile = tile.size(f64::from(width), f64::from(height));
     }
     match state {
-        MediaState::Ready(image) => tile
-            .picture(image_canvas(shared, image, px(0.)))
-            .into_any_element(),
+        MediaState::Ready(image) => {
+            // The server didn't know its size (an older upload): once decoded, the box keeps the
+            // height it held while loading (the rows below don't move) and takes the picture's
+            // width, rather than a grey frame around it.
+            let size = image.size(0);
+            tile.picture_size(f64::from(size.width.0), f64::from(size.height.0))
+                .picture(image_canvas(shared, image, px(0.)))
+                .into_any_element()
+        }
         MediaState::Loading => tile.into_any_element(),
         // Unavailable, or refused as too big to decode: the file itself is still there to save.
         MediaState::Failed => file_tile(shared, seq, index, attachment),

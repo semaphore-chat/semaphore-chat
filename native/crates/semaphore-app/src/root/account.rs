@@ -253,6 +253,11 @@ impl AppRoot {
         }
     }
 
+    /// The session's settings screen, once built.
+    pub(super) fn account_settings(&self) -> Option<Entity<SettingsScreen>> {
+        self.account.settings.clone()
+    }
+
     /// The middle column for the routes this module owns.
     pub(super) fn account_content(&self, route: &Route, cx: &App) -> Option<AnyElement> {
         match route {

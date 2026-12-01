@@ -269,6 +269,13 @@ impl AppRoot {
                         .sidebar
                         .clone()
                         .map(|sidebar| sidebar.into_any_element()),
+                    // Its nav, as the web's settings list in the left island; `None` until the
+                    // session's settings screen exists.
+                    Route::Settings { .. } => {
+                        let screen = root.read(cx).account_settings()?;
+                        let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
+                        Some(nav.into_any_element())
+                    }
                     _ => None,
                 }
             },

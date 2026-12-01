@@ -546,7 +546,9 @@ impl Shell {
     /// route outside a community until those screens convert (B14).
     fn inbox_left(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let route = match self.nav.current() {
-            route @ (Route::DirectMessages | Route::DirectMessage { .. }) => route.clone(),
+            route @ (Route::DirectMessages
+            | Route::DirectMessage { .. }
+            | Route::Settings { .. }) => route.clone(),
             _ => Route::DirectMessages,
         };
         let props = RouteSidebarProps { route };
@@ -661,6 +663,7 @@ impl Render for Shell {
                 .community()
                 .map(|row| row.name)
                 .unwrap_or_else(|| "Community".into()),
+            None if matches!(route, Route::Settings { .. }) => "Settings".into(),
             None => "Inbox".into(),
         };
 

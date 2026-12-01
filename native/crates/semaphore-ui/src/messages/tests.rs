@@ -1569,6 +1569,156 @@ fn jump_to_latest_shows_while_detached_and_pressing_it_asks_for_the_present(
     assert!(!has_label("Jump to latest", cx));
 }
 
+/// Scrolled up (not detached): "Jump to latest" shows, counts the messages that arrive meanwhile,
+/// and a press scrolls down to them, with no trip to core. The owner hears of it only on a change.
+#[gpui_kit::test]
+fn jump_to_latest_shows_while_scrolled_up_counts_arrivals_and_scrolls_down(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (pane, cx) = cx.add_window_view(move |_, cx| {
+        let list = cx.new(|cx| {
+            MessageList::new(
+                ListData {
+                    me_id: "me".into(),
+                    rows: one_author(0, 60),
+                    replies: HashMap::new(),
+                    status: ListStatus::Ready,
+                },
+                Rc::new(NoMedia),
+                ListOptions {
+                    time: TimeFormat::fixed(NOW_MS),
+                    scrollbar: false,
+                    ..ListOptions::default()
+                },
+                cx,
+            )
+        });
+        PaneHarness { list }
+    });
+    let list = pane.read_with(cx, |pane, _| pane.list.clone());
+    let events = record_events(&list, cx);
+    let changes = |events: &Rc<RefCell<Vec<MessageListEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| **event == MessageListEvent::JumpChanged)
+            .count()
+    };
+    draw(cx);
+    assert!(!has_label("Jump to latest", cx), "at the newest: no button");
+
+    // The wheel, up by a few screens.
+    let viewport = list.read_with(cx, |list, _| list.list.viewport_bounds());
+    for _ in 0..3 {
+        cx.simulate_event(ScrollEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(400.))),
+            ..ScrollEvent::default()
+        });
+        draw(cx);
+    }
+    assert!(has_label("Jump to latest", cx), "scrolled up: the button");
+    assert_eq!(changes(&events), 1, "one change, however far it scrolled");
+
+    // Someone else's message arrives while away: "1 new".
+    list.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Insert {
+                index: 60,
+                rows: one_author(60, 1),
+            },
+            cx,
+        );
+    });
+    draw(cx);
+    assert!(has_label("Jump to latest, 1 new message", cx));
+    assert_eq!(changes(&events), 2);
+
+    click_id("jump-to-present", cx);
+    draw(cx);
+    assert!(
+        !has_label("Jump to latest", cx) && !has_label("Jump to latest, 1 new message", cx),
+        "back at the newest: gone"
+    );
+    assert!(list.read_with(cx, |list, _| list.is_following_tail()));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| *event != MessageListEvent::JumpToPresent),
+        "not detached: a scroll, not a load"
+    );
+    assert_eq!(changes(&events), 3);
+
+    // Arrivals at the newest count for nothing.
+    list.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Insert {
+                index: 61,
+                rows: one_author(61, 1),
+            },
+            cx,
+        );
+    });
+    draw(cx);
+    assert!(list.read_with(cx, |list, _| list.jump_state().is_none()));
+}
+
+/// The button is reached with Tab, as any other control, and says what it does.
+#[gpui_kit::test]
+fn jump_to_latest_is_a_tab_stop(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (pane, cx) = cx.add_window_view(move |_, cx| {
+        let list = cx.new(|cx| {
+            MessageList::new(
+                ListData {
+                    me_id: "me".into(),
+                    rows: one_author(0, 30),
+                    replies: HashMap::new(),
+                    status: ListStatus::Ready,
+                },
+                Rc::new(NoMedia),
+                ListOptions {
+                    time: TimeFormat::fixed(NOW_MS),
+                    scrollbar: false,
+                    ..ListOptions::default()
+                },
+                cx,
+            )
+        });
+        PaneHarness { list }
+    });
+    let list = pane.read_with(cx, |pane, _| pane.list.clone());
+    list.update(cx, |list, cx| list.set_detached(true, cx));
+    draw(cx);
+    let mut reached = false;
+    for _ in 0..80 {
+        cx.update(|window, cx| window.focus_next(cx));
+        draw(cx);
+        let focused = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window
+                .try_find_by_label("Jump to latest")
+                .and_then(|node| node.focused())
+                == Some(true)
+        });
+        if focused {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reached Jump to latest");
+}
+
 #[gpui_kit::test]
 fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
     let mut rows = one_author(0, 3);

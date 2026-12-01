@@ -260,8 +260,9 @@ fn tool_button(
     )
     .lounge_icon(action.icon())
     .small()
+    // Red only under the pointer or focus: at rest it is one quiet tool among the others.
     .when(action == MessageAction::Delete, |button| {
-        button.variant(IconButtonVariant::Danger)
+        button.danger_when_hot()
     })
     .selected(action == MessageAction::Unpin && row.pinned);
     // The thread action is where focus goes back to when the thread it opened closes.

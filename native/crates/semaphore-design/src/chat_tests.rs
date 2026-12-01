@@ -227,3 +227,21 @@ fn a_file_on_its_way_names_its_buttons_and_bar() {
     assert_eq!(retry_name("notes.txt"), "Retry uploading notes.txt");
     assert_eq!(SUGGESTIONS_SHOWN, 6);
 }
+
+#[test]
+fn a_late_image_keeps_the_fallback_height_and_takes_its_own_width() {
+    let late = |w, h| {
+        let b = late_image_box(w, h);
+        (b.width, b.height)
+    };
+    // The height never changes from the box held while it loaded: nothing under it moves.
+    assert_eq!(late(600., 1200.), (80., 160.));
+    assert_eq!(late(300., 200.), (240., 160.));
+    assert_eq!(late(1600., 900.), (284., 160.));
+    // Wider than the widest box: letterboxed in it. Narrower than the smallest side: 48.
+    assert_eq!(late(4000., 1000.), (320., 160.));
+    assert_eq!(late(10., 4000.), (48., 160.));
+    // Not a size: the fallback box, as before.
+    assert_eq!(late_image_box(0., 10.), IMAGE_FALLBACK);
+    assert_eq!(late_image_box(f64::NAN, 10.), IMAGE_FALLBACK);
+}
