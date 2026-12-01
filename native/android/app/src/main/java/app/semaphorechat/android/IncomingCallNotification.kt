@@ -264,6 +264,9 @@ class CallActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 decline(context.applicationContext, dm, token)
+            } catch (failed: Exception) {
+                // The ring is down already; a failure here must not take the process with it.
+                Log.w(TAG, "the decline failed: ${failed.javaClass.simpleName}")
             } finally {
                 pending?.finish()
             }
