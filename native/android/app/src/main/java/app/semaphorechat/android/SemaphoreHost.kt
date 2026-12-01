@@ -58,6 +58,8 @@ object SemaphoreHost {
         /** The call's state and controls, and the LiveKit room behind them. */
         val voice: VoiceStore,
         private val gateway: LiveKitRoomGateway,
+        /** The DM call ringing, and where it shows (the in-app prompt or the call notification). */
+        val incoming: IncomingCalls,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -103,6 +105,23 @@ object SemaphoreHost {
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: MessageLink? = null
 
+    /** A ring's notification tapped before the core had started: handled once it has. */
+    private var pendingCall: CallTap? = null
+
+    /** The tap held for a core that has not started yet (the tests of who may reach [callTapped]). */
+    internal fun pendingCallForTest(): CallTap? = synchronized(lifecycle) { pendingCall }
+
+    internal fun clearPendingCallForTest() = synchronized(lifecycle) { pendingCall = null }
+
+    /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
+    fun callTapped(tap: CallTap) {
+        val started = synchronized(lifecycle) {
+            if (session == null) pendingCall = tap
+            session
+        } ?: return
+        started.model.callTapped(tap)
+    }
+
     /** A notification was tapped (MainActivity's intent): opens its conversation, now or once started. */
     fun openTapped(link: MessageLink) {
         val started = synchronized(lifecycle) {
@@ -136,6 +155,8 @@ object SemaphoreHost {
         }
         // A call service start put off while in the background is made now, while visible.
         session?.voice?.foregrounded()
+        // A ring moves from the notification into the app.
+        session?.incoming?.setForeground(true)
         if (resume == null) return
         resume.host.core().resume()
         // The views went stale while the socket was closed; read them again.
@@ -155,6 +176,8 @@ object SemaphoreHost {
             session
         } ?: return
         val core = started.host.core()
+        // A ring moves from the app to the call notification.
+        started.incoming.setForeground(false)
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
         // While ConnectionService runs or a call does, the socket stays open and core's
@@ -277,6 +300,16 @@ object SemaphoreHost {
                     }
             },
         )
+        val incoming = IncomingCalls(
+            read = { core.incomingCall() },
+            events = events.observed,
+            calls = voice.call,
+            callRoom = { voice.currentRoom() },
+            scope = modelScope,
+            outputs = AndroidRingOutputs(app),
+            expire = { core.expireIncomingCall() },
+            foreground = inForeground,
+        )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
             onPlaySound = { PrefsPushStore(app).playSound = it }) {
             images.clear()
@@ -298,19 +331,26 @@ object SemaphoreHost {
             onSignedIn = { PushController.refresh(app) },
             onSignedOut = { PushController.sessionEnded(app) },
             voice = voice,
+            ringing = incoming.ring,
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)
         var tapped: MessageLink? = null
+        var call: CallTap? = null
         val suspend = synchronized(lifecycle) {
             session = startedSession
             tapped = pendingTap
             pendingTap = null
+            call = pendingCall
+            pendingCall = null
             state.started() == HostLifecycle.Action.Suspend
         }
         if (suspend) core.suspend()
         tapped?.let(model::openLink)
+        call?.let(model::callTapped)
+        // The foreground as it is now: the activity may have come and gone during the start.
+        incoming.setForeground(inForeground)
         return startedSession
     }
 

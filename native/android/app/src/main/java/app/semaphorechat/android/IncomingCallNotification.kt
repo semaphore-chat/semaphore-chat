@@ -1,0 +1,312 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.text.BidiFormatter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.semaphore.Conversation
+import uniffi.semaphore.MessageLink
+import uniffi.semaphore.SessionState
+import uniffi.semaphore_mobile.declinePushedCall
+
+/** A [Ring] in an Intent's extras (the call notification's actions and the full-screen screen). */
+object RingExtras {
+    private const val DM = "ring.dm"
+    private const val NAME = "ring.name"
+    private const val CALLER_ID = "ring.caller_id"
+    private const val CALLER_NAME = "ring.caller_name"
+    private const val GROUP = "ring.group"
+    private const val STARTED = "ring.started"
+    private const val EXPIRES = "ring.expires"
+    private const val TOKEN = "ring.token"
+
+    fun put(intent: Intent, ring: Ring): Intent = intent.apply {
+        putExtra(DM, ring.dmGroupId)
+        putExtra(NAME, ring.name)
+        putExtra(CALLER_ID, ring.callerId)
+        putExtra(CALLER_NAME, ring.callerName)
+        putExtra(GROUP, ring.isGroup)
+        putExtra(STARTED, ring.startedAtMs)
+        putExtra(EXPIRES, ring.expiresAtMs)
+        ring.declineToken?.let { putExtra(TOKEN, it) }
+    }
+
+    fun of(extras: Bundle?): Ring? {
+        extras ?: return null
+        val dm = extras.getString(DM)?.takeIf { it.isNotEmpty() } ?: return null
+        return Ring(
+            dmGroupId = dm,
+            name = extras.getString(NAME).orEmpty(),
+            callerId = extras.getString(CALLER_ID).orEmpty(),
+            callerName = extras.getString(CALLER_NAME).orEmpty(),
+            isGroup = extras.getBoolean(GROUP),
+            startedAtMs = extras.getLong(STARTED),
+            expiresAtMs = extras.getLong(EXPIRES),
+            declineToken = extras.getString(TOKEN),
+        )
+    }
+}
+
+/** The ring's words: "Alice is calling", with the name isolated so a right-to-left one can't reorder it. */
+object RingText {
+    fun title(ring: Ring): String = "${BidiFormatter.getInstance().unicodeWrap(ring.name.ifBlank { "Someone" })} is calling"
+
+    fun body(ring: Ring): String = if (ring.isGroup) "Incoming group call" else "Incoming voice call"
+
+    fun missedTitle(callerName: String): String =
+        "Missed call from ${BidiFormatter.getInstance().unicodeWrap(callerName.ifBlank { "someone" })}"
+}
+
+/**
+ * The incoming call's notification: `CallStyle.forIncomingCall` with Answer and Decline, the
+ * full-screen ring screen ([IncomingCallActivity]) for a locked or idle phone, and the ring itself:
+ * the [NotifyChannels.INCOMING_CALLS] channel's ringtone, looping (`FLAG_INSISTENT`) until the
+ * notification goes. No foreground service: a call-style notification is allowed with a
+ * full-screen intent. While another call is up it goes to [NotifyChannels.CALL_WAITING] instead (a
+ * short buzz, no ringtone).
+ *
+ * - Answer goes through [CallIntentActivity] (not exported) to [MainActivity], which asks for the
+ *   microphone if it must and joins; from the lock screen the system asks to unlock first, as
+ *   that activity doesn't show over it.
+ * - Decline is a broadcast to [CallActionReceiver]: it works without opening the app.
+ * - It times out at the ring's end, and is ongoing (Decline is the way to dismiss it).
+ *
+ * The lock screen shows who is calling, as Discord does.
+ */
+object IncomingCallNotification {
+    private const val TAG = "SemaphoreRing"
+    private const val CALL_TEMPLATE = "android.app.Notification\$CallStyle"
+
+    const val ACTION_ANSWER = "app.semaphorechat.android.ANSWER_CALL"
+    const val ACTION_SHOW = "app.semaphorechat.android.SHOW_CALL"
+
+    fun tag(dmGroupId: String) = "call:$dmGroupId"
+
+    fun missedTag(dmGroupId: String) = "missed-call:$dmGroupId"
+
+    private fun uri(kind: String, dmGroupId: String): Uri =
+        Uri.Builder().scheme("semaphore-call").authority(kind).appendPath(dmGroupId).build()
+
+    /** Answer: [CallIntentActivity] hands it to the app, which joins the call (the mic dialog needs an activity). */
+    fun answerIntent(context: Context, ring: Ring): Intent =
+        RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
+            .setAction(ACTION_ANSWER)
+            .setData(uri("answer", ring.dmGroupId))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    /** A tap on the notification: the DM, with the ring in the app. */
+    fun showIntent(context: Context, ring: Ring): Intent =
+        RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
+            .setAction(ACTION_SHOW)
+            .setData(uri("show", ring.dmGroupId))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    fun declineIntent(context: Context, ring: Ring): Intent =
+        Intent(context, CallActionReceiver::class.java)
+            .setAction(CallActionReceiver.ACTION_DECLINE)
+            .setData(uri("decline", ring.dmGroupId))
+            .putExtra(CallActionReceiver.EXTRA_DM, ring.dmGroupId)
+            .apply { ring.declineToken?.let { putExtra(CallActionReceiver.EXTRA_TOKEN, it) } }
+
+    fun build(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean, callStyle: Boolean = true): Notification {
+        AndroidNotifier.createChannels(context)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val code = ring.dmGroupId.hashCode()
+        val answer = PendingIntent.getActivity(context, code, answerIntent(context, ring), flags)
+        val decline = PendingIntent.getBroadcast(context, code, declineIntent(context, ring), flags)
+        val open = PendingIntent.getActivity(context, code, showIntent(context, ring), flags)
+        val fullScreen = PendingIntent.getActivity(
+            context,
+            code,
+            RingExtras.put(Intent(context, IncomingCallActivity::class.java), ring)
+                .setData(uri("ring", ring.dmGroupId))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+            flags,
+        )
+        val title = RingText.title(ring)
+        val caller = Person.Builder().setName(BidiFormatter.getInstance().unicodeWrap(ring.name.ifBlank { "Someone" }))
+            .setImportant(true).build()
+        val builder = NotificationCompat.Builder(context, if (inCall) NotifyChannels.CALL_WAITING else NotifyChannels.INCOMING_CALLS)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentTitle(title)
+            .setContentText(RingText.body(ring))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setContentIntent(open)
+            .setFullScreenIntent(fullScreen, true)
+            .addPerson(caller)
+        if (remainingMs > 0) builder.setTimeoutAfter(remainingMs)
+        if (callStyle) {
+            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer))
+        } else {
+            // The plain fallback: the same two actions, as buttons.
+            builder.addAction(NotificationCompat.Action.Builder(0, "Decline", decline).build())
+            builder.addAction(NotificationCompat.Action.Builder(0, "Answer", answer).build())
+        }
+        return builder.build().apply {
+            // The ring loops until the notification goes (answered, declined, cancelled, timed out).
+            if (!inCall) this.flags = this.flags or Notification.FLAG_INSISTENT
+        }
+    }
+
+    /**
+     * Posts the ring. A call-style notification the system refuses (it wants a foreground service
+     * or a usable full-screen intent) falls back to the same notification without the style, so
+     * the ring never goes missing; the log says which was posted.
+     */
+    fun show(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean) {
+        // A ring that is over never posts: the notification would loop with no timeout.
+        if (remainingMs <= 0) {
+            Log.i(TAG, "not ringing: the ring is over")
+            return
+        }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (!manager.areNotificationsEnabled()) {
+            Log.i(TAG, "not ringing: notifications are off")
+            return
+        }
+        val fullScreen = NotificationManagerCompat.from(context).canUseFullScreenIntent()
+        // Before the post: the full-screen ring can open the moment it is posted, and it closes
+        // itself when its ring is not in [ActiveRings].
+        ActiveRings.shown(ring.dmGroupId)
+        try {
+            manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall))
+            Log.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
+        } catch (refused: IllegalArgumentException) {
+            Log.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
+            val plain = runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
+            if (plain.isFailure) ActiveRings.gone(ring.dmGroupId)
+        } catch (refused: SecurityException) {
+            Log.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
+            ActiveRings.gone(ring.dmGroupId)
+        }
+    }
+
+    fun withdraw(context: Context, dmGroupId: String) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(tag(dmGroupId), 0)
+        ActiveRings.gone(dmGroupId)
+        LastPushedRing.clear(dmGroupId)
+    }
+
+    /** Whether the posted ring is the call-style one (the device test reads it). */
+    fun isCallStyle(notification: Notification): Boolean =
+        notification.extras.getString(Notification.EXTRA_TEMPLATE) == CALL_TEMPLATE
+
+    /** "Missed call from Alice" after a call that ended without this user; a tap opens the DM. */
+    fun showMissed(context: Context, dmGroupId: String, callerName: String) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (!manager.areNotificationsEnabled()) return
+        AndroidNotifier.createChannels(context)
+        val link = MessageLink(null, Conversation.DirectMessage(dmGroupId), null)
+        val tap = PendingIntent.getActivity(
+            context,
+            dmGroupId.hashCode(),
+            TapExtras.put(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .setData(uri("missed", dmGroupId)),
+                TapExtras.of(link, null),
+            ),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val missed = NotificationCompat.Builder(context, NotifyChannels.DIRECT_MESSAGES)
+            .setSmallIcon(android.R.drawable.stat_notify_missed_call)
+            .setContentTitle(RingText.missedTitle(callerName))
+            .setContentText("Voice call")
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        runCatching { manager.notify(missedTag(dmGroupId), 0, missed) }
+    }
+}
+
+/**
+ * The call notification's Decline, without opening the app. The ring stops at once; then the
+ * server hears of it, so a 1:1 caller's call ends and this account's other devices stop ringing:
+ * through core's decline when a session is running, else with the push's decline token (no
+ * session needed: `decline_pushed_call`). A socket ring in a process that has since died has
+ * neither, and only stops here.
+ */
+class CallActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_DECLINE) return
+        val dm = intent.getStringExtra(EXTRA_DM) ?: return
+        val token = intent.getStringExtra(EXTRA_TOKEN) ?: RingTokens.get(dm)
+        IncomingCallNotification.withdraw(context, dm)
+        // Null only where a test calls onReceive directly, with no broadcast behind it.
+        val pending: PendingResult? = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                decline(context.applicationContext, dm, token)
+            } catch (failed: Exception) {
+                // The ring is down already; a failure here must not take the process with it.
+                Log.w(TAG, "the decline failed: ${failed.javaClass.simpleName}")
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
+
+    private suspend fun decline(context: Context, dm: String, token: String?) {
+        val session = SemaphoreHost.current()
+        val core = session?.host?.core()
+        // Core's own ring for this DM: its decline tells the server with the session. A ring core
+        // doesn't hold (it came by push to a session that wasn't signed in yet) takes the token.
+        if (core != null && core.session() is SessionState.SignedIn && core.incomingCall()?.dmGroupId == dm) {
+            core.declineIncomingCall()
+            RingTokens.put(dm, null)
+            Log.i(TAG, "declined through core")
+            return
+        }
+        val server = PrefsPushStore(context).owner?.server
+        if (token == null || server == null) {
+            Log.i(TAG, "declined here only: no session and no decline token")
+            return
+        }
+        val result = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {
+            runCatching { declinePushedCall(server, token, SemaphoreHost.userAgent(context)) }
+        }
+        when {
+            result == null -> Log.w(TAG, "the decline timed out")
+            result.isFailure -> Log.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
+            else -> Log.i(TAG, "declined with the push token")
+        }
+        RingTokens.put(dm, null)
+    }
+
+    companion object {
+        private const val TAG = "SemaphoreRing"
+        const val ACTION_DECLINE = "app.semaphorechat.android.DECLINE_CALL"
+        const val EXTRA_DM = "dm"
+        const val EXTRA_TOKEN = "token"
+
+        /** Inside a broadcast's time (10 s in the foreground): the request has 8. */
+        private const val DECLINE_TIMEOUT_MS = 8_000L
+    }
+}

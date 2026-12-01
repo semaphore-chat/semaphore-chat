@@ -26,11 +26,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** The picker's host: a create on its way keeps the sheet open, and lands on the main thread. */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-xhdpi")
 class PeopleHostsTest {
     @get:Rule

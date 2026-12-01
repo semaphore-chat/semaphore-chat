@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import app.semaphorechat.android.kit.chat.AttachmentText
 import app.semaphorechat.android.kit.chat.ImageLoad
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageState
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -39,6 +41,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.ChatText
+import app.semaphorechat.android.screens.ComposerCaps
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -255,6 +258,66 @@ class DeviceChatTest {
     }
 
     @Test
+    fun replyAndEditFromTheActionsSheetAndBackEndsAReply() {
+        val server = argument("server")
+        val channel = argument("channel")
+        val author = argument("author")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        postAs(server, channel, author, "reply to this one")
+        waitFor(hasText("reply to this one"), DeviceSignIn.timeoutMs)
+        val field = hasTestTag(ComposerText.FIELD_TAG)
+        val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
+
+        // Reply: the bar names the message's author; the sent row quotes the message.
+        compose.onNode(hasText("reply to this one")).performTouchInput { longClick() }
+        waitFor(hasText(MessageActionText.REPLY) and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).performClick()
+        waitFor(hasText("Replying to ", substring = true))
+        compose.onNode(field).performTextInput("replied from the device")
+        waitFor(send and isEnabled())
+        compose.onNode(send).performClick()
+        compose.waitUntilDoesNotExist(hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
+        // The quote is a second "reply to this one", under the reply.
+        compose.waitUntil(DeviceSignIn.timeoutMs) {
+            compose.onAllNodes(hasText("reply to this one"), useUnmergedTree = true).fetchSemanticsNodes().size >= 2 &&
+                compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty()
+        }
+
+        // Edit my reply: its words fill the field, Save stands in for Send, the row says "(edited)".
+        compose.onNode(hasText("replied from the device") and !field).performTouchInput { longClick() }
+        waitFor(hasText(MessageActionText.EDIT) and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText(MessageActionText.EDIT) and hasClickAction()).performClick()
+        waitFor(field and hasText("replied from the device"))
+        compose.onNode(field).performTextClearance()
+        compose.onNode(field).performTextInput("edited on the device")
+        val save = hasContentDescription(ComposerText.SAVE) and hasClickAction()
+        waitFor(save and isEnabled())
+        compose.onNode(save).performClick()
+        waitFor(hasText("edited on the device") and !field, DeviceSignIn.timeoutMs)
+        waitFor(hasText(ChatKitText.EDITED, substring = true), DeviceSignIn.timeoutMs)
+        compose.onAllNodes(save).assertCountEquals(0)
+
+        // Back ends a reply before it leaves the channel.
+        postAs(server, channel, author, "and reply to this")
+        waitFor(hasText("and reply to this"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("and reply to this")).performTouchInput { longClick() }
+        waitFor(hasText(MessageActionText.REPLY) and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).performClick()
+        waitFor(hasText("Replying to ", substring = true))
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntilDoesNotExist(hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
+        compose.onAllNodes(field).assertCountEquals(1)
+        closeAndAwaitDetach(scenario)
+        runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    @Test
     fun aSentMessageIsConfirmedAndAFailedOneSaysNotSentAndRetrySendsIt() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
@@ -324,7 +387,7 @@ class DeviceChatTest {
             writeBytes(png)
         }
         val uri = FileProvider.getUriForFile(context, fileAuthority(context), source)
-        val picked = pickedFile(context.contentResolver, uri)
+        val picked = pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
         assertEquals("red square.png", picked.name)
         assertEquals(png.size.toLong(), picked.sizeBytes)
         assertEquals("image/png", picked.mimeType)

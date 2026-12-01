@@ -53,6 +53,8 @@ data class VoiceCallModel(
     val mayShare: Boolean = true,
     /** Why the last share failed, in words fit to show (`LocalShare.Failed`). */
     val shareError: String? = null,
+    /** A DM call's other person or group: "Calling …" shows while nobody else is in it. */
+    val waitingFor: String? = null,
 )
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */

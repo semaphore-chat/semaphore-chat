@@ -69,6 +69,9 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-connecting") { Call(call(people = emptyList(), status = CallStatus.Connecting)) },
     Story("screen-voice-connecting-people") { Call(call(people = CLEAN(3), status = CallStatus.Connecting)) },
     Story("screen-voice-connected-1") { Call(call(people = CLEAN(1))) },
+    // A DM call you started, before the other person answers, then answered.
+    Story("screen-dm-call-calling") { Call(call(people = CLEAN(1), name = "Priya Raman").copy(waitingFor = "Priya Raman")) },
+    Story("screen-dm-call-answered") { Call(call(people = CLEAN(2), name = "Priya Raman").copy(waitingFor = "Priya Raman")) },
     Story("screen-voice-connected-4") { Call(call(people = CLEAN(4))) },
     Story("screen-voice-connected-12") { Call(call(people = CLEAN(12))) },
     Story("screen-voice-connected-12-states") { Call(call(people = voiceRoom(12))) },

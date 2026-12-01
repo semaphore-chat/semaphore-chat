@@ -1,0 +1,184 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.stories.STORY_THEMES
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+class SettingsScreensTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun themed(content: @Composable () -> Unit) =
+        rule.setContent { SemaphoreTheme(STORY_THEMES.first().palette) { KitRoot { content() } } }
+
+    @Test
+    fun theListOpensASectionAndOffersSignOut() {
+        val opened = mutableListOf<SettingsSection>()
+        var signOut = 0
+        themed { SettingsListScreen(SettingsAccount("u", "Alex", "alex"), {}, { opened += it }, { signOut++ }) }
+        rule.onNodeWithText("Alex").assertExists()
+        rule.onNodeWithText("@alex").assertExists()
+        SettingsSection.entries.forEach { rule.onNodeWithTag("settings-row-${it.name}").performClick() }
+        assertEquals(SettingsSection.entries.toList(), opened)
+        rule.onNodeWithText("Sign out…").performClick()
+        assertEquals(1, signOut)
+    }
+
+    @Test
+    fun backLeavesAnUnchangedSection() {
+        var left = 0
+        var flagged = 0
+        themed { NotificationsScreen(Load.Ready(NotificationsForm()), NotificationsActions(onFlag = { flagged++ }), onBack = { left++ }) }
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, left)
+        assertEquals(0, flagged)
+    }
+
+    @Test
+    fun backFlagsADirtySectionAndStays() {
+        var left = 0
+        var flagged = 0
+        themed {
+            NotificationsScreen(Load.Ready(NotificationsForm(dirty = true, changes = 1)), NotificationsActions(onFlag = { flagged++ }), onBack = { left++ })
+        }
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals("a dirty section stays", 0, left)
+        assertEquals(1, flagged)
+    }
+
+    @Test
+    fun theBarSaysWhatIsUnsavedAndSavesOrResets() {
+        var saved = 0
+        var reset = 0
+        val actions = NotificationsActions(onSave = { saved++ }, onReset = { reset++ })
+        themed { NotificationsScreen(Load.Ready(NotificationsForm(dirty = true, changes = 2)), actions, onBack = {}) }
+        rule.onNodeWithText("2 unsaved changes").assertExists()
+        rule.onNodeWithText("Save changes").performClick()
+        rule.onNodeWithText("Reset").performClick()
+        assertEquals(1, saved)
+        assertEquals(1, reset)
+    }
+
+    @Test
+    fun aWrongTimeFixesTheBarsTextAndShowsItsError() {
+        val values = NotificationValues(doNotDisturb = true, dndStart = "25:00")
+        themed { NotificationsScreen(Load.Ready(NotificationsForm(values, dirty = true, changes = 2)), NotificationsActions(), onBack = {}) }
+        rule.onNodeWithText(SettingsText.FIX_FIELDS).assertExists()
+        rule.onNodeWithText(SettingsText.TIME_ERROR).assertExists()
+    }
+
+    @Test
+    fun savingDisablesTheFields() {
+        themed { NotificationsScreen(Load.Ready(NotificationsForm(dirty = true, changes = 1, saving = true)), NotificationsActions(), onBack = {}) }
+        rule.onNodeWithText("Direct messages").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aFailedLoadOffersTryAgain() {
+        var retried = 0
+        themed { NotificationsScreen(Load.Failed("x"), NotificationsActions(onRetry = { retried++ }), onBack = {}) }
+        rule.onNodeWithText(SettingsText.NOTIFICATIONS_FAILED).assertExists()
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun theSessionsListAsksBeforeSigningOut() {
+        val asked = mutableListOf<String>()
+        var others = 0
+        val model = SessionsModel(
+            Load.Ready(listOf(SessionItem("a", "Pixel", "Active now", current = true), SessionItem("b", "Firefox", "Active 5 minutes ago"))),
+        )
+        themed { SessionsScreen(model, SessionsActions(onAskRevoke = { asked += it }, onAskRevokeOthers = { others++ }), onBack = {}) }
+        rule.onNodeWithText("This device").assertExists()
+        rule.onNodeWithContentDescription("Sign out of Firefox").performClick()
+        assertEquals(listOf("b"), asked)
+        rule.onNodeWithText(SettingsText.SIGN_OUT_OTHERS).performClick()
+        assertEquals(1, others)
+    }
+
+    @Test
+    fun withNoOtherDeviceThereIsNothingToSignOut() {
+        val model = SessionsModel(Load.Ready(listOf(SessionItem("a", "Pixel", "Active now", current = true))))
+        themed { SessionsScreen(model, SessionsActions(), onBack = {}) }
+        rule.onNodeWithText(SettingsText.ALONE).assertExists()
+        rule.onNodeWithText(SettingsText.SIGN_OUT_OTHERS).assertDoesNotExist()
+    }
+
+    @Test
+    fun theSessionConfirmNamesTheDeviceAndRunsOnConfirm() {
+        var confirmed = 0
+        var cancelled = 0
+        val model = SessionsModel(
+            Load.Ready(listOf(SessionItem("a", "Pixel", "x", current = true), SessionItem("b", "Firefox", "x"))),
+            SessionConfirm.One("b", "Firefox"),
+        )
+        themed { SessionsScreen(model, SessionsActions(onConfirm = { confirmed++ }, onCancel = { cancelled++ }), onBack = {}) }
+        rule.onNodeWithText("Sign out of Firefox?").assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Sign out").performClick()
+        assertEquals(1, confirmed)
+        assertEquals(1, cancelled)
+    }
+
+    @Test
+    fun aValidationErrorMarksTheFieldAndFixesTheBar() {
+        val form = ProfileForm(
+            username = "alex",
+            draft = ProfileDraft("", "", ""),
+            errors = mapOf(ProfileField.DisplayName to "Enter a display name."),
+            dirty = true,
+            changes = 1,
+        )
+        themed { ProfileScreen(Load.Ready(form), ProfileActions(), onBack = {}) }
+        rule.onNodeWithText("Enter a display name.").assertExists()
+        rule.onNodeWithText(SettingsText.FIX_FIELDS).assertExists()
+    }
+
+    @Test
+    fun removeIsOfferedOnlyForAPictureThatShows() {
+        val form = ProfileForm(username = "alex", draft = ProfileDraft("Alex", "", ""), avatar = PictureState(saved = true))
+        val removed = mutableListOf<Picture>()
+        themed { ProfileScreen(Load.Ready(form), ProfileActions(onRemove = { removed += it }), onBack = {}) }
+        rule.onNodeWithText("Remove avatar").performClick()
+        rule.onNodeWithText("Remove banner").assertDoesNotExist()
+        assertEquals(listOf(Picture.Avatar), removed)
+    }
+
+    @Test
+    fun theSheetsFootOffersSettingsAndSignOutEvenWithNoCommunities() {
+        var settings = 0
+        var signOut = 0
+        themed {
+            LoungeScreen(
+                Load.Ready(emptyList()), null, true, "", {}, {}, {}, {}, {}, {}, {},
+                onOpenSettings = { settings++ },
+                onSignOut = { signOut++ },
+            )
+        }
+        rule.onNodeWithTag(LoungeTags.SIGN_OUT).performClick()
+        assertEquals(1, signOut)
+        rule.onNodeWithTag(LoungeTags.SETTINGS).performClick()
+        assertEquals(1, settings)
+    }
+}

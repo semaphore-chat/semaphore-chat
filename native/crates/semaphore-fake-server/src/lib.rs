@@ -617,6 +617,17 @@ impl FakeServer {
     /// D8: every Web Push message the `push_message` control built, in order: its id, the
     /// endpoint it was encrypted for, the plaintext JSON, and the RFC 8291 `aes128gcm` body. A
     /// device test reads these here, or the same bytes from the control's response.
+    /// A decline token for `user_id` in `dm_group_id`'s call, as the `push_dm_call` control puts
+    /// in a ring push, for a test that has no push subscription.
+    pub fn issue_decline_token(&self, dm_group_id: &str, user_id: &str) -> String {
+        lock(&self.inner.push).issue_decline_token(dm_group_id, user_id)
+    }
+
+    /// The DM call declines that came by push decline token, in order: (DM group, user).
+    pub fn token_declines(&self) -> Vec<(String, String)> {
+        lock(&self.inner.push).token_declines.clone()
+    }
+
     pub fn push_messages(&self) -> Vec<(String, String, Vec<u8>, Vec<u8>)> {
         lock(&self.inner.push)
             .messages

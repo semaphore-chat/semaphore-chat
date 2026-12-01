@@ -85,6 +85,16 @@ class VoiceStoreTest {
             view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
         }
 
+        val dmJoins = mutableListOf<Pair<String, VoiceJoinOptions>>()
+
+        override suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions) {
+            log += "joinDm"
+            dmJoins += dmGroupId to options
+            joinFails?.let { throw IllegalStateException(it) }
+            view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
+                .copy(channelId = null, room = VoiceRoom.Dm(dmGroupId))
+        }
+
         override suspend fun leave() {
             leaves++
             view = disconnected()
@@ -545,7 +555,7 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(listOf("vc-squad" to VoiceJoinOptions(muted = false, deafened = false)), core.joins)
         assertEquals(listOf(Triple("Squad Up", true, false)), platform.starts)
-        assertEquals("vc-squad", voice.currentRoom()?.channelId)
+        assertEquals("vc-squad", (voice.currentRoom() as? VoiceRoomRef)?.channelId)
     }
 
     @Test
@@ -553,7 +563,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore()
         val platform = FakePlatform()
         val voice = voice(core, platform)
-        val joined = mutableListOf<VoiceRoomRef>()
+        val joined = mutableListOf<CallRoomRef>()
         voice.onJoined = { joined += it }
         voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
         runCurrent()
@@ -619,7 +629,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore(view = disconnected(), log = log).apply { joinFails = "no route" }
         val platform = FakePlatform(log)
         val voice = voice(core, platform)
-        val joined = mutableListOf<VoiceRoomRef>()
+        val joined = mutableListOf<CallRoomRef>()
         voice.onJoined = { joined += it }
         joinSquad(voice)
 
@@ -694,7 +704,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore()
         val platform = FakePlatform()
         val voice = voice(core, platform)
-        val joined = mutableListOf<VoiceRoomRef>()
+        val joined = mutableListOf<CallRoomRef>()
         voice.onJoined = { joined += it }
         core.endsDuringJoin = disconnected(
             ended = VoiceEnded(
@@ -918,7 +928,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore()
         val platform = FakePlatform()
         val voice = voice(core, platform)
-        val joined = mutableListOf<VoiceRoomRef>()
+        val joined = mutableListOf<CallRoomRef>()
         voice.onJoined = { joined += it }
         voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
         runCurrent()
@@ -1008,6 +1018,84 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals("Squad Up", voice.call.value?.roomName)
     }
+
+    // ----- DM calls -------------------------------------------------------------------------
+
+    @Test
+    fun aDmCallJoinsWithoutASheetAndOpensItsOwnRoute() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        val joined = mutableListOf<CallRoomRef>()
+        voice.onJoined = { joined += it }
+        assertEquals(
+            VoiceJoinDecision.Join(false, true),
+            voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted),
+        )
+        runCurrent()
+        assertEquals(listOf("dm-priya" to VoiceJoinOptions(muted = false, deafened = false)), core.dmJoins)
+        assertTrue("never a channel join", core.joins.isEmpty())
+        assertEquals(listOf(Triple("Priya", true, false)), platform.starts)
+        assertEquals(listOf<CallRoomRef>(DmCallRef("dm-priya")), joined)
+        assertEquals(DmCallRef("dm-priya"), voice.currentRoom())
+        assertEquals(DmCallRef("dm-priya"), voice.room.value)
+        assertEquals("Priya", voice.call.value?.roomName)
+        assertEquals("a DM call waits for its other person", "Priya", voice.call.value?.waitingFor)
+        assertTrue("no camera for a voice call", core.cameras.isEmpty())
+    }
+
+    @Test
+    fun aDmVideoCallTurnsTheCameraOnOnceJoinedWhenAllowed() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        voice(core).pressDmJoin("dm-priya", "Priya", video = true, permissions = allGranted)
+        runCurrent()
+        assertEquals(listOf(true), core.cameras)
+
+        val refused = FakeVoiceCore(view = disconnected())
+        voice(refused, cameraAllowed = { false }).pressDmJoin("dm-priya", "Priya", video = true, permissions = allGranted)
+        runCurrent()
+        assertTrue("its button asks instead", refused.cameras.isEmpty())
+    }
+
+    @Test
+    fun aDmCallAsksForTheMicFirstAndJoinsOnTheAnswer() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        assertEquals(
+            VoiceJoinDecision.RequestPermissions,
+            voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = firstTime),
+        )
+        runCurrent()
+        assertTrue(core.dmJoins.isEmpty())
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        assertEquals(listOf("dm-priya" to VoiceJoinOptions(muted = true, deafened = false)), core.dmJoins)
+    }
+
+    @Test
+    fun aDmCallThatEndsCanBeRetriedIntoTheSameDm() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Dm("dm-priya"), false, "dropped", VoiceJoinOptions(muted = true, deafened = false)))
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(DmCallRef("dm-priya"), voice.ended.value?.room)
+        assertNull(voice.room.value)
+        voice.retry()
+        runCurrent()
+        assertEquals("dm-priya" to VoiceJoinOptions(muted = true, deafened = false), core.dmJoins.last())
+    }
+
+    @Test
+    fun theCallBarHidesOnBothCallScreens() {
+        val call = voiceCallModel(connected(), "Squad")
+        assertFalse(callBarVisible(Route.Voice("c", "v"), call))
+        assertFalse(callBarVisible(Route.DmCall("dm"), call))
+        assertTrue(callBarVisible(Route.Dm("dm"), call))
+    }
+
 }
 
 // ----- views the fake core hands the store ------------------------------------------------

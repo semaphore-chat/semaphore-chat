@@ -66,6 +66,9 @@ import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.AudioOutputSheet
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.IncomingCallBanner
+import app.semaphorechat.android.screens.DmCallModel
+import app.semaphorechat.android.screens.dmCallMode
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
@@ -157,7 +160,7 @@ class MainActivity : ComponentActivity() {
  * `appearance()` returns while signed out. The first frames use it too, so a cold start does not
  * change theme when the core arrives.
  */
-private val DEFAULT_APPEARANCE = Appearance(
+internal val DEFAULT_APPEARANCE = Appearance(
     mode = uniffi.semaphore.ThemeMode.DARK,
     accent = uniffi.semaphore.AccentColor.PURPLE,
     intensity = uniffi.semaphore.ThemeIntensity.MINIMAL,
@@ -221,6 +224,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val joinError by voice.joinError.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
     val inboxCounts by model.store.inbox.counts.collectOnMain()
+    val ring by model.ringing.collectOnMain()
+    val callRoom by voice.room.collectOnMain()
+    val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
@@ -294,6 +300,18 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     val onJoin: (Boolean) -> Unit = { muted ->
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
+    }
+    // A DM's call (its header, a ring's Join, a notification's Answer): no sheet, the mic asked on the press.
+    val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
+        if (voice.pressDmJoin(id, name, video, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) {
+            askPermissions()
+        }
+    }
+    LaunchedEffect(answer) {
+        val request = answer ?: return@LaunchedEffect
+        android.util.Log.i("SemaphoreRing", "answering")
+        model.answerHandled()
+        onDmCall(request.dmGroupId, request.name, false)
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
@@ -369,6 +387,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     },
                     inboxCount = inboxCounts.total,
                     onOpenInbox = model::openInbox,
+                    onOpenSettings = model::openSettings,
+                    onSignOut = model.signOut::ask,
                 )
             }
             Route.Inbox -> {
@@ -400,14 +420,35 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenCommunity = model::openCommunity,
                     onOpenAll = model::openAll,
                     onCloseAll = model::closeAll,
+                    onOpenSettings = model::openSettings,
+                    onSignOut = model.signOut::ask,
                 )
             }
+            is Route.Settings -> SettingsHost(model, route)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()
                 val row = dms[route.id]
-                val header = row?.let { ChatHeaderModel(dmItem(it, null).name, dm = dmHeader(it)) }
-                    ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()))
+                val here = callRoom == DmCallRef(route.id)
+                val ringHere = ring?.takeIf { it.dmGroupId == route.id }
+                val callModel = DmCallModel(
+                    mode = dmCallMode(
+                        inHere = here && call != null,
+                        joiningHere = here && (call == null || call?.status == app.semaphorechat.android.screens.CallStatus.Connecting),
+                        ringingHere = ringHere != null,
+                    ),
+                    caller = ringHere?.callerName,
+                    isGroup = ringHere?.isGroup ?: row?.isGroup ?: false,
+                    elsewhere = call?.roomName?.takeIf { !here },
+                )
+                val name = row?.let { dmItem(it, null).name }.orEmpty()
+                val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel) }
+                    ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel)
+                val callActions = DmCallActions(
+                    onCall = { video -> onDmCall(route.id, name.ifBlank { ringHere?.name.orEmpty() }, video) },
+                    onOpenCall = model::openCurrentCall,
+                    onDecline = model::declineRing,
+                )
                 // Keyed: a notification for another conversation replaces this one at this call site.
                 key(route.id) {
                     ConversationChat(
@@ -417,8 +458,21 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.id) { model.dmComposer(route.id) },
                         header,
                         onOpenDetails = { dmSheet = DmSheet.Details },
+                        call = callActions,
                     )
                 }
+            }
+            is Route.DmCall -> call?.takeIf { callRoom == DmCallRef(route.dmGroupId) }?.let { current ->
+                VoiceCallScreen(
+                    current,
+                    onMute = onMute,
+                    onDeafen = voice::toggleDeafen,
+                    onCamera = onCamera,
+                    onOutput = { audioOpen = true },
+                    onLeave = voice::leave,
+                    onVideoTiles = voice::setVideoDemands,
+                    onShare = onShare,
+                )
             }
             is Route.Channel -> {
                 val communities by model.store.communities.collectOnMain()
@@ -469,11 +523,24 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpen = model::openCurrentCall,
                 )
             }
+            // A DM call ringing while the app is open: on every screen but its DM (whose header
+            // prompt has it) and a call screen.
+            ring?.let { ringing ->
+                if (incomingBannerVisible(route, ringing.dmGroupId)) {
+                    IncomingCallBanner(
+                        name = ringing.name,
+                        isGroup = ringing.isGroup,
+                        onJoin = { onDmCall(ringing.dmGroupId, ringing.name, false) },
+                        onDecline = model::declineRing,
+                        elsewhere = current?.roomName?.takeIf { callRoom != DmCallRef(ringing.dmGroupId) },
+                    )
+                }
+            }
             // The mic foreground type was refused after the service started: the call listens.
             if (current != null && downgraded) {
                 Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
             }
-            if (route !is Route.Voice) {
+            if (route !is Route.Voice && route !is Route.DmCall) {
                 ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
             }
             notice?.let { Alert(AlertSeverity.Warning, it, onClose = { notice = null }) }
@@ -514,6 +581,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
     NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
     if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
+    // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
+    SignOutHost(model)
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
@@ -630,6 +699,13 @@ private fun rememberChatFormat(context: Context): ChatFormat = remember(context)
     ChatFormat(ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context)) { System.currentTimeMillis() }
 }
 
+/** What a DM's call controls do, from its conversation's header and prompt. */
+private class DmCallActions(val onCall: (Boolean) -> Unit, val onOpenCall: () -> Unit, val onDecline: () -> Unit)
+
+/** The in-app ring's banner shows over every screen but its own DM's (which has the prompt) and a call's. */
+fun incomingBannerVisible(route: Route, dmGroupId: String): Boolean =
+    route != Route.Dm(dmGroupId) && route !is Route.DmCall && route !is Route.Voice
+
 /** A conversation's chat (a channel's or a DM's): its list, composer, pickers and lifecycle. */
 @Composable
 private fun ConversationChat(
@@ -639,6 +715,7 @@ private fun ConversationChat(
     composer: ComposerStore,
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
+    call: DmCallActions? = null,
 ) {
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
@@ -655,7 +732,7 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri)
+                            readable += pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }
@@ -687,6 +764,8 @@ private fun ConversationChat(
     }
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
+    // The DM's call controls change with its name and ring; the actions read the latest.
+    val latestCall by rememberUpdatedState(call)
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },
@@ -717,6 +796,9 @@ private fun ConversationChat(
             },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
+            onCall = { video -> latestCall?.onCall?.invoke(video) },
+            onOpenCall = { latestCall?.onOpenCall?.invoke() },
+            onDeclineCall = { latestCall?.onDecline?.invoke() },
             onReact = chat::react,
             onCopy = { text ->
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -733,6 +815,13 @@ private fun ConversationChat(
             onHidePeople = chat::hidePeople,
             onCannotReact = chat::cannotReact,
             onDismissProblem = chat::dismissProblem,
+            onReply = { message -> message.id?.let { composer.reply(it, message.author, message.copyText) } },
+            onEdit = { message ->
+                val id = message.id
+                if (id != null && !composer.startEdit(id, message.attachments.isNotEmpty())) chat.showProblem(MessageActionText.COULDNT_EDIT)
+            },
+            onCancelMode = composer::cancelMode,
+            onEditEnded = { chat.showProblem(MessageActionText.EDIT_GONE) },
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }

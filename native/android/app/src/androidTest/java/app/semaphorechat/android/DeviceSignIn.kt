@@ -7,14 +7,17 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.INSECURE_WARNING
@@ -49,19 +52,47 @@ object DeviceSignIn {
     ) {
         compose.waitUntilAtLeastOneExists(hasSetTextAction(), timeoutMs)
         compose.onNode(hasSetTextAction()).performTextInput(server)
+        // The field shows what was typed before Connect is pressed: Connect is disabled while it
+        // is blank, and a press on a disabled button does nothing (and says nothing).
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(server))
         compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
 
-        if (server.startsWith("http://")) {
-            compose.waitUntilAtLeastOneExists(hasText(INSECURE_WARNING), timeoutMs)
+        val warning = hasText(INSECURE_WARNING)
+        val form = hasText(SignInText.USERNAME)
+        // Whichever screen comes after Connect: the plain-http notice, the sign-in form (an https
+        // server goes on by itself), or the target (already signed in).
+        waitFor(compose, "the HTTPS notice, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
+        if (compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        ) {
+            return
+        }
+        if (compose.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        ) {
             compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
+            waitFor(compose, "the sign-in form after Continue", form)
         }
 
-        compose.waitUntilAtLeastOneExists(hasText(SignInText.USERNAME), timeoutMs)
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performTextInput(user)
         fields[1].performTextInput(password)
         compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
 
-        compose.waitUntilAtLeastOneExists(target, timeoutMs)
+        waitFor(compose, "the target screen after signing in", target)
+    }
+
+    /**
+     * Waits for [matcher], and when it never shows says what was on screen instead: a bare
+     * timeout names the condition only, which cannot tell a slow screen from a wrong one.
+     */
+    private fun waitFor(compose: ComposeTestRule, what: String, matcher: SemanticsMatcher) {
+        try {
+            compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        } catch (timeout: ComposeTimeoutException) {
+            val tree = runCatching { compose.onRoot().printToString(maxDepth = Int.MAX_VALUE) }
+                .getOrElse { "(no semantics tree: ${it.message})" }
+            throw AssertionError("Sign-in: waited ${timeoutMs / 1000}s for $what. On screen:\n$tree", timeout)
+        }
     }
 }

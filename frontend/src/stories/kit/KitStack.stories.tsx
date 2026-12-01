@@ -58,7 +58,7 @@ function RowsBody(): JSX.Element {
           <Avatar decorative name="Couch Co-op" shape="rounded" size="lg" />
           <Stack gap="xs" fill>
             <Text variant="title" truncate>The Couch Co-op and Friends of the Couch</Text>
-            <Text variant="meta" tone="secondary" truncate>9 around</Text>
+            <Text variant="meta" tone="secondary" truncate>9 online</Text>
           </Stack>
           <IconButton icon="ChevronDown" label="Couch Co-op, community menu" variant="soft" size="sm" />
         </Stack>

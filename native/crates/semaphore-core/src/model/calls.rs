@@ -16,8 +16,9 @@ pub const REPLAY_AUDIO_WAIT_MS: u64 = 2_000;
 pub const REPLAY_RETRY_DELAYS_MS: [u64; 5] = [3_000, 8_000, 20_000, 40_000, 70_000];
 
 /// A DM or group DM call ringing for me. One at a time: a newer ring replaces it. It stops on
-/// accept, decline (local only: the caller isn't told), `expires_at_ms`, my joining that call on any
-/// device, the caller giving up (the call's presence empties), or sign-out.
+/// accept, decline (which tells the server, so a 1:1 caller's call ends and my other devices stop
+/// ringing), `expires_at_ms`, my joining that call on any device, the caller giving up (the call's
+/// presence empties), a cancel push, or sign-out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingCallView {
     pub dm_group_id: String,
@@ -58,4 +59,57 @@ pub struct VoiceModerationCaps {
     pub can_server_mute: bool,
     /// KICK_USER: remove from the community, which ends their call.
     pub can_kick: bool,
+}
+
+/// A DM call ring that came by Web Push (`DM_CALL_RING`, `shared/src/payloads/push-payloads.ts`),
+/// for a device whose app may not be running. The times are the server's clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedCallRing {
+    pub dm_group_id: String,
+    pub caller_id: String,
+    /// The caller's display name, else username, as the server sent it (bidi controls stripped).
+    pub caller_name: String,
+    pub is_group: bool,
+    pub started_at_ms: u64,
+    /// Stop ringing after this.
+    pub expires_at_ms: u64,
+    /// Authorizes `POST /api/voice-presence/push/decline` for this user and this call, for 60 s,
+    /// with no session. Absent when the server has no JWT secret.
+    pub decline_token: Option<String>,
+}
+
+/// Why a pushed ring stopped (`DM_CALL_CANCEL`'s `reason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallCancelReason {
+    /// The call ended without me: shown as a missed call.
+    Ended,
+    /// I declined it on some device.
+    Declined,
+    /// I joined it on some device.
+    Answered,
+    /// A reason this build doesn't know: the ring only stops.
+    Other,
+}
+
+/// Stop ringing for this DM's call (`DM_CALL_CANCEL`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedCallCancel {
+    pub dm_group_id: String,
+    pub reason: CallCancelReason,
+    pub caller_name: String,
+}
+
+/// What a decrypted Web Push payload is (`notify::parse_push`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushPayload {
+    /// A message notification, as `notify::from_push_payload` reads it.
+    Message {
+        notification: super::OsNotification,
+    },
+    CallRing {
+        ring: PushedCallRing,
+    },
+    CallCancel {
+        cancel: PushedCallCancel,
+    },
 }

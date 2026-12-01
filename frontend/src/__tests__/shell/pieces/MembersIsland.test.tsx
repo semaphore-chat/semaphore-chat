@@ -34,7 +34,9 @@ vi.mock('../../../hooks/useVoiceConnection', () => ({
 import { KitProvider, personColour } from '../../../kit';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { handleUserOnline, resetCommunityPresenceThrottle } from '../../../socket-hub/handlers/presenceHandlers';
-import type { MemberSummary } from '../../../data/members';
+import { groupMembers, type MemberGroup, type MemberSummary } from '../../../data/members';
+import { derivePalette, type ModeName } from '../../../theme/derive/derivePalette';
+import { contrastRatio, parseHex } from '../../../theme/derive/oklch';
 import { MembersIsland, MembersIslandConnected } from '../../../shell/lounge/pieces/MembersIsland';
 import { communityMembersQueryKey } from '../../../utils/membershipQueryKeys';
 import { memberLine, seenLine } from '../../../shell/lounge/pieces/memberLines';
@@ -77,9 +79,21 @@ const m = (id: string, name: string, extra: Partial<MemberSummary> = {}): Member
   ...extra,
 });
 
-const HOSTS = [m('u-samira', 'Samira', { role: 'admin', statusText: 'keeping the server warm' })];
+const HOSTS = [m('u-samira', 'Samira', { role: 'Admin', statusText: 'keeping the server warm' })];
 const AROUND = [m('u-alexk', 'alexk', { inRoom: 'Squad Up' }), m('u-aiko', 'aiko')];
 const AWAY = [m('u-diego', 'Diego', { presence: 'offline', lastSeen: new Date(NOW - 2 * 3_600_000).toISOString() })];
+
+/** Groups as the hook builds them: a role's name stands for its id, "Admin" outranks "Moderators". */
+const POSITIONS: Record<string, number> = { Admin: 0, Moderators: 1 };
+function grouped(members: readonly MemberSummary[]): MemberGroup[] {
+  return groupMembers(
+    members.map((summary) => ({
+      summary,
+      rolePosition: summary.role === null ? null : POSITIONS[summary.role],
+      roleId: summary.role === null ? null : `r-${summary.role}`,
+    })),
+  ).groups;
+}
 
 function renderView(props: Partial<Parameters<typeof MembersIsland>[0]> = {}) {
   const onOpenProfile = vi.fn();
@@ -88,9 +102,7 @@ function renderView(props: Partial<Parameters<typeof MembersIsland>[0]> = {}) {
   render(
     <Kit>
       <MembersIsland
-        hosts={HOSTS}
-        around={AROUND}
-        away={AWAY}
+        groups={grouped([...HOSTS, ...AROUND, ...AWAY])}
         aroundCount={3}
         allLoaded
         onLoadMore={onLoadMore}
@@ -116,27 +128,70 @@ afterEach(() => {
 });
 
 describe('MembersIsland (view)', () => {
-  it('Hosts / Around / Away, role as written, status, room and last seen; "N around"', async () => {
+  it('a group per role, then Online and Offline, with counts; role as written, status, room and last seen; "N online"', async () => {
     const { user, onOpenProfile } = renderView();
     expect(screen.getByRole('heading', { name: "Who's around" })).toBeInTheDocument();
-    expect(screen.getByText('3 around')).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Hosts', 'Around', 'Away']);
-    expect(screen.getByText('admin')).toBeInTheDocument();
+    expect(screen.getByText('3 online')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Admin — 1', 'Online — 2', 'Offline — 1']);
+    expect(screen.getByText('Admin', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText('keeping the server warm')).toBeInTheDocument();
     expect(screen.getByText('In Squad Up')).toBeInTheDocument();
     expect(screen.getByText('Seen 2h ago')).toBeInTheDocument();
-    // Each row's name carries the role, presence and line: "Samira, admin, online, keeping the server warm"
-    expect(screen.getByRole('button', { name: 'Samira, admin, online, keeping the server warm' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Diego, away, Seen 2h ago' })).toBeInTheDocument();
+    // Each row's name carries the role, presence and line: "Samira, Admin, online, keeping the server warm"
+    expect(screen.getByRole('button', { name: 'Samira, Admin, online, keeping the server warm' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Diego, offline, Seen 2h ago' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^aiko/ }));
     expect(onOpenProfile).toHaveBeenCalledWith('u-aiko');
     // The rows are the only buttons: no moderation action on a member
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toHaveLength(4);
   });
 
+  it('role groups come in the roles\' order and hold online members only; an offline role holder is under Offline, pill kept', () => {
+    renderView({
+      groups: grouped([
+        m('u-mod1', 'zed', { role: 'Moderators' }),
+        m('u-mod2', 'Amy', { role: 'Moderators' }),
+        m('u-gone', 'Bea', { role: 'Moderators', presence: 'offline' }),
+        ...HOSTS,
+        ...AROUND,
+        ...AWAY,
+      ]),
+    });
+    const titles = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(titles).toEqual(['Admin — 1', 'Moderators — 2', 'Online — 2', 'Offline — 2']);
+    const names = (title: string) =>
+      Array.from(screen.getByRole('heading', { name: title }).parentElement!.querySelectorAll('[data-kit-list-row] button')).map(
+        (b) => b.textContent?.replace(/^[A-Z0-9]{2}/, '').split(',')[0],
+      );
+    expect(names('Moderators — 2')).toEqual(['Amy', 'zed']);
+    expect(names('Offline — 2')).toEqual(['Bea', 'Diego']);
+    // Bea is offline: she is not in Moderators, but her role shows on her row and in her name
+    expect(screen.getByRole('button', { name: 'Bea, Moderators, offline' })).toBeInTheDocument();
+  });
+
+  it('offline rows are greyed: the avatar fades and the name takes the dim ink; online rows are not', () => {
+    renderView();
+    const palette = derivePalette('#8E75FF', 'dark', 'minimal');
+    const offlineAvatar = screen.getByText('DI').closest('[data-offline]') as HTMLElement;
+    expect(offlineAvatar).toHaveStyle({ opacity: '0.5' });
+    expect(screen.getByText('Diego')).toHaveStyle({ color: palette.textDim });
+    // An online row keeps the full avatar and its own ink
+    expect(screen.getByText('AI').closest('[data-offline]')).toBeNull();
+    expect(screen.getByText('aiko')).not.toHaveStyle({ color: palette.textDim });
+  });
+
+  it.each([['dark'], ['light']] as const)('the offline name stays readable: the dim ink reaches 4.5:1 on the island in %s mode', (mode: ModeName) => {
+    // The name is not faded with an alpha (that would pull it under 4.5:1); the dim ink is the kit's offline ink
+    // and `derivePalette` keeps it at 4.5:1 on the ground and the island's surface.
+    const palette = derivePalette('#8E75FF', mode, 'minimal');
+    for (const background of [palette.ground, palette.surface]) {
+      expect(contrastRatio(parseHex(palette.textDim), parseHex(background))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('no number without a whole-community count; Show more while pages remain, busy while one loads', async () => {
     const { user, onLoadMore } = renderView({ aroundCount: null, allLoaded: false });
-    expect(screen.queryByText(/^\d+ around$/)).toBeNull();
+    expect(screen.queryByText(/^\d+ online$/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Show more' }));
     expect(onLoadMore).toHaveBeenCalled();
   });
@@ -154,8 +209,16 @@ describe('MembersIsland (view)', () => {
   });
 
   it('an empty group has no heading', () => {
-    renderView({ hosts: [] });
-    expect(screen.queryByRole('heading', { name: 'Hosts' })).toBeNull();
+    renderView({ groups: [{ key: 'online', title: 'Online', members: [] }, ...grouped(AWAY)] });
+    expect(screen.queryByRole('heading', { name: /^Online/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Offline — 1' })).toBeInTheDocument();
+  });
+
+  it('everyone offline: one Offline group, every row greyed, last seen kept', () => {
+    renderView({ groups: grouped(AWAY), aroundCount: 0 });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Offline — 1']);
+    expect(screen.getByText('0 online')).toBeInTheDocument();
+    expect(screen.getByText('Seen 2h ago')).toBeInTheDocument();
   });
 
   it('loading, empty and error faces', async () => {
@@ -166,16 +229,17 @@ describe('MembersIsland (view)', () => {
     expect(retry).toHaveBeenCalled();
   });
 
-  it('one Tab stop over all three groups; Down moves across a group boundary', async () => {
+  it('one Tab stop over all the groups; Down moves across a group boundary', async () => {
     const { user } = renderView();
     const rows = screen.getAllByRole('button');
     expect(rows.filter((b) => b.tabIndex === 0)).toHaveLength(1);
     act(() => rows[0].focus());
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('button', { name: /^alexk/ })).toHaveFocus();
+    // Samira (Admin) -> aiko, the first of Online: across the boundary
+    expect(screen.getByRole('button', { name: /^aiko/ })).toHaveFocus();
   });
 
-  it('member lines: status first, then the room, then when an away member was seen', () => {
+  it('member lines: status first, then the room, then when an offline member was seen', () => {
     expect(memberLine(m('a', 'a', { statusText: 'brb', inRoom: 'AFK' }), NOW)).toBe('brb');
     expect(memberLine(m('a', 'a', { inRoom: 'AFK' }), NOW)).toBe('In AFK');
     expect(memberLine(m('a', 'a'), NOW)).toBeUndefined();
@@ -186,7 +250,7 @@ describe('MembersIsland (view)', () => {
 });
 
 const memberRole = { id: 'r-member', name: 'Member', position: 100, isDefault: true };
-const modRole = { id: 'r-mod', name: 'mod', position: 5, isDefault: false };
+const modRole = { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false };
 
 function membership(n: number) {
   return {
@@ -239,7 +303,7 @@ const groupOf = (name: string) =>
   screen.getByRole('button', { name: new RegExp(`^${name}\\b`) }).closest('[data-kit-list-row]')?.parentElement?.querySelector('h3')?.textContent;
 
 describe('MembersIslandConnected', () => {
-  it('orders as the classic list does: hosts by role, online first, then by name; around and away by name', async () => {
+  it('groups by role (online members of each, by name), then Online, then Offline (every offline member, role or not), each by name', async () => {
     const people = [
       ['u-z', 'zara', 'off', null],
       ['u-g', 'gracie', 'on', 'mod'],
@@ -250,7 +314,7 @@ describe('MembersIslandConnected', () => {
       ['u-c', 'chlo', 'off', null],
       ['u-k', 'kwam3', 'on', 'mod'],
     ] as const;
-    const roles: Record<string, unknown> = { admin: { id: 'r-admin', name: 'admin', position: 1, isDefault: false }, mod: { id: 'r-mod', name: 'mod', position: 5, isDefault: false } };
+    const roles: Record<string, unknown> = { admin: { id: 'r-admin', name: 'Admin', position: 1, isDefault: false }, mod: { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false } };
     const online = Object.fromEntries(people.filter((p) => p[2] === 'on').map((p) => [p[0], true]));
     server.use(
       http.get(`${BASE}/api/membership/community/c-1`, () =>
@@ -275,10 +339,17 @@ describe('MembersIslandConnected', () => {
       Array.from(screen.getByRole('heading', { name: title }).parentElement!.querySelectorAll('[data-kit-list-row] button')).map(
         (b) => b.textContent?.replace(/^[A-Z0-9]{2}/, '').split(',')[0],
       );
-    // Hosts: admin first; the mods online first (gracie, kwam3), then the offline mod (dropbear) stays a host
-    await waitFor(() => expect(group('Hosts')).toEqual(['Samira', 'gracie', 'kwam3', 'dropbear']));
-    expect(group('Around')).toEqual(['aiko', 'Bram']);
-    expect(group('Away')).toEqual(['chlo', 'zara']);
+    await waitFor(() => expect(group('Admin — 1')).toEqual(['Samira']));
+    // Moderators: the online ones only, by name (dropbear is offline: Offline, role pill kept)
+    expect(group('Moderators — 2')).toEqual(['gracie', 'kwam3']);
+    expect(group('Online — 2')).toEqual(['aiko', 'Bram']);
+    expect(group('Offline — 3')).toEqual(['chlo', 'dropbear', 'zara']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Admin — 1',
+      'Moderators — 2',
+      'Online — 2',
+      'Offline — 3',
+    ]);
   });
 
   it('loaded members stay when a background refetch fails; the error face shows only with nothing to show', async () => {
@@ -294,30 +365,30 @@ describe('MembersIslandConnected', () => {
     expect(screen.getByRole('button', { name: /^User 4/ })).toBeInTheDocument();
   });
 
-  it('"N around" is the community presence count, known before every page is loaded', async () => {
+  it('"N online" is the community presence count, known before every page is loaded', async () => {
     serveMembers(300, {}, () => 42);
     renderConnected();
     await screen.findByRole('button', { name: /^User 100\b/ });
-    expect(await screen.findByText('42 around')).toBeInTheDocument();
+    expect(await screen.findByText('42 online')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show more' })).toBeInTheDocument();
   });
 
-  it('a presence change (the real socket handler) moves a member from Away to Around', async () => {
+  it('a presence change (the real socket handler) moves a member from Offline to Online', async () => {
     const online: Record<string, boolean> = { 'user-3': true };
     serveMembers(5, online);
     const { queryClient, user, openProfile } = renderConnected();
     await screen.findByRole('button', { name: /^User 4/ });
-    expect(await screen.findByText('1 around')).toBeInTheDocument();
-    const away = screen.getByRole('heading', { name: 'Away' }).parentElement!;
+    expect(await screen.findByText('1 online')).toBeInTheDocument();
+    const away = screen.getByRole('heading', { name: 'Offline — 4' }).parentElement!;
     expect(within(away).getByRole('button', { name: /^User 4/ })).toBeInTheDocument();
 
     online['user-4'] = true;
     act(() => handleUserOnline({ userId: 'user-4' } as never, queryClient));
 
-    const around = await screen.findByRole('heading', { name: 'Around' });
+    const around = await screen.findByRole('heading', { name: 'Online — 2' });
     await waitFor(() => expect(within(around.parentElement!).getByRole('button', { name: /^User 4/ })).toBeInTheDocument());
-    expect(screen.getByText('2 around')).toBeInTheDocument();
-    expect(groupOf('User 1')).toBe('Hosts');
+    expect(screen.getByText('2 online')).toBeInTheDocument();
+    expect(groupOf('User 1')).toBe('Offline — 3');
     await user.click(screen.getByRole('button', { name: /^User 5/ }));
     expect(openProfile).toHaveBeenCalledWith('user-5');
   });
@@ -345,7 +416,7 @@ describe('MembersIslandConnected', () => {
     const start = durations.length;
     online['user-150'] = true;
     act(() => handleUserOnline({ userId: 'user-150' } as never, queryClient));
-    await screen.findByText('1 around');
+    await screen.findByText('1 online');
     const touched = [...rowRenders.byFile.entries()];
     const eventRender = Math.max(...durations.slice(start).map((d) => d.duration));
     console.warn(`[members-perf] 300 rows: largest commit while adding the 3rd page ${fullRender.toFixed(1)} ms; presence event commit ${eventRender.toFixed(1)} ms; rows re-rendered ${touched.length} (${touched.map(([f, n]) => `${f}x${n}`).join(', ')})`);

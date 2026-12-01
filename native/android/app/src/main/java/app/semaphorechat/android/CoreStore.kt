@@ -11,6 +11,7 @@ import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.errorText
@@ -130,6 +131,19 @@ class CoreStore(
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
     val inbox = InboxStore(core, scope)
 
+    /**
+     * The settings sections (notifications, sessions, profile), each read only while it is shown:
+     * [openSettings] and [closeSettings] say which.
+     */
+    val settings = SettingsStore(
+        backend = CoreSettings(core),
+        scope = scope,
+        meId = { (sessionState.value as? SessionState.SignedIn)?.me?.id },
+        timezone = { java.time.ZoneId.systemDefault().id },
+        onOpened = { refresh() },
+        onCollector = ::onCollector,
+    )
+
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
         data class Event(val event: CoreEvent) : Input
@@ -171,8 +185,18 @@ class CoreStore(
     }
 
     /** A community's channels, read now and kept current from here on. */
-    fun watch(communityId: String): StateFlow<Load<CommunityChannels>> =
-        channelStates.getOrPut(communityId) { MutableStateFlow(readChannels(communityId)) }
+    fun watch(communityId: String): StateFlow<Load<CommunityChannels>> {
+        var created = false
+        val state = channelStates.getOrPut(communityId) {
+            created = true
+            MutableStateFlow(readChannels(communityId))
+        }
+        // The read above ran on the caller's thread and core's view can change (and say so) before
+        // the entry is stored: that burst found no entry and skipped it, so the first value would
+        // stay stale until a later event. Re-read on the collector, after that burst.
+        if (created) onCollector { channelStates[communityId]?.let { it.value = readChannels(communityId) } }
+        return state
+    }
 
     /**
      * A conversation's list, kept current by core's list changes from here on. Created before the
@@ -182,11 +206,18 @@ class CoreStore(
         conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, communityId = communityId, onCollector = ::onCollector) }
     }
 
+    /** A refused edit, said on the conversation's problem line (on the collector, after core put the row back). */
+    private fun editFailed(conversation: Conversation): () -> Unit = {
+        onCollector {
+            synchronized(conversations) { conversations[conversation] }?.showProblem(MessageActionText.COULDNT_EDIT)
+        }
+    }
+
     /** A channel's composer, with the draft left in it. */
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation)) }
         }
     }
 
@@ -194,7 +225,7 @@ class CoreStore(
     fun dmComposer(dmId: String): ComposerStore {
         val conversation = Conversation.DirectMessage(dmId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation)) }
         }
     }
 
@@ -244,8 +275,8 @@ class CoreStore(
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
                         ?.apply(event.ops)
                 // Core decided it is due (notify.rs::decide) and says what it is. An incoming call
-                // is dropped: Android has no call screen yet, so posting it would be a notification
-                // that opens nothing (the ring and the in-app call banner still come from core).
+                // is not posted here: the session's IncomingCalls reads core's ring and shows it as
+                // the in-app prompt or the call notification, by whether the app is on screen.
                 is CoreEvent.Notify -> if (event.notification.kind != NotificationKind.INCOMING_CALL) {
                     notifier.show(event.notification)
                 }
@@ -264,6 +295,7 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
             ended = false
@@ -288,6 +320,7 @@ class CoreStore(
         val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
+        if (session is SessionState.SignedIn) settings.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any

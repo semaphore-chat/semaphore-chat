@@ -5001,6 +5001,62 @@ pub mod types {
         #[serde(rename = "registrationMode")]
         pub registration_mode: semaphore_wire::enums::RegistrationMode,
     }
+    ///`PushDeclineDmCallDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PushDeclineDmCallDto {
+        ///Signed decline token from the ring push payload (data.declineToken).
+        pub token: PushDeclineDmCallDtoToken,
+    }
+    ///Signed decline token from the ring push payload (data.declineToken).
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PushDeclineDmCallDtoToken(::std::string::String);
+    impl ::std::ops::Deref for PushDeclineDmCallDtoToken {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PushDeclineDmCallDtoToken> for ::std::string::String {
+        fn from(value: PushDeclineDmCallDtoToken) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for PushDeclineDmCallDtoToken {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 1024usize {
+                return Err("longer than 1024 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PushDeclineDmCallDtoToken {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PushDeclineDmCallDtoToken {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PushDeclineDmCallDtoToken {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`PushMarkReadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PushMarkReadDto {

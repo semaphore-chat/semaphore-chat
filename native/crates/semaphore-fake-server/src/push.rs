@@ -55,6 +55,11 @@ pub struct Push {
     pub vapid_public_key: String,
     pub subscriptions: Vec<Subscription>,
     pub messages: Vec<Message>,
+    /// The DM call decline tokens the `push_dm_call` control handed out: token, then the DM group
+    /// and the user it declines for (`POST /api/voice-presence/push/decline`).
+    pub decline_tokens: Vec<(String, String, String)>,
+    /// Every decline that came by token, in order: (DM group, user).
+    pub token_declines: Vec<(String, String)>,
 }
 
 impl Push {
@@ -69,10 +74,20 @@ impl Push {
             vapid_public_key: URL_SAFE_NO_PAD.encode(public.as_ref()),
             subscriptions: Vec::new(),
             messages: Vec::new(),
+            decline_tokens: Vec::new(),
+            token_declines: Vec::new(),
         }
     }
 
     /// The backend upserts on `(userId, endpoint)`.
+    /// A fresh decline token for `user_id` in `dm_group_id`'s call, as a ring push carries.
+    pub fn issue_decline_token(&mut self, dm_group_id: &str, user_id: &str) -> String {
+        let token = format!("fake-decline-{}", self.decline_tokens.len() + 1);
+        self.decline_tokens
+            .push((token.clone(), dm_group_id.to_owned(), user_id.to_owned()));
+        token
+    }
+
     pub fn subscribe(&mut self, subscription: Subscription) {
         self.subscriptions.retain(|stored| {
             stored.user_id != subscription.user_id || stored.endpoint != subscription.endpoint

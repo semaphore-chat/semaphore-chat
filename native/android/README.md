@@ -291,6 +291,16 @@ count, a live DM landing in the list, its row opening the conversation, a reply 
 Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
 opens that conversation over the inbox.
 
+`DeviceDmCallTest` covers DM calls, with push through the fake distributor: a socket ring in the
+DM's prompt and its Decline reaching the server; the DM header's call button joining the DM's room
+in the real LiveKit and opening the call screen; in the background, a ring push posted as the
+call-style notification (ringing channel, full-screen intent) whose Answer joins; with no core
+running, the ring posted from the payload alone and its Decline reaching the server with the
+push's decline token; a cancel for an ended call leaving "Missed call"; and, with
+`USE_FULL_SCREEN_INTENT` denied by appops, the ring still posting (the `SemaphoreDmCall` log line
+says whether it kept the call style). It runs in the app's process, so "not running" is a shut-down
+core, not a killed process; the ring's sound, the lock screen and a real distributor stay manual.
+
 What it does not cover: a real device (the emulator has no hardware-backed Keystore, so the key is
 software-backed there), screen behaviour, and a privately installed CA.
 

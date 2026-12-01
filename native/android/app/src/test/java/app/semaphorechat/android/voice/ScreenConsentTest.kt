@@ -4,6 +4,7 @@ package app.semaphorechat.android.voice
 
 import android.app.Application
 import android.content.Intent
+import app.semaphorechat.android.NativeSharingTestRunner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -13,7 +14,6 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.semaphore.MediaException
 import uniffi.semaphore.ScreenShareRequest
@@ -24,7 +24,7 @@ import uniffi.semaphore.ShareResolution
  * reached the room: a stale one would start a projection the user did not ask for.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenConsentTest {
     private val log = VoiceLog { _, _ -> }

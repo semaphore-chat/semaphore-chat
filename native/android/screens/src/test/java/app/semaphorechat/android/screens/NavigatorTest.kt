@@ -121,4 +121,28 @@ class NavigatorTest {
         lone.closeDm("dm-c")
         assertEquals(listOf<Route>(Route.Inbox), lone.stack.value)
     }
+
+    @Test
+    fun settingsOpenOverTheScreenTheyCameFromAndBackReturnsStepByStep() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openSettings()
+        navigator.openSettings()
+        assertEquals("a second open adds nothing", listOf(Route.Community("c1"), Route.Settings()), navigator.stack.value)
+        navigator.openSettingsSection(SettingsSection.Sessions)
+        assertEquals(Route.Settings(SettingsSection.Sessions), navigator.top)
+        assertNull("no community is shown inside settings", navigator.community)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Settings(), navigator.top)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Community("c1"), navigator.top)
+    }
+
+    @Test
+    fun theSessionEndingClosesSettings() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openSettings()
+        navigator.openSettingsSection(SettingsSection.Profile)
+        navigator.reset(Route.Connect)
+        assertEquals(listOf<Route>(Route.Connect), navigator.stack.value)
+    }
 }

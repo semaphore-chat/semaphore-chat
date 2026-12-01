@@ -4,7 +4,7 @@
  * person's avatar colour comes from their id (`personColour`), and the community wears the kit's default (design §6).
  */
 import { personColour, useWidthRange } from '../../kit';
-import type { MemberSummary } from '../../data/members';
+import { groupMembers, type MemberGroup, type MemberSummary } from '../../data/members';
 import type { ChannelItem } from '../../shell/lounge/pieces/community/ChannelSection';
 import type { VoiceRoomCardProps } from '../../shell/lounge/pieces/community/VoiceRoomCard';
 import type { UserCardProps } from '../../shell/lounge/pieces/community/UserCard';
@@ -124,9 +124,9 @@ const member = (id: string, name: string, extra: Partial<MemberSummary> = {}): M
 });
 
 export const HOSTS: MemberSummary[] = [
-  member('u-samira', 'Samira', { role: 'admin', statusText: 'keeping the server warm' }),
-  member('u-dropbear', 'dropbear', { role: 'mod', statusText: 'back at 9', inRoom: 'Squad Up' }),
-  member('u-gracie', 'gracie', { role: 'mod', statusText: 'work tomorrow' }),
+  member('u-samira', 'Samira', { role: 'Admin', statusText: 'keeping the server warm' }),
+  member('u-dropbear', 'dropbear', { role: 'Moderators', statusText: 'back at 9', inRoom: 'Squad Up' }),
+  member('u-gracie', 'gracie', { role: 'Moderators', statusText: 'work tomorrow' }),
 ];
 export const AROUND: MemberSummary[] = [
   member('u-aiko', 'aiko', { statusText: 'needs her headset back' }),
@@ -140,23 +140,38 @@ export const AWAY: MemberSummary[] = [
   member('u-diego', 'Diego', { presence: 'offline', lastSeen: new Date(NOW - 2 * HOUR).toISOString() }),
   member('u-noahbody', 'noahbody', { presence: 'offline', lastSeen: new Date(NOW - 26 * HOUR).toISOString() }),
   member('u-zara', 'zara', { presence: 'offline', lastSeen: new Date(NOW - 74 * HOUR).toISOString() }),
+  // A moderator who is offline sits under Offline, role pill kept.
+  member('u-lena', 'Lena', { role: 'Moderators', presence: 'offline', lastSeen: new Date(NOW - 5 * HOUR).toISOString() }),
 ];
 
-/** `count` members: a few hosts, a third around, the rest away. */
-export function manyMembers(count: number): { hosts: MemberSummary[]; around: MemberSummary[]; away: MemberSummary[] } {
+/** The roles' order in the stories (a lower position ranks higher). */
+const ROLE_POSITIONS: Record<string, number> = { Admin: 0, Moderators: 1, 'Event hosts': 2 };
+
+/** Members as the island lists them: `groupMembers` over their roles (the role name stands for the role id). */
+export function groupedMembers(members: readonly MemberSummary[]): MemberGroup[] {
+  return groupMembers(
+    members.map((summary) => ({
+      summary,
+      rolePosition: summary.role === null ? null : (ROLE_POSITIONS[summary.role] ?? 9),
+      roleId: summary.role === null ? null : `r-${summary.role}`,
+    })),
+  ).groups;
+}
+
+/** The mock-up's island: Admin, Moderators, Online (6) and Offline (4, one with a role). */
+export const MEMBER_GROUPS: MemberGroup[] = groupedMembers([...HOSTS, ...AROUND, ...AWAY]);
+
+/** `count` members: three roles, a third online, the rest offline (the roles' people included). */
+export function manyMembers(count: number): { groups: MemberGroup[] } {
   const all = Array.from({ length: count }, (_, i) =>
     member(`u-${i + 1}`, `member-${i + 1}`, {
-      role: i < 4 ? (i === 0 ? 'admin' : 'mod') : null,
+      role: i === 0 ? 'Admin' : i < 4 ? 'Moderators' : i < 8 ? 'Event hosts' : null,
       presence: i % 3 === 0 ? 'online' : 'offline',
       statusText: i % 5 === 0 ? 'around tonight' : null,
       lastSeen: new Date(NOW - ((i % 30) + 1) * HOUR).toISOString(),
     }),
   );
-  return {
-    hosts: all.filter((m) => m.role),
-    around: all.filter((m) => !m.role && m.presence === 'online'),
-    away: all.filter((m) => !m.role && m.presence === 'offline'),
-  };
+  return { groups: groupedMembers(all) };
 }
 
 /** At a phone the left island has no user card (PhoneHome); the story drops it like the piece does. */

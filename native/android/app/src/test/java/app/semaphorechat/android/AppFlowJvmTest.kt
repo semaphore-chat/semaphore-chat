@@ -16,12 +16,15 @@ import app.semaphorechat.android.screens.StartState
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +182,38 @@ class AppFlowJvmTest {
         }
 
         override fun close() = listener.close()
+    }
+
+    /**
+     * Accepts one HTTP request and holds it until [answer]: a server probe that is still in
+     * flight, so a test can change the address under it before it is answered.
+     */
+    private class HeldProbe : AutoCloseable {
+        private val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        private val answered = CountDownLatch(1)
+        val received = CountDownLatch(1)
+        val url: String get() = "http://127.0.0.1:${listener.localPort}"
+
+        init {
+            thread(isDaemon = true) {
+                runCatching {
+                    listener.accept().use { client ->
+                        val reader = client.getInputStream().bufferedReader()
+                        while (reader.readLine()?.isNotEmpty() == true) Unit
+                        received.countDown()
+                        answered.await()
+                    }
+                }
+            }
+        }
+
+        /** Closes the held request unanswered: the probe fails, as an answer for that address. */
+        fun answer() = answered.countDown()
+
+        override fun close() {
+            answer()
+            listener.close()
+        }
     }
 
     /** Connect and sign in as the screens do, on a plain-http server. */
@@ -580,6 +615,32 @@ class AppFlowJvmTest {
             runBlocking { run.host.core().signOut() }
             until("the session end") { ends.get() == 1 }
             until("the signed-out screen") { run.model.navigator.top == Route.SignIn }
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun anAnswerForAnAddressChangedUnderItClearsTheProbe() {
+        val run = launch(
+            Files.createTempDirectory("semaphore-stale-probe").toFile(),
+            MemorySecrets(),
+            MemoryLastCommunity(),
+        )
+        try {
+            HeldProbe().use { held ->
+                run.model.onUrlChange(held.url)
+                run.model.connect()
+                assertTrue("the probe started", run.model.connect.value.probing)
+                assertTrue("the probe reached the server", held.received.await(15, TimeUnit.SECONDS))
+                // The address changes while this one's probe is still unanswered.
+                val changed = "http://127.0.0.1:${closedPort()}"
+                run.model.onUrlChange(changed)
+                held.answer()
+                until("the stale answer") { !run.model.connect.value.probing }
+                assertEquals(changed, run.model.connect.value.url)
+                assertNull("the stale answer left no failure", run.model.connect.value.failure)
+            }
         } finally {
             run.close()
         }

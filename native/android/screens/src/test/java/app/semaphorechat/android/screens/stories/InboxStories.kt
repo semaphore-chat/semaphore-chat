@@ -19,6 +19,8 @@ import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.DmCallMode
+import app.semaphorechat.android.screens.DmCallModel
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.DmItem
 import app.semaphorechat.android.screens.DmPerson
@@ -162,4 +164,24 @@ val INBOX_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-dm-loading") { DmChat(ONE_TO_ONE, ChatModel()) },
+    // DM calls: the header's call buttons, its ring prompt (also while in another call), and the
+    // call yours ("Open call").
+    Story("screen-dm-call-idle") {
+        DmChat(ONE_TO_ONE.copy(call = DmCallModel()), ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true))
+    },
+    Story("screen-dm-call-ringing") {
+        DmChat(
+            ONE_TO_ONE.copy(call = DmCallModel(DmCallMode.Ringing, caller = "Priya Raman")),
+            ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true),
+        )
+    },
+    Story("screen-dm-call-ringing-elsewhere") {
+        DmChat(
+            GROUP.copy(call = DmCallModel(DmCallMode.Ringing, caller = "Launch crew 🚀", isGroup = true, elsewhere = "Late-night Lounge with a very long name")),
+            ChatModel(face = ChatFace.Ready, messages = GROUP_CONVERSATION, atStart = true),
+        )
+    },
+    Story("screen-dm-call-in-call") {
+        DmChat(ONE_TO_ONE.copy(call = DmCallModel(DmCallMode.InCall)), ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true))
+    },
 )

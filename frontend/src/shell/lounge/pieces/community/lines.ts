@@ -11,14 +11,14 @@ export interface NamedPerson {
   name: string;
 }
 
-/** "9 around"; null when no source knows the number (then no number is shown). */
+/** "9 online" (the count of the people online, shown with "Who's around"); null when no source knows the number (then no number is shown). */
 export function aroundLine(aroundCount: number | null): string | null {
-  return aroundCount === null ? null : `${aroundCount.toLocaleString()} around`;
+  return aroundCount === null ? null : `${aroundCount.toLocaleString()} online`;
 }
 
 /**
  * The header's members button (shown while the members are not beside the list): its visible words and its name.
- * "12 around" / "12 around, show members"; with no count, "Members" for both.
+ * "12 online" / "12 online, show members"; with no count, "Members" for both.
  */
 export function membersButtonText(aroundCount: number | null): { text: string; label: string } {
   const line = aroundLine(aroundCount);

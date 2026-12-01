@@ -25,6 +25,8 @@ import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.FocusedShare
+import app.semaphorechat.android.kit.voice.IncomingCallBanner
+import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.ScreenShareTile
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
@@ -84,6 +86,28 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                 CallControlButton(Icons.Volume2, "Audio output", caption = "Output", onClick = none, enabled = false)
             }
         }
+    },
+    Story("kit-incoming-call-banner") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("A 1:1 call") { IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none) }
+            Labelled("A group call") { IncomingCallBanner("Launch crew 🚀", isGroup = true, onJoin = none, onDecline = none) }
+            Labelled("While in another call") {
+                IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none, elsewhere = "Lounge")
+            }
+            Labelled("A long name") {
+                IncomingCallBanner(
+                    "Maximilian Alexander Featherstonehaugh-Montgomery the Third",
+                    isGroup = false,
+                    onJoin = none,
+                    onDecline = none,
+                    elsewhere = "Late-night co-working and lo-fi beats lounge",
+                )
+            }
+        }
+    },
+    Story("kit-incoming-call-screen") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) },
+    Story("kit-incoming-call-screen-group-long") {
+        IncomingCallScreen("Launch crew 🚀 and the late-night design review group", isGroup = true, onAnswer = none, onDecline = none)
     },
     Story("kit-call-bar") {
         Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
