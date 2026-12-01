@@ -260,6 +260,7 @@ struct Inner {
     applied_quality: Mutex<HashMap<String, VideoQuality>>,
     /// Our own ring, worked out on the mic's thread from the level it already has (as the web does
     /// on its own mic): the server's speaker updates come late, and only for audio it heard loud.
+    /// Read only with a voice-activity threshold or in push to talk (`ring_follows_server`).
     local_speaking: Arc<AtomicBool>,
     /// Rung by the mic's thread when `local_speaking` flips, never per frame.
     local_speaking_changed: Arc<tokio::sync::Notify>,
@@ -362,6 +363,13 @@ impl LocalVideo {
 /// How long a source may take to give its first frame. A system picker waits for the user.
 /// `ring_config`'s push-to-talk bit, above the threshold's byte.
 const RING_PTT: u32 = 1 << 8;
+
+/// Whether our own ring is the server's speaker detection rather than our mic's level: voice
+/// activity with no threshold, where any mic's noise floor is "above silence" and the level alone
+/// would keep the ring lit for the whole call. The web does the same (`useSpeakingDetection`).
+fn ring_follows_server(ptt_mode: bool, vad_threshold: u8) -> bool {
+    !ptt_mode && vad_threshold == 0
+}
 const FIRST_FRAME: Duration = Duration::from_secs(10);
 const FIRST_FRAME_AFTER_PICKER: Duration = Duration::from_secs(300);
 
@@ -1882,15 +1890,25 @@ impl Inner {
         let room = self.current_room();
         let wanted_muted;
         let wanted_deafened;
+        let ring_from_server;
         {
             let wanted = lock(&self.wanted);
             wanted_muted = !wanted.mic_open();
             wanted_deafened = wanted.deafened;
+            ring_from_server = ring_follows_server(wanted.ptt_mode, wanted.vad_threshold);
         }
         let server_muted = self.server_muted.load(Ordering::SeqCst);
-        // The mic's thread catches up within 10 ms; a mute shows at once.
-        let local_speaking =
-            self.local_speaking.load(Ordering::Relaxed) && !wanted_muted && !server_muted;
+        // With no threshold there is nothing on our side to tell speech from a mic's noise floor,
+        // which is always above silence: the ring is the server's word, as everyone else's ring
+        // of us is. Otherwise the mic's thread decides, and catches up within 10 ms. Either way a
+        // mute shows at once.
+        let mic_says_speaking = |room: &Room| {
+            if ring_from_server {
+                room.local_participant().is_speaking()
+            } else {
+                self.local_speaking.load(Ordering::Relaxed)
+            }
+        };
         let local_media = self.local_media(room.as_deref());
         let (own_camera, own_screen) = room
             .as_deref()
@@ -1913,6 +1931,7 @@ impl Inner {
             snapshot.voice.channel_id = Some(room.name());
             let local = room.local_participant();
             let local_identity = local.identity().to_string();
+            let local_speaking = mic_says_speaking(room) && !wanted_muted && !server_muted;
             let mut people = vec![ParticipantView {
                 identity: local_identity.clone(),
                 user: user_view(&local_identity, &local.name()),
@@ -2664,6 +2683,17 @@ async fn unpublish_source(room: &Room, source: TrackSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn our_ring_is_the_servers_word_only_with_no_threshold() {
+        // Voice activity with no threshold: the mic's noise floor is always above it.
+        assert!(ring_follows_server(false, 0));
+        // A threshold, or push to talk (on while held and above it): the mic's own level.
+        assert!(!ring_follows_server(false, 1));
+        assert!(!ring_follows_server(false, 40));
+        assert!(!ring_follows_server(true, 0));
+        assert!(!ring_follows_server(true, 40));
+    }
 
     /// The report stream as the app hands it to core: the whole snapshot as one `(call, voice)`
     /// report, read at every `ViewChanged { Voice }`. That is exactly every point a reader can wake

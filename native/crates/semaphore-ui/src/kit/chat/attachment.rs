@@ -14,7 +14,8 @@ use crate::theme::color::{blend, hsla_of};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::chat::{
-    BoxSize, IMAGE_MAX, IMAGE_MIN_SIDE, image_box, remove_name, retry_name, uploading_name,
+    BoxSize, IMAGE_MAX, IMAGE_MIN_SIDE, image_box, late_image_box, remove_name, retry_name,
+    uploading_name,
 };
 use semaphore_design::lounge::{
     AVATAR_MD, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_MD,
@@ -71,6 +72,8 @@ pub struct AttachmentTile {
     on_load_error: Option<Action>,
     player: Option<PlayerBuilder>,
     picture: Option<AnyElement>,
+    /// The decoded picture's size, when `width`/`height` are unknown (`picture_size`).
+    picture_size: Option<(f64, f64)>,
     on_remove: Option<Action>,
     progress: Option<f32>,
     error: Option<SharedString>,
@@ -98,6 +101,7 @@ impl AttachmentTile {
             on_load_error: None,
             player: None,
             picture: None,
+            picture_size: None,
             on_remove: None,
             progress: None,
             error: None,
@@ -128,6 +132,14 @@ impl AttachmentTile {
     pub fn size(mut self, width: f64, height: f64) -> Self {
         self.width = Some(width);
         self.height = Some(height);
+        self
+    }
+
+    /// The decoded picture's size, for an image whose own size the server didn't know
+    /// (`size` unset): the box keeps the height it had while loading and takes the picture's width
+    /// (`late_image_box`), so the rows under it don't move and no empty frame shows beside it.
+    pub fn picture_size(mut self, width: f64, height: f64) -> Self {
+        self.picture_size = Some((width, height));
         self
     }
 
@@ -453,8 +465,15 @@ impl AttachmentTile {
 
         match self.kind {
             AttachmentKind::Image | AttachmentKind::Video => {
-                let size = image_box(self.width, self.height);
                 let video = self.kind == AttachmentKind::Video;
+                let size = match (self.width, self.height, self.picture_size) {
+                    (None, _, Some((width, height))) | (_, None, Some((width, height)))
+                        if !video =>
+                    {
+                        late_image_box(width, height)
+                    }
+                    _ => image_box(self.width, self.height),
+                };
                 let failed_name = self.name.clone();
                 let seen = window
                     .use_keyed_state(child_id(&self.id, "failed"), cx, |_, _| {
@@ -506,6 +525,8 @@ impl AttachmentTile {
                         })
                         .into_any_element()
                 });
+                // A drawn picture shows on the surface: a letterboxed one has no grey frame.
+                let painted = drawn.is_some();
                 let picture = drawn.or(picture);
                 let overlay = if video {
                     Some(
@@ -535,7 +556,7 @@ impl AttachmentTile {
                 };
                 sized_box(button, size)
                     .rounded(px(RADIUS_MD))
-                    .bg(fill)
+                    .when(!painted, |tile| tile.bg(fill))
                     .children(picture)
                     .children(overlay)
                     .when(ring, |tile| tile.child(focus_ring(&p, RADIUS_MD, 0.)))

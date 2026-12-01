@@ -58,9 +58,10 @@ wait core voice undeafened
 click voice-mic
 wait core voice unmuted
 
-# Our own speaking ring is worked out from our own mic, as the web's is: the virtual mic's tone
-# lights it on our row in the channel list, a mute puts it out at once, and so does silence after
-# the gate's 300 ms hold.
+# Our own speaking ring: at the default threshold (0, no gate) it is the server's speaker detection,
+# as on the web, since a real mic's noise floor is always above 0. The virtual mic's tone lights it
+# on our row in the channel list, a mute puts it out at once, and silence puts it out once the
+# server hears it stop.
 wait core voice self-quiet within 5
 mic tone on
 wait core voice self-speaking within 5

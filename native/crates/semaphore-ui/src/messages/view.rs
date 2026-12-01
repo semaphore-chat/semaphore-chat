@@ -157,6 +157,9 @@ pub enum MessageListEvent {
     LoadNewer,
     /// The "jump to present" button: `Core::jump_to_present`.
     JumpToPresent,
+    /// "Jump to latest" came or went, or its count of new messages changed: the owner draws it
+    /// (`jump_control`), so it draws again. Sent only on a change, never per scroll.
+    JumpChanged,
     /// A reply's quote was clicked: `Core::open_conversation_at` the message it answers.
     OpenReply {
         message_id: String,
@@ -264,6 +267,11 @@ pub struct MessageList {
     /// The rows loaded don't reach the newest: see `Core::at_live_edge`.
     detached: bool,
     asked_newer: bool,
+    /// Other people's messages that arrived while the reader was away from the newest (the rule
+    /// `announce::arrivals` applies): "Jump to latest"'s "N new". Back at the bottom, 0.
+    new_while_away: u64,
+    /// What "Jump to latest" was last drawn as (`jump_state`): the owner hears only of a change.
+    jump_drawn: Option<u64>,
     animation_timer: Option<Task<()>>,
     /// What a screen reader hears about messages that arrive off the live edge (`announce`).
     announce: announce::Announcer,
@@ -506,7 +514,11 @@ impl MessageList {
         list.set_scroll_handler(move |_, _, cx| {
             let weak = weak.clone();
             cx.defer(move |cx| {
-                weak.update(cx, |_, cx| cx.notify()).ok();
+                weak.update(cx, |list, cx| {
+                    list.refresh_jump(cx);
+                    cx.notify();
+                })
+                .ok();
             });
         });
         Self {
@@ -529,6 +541,8 @@ impl MessageList {
             asked_older: false,
             detached: false,
             asked_newer: false,
+            new_while_away: 0,
+            jump_drawn: None,
             animation_timer: None,
             announce: announce::Announcer::default(),
             announce_timer: None,
@@ -1098,8 +1112,53 @@ impl MessageList {
         if detached != self.detached {
             self.detached = detached;
             self.asked_newer = false;
+            self.refresh_jump(cx);
             cx.notify();
         }
+    }
+
+    /// Whether the reader is scrolled up from the newest row: the list stopped following the
+    /// tail, and isn't at the bottom anyway (a row reached by the keyboard turns following off).
+    fn away_from_bottom(&self) -> bool {
+        if self.list.is_following_tail() {
+            return false;
+        }
+        let max = self.list.max_offset_for_scrollbar().y;
+        let scrolled = -self.list.scroll_px_offset_for_scrollbar().y;
+        scrolled < max - px(1.)
+    }
+
+    /// "Jump to latest" as it should be drawn: `None` while the reader is at the newest message,
+    /// else the count of new messages for its "N new" (the web's `ConversationJump`). It shows
+    /// while scrolled up, and whenever the rows loaded stop short of the newest (detached).
+    pub fn jump_state(&self) -> Option<u64> {
+        (self.detached || self.away_from_bottom()).then_some(self.new_while_away)
+    }
+
+    /// After a scroll or a change: back at the bottom clears the count, and the owner hears of
+    /// "Jump to latest" only when it comes, goes or counts something else.
+    fn refresh_jump(&mut self, cx: &mut Context<Self>) {
+        if !self.detached && !self.away_from_bottom() {
+            self.new_while_away = 0;
+        }
+        let state = self.jump_state();
+        if state != self.jump_drawn {
+            self.jump_drawn = state;
+            cx.emit(MessageListEvent::JumpChanged);
+        }
+    }
+
+    /// The jump control was pressed: the newest rows from core when detached, else a scroll down
+    /// to them.
+    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        if self.detached {
+            self.request_jump_to_present(cx);
+            return;
+        }
+        self.scroll_to_latest();
+        self.new_while_away = 0;
+        self.refresh_jump(cx);
+        cx.notify();
     }
 
     pub fn is_detached(&self) -> bool {
@@ -1127,6 +1186,12 @@ impl MessageList {
         let away = !self.detached && !self.list.is_following_tail();
         let loading = self.status == ListStatus::Loading;
         let announce = self.announce.observe(&op, len_before, away, loading);
+        if matches!(op, ListOp::Reset { .. }) {
+            self.new_while_away = 0;
+        } else {
+            let arrived = announce::arrivals(&op, len_before, away, loading).count();
+            self.new_while_away = self.new_while_away.saturating_add(arrived as u64);
+        }
         let own_send_at_end = match &op {
             ListOp::Insert { index, rows } => {
                 *index as usize >= self.shared.rows.borrow().len()
@@ -1213,6 +1278,7 @@ impl MessageList {
         if announce {
             self.arm_announcement(cx);
         }
+        self.refresh_jump(cx);
         cx.notify();
     }
 
@@ -1719,17 +1785,21 @@ impl MessageList {
     }
 }
 
-/// The kit's `JumpToLatest` while the rows stop short of the newest, wired to the list's
-/// `JumpToPresent` event. A `ChatPane` places it (`ChatPane::jump`).
+/// The kit's `JumpToLatest` while the reader is away from the newest message (scrolled up, or the
+/// rows stop short of it), with the count of new messages that came meanwhile. A press jumps
+/// (`MessageList::jump_to_latest`). A `ChatPane` places it (`ChatPane::jump`); the owner draws
+/// again on `MessageListEvent::JumpChanged`.
 pub fn jump_control(list: &Entity<MessageList>, cx: &App) -> Option<JumpToLatest> {
-    list.read(cx).is_detached().then(|| {
-        let list = list.downgrade();
+    let new_count = list.read(cx).jump_state()?;
+    let list = list.downgrade();
+    Some(
         JumpToLatest::new("jump-to-present", move |_, cx| {
             if let Some(list) = list.upgrade() {
-                list.update(cx, |list, cx| list.request_jump_to_present(cx));
+                list.update(cx, |list, cx| list.jump_to_latest(cx));
             }
         })
-    })
+        .new_count(new_count),
+    )
 }
 
 impl Render for MessageList {

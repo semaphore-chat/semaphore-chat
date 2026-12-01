@@ -29,6 +29,26 @@ struct Queued {
     preview: String,
 }
 
+/// The rows of one change from core that are news: added at the end while the reader is away from
+/// the live edge (and the list isn't still loading), and not the reader's own. Older history at the
+/// top is not an arrival; a replacement is an edit, a removal an absence. What is announced, and
+/// what "Jump to latest" counts as new.
+pub fn arrivals(
+    op: &ListOp,
+    len_before: usize,
+    away: bool,
+    loading: bool,
+) -> impl Iterator<Item = &MessageRow> {
+    let rows: &[MessageRow] = match op {
+        ListOp::Insert { index, rows } if !loading && away && (*index as usize) >= len_before => {
+            rows
+        }
+        _ => &[],
+    };
+    rows.iter()
+        .filter(|row| !row.mine && !matches!(row.send_state, SendState::Pending))
+}
+
 #[derive(Debug, Default)]
 pub struct Announcer {
     pending: Vec<Queued>,
@@ -53,18 +73,7 @@ impl Announcer {
             self.epoch += 1;
             return false;
         }
-        let ListOp::Insert { index, rows } = op else {
-            // Older history at the top is not an arrival; a replacement is an edit, a removal an
-            // absence. None of them is news.
-            return false;
-        };
-        if loading || !away || (*index as usize) < len_before {
-            return false;
-        }
-        for row in rows {
-            if row.mine || matches!(row.send_state, SendState::Pending) {
-                continue;
-            }
+        for row in arrivals(op, len_before, away, loading) {
             self.pending.push(Queued {
                 author: author(row),
                 preview: preview(row),

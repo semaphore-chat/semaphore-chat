@@ -109,6 +109,30 @@ impl SettingsScreen {
     }
 }
 
+/// The settings' nav in the shell's left island (`SettingsScreen::sidebar_nav`): the island draws
+/// the surface and the corners, so this draws no background or border of its own.
+pub struct SettingsNav {
+    screen: Entity<SettingsScreen>,
+    _observe: Subscription,
+}
+
+impl SettingsNav {
+    pub(super) fn new(screen: Entity<SettingsScreen>, cx: &mut Context<Self>) -> Self {
+        // A tab picked here or by the route: the selected row follows.
+        let observe = cx.observe(&screen, |_, _, cx| cx.notify());
+        Self {
+            screen,
+            _observe: observe,
+        }
+    }
+}
+
+impl Render for SettingsNav {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.screen.update(cx, |screen, cx| screen.nav(false, cx))
+    }
+}
+
 impl Render for SettingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
@@ -118,8 +142,13 @@ impl Render for SettingsScreen {
             .role(Role::Region)
             .aria_label("Settings")
             .size_full()
-            .flex()
-            .bg(sem.background_default);
+            .flex();
+        if self.sidebar_nav.is_some() && !is_phone(window) {
+            // The centre island's own surface and rounded corners show through: as the web, the
+            // open tab fills the island.
+            return root.child(div().size_full().min_w_0().child(self.content()));
+        }
+        let root = root.bg(sem.background_default);
         if !is_phone(window) {
             return root
                 .child(
@@ -144,6 +173,7 @@ impl Render for SettingsScreen {
                                 .w_full()
                                 .max_w(px(820.))
                                 .h_full()
+                                .bg(sem.paper)
                                 .child(self.content()),
                         ),
                 );
@@ -184,7 +214,7 @@ impl Render for SettingsScreen {
             );
         root.flex_col()
             .child(bar)
-            .child(div().flex_1().min_h_0().child(self.content()))
+            .child(div().flex_1().min_h_0().bg(sem.paper).child(self.content()))
     }
 }
 
@@ -225,7 +255,6 @@ pub(super) fn tab_page(
         .size_full()
         .flex()
         .flex_col()
-        .bg(sem.paper)
         .child(
             div()
                 .id(SharedString::from(format!("{id}-scroll")))
