@@ -32,8 +32,8 @@ export interface ListRowProps {
    * accessibility tree and the keyboard reaches them as it reaches `trailing`.
    */
   hoverTrailing?: ReactNode;
-  /** `md` is one line (control md high); `lg` has room for two. */
-  size?: 'md' | 'lg';
+  /** `sm` is a compact one line; `md` is one line; `lg` has room for two. */
+  size?: 'sm' | 'md' | 'lg';
   /** The current item: the solid accent pill. Sets `aria-current`. */
   selected?: boolean;
   /** Bolder primary line, in the full text colour; the row's name says ", unread". */
@@ -85,8 +85,11 @@ export interface ListRowProps {
 /** Marks the hover-only controls (`hoverTrailing`). */
 const HOVER_ATTRIBUTE = 'data-row-hover';
 
+/** A two-line row: `control.md` plus `space.xs` (44 px), tight enough for a member list. */
+const LG_ROW_HEIGHT = tokens.control.md + tokens.space.xs;
+
 interface LookProps {
-  $size: 'md' | 'lg';
+  $size: 'sm' | 'md' | 'lg';
   $selected: boolean;
   $interactive: boolean;
   $disabled: boolean;
@@ -112,9 +115,9 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
       width: '100%',
       minWidth: 0,
       gap: `${tokens.space.sm}px`,
-      minHeight: `${$size === 'md' ? tokens.control.md : tokens.control.lg}px`,
+      minHeight: `${$size === 'sm' ? tokens.control.sm : $size === 'md' ? tokens.control.md : LG_ROW_HEIGHT}px`,
       padding: `0 ${tokens.space.md}px 0 ${tokens.space.xs}px`,
-      borderRadius: `${$size === 'md' ? tokens.radius.full : tokens.radius.card}px`,
+      borderRadius: `${$size === 'lg' ? tokens.radius.card : tokens.radius.full}px`,
       background: $selected ? palette.accent : 'transparent',
       color: $selected ? palette.onAccent : palette.textSecondary,
       transition: `background-color ${tokens.motion.fast}ms`,

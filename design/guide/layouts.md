@@ -22,7 +22,7 @@ If no template fits, do not improvise. See "A new template" at the end.
 ## The ground: AppFrame
 
 Every template sits inside one `AppFrame`. It is the ground. It is exactly as
-tall as the window, it pads the screen by the gutter (16 px) plus any safe area
+tall as the window, it pads the screen by the gutter (8 px) plus any safe area
 (the notch and the home indicator on a phone), and it never scrolls. Each
 island scrolls inside itself. The frame adds no landmark of its own.
 
@@ -540,7 +540,7 @@ Phone                        Compact and wide
 |  Forgot password  |        |        |  [ Password    ]   |        |
 +-------------------+        |        |  [ Sign in       ] |        |
   (full width less the       |        |  Forgot password   |        |
-   frame's 16 px gutter)     |        +--------------------+        |
+   frame's 8 px gutter)      |        +--------------------+        |
                              |                                      |
                              +--------------------------------------+
 ```
@@ -550,7 +550,7 @@ holds the column, and the column is `<main>` holding one kit `Card` with
 `padding="lg"`. The scrolling region takes the height the frame leaves
 (`overflow-y: auto`); the column has `margin: auto`, so it is centred while it
 fits and scrolls from the top when it does not. The frame's gutter is the
-phone's side margin, so the card is full width there less 16 px a side.
+phone's side margin, so the card is full width there less 8 px a side.
 
 `width` picks the cap: `form` is 400 px, for one short form; `wide` is 560 px,
 for a form with a second column of short text beside it or a few fields more.

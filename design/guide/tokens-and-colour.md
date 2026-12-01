@@ -23,7 +23,7 @@ The gap between things. Use these for padding, margins and gaps.
 |xs|4|Tight gaps|
 |sm|8|Gaps between neighbouring items|
 |md|12|Padding inside cards and fields, and medium gaps|
-|lg|16|Gaps between panels and the outer edge of the screen|
+|lg|16|Gaps between panels|
 |xl|24|Space between groups of items|
 |2xl|32|Space around a large section|
 |3xl|48|The biggest gap|
@@ -120,7 +120,7 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 
 |Token|px|Use it for|
 |---|---|---|
-|gutter|16|The gap between islands and the padding around the screen|
+|gutter|8|The gap between islands and the padding around the screen|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
 |dock|60|Height of the dock, the rounded bar of pinned communities|
@@ -147,7 +147,7 @@ The diameter of an avatar, in px, for a person or a community.
 |---|---|---|
 |xs|20|Avatars inside a line of text or a dense list|
 |sm|28|Avatars in a stack, or beside small text|
-|md|36|The default avatar in a member row or a message|
+|md|32|The default avatar in a member row or a message|
 |lg|44|Avatars in a card or a header|
 |xl|64|A profile or a community header|
 
@@ -197,7 +197,7 @@ button keeps its look and gets a bigger hit area (see Button in
 |control.md|48|40|Default buttons and controls|
 |control.lg|56|48|Large buttons, and text fields|
 |listRow.md|56|40 (`control.md`)|The least height of a list row|
-|listRow.lg|72|48 (`control.lg`)|The least height of a large list row, such as a person with a second line|
+|listRow.lg|72|44|The least height of a large list row, such as a person with a second line|
 |hitArea|48|—|The smallest area a press counts in, whatever the control draws|
 
 `density.touch.control` must have exactly the keys of `control`; the

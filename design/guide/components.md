@@ -1068,7 +1068,7 @@ used.
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
-|`size`|`md`, `lg`|`md`|`md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
+|`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
 |`selected`|true, false|false|The current item: the solid accent pill.|
 |`unread`|true, false|false|A bolder main line in the full text colour, and ", unread" in the row's name.|
 |`trailingLabel`|text|none|What the trailing slot means, added to the row's name ("2 mentions", "admin"). See below.|
@@ -2173,7 +2173,7 @@ part is something people jump to, and then pick the element with `as`:
 |`children`|content|none (required)|What the island holds.|
 |`as`|`section`, `aside`, `nav`, `main`, `div`|`section`|The page element. See above.|
 |`label`|text|none|Names the region for screen readers. Required for `nav` and `aside`, not allowed for `div`.|
-|`padding`|`none`, `md`, `lg`|`lg`|The space inside. Use `none` when the content brings its own, such as a list of rows.|
+|`padding`|`none`, `md`, `lg`|`md`|The space inside. Use `none` when the content brings its own, such as a list of rows.|
 |`scroll`|true, false|false|The island fills the height its parent gives it, and its content scrolls inside it, never the page.|
 |`footer`|content|none|A block that stays at the island's foot while the content above it scrolls (the user's own card in the left island). It sits inside the island's padding, a small gap below the content. Pass `null` while there is nothing to show: the island keeps its structure, so its content is never rebuilt. A footer taller than the island is cut off (the body shrinks to nothing first), and it adds no safe-area inset of its own. Both kits have it (native: `Island::footer`).|
 |`id`|text|none|The id of the element.|

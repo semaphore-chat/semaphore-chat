@@ -74,7 +74,7 @@ export const tokens = {
     docked: 1200,
   },
   layout: {
-    gutter: 16,
+    gutter: 8,
     leftColumn: 288,
     rightColumn: 264,
     dock: 60,
@@ -91,7 +91,7 @@ export const tokens = {
   avatar: {
     xs: 20,
     sm: 28,
-    md: 36,
+    md: 32,
     lg: 44,
     xl: 64,
   },

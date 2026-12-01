@@ -127,7 +127,7 @@ class RealFileTest(unittest.TestCase):
         self.assertEqual(
             list(t)[-5:], ["icon", "avatar", "border", "state", "density"]
         )  # after the old groups
-        self.assertEqual(t["avatar"], {"xs": 20, "sm": 28, "md": 36, "lg": 44, "xl": 64})
+        self.assertEqual(t["avatar"], {"xs": 20, "sm": 28, "md": 32, "lg": 44, "xl": 64})
 
 
 class MotionTokensTest(unittest.TestCase):
@@ -565,7 +565,7 @@ class RenderKtTest(unittest.TestCase):
         self.assertIn("val ThreeXl: Dp = 48.dp", space)
         self.assertIn("val Full: Dp = 9999.dp", self.block("Radius"))
         self.assertIn("val Phone: Dp = 600.dp", self.block("Breakpoint"))
-        self.assertIn("val Gutter: Dp = 16.dp", self.block("Layout"))
+        self.assertIn("val Gutter: Dp = 8.dp", self.block("Layout"))
         self.assertIn("size = 15.sp,", self.block("Text"))
         self.assertIn("lineHeight = 22.sp,", self.block("Text"))
 

@@ -11,6 +11,7 @@ use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
+use semaphore_design::lounge::LAYOUT_GUTTER;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -895,17 +896,17 @@ fn a_toast_is_at_most_400_wide_and_its_message_wraps(cx: &mut TestAppContext) {
         let bounds = rig.with(cx, |_, window, _| {
             window.try_find("t").expect("the toast").bounds()
         });
-        let cap = (width - 32.).min(400.);
+        let cap = (width - 2. * LAYOUT_GUTTER).min(400.);
         assert!(
             bounds.size.width <= px(cap) + px(0.5),
             "at most {cap} wide in a {width} region: {bounds:?}"
         );
         assert!(
-            bounds.left() >= px(16.) - px(0.5),
+            bounds.left() >= px(LAYOUT_GUTTER) - px(0.5),
             "a gutter on the left: {bounds:?}"
         );
         assert!(
-            bounds.right() <= px(width - 16.) + px(0.5),
+            bounds.right() <= px(width - LAYOUT_GUTTER) + px(0.5),
             "and the right: {bounds:?}"
         );
         if short {

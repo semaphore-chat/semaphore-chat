@@ -89,7 +89,7 @@ export function Island({
   children,
   as = 'section',
   label,
-  padding = 'lg',
+  padding = 'md',
   scroll = false,
   footer,
   id,
