@@ -239,8 +239,12 @@ class AppModel(
             } catch (failure: CoreException) {
                 ProbeOutcome.Failed(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), false, null))
             }
-            // The address changed while the probe ran: this answer is for another one.
-            if (connectState.value.url != typed) return@launch
+            // The address changed while the probe ran: this answer is for another one, and the
+            // spinner it started must not outlive it.
+            if (connectState.value.url != typed) {
+                connectState.update { if (it.url != typed) it.copy(probing = false) else it }
+                return@launch
+            }
             when (outcome) {
                 is ProbeOutcome.Ok -> {
                     val info = outcome.info

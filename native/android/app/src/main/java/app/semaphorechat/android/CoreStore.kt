@@ -171,8 +171,18 @@ class CoreStore(
     }
 
     /** A community's channels, read now and kept current from here on. */
-    fun watch(communityId: String): StateFlow<Load<CommunityChannels>> =
-        channelStates.getOrPut(communityId) { MutableStateFlow(readChannels(communityId)) }
+    fun watch(communityId: String): StateFlow<Load<CommunityChannels>> {
+        var created = false
+        val state = channelStates.getOrPut(communityId) {
+            created = true
+            MutableStateFlow(readChannels(communityId))
+        }
+        // The read above ran on the caller's thread and core's view can change (and say so) before
+        // the entry is stored: that burst found no entry and skipped it, so the first value would
+        // stay stale until a later event. Re-read on the collector, after that burst.
+        if (created) onCollector { channelStates[communityId]?.let { it.value = readChannels(communityId) } }
+        return state
+    }
 
     /**
      * A conversation's list, kept current by core's list changes from here on. Created before the
