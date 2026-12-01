@@ -79,6 +79,7 @@ object MessageActionText {
     const val REPLY = "Reply"
     const val EDIT = "Edit message"
     const val COULDNT_EDIT = "Couldn't edit the message. Try again."
+    const val EDIT_GONE = "The message you were editing is no longer here."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
     const val DELETE = "Delete message"

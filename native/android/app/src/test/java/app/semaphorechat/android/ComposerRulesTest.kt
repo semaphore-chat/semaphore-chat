@@ -323,13 +323,30 @@ class ComposerRulesTest {
     }
 
     @Test
-    fun aPickedEmojiIsFoundAnywhereButUnpickedColonsAreText() {
+    fun aPickedEmojiIsFoundAtWordStartsButUnpickedColonsAreText() {
         val party = MentionSuggestion(SuggestionKind.Emoji, "e-party", ":party:", ":party:")
-        assertEquals(listOf(0, 7, 15), findMentions(":party::party:x:party:", listOf(party)).map { it.start })
-        assertEquals(listOf(2), findMentions("ok:party:", listOf(party)).map { it.start })
+        // The third one follows an `x`: inside a word, so not a mention.
+        assertEquals(listOf(0, 7), findMentions(":party::party:x:party:", listOf(party)).map { it.start })
+        assertEquals(listOf(3), findMentions("ok :party:", listOf(party)).map { it.start })
+        assertTrue("inside a word", findMentions("ok:party:", listOf(party)).isEmpty())
         assertTrue("not picked, not a mention", findMentions(":party:", emptyList()).isEmpty())
         // An `@` pick still needs a boundary and its name to end with it.
         assertTrue(findMentions("x@priya @priyax", listOf(priya)).isEmpty())
+    }
+
+    @Test
+    fun aPicksWordsInsideAWordAreNotAMention() {
+        val ok = MentionSuggestion(SuggestionKind.User, "u-ok", "ok", "ok")
+        val ook = MentionSuggestion(SuggestionKind.User, "u-ook", "Ook", "ook")
+        val party = MentionSuggestion(SuggestionKind.Emoji, "e-party", ":party:", ":party:")
+        assertTrue("not in \"my book\"", findMentions("my book", listOf(ok)).isEmpty())
+        // The same letters inside a word (`book`): the pick's words alone don't make a mention.
+        assertTrue(findMentions("my book", listOf(ook)).isEmpty())
+        assertTrue(findMentions("books", listOf(ook)).isEmpty())
+        // An emoji pick needs a `:…:` shape, and still only matches where a word starts.
+        assertTrue(findMentions("hi :party", listOf(party)).isEmpty())
+        assertTrue(findMentions("x:party:", listOf(party)).isEmpty())
+        assertEquals(listOf(0, 8), findMentions(":party: :party:", listOf(party)).map { it.start })
     }
 
     @Test

@@ -161,6 +161,11 @@ fun utf8Offset(text: String, index: Int): Int {
 /** A mention found in outgoing text: UTF-16 [start] and [end], and what it names. */
 data class FoundMention(val start: Int, val end: Int, val suggestion: MentionSuggestion)
 
+/** A picked `:emoji:`: an edit's custom emoji is matched by its words at a word start. */
+private fun isEmojiPick(pick: MentionSuggestion): Boolean =
+    pick.kind == SuggestionKind.Emoji && pick.insertText.length >= 3 &&
+        pick.insertText.startsWith(':') && pick.insertText.endsWith(':')
+
 /**
  * The mentions in [text] (desktop's `resolve_mentions`): at each `@` or `#` that starts a token,
  * the longest picked insert text that is there whole, or else the token typed out in full if
@@ -178,15 +183,21 @@ fun findMentions(
         val c = text[at]
         val sigil = c == '@' || c == '#'
         val boundary = at == 0 || !(isNameChar(text[at - 1]) || text[at - 1] == '.')
-        // A picked `:emoji:` (an edit keeps the message's custom emoji) starts anywhere.
-        val starts = if (sigil) boundary else picked.any { it.insertText.isNotEmpty() && !it.insertText.startsWith('@') && !it.insertText.startsWith('#') && text.startsWith(it.insertText, at) }
+        // A picked `:emoji:` (an edit keeps the message's custom emoji) starts at a word start;
+        // a pick's words inside a word are just that word's letters.
+        val starts = if (sigil) {
+            boundary
+        } else {
+            (at == 0 || !isNameChar(text[at - 1])) &&
+                picked.any { isEmojiPick(it) && text.startsWith(it.insertText, at) }
+        }
         if (!starts) {
             at++
             continue
         }
         val pick = picked
             .filter { pick ->
-                pick.insertText.isNotEmpty() && text.startsWith(pick.insertText, at) &&
+                (sigil || isEmojiPick(pick)) && pick.insertText.isNotEmpty() && text.startsWith(pick.insertText, at) &&
                     // A name must end where the pick does; a pick ending in `:` ends itself.
                     (!isNameChar(pick.insertText.last()) || text.getOrNull(at + pick.insertText.length)?.let(::isNameChar) != true)
             }
@@ -411,13 +422,17 @@ class ComposerStore(
     /** The field changed: the text (a typing signal), the caret (the mention typed at it), or both. */
     fun onDraftChange(value: TextFieldValue) = setField(value, signal = true)
 
-    /** Sets the field; [signal]: a change typed by the reader (an edit's text never signals typing). */
-    private fun setField(value: TextFieldValue, signal: Boolean) {
+    /**
+     * Sets the field. [signal]: a change typed by the reader (an edit's text never signals typing).
+     * [suggest] false leaves nothing to suggest: an edit opens with its message's words (which may
+     * end in a mention) and its own picks, and closing one puts the draft back.
+     */
+    private fun setField(value: TextFieldValue, signal: Boolean, suggest: Boolean = true) {
         val textChanged = value.text != draft.text
         draft = value
         if (signal && textChanged && synchronized(lock) { mode !is ComposerMode.Editing }) typed(value.text)
         synchronized(lock) {
-            query = if (value.selection.collapsed) {
+            query = if (suggest && value.selection.collapsed) {
                 currentMention(value.text, value.selection.end)?.let { value.text.substring(it.start, it.end) }
             } else {
                 null
@@ -642,7 +657,7 @@ class ComposerStore(
             editOriginal = text
             mode = ComposerMode.Editing(messageId, hasAttachments)
         }
-        setField(TextFieldValue(text, TextRange(text.length)), signal = false)
+        setField(TextFieldValue(text, TextRange(text.length)), signal = false, suggest = false)
         return true
     }
 
@@ -659,7 +674,7 @@ class ComposerStore(
                 is ComposerMode.Editing -> endEdit()
             }
         }
-        setField(back, signal = false)
+        setField(back, signal = false, suggest = false)
     }
 
     /** Leaves edit mode, restoring what was put aside; returns the field to show. Under [lock]. */

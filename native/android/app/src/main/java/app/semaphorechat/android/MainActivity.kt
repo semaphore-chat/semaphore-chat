@@ -739,6 +739,7 @@ private fun ConversationChat(
                 if (id != null && !composer.startEdit(id, message.attachments.isNotEmpty())) chat.showProblem(MessageActionText.COULDNT_EDIT)
             },
             onCancelMode = composer::cancelMode,
+            onEditEnded = { chat.showProblem(MessageActionText.EDIT_GONE) },
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }

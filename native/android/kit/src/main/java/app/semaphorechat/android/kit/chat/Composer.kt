@@ -36,11 +36,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -113,8 +108,6 @@ fun ComposerField(
     /** Send's picture and spoken name: a checkmark and "Save edit" while an edit is open. */
     sendIcon: ImageVector = Icons.Send,
     sendLabel: String = ComposerText.SEND,
-    /** A hardware keyboard's Escape: true when it was used (the key goes no further). */
-    onEscape: (() -> Boolean)? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -155,15 +148,6 @@ fun ComposerField(
                     .fillMaxWidth()
                     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
-                    .then(
-                        if (onEscape != null) {
-                            Modifier.onPreviewKeyEvent { event ->
-                                event.key == Key.Escape && event.type == KeyEventType.KeyDown && onEscape()
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
                     .testTag(ComposerText.FIELD_TAG)
                     .semantics { contentDescription = placeholder },
             )

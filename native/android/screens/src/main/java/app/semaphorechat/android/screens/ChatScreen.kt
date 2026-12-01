@@ -37,6 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -215,6 +220,8 @@ class ChatActions(
     val onEdit: (ChatMessage) -> Unit = {},
     /** Ends the composer's reply or edit (the bar's X, Back, Escape). */
     val onCancelMode: () -> Unit = {},
+    /** An edit ended because its message is no longer in the list: the chat says so. */
+    val onEditEnded: () -> Unit = {},
 )
 
 /**
@@ -281,11 +288,17 @@ fun ChatScreen(
     // The same for the picker: its message went, or the reader may no longer react to it.
     val reactStale = reactKey != null && (reactMessage?.id == null || !chat.rights.canReact || emoji == null)
     LaunchedEffect(reactStale) { if (reactStale) reactKey = null }
-    // The message being edited went (deleted, removed, its window reset): the edit ends.
+    // The message being edited went (deleted, removed, its window reset): the edit ends, and the
+    // chat says why on its problem line.
     val editing = composer.mode as? ComposerMode.Editing
     val editGone = editing != null && chat.face == ChatFace.Ready &&
         chat.messages.none { it.id == editing.messageId && !it.removed }
-    LaunchedEffect(editGone) { if (editGone) actions.onCancelMode() }
+    LaunchedEffect(editGone) {
+        if (editGone) {
+            actions.onCancelMode()
+            actions.onEditEnded()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -441,7 +454,23 @@ private fun ComposerArea(
     BackHandler(enabled = mode != ComposerMode.Normal && composer.access == ComposerAccess.Open) { actions.onCancelMode() }
     BackHandler(enabled = emojiOpen) { onEmojiOpenChange(false) }
     Column(
-        Modifier.fillMaxWidth().padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm),
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm)
+            // Escape: the emoji panel first, then the reply or edit. Here, not on the field: the
+            // panel's search has the focus while it is open, and the field closes the panel when it
+            // takes focus, so the field never sees Escape with the panel up.
+            .onPreviewKeyEvent { event ->
+                if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    when {
+                        emojiOpen -> { onEmojiOpenChange(false); true }
+                        mode != ComposerMode.Normal -> { actions.onCancelMode(); true }
+                        else -> false
+                    }
+                }
+            },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         when (val access = composer.access) {
@@ -534,14 +563,6 @@ private fun ComposerArea(
                     focusRequester = fieldFocus,
                     sendIcon = if (mode is ComposerMode.Editing) Icons.Check else Icons.Send,
                     sendLabel = if (mode is ComposerMode.Editing) ComposerText.SAVE else ComposerText.SEND,
-                    // Escape: the emoji panel first, then the reply or edit.
-                    onEscape = {
-                        when {
-                            emojiOpen -> { onEmojiOpenChange(false); true }
-                            mode != ComposerMode.Normal -> { actions.onCancelMode(); true }
-                            else -> false
-                        }
-                    },
                     // Tapping the field swaps the panel for the keyboard.
                     onFocusChanged = { focused ->
                         if (focused) {

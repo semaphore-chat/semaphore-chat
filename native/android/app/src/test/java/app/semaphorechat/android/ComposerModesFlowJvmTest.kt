@@ -34,6 +34,7 @@ import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -222,6 +223,24 @@ class ComposerModesFlowJvmTest {
             assertEquals(member.id, mention.id)
             assertNull(chat.state.value.actionProblem)
             now += SAVE_QUIET_MS
+
+            // An edit opens on its message's own words, which may end in a mention: nothing to
+            // suggest, and no search for it (the edit already carries the mention's id).
+            val candidates = AtomicInteger()
+            val counted = object : SemaphoreCoreInterface by core {
+                override fun mentionCandidates(communityId: String, query: String): List<MentionCandidate> {
+                    candidates.incrementAndGet()
+                    return core.mentionCandidates(communityId, query)
+                }
+            }
+            val quiet = ComposerStore(Conversation.Channel(channelId), communityId, channelId, counted, scope) { now }
+            assertEquals("nothing searched while it holds only a draft", 0, candidates.get())
+            assertTrue(quiet.startEdit(mine.id!!, hasAttachments = false))
+            assertTrue("no suggestions for the edit's own words", quiet.state.value.suggestions.isEmpty())
+            assertEquals("no search for the mention the edit opened with", 0, candidates.get())
+            quiet.cancelMode()
+            assertEquals("no search when the edit ends either", 0, candidates.get())
+            quiet.close()
 
             // Starting an edit from a reply-less, empty composer; refused: the row goes back, the
             // chat says so, and the words come back in the edit.

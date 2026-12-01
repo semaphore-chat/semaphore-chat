@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -54,6 +55,7 @@ class ComposerModesScreenTest {
         val replied = mutableListOf<String?>()
         val edited = mutableListOf<String?>()
         var cancelled = 0
+        var editEnded = 0
         var sent = 0
         var back = 0
     }
@@ -68,6 +70,9 @@ class ComposerModesScreenTest {
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
+                    // The activity's Back handler, behind the screen's: with no mode and no panel
+                    // open, Back leaves the screen.
+                    BackHandler { calls.back++ }
                     ChatScreen(
                         ChatHeaderModel("general"),
                         chat,
@@ -78,6 +83,7 @@ class ComposerModesScreenTest {
                             onReply = { calls.replied += it.id },
                             onEdit = { calls.edited += it.id },
                             onCancelMode = { calls.cancelled++ },
+                            onEditEnded = { calls.editEnded++ },
                         ),
                         draft = TextFieldValue(draft, TextRange(draft.length)),
                         composer = ComposerModel(mode = mode),
@@ -148,6 +154,7 @@ class ComposerModesScreenTest {
         show(ComposerMode.Editing("m-gone"), calls, draft = "x")
         rule.waitForIdle()
         assertEquals(1, calls.cancelled)
+        assertEquals("the chat says the message is gone", 1, calls.editEnded)
     }
 
     @Test
@@ -182,6 +189,21 @@ class ComposerModesScreenTest {
         show(ComposerMode.Normal, calls)
         back()
         assertEquals(0, calls.cancelled)
+        assertEquals("with no mode and no panel, Back is the activity's", 1, calls.back)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun escapeClosesTheEmojiPanelBeforeTheMode() {
+        val calls = Calls()
+        show(ComposerMode.Replying("m1", "Ann", "hello there"), calls, draft = "hi", emojiPanel = true)
+        rule.onNodeWithTag(EmojiPickerText.PANEL_TAG).assertExists()
+        // The panel's search has the focus while the panel is open (the composer's field closes it
+        // when it takes focus), so Escape is pressed there; the panel still closes before the mode.
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).requestFocus()
+        rule.onNodeWithContentDescription(EmojiPickerText.SEARCH).performKeyInput { pressKey(Key.Escape) }
+        rule.onNodeWithTag(EmojiPickerText.PANEL_TAG).assertDoesNotExist()
+        assertEquals("the panel first, the mode after", 0, calls.cancelled)
     }
 
     @OptIn(ExperimentalTestApi::class)
