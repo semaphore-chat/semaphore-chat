@@ -542,8 +542,14 @@ class AppModel(
         navigator.push(Route.Channel(community, channel.id))
     }
 
-    /** The system Back with no overlay open: one screen back, or `false` for the platform's. */
-    fun back(): Boolean = navigator.pop()
+    /** The system Back with no overlay open: one screen back, or `false` for the platform's. A
+     * settings section left this way drops its draft; a rotation only hides it. */
+    fun back(): Boolean {
+        val section = (navigator.top as? Route.Settings)?.section
+        val popped = navigator.pop()
+        if (popped && section != null) store.settings.close(section)
+        return popped
+    }
 
     companion object {
         /** A typed address as a server URL: `https://` unless it says otherwise; null if no host. */

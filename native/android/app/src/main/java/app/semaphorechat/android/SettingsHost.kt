@@ -27,6 +27,7 @@ import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.NotificationsActions
 import app.semaphorechat.android.screens.NotificationsScreen
 import app.semaphorechat.android.screens.Picture
+import app.semaphorechat.android.screens.PictureRules
 import app.semaphorechat.android.screens.ProfileActions
 import app.semaphorechat.android.screens.ProfileScreen
 import app.semaphorechat.android.screens.Route
@@ -62,7 +63,8 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
     }
     DisposableEffect(section) {
         settings.open(section)
-        onDispose { settings.close(section) }
+        // A rotation disposes this effect too: hide rather than close, so the draft survives it.
+        onDispose { settings.hide(section) }
     }
     when (section) {
         SettingsSection.Notifications -> {
@@ -122,7 +124,7 @@ private fun ProfileHost(model: AppModel) {
         if (uri != null) {
             val picture = picking
             scope.launch(UiDispatcher) {
-                val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri) }.getOrNull() }
+                val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri, PictureRules.MAX_BYTES) }.getOrNull() }
                 if (file != null) profile.pick(picture, file)
             }
         }

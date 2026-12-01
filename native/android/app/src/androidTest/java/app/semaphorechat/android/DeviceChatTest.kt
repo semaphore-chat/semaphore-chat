@@ -39,6 +39,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.ChatText
+import app.semaphorechat.android.screens.ComposerCaps
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -290,7 +291,7 @@ class DeviceChatTest {
             writeBytes(png)
         }
         val uri = FileProvider.getUriForFile(context, fileAuthority(context), source)
-        val picked = pickedFile(context.contentResolver, uri)
+        val picked = pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
         assertEquals("red square.png", picked.name)
         assertEquals(png.size.toLong(), picked.sizeBytes)
         assertEquals("image/png", picked.mimeType)

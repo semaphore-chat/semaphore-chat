@@ -206,7 +206,7 @@ class SettingsStoreTest {
 
     @Test
     fun nothingIsReadUntilTheSectionIsShown() = runTest {
-        val store = NotificationsStore(FakeBackend(), this) { "UTC" }
+        val store = NotificationsStore(FakeBackend(), this, timezone = { "UTC" })
         store.read()
         assertEquals(Load.Loading, store.form.value)
     }
@@ -353,10 +353,49 @@ class SettingsStoreTest {
         assertFalse(store.ready().dirty)
     }
 
+    @Test
+    fun theReadAfterASaveWaitsForTheCollector() = runTest {
+        var reads = 0
+        val backend = object : SettingsBackend by FakeBackend() {
+            override fun notificationSettings(): NotificationSettingsView {
+                reads++
+                return NotificationSettingsView(LoadState.Ready, aSettings())
+            }
+        }
+        val queued = mutableListOf<() -> Unit>()
+        val store = NotificationsStore(backend, this, { "UTC" }, { queued += it }).also { it.open(); it.read() }
+        assertEquals(1, reads)
+        store.change((store.form.value as Load.Ready).value.values.copy(enabled = false))
+        store.save()
+        runCurrent()
+        assertEquals("the read waits for the collector", 1, reads)
+        assertEquals(1, queued.size)
+        queued.removeAt(0)()
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun aRotationKeepsTheDraftWhileLeavingTheSectionDropsIt() = runTest {
+        val settings = SettingsStore(FakeBackend(), this, { "u-me" }, { "UTC" })
+        val section = app.semaphorechat.android.screens.SettingsSection.Notifications
+        settings.open(section)
+        settings.notifications.read()
+        settings.notifications.change((settings.notifications.form.value as Load.Ready).value.values.copy(enabled = false))
+        assertTrue((settings.notifications.form.value as Load.Ready).value.dirty)
+        // The screen is disposed (a rotation): only hidden.
+        settings.hide(section)
+        settings.open(section)
+        settings.notifications.read()
+        assertTrue("the draft survived the rotation", (settings.notifications.form.value as Load.Ready).value.dirty)
+        // The route is popped: the draft goes.
+        settings.close(section)
+        assertFalse((settings.notifications.form.value as Load.Ready).value.dirty)
+    }
+
     // ----- sessions -------------------------------------------------------------------------------
 
     private fun TestScope.sessions(backend: FakeBackend) =
-        SessionsStore(backend, this) { 1_000_000L + 5 * 60_000 }.also { it.open() }
+        SessionsStore(backend, this, now = { 1_000_000L + 5 * 60_000 }).also { it.open() }
 
     private fun withSessions(backend: FakeBackend) {
         backend.sessionsView = SessionsView(
@@ -491,10 +530,48 @@ class SettingsStoreTest {
         assertEquals(SettingsText.OTHERS_FAILED, store.model.value.confirm?.error)
     }
 
+    @Test
+    fun theReadAfterARevokeWaitsForTheCollector() = runTest {
+        val fake = FakeBackend().also(::withSessions)
+        var reads = 0
+        val backend = object : SettingsBackend by fake {
+            override fun sessions(): SessionsView {
+                reads++
+                return fake.sessionsView
+            }
+        }
+        val queued = mutableListOf<() -> Unit>()
+        val store = SessionsStore(backend, this, onCollector = { queued += it }).also { it.open(); it.read() }
+        assertEquals(1, reads)
+        store.askRevoke("s2")
+        store.confirm()
+        runCurrent()
+        assertEquals("the read waits for the collector", 1, reads)
+        assertEquals(1, queued.size)
+        queued.removeAt(0)()
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun aReadThatFinishesAfterTheSectionHiddenPublishesNothing() = runTest {
+        val fake = FakeBackend().also(::withSessions)
+        lateinit var store: SessionsStore
+        val backend = object : SettingsBackend by fake {
+            override fun sessions(): SessionsView {
+                // Hidden while core's list was being read (a rotation mid-read).
+                store.hide()
+                return fake.sessionsView
+            }
+        }
+        store = SessionsStore(backend, this).also { it.open() }
+        store.read()
+        assertEquals(Load.Loading, store.model.value.sessions)
+    }
+
     // ----- profile --------------------------------------------------------------------------------
 
     private fun TestScope.profileStore(backend: FakeBackend) =
-        ProfileEditStore(backend, this) { "u-me" }.also { it.open(); it.read() }
+        ProfileEditStore(backend, this, meId = { "u-me" }).also { it.open(); it.read() }
 
     private fun ProfileEditStore.ready(): ProfileForm = (form.value as Load.Ready).value
 
@@ -560,6 +637,28 @@ class SettingsStoreTest {
         assertNull(patch.banner)
         assertFalse(store.ready().dirty)
         assertEquals(SettingsText.PROFILE_SAVED, store.ready().notice?.text)
+    }
+
+    @Test
+    fun theReadAfterAProfileSaveWaitsForTheCollector() = runTest {
+        val fake = FakeBackend()
+        var reads = 0
+        val backend = object : SettingsBackend by fake {
+            override fun profile(userId: String): ProfileView {
+                reads++
+                return fake.profileView
+            }
+        }
+        val queued = mutableListOf<() -> Unit>()
+        val store = ProfileEditStore(backend, this, { "u-me" }, { queued += it }).also { it.open(); it.read() }
+        assertEquals(1, reads)
+        store.change(ProfileField.Status, "Away")
+        store.save()
+        runCurrent()
+        assertEquals("the read waits for the collector", 1, reads)
+        assertEquals(1, queued.size)
+        queued.removeAt(0)()
+        assertEquals(2, reads)
     }
 
     @Test

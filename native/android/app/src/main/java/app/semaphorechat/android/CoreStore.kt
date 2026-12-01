@@ -140,6 +140,7 @@ class CoreStore(
         meId = { (sessionState.value as? SessionState.SignedIn)?.me?.id },
         timezone = { java.time.ZoneId.systemDefault().id },
         onOpened = { refresh() },
+        onCollector = ::onCollector,
     )
 
     /** Core's events and the callers' requests: one coroutine reads and writes. */

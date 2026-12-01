@@ -149,6 +149,8 @@ class NotificationsStore(
     private val backend: SettingsBackend,
     private val scope: CoroutineScope,
     private val timezone: () -> String,
+    /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
+    private val onCollector: (() -> Unit) -> Unit = { it() },
 ) {
     private val lock = Any()
     private val state = MutableStateFlow<Load<NotificationsForm>>(Load.Loading)
@@ -170,9 +172,14 @@ class NotificationsStore(
         watched = true
     }
 
+    /** The section went off screen without being left: a rotation keeps the draft for the return. */
+    fun hide() {
+        watched = false
+    }
+
+    /** The section was left: the draft goes, as the web's section drops it when it unmounts. */
     fun close(): Unit = synchronized(lock) {
         watched = false
-        // Leaving drops the draft, as the web's section does when it unmounts.
         saved?.let { draft = it }
         flagged = false
         saveFailed = false
@@ -198,6 +205,8 @@ class NotificationsStore(
         if (!watched) return
         val view = backend.notificationSettings()
         synchronized(lock) {
+            // Hidden while the view was read: another screen's state, not this one's to publish.
+            if (!watched) return
             if (saving) return
             when (val load = view.state) {
                 is LoadState.Failed -> failure = if (saved == null) errorText(load.error.code, load.error.message) else null
@@ -266,8 +275,9 @@ class NotificationsStore(
                 }
                 publish()
             }
-            // Core's view is current again (and an edit made meanwhile is still the draft).
-            read()
+            // Core's view is current again (and an edit made meanwhile is still the draft). On the
+            // collector, after the events core sent with the answer.
+            onCollector { read() }
         }
     }
 
@@ -302,6 +312,8 @@ class SessionsStore(
     private val backend: SettingsBackend,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
+    private val onCollector: (() -> Unit) -> Unit = { it() },
 ) {
     private val lock = Any()
     private val state = MutableStateFlow(SessionsModel())
@@ -317,6 +329,11 @@ class SessionsStore(
 
     fun open() {
         watched = true
+    }
+
+    /** The section went off screen without being left: a rotation keeps its question and notice. */
+    fun hide() {
+        watched = false
     }
 
     fun close(): Unit = synchronized(lock) {
@@ -346,6 +363,8 @@ class SessionsStore(
             )
         }
         synchronized(lock) {
+            // Hidden while the list was read: another screen's state, not this one's to publish.
+            if (!watched) return
             list = loadOf(view.state, rows)
             publish()
         }
@@ -422,7 +441,7 @@ class SessionsStore(
                 }
                 publish()
             }
-            read()
+            onCollector { read() }
         }
     }
 
@@ -464,6 +483,8 @@ class ProfileEditStore(
     private val backend: SettingsBackend,
     private val scope: CoroutineScope,
     private val meId: () -> String?,
+    /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
+    private val onCollector: (() -> Unit) -> Unit = { it() },
 ) {
     private val lock = Any()
     private val state = MutableStateFlow<Load<ProfileForm>>(Load.Loading)
@@ -495,6 +516,11 @@ class ProfileEditStore(
 
     fun open() {
         watched = true
+    }
+
+    /** The section went off screen without being left: a rotation keeps the draft for the return. */
+    fun hide() {
+        watched = false
     }
 
     fun close(): Unit = synchronized(lock) {
@@ -535,6 +561,8 @@ class ProfileEditStore(
         val view = backend.profile(id)
         val edit = backend.profileEdit()
         synchronized(lock) {
+            // Hidden while the profile was read: another screen's state, not this one's to publish.
+            if (!watched) return
             uploading = edit.upload?.let { "Uploading your ${if (it.image == uniffi.semaphore.ProfileImage.AVATAR) "avatar" else "banner"}…" }
             if (saving) {
                 publish()
@@ -695,7 +723,7 @@ class ProfileEditStore(
                 }
                 publish()
             }
-            read()
+            onCollector { read() }
         }
     }
 
@@ -866,10 +894,10 @@ class SignOutStore(
 // ----- the whole ------------------------------------------------------------------------------------
 
 /**
- * The settings' stores. A section is read only while it is shown ([open] .. [close]): reading
- * core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s collector
- * after each burst, with the views it changed (or all of them on a refresh), and reads only the
- * sections shown whose view changed.
+ * The settings' stores. A section is read only while it is shown ([open] .. [hide] or [close]):
+ * reading core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s
+ * collector after each burst, with the views it changed (or all of them on a refresh), and reads
+ * only the sections shown whose view changed.
  */
 class SettingsStore(
     backend: SettingsBackend,
@@ -879,10 +907,12 @@ class SettingsStore(
     now: () -> Long = System::currentTimeMillis,
     /** Asks the collector for a read (a section was opened). */
     private val onOpened: () -> Unit = {},
+    /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
+    onCollector: (() -> Unit) -> Unit = { it() },
 ) {
-    val notifications = NotificationsStore(backend, scope, timezone)
-    val sessions = SessionsStore(backend, scope, now)
-    val profile = ProfileEditStore(backend, scope, meId)
+    val notifications = NotificationsStore(backend, scope, timezone, onCollector)
+    val sessions = SessionsStore(backend, scope, now, onCollector)
+    val profile = ProfileEditStore(backend, scope, meId, onCollector)
     val appearance = AppearanceSettings(backend, scope)
 
     private val meIdProvider = meId
@@ -897,6 +927,17 @@ class SettingsStore(
         onOpened()
     }
 
+    /** The section is still the route but off screen (a rotation): its draft stays for the return. */
+    fun hide(section: SettingsSection) {
+        when (section) {
+            SettingsSection.Notifications -> notifications.hide()
+            SettingsSection.Sessions -> sessions.hide()
+            SettingsSection.Profile -> profile.hide()
+            SettingsSection.Appearance -> Unit
+        }
+    }
+
+    /** The section's route was popped: leaving it drops its draft. */
     fun close(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.close()

@@ -75,16 +75,9 @@ class SettingsFlowJvmTest {
 
     private val timeoutMs: Long = 60_000
 
-    /**
-     * Asks CoreStore to read again on every poll: a wait that depends only on the events reaching
-     * it can miss one (the sign-in flake of #1012), and the store re-reads on a request.
-     */
-    private var poke: () -> Unit = {}
-
     private fun until(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (true) {
-            poke()
             if (condition()) break
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
             Thread.sleep(50)
@@ -102,8 +95,23 @@ class SettingsFlowJvmTest {
         connection.inputStream.close()
     }
 
+    /**
+     * The Robolectric tests load their own copy of the bindings in a sandbox, and the push test
+     * calls `fromPushPayload` there: that classloader's `UniffiLib` init re-points core's callback
+     * vtables at its handle maps. Point them back at this classloader's before a host is built, or
+     * core's events and clock calls die with "Invalid handle" and nothing ever arrives.
+     */
+    private fun reclaimCallbacks() {
+        uniffi.semaphore.uniffiCallbackInterfaceCoreListener.register(uniffi.semaphore.UniffiLib)
+        uniffi.semaphore.uniffiCallbackInterfaceKeepAwakeHost.register(uniffi.semaphore.UniffiLib)
+        uniffi.semaphore.uniffiCallbackInterfaceMediaEngineHost.register(uniffi.semaphore.UniffiLib)
+        uniffi.semaphore.uniffiCallbackInterfaceWallClock.register(uniffi.semaphore.UniffiLib)
+        uniffi.semaphore_mobile.uniffiCallbackInterfaceSecretStore.register(uniffi.semaphore_mobile.UniffiLib)
+    }
+
     private fun host(device: String) = runBlocking {
         val pipe = EventPipe()
+        reclaimCallbacks()
         pipe to start(
             MobileConfig(Files.createTempDirectory("semaphore-settings").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", device, "0.0.0"),
             MemorySecrets(),
@@ -121,17 +129,20 @@ class SettingsFlowJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val core = host.core()
         val store = CoreStore(core, scope, pipe.events)
-        poke = store::refresh
         val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
         try {
             // Another device is signed in too (the fake server's control), so the list has two.
             control(url, "add_session", """{"deviceName":"Other phone","ipAddress":"203.0.113.9","id":"$OTHER_ID"}""")
             runBlocking { core.signIn(url, "me", "pw") }
-            // The sign-in's events can reach CoreStore before the session is readable (the sign-in
-            // flake of #1012: core is SignedIn, the store never re-read): ask it to read again.
-            until("the signed-in Lounge") {
-                store.refresh()
-                (model.navigator.top as? Route.Community)?.id != null
+            try {
+                until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            } catch (stuck: IllegalStateException) {
+                throw IllegalStateException(
+                    "${stuck.message}: core.session()=${core.session()} store.session=${store.session.value} " +
+                        "core.communities()=${core.communities().size} store.communities=${store.communities.value} " +
+                        "stack=${model.navigator.stack.value}",
+                    stuck,
+                )
             }
 
             // The sheet's Settings opens the list over the Lounge; a section opens over the list.
@@ -165,7 +176,6 @@ class SettingsFlowJvmTest {
             fun listed() = (settings.sessions.model.value.sessions as? Load.Ready)?.value.orEmpty()
             try {
                 until("this device and the other phone") {
-                    store.refresh()
                     listed().any { it.id == OTHER_ID } && listed().any { it.current }
                 }
             } catch (stuck: IllegalStateException) {
