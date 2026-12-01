@@ -48,9 +48,9 @@ import app.semaphorechat.android.kit.IconButtonVariant
 
 /**
  * A message's actions (the web Lounge's `MessageActionsSheet`, opened by a long press): the quick
- * reactions on top, then Copy, Pin or Unpin, See reactions and Delete, as [model] allows. Delete
- * asks first, as a second step of this sheet ([confirming]): "Delete message?" with Delete and
- * Cancel. Reply and Edit are not here yet; the full emoji picker is behind "More reactions",
+ * reactions on top, then Reply, Edit, Copy, Pin or Unpin, See reactions and Delete (the web's
+ * order), as [model] allows. Delete asks first, as a second step of this sheet ([confirming]):
+ * "Delete message?" with Delete and Cancel. The full emoji picker is behind "More reactions",
  * which shows only when [onMoreReactions] is given.
  */
 @Composable
@@ -97,6 +97,18 @@ internal fun MessageActionsSheet(
                 }
             }
             Column {
+                if (model.canReply && id != null) {
+                    ActionRow(MessageActionText.REPLY, Icons.Reply) {
+                        onClose()
+                        actions.onReply(message)
+                    }
+                }
+                if (model.canEdit && id != null) {
+                    ActionRow(MessageActionText.EDIT, Icons.Pencil) {
+                        onClose()
+                        actions.onEdit(message)
+                    }
+                }
                 if (model.canCopy) {
                     ActionRow(MessageActionText.COPY, Icons.Copy) {
                         onClose()

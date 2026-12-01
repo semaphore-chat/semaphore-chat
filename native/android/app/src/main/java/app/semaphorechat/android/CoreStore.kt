@@ -11,6 +11,7 @@ import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.errorText
@@ -182,11 +183,18 @@ class CoreStore(
         conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, communityId = communityId, onCollector = ::onCollector) }
     }
 
+    /** A refused edit, said on the conversation's problem line (on the collector, after core put the row back). */
+    private fun editFailed(conversation: Conversation): () -> Unit = {
+        onCollector {
+            synchronized(conversations) { conversations[conversation] }?.showProblem(MessageActionText.COULDNT_EDIT)
+        }
+    }
+
     /** A channel's composer, with the draft left in it. */
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation)) }
         }
     }
 
@@ -194,7 +202,7 @@ class CoreStore(
     fun dmComposer(dmId: String): ComposerStore {
         val conversation = Conversation.DirectMessage(dmId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation)) }
         }
     }
 
