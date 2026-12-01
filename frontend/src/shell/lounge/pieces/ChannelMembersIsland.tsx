@@ -47,9 +47,7 @@ function ChannelMembersList({
   });
   return (
     <MembersIsland
-      hosts={members.hosts}
-      around={members.around}
-      away={members.away}
+      groups={members.groups}
       aroundCount={members.aroundCount}
       allLoaded={members.allLoaded}
       onLoadMore={members.loadMore}

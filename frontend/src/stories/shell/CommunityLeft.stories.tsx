@@ -16,13 +16,11 @@ import { MembersIsland } from '../../shell/lounge/pieces/MembersIsland';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import {
   AFK,
-  AROUND,
-  AWAY,
   CHANNELS,
   failed,
   FIVE_CHANNELS,
   HEADER,
-  HOSTS,
+  MEMBER_GROUPS,
   loading,
   LONG,
   manyChannels,
@@ -119,9 +117,7 @@ function Left({ mode, view, channels, rooms = [SQUAD_HERE, AFK], user = USER_IN_
       right={
         members ? (
           <MembersIsland
-            hosts={HOSTS}
-            around={AROUND}
-            away={AWAY}
+            groups={MEMBER_GROUPS}
             aroundCount={9}
             allLoaded
             onLoadMore={noop}
@@ -173,7 +169,7 @@ export const CannotJoin = () => (
 /** A plain member: no community menu, the header is not a button. */
 export const NoPermission = () => <Left view={{ header: { ...HEADER, actions: [] } }} />;
 
-/** No "N around": the whole community's online count is not known. */
+/** No "N online": the whole community's online count is not known. */
 export const NoAroundCount = () => <Left view={{ header: { ...HEADER, aroundCount: null } }} />;
 
 /** Six channels: an announcement channel (megaphone), two private, unread without a mention (bold) beside mentions, lfg selected. */
@@ -241,7 +237,7 @@ export const AccountMenu = () => <Left user={USER_IDLE} account="menu" />;
 export const SignOutQuestion = () => <Left user={USER_IDLE} account="signOut" />;
 
 /**
- * The header as the community home gives it: "N around" opens the members where they are not beside the list
+ * The header as the community home gives it: "N online" opens the members where they are not beside the list
  * (a Sheet on a phone and at compact), and at wide, with the members island shown, it is plain text again.
  */
 function MembersHeader({
@@ -268,7 +264,7 @@ function MembersHeader({
   );
 }
 
-/** "9 around" is a button on a phone and at compact ("9 around, show members"); plain text beside the island at wide. */
+/** "9 online" is a button on a phone and at compact ("9 online, show members"); plain text beside the island at wide. */
 export const MembersButton = () => <MembersHeader />;
 
 /** No count known: the button says "Members". */

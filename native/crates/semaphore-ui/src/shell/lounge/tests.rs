@@ -84,12 +84,12 @@ fn the_inbox_counts_dm_unread_and_every_communitys_mentions_once() {
 }
 
 #[test]
-fn around_and_the_members_button_words_say_a_number_only_when_known() {
-    assert_eq!(around_line(Some(9)).as_deref(), Some("9 around"));
+fn online_and_the_members_button_words_say_a_number_only_when_known() {
+    assert_eq!(around_line(Some(9)).as_deref(), Some("9 online"));
     assert_eq!(around_line(None), None);
     assert_eq!(
         members_button_text(Some(12)),
-        ("12 around".into(), "12 around, show members".into())
+        ("12 online".into(), "12 online, show members".into())
     );
     assert_eq!(
         members_button_text(None),
@@ -236,30 +236,50 @@ fn voice(id: &str, name: &str, users: &[&str]) -> ChannelRow {
     }
 }
 
+/// A group's title and its members' names.
+fn shape(groups: &MemberGroups) -> Vec<(String, Vec<String>)> {
+    groups
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.title.clone(),
+                group.members.iter().map(|m| m.name.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+fn strings(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
 #[test]
-fn members_group_into_hosts_by_role_then_around_and_away_by_name() {
+fn members_group_by_role_then_online_then_offline_each_by_name() {
     let rows = vec![
         row("z", "zara", false, None),
         row("g", "gracie", true, Some(("Mods", 2))),
-        row("s", "Samira", true, Some(("Admins", 9))),
+        row("s", "Samira", true, Some(("Admins", 1))),
         row("d", "dropbear", false, Some(("Mods", 2))),
         row("k", "kwam3", true, None),
         row("a", "aiko", true, None),
         row("b", "Bo", false, None),
     ];
     let groups = group_members(&rows, &[voice("vc", "AFK", &["k"])]);
-    let names = |members: &[MemberSummary]| {
-        members
-            .iter()
-            .map(|member| member.name.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(&groups.hosts), ["Samira", "dropbear", "gracie"]);
-    assert_eq!(names(&groups.around), ["aiko", "kwam3"]);
-    assert_eq!(names(&groups.away), ["Bo", "zara"]);
-    assert_eq!(groups.hosts[0].role.as_deref(), Some("Admins"));
-    assert_eq!(groups.around[1].in_room.as_deref(), Some("AFK"));
-    // Samira and gracie are online hosts; dropbear is an away host.
+    assert_eq!(
+        shape(&groups),
+        [
+            ("Admins".to_owned(), strings(&["Samira"])),
+            ("Mods".to_owned(), strings(&["gracie"])),
+            ("Online".to_owned(), strings(&["aiko", "kwam3"])),
+            // dropbear is offline: Offline, role kept
+            ("Offline".to_owned(), strings(&["Bo", "dropbear", "zara"])),
+        ]
+    );
+    assert_eq!(groups.groups[2].members[1].in_room.as_deref(), Some("AFK"));
+    let dropbear = &groups.groups[3].members[1];
+    assert_eq!(dropbear.role.as_deref(), Some("Mods"));
+    assert!(!dropbear.online);
     assert_eq!(groups.online(), 4);
     assert_eq!(around_count(&groups, false), Some(4));
     assert_eq!(
@@ -270,14 +290,83 @@ fn members_group_into_hosts_by_role_then_around_and_away_by_name() {
 }
 
 #[test]
+fn role_groups_follow_the_roles_order_and_hold_online_members_only() {
+    // A lower position ranks higher, as core's `DisplayRole` says.
+    let rows = vec![
+        row("m", "Mia", true, Some(("Mods", 20))),
+        row("c", "Cy", true, Some(("Crew", 30))),
+        row("a", "al", true, Some(("Admins", 10))),
+        row("n", "Nell", true, Some(("Mods", 20))),
+        row("x", "Xan", false, Some(("Admins", 10))),
+    ];
+    let groups = group_members(&rows, &[]);
+    assert_eq!(
+        shape(&groups),
+        [
+            ("Admins".to_owned(), strings(&["al"])),
+            ("Mods".to_owned(), strings(&["Mia", "Nell"])),
+            ("Crew".to_owned(), strings(&["Cy"])),
+            ("Offline".to_owned(), strings(&["Xan"])),
+        ],
+        "Online is empty and hidden"
+    );
+}
+
+#[test]
+fn roles_that_share_a_position_stay_separate_groups_by_name() {
+    let rows = vec![
+        row("1", "x", true, Some(("Zebras", 3))),
+        row("2", "y", true, Some(("Apes", 3))),
+    ];
+    let titles: Vec<_> = group_members(&rows, &[])
+        .groups
+        .iter()
+        .map(|group| group.title.clone())
+        .collect();
+    assert_eq!(titles, ["Apes", "Zebras"]);
+}
+
+#[test]
+fn every_group_sorts_by_name_ignoring_case_and_empty_groups_are_hidden() {
+    let rows = vec![
+        row("1", "bram", true, None),
+        row("2", "Aiko", true, None),
+        row("3", "Zed", true, None),
+        row("4", "chlo", true, None),
+        row("5", "yara", false, None),
+        row("6", "Xavi", false, None),
+        row("7", "adam", false, None),
+    ];
+    assert_eq!(
+        shape(&group_members(&rows, &[])),
+        [
+            (
+                "Online".to_owned(),
+                strings(&["Aiko", "bram", "chlo", "Zed"])
+            ),
+            ("Offline".to_owned(), strings(&["adam", "Xavi", "yara"])),
+        ]
+    );
+    assert!(group_members(&[], &[]).groups.is_empty());
+    let only_offline = group_members(&[row("1", "a", false, Some(("Admins", 1)))], &[]);
+    assert_eq!(
+        only_offline
+            .groups
+            .iter()
+            .map(|group| group.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Offline"]
+    );
+}
+
+#[test]
 fn a_member_is_shown_by_display_name_unless_it_is_blank() {
     let mut named = row("p", "pri", true, None);
     named.user.display_name = Some("Priya".into());
     let mut blank = row("q", "quinn", true, None);
     blank.user.display_name = Some("  ".into());
     let groups = group_members(&[named, blank], &[]);
-    let names: Vec<_> = groups.around.iter().map(|m| m.name.as_str()).collect();
-    assert_eq!(names, ["Priya", "quinn"]);
+    assert_eq!(shape(&groups)[0].1, ["Priya", "quinn"]);
 }
 
 #[test]
@@ -691,11 +780,11 @@ fn summary(id: &str, online: bool, role: Option<&str>) -> MemberSummary {
 fn a_member_row_opens_the_profile_and_a_right_click_the_menu(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, 1280., |log, _, _, _| {
         let (profile, menu) = (log.clone(), log.clone());
-        let groups = MemberGroups {
-            hosts: vec![summary("samira", true, Some("admin"))],
-            around: vec![summary("aiko", true, None)],
-            away: vec![summary("zara", false, None)],
-        };
+        let groups = group_summaries([
+            (summary("samira", true, Some("admin")), Some(1)),
+            (summary("aiko", true, None), None),
+            (summary("zara", false, None), None),
+        ]);
         MembersIsland::new(groups, Face::Ready)
             .around(Some(2))
             .on_profile(move |id, _, _| profile.borrow_mut().push(format!("profile {id}")))
@@ -706,6 +795,15 @@ fn a_member_row_opens_the_profile_and_a_right_click_the_menu(cx: &mut TestAppCon
     rig.with(cx, |_, window, cx| window.right_click("member-zara", cx));
     assert_eq!(entries(&log), ["profile aiko", "menu zara"]);
     assert!(rig.has(cx, "member-samira"));
+    // Offline rows keep their accessible names, and say so.
+    assert_eq!(
+        label_of(&rig, cx, "member-row-zara").as_deref(),
+        Some("zara, offline")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "member-row-samira").as_deref(),
+        Some("samira, admin, online")
+    );
 }
 
 #[gpui_kit::test]
@@ -753,7 +851,7 @@ fn the_members_button_is_named_as_an_action(cx: &mut TestAppContext) {
     });
     assert_eq!(
         label_of(&rig, cx, "community-members").as_deref(),
-        Some("12 around, show members")
+        Some("12 online, show members")
     );
 }
 

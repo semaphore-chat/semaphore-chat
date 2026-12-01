@@ -1,7 +1,9 @@
 //! "Who's around": the community's members in the right region (design §3.4, the web's
-//! `MembersIsland`), an island at wide and a Sheet below (the template). Hosts (members with a
-//! hoisted role), Around (online) and Away; each row shows the role, the status text or the voice
-//! room they are in. A row opens the member's profile.
+//! `MembersIsland`), an island at wide and a Sheet below (the template). Discord's groups: one per
+//! role ("Admin — 3": its online members), "Online — N" (online, no role) and "Offline — N"
+//! (everyone offline, greyed: the avatar fades and the name takes the dim ink, which keeps 4.5:1).
+//! Each row shows the role, the status text or the voice room they are in. A row opens the member's
+//! profile.
 //!
 //! Native: no "Show more" (core lists one page) and no "Seen 2h ago" (core has no last-seen); a
 //! truncated list says so under the heading. A right-click on a row asks for the moderation menu,
@@ -79,6 +81,10 @@ impl MembersIsland {
     }
 }
 
+/// An offline member's avatar (the kit's disabled opacity, the web's `tokens.state.disabled`); the
+/// name is dimmed by `muted`, an ink that keeps 4.5:1, not by an alpha.
+const OFFLINE_AVATAR_OPACITY: f32 = 0.5;
+
 fn member_row(
     member: &MemberSummary,
     rows: &Rows,
@@ -87,28 +93,32 @@ fn member_row(
     press: Option<&Entity<Pressing>>,
     cx: &App,
 ) -> AnyElement {
-    let away = !member.online;
+    let offline = !member.online;
     let mut row = ListRow::new(
         SharedString::from(format!("member-row-{}", member.id)),
         member.name.clone(),
     )
     .size(RowSize::Lg)
-    .muted(away)
+    .muted(offline)
     .leading(
-        Avatar::new(member.name.clone())
-            .colour(person_colour(Some(&member.id)))
-            .file(member.file.as_deref())
-            .presence(if away {
-                Presence::Offline
-            } else {
-                Presence::Online
-            })
-            .decorative(true),
+        div()
+            .when(offline, |avatar| avatar.opacity(OFFLINE_AVATAR_OPACITY))
+            .child(
+                Avatar::new(member.name.clone())
+                    .colour(person_colour(Some(&member.id)))
+                    .file(member.file.as_deref())
+                    .presence(if offline {
+                        Presence::Offline
+                    } else {
+                        Presence::Online
+                    })
+                    .decorative(true),
+            ),
     );
     if let Some(line) = member_line(member) {
         row = row.secondary(line);
     }
-    let state = if away { "away" } else { "online" };
+    let state = if offline { "offline" } else { "online" };
     row = row.trailing_label(match &member.role {
         Some(role) => format!("{role}, {state}"),
         None => state.to_owned(),
@@ -242,19 +252,14 @@ fn start_press(
 impl RenderOnce for MembersIsland {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let secondary = cx.sem().role.text_secondary;
-        let groups = [
-            ("Hosts", &self.groups.hosts),
-            ("Around", &self.groups.around),
-            ("Away", &self.groups.away),
-        ];
+        let groups = &self.groups.groups;
         // A phone's long press (W5), kept while the island is drawn.
         let phone = crate::kit::WidthRange::current(window).is_phone();
         let press = window.use_keyed_state("members-press", cx, |_, _| Pressing::default());
         let rows = Rows::new(
             "members-list",
-            groups
-                .iter()
-                .flat_map(|(_, members)| members.iter())
+            self.groups
+                .members()
                 .map(|member| (member.id.clone(), member.name.clone()))
                 .collect(),
             None,
@@ -264,12 +269,18 @@ impl RenderOnce for MembersIsland {
         );
         let sections: Vec<AnyElement> = groups
             .iter()
-            .filter(|(_, members)| !members.is_empty())
-            .map(|(title, members)| {
+            .filter(|group| !group.members.is_empty())
+            .map(|group| {
                 column()
                     .gap(px(SPACE_XS))
-                    .child(text_line(t::TEXT_SECTION, *title).text_color(secondary))
-                    .children(members.iter().map(|member| {
+                    .child(
+                        text_line(
+                            t::TEXT_SECTION,
+                            format!("{} — {}", group.title, group.members.len()),
+                        )
+                        .text_color(secondary),
+                    )
+                    .children(group.members.iter().map(|member| {
                         member_row(
                             member,
                             &rows,
@@ -282,10 +293,7 @@ impl RenderOnce for MembersIsland {
                     .into_any_element()
             })
             .collect();
-        let shown = groups
-            .iter()
-            .map(|(_, members)| members.len())
-            .sum::<usize>();
+        let shown = self.groups.members().count();
         let line = around_line(self.around);
         column()
             .gap(px(SPACE_LG))

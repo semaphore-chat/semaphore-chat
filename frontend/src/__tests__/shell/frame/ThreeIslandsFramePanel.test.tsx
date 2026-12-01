@@ -199,7 +199,7 @@ describe('ThreeIslandsFrame: the right panel', () => {
     expect(await screen.findByRole('dialog', { name: 'Members' })).toBeInTheDocument();
   });
 
-  it('showRight closes an open panel first, so the members show (the header’s "N around" at wide)', async () => {
+  it('showRight closes an open panel first, so the members show (the header’s "N online" at wide)', async () => {
     mockViewport(WIDTH.wide);
     setup();
     act(() => panelControl.open!(true));

@@ -15,7 +15,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 const voice = vi.hoisted(() => ({ state: { isConnected: false, currentChannelId: null as string | null } }));
 vi.mock('../../hooks/useVoiceConnection', () => ({ useVoiceConnection: () => ({ state: voice.state, actions: {} }) }));
 
-import { useCommunityMembers, useChannelMembers, computeDisplayRole, keepIdentity, groupMembers } from '../../data/members';
+import { useCommunityMembers, useChannelMembers, computeDisplayRole, keepIdentity, groupMembers, summarizeMembers, type MemberSummary } from '../../data/members';
 import { handleUserOnline, resetCommunityPresenceThrottle } from '../../socket-hub/handlers/presenceHandlers';
 import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
 import { presenceControllerGetCommunityPresenceQueryKey } from '../../api-client/@tanstack/react-query.gen';
@@ -72,6 +72,11 @@ function noRooms() {
   return http.get(`${BASE}/api/channels/community/c-1`, () => HttpResponse.json([]));
 }
 
+/** The members of the group with this key (`online`, `offline`, `role:<id>`); none when it is hidden. */
+function inGroup(members: { groups: { key: string; members: MemberSummary[] }[] }, key: string): MemberSummary[] {
+  return members.groups.find((group) => group.key === key)?.members ?? [];
+}
+
 function renderMembers() {
   const queryClient = createTestQueryClient();
   const hook = renderHook(() => useCommunityMembers('c-1'), { wrapper: createTestWrapper({ queryClient }) });
@@ -83,7 +88,7 @@ describe('useCommunityMembers', () => {
     resetCommunityPresenceThrottle();
   });
 
-  it('groups Hosts (by role priority) / Around / Away from members and bulk presence', async () => {
+  it('groups by role (online members only), Online and Offline from members and bulk presence', async () => {
     server.use(
       memberPages(5, (n) => (n === 2 ? [memberRole, mod] : n === 4 ? [admin] : [memberRole])),
       bulkPresence({ 'user-1': true, 'user-2': true }),
@@ -92,18 +97,24 @@ describe('useCommunityMembers', () => {
     const { result } = renderMembers();
 
     await waitFor(() => expect(result.current.status).toBe('success'));
-    await waitFor(() => expect(result.current.around).toHaveLength(1));
-    expect(result.current.hosts.map((m) => [m.id, m.role, m.presence])).toEqual([
-      ['user-4', 'admin', 'offline'],
-      ['user-2', 'mod', 'online'],
+    await waitFor(() => expect(inGroup(result.current, 'online')).toHaveLength(1));
+    // Admin is hidden: its only member (user-4) is offline, so he is under Offline, role kept.
+    expect(result.current.groups.map((g) => [g.key, g.title])).toEqual([
+      ['role:r-mod', 'mod'],
+      ['online', 'Online'],
+      ['offline', 'Offline'],
     ]);
-    expect(result.current.around.map((m) => m.id)).toEqual(['user-1']);
-    expect(result.current.away.map((m) => m.id)).toEqual(['user-3', 'user-5']);
+    expect(inGroup(result.current, 'role:r-mod').map((m) => [m.id, m.role, m.presence])).toEqual([['user-2', 'mod', 'online']]);
+    expect(inGroup(result.current, 'offline').map((m) => [m.id, m.role, m.presence])).toEqual([
+      ['user-3', null, 'offline'],
+      ['user-4', 'admin', 'offline'],
+      ['user-5', null, 'offline'],
+    ]);
     expect(result.current.loadedAroundCount).toBe(2);
     expect(result.current.allLoaded).toBe(true);
     // Every page is loaded, so the count is the community's
     expect(result.current.aroundCount).toBe(2);
-    expect(result.current.around[0]).toEqual({
+    expect(inGroup(result.current, 'online')[0]).toEqual({
       id: 'user-1',
       name: 'User 1',
       avatarFileId: 'file-1',
@@ -126,16 +137,16 @@ describe('useCommunityMembers', () => {
       noRooms(),
     );
     const { result } = renderMembers();
-    await waitFor(() => expect(result.current.away.length + result.current.around.length).toBe(100));
+    await waitFor(() => expect(inGroup(result.current, 'offline').length + inGroup(result.current, 'online').length).toBe(100));
     expect(result.current.allLoaded).toBe(false);
     // One page of three: what is loaded is not the community, so no community-wide count
     expect(result.current.loadedAroundCount).toBe(0);
     expect(result.current.aroundCount).toBeNull();
 
     act(() => result.current.loadMore());
-    await waitFor(() => expect(result.current.away.length + result.current.around.length).toBe(200));
+    await waitFor(() => expect(inGroup(result.current, 'offline').length + inGroup(result.current, 'online').length).toBe(200));
     act(() => result.current.loadMore());
-    await waitFor(() => expect(result.current.around.map((m) => m.id)).toEqual(['user-250']));
+    await waitFor(() => expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-250']));
     expect(result.current.allLoaded).toBe(true);
     expect(result.current.aroundCount).toBe(1);
     expect(result.current.loadedAroundCount).toBe(1);
@@ -157,7 +168,7 @@ describe('useCommunityMembers', () => {
     expect(result.current.allLoaded).toBe(false);
     expect(result.current.loadedAroundCount).toBe(1);
     // ...while the rows still read the bulk presence they always did.
-    expect(result.current.around.map((m) => m.id)).toEqual(['user-1']);
+    expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-1']);
   });
 
   it('falls back to the loaded pages when the endpoint is missing (404)', async () => {
@@ -165,7 +176,7 @@ describe('useCommunityMembers', () => {
     server.use(memberPages(120), bulkPresence({ 'user-1': true }), noRooms());
     const { result } = renderMembers();
 
-    await waitFor(() => expect(result.current.away.length + result.current.around.length).toBe(100));
+    await waitFor(() => expect(inGroup(result.current, 'offline').length + inGroup(result.current, 'online').length).toBe(100));
     expect(result.current.aroundCount).toBeNull();
 
     act(() => result.current.loadMore());
@@ -267,17 +278,17 @@ describe('useCommunityMembers', () => {
   it('keeps every untouched row object across a presence event (memo’d rows skip it)', async () => {
     server.use(memberPages(3), bulkPresence({}), noRooms());
     const { result, queryClient } = renderMembers();
-    await waitFor(() => expect(result.current.away).toHaveLength(3));
-    const [one, two, three] = result.current.away;
+    await waitFor(() => expect(inGroup(result.current, 'offline')).toHaveLength(3));
+    const [one, two, three] = inGroup(result.current, 'offline');
 
     act(() => {
       handleUserOnline({ userId: 'user-2' } as never, queryClient);
     });
 
-    await waitFor(() => expect(result.current.around.map((m) => m.id)).toEqual(['user-2']));
-    expect(result.current.around[0]).not.toBe(two);
-    expect(result.current.away[0]).toBe(one);
-    expect(result.current.away[1]).toBe(three);
+    await waitFor(() => expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-2']));
+    expect(inGroup(result.current, 'online')[0]).not.toBe(two);
+    expect(inGroup(result.current, 'offline')[0]).toBe(one);
+    expect(inGroup(result.current, 'offline')[1]).toBe(three);
   });
 
   it('says which of this community’s rooms a member is in', async () => {
@@ -295,8 +306,8 @@ describe('useCommunityMembers', () => {
       ),
     );
     const { result } = renderMembers();
-    await waitFor(() => expect(result.current.around[0]?.inRoom).toBe('Squad Up'));
-    expect(result.current.away[0].inRoom).toBeNull();
+    await waitFor(() => expect(inGroup(result.current, 'online')[0]?.inRoom).toBe('Squad Up'));
+    expect(inGroup(result.current, 'offline')[0].inRoom).toBeNull();
   });
 
   it('reports an error and retries the request that failed', async () => {
@@ -312,7 +323,7 @@ describe('useCommunityMembers', () => {
     await waitFor(() => expect(result.current.status).toBe('error'));
     fail = false;
     act(() => result.current.refetch());
-    await waitFor(() => expect(result.current.away).toHaveLength(1));
+    await waitFor(() => expect(inGroup(result.current, 'offline')).toHaveLength(1));
     expect(result.current.status).toBe('success');
   });
 });
@@ -331,8 +342,8 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     server.use(memberPages(3), bulkPresence({ 'user-1': true }), noRooms());
     const { result } = renderChannelMembers({ id: 'ch-1', isPrivate: false });
     await waitFor(() => expect(result.current.status).toBe('success'));
-    await waitFor(() => expect(result.current.around).toHaveLength(1));
-    expect([...result.current.around, ...result.current.away].map((m) => m.id).sort()).toEqual(['user-1', 'user-2', 'user-3']);
+    await waitFor(() => expect(inGroup(result.current, 'online')).toHaveLength(1));
+    expect([...inGroup(result.current, 'online'), ...inGroup(result.current, 'offline')].map((m) => m.id).sort()).toEqual(['user-1', 'user-2', 'user-3']);
   });
 
   it('a private channel lists only the people in it, never the rest of the community', async () => {
@@ -355,12 +366,12 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     );
     const { result } = renderChannelMembers({ id: 'ch-staff', isPrivate: true });
     await waitFor(() => expect(result.current.status).toBe('success'));
-    await waitFor(() => expect(result.current.around).toHaveLength(1));
+    await waitFor(() => expect(inGroup(result.current, 'online')).toHaveLength(1));
     expect(channelMembers).toHaveBeenCalled();
-    expect(result.current.around.map((m) => m.id)).toEqual(['user-2']);
-    expect(result.current.away.map((m) => m.id)).toEqual(['user-4']);
-    // No display roles in a private channel's list (as the old member list): nobody is a host.
-    expect(result.current.hosts).toEqual([]);
+    expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-2']);
+    expect(inGroup(result.current, 'offline').map((m) => m.id)).toEqual(['user-4']);
+    // No display roles in a private channel's list (as the old member list): no role groups.
+    expect(result.current.groups.map((g) => g.key)).toEqual(['online', 'offline']);
     expect(result.current.allLoaded).toBe(true);
     expect(result.current.aroundCount).toBe(1);
     // A cold link to a private channel never asks for the community's roster.
@@ -397,7 +408,7 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     // Give any request the chance to go out.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(result.current.status).toBe('pending');
-    expect([...result.current.hosts, ...result.current.around, ...result.current.away]).toEqual([]);
+    expect(result.current.groups).toEqual([]);
     expect(result.current.aroundCount).toBeNull();
     expect(communityMembers).not.toHaveBeenCalled();
     expect(channelMembers).not.toHaveBeenCalled();
@@ -420,16 +431,94 @@ describe('member helpers', () => {
     expect([...second.cache.keys()]).toEqual(['a', 'c']);
   });
 
-  it('groupMembers counts online hosts in the loaded count', () => {
-    const summary = (id: string, presence: 'online' | 'offline') => ({
-      id, name: id, avatarFileId: null, role: null, presence, statusText: null, lastSeen: null, inRoom: null,
+  describe('groupMembers', () => {
+    const summary = (id: string, presence: 'online' | 'offline', name = id, role: string | null = null): MemberSummary => ({
+      id, name, avatarFileId: null, role, presence, statusText: null, lastSeen: null, inRoom: null,
     });
-    const grouped = groupMembers([
-      { summary: summary('h', 'online'), rolePosition: 1 },
-      { summary: summary('x', 'offline'), rolePosition: null },
-    ]);
-    expect(grouped.loadedAroundCount).toBe(1);
-    expect(grouped.hosts.map((m) => m.id)).toEqual(['h']);
-    expect(grouped.away.map((m) => m.id)).toEqual(['x']);
+    const entry = (member: MemberSummary, roleId: string | null = null, rolePosition: number | null = null) => ({
+      summary: member,
+      roleId,
+      rolePosition,
+    });
+
+    it('counts every online member, role holders included, in the loaded count', () => {
+      const grouped = groupMembers([
+        entry(summary('h', 'online', 'h', 'Admin'), 'r-a', 1),
+        entry(summary('x', 'offline')),
+        entry(summary('o', 'online')),
+      ]);
+      expect(grouped.loadedAroundCount).toBe(2);
+    });
+
+    it('one group per role in the roles\' order, then Online, then Offline; a role group holds its online members', () => {
+      const { groups } = groupMembers([
+        entry(summary('m1', 'online', 'm1', 'Moderators'), 'r-m', 5),
+        entry(summary('a1', 'online', 'a1', 'Admin'), 'r-a', 1),
+        entry(summary('p1', 'online')),
+        entry(summary('m2', 'online', 'm2', 'Moderators'), 'r-m', 5),
+        entry(summary('z', 'offline')),
+      ]);
+      expect(groups.map((g) => [g.key, g.title, g.members.map((m) => m.id)])).toEqual([
+        ['role:r-a', 'Admin', ['a1']],
+        ['role:r-m', 'Moderators', ['m1', 'm2']],
+        ['online', 'Online', ['p1']],
+        ['offline', 'Offline', ['z']],
+      ]);
+    });
+
+    it('a member shows under the group of their highest role: the display role it is given', () => {
+      // `summarizeMembers` hands each member their display role (the lowest position); the group follows it.
+      const entries = summarizeMembers(
+        [membership(1, [memberRole, mod, admin]), membership(2, [memberRole, mod]), membership(3)] as never,
+        { 'user-1': true, 'user-2': true, 'user-3': true },
+        new Map(),
+      );
+      const { groups } = groupMembers(entries);
+      expect(groups.map((g) => [g.title, g.members.map((m) => m.id)])).toEqual([
+        ['admin', ['user-1']],
+        ['mod', ['user-2']],
+        ['Online', ['user-3']],
+      ]);
+    });
+
+    it('offline members leave the role groups: all of them are under Offline, role kept, empty role groups hidden', () => {
+      const { groups } = groupMembers([
+        entry(summary('a1', 'offline', 'a1', 'Admin'), 'r-a', 1),
+        entry(summary('m1', 'offline', 'm1', 'Moderators'), 'r-m', 5),
+        entry(summary('p1', 'offline')),
+      ]);
+      expect(groups.map((g) => [g.key, g.members.map((m) => [m.id, m.role])])).toEqual([
+        ['offline', [['a1', 'Admin'], ['m1', 'Moderators'], ['p1', null]]],
+      ]);
+    });
+
+    it('sorts every group by display name, case-insensitively; empty groups are left out', () => {
+      const names = (key: string, groups: { key: string; members: MemberSummary[] }[]) =>
+        groups.find((g) => g.key === key)?.members.map((m) => m.name);
+      const { groups } = groupMembers([
+        entry(summary('1', 'online', 'bram')),
+        entry(summary('2', 'online', 'Aiko')),
+        entry(summary('3', 'online', 'Zed')),
+        entry(summary('4', 'online', 'chlo')),
+        entry(summary('5', 'offline', 'yara')),
+        entry(summary('6', 'offline', 'Xavi')),
+        entry(summary('7', 'offline', 'adam')),
+        entry(summary('8', 'online', 'beth', 'Admin'), 'r-a', 1),
+        entry(summary('9', 'online', 'Ann', 'Admin'), 'r-a', 1),
+      ]);
+      expect(names('online', groups)).toEqual(['Aiko', 'bram', 'chlo', 'Zed']);
+      expect(names('offline', groups)).toEqual(['adam', 'Xavi', 'yara']);
+      expect(names('role:r-a', groups)).toEqual(['Ann', 'beth']);
+      expect(groupMembers([]).groups).toEqual([]);
+      expect(groupMembers([entry(summary('1', 'online'))]).groups.map((g) => g.key)).toEqual(['online']);
+    });
+
+    it('two roles that share a position keep separate groups, ordered by name', () => {
+      const { groups } = groupMembers([
+        entry(summary('1', 'online', 'x', 'Zebras'), 'r-z', 3),
+        entry(summary('2', 'online', 'y', 'Apes'), 'r-a', 3),
+      ]);
+      expect(groups.map((g) => g.title)).toEqual(['Apes', 'Zebras']);
+    });
   });
 });

@@ -9,7 +9,7 @@
  * 200th always showed offline after "Show more" (design F4).
  *
  * The community-wide online count comes from the community presence endpoint
- * (`useCommunityPresence`), so "N around" is right before every page is
+ * (`useCommunityPresence`), so "N online" is right before every page is
  * loaded; the loaded pages still decide which rows show as online, and the
  * count falls back to them when the endpoint is missing (an older backend).
  *
@@ -216,15 +216,14 @@ export interface MemberSummary {
  * as "N+" next to "Show more".
  */
 export interface CommunityMembers {
-  /** Loaded members with a role (any presence), by role priority, then server order. */
-  hosts: MemberSummary[];
-  /** Loaded online members without a role. */
-  around: MemberSummary[];
-  /** Loaded offline members without a role. */
-  away: MemberSummary[];
-  /** Online members among the loaded pages, hosts included. */
+  /**
+   * The island's groups, Discord's way, empty ones left out: one per role that shows (the online members
+   * whose highest such role it is, in the roles' order), then Online (no role), then Offline (everyone offline).
+   */
+  groups: MemberGroup[];
+  /** Online members among the loaded pages (the role groups and Online together). */
   loadedAroundCount: number;
-  /** Online members in the whole community, hosts included ("9 around"): from the presence endpoint, else null until every page is loaded. */
+  /** Online members in the whole community ("9 online"): from the presence endpoint, else null until every page is loaded. */
   aroundCount: number | null;
   allLoaded: boolean;
   loadMore(): void;
@@ -233,6 +232,22 @@ export interface CommunityMembers {
   refetch(): void;
   /** The membership pages query (`useQueryLoadState`): loaded rows stay through a failed refetch. */
   pagesQuery: UseQueryResult<unknown>;
+}
+
+/** One group of the members island. */
+export interface MemberGroup {
+  /** `role:<id>`, `online` or `offline`: stable, for React keys and tests. */
+  key: string;
+  /** The role's name as written, "Online" or "Offline". The island adds the count. */
+  title: string;
+  members: MemberSummary[];
+}
+
+/** What `summarizeMembers` says about a member's display role (null for a plain member). */
+export interface MemberEntry {
+  summary: MemberSummary;
+  rolePosition: number | null;
+  roleId: string | null;
 }
 
 const sameSummary = (a: MemberSummary, b: MemberSummary) =>
@@ -249,7 +264,7 @@ export function summarizeMembers(
   memberships: readonly MembershipResponseDto[],
   online: Readonly<Record<string, boolean>> | undefined,
   roomOf: ReadonlyMap<string, string>,
-): { summary: MemberSummary; rolePosition: number | null }[] {
+): MemberEntry[] {
   return memberships
     .filter((m) => m.user)
     .map((m) => {
@@ -267,6 +282,7 @@ export function summarizeMembers(
           inRoom: roomOf.get(user.id) ?? null,
         },
         rolePosition: role?.position ?? null,
+        roleId: role?.id ?? null,
       };
     });
 }
@@ -286,28 +302,37 @@ export function compareOnlineThenName(
 }
 
 /**
- * Pure: Hosts (by role position; inside a role online first, then by name; an offline host stays a host) /
- * Around and Away (each by name). The classic member list orders the same way and uses the same comparators.
+ * Pure: the island's groups, Discord's way. One group per display role, titled as the role is named, in the roles'
+ * order (position, then name), holding the **online** members whose display role it is; "Online" for the online
+ * members without a role; "Offline" for every offline member, role or not. Each group by name, case-insensitively
+ * (`compareMemberNames`); empty groups are left out.
  */
-export function groupMembers(entries: readonly { summary: MemberSummary; rolePosition: number | null }[]) {
-  const online = (m: MemberSummary) => ({ online: m.presence === 'online', name: m.name });
-  const hosts = entries
-    .filter((e) => e.rolePosition !== null)
-    .sort((a, b) => a.rolePosition! - b.rolePosition! || compareOnlineThenName(online(a.summary), online(b.summary)))
-    .map((e) => e.summary);
-  const rest = entries
-    .filter((e) => e.rolePosition === null)
-    .map((e) => e.summary)
-    .sort((a, b) => compareMemberNames(a.name, b.name));
+export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberGroup[]; loadedAroundCount: number } {
+  const byName = (a: MemberSummary, b: MemberSummary) => compareMemberNames(a.name, b.name);
+  const roles = new Map<string, { title: string; position: number; members: MemberSummary[] }>();
+  const online: MemberSummary[] = [];
+  const offline: MemberSummary[] = [];
+  for (const { summary, rolePosition, roleId } of entries) {
+    if (summary.presence === 'offline') offline.push(summary);
+    else if (roleId === null || rolePosition === null || summary.role === null) online.push(summary);
+    else {
+      const group = roles.get(roleId) ?? { title: summary.role, position: rolePosition, members: [] };
+      group.members.push(summary);
+      roles.set(roleId, group);
+    }
+  }
+  const groups: MemberGroup[] = [...roles.entries()]
+    .sort(([, a], [, b]) => a.position - b.position || compareMemberNames(a.title, b.title))
+    .map(([id, group]) => ({ key: `role:${id}`, title: group.title, members: group.members.sort(byName) }));
+  groups.push({ key: 'online', title: 'Online', members: online.sort(byName) });
+  groups.push({ key: 'offline', title: 'Offline', members: offline.sort(byName) });
   return {
-    hosts,
-    around: rest.filter((m) => m.presence === 'online'),
-    away: rest.filter((m) => m.presence === 'offline'),
-    loadedAroundCount: entries.filter((e) => e.summary.presence === 'online').length,
+    groups: groups.filter((group) => group.members.length > 0),
+    loadedAroundCount: entries.length - offline.length,
   };
 }
 
-/** The community's members for the members island (Hosts / Around / Away). */
+/** The community's members for the members island (role groups, Online, Offline). */
 export function useCommunityMembers(communityId: string, enabled = true): CommunityMembers {
   const pages = useCommunityMemberPages(communityId, enabled);
   const hasLoadedMembers = (pages.memberships?.length ?? 0) > 0;
@@ -351,7 +376,7 @@ export function useCommunityMembers(communityId: string, enabled = true): Commun
     sameSummary,
   );
   const grouped = useMemo(
-    () => groupMembers(summaries.map((s, i) => ({ summary: kept[i], rolePosition: s.rolePosition }))),
+    () => groupMembers(summaries.map((s, i) => ({ ...s, summary: kept[i] }))),
     [summaries, kept],
   );
 
@@ -395,8 +420,7 @@ const noop = () => undefined;
 
 /**
  * The members of a channel (design F4). A public channel lists the community's (`useCommunityMembers`); a private
- * one only the people in it (the channel membership list, as the old member list: no display roles, so nobody is a
- * host), with presence from the same bulk presence query. While the channel is not known (`null`: still loading, or
+ * one only the people in it (the channel membership list, as the old member list: no display roles, so there are no role groups), with presence from the same bulk presence query. While the channel is not known (`null`: still loading, or
  * not in the reader's list at all) nothing is fetched and nothing is listed: the community's roster is never shown,
  * not even for a moment, as the members of a channel that may be private.
  */
@@ -424,7 +448,7 @@ export function useChannelMembers(communityId: string, channel: MembersChannel |
     sameSummary,
   );
   const grouped = useMemo(
-    () => groupMembers(summaries.map((s, i) => ({ summary: kept[i], rolePosition: s.rolePosition }))),
+    () => groupMembers(summaries.map((s, i) => ({ ...s, summary: kept[i] }))),
     [summaries, kept],
   );
   const { refetch: refetchMembers } = query;

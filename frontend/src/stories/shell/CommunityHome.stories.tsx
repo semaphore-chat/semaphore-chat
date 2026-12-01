@@ -4,7 +4,7 @@
  * (`fixtures/loungeCommunityHandlers.ts`). The app shows it at phone width only; at tablet and desktop the real path
  * is the old shell, so those widths here show what the descriptor would draw there (an empty centre), not the app.
  *
- * States: the phone home, in a call, the members Sheet opened from the header's "N around", not a member, loading,
+ * States: the phone home, in a call, the members Sheet opened from the header's "N online", not a member, loading,
  * no channels and a long channel list.
  */
 import { useRef, type JSX } from 'react';
@@ -63,13 +63,13 @@ const textChannel = (i: number, name: string) => ({
   preset: i === 0 ? 'ANNOUNCEMENT' : 'NORMAL',
 });
 
-/** The phone home: the community's header with "9 around" (a button), its channels and rooms, the dock below. */
+/** The phone home: the community's header with "9 online" (a button), its channels and rooms, the dock below. */
 export const Phone = story();
 
 /** The same, light. */
 export const PhoneLight = story({ mode: 'light' });
 
-/** "9 around" pressed: the members Sheet over the home (Escape or Close returns focus to the button). */
+/** "9 online" pressed: the members Sheet over the home (Escape or Close returns focus to the button). */
 export const MembersSheetOpen = story({ openMembers: true });
 
 /** A community the server says is not yours (403): the way back to your communities. */

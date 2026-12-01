@@ -1,10 +1,12 @@
 /**
  * "Who's around": the community's members in the right region (design §3.4, PR 6), an island at
- * wide and a Sheet below (the template). Hosts (members with a role), Around (online) and Away, from
- * `useCommunityMembers`; each row shows the role as written, the status text, "In <room>" from this
- * community's voice rooms, or when an away member was last seen. "Show more" loads the next page.
+ * wide and a Sheet below (the template). Discord's groups, from `useCommunityMembers`: one per role
+ * ("Admin — 3": its online members), "Online — N" (online, no role) and "Offline — N" (everyone offline, greyed:
+ * the avatar fades and the name takes the dim ink, which keeps 4.5:1). Each row shows the role as written, the
+ * status text, "In <room>" from this community's voice rooms, or when an offline member was last seen. "Show
+ * more" loads the next page.
  *
- * The header says "N around" only when a source knows the whole community's number
+ * The header says "N online" only when a source knows the whole community's number
  * (`aroundCount`); otherwise it gives no number. Rows open the existing profile dialog. No
  * moderation action is offered on a row.
  *
@@ -13,7 +15,7 @@
  */
 import { memo, useCallback, useContext, useMemo, type JSX } from 'react';
 import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, type LoadController, type RowFocus } from '../../../kit';
-import { useCommunityMembers, type MemberSummary } from '../../../data/members';
+import { useCommunityMembers, type MemberGroup, type MemberSummary } from '../../../data/members';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { aroundLine } from './community/lines';
@@ -21,9 +23,8 @@ import { memberLine } from './memberLines';
 import { sameRowFocus } from './sameRowFocus';
 
 export interface MembersIslandProps {
-  hosts: readonly MemberSummary[];
-  around: readonly MemberSummary[];
-  away: readonly MemberSummary[];
+  /** The groups to show, in order; empty ones are skipped. */
+  groups: readonly MemberGroup[];
   /** Online members in the whole community; null when no source knows it. */
   aroundCount: number | null;
   allLoaded: boolean;
@@ -43,20 +44,25 @@ interface MemberRowProps {
   onOpen?(id: string): void;
 }
 
+/** An offline member's avatar (the kit's disabled opacity, `tokens.state.disabled`); the name is dimmed by `muted`. */
+const OFFLINE_AVATAR_OPACITY = 0.5;
+
 function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(member.avatarFileId);
-  const away = member.presence === 'offline';
+  const offline = member.presence === 'offline';
   return (
     <ListRow
       size="lg"
       primary={member.name}
       secondary={memberLine(member, now)}
-      muted={away}
+      muted={offline}
       leading={
-        <Avatar decorative name={member.name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={away ? 'offline' : 'online'} />
+        <span data-offline={offline || undefined} style={{ display: 'inline-flex', opacity: offline ? OFFLINE_AVATAR_OPACITY : undefined }}>
+          <Avatar decorative name={member.name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={offline ? 'offline' : 'online'} />
+        </span>
       }
       trailing={member.role ? <Pill size="sm">{member.role}</Pill> : undefined}
-      trailingLabel={[member.role, away ? 'away' : 'online'].filter(Boolean).join(', ')}
+      trailingLabel={[member.role, offline ? 'offline' : 'online'].filter(Boolean).join(', ')}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
       focus={focus}
     />
@@ -84,16 +90,8 @@ function MembersSkeleton(): JSX.Element {
   );
 }
 
-const GROUPS = [
-  { key: 'hosts', title: 'Hosts' },
-  { key: 'around', title: 'Around' },
-  { key: 'away', title: 'Away' },
-] as const;
-
 export function MembersIsland({
-  hosts,
-  around,
-  away,
+  groups,
   aroundCount,
   allLoaded,
   onLoadMore,
@@ -102,10 +100,9 @@ export function MembersIsland({
   onOpenProfile,
   now = Date.now(),
 }: MembersIslandProps): JSX.Element {
-  const groups = { hosts, around, away };
   const rows = useMemo(
-    () => [...hosts, ...around, ...away].map((member) => ({ id: member.id, label: member.name, disabled: false })),
-    [hosts, around, away],
+    () => groups.flatMap((group) => group.members).map((member) => ({ id: member.id, label: member.name, disabled: false })),
+    [groups],
   );
   const list = useListFocus({ rows, selected: null });
   const line = aroundLine(aroundCount);
@@ -138,13 +135,13 @@ export function MembersIsland({
         <Stack gap="lg">
           <div {...list.listProps}>
             <Stack gap="lg">
-            {GROUPS.map(({ key, title }) =>
-              groups[key].length === 0 ? null : (
+            {groups.map(({ key, title, members }) =>
+              members.length === 0 ? null : (
                 <Stack key={key} gap="xs">
                   <Text variant="section" tone="secondary" as="h3">
-                    {title}
+                    {`${title} — ${members.length.toLocaleString()}`}
                   </Text>
-                  {groups[key].map((member) => (
+                  {members.map((member) => (
                     <MemberRow key={member.id} member={member} now={minute} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} />
                   ))}
                 </Stack>
@@ -188,9 +185,7 @@ export function MembersIslandConnected({ communityId }: MembersIslandConnectedPr
   });
   return (
     <MembersIsland
-      hosts={members.hosts}
-      around={members.around}
-      away={members.away}
+      groups={members.groups}
       aroundCount={members.aroundCount}
       allLoaded={members.allLoaded}
       onLoadMore={members.loadMore}
