@@ -3,6 +3,8 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.WithImages
@@ -15,8 +17,11 @@ import app.semaphorechat.android.screens.ChatHeaderModel
 import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
+import app.semaphorechat.android.screens.ComposerMode
+import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.DmPerson
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageRights
 import app.semaphorechat.android.screens.ReactionModel
 import app.semaphorechat.android.screens.ReactionPeopleGroup
@@ -66,6 +71,8 @@ private fun Chat(
     moreHook: Boolean = false,
     reactFor: Long? = null,
     panel: Boolean = false,
+    mode: ComposerMode = ComposerMode.Normal,
+    draft: String = "",
 ) {
     WithImages {
         ChatScreen(
@@ -73,6 +80,8 @@ private fun Chat(
             chat,
             FORMAT,
             ChatActions(),
+            draft = TextFieldValue(draft, TextRange(draft.length)),
+            composer = ComposerModel(mode = mode),
             initialActionsFor = actionsFor,
             initialConfirming = confirming,
             emoji = if (moreHook || reactFor != null || panel) storyEmojiData() else null,
@@ -172,4 +181,27 @@ val ACTION_STORIES: List<Story> = listOf(
     },
     Story("screen-reaction-people") { Chat(ready(THREAD, people = PEOPLE)) },
     Story("screen-actions-problem") { Chat(ready(THREAD, problem = "Couldn't delete the message. Try again.")) },
+    // Reply and Edit (PR 3b): the composer's bar, Save for an edit, and the panel open over a mode.
+    Story("screen-composer-reply") {
+        Chat(ready(THREAD), mode = ComposerMode.Replying("m1", "Priya Raman", "Has anyone looked at the new brief yet?"), draft = "Yes, reading it now")
+    },
+    Story("screen-composer-reply-long") {
+        Chat(
+            ready(THREAD),
+            mode = ComposerMode.Replying(
+                "m1",
+                "Ivan with a display name far too long for one phone line",
+                "A first line that goes on and on well past the width of any phone screen, so it has to be cut short",
+            ),
+        )
+    },
+    Story("screen-composer-edit") { Chat(ready(THREAD), mode = ComposerMode.Editing("m2"), draft = "On it, give me fifteen minutes.") },
+    Story("screen-composer-edit-blank") { Chat(ready(THREAD), mode = ComposerMode.Editing("m2")) },
+    Story("screen-composer-edit-panel") { Chat(ready(THREAD), mode = ComposerMode.Editing("m2"), draft = "On it 👍", panel = true) },
+    Story("screen-composer-reply-dm") {
+        Chat(ready(THREAD, MessageRights(inDm = true)), header = DM_HEADER, mode = ComposerMode.Replying("m1", "Priya Raman", "Has anyone looked at the new brief yet?"))
+    },
+    Story("screen-composer-edit-problem") {
+        Chat(ready(THREAD, problem = MessageActionText.COULDNT_EDIT), mode = ComposerMode.Editing("m2"), draft = "On it, give me fifteen minutes.")
+    },
 )

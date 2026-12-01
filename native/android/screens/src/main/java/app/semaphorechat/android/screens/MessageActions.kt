@@ -12,29 +12,35 @@ enum class PinAction { Pin, Unpin }
 
 /**
  * What the actions sheet offers for one message (the web's `getMessageActionModel` and
- * `useMessagePermissions`, without Reply and Edit, which come later).
+ * `useMessagePermissions`).
  */
 data class MessageActionsModel(
     val canReact: Boolean,
+    val canReply: Boolean = false,
+    val canEdit: Boolean = false,
     val canCopy: Boolean,
     val canDelete: Boolean,
     val pin: PinAction?,
     val seeReactions: Boolean,
 ) {
-    val any: Boolean get() = canReact || canCopy || canDelete || pin != null || seeReactions
+    val any: Boolean get() = canReact || canReply || canEdit || canCopy || canDelete || pin != null || seeReactions
 }
 
 /**
  * Who may do what to [message]. Nothing on a message still sending or not sent (it has no id the
  * server knows) and nothing on a removed one. Delete: the author's own, or in a channel with
  * the right to remove others'. Pin and Unpin: channels only, each behind its own right; a DM
- * has no pins. Null when there is nothing to offer, so a long press opens nothing.
+ * has no pins. Reply and Edit: a sent message, while the reader may post here ([canPost]); Edit
+ * only the reader's own (the web's `canEdit && !optimistic`). Null when there is nothing to offer,
+ * so a long press opens nothing.
  */
-fun messageActions(message: ChatMessage, rights: MessageRights): MessageActionsModel? {
+fun messageActions(message: ChatMessage, rights: MessageRights, canPost: Boolean = true): MessageActionsModel? {
     if (message.removed) return null
     val sent = message.state == MessageState.Sent && message.id != null
     val model = MessageActionsModel(
         canReact = sent && rights.canReact,
+        canReply = sent && canPost,
+        canEdit = sent && canPost && message.mine,
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
         canDelete = sent && (message.mine || (!rights.inDm && rights.removeAny)),
         pin = when {
@@ -70,6 +76,9 @@ object MessageActionText {
     fun title(author: String) = "Message from $author"
     fun react(name: String) = "React with $name"
     const val MORE_REACTIONS = "More reactions"
+    const val REPLY = "Reply"
+    const val EDIT = "Edit message"
+    const val COULDNT_EDIT = "Couldn't edit the message. Try again."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
     const val DELETE = "Delete message"

@@ -267,4 +267,76 @@ class ComposerRulesTest {
             assertEquals(text, pieces.joinToString("") { it.text })
         }
     }
+
+    // ---- Edits: core's byte ranges back to the field's, and the picks they keep. ----
+
+    @Test
+    fun utf16IndexInvertsUtf8OffsetAtEveryCharacterBoundary() {
+        for (text in awkward.map(::wellFormed)) {
+            var i = 0
+            while (i <= text.length) {
+                assertEquals("$text at $i", i, utf16Index(text, utf8Offset(text, i)))
+                if (i < text.length && text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) i += 2 else i++
+            }
+        }
+    }
+
+    @Test
+    fun utf16IndexRefusesOffsetsInsideACharacterOrPastTheEnd() {
+        assertNull("inside é", utf16Index("é", 1))
+        assertNull("inside 😀", utf16Index("a😀b", 3))
+        assertNull("past the end", utf16Index("ab", 3))
+        assertNull("negative", utf16Index("ab", -1))
+        assertEquals(0, utf16Index("", 0))
+        assertEquals(3, utf16Index("a😀b", 5))
+    }
+
+    @Test
+    fun editPicksKeepEachRangeWithItsIdAndDropBadOnes() {
+        val text = "hi @priya 😀 :party: #design"
+        fun range(of: String, kind: MentionKind, id: String): uniffi.semaphore.DraftMention {
+            val at = text.indexOf(of)
+            return uniffi.semaphore.DraftMention(utf8Offset(text, at).toUInt(), utf8Offset(text, at + of.length).toUInt(), kind, id)
+        }
+        val picks = editPicks(
+            text,
+            listOf(
+                range("@priya", MentionKind.USER, "u-priya"),
+                range(":party:", MentionKind.EMOJI, "e-party"),
+                range("#design", MentionKind.CHANNEL, "ch-design"),
+                // Inside the 😀 and past the end: dropped.
+                uniffi.semaphore.DraftMention(11u, 12u, MentionKind.USER, "bad"),
+                uniffi.semaphore.DraftMention(2u, 999u, MentionKind.USER, "bad"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                MentionSuggestion(SuggestionKind.User, "u-priya", "@priya", "@priya"),
+                MentionSuggestion(SuggestionKind.Emoji, "e-party", ":party:", ":party:"),
+                MentionSuggestion(SuggestionKind.Channel, "ch-design", "#design", "#design"),
+            ),
+            picks,
+        )
+        // Found again where they are left whole, the emoji too, so an edit keeps every id.
+        assertEquals(listOf("u-priya", "e-party", "ch-design"), findMentions(text, picks).map { it.suggestion.id })
+        assertEquals(listOf("u-priya", "ch-design"), findMentions("hi @priya :par #design", picks).map { it.suggestion.id })
+    }
+
+    @Test
+    fun aPickedEmojiIsFoundAnywhereButUnpickedColonsAreText() {
+        val party = MentionSuggestion(SuggestionKind.Emoji, "e-party", ":party:", ":party:")
+        assertEquals(listOf(0, 7, 15), findMentions(":party::party:x:party:", listOf(party)).map { it.start })
+        assertEquals(listOf(2), findMentions("ok:party:", listOf(party)).map { it.start })
+        assertTrue("not picked, not a mention", findMentions(":party:", emptyList()).isEmpty())
+        // An `@` pick still needs a boundary and its name to end with it.
+        assertTrue(findMentions("x@priya @priyax", listOf(priya)).isEmpty())
+    }
+
+    @Test
+    fun theReplyLineIsTheFirstLineWithWords() {
+        assertEquals("first", replyLine("first\nsecond"))
+        assertEquals("second", replyLine("\n  \n  second  \nthird"))
+        assertEquals("", replyLine(""))
+        assertEquals("", replyLine("  \n "))
+    }
 }

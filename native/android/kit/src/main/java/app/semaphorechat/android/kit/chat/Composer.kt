@@ -36,6 +36,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -70,7 +75,15 @@ import app.semaphorechat.android.kit.standOutFill
 object ComposerText {
     /** `semaphore_design::chat::submit_label(Send)`. */
     const val SEND = "Send message"
+    /** Send while editing: the edit is saved (Discord's checkmark). */
+    const val SAVE = "Save edit"
+    const val EDIT_PLACEHOLDER = "Edit message"
+    fun replyingTo(author: String) = "Replying to $author"
+    const val EDITING = "Editing message"
+    const val CANCEL_REPLY = "Cancel reply"
+    const val CANCEL_EDIT = "Cancel edit"
     const val FIELD_TAG = "composer-field"
+    const val BANNER_TAG = "composer-banner"
     fun placeholder(channel: String) = if (channel.isEmpty()) "Message" else "Message #$channel"
 }
 
@@ -97,6 +110,11 @@ fun ComposerField(
     focusRequester: FocusRequester? = null,
     /** The field gained or lost focus (the screen closes the emoji panel when it gains it). */
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    /** Send's picture and spoken name: a checkmark and "Save edit" while an edit is open. */
+    sendIcon: ImageVector = Icons.Send,
+    sendLabel: String = ComposerText.SEND,
+    /** A hardware keyboard's Escape: true when it was used (the key goes no further). */
+    onEscape: (() -> Boolean)? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -137,6 +155,15 @@ fun ComposerField(
                     .fillMaxWidth()
                     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
+                    .then(
+                        if (onEscape != null) {
+                            Modifier.onPreviewKeyEvent { event ->
+                                event.key == Key.Escape && event.type == KeyEventType.KeyDown && onEscape()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .testTag(ComposerText.FIELD_TAG)
                     .semantics { contentDescription = placeholder },
             )
@@ -150,12 +177,49 @@ fun ComposerField(
             )
         }
         IconButton(
-            Icons.Send,
-            label = ComposerText.SEND,
+            sendIcon,
+            label = sendLabel,
             onClick = onSend,
             variant = if (canSend) IconButtonVariant.Primary else IconButtonVariant.Ghost,
             enabled = canSend,
         )
+    }
+}
+
+/**
+ * The bar above the field while a reply or an edit is open (the web's `ComposerBanner`, Discord's
+ * reply bar): an [icon], the [title] ("Replying to Ava", "Editing message"), the replied message's
+ * first line as [detail], and an X that ends the mode, spoken as [cancelLabel].
+ */
+@Composable
+fun ComposerBanner(
+    icon: ImageVector,
+    title: String,
+    detail: String?,
+    cancelLabel: String,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Radius.Field))
+            .background(Kit.palette.standOutFill(Kit.surface))
+            .padding(start = Tokens.Space.Md, end = Tokens.Space.Xs)
+            .testTag(ComposerText.BANNER_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        Icon(icon, size = IconSize.Sm)
+        Column(
+            Modifier.weight(1f).padding(vertical = Tokens.Space.Xs).semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+            },
+        ) {
+            Text(title, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+            detail?.takeIf { it.isNotBlank() }?.let { Text(it, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true) }
+        }
+        IconButton(Icons.X, label = cancelLabel, onClick = onCancel)
     }
 }
 
