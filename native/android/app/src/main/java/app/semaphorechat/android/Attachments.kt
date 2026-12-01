@@ -83,8 +83,9 @@ fun readCapped(input: InputStream, limit: Long, name: String, expected: Long? = 
     return out.toByteArray()
 }
 
-/** What a content URI says about itself: its name, its size (when known) and its type. */
-fun pickedFile(resolver: ContentResolver, uri: Uri): PickedFile {
+/** What a content URI says about itself: its name, its size (when known) and its type. [limit]
+ * bounds what [PickedFile.read] may return (a picture's own limit, or an attachment's). */
+fun pickedFile(resolver: ContentResolver, uri: Uri, limit: Long): PickedFile {
     var name: String? = null
     var size: Long? = null
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -100,7 +101,7 @@ fun pickedFile(resolver: ContentResolver, uri: Uri): PickedFile {
     return PickedFile(shown, size, mime) {
         try {
             val input = resolver.openInputStream(uri) ?: throw UnreadableFile(shown)
-            input.use { readCapped(it, ComposerCaps.MAX_FILE_BYTES, shown, size) }
+            input.use { readCapped(it, limit, shown, size) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unreadable: UnreadableFile) {

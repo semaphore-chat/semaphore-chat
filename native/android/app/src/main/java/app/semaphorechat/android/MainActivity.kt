@@ -369,6 +369,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     },
                     inboxCount = inboxCounts.total,
                     onOpenInbox = model::openInbox,
+                    onOpenSettings = model::openSettings,
+                    onSignOut = model.signOut::ask,
                 )
             }
             Route.Inbox -> {
@@ -400,8 +402,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenCommunity = model::openCommunity,
                     onOpenAll = model::openAll,
                     onCloseAll = model::closeAll,
+                    onOpenSettings = model::openSettings,
+                    onSignOut = model.signOut::ask,
                 )
             }
+            is Route.Settings -> SettingsHost(model, route)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()
@@ -514,6 +519,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
     NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
     if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
+    // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
+    SignOutHost(model)
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
@@ -655,7 +662,7 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri)
+                            readable += pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }

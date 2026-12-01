@@ -26,6 +26,8 @@ sealed interface Route {
     data object Inbox : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
+    /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
+    data class Settings(val section: SettingsSection? = null) : Route
 }
 
 /**
@@ -99,6 +101,15 @@ class Navigator(initial: Route = Route.Start) {
     fun closeDm(id: String) {
         routes.update { stack -> stack.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) } }
     }
+
+    /**
+     * Settings from the "All communities" sheet: the list, over wherever it was opened from (Back
+     * returns there). Opened again (a double tap) it changes nothing.
+     */
+    fun openSettings() = push(Route.Settings())
+
+    /** A section over the settings list: Back returns to the list. */
+    fun openSettingsSection(section: SettingsSection) = push(Route.Settings(section))
 
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
     val inInbox: Boolean get() = routes.value.first() == Route.Inbox
