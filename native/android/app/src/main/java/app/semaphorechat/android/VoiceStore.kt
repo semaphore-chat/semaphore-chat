@@ -68,6 +68,9 @@ interface VoiceCore {
 
     suspend fun join(channelId: String, options: VoiceJoinOptions)
 
+    /** Joins a DM's call (core leaves any other call first, and stops that DM's ring). */
+    suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions)
+
     suspend fun leave()
 
     suspend fun setMuted(muted: Boolean)
@@ -99,6 +102,9 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override suspend fun join(channelId: String, options: VoiceJoinOptions) =
         core.joinVoiceWith(channelId, options)
+
+    override suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions) =
+        core.joinDmCallWith(dmGroupId, options)
 
     override suspend fun leave() = core.leaveVoice()
 
@@ -202,11 +208,17 @@ private fun app.semaphorechat.android.voice.AudioOutputKind.toKit(): AudioOutput
     app.semaphorechat.android.voice.AudioOutputKind.EARPIECE -> AudioOutputKind.Earpiece
 }
 
+/** The room a call is in: a voice channel's, or a DM's. */
+sealed interface CallRoomRef
+
 /** A room the app knows by its two ids: a channel's community and the channel. */
-data class VoiceRoomRef(val communityId: String?, val channelId: String)
+data class VoiceRoomRef(val communityId: String?, val channelId: String) : CallRoomRef
+
+/** A DM or group DM's call: its room is the DM group. */
+data class DmCallRef(val dmGroupId: String) : CallRoomRef
 
 /** The call that ended on its own, with what core needs to join it again. */
-data class EndedCall(val model: CallEndedModel, val room: VoiceRoomRef, val options: VoiceJoinOptions)
+data class EndedCall(val model: CallEndedModel, val room: CallRoomRef, val options: VoiceJoinOptions)
 
 /** The permissions a join asks for: the mic always, Bluetooth where the OS has it (API 31+). */
 const val VOICE_RECORD_AUDIO = "android.permission.RECORD_AUDIO"
@@ -313,7 +325,8 @@ fun voiceJoinDecision(mode: JoinMode, permissions: VoicePermissionState, muted: 
 }
 
 /** The call bar shows on every screen but the call's own, while a call is up. */
-fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean = call != null && route !is Route.Voice
+fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean =
+    call != null && route !is Route.Voice && route !is Route.DmCall
 
 fun callStatus(status: VoiceStatus): CallStatus = when (status) {
     VoiceStatus.DISCONNECTED -> CallStatus.Disconnected
@@ -343,6 +356,8 @@ fun voiceCallModel(
     micAllowed: Boolean = true,
     cameraAllowed: Boolean = true,
     videoSurface: (trackSid: String) -> VideoSurface? = { null },
+    /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
+    waitingFor: String? = null,
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
@@ -380,6 +395,7 @@ fun voiceCallModel(
         shareStarting = view.local.screen == LocalShare.Starting,
         mayShare = view.local.mayShare,
         shareError = (view.local.screen as? LocalShare.Failed)?.message,
+        waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
     )
 }
 
@@ -406,10 +422,10 @@ const val REPLAY_RETRY_RECHECK_MS = 250L
 fun voiceEndedModel(ended: VoiceEnded, roomName: String): CallEndedModel =
     CallEndedModel(roomName = roomName, whileReconnecting = ended.whileReconnecting)
 
-/** The room ids core names for a call (a channel call; DM calls have no Android screen yet). */
-fun voiceRoomRef(room: VoiceRoom, communityId: String?): VoiceRoomRef? = when (room) {
+/** The room ids core names for a call: a channel's (with its community), or a DM's. */
+fun voiceRoomRef(room: VoiceRoom, communityId: String?): CallRoomRef = when (room) {
     is VoiceRoom.Channel -> VoiceRoomRef(room.communityId ?: communityId, room.channelId)
-    is VoiceRoom.Dm -> null
+    is VoiceRoom.Dm -> DmCallRef(room.dmGroupId)
 }
 
 /**
@@ -481,14 +497,24 @@ class VoiceStore(
     val joinError: StateFlow<String?> = joinErrorState.asStateFlow()
     val micDowngraded: StateFlow<Boolean> get() = platform.micDowngraded
 
-    /** Where a joined (or retried) call opens: the app pushes `Route.Voice`. */
+    /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
     @Volatile
-    var onJoined: (VoiceRoomRef) -> Unit = {}
+    var onJoined: (CallRoomRef) -> Unit = {}
 
     private var prejoinRoom: VoiceRoomRef? = null
 
+    /** A DM call the header (or a ring's Answer) asked to join: its room and name, and whether with video. */
+    private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean)
+
+    private var dmJoin: DmJoin? = null
+
     @Volatile
-    private var currentRoom: VoiceRoomRef? = null
+    private var currentRoom: CallRoomRef? = null
+
+    private val roomState = MutableStateFlow<CallRoomRef?>(null)
+
+    /** The room the call is in or joining, for the DM header's call state; null with no call. */
+    val room: StateFlow<CallRoomRef?> = roomState.asStateFlow()
 
     /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
     private var callRoomName = ""
@@ -541,7 +567,7 @@ class VoiceStore(
     }
 
     /** The room the app is in, for the call bar to open and for a retry. */
-    fun currentRoom(): VoiceRoomRef? = currentRoom
+    fun currentRoom(): CallRoomRef? = currentRoom
 
     /**
      * Opens the pre-join sheet for a voice channel, reading core's pre-join now. [micDenied] is
@@ -551,6 +577,7 @@ class VoiceStore(
     fun openPrejoin(communityId: String, channelId: String, micDenied: Boolean) {
         work.launch {
             joinErrorState.value = null
+            dmJoin = null
             prejoinRoom = VoiceRoomRef(communityId, channelId)
             val view = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
             prejoinState.value = prejoinModel(view, micDenied)
@@ -579,6 +606,31 @@ class VoiceStore(
             is VoiceJoinDecision.Join -> joinPrejoin(decision.muted, decision.micAllowed)
             VoiceJoinDecision.ListenOnly -> joinPrejoin(muted = true, micAllowed = false)
             VoiceJoinDecision.RequestPermissions -> requestJoin(muted)
+        }
+        return decision
+    }
+
+    /**
+     * The DM header's call button, or a ring's Join or Answer: joins that DM's call (a DM has no
+     * pre-join sheet, as on the web), asking for the microphone first as a sheet's join does.
+     * [video] turns the camera on once joined, when the camera is allowed. Joining while in
+     * another call moves you (core leaves it first).
+     */
+    fun pressDmJoin(dmGroupId: String, name: String, video: Boolean, permissions: VoicePermissionState): VoiceJoinDecision {
+        val decision = voiceJoinDecision(JoinMode.Full, permissions, muted = false)
+        work.launch {
+            if (joining) {
+                runCatching { android.util.Log.i("SemaphoreVoice", "a DM call join is already on its way") }
+                return@launch
+            }
+            prejoinState.value = null
+            prejoinRoom = null
+            dmJoin = DmJoin(DmCallRef(dmGroupId), name, video)
+            when (decision) {
+                is VoiceJoinDecision.Join -> join(decision.muted, decision.micAllowed)
+                VoiceJoinDecision.ListenOnly -> join(muted = true, micAllowed = false)
+                VoiceJoinDecision.RequestPermissions -> pendingJoinMuted = false
+            }
         }
         return decision
     }
@@ -709,10 +761,12 @@ class VoiceStore(
     }
 
     private suspend fun join(muted: Boolean, micAllowed: Boolean) {
-        val room = prejoinRoom ?: return
+        val dm = dmJoin
+        val room: CallRoomRef = dm?.room ?: prejoinRoom ?: return
         if (joining) return
         joining = true
-        val name = prejoinState.value?.roomName.orEmpty()
+        val name = dm?.name ?: prejoinState.value?.roomName.orEmpty()
+        roomState.value = room
         joinErrorState.value = null
         endedState.value = null
         dismissed = null
@@ -723,14 +777,17 @@ class VoiceStore(
         // The service first, from the press (the app is visible), so the call is kept alive and
         // core stays connected for the whole connect.
         startService(name, micAllowed, muted)
-        val result = runCatching { core.join(room.channelId, VoiceJoinOptions(muted = muted, deafened = false)) }
+        val options = VoiceJoinOptions(muted = muted, deafened = false)
+        val result = runCatching { joinRoom(room, options) }
         joining = false
+        dmJoin = null
         val failure = result.exceptionOrNull()
         if (failure != null) {
             callRoomName = previous.first
             lastMicAllowed = previous.second
             joinErrorState.value = failure.message ?: "Couldn't join the call."
             prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
+            roomState.value = currentRoom
             refresh()
             // Another call may still be up (the join failed before leaving it): keep its service.
             if (callState.value == null) stopService()
@@ -746,7 +803,14 @@ class VoiceStore(
             stopService()
             return
         }
+        // A video call: the camera once in, if it may be used (its button asks otherwise).
+        if (dm?.video == true && cameraAllowed()) setCamera(true)
         onJoined(room)
+    }
+
+    private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) = when (room) {
+        is VoiceRoomRef -> core.join(room.channelId, options)
+        is DmCallRef -> core.joinDm(room.dmGroupId, options)
     }
 
     /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. */
@@ -793,7 +857,7 @@ class VoiceStore(
             callRoomName = ended.model.roomName
             // Only while the app is visible; in the background it waits for the next foreground.
             startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
-            val result = runCatching { core.join(ended.room.channelId, ended.options) }
+            val result = runCatching { joinRoom(ended.room, ended.options) }
             joining = false
             val failure = result.exceptionOrNull()
             if (failure != null) {
@@ -864,6 +928,8 @@ class VoiceStore(
             pendingCamera = false
             lastDemands = emptyList()
             currentRoom = null
+            dmJoin = null
+            roomState.value = null
             refresh()
         }
     }
@@ -905,7 +971,7 @@ class VoiceStore(
      */
     private suspend fun refresh() {
         val view = core.view()
-        val communityId = currentRoom?.communityId
+        val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
         val output = outputs.selectedId()?.let { id ->
             when (id) {
@@ -924,18 +990,19 @@ class VoiceStore(
             micAllowed,
             cameraAllowed = cameraAllowed(),
             videoSurface = videoSurface,
+            waitingFor = callRoomName,
         )
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
             inCall = false
             val ended = view.ended?.let { ended ->
-                val ref = voiceRoomRef(ended.room, communityId) ?: return@let null
-                EndedCall(voiceEndedModel(ended, callRoomName), ref, ended.options)
+                EndedCall(voiceEndedModel(ended, callRoomName), voiceRoomRef(ended.room, communityId), ended.options)
             }
             // A notice the user dismissed stays dismissed while core still holds the same ending.
             endedState.value = ended?.takeIf { it != dismissed }
             currentRoom = null
+            if (!joining) roomState.value = null
             notifiedMuted = null
             notifiedCamera = null
             lastDemands = emptyList()
@@ -954,7 +1021,10 @@ class VoiceStore(
                 notifiedCamera = cameraOn
                 if (changed) platform.updateCamera(cameraOn)
             }
-            if (room != null) currentRoom = room
+            if (room != null) {
+                currentRoom = room
+                roomState.value = room
+            }
         }
     }
 }

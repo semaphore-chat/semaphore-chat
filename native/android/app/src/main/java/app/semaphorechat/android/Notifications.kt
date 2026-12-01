@@ -9,6 +9,8 @@ package app.semaphorechat.android
 
 import android.Manifest
 import android.app.NotificationChannel
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -55,6 +57,12 @@ object NotifyChannels {
     const val CHANNEL_MESSAGES = "channel_messages"
     const val CONNECTION = "connection"
     const val CALLS = "voice_calls"
+
+    /** A DM call ringing: the phone's ringtone and the ring vibration, until it is answered or stops. */
+    const val INCOMING_CALLS = "incoming_calls"
+
+    /** A DM call ringing while another call is up: a short buzz, no ringtone into that call. */
+    const val CALL_WAITING = "call_waiting"
 }
 
 /** Core's tag for a conversation's notification (`notify.rs`): one per conversation, `dm:<id>`. */
@@ -298,7 +306,7 @@ class AndroidNotifier(private val context: Context) : Notifier {
         const val GROUP = "semaphore.messages"
         const val SUMMARY_TAG = "summary"
 
-        /** The five channels (API 26+ always has them). Idempotent: the system keeps the user's changes. */
+        /** The seven channels (API 26+ always has them). Idempotent: the system keeps the user's changes. */
         fun createChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannels(
@@ -321,7 +329,31 @@ class AndroidNotifier(private val context: Context) : Notifier {
                         enableVibration(false)
                         setShowBadge(false)
                     },
-                ).onEach { it.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE },
+                ).onEach { it.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE } + listOf(
+                    // Who is calling shows on the lock screen, as Discord's ring does.
+                    NotificationChannel(NotifyChannels.INCOMING_CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Rings for a direct message call"
+                        setSound(
+                            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build(),
+                        )
+                        enableVibration(true)
+                        vibrationPattern = Ringer.RING_VIBRATION
+                        setShowBadge(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    },
+                    NotificationChannel(NotifyChannels.CALL_WAITING, "Calls while in a call", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "A direct message call ringing while you are in another call"
+                        setSound(null, null)
+                        enableVibration(true)
+                        vibrationPattern = Ringer.CALL_WAITING_BUZZ
+                        setShowBadge(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    },
+                ),
             )
         }
     }

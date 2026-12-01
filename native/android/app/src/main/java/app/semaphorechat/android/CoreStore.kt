@@ -275,8 +275,8 @@ class CoreStore(
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
                         ?.apply(event.ops)
                 // Core decided it is due (notify.rs::decide) and says what it is. An incoming call
-                // is dropped: Android has no call screen yet, so posting it would be a notification
-                // that opens nothing (the ring and the in-app call banner still come from core).
+                // is not posted here: the session's IncomingCalls reads core's ring and shows it as
+                // the in-app prompt or the call notification, by whether the app is on screen.
                 is CoreEvent.Notify -> if (event.notification.kind != NotificationKind.INCOMING_CALL) {
                     notifier.show(event.notification)
                 }

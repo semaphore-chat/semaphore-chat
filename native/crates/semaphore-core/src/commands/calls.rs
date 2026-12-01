@@ -8,7 +8,8 @@
 //! Ringing (`dmVoiceCallStarted` from someone else, for a DM whose call we're not in or joining)
 //! keeps the newest ring only, and stops on accept, decline, `expires_at_ms`, our joining that
 //! call on any device, the call's presence emptying (`dmVoiceCallEnded`), a decline by this
-//! account on another device (`dmVoiceCallDeclined` naming us), or sign-out. Declining also tells
+//! account on another device (`dmVoiceCallDeclined` naming us), a cancel push, or sign-out. A ring
+//! that came by Web Push instead (`push_incoming_call`) is the same ring. Declining also tells
 //! the server, best-effort (`POST /dm-groups/{id}/voice-presence/decline`); a failure is only
 //! logged. In a 1:1, the other person's decline ends the caller's call there, and a group DM rings
 //! every member. Two members starting at once can both be announced as the starter (#662): a ring
@@ -25,9 +26,9 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, State};
 use crate::model::{
     Conversation, ErrorView, IncomingCallView, JoinFailure, LoadState, LocalShare,
-    MediaDiagnostics, MessageLink, NotificationKind, OsNotification, REPLAY_AUDIO_WAIT_MS, RING_MS,
-    ReplayState, SoundCue, UserView, ViewKey, VoiceDiagnosticEvent, VoiceJoinOptions, VoiceRoom,
-    VoiceStatus,
+    MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
+    REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, SoundCue, UserView, ViewKey, VoiceDiagnosticEvent,
+    VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
 use crate::platform::{CoreError, CoreEvent, KeepAwake};
 use crate::resync::unavailable;
@@ -95,6 +96,10 @@ impl<'a> Iterator for PresenceUsers<'a> {
 #[derive(Default)]
 pub struct W4State {
     pub(crate) incoming: Option<IncomingCallView>,
+    /// The ring that stopped last, as (DM, its expiry): a push for the same call (one that
+    /// expires no later than it) arriving after it stopped must not ring it again. A later call
+    /// in the same DM expires later, so it rings.
+    pub(crate) stopped: Option<(String, u64)>,
     /// Soundboard files read so far, by file id. A sound is at most 1 MiB.
     pub(crate) sound_bytes: HashMap<String, Vec<u8>>,
     /// The sound starting now, with its community.
@@ -285,17 +290,79 @@ impl State {
             display_name: event.starter.display_name.clone(),
             avatar_file_id: event.starter.avatar_url.clone(),
         };
-        let caller_name = name_of(&caller);
-        let group_name = self.dm_name(&event.dm_group_id, caller_name.clone());
         let is_group = self.dm_is_group(&event.dm_group_id);
+        if self
+            .w4
+            .stopped
+            .as_ref()
+            .is_some_and(|(dm, _)| *dm == event.dm_group_id)
+        {
+            self.w4.stopped = None;
+        }
+        self.w4_start_ring(&event.dm_group_id, caller, is_group, now, now + RING_MS);
+    }
+
+    /// A ring that came by Web Push ([`PushedCallRing`]), for a core that may have missed the
+    /// socket's `dmVoiceCallStarted` (suspended in the background, or started by the push). The
+    /// same ring as the socket's: one at a time, the newest wins, and it stops the same ways. A
+    /// ring for a DM already ringing or whose call we're in or joining is the one we have, and a
+    /// stale one (its expiry past by our clock) is dropped. The server's expiry is kept, but never
+    /// more than [`RING_MS`] from now, so a clock that runs behind can't ring for longer.
+    pub(crate) fn w4_pushed_ring(&mut self, ring: &PushedCallRing, now: u64) {
+        if self.me.is_none() || ring.caller_id == self.me_id() || ring.expires_at_ms <= now {
+            return;
+        }
+        if self.ringing_for(&ring.dm_group_id) {
+            return;
+        }
+        if self.w4.stopped.as_ref().is_some_and(|(dm, expires)| {
+            *dm == ring.dm_group_id && now < *expires && ring.expires_at_ms <= *expires
+        }) {
+            return;
+        }
+        if let Some(VoiceRoom::Dm { dm_group_id }) = &self.voice.room
+            && *dm_group_id == ring.dm_group_id
+        {
+            return;
+        }
+        let caller = UserView {
+            id: ring.caller_id.clone(),
+            username: ring.caller_name.clone(),
+            display_name: Some(ring.caller_name.clone()),
+            avatar_file_id: None,
+        };
+        let is_group = ring.is_group || self.dm_is_group(&ring.dm_group_id);
+        let expires_at_ms = ring.expires_at_ms.min(now + RING_MS);
+        self.w4_start_ring(&ring.dm_group_id, caller, is_group, now, expires_at_ms);
+    }
+
+    /// A cancel push (`DM_CALL_CANCEL`): that DM's ring stops, whatever the reason.
+    pub(crate) fn w4_pushed_cancel(&mut self, dm_group_id: &str) {
+        if self.ringing_for(dm_group_id) {
+            self.w4_stop_ring();
+        }
+    }
+
+    /// Rings for `dm_group_id`, replacing any other ring: the OS notification, the view, and the
+    /// reads that name the group and tell when the caller gives up.
+    fn w4_start_ring(
+        &mut self,
+        dm_group_id: &str,
+        caller: UserView,
+        is_group: bool,
+        now: u64,
+        expires_at_ms: u64,
+    ) {
+        let caller_name = name_of(&caller);
+        let group_name = self.dm_name(dm_group_id, caller_name.clone());
         if let Some(previous) = self.w4.incoming.take()
-            && previous.dm_group_id != event.dm_group_id
+            && previous.dm_group_id != dm_group_id
         {
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&previous.dm_group_id),
             });
         }
-        let tag = notification_tag(&event.dm_group_id);
+        let tag = notification_tag(dm_group_id);
         self.push_event(CoreEvent::Notify {
             notification: OsNotification {
                 id: tag.clone(),
@@ -306,7 +373,7 @@ impl State {
                 link: MessageLink {
                     community_id: None,
                     conversation: Conversation::DirectMessage {
-                        id: event.dm_group_id.clone(),
+                        id: dm_group_id.to_owned(),
                     },
                     message_id: None,
                 },
@@ -316,19 +383,19 @@ impl State {
             },
         });
         self.w4.incoming = Some(IncomingCallView {
-            dm_group_id: event.dm_group_id.clone(),
+            dm_group_id: dm_group_id.to_owned(),
             group_name,
             caller,
             is_group,
             started_at_ms: now,
-            expires_at_ms: now + RING_MS,
+            expires_at_ms,
         });
         self.view_changed(ViewKey::IncomingCall);
         // To name a group DM that isn't listed yet: `w4_dms_arrived` renames the ring.
         self.ensure_query(keys::op(keys::DMS));
         // To tell when the caller gives up. A read already out began before this call did: its
         // answer can't say the caller left, so it's read again after.
-        let key = keys::scoped(keys::DM_VOICE_PRESENCE, &event.dm_group_id);
+        let key = keys::scoped(keys::DM_VOICE_PRESENCE, dm_group_id);
         if let Some(dirty) = self.fetching.get_mut(&key) {
             *dirty = true;
         }
@@ -353,6 +420,7 @@ impl State {
 
     pub(crate) fn w4_stop_ring(&mut self) {
         if let Some(call) = self.w4.incoming.take() {
+            self.w4.stopped = Some((call.dm_group_id.clone(), call.expires_at_ms));
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&call.dm_group_id),
             });
@@ -463,6 +531,7 @@ impl State {
     /// The session is ending: take its ring down.
     pub(crate) fn w4_signed_out(&mut self) {
         self.w4_stop_ring();
+        self.w4.stopped = None;
     }
 
     /// Runs after every change. See the module docs.
@@ -767,6 +836,27 @@ impl Core {
         {
             log::warn!("declining the DM call failed: {error}");
         }
+    }
+
+    /// A ring a Web Push brought ([`PushedCallRing`]): rings here as the socket's would, unless
+    /// this DM already rings, its call is ours, or the ring is past its expiry.
+    pub fn push_incoming_call(&self, ring: PushedCallRing) {
+        self.write(|state, now| state.w4_pushed_ring(&ring, now));
+    }
+
+    /// Stops the ring for this DM without declining: the host is answering it and the join runs
+    /// next, so nobody is told and the in-app ringtone must not keep going (or start again).
+    pub fn stop_ring_for(&self, dm_group_id: String) {
+        self.write(|state, _| {
+            if state.ringing_for(&dm_group_id) {
+                state.w4_stop_ring();
+            }
+        });
+    }
+
+    /// A cancel push: the ring for this DM, if it is the one ringing, stops.
+    pub fn push_call_cancelled(&self, dm_group_id: String) {
+        self.write(|state, _| state.w4_pushed_cancel(&dm_group_id));
     }
 
     /// The host calls this at the ring's `expires_at_ms`: a ring past it stops. Does nothing

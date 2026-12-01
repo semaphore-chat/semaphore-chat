@@ -84,6 +84,8 @@ class AppModel(
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
     /** The call's state and controls over core, when the app has a voice engine. */
     val voice: VoiceStore? = null,
+    /** The DM call ringing in the app ([IncomingCallController.ring]), for the in-app prompt. */
+    val ringing: StateFlow<Ring?> = MutableStateFlow(null),
 ) {
     val navigator = Navigator(Route.Start)
 
@@ -126,6 +128,17 @@ class AppModel(
     /** A notification tapped before the session was signed in: opened once it is. */
     private var pendingLink: MessageLink? = null
 
+    /** A ring's notification (or its Answer) tapped before the session was signed in. */
+    private var pendingCall: CallTap? = null
+
+    private val answerState = MutableStateFlow<AnswerRequest?>(null)
+
+    /**
+     * An Answer to carry out: the screen asks for the microphone if it must and joins
+     * ([VoiceStore.pressDmJoin]), then calls [answerHandled].
+     */
+    val answerRequest: StateFlow<AnswerRequest?> = answerState
+
     private val networkLock = Any()
     private var networkHandle: AutoCloseable? = null
     private var networkRetry: Job? = null
@@ -149,7 +162,8 @@ class AppModel(
             voice.onJoined = ::openVoiceRoom
             scope.launch {
                 voice.call.collect { call ->
-                    if (call == null && navigator.top is Route.Voice) navigator.pop()
+                    val top = navigator.top
+                    if (call == null && (top is Route.Voice || top is Route.DmCall)) navigator.pop()
                 }
             }
         }
@@ -345,18 +359,31 @@ class AppModel(
                 // After `server` is set: the push decision needs the origin the subscription
                 // belongs to, and the UI's effect may run before this collector.
                 server?.let(onSignedIn)
+                var call: CallTap? = null
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
+                    call = pendingCall
+                    pendingCall = null
                     pendingLink.also { pendingLink = null }
                 }
                 tapped?.let(::go)
+                call?.let(::goCall)
+                // A ring a push posted with no session to hand it to: core rings it now, if it is
+                // still going.
+                LastPushedRing.take()?.let { held ->
+                    if (ringRemainingMs(held.expiresAtMs, System.currentTimeMillis()) > 0) {
+                        runCatching { core.pushIncomingCall(held.toPushed()) }
+                    }
+                }
             }
             SessionState.SignedOut -> if (wasSignedIn) {
                 // Revoked, expired, or signed out elsewhere: back to sign-in, saying so.
                 synchronized(linkLock) {
                     wasSignedIn = false
                     pendingLink = null
+                    pendingCall = null
                 }
+                answerState.value = null
                 val url = server
                 server = null
                 onSignedOut()
@@ -403,9 +430,46 @@ class AppModel(
     }
 
     /** The call's screen (a join's, a retry's, or the call bar's tap). */
-    fun openVoiceRoom(room: VoiceRoomRef) {
-        val community = room.communityId ?: navigator.community ?: return
-        navigator.push(Route.Voice(community, room.channelId))
+    fun openVoiceRoom(room: CallRoomRef) {
+        val route = when (room) {
+            is VoiceRoomRef -> Route.Voice(room.communityId ?: navigator.community ?: return, room.channelId)
+            is DmCallRef -> Route.DmCall(room.dmGroupId)
+        }
+        if (navigator.top != route) navigator.push(route)
+    }
+
+    /**
+     * A ring's notification was tapped (or its Answer, or the full-screen ring's): its DM opens,
+     * with the ring in the app, or the call is answered. Held until a restoring session is signed
+     * in, as a message tap is.
+     */
+    fun callTapped(tap: CallTap) {
+        val now = synchronized(linkLock) {
+            if (!wasSignedIn && startState.value is StartState.Restoring) pendingCall = tap
+            wasSignedIn
+        }
+        if (now) goCall(tap)
+    }
+
+    private fun goCall(tap: CallTap) {
+        // A ring this core never heard (the app started for it) rings here too; one it has is kept.
+        if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
+        openDm(tap.ring.dmGroupId)
+        if (tap.answer) {
+            // Core holds the ring until the join runs: stop its ringtone now, without declining.
+            runCatching { core.stopRingFor(tap.ring.dmGroupId) }
+            answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
+        }
+    }
+
+    /** The screen took the Answer. */
+    fun answerHandled() {
+        answerState.value = null
+    }
+
+    /** The in-app ring's Decline: core stops the ring and tells the server. */
+    fun declineRing() {
+        scope.launch { runCatching { core.declineIncomingCall() } }
     }
 
     /** The call bar's tap: the call's own screen, while there is one. */
@@ -525,7 +589,10 @@ class AppModel(
         if (now) go(link)
     }
 
-    private fun dropPendingLink() = synchronized(linkLock) { pendingLink = null }
+    private fun dropPendingLink() = synchronized(linkLock) {
+        pendingLink = null
+        pendingCall = null
+    }
 
     private fun go(link: MessageLink) {
         (link.conversation as? Conversation.DirectMessage)?.let { dm ->
@@ -580,3 +647,9 @@ class AppModel(
         )
     }
 }
+
+/** A ring's notification tapped: the ring, and whether it was Answer. */
+data class CallTap(val ring: Ring, val answer: Boolean)
+
+/** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
+data class AnswerRequest(val dmGroupId: String, val name: String)

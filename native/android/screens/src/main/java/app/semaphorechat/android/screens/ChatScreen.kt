@@ -64,6 +64,8 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconButtonVariant
+import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.Skeleton
@@ -199,6 +201,12 @@ class ChatActions(
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
     val onRemoveUpload: (String, ULong) -> Unit = { _, _ -> },
+    /** A DM's call button: start (or join) its call, with the camera on for [video]. */
+    val onCall: (video: Boolean) -> Unit = {},
+    /** The DM's call is yours: open its screen. */
+    val onOpenCall: () -> Unit = {},
+    /** Decline the DM's ringing call. */
+    val onDeclineCall: () -> Unit = {},
     /** Toggles the reader's reaction: the message id and the reaction's key. */
     val onReact: (String, String) -> Unit = { _, _ -> },
     /** Copy puts a message's words on the clipboard. */
@@ -302,7 +310,18 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
-            ChatHeader(header, actions.onBack, actions.onOpenDetails)
+            ChatHeader(header, actions)
+            header.call?.takeIf { it.mode == DmCallMode.Ringing }?.let { call ->
+                Box(Modifier.padding(horizontal = Tokens.Space.Sm).padding(bottom = Tokens.Space.Sm)) {
+                    IncomingCallBanner(
+                        name = call.caller ?: header.name,
+                        isGroup = call.isGroup,
+                        onJoin = { actions.onCall(false) },
+                        onDecline = actions.onDeclineCall,
+                        elsewhere = call.elsewhere,
+                    )
+                }
+            }
             ConnectionLine(chat.connection)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val face = chat.face) {
@@ -592,7 +611,8 @@ private fun ComposerArea(
 }
 
 @Composable
-private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit, onOpenDetails: () -> Unit) {
+private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
+    val onBack = actions.onBack
     Row(
         modifier = Modifier.fillMaxWidth().padding(Tokens.Space.Sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -619,7 +639,21 @@ private fun ChatHeader(header: ChatHeaderModel, onBack: () -> Unit, onOpenDetail
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
             }
         }
-        if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = onOpenDetails)
+        header.call?.let { call -> DmCallButtons(call, actions) }
+        if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
+    }
+}
+
+/** The DM header's call buttons: voice and video, or "Open call" while the call is yours. */
+@Composable
+private fun DmCallButtons(call: DmCallModel, actions: ChatActions) {
+    when (call.mode) {
+        DmCallMode.InCall, DmCallMode.Joining ->
+            IconButton(Icons.Phone, label = DmCallText.OPEN, onClick = actions.onOpenCall, variant = IconButtonVariant.Soft, selected = true)
+        DmCallMode.Idle, DmCallMode.Ringing -> {
+            IconButton(Icons.Phone, label = DmCallText.VOICE, onClick = { actions.onCall(false) })
+            IconButton(Icons.Video, label = DmCallText.VIDEO, onClick = { actions.onCall(true) })
+        }
     }
 }
 

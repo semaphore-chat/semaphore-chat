@@ -136,3 +136,31 @@ impl VoiceBackend for HttpBackend {
         })
     }
 }
+
+/// Declines a ringing DM call with the decline token its ring push carried
+/// (`POST /api/voice-presence/push/decline`). Needs no session: the token is the authorization,
+/// scoped by the server to this user and this one call for 60 s. For a device whose app was not
+/// running when the ring came, so the Decline button works without starting a core or signing in.
+/// The token is never logged.
+pub async fn decline_pushed_call(
+    server_url: &str,
+    token: &str,
+    user_agent: &str,
+) -> BackendResult<()> {
+    let token = wire::PushDeclineDmCallDtoToken::try_from(token)
+        .map_err(|_| failure("the decline token is not one the server accepts"))?;
+    let mut headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(user_agent) {
+        headers.insert(USER_AGENT, value);
+    }
+    let http = http_client_with_timeouts(headers, Timeouts::default())
+        .map_err(|error| failure(&format!("cannot build the HTTP client: {error}")))?;
+    let client = Client::new_with_client(server_url.trim_end_matches('/'), http);
+    match client
+        .voice_presence_push_controller_decline_dm_call(&wire::PushDeclineDmCallDto { token })
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) => Err(convert(error).await),
+    }
+}

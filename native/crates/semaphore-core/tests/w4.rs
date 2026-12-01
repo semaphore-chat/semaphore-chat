@@ -9,7 +9,7 @@ use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
     AttachmentKind, CaptureRequest, ClipDestination, JoinFailureClass, LoadState, LocalMediaView,
-    LocalShare, NotificationKind, RING_MS, ReplayMinutes, ReplayState, ReplayTrim,
+    LocalShare, NotificationKind, PushedCallRing, RING_MS, ReplayMinutes, ReplayState, ReplayTrim,
     ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus,
     VoiceView,
 };
@@ -304,6 +304,191 @@ async fn signing_out_stops_the_ring() {
     let events = rig.settle().await;
     assert_eq!(rig.core.incoming_call(), None);
     assert!(cues(&events).contains(&SoundCue::IncomingRingStop));
+}
+
+// --- A ring that came by Web Push ---
+
+fn pushed(rig: &Rig, dm: &str, by: &str, ring_ms: u64) -> PushedCallRing {
+    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    PushedCallRing {
+        dm_group_id: dm.into(),
+        caller_id: by.into(),
+        caller_name: format!("{by} pushed"),
+        is_group: false,
+        started_at_ms: now,
+        expires_at_ms: now + ring_ms,
+        decline_token: Some("token".into()),
+    }
+}
+
+#[tokio::test]
+async fn a_pushed_ring_rings_like_the_sockets_until_its_expiry() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    let events = rig.settle().await;
+    let call = rig.core.incoming_call().expect("ringing");
+    assert_eq!(call.dm_group_id, DM);
+    assert_eq!(call.caller.id, "bob");
+    assert_eq!(call.group_name, "bob pushed");
+    assert_eq!(call.expires_at_ms, call.started_at_ms + RING_MS);
+    assert_eq!(cues(&events), vec![SoundCue::IncomingRingStart]);
+    assert_eq!(rig.backend.w4.count("dm_presence"), 1, "read to know");
+    rig.clock.advance(RING_MS);
+    rig.core.expire_incoming_call();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn a_pushed_ring_never_rings_longer_than_ring_ms_from_now() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", 10 * RING_MS));
+    rig.settle().await;
+    let call = rig.core.incoming_call().expect("ringing");
+    assert_eq!(call.expires_at_ms, call.started_at_ms + RING_MS);
+}
+
+#[tokio::test]
+async fn a_stale_pushed_ring_is_dropped() {
+    let mut rig = signed_in().await;
+    let ring = pushed(&rig, DM, "bob", RING_MS);
+    rig.clock.advance(RING_MS);
+    rig.core.push_incoming_call(ring);
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn the_socket_ring_and_the_push_for_it_ring_once() {
+    let mut rig = ringing(DM, "bob").await;
+    let before = rig.core.incoming_call().unwrap();
+    rig.clock.advance(1_000);
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    let events = rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call(),
+        Some(before),
+        "the socket's ring stands"
+    );
+    assert!(cues(&events).is_empty());
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::Notify { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_pushed_ring_for_our_own_call_or_from_us_does_not_ring() {
+    let mut rig = in_dm_call(&[ME]).await;
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "our call");
+
+    let mut rig = signed_in().await;
+    rig.core.push_incoming_call(pushed(&rig, DM, ME, RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "our own ring");
+}
+
+#[tokio::test]
+async fn a_newer_pushed_ring_replaces_another_dms_ring() {
+    let mut rig = ringing(DM, "bob").await;
+    rig.backend.w4.answer("dm_users", json!([presence("cat")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, OTHER_DM, "cat", RING_MS));
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call().unwrap().dm_group_id, OTHER_DM);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::WithdrawNotifications { tag } if tag == &format!("dm-call-{DM}")
+    )));
+}
+
+#[tokio::test]
+async fn a_cancel_push_stops_only_its_own_dms_ring() {
+    let mut rig = ringing(DM, "bob").await;
+    rig.core.push_call_cancelled(OTHER_DM.into());
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some(), "another DM's cancel");
+    rig.core.push_call_cancelled(DM.into());
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
+}
+
+#[tokio::test]
+async fn a_late_ring_push_after_a_decline_does_not_ring_again() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "the same call, pushed late");
+    // Another DM still rings.
+    rig.core
+        .push_incoming_call(pushed(&rig, OTHER_DM, "cat", RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn a_new_call_in_the_same_dm_after_a_decline_rings() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    // Seconds later bob calls again: a later call, so its push rings.
+    rig.clock.advance(5_000);
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn stop_ring_for_stops_the_ring_without_telling_the_server() {
+    let mut rig = ringing(DM, "bob").await;
+    let before = rig.backend.w4.calls();
+    rig.core.stop_ring_for(OTHER_DM.into());
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some(), "another DM's");
+    rig.core.stop_ring_for(DM.into());
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
+    assert_eq!(rig.backend.w4.calls(), before, "no decline went out");
+}
+
+#[tokio::test]
+async fn declining_a_pushed_ring_tells_the_server() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(
+        rig.backend.w4.calls().pop().as_deref(),
+        Some("dm_decline dm-1")
+    );
 }
 
 #[tokio::test]

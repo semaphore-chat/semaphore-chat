@@ -1,0 +1,159 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.unifiedpush.android.connector.INSTANCE_DEFAULT
+import org.unifiedpush.android.connector.data.PushMessage
+
+/**
+ * A DM call's pushes (#1001) in a process with no core, against Android's NotificationManager: the
+ * ring is the call notification (call category, Answer and Decline, the full-screen ring, the
+ * ringing channel, insistent, timing out at the ring's end), a cancel takes it down (and leaves
+ * "Missed call" when the call ended), and a payload from a newer schema shows nothing.
+ */
+@RunWith(NativeSharingTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class CallPushRobolectricTest {
+    private val app = RuntimeEnvironment.getApplication()
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private val dm = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d21"
+
+    @Before
+    fun freshState() {
+        shadowOf(manager).setNotificationsEnabled(true)
+        app.getSharedPreferences(PrefsPushStore.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        PrefsPushStore(app).owner = PushOwner("https://chat.example.test", "me")
+        manager.cancelAll()
+        RingTokens.clear()
+    }
+
+    private fun ring(v: Int = 1, startedAt: Long = System.currentTimeMillis(), group: Boolean = false) = """
+        {"title":"Priya is calling","body":"Incoming voice call","tag":"dm-call:$dm",
+         "data":{"type":"DM_CALL_RING","v":$v,"directMessageGroupId":"$dm",
+                 "callerId":"u-priya","callerName":"Priya","isGroup":$group,
+                 "startedAt":$startedAt,"expiresAt":${startedAt + RING_MS},"declineToken":"tok-1"}}
+    """.trimIndent().toByteArray()
+
+    private fun cancel(reason: String) = """
+        {"title":"Missed call from Priya","body":"Voice call","tag":"dm-call:$dm",
+         "data":{"type":"DM_CALL_CANCEL","v":1,"directMessageGroupId":"$dm",
+                 "reason":"$reason","callerName":"Priya"}}
+    """.trimIndent().toByteArray()
+
+    private fun service() = Robolectric.buildService(SemaphorePushService::class.java).create().get()
+
+    private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
+
+    @Test
+    fun aRingPushIsTheCallNotificationWithAnswerDeclineAndTheFullScreenRing() {
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        val shown = checkNotNull(posted(IncomingCallNotification.tag(dm))) { "not posted" }
+        assertEquals(NotifyChannels.INCOMING_CALLS, shown.channelId)
+        assertEquals(Notification.CATEGORY_CALL, shown.category)
+        assertTrue("call style", IncomingCallNotification.isCallStyle(shown))
+        assertNotNull("the full-screen ring", shown.fullScreenIntent)
+        assertTrue("rings until it goes", shown.flags and Notification.FLAG_INSISTENT != 0)
+        assertTrue("Decline is the way to dismiss it", shown.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals(Notification.VISIBILITY_PUBLIC, shown.visibility)
+        assertTrue("times out at the ring's end", shown.timeoutAfter in 1..RING_MS)
+        // The call style titles it with the caller (bidi-isolated, so a right-to-left name can't
+        // reorder the line); the text says what kind of call.
+        val title = shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        assertEquals("Priya", title.filter { it.code !in 0x200E..0x200F && it.code !in 0x2066..0x2069 && it.code !in 0x202A..0x202E })
+        assertEquals("Incoming voice call", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("tok-1", RingTokens.get(dm))
+        assertTrue(dm in ActiveRings.shown.value)
+    }
+
+    @Test
+    fun theRingingChannelUsesTheRingtoneAndTheQuietOneDoesNot() {
+        AndroidNotifier.createChannels(app)
+        val ringing = manager.getNotificationChannel(NotifyChannels.INCOMING_CALLS)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, ringing.importance)
+        assertNotNull(ringing.sound)
+        assertEquals(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE, ringing.audioAttributes.usage)
+        val quiet = manager.getNotificationChannel(NotifyChannels.CALL_WAITING)
+        assertNull("no ringtone into another call", quiet.sound)
+        assertTrue(quiet.shouldVibrate())
+    }
+
+    @Test
+    fun aRingThatIsOverOrFromANewerSchemaShowsNothing() {
+        service().onMessage(PushMessage(ring(startedAt = System.currentTimeMillis() - 2 * RING_MS), true), INSTANCE_DEFAULT)
+        service().onMessage(PushMessage(ring(v = 2), true), INSTANCE_DEFAULT)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun aCallEndedCancelReplacesTheRingWithAMissedCall() {
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        service().onMessage(PushMessage(cancel("ended"), true), INSTANCE_DEFAULT)
+        assertNull("the ring stops", posted(IncomingCallNotification.tag(dm)))
+        val missed = checkNotNull(posted(IncomingCallNotification.missedTag(dm))) { "no missed call" }
+        assertEquals(NotifyChannels.DIRECT_MESSAGES, missed.channelId)
+        assertTrue(missed.extras.getString(Notification.EXTRA_TITLE).orEmpty().contains("Missed call from"))
+        assertNull("its token goes", RingTokens.get(dm))
+        assertTrue(dm !in ActiveRings.shown.value)
+    }
+
+    @Test
+    fun anAnsweredOrDeclinedCancelOnlyStopsTheRing() {
+        for (reason in listOf("answered", "declined", "some-new-reason")) {
+            service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+            service().onMessage(PushMessage(cancel(reason), true), INSTANCE_DEFAULT)
+            assertTrue(reason, manager.activeNotifications.isEmpty())
+        }
+    }
+
+    @Test
+    fun aRingWithNoSessionOwnerIsDropped() {
+        PrefsPushStore(app).owner = null
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun declineTakesTheRingDownAtOnce() {
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        // No token: the token's request goes through uniffi.semaphore_mobile, whose bindings must
+        // not load in Robolectric's sandbox (they would take over the native callbacks of the JVM
+        // tests in the same JVM). The device test covers the token decline end to end.
+        RingTokens.clear()
+        val intent = Intent(app, CallActionReceiver::class.java)
+            .setAction(CallActionReceiver.ACTION_DECLINE)
+            .putExtra(CallActionReceiver.EXTRA_DM, dm)
+        CallActionReceiver().onReceive(app, intent)
+        assertNull(posted(IncomingCallNotification.tag(dm)))
+    }
+
+    @Test
+    fun aRingSurvivesTheIntentsItsButtonsCarry() {
+        val ring = Ring(dm, "Launch crew", "u-priya", "Priya", true, 1_000, 31_000, "tok")
+        val intent = IncomingCallNotification.answerIntent(app, ring)
+        assertEquals(IncomingCallNotification.ACTION_ANSWER, intent.action)
+        assertEquals(ring, RingExtras.of(intent.extras))
+        assertEquals(ring.copy(declineToken = null), RingExtras.of(RingExtras.put(Intent(), ring.copy(declineToken = null)).extras))
+    }
+}

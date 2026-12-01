@@ -3,9 +3,10 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    ChannelNotifyLevelView, LoadState, MessageLink, NotificationKind, NotificationList,
-    NotificationRow, NotificationSettings, NotificationSettingsPatch, NotificationSettingsView,
-    NotifyLevel, NotifySound, OsNotification, UserView,
+    CallCancelReason, ChannelNotifyLevelView, LoadState, MessageLink, NotificationKind,
+    NotificationList, NotificationRow, NotificationSettings, NotificationSettingsPatch,
+    NotificationSettingsView, NotifyLevel, NotifySound, OsNotification, PushPayload,
+    PushedCallCancel, PushedCallRing, UserView,
 };
 
 #[uniffi::remote(Enum)]
@@ -193,6 +194,47 @@ impl SemaphoreCore {
 #[uniffi::export]
 pub fn from_push_payload(bytes: Vec<u8>) -> Option<OsNotification> {
     semaphore_core::notify::from_push_payload(&bytes)
+}
+
+#[uniffi::remote(Record)]
+pub struct PushedCallRing {
+    pub dm_group_id: String,
+    pub caller_id: String,
+    pub caller_name: String,
+    pub is_group: bool,
+    pub started_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub decline_token: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CallCancelReason {
+    Ended,
+    Declined,
+    Answered,
+    Other,
+}
+
+#[uniffi::remote(Record)]
+pub struct PushedCallCancel {
+    pub dm_group_id: String,
+    pub reason: CallCancelReason,
+    pub caller_name: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PushPayload {
+    Message { notification: OsNotification },
+    CallRing { ring: PushedCallRing },
+    CallCancel { cancel: PushedCallCancel },
+}
+
+/// What the bytes a UnifiedPush connector decrypted are: a message notification, a DM call's ring
+/// or its cancel, or `None` for anything this build doesn't understand (`notify::parse_push`).
+/// Needs no core instance, like [`from_push_payload`].
+#[uniffi::export]
+pub fn parse_push(bytes: Vec<u8>) -> Option<PushPayload> {
+    semaphore_core::notify::parse_push(&bytes)
 }
 
 #[cfg(test)]

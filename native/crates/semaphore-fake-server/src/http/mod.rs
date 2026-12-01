@@ -142,6 +142,7 @@ fn is_public(operation: Option<&str>) -> bool {
                 | "OnboardingController_getStatus"
                 | "InstanceController_getPublicSettings"
                 | "Fixture_image"
+                | "VoicePresencePushController_declineDmCall"
         )
     )
 }
@@ -708,6 +709,24 @@ async fn control(
         }
         // D8: a real Web Push message for a stored subscription, for a client or device test.
         "push_message" => return push::message_control(&inner, &request),
+        "push_dm_call" => return push::dm_call_control(&inner, &request),
+        // The DM call declines the server has seen, for a device test: by the member's own route
+        // or by a push decline token, as `[{ "dmGroupId", "userId" }]` each.
+        "dm_call_declines" => {
+            let pairs = |list: Vec<(String, String)>| {
+                list.into_iter()
+                    .map(|(group, user)| json!({ "dmGroupId": group, "userId": user }))
+                    .collect::<Vec<_>>()
+            };
+            let mut all: Vec<(String, String)> =
+                lock(&inner.calls).declines.iter().cloned().collect();
+            all.sort();
+            let by_token = lock(&inner.push).token_declines.clone();
+            return json_response(
+                StatusCode::OK,
+                json!({ "declines": pairs(all), "byToken": pairs(by_token) }),
+            );
+        }
         // D8: the server forgetting subscriptions (its cleanup, a sign-out elsewhere, a revoke).
         "push_clear" => {
             lock(&inner.push).subscriptions.clear();
