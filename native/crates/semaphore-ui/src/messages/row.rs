@@ -688,9 +688,9 @@ fn render_image(
     }
     match state {
         MediaState::Ready(image) => {
-            // The server didn't know its size (an older upload): once decoded, the box keeps the
-            // height it held while loading (the rows below don't move) and takes the picture's
-            // width, rather than a grey frame around it.
+            // The server didn't know its size (an older upload): once decoded, the box takes the
+            // picture's own shape (up to the height it held while loading), rather than a grey
+            // frame around or an empty band under it.
             let size = image.size(0);
             tile.picture_size(f64::from(size.width.0), f64::from(size.height.0))
                 .picture(image_canvas(shared, image, px(0.)))
@@ -1133,17 +1133,21 @@ fn render_player(
                     cx.subscribe(view, move |_, event, cx| on_event(event, cx))
                 }
                 crate::player::AttachmentPlayer::Video(view) => {
-                    let size = image_box(
-                        attachment.width.map(f64::from),
-                        attachment.height.map(f64::from),
-                    );
-                    view.update(cx, |view, _| view.set_size((size.width, size.height)));
                     cx.subscribe(view, move |_, event, cx| on_event(event, cx))
                 }
             }
         },
         cx,
     );
+    // The tile and the player share one box, measured afresh every frame: a size the server
+    // measured after the player was made resizes both, never leaving an empty band in the tile.
+    if let crate::player::AttachmentPlayer::Video(view) = &player {
+        let size = image_box(
+            attachment.width.map(f64::from),
+            attachment.height.map(f64::from),
+        );
+        view.update(cx, |view, _| view.set_size((size.width, size.height)));
+    }
     let kind = match player {
         crate::player::AttachmentPlayer::Audio(_) => TileKind::Audio,
         crate::player::AttachmentPlayer::Video(_) => TileKind::Video,
