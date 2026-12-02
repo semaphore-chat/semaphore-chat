@@ -1,20 +1,23 @@
 //! `ListSeparator`: a break in a list of messages (`frontend/src/kit/lists/ListSeparator.tsx`).
+//!
+//! A thin rule, not a pill: the day's rule is a hairline across the message column with its date
+//! centred on it, and the unread rule is the accent one with its name at the end. Both are the text
+//! line (16 px) plus 2 px above and below, so the slot the list reserves is exactly what is drawn.
 
-use crate::kit::surface::{Surface, stand_out_fill};
+use crate::kit::surface::{Surface, tint_base};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{
-    BORDER_HAIRLINE, RADIUS_FULL, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY_STRONG, TEXT_META,
-    TEXT_TAG,
+    BORDER_HAIRLINE, SPACE_2XS, SPACE_MD, SPACE_SM, TEXT_BODY_STRONG, TEXT_SMALL, TEXT_TAG,
 };
 
 /// Where a new day starts, or where the unread messages start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListSeparatorVariant {
-    /// A centred tag that starts a day ("Today", "Monday 3 March").
+    /// A hairline with the day's name centred on it ("Today", "Monday 3 March").
     Day,
-    /// An accent line with its tag at the end, above the first message not read yet ("New").
+    /// An accent line with its name at the end, above the first message not read yet ("New").
     Unread,
 }
 
@@ -54,6 +57,10 @@ impl ListSeparator {
         self.on = Some(on);
         self
     }
+
+    /// The height a separator draws: the text line (`text.small`'s or `text.tag`'s 16 px) and
+    /// `space.2xs` above and below it. What the list reserves for it is exactly this.
+    pub const HEIGHT: f32 = TEXT_SMALL.line_height + 2. * SPACE_2XS;
 }
 
 impl RenderOnce for ListSeparator {
@@ -61,25 +68,23 @@ impl RenderOnce for ListSeparator {
         let sem = cx.sem().clone();
         let on = Surface::or_current(self.on, cx);
         let day = self.variant == ListSeparatorVariant::Day;
-        let style = if day { TEXT_META } else { TEXT_TAG };
-        let tag = crate::kit::overlays::type_text(style, self.label.clone())
+        let (style, ink, line) = if day {
+            (TEXT_SMALL, sem.role.text_secondary, sem.role.hairline)
+        } else {
+            (TEXT_TAG, sem.role.accent, sem.role.accent)
+        };
+        let rule = || div().flex_1().min_w(px(0.)).h(px(BORDER_HAIRLINE)).bg(line);
+        let label = crate::kit::overlays::type_text(style, self.label.clone())
             .flex_initial()
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .px(px(SPACE_MD))
-            .when(day, |tag| tag.py(px(SPACE_XS)))
-            .rounded(px(RADIUS_FULL))
-            .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
-            .map(|tag| {
-                if day {
-                    tag.bg(stand_out_fill(&sem, on))
-                        .text_color(sem.role.text_secondary)
-                } else {
-                    tag.bg(sem.role.accent).text_color(sem.role.on_accent)
-                }
-            });
+            .px(px(SPACE_SM))
+            // The layer itself behind the text only: the rule breaks around the name.
+            .bg(tint_base(&sem, on))
+            .text_color(ink)
+            .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32));
         div()
             .id(self.id)
             .test_support()
@@ -87,21 +92,13 @@ impl RenderOnce for ListSeparator {
             .aria_label(self.label)
             .flex()
             .items_center()
-            .gap(px(SPACE_SM))
             .min_w_0()
             .w_full()
             .px(px(SPACE_MD))
-            .py(px(SPACE_SM))
-            .map(|row| {
-                if day {
-                    row.justify_center()
-                } else {
-                    row.justify_end()
-                }
-            })
-            .when(!day, |row| {
-                row.child(div().flex_1().h(px(BORDER_HAIRLINE)).bg(sem.role.accent))
-            })
-            .child(tag)
+            .py(px(SPACE_2XS))
+            .child(rule())
+            .child(label)
+            // Discord's unread rule ends at its name; the day's runs on the other side of it too.
+            .when(day, |row| row.child(rule()))
     }
 }

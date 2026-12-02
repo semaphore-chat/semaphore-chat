@@ -1474,11 +1474,16 @@ A break in a list of messages.
 section heading.
 
 It is a `separator` named by its label. A long label is cut with an ellipsis.
+Both variants are one text line with a hairline through it, 20 px tall in all:
+the line the list reserves is the line drawn. The day's rule is the hairline
+ink with its name centred on it in the secondary ink, the background behind
+the name only so the rule breaks around it; the unread's rule runs to its name
+at the end, both in the accent ink. No pill, no fill.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`variant`|`day`, `unread`|none (required)|A centred day tag, or an accent line with its tag at the end.|
-|`label`|text|none (required)|The tag, and the separator's name.|
+|`variant`|`day`, `unread`|none (required)|A hairline with the day's name centred on it, or an accent line with its name at the end.|
+|`label`|text|none (required)|The name, and the separator's name.|
 
 Stories: `kit-list-separator--variants`, `kit-list-separator--variants-light`,
 `kit-list-separator--variants-tinted`.
