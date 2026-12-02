@@ -405,6 +405,11 @@ impl AppRoot {
         }
     }
 
+    /// The community settings screen, once built: the shell's left island draws its nav.
+    pub(super) fn community_settings(&self) -> Option<Entity<CommunitySettingsScreen>> {
+        self.community.screen.clone()
+    }
+
     /// Dialogs this module draws over the shell: none (the tabs draw their own).
     pub(super) fn community_overlays(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()

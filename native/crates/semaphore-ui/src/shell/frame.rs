@@ -542,13 +542,15 @@ impl Shell {
         )
     }
 
-    /// The inbox's left island: the DM list the owner draws for the DM routes, shown on every
-    /// route outside a community until those screens convert (B14).
+    /// The inbox's left island: the DM list the owner draws for the DM routes, the settings nav
+    /// on the settings routes, shown on every route outside a community until those screens
+    /// convert (B14). Community settings use it too: their nav replaces the community's channels.
     fn inbox_left(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let route = match self.nav.current() {
             route @ (Route::DirectMessages
             | Route::DirectMessage { .. }
-            | Route::Settings { .. }) => route.clone(),
+            | Route::Settings { .. }
+            | Route::CommunitySettings { .. }) => route.clone(),
             _ => Route::DirectMessages,
         };
         let props = RouteSidebarProps { route };
@@ -634,6 +636,9 @@ impl Render for Shell {
         let phone = range.is_phone();
         let route = self.nav.current().clone();
         let community_id = route.community_id().map(str::to_owned);
+        // Community settings draws its nav in the left island in place of the community's
+        // channels, as user settings do.
+        let community_settings = matches!(&route, Route::CommunitySettings { .. });
         // The side panel (pins, search, a thread) the owner opens: the right island at wide; below
         // it a drawer over the frame (a full-screen layer on a phone), whose definite height its
         // own list and header need (a Sheet's body takes its height from its content).
@@ -655,8 +660,10 @@ impl Render for Shell {
         let right_beside = range.is_wide() && members_shown;
 
         let left = match &community_id {
-            Some(id) => self.left_island(id, right_beside, cx).into_any_element(),
-            None => self.inbox_left(window, cx),
+            Some(id) if !community_settings => {
+                self.left_island(id, right_beside, cx).into_any_element()
+            }
+            _ => self.inbox_left(window, cx),
         };
         let left_label = match &community_id {
             Some(_) => self

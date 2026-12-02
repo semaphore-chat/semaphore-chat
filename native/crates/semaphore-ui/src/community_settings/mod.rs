@@ -3,12 +3,13 @@
 //! `CommunityPermissionsView` (`CommunityCaps`), never from roles: an action it doesn't allow shows
 //! disabled with the reason, not hidden.
 //!
-//! - `CommunitySettingsScreen`: the section nav beside the open tab (a list to tap into on a phone),
-//!   as `FormPageShell` on the web's desktop. It creates every tab and hands them out, so the owner
-//!   feeds each one and listens to it. Roles and Moderation are slots: the W5 roles and moderation
-//!   lanes' views go in them.
+//! - `CommunitySettingsScreen`: the section nav in the shell's left island (a list to tap into on
+//!   a phone), as the web's settings template, with the open section in the centre island. It
+//!   creates every tab and hands them out, so the owner feeds each one and listens to it. Roles
+//!   and Moderation are slots: the W5 roles and moderation lanes' views go in them.
 //! - `OverviewTab` (`CommunitySettingsForm` and `CommunityFormContent`): name, description, avatar
-//!   and banner, and deleting the community behind its typed name (the web has no delete).
+//!   and banner; deleting the community behind its typed name is the nav's foot, as the web's
+//!   (the native dialog is the overview's).
 //! - `MembersTab` (`MemberManagement.tsx`): the members with their top role, the roles and
 //!   moderation entry points (dialogs of the other lanes), and adding members through search.
 //! - `ChannelsTab` (`ChannelManagement.tsx`, `CreateChannelDialog.tsx`, `EditChannelDialog.tsx`,
@@ -50,6 +51,7 @@ pub use members::{MembersEvent, MembersTab};
 pub use overview::{CommunityImage, OverviewEvent, OverviewTab};
 pub use private::{PrivateChannelsEvent, PrivateChannelsTab};
 pub use rules::{CommunityTab, ExpiryPreset, InviteStatus};
+pub use shell::CommunitySettingsNav;
 pub use sounds::{SoundboardEvent, SoundboardTab};
 
 use gpui_kit::*;
@@ -83,6 +85,9 @@ pub struct CommunitySettingsScreen {
     invites: Entity<InvitesTab>,
     roles: Option<AnyView>,
     moderation: Option<AnyView>,
+    /// The nav drawn in the shell's left island (as the web's settings list) beside it, and this
+    /// screen only the open tab in the centre island. `None` draws both here.
+    sidebar_nav: Option<Entity<CommunitySettingsNav>>,
 }
 
 impl EventEmitter<CommunityShellEvent> for CommunitySettingsScreen {}
@@ -113,8 +118,23 @@ impl CommunitySettingsScreen {
             invites: cx.new(|cx| InvitesTab::new(window, cx)),
             roles: None,
             moderation: None,
+            sidebar_nav: None,
             community_id,
         }
+    }
+
+    /// The nav for the shell's left island, from now on drawn there rather than beside the open
+    /// tab (a phone still draws its list of sections here: it has no left island beside the
+    /// centre).
+    pub fn sidebar_nav(&mut self, cx: &mut Context<Self>) -> Entity<CommunitySettingsNav> {
+        if let Some(nav) = &self.sidebar_nav {
+            return nav.clone();
+        }
+        let screen = cx.entity();
+        let nav = cx.new(|cx| CommunitySettingsNav::new(screen, cx));
+        self.sidebar_nav = Some(nav.clone());
+        cx.notify();
+        nav
     }
 
     pub fn community_id(&self) -> &str {

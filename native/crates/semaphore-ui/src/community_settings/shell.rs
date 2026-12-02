@@ -2,10 +2,10 @@
 //! phone a list of the sections to tap into, with a back button. A section these caps don't open
 //! shows disabled with why, as the web's disabled tabs (but saying why).
 
-use super::common::{empty_line, page};
-use super::rules::CommunityTab;
+use super::common::{empty_line, locked_note, settings_page};
+use super::rules::{CommunityTab, needs};
 use super::{CommunitySettingsScreen, CommunityShellEvent};
-use crate::kit::{ListRow, Spinner, Variant, spacing, text};
+use crate::kit::{Button, ListRow, Spinner, Variant, spacing, text};
 use crate::panel::common::{design_icon, error_block, icon_button, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -78,7 +78,7 @@ impl CommunitySettingsScreen {
             LoadState::Ready => {}
         }
         if let Some(reason) = self.locked(self.tab) {
-            return page(
+            return settings_page(
                 "community-tab-locked",
                 self.tab.label(),
                 None,
@@ -109,7 +109,7 @@ impl CommunitySettingsScreen {
     fn slot(&self, view: Option<AnyView>, window: &Window, cx: &App) -> AnyElement {
         match view {
             Some(view) => view.into_any_element(),
-            None => page(
+            None => settings_page(
                 "community-tab-slot",
                 self.tab.label(),
                 None,
@@ -203,6 +203,20 @@ impl CommunitySettingsScreen {
                 row
             })
             .collect();
+        // The web puts "Delete community" at the foot of the settings list.
+        let delete_ready = matches!(self.permissions.state, LoadState::Ready);
+        let delete_locked =
+            (!self.permissions.caps.delete_community).then(|| needs("Delete community"));
+        let delete_view = cx.weak_entity();
+        let delete = Button::new("community-delete", "Delete community")
+            .quiet_danger()
+            .start_icon(DesignIcon::DeleteOutline)
+            .disabled(delete_locked.is_some() || !delete_ready)
+            .on_click(move |_, window, cx| {
+                delete_view
+                    .update(cx, |screen, cx| screen.open_delete(window, cx))
+                    .ok();
+            });
         div()
             .id("community-settings-nav")
             .test_support()
@@ -222,9 +236,58 @@ impl CommunitySettingsScreen {
                     .pb(spacing(1.))
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    .children(rows)
+                    .child(
+                        div()
+                            .mt(spacing(1.))
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(spacing(1.))
+                            .child(delete)
+                            .children(delete_locked.map(|reason| {
+                                locked_note("community-delete-locked", reason, cx).w_full()
+                            })),
+                    ),
             )
             .into_any_element()
+    }
+
+    /// The nav's "Delete community" opens the overview's dialog (the tab that draws it).
+    fn open_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != CommunityTab::Overview {
+            self.tab = CommunityTab::Overview;
+            self.tab_chosen = true;
+            self.phone_open = true;
+            cx.emit(CommunityShellEvent::TabChanged(CommunityTab::Overview));
+        }
+        self.overview
+            .update(cx, |tab, cx| tab.open_delete("", window, cx));
+        cx.notify();
+    }
+}
+
+/// The community settings' nav in the shell's left island (`CommunitySettingsScreen::sidebar_nav`):
+/// the island draws the surface and the corners, so this draws no background or border of its own.
+pub struct CommunitySettingsNav {
+    screen: Entity<CommunitySettingsScreen>,
+    _observe: Subscription,
+}
+
+impl CommunitySettingsNav {
+    pub(super) fn new(screen: Entity<CommunitySettingsScreen>, cx: &mut Context<Self>) -> Self {
+        // A tab picked here or by the route: the selected row follows.
+        let observe = cx.observe(&screen, |_, _, cx| cx.notify());
+        Self {
+            screen,
+            _observe: observe,
+        }
+    }
+}
+
+impl Render for CommunitySettingsNav {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.screen.update(cx, |screen, cx| screen.nav(false, cx))
     }
 }
 
@@ -237,8 +300,13 @@ impl Render for CommunitySettingsScreen {
             .role(Role::Region)
             .aria_label("Community settings")
             .size_full()
-            .flex()
-            .bg(sem.background_default);
+            .flex();
+        if self.sidebar_nav.is_some() && !is_phone(window) {
+            // The centre island's own surface and rounded corners show through: as the web, the
+            // open section fills the island.
+            return root.child(div().size_full().min_w_0().child(self.content(window, cx)));
+        }
+        let root = root.bg(sem.background_default);
         if !is_phone(window) {
             return root
                 .child(

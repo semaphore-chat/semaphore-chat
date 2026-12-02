@@ -3,8 +3,8 @@
 //! its status; creating one with a use limit and an expiry preset; deleting behind a confirm.
 
 use super::common::{
-    Confirm, action_icon, card, empty_line, list, loading_rows, locked_button, mono, page, row,
-    server_error, tone_chip,
+    Confirm, action_icon, empty_line, list, loading_rows, locked_button, mono, server_error,
+    settings_group, settings_page, settings_row, tone_chip,
 };
 use super::rules::{
     ExpiryPreset, InviteStatus, Outcome, Pending, act, date_label, failure, failure_of,
@@ -194,7 +194,7 @@ impl InvitesTab {
             "Created: {}",
             date_label(&self.time, invite.created_at_ms)
         ));
-        row(
+        settings_row(
             SharedString::from(format!("invite-{code}")),
             format!("Invite {code}"),
             cx,
@@ -419,7 +419,7 @@ impl Render for InvitesTab {
             .flex_col()
             .gap(spacing(2.))
             .children(delete_error)
-            .child(card(title, listing, cx));
+            .child(settings_group(title, listing, cx));
         let mut overlays: Vec<AnyElement> = Vec::new();
         if self.creating {
             overlays.push(self.create_dialog(cx).into_any_element());
@@ -463,7 +463,7 @@ impl Render for InvitesTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-invites",
                 "Invites",
                 Some("Invite links you made for this community.".into()),

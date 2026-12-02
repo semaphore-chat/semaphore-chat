@@ -127,9 +127,9 @@ click community-menu
 wait core element community-settings within 20
 click community-settings
 wait core element community-tab-channels within 20
-click community-menu
-wait core element channels-create
-click channels-create
+click community-tab-channels
+wait core element channel-create within 20
+click channel-create
 wait core element channel-create-name
 click channel-create-name
 type "w5-real"

@@ -4,8 +4,8 @@
 //! not the web's admin-only user list).
 
 use super::common::{
-    action_icon, card, empty_line, list, loading_rows, locked_note, page, row, server_error,
-    user_line,
+    action_icon, empty_line, list, loading_rows, locked_note, server_error, settings_group,
+    settings_page, settings_row, user_line,
 };
 use super::rules::{Outcome, Pending, act, date_label, failure_of, needs, running, running_of};
 use crate::dms::picker::{DEBOUNCE, Found, PickerModel};
@@ -269,7 +269,7 @@ impl MembersTab {
                 .child(user_line(&member.user, cx))
                 .child(chips.flex_shrink_0())
         };
-        row(
+        settings_row(
             SharedString::from(format!("member-{user_id}")),
             name.clone(),
             cx,
@@ -313,7 +313,7 @@ impl MembersTab {
 
     fn current(&self, wide: bool, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(members) = self.members.clone() else {
-            return card(
+            return settings_group(
                 "Current Members",
                 loading_rows("members-loading", "Loading members", 5),
                 cx,
@@ -340,7 +340,7 @@ impl MembersTab {
                 "This community has more members than are shown here.",
             )
         });
-        card(
+        settings_group(
             title,
             div()
                 .flex()
@@ -375,7 +375,7 @@ impl MembersTab {
                 .loading(this_adding)
                 .on_click(cx.listener(move |tab, _, _, cx| tab.add(id.clone(), cx)))
         };
-        row(
+        settings_row(
             SharedString::from(format!("member-found-{user_id}")),
             super::common::who(user),
             cx,
@@ -388,7 +388,7 @@ impl MembersTab {
 
     fn add_section(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.caps.add_members {
-            return card(
+            return settings_group(
                 "Add New Members",
                 locked_note("members-add-locked", needs("Add members"), cx),
                 cx,
@@ -422,7 +422,7 @@ impl MembersTab {
                     .into_any_element()
             }
         };
-        card(
+        settings_group(
             "Add New Members",
             div()
                 .flex()
@@ -445,7 +445,7 @@ impl Render for MembersTab {
         let wide = f32::from(window.viewport_size().width) >= JOINED_MIN_WINDOW;
         let current = self.current(wide, super::common::phone(window), cx);
         let add = self.add_section(cx);
-        page(
+        settings_page(
             "community-members",
             "Members",
             None,

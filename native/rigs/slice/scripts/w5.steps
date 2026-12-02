@@ -85,10 +85,10 @@ wait core element community-name
 wait idle
 shot a1-settings-overview
 
-# A2. A channel from the sidebar's "+": it's in the list, then renamed and moved up one.
-click community-menu
-wait core element channels-create
-click channels-create
+# A2. A channel from the Channels tab's create button: it's in the list, then renamed and moved up one.
+click community-tab-channels
+wait core element channel-create
+click channel-create
 wait core element channel-create-name
 click channel-create-name
 type "w5-ops"

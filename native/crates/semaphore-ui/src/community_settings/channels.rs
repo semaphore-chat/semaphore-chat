@@ -4,8 +4,8 @@
 //! (`WebhookManagement.tsx`), and its Permissions tab is the roles lane's override editor (a slot).
 
 use super::common::{
-    Confirm, action_icon, card, empty_line, list, loading_rows, locked_button, locked_note, mono,
-    page, phone, row, server_error, tone_chip,
+    Confirm, action_icon, empty_line, list, loading_rows, locked_button, locked_note, mono, phone,
+    server_error, settings_group, settings_page, settings_row, tone_chip,
 };
 use super::rules::{
     Outcome, Pending, act, check_channel_name, check_webhook_name, date_label, failure, needs,
@@ -28,6 +28,7 @@ use semaphore_core::model::{
     CommunityCaps, CreatedWebhook, LoadState, WebhooksView,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::RADIUS_SM;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelsEvent {
@@ -453,7 +454,7 @@ impl ChannelsTab {
             DesignIcon::Tag
         };
         let preset = preset_label(channel.preset).map(|label| tone_chip(label, sem.info));
-        let row = row(
+        let row = settings_row(
             SharedString::from(format!("channel-row-{id}")),
             channel.name.clone(),
             cx,
@@ -596,7 +597,7 @@ impl ChannelsTab {
                 .children(items)
                 .into_any_element()
         };
-        card(format!("{title} ({count})"), body, cx).into_any_element()
+        settings_group(format!("{title} ({count})"), body, cx).into_any_element()
     }
 
     fn create_dialog(&self, cx: &mut Context<Self>) -> Dialog {
@@ -810,7 +811,7 @@ impl ChannelsTab {
                         let busy = running(&self.webhooks.op, &delete);
                         let delete_error =
                             failure(&self.webhooks.op, &delete).map(|error| error.message.clone());
-                        row(
+                        settings_row(
                             SharedString::from(format!("webhook-{id}")),
                             hook.name.clone(),
                             cx,
@@ -1031,7 +1032,7 @@ impl ChannelsTab {
                                 .items_center()
                                 .gap(spacing(1.))
                                 .p(spacing(1.))
-                                .rounded(px(4.))
+                                .rounded(px(RADIUS_SM))
                                 .border_1()
                                 .border_color(sem.divider)
                                 .bg(sem.background_default)
@@ -1247,7 +1248,7 @@ impl Render for ChannelsTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-channels",
                 "Channels",
                 None,
