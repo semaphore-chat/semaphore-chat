@@ -5,6 +5,7 @@ use super::PlayerViewEvent;
 use super::controls::{self, Ink, PlayerView, Scrub};
 use super::model::{self, Center, KeyCommand, Phase, Picture};
 use super::session::{Playback, PlayerOpener};
+use crate::kit::surface::{Surface, stand_out_fill};
 use crate::kit::{Button, ButtonSize, Icon, IconButton, Spinner, Variant, text};
 use crate::theme::SemTheme as _;
 use crate::voice::VideoFrames;
@@ -16,6 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::player::AttachmentSource;
 use semaphore_design::Icon as IconName;
+use semaphore_design::lounge::{CONTROL_LG, ICON_LG, RADIUS_MD};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -263,8 +265,17 @@ impl VideoPlayer {
                             .object_fit(ObjectFit::Contain),
                     )
                     .into_any_element(),
-                // No thumbnail: the name, top left, where nothing in the middle covers it. The
-                // box is black in every theme, so the text is too.
+                // At rest the tile is its own poster: a surface fill, the kit's Play and the
+                // caption (`stage`), so nothing else is drawn here and the tile never reads as a
+                // black hole under the message.
+                None if self.playback.phase == Phase::Idle => div()
+                    .id("player-poster")
+                    .test_support()
+                    .absolute()
+                    .size_full()
+                    .into_any_element(),
+                // Playing or loading without a thumbnail: the name, top left, where nothing in the
+                // middle covers it. The box is black in every theme, so the text is too.
                 None => div()
                     .id("player-poster")
                     .test_support()
@@ -295,29 +306,44 @@ impl VideoPlayer {
     fn center(&self, center: Center, radius: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         // In a message row that is not the list's Tab stop, Tab skips it, as the kit's controls.
         let row_tab = crate::kit::chat::RowTabScope::active(cx);
+        // At rest the Play is the kit's: the accent in a round badge, the control's size, always
+        // drawn (the tile is the message's only chrome). Over playing video it stays the dark
+        // scrim the player has always had.
+        let (badge, ink, icon_size, size) = if self.playback.phase == Phase::Idle {
+            let sem = cx.sem();
+            (sem.role.accent, sem.role.on_accent, ICON_LG, CONTROL_LG)
+        } else {
+            (black().opacity(0.6), white(), 40., 64.)
+        };
         let round = |id: &'static str, icon: IconName, label: &'static str| {
             base::Button::new(id)
                 .when(!row_tab, |button| button.tab_stop(false))
                 .accessibility_label(label)
-                .size(px(64.))
+                .size(px(size))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(black().opacity(0.6))
+                .bg(badge)
                 .cursor_pointer()
-                .hover(|style| style.bg(black().opacity(0.8)))
-                .child(Icon::new(icon).size(40.).color(white()))
+                .child(Icon::new(icon).size(icon_size).color(ink))
         };
+        let dark = self.playback.phase != Phase::Idle;
         Some(match center {
             Center::Nothing => return None,
             Center::BigPlay => round("player-big-play", IconName::PlayArrow, "Play")
+                .when(dark, |button| {
+                    button.hover(|style| style.bg(black().opacity(0.8)))
+                })
                 .on_click(cx.listener(|view, _, window, cx| {
                     window.focus(&view.focus, cx);
                     view.toggle(cx);
                 }))
                 .into_any_element(),
             Center::Replay => round("player-replay", IconName::Replay, "Replay")
+                .when(dark, |button| {
+                    button.hover(|style| style.bg(black().opacity(0.8)))
+                })
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(cx)))
                 .into_any_element(),
             Center::Spinner => div()
@@ -472,26 +498,58 @@ impl VideoPlayer {
             )
     }
 
+    /// The file's name and size over the bottom of the tile, at rest: the player is the message's
+    /// only chrome, so what it plays has to be readable without hovering.
+    fn caption(&self, cx: &App) -> AnyElement {
+        let role = cx.sem().role;
+        let label = format!(
+            "{}, {}",
+            self.source.filename,
+            crate::format::file_size(self.source.size)
+        );
+        div()
+            .id("player-caption")
+            .test_support()
+            .aria_label(label)
+            .absolute()
+            .left(px(8.))
+            .bottom(px(8.))
+            .max_w(px((self.size.0 - 16.).max(0.)))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(4.))
+            .bg(role.surface)
+            .text_color(role.text_secondary)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(text(Variant::Caption, self.source.filename.clone())),
+            )
+            .child(text(
+                Variant::Caption,
+                crate::format::file_size(self.source.size),
+            ))
+            .into_any_element()
+    }
+
     /// Picture, centre and controls, filling whatever holds it.
     fn stage(&self, radius: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake);
         let picture = self.picture(shown.picture, radius);
         let center = self.center(shown.center, radius, cx);
-        let size_badge = (self.playback.phase == Phase::Idle).then(|| {
-            div()
-                .absolute()
-                .right(px(8.))
-                .bottom(px(8.))
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(px(4.))
-                .bg(black().opacity(0.7))
-                .text_color(white())
-                .child(text(
-                    Variant::Xs,
-                    crate::format::file_size(self.source.size),
-                ))
-        });
+        let resting = self.playback.phase == Phase::Idle;
+        // At rest the tile is drawn like the kit's attachment: a surface fill, not a black hole.
+        let fill = if resting {
+            stand_out_fill(cx.sem(), Surface::or_current(None, cx))
+        } else {
+            black()
+        };
+        let caption = resting.then(|| self.caption(cx));
         div()
             .id("player-stage")
             .relative()
@@ -499,7 +557,7 @@ impl VideoPlayer {
             .overflow_hidden()
             // Content masks are rectangles, so every layer that reaches a corner rounds itself.
             .rounded(radius)
-            .bg(black())
+            .bg(fill)
             .on_mouse_move(cx.listener(|view, _: &MouseMoveEvent, _, cx| view.wake(cx)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -515,7 +573,7 @@ impl VideoPlayer {
                     .justify_center()
                     .child(center)
             }))
-            .children(size_badge)
+            .children(caption)
             .when(shown.controls, |el| el.child(self.control_bar(radius, cx)))
     }
 }
@@ -556,18 +614,19 @@ impl Render for VideoPlayer {
             .w(px(width))
             .max_w_full()
             .aspect_ratio(width / height)
-            .rounded(px(8.))
+            // The kit attachment tile's corners, so the player and a poster tile match.
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(border)
-            // No fill: the stage paints the black inside the border, so the translucent divider
-            // reads as the theme's divider rather than as black.
+            // No fill: the stage paints its fill inside the border, so the translucent divider
+            // reads as the theme's divider rather than as the stage's colour.
             .overflow_hidden();
         if !self.expanded {
             return inline
                 .track_focus(&self.focus)
                 .key_context("VideoPlayer")
                 .on_key_down(cx.listener(Self::on_key))
-                .child(self.stage(px(7.), cx));
+                .child(self.stage(px(RADIUS_MD - 1.), cx));
         }
         let viewport = window.viewport_size();
         let overlay = div()

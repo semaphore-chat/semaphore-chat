@@ -241,20 +241,21 @@ pub fn image_box(width: Option<f64>, height: Option<f64>) -> BoxSize {
 }
 
 /// The box of an image whose size the server didn't know, once the picture has decoded to
-/// `width` x `height`: still [`IMAGE_FALLBACK`]'s height, so the rows under it don't move, and as
-/// wide as the picture is at that height (within [`IMAGE_MIN_SIDE`]..[`IMAGE_MAX`]'s width), so no
-/// empty frame shows beside it. Only a picture wider than that box is letterboxed, above and below.
+/// `width` x `height`: the picture's own shape, fitted into [`IMAGE_MAX`]'s width and the
+/// [`IMAGE_FALLBACK`] height the row held while it loaded, so the row is never taller than what it
+/// draws ([`image_box`]'s rule, one height cap lower). A picture that fits the fallback height
+/// keeps it, so nothing under it moves; a shorter one gives the empty band back.
 pub fn late_image_box(width: f64, height: f64) -> BoxSize {
     if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
         return IMAGE_FALLBACK;
     }
-    let tall = f64::from(IMAGE_FALLBACK.height);
-    let wide = js_round(tall * width / height)
-        .max(f64::from(IMAGE_MIN_SIDE))
-        .min(f64::from(IMAGE_MAX.width));
+    let max_w = f64::from(IMAGE_MAX.width);
+    let max_h = f64::from(IMAGE_FALLBACK.height);
+    let scale = 1f64.min(max_w / width).min(max_h / height);
+    let clamp = |side: f64, max: f64| js_round(side).max(f64::from(IMAGE_MIN_SIDE)).min(max) as f32;
     BoxSize {
-        width: wide as f32,
-        height: IMAGE_FALLBACK.height,
+        width: clamp(width * scale, max_w),
+        height: clamp(height * scale, max_h),
     }
 }
 

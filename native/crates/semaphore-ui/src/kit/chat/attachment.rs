@@ -18,8 +18,8 @@ use semaphore_design::chat::{
     uploading_name,
 };
 use semaphore_design::lounge::{
-    AVATAR_MD, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_MD,
-    SPACE_SM, SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_SMALL,
+    AVATAR_MD, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_2XS,
+    SPACE_MD, SPACE_SM, SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_SMALL,
 };
 use semaphore_design::{Icon as I, LoungeIcon};
 use std::cell::Cell;
@@ -136,8 +136,9 @@ impl AttachmentTile {
     }
 
     /// The decoded picture's size, for an image whose own size the server didn't know
-    /// (`size` unset): the box keeps the height it had while loading and takes the picture's width
-    /// (`late_image_box`), so the rows under it don't move and no empty frame shows beside it.
+    /// (`size` unset): the box takes the picture's own shape inside the box it had while loading
+    /// (`late_image_box`), so no empty frame shows beside or under it, and a picture that fills
+    /// that box leaves the rows under it where they were.
     pub fn picture_size(mut self, width: f64, height: f64) -> Self {
         self.picture_size = Some((width, height));
         self
@@ -554,10 +555,42 @@ impl AttachmentTile {
                 } else {
                     busy.then(|| centred().child(spinner(IconSize::Md)))
                 };
+                // A video's tile is its own poster: name and size, readable without a hover.
+                let caption = video.then(|| {
+                    div()
+                        .id(child_id(&self.id, "caption"))
+                        .test_support()
+                        .aria_label(sized(&self.name, self.detail.as_deref()))
+                        .absolute()
+                        .left(px(SPACE_SM))
+                        .bottom(px(SPACE_SM))
+                        .max_w(px(IMAGE_MAX.width - 2. * SPACE_SM))
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .px(px(SPACE_XS))
+                        .py(px(SPACE_2XS))
+                        .rounded(px(RADIUS_SM))
+                        .bg(sem.role.surface)
+                        .text_color(sem.role.text_secondary)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(one_line(TEXT_SMALL, self.name.clone())),
+                        )
+                        .children(
+                            self.detail
+                                .clone()
+                                .map(|detail| one_line(TEXT_SMALL, detail).flex_none()),
+                        )
+                });
                 sized_box(button, size)
                     .rounded(px(RADIUS_MD))
                     .when(!painted, |tile| tile.bg(fill))
                     .children(picture)
+                    .children(caption)
                     .children(overlay)
                     .when(ring, |tile| tile.child(focus_ring(&p, RADIUS_MD, 0.)))
                     .into_any_element()

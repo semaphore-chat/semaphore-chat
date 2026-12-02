@@ -7,7 +7,7 @@ use super::view::{ListData, ListOptions, ListStatus, MessageList, MessageListEve
 use crate::player::fake::{FakeOpener, Script};
 use crate::player::{AttachmentPlayer, Phase, PlayerViewEvent, Players};
 use crate::voice::VideoFrames;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{AttachmentKind, AttachmentView, ListOp, MessageRow};
 use std::cell::RefCell;
@@ -302,6 +302,55 @@ fn what_a_player_asks_goes_out_as_the_lists_events(cx: &mut TestAppContext) {
             MessageListEvent::OpenAttachment { file_id: b },
         ] if a == "f-video" && b == "f-video"
     ));
+}
+
+/// A video's tile is the message's only chrome: it shows its Play and its name and size at rest,
+/// not a black box that reads as an empty gap in the dark theme.
+#[gpui_kit::test]
+fn a_videos_tile_shows_its_play_and_its_name_at_rest(cx: &mut TestAppContext) {
+    let opened = open(cx, rows(2), true);
+    let cx = opened.cx;
+    assert!(player_shown(4, cx), "the video row");
+    assert!(
+        cx.update(|window, _| window.try_find("player-big-play").is_some()),
+        "the Play is drawn before any hover or press"
+    );
+    let caption = cx.update(|window, _| {
+        window
+            .try_find_by_label("clip.webm, 4 KB")
+            .map(|element| element.bounds())
+    });
+    let caption = caption.expect("the file's name and size, on the tile");
+    let id = ElementId::NamedInteger("attachment-player".into(), (4u64) << 8);
+    let tile = cx.update(|window, _| window.find(id).bounds());
+    assert!(
+        tile.contains(&caption.center()),
+        "the caption is on the tile: {caption:?} inside {tile:?}"
+    );
+}
+
+/// The row is exactly as tall as the tile it draws: no reserved band under the media.
+#[gpui_kit::test]
+fn a_video_row_takes_exactly_its_tiles_height(cx: &mut TestAppContext) {
+    let opened = open(cx, rows(2), true);
+    let cx = opened.cx;
+    let row = cx.update(|_, cx| {
+        opened
+            .view
+            .read(cx)
+            .shared
+            .row_bounds(4)
+            .expect("the video row was placed")
+    });
+    let id = ElementId::NamedInteger("attachment-player".into(), (4u64) << 8);
+    let tile = cx.update(|window, _| window.find(id).bounds());
+    // The kit's box for a 640×360 clip, at the list's width.
+    assert_eq!(tile.size.height, px(180.), "the box: {tile:?}");
+    let below = row.bottom() - tile.bottom();
+    assert!(
+        below >= px(0.) && below <= px(3.),
+        "the row ends at its padding under the media, not in an empty band: {below:?}"
+    );
 }
 
 /// A video a few rows up is not a Tab stop: Tab into the list lands on the newest row.

@@ -149,6 +149,65 @@ fn attachment_players(window: &mut Window, cx: &mut App) -> AnyView {
     .into()
 }
 
+/// A replay clip in the channel: "Replay clip - 60s (15MB)" with the clip itself, a video with no
+/// measured size and no thumbnail (as the clip service posts it), then another author's message.
+/// The clip's tile at rest is the case the owner read as an empty band in the dark theme.
+fn replay_clip(window: &mut Window, cx: &mut App) -> AnyView {
+    use crate::player::Players;
+    use crate::player::fake::{FakeOpener, Script};
+    use semaphore_core::model::{AttachmentKind, AttachmentView};
+    init(cx);
+    let ava = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    let sam = fixture::user("u-sam", "sam", Some("Sam Rivera"));
+    let mut clip = fixture::message(
+        1,
+        ava,
+        NOW_MS - 2 * MINUTE,
+        Body::default().text("Replay clip - 60s (15MB)"),
+    );
+    clip.id = Some("m-replay-clip".into());
+    clip.display = "Replay clip - 60s (15MB)".into();
+    clip.attachments = vec![AttachmentView {
+        file_id: "file-replay-clip".into(),
+        filename: "replay-2026-12-01.mp4".into(),
+        mime_type: "video/mp4".into(),
+        size_bytes: 15_728_640,
+        kind: AttachmentKind::Video,
+        has_thumbnail: false,
+        width: None,
+        height: None,
+    }];
+    let after = fixture::message(
+        2,
+        sam,
+        NOW_MS - MINUTE,
+        Body::default().text("Got it, thanks."),
+    );
+    let rows = vec![clip, after];
+    let (opener, _) = FakeOpener::rc(Script::audio());
+    let players = Players::new(opener, crate::voice::VideoFrames::for_window(window));
+    cx.new(|cx| {
+        let list = MessageList::new(
+            ListData {
+                me_id: fixture::me().id,
+                rows,
+                replies: HashMap::new(),
+                status: ListStatus::Ready,
+            },
+            Rc::new(FixtureMedia::new()),
+            ListOptions {
+                time: TimeFormat::fixed(NOW_MS),
+                scrollbar: false,
+                players: Some(players),
+            },
+            cx,
+        );
+        list.scroll_to_seq(1, 0.);
+        list
+    })
+    .into()
+}
+
 /// The busiest conversation in a scenario, oldest first.
 fn busiest(views: &ScenarioViews) -> Option<&Vec<MessageRow>> {
     views
@@ -843,6 +902,11 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-attachment-players-phone", |_, window, cx| {
             let view = attachment_players(window, cx);
             narrow(view, cx)
+        }),
+        // WT: the owner's replay clip — a video with no measured size and no thumbnail — under its
+        // message, then another author's.
+        Story::new("messages-replay-clip", |_, window, cx| {
+            replay_clip(window, cx)
         }),
         Story::new("messages-conversation-top", |_, _, cx| {
             conversation(Some(1), cx)
