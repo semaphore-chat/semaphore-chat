@@ -2,48 +2,56 @@ import type { JSX } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
-import { standOutFill, useSurface, type Surface } from '../theme/onSurface';
+import { tintBase, useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
 
 export type ListSeparatorVariant = 'day' | 'unread';
 
 export interface ListSeparatorProps {
   /**
-   * `day`: a centred tag that starts a day ("Today", "Monday 3 March"). `unread`: an accent line with its tag at
-   * the end, above the first message not read yet ("New").
+   * `day`: a hairline with the day's name centred on it ("Today", "Monday 3 March"). `unread`: an accent line with its
+   * name at the end, above the first message not read yet ("New").
    */
   variant: ListSeparatorVariant;
-  /** The visible tag, and the separator's name. */
+  /** The visible name, and the separator's name. */
   label: string;
 }
 
+/**
+ * The height a separator draws: the text line (16px) and `space.2xs` above and below it. What the
+ * list reserves for it is exactly this.
+ */
+export const LIST_SEPARATOR_HEIGHT = tokens.text.small.line + 2 * tokens.space['2xs'];
+
 const Root = styled('div', { shouldForwardProp: transientProps })<{ $variant: ListSeparatorVariant }>(
+  ({ $variant }) => ({
+    display: 'flex',
+    alignItems: 'center',
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: `${tokens.space['2xs']}px ${tokens.space.md}px`,
+    // The unread rule ends at its name; the day's runs on the other side of it too.
+    justifyContent: $variant === 'day' ? 'flex-start' : 'flex-end',
+  }),
+);
+
+const Rule = styled('div', { shouldForwardProp: transientProps })<{ $variant: ListSeparatorVariant }>(
   ({ theme, $variant }) => {
     const { palette } = kitTheme(theme);
     return {
-      display: 'flex',
-      alignItems: 'center',
-      gap: `${tokens.space.sm}px`,
+      flex: '1 1 auto',
       minWidth: 0,
-      padding: `${tokens.space.sm}px ${tokens.space.md}px`,
-      // The unread line runs the full width up to its tag; the day tag is centred on its own.
-      justifyContent: $variant === 'day' ? 'center' : 'flex-end',
-      ...($variant === 'unread' && {
-        '&::before': {
-          content: '""',
-          flex: '1 1 auto',
-          height: `${tokens.border.hairline}px`,
-          background: palette.accent,
-        },
-      }),
+      height: `${tokens.border.hairline}px`,
+      background: $variant === 'day' ? palette.hairline : palette.accent,
     };
   },
 );
 
-const Tag = styled('span', { shouldForwardProp: transientProps })<{ $variant: ListSeparatorVariant; $on: Surface }>(
+const Name = styled('span', { shouldForwardProp: transientProps })<{ $variant: ListSeparatorVariant; $on: Surface }>(
   ({ theme, $variant, $on }) => {
     const { palette } = kitTheme(theme);
-    const type = $variant === 'day' ? tokens.text.meta : tokens.text.tag;
+    const type = $variant === 'day' ? tokens.text.small : tokens.text.tag;
     return {
       flex: '0 1 auto',
       minWidth: 0,
@@ -51,15 +59,14 @@ const Tag = styled('span', { shouldForwardProp: transientProps })<{ $variant: Li
       textOverflow: 'ellipsis',
       whiteSpace: 'nowrap',
       boxSizing: 'border-box',
-      padding: `${$variant === 'day' ? tokens.space.xs : 0}px ${tokens.space.md}px`,
-      borderRadius: `${tokens.radius.full}px`,
+      // The layer itself behind the name only: the rule breaks around it.
+      padding: `0 ${tokens.space.sm}px`,
+      background: tintBase(palette, $on),
+      color: $variant === 'day' ? palette.textSecondary : palette.accent,
       fontFamily: theme.typography.fontFamily,
       fontSize: `${type.size}px`,
       lineHeight: `${type.line}px`,
       fontWeight: tokens.text.bodyStrong.weight,
-      ...($variant === 'day'
-        ? { background: standOutFill(palette, $on), color: palette.textSecondary }
-        : { background: palette.accent, color: palette.onAccent }),
     };
   },
 );
@@ -72,9 +79,11 @@ export function ListSeparator({ variant, label }: ListSeparatorProps): JSX.Eleme
   const on = useSurface();
   return (
     <Root role="separator" aria-label={label} $variant={variant}>
-      <Tag aria-hidden="true" $variant={variant} $on={on}>
+      <Rule aria-hidden="true" $variant={variant} />
+      <Name aria-hidden="true" $variant={variant} $on={on}>
         {label}
-      </Tag>
+      </Name>
+      {variant === 'day' && <Rule aria-hidden="true" $variant={variant} />}
     </Root>
   );
 }

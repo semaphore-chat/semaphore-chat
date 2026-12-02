@@ -590,6 +590,41 @@ fn a_separator_is_named_by_its_label(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn a_day_separator_is_a_thin_rule_its_name_centred_on(cx: &mut TestAppContext) {
+    use crate::theme::SemTheme as _;
+
+    let (rig, _) = host(cx, |_, _, _| {
+        div()
+            .w(px(400.))
+            .child(ListSeparator::day("today", "Today"))
+            .child(ListSeparator::unread("new", "New"))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, cx| {
+        // The text line and 2px above and below it: what the list reserves, nothing more.
+        assert_eq!(ListSeparator::HEIGHT, 20.);
+        let painted = |window: &Window, id: &'static str, colour: Background| {
+            let bounds = window.find(id).bounds().scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .any(|quad| quad.background == colour && quad.bounds.intersects(&bounds))
+        };
+        let today = window.find("today");
+        assert_eq!(today.bounds().size.height, px(ListSeparator::HEIGHT));
+        let hairline: Background = cx.sem().role.hairline.into();
+        assert!(
+            painted(window, "today", hairline),
+            "the day's rule is painted"
+        );
+        let new = window.find("new");
+        assert_eq!(new.bounds().size.height, px(ListSeparator::HEIGHT));
+        let accent: Background = cx.sem().role.accent.into();
+        assert!(painted(window, "new", accent), "the unread rule is painted");
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // ReactionChip
 

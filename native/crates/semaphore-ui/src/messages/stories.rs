@@ -459,6 +459,67 @@ fn conversation(top_seq: Option<i64>, cx: &mut App) -> AnyView {
     .view(cx)
 }
 
+/// Three days in one channel, several authors, with every day boundary mid-list: the owner's
+/// report (4:19 PM → 1:04 AM, 4:15 PM → 2:54 PM) put in a fixed conversation.
+fn day_boundaries(cx: &mut App) -> AnyView {
+    const DAY: i64 = 24 * 60 * MINUTE;
+    // Nov 29 4:19 PM, Nov 30 1:04 AM, Nov 30 4:15 PM, Dec 1 2:54 PM, on a clock at Dec 1 6:00 PM
+    // (UTC, as stories are), so the labels read "Sunday, November 29", "Yesterday" and "Today".
+    let now = NOW_MS + 26 * DAY + 108 * MINUTE;
+    let ava = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    let ben = fixture::user("u-ben", "ben", None);
+    let cleo = fixture::user("u-cleo", "cleo", Some("Cleo"));
+    let rows = vec![
+        fixture::message(
+            1,
+            ava.clone(),
+            NOW_MS + 24 * DAY + 7 * MINUTE,
+            Body::default().text("Deploy notes are up. Shout if I missed anything."),
+        ),
+        fixture::message(
+            2,
+            ben.clone(),
+            NOW_MS + 24 * DAY + 9 * MINUTE,
+            Body::default().text("Looks good to me."),
+        ),
+        fixture::message(
+            3,
+            cleo.clone(),
+            NOW_MS + 25 * DAY - 908 * MINUTE,
+            Body::default().text("Late here, but I read it over."),
+        ),
+        fixture::message(
+            4,
+            ava,
+            NOW_MS + 25 * DAY + 3 * MINUTE,
+            Body::default().text("Morning. The replay clip is up too."),
+        ),
+        fixture::message(
+            5,
+            fixture::me(),
+            NOW_MS + 25 * DAY + 5 * MINUTE,
+            Body::default().text("Watched it, nice work."),
+        ),
+        fixture::message(
+            6,
+            ben,
+            NOW_MS + 26 * DAY - 78 * MINUTE,
+            Body::default().text("Anyone around for a quick call?"),
+        ),
+        fixture::message(
+            7,
+            cleo,
+            NOW_MS + 26 * DAY - 76 * MINUTE,
+            Body::default().text("Give me five minutes."),
+        ),
+    ];
+    StoryList {
+        now_ms: now,
+        ..StoryList::new(rows)
+    }
+    .view(cx)
+}
+
 fn with_selection(cx: &mut App) -> AnyView {
     let (rows, replies) = fixture::conversation();
     let at = |contains: &str| {
@@ -911,6 +972,8 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-conversation-top", |_, _, cx| {
             conversation(Some(1), cx)
         }),
+        // Day boundaries in the middle of the list, not at the top: where the owner saw empty gaps.
+        Story::new("messages-day-dividers", |_, _, cx| day_boundaries(cx)),
         Story::new("messages-scenario", |env, _, cx| from_scenario(env, cx)),
         Story::new("messages-empty", |_, _, cx| {
             StoryList::new(Vec::new()).view(cx)

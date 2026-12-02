@@ -2813,3 +2813,60 @@ fn a_mentions_pads_are_drawn_but_never_selected_or_copied(cx: &mut TestAppContex
     draw(cx);
     assert_eq!(selected(&view, cx), "ask @alexk about it");
 }
+#[gpui_kit::test]
+fn a_day_divider_mid_list_is_drawn_at_the_height_it_takes(cx: &mut TestAppContext) {
+    use crate::kit::ListSeparator;
+    use crate::theme::SemTheme as _;
+    use gpui_kit::test::TestWindowExt as _;
+
+    // Yesterday's rows, then today's: the day boundary is mid-list, as in the owner's channel.
+    let mut rows = Vec::new();
+    for i in 0..20i64 {
+        rows.push(fixture::message(
+            i + 1,
+            fixture::me(),
+            NOW_MS - 26 * 3_600_000 + i * 60_000,
+            Body::default().text("yesterday"),
+        ));
+    }
+    for i in 0..20i64 {
+        rows.push(fixture::message(
+            21 + i,
+            fixture::me(),
+            NOW_MS - 50 * 60_000 + i * 60_000,
+            Body::default().text("today"),
+        ));
+    }
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    scroll_to(&view, 18, 0., cx);
+    settle(cx);
+    cx.update(|window, cx| {
+        let day = window.find(("day", 21u64));
+        assert_eq!(day.role(), Some(Role::Splitter));
+        assert_eq!(day.label(), Some("Today"));
+        assert_eq!(day.bounds().size.height, px(ListSeparator::HEIGHT));
+        assert_eq!(ListSeparator::HEIGHT, 20.);
+        // The rule is painted where the height is taken: the bug was a slot with nothing in it.
+        let hairline: Background = cx.sem().role.hairline.into();
+        let bounds = day.bounds().scale(window.scale_factor());
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == hairline && quad.bounds.intersects(&bounds)),
+            "the day's rule is painted inside the separator: {bounds:?}"
+        );
+        // The row above ends before it and the boundary row starts after it: the space between
+        // the two messages is exactly this separator, not a bare gap.
+        let previous = window.find(("message", 20u64)).bounds();
+        let next = window.find(("message", 21u64)).bounds();
+        assert!(
+            previous.bottom() <= day.bounds().top(),
+            "the previous row ends above the divider"
+        );
+        assert!(
+            day.bounds().bottom() <= next.top(),
+            "the divider sits above its row"
+        );
+    });
+}

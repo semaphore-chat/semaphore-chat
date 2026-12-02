@@ -1666,20 +1666,30 @@ pub(crate) fn render_row(
         .unread
         .get()
         .filter(|divider| divider.after_seq == row.seq && ix + 1 < total)
-        .map(|divider| ListSeparator::unread("unread-divider", unread_label(divider.count)));
+        .map(|divider| {
+            ListSeparator::unread("unread-divider", unread_label(divider.count))
+                // The list paints the ground, whatever island the pane is in: the rule's break
+                // around the name must be that colour, not the layer around the list.
+                .on_surface(Surface::Ground)
+        });
     // The thread's count: under the parent always, even with no replies under it.
     let separator = shared
         .separator
         .borrow()
         .as_ref()
         .filter(|separator| separator.after_seq == row.seq)
-        .map(|separator| ListSeparator::day("thread-separator", separator.label.clone()));
+        .map(|separator| {
+            ListSeparator::day("thread-separator", separator.label.clone())
+                .on_surface(Surface::Ground)
+        });
 
     let element = match (decor.day, divider, separator) {
         (None, None, None) => container.into_any_element(),
         (day, divider, separator) => div()
             .w_full()
-            .children(day.map(|label| ListSeparator::day(("day", row.seq as u64), label)))
+            .children(day.map(|label| {
+                ListSeparator::day(("day", row.seq as u64), label).on_surface(Surface::Ground)
+            }))
             .child(container)
             .children(divider)
             .children(separator)
