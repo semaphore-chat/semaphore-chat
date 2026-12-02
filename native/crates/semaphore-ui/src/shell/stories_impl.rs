@@ -195,6 +195,8 @@ pub(crate) struct Options {
     pub panel: Option<AnyView>,
     /// A thread: on a phone the conversation's cover draws it instead of the shell.
     pub panel_covers_centre: bool,
+    /// The route the shell shows, when it isn't the channel (or community) the scenario opens on.
+    pub route: Option<Route>,
 }
 
 impl Default for Options {
@@ -218,6 +220,7 @@ impl Default for Options {
             content: None,
             panel: None,
             panel_covers_centre: false,
+            route: None,
         }
     }
 }
@@ -251,7 +254,7 @@ pub(crate) fn shell_view(
     let source = Rc::new(FixtureSource(RefCell::new(fixture)));
     cx.set_global(ActiveFixture(source.clone()));
 
-    let route = match &channel_id {
+    let route = options.route.clone().unwrap_or_else(|| match &channel_id {
         _ if options.dm_route => Route::DirectMessages,
         Some(channel_id) => Route::Channel {
             community_id: community.clone(),
@@ -261,7 +264,7 @@ pub(crate) fn shell_view(
         None => Route::Community {
             community_id: community.clone(),
         },
-    };
+    });
 
     let stub = cx.new(|_| StubConversation { rows });
     subscribe(

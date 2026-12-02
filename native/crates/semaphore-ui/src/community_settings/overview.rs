@@ -3,7 +3,7 @@
 //! community behind its typed name (a native addition: the web has no delete).
 
 use super::common::{
-    card, field_error, locked_button, locked_note, page, phone, preview_of, server_error,
+    field_error, locked_button, phone, preview_of, server_error, settings_group, settings_page,
     stored_image, upload_bar,
 };
 use super::rules::{
@@ -11,14 +11,12 @@ use super::rules::{
     confirms_name, failure, js_len, needs, running, state_of,
 };
 use crate::kit::{
-    Alert, Button, ButtonSize, Dialog, Severity, TextField, Variant, floating_label, notched,
-    spacing, text, text_state,
+    Alert, Button, ButtonSize, Dialog, Severity, TextField, Variant, spacing, text, text_state,
 };
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -26,6 +24,7 @@ use semaphore_core::model::{
     ImageChange, LoadState,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::RADIUS_MD;
 
 /// Which of the community's pictures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -271,7 +270,6 @@ impl OverviewTab {
         self.tried = tried;
     }
 
-    #[cfg(any(test, feature = "stories"))]
     pub(crate) fn open_delete(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.deleting = true;
         let typed = typed.to_owned();
@@ -455,7 +453,7 @@ impl OverviewTab {
             .relative()
             .w_full()
             .h(px(if narrow { 110. } else { 140. }))
-            .rounded(px(8.))
+            .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .bg(sem.primary)
             .children(banner_img.map(|image| {
@@ -530,7 +528,7 @@ impl OverviewTab {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_secondary))
+            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_primary))
             .child(banner)
             .child(self.picker_buttons(CommunityImage::Banner, editable, cx))
             .children(self.pick_error(CommunityImage::Banner, cx))
@@ -549,8 +547,8 @@ impl OverviewTab {
                             .flex_col()
                             .gap(spacing(1.))
                             .child(
-                                text(Variant::Body2, "Community icon")
-                                    .text_color(sem.text_secondary),
+                                text(Variant::Subtitle2, "Community icon")
+                                    .text_color(sem.text_primary),
                             )
                             .child(self.picker_buttons(CommunityImage::Avatar, editable, cx))
                             .children(self.pick_error(CommunityImage::Avatar, cx)),
@@ -558,76 +556,15 @@ impl OverviewTab {
             )
     }
 
-    fn description_field(
-        &self,
-        error: Option<String>,
-        editable: bool,
-        window: &Window,
-        cx: &App,
-    ) -> Div {
-        let sem = cx.sem();
-        let focused = self
-            .description
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+    fn description_field(&self, error: Option<String>, editable: bool, cx: &App) -> TextField {
         let count = js_len(self.description.read(cx).value().trim());
-        let border = if error.is_some() {
-            sem.error
-        } else if focused {
-            sem.input_border_focused
-        } else if !editable {
-            sem.action_disabled_bg
-        } else {
-            sem.input_border
-        };
-        let label_color = if error.is_some() {
-            sem.error
-        } else if focused {
-            sem.primary
-        } else {
-            sem.text_secondary
-        };
         let helper = error
             .clone()
             .unwrap_or_else(|| format!("{count}/{DESCRIPTION_MAX} characters"));
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(notched(
-                div()
-                    .w_full()
-                    .rounded(px(4.))
-                    .border_1()
-                    .when(focused || error.is_some(), |frame| frame.border_2())
-                    .border_color(border)
-                    .px(px(10.))
-                    .pt(px(14.))
-                    .pb(px(10.))
-                    .child(
-                        Textarea::new(&self.description)
-                            .with_size(gpui_kit::component::Size::XSmall)
-                            .text_size(px(16.))
-                            .appearance(false)
-                            .bordered(false)
-                            .disabled(!editable)
-                            .aria_label("Description")
-                            .accessibility_id("community-description-input"),
-                    ),
-                floating_label("Description".into(), false, true, label_color, sem.paper),
-            ))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pt(px(3.))
-                    .text_color(if error.is_some() {
-                        sem.error
-                    } else {
-                        sem.text_secondary
-                    })
-                    .child(text(Variant::Caption, helper)),
-            )
+        TextField::multiline("community-description", &self.description, "Description")
+            .helper(helper)
+            .error(error.is_some())
+            .disabled(!editable)
     }
 
     fn delete_dialog(&self, cx: &mut Context<Self>) -> Dialog {
@@ -714,14 +651,14 @@ impl Render for OverviewTab {
                 cx.listener(|_, _, _, cx| cx.emit(OverviewEvent::Retry)),
                 cx,
             ),
-            LoadState::Ready => self.form(narrow, window, cx),
+            LoadState::Ready => self.form(narrow, cx),
         };
         let dialog = (self.deleting && matches!(self.view.state, LoadState::Ready))
             .then(|| self.delete_dialog(cx));
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-overview",
                 "Overview",
                 None,
@@ -735,8 +672,7 @@ impl Render for OverviewTab {
 }
 
 impl OverviewTab {
-    fn form(&mut self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let sem = cx.sem().clone();
+    fn form(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let editable = self.caps.update_community && !self.busy();
         let update = state_of(
             &self.view.op,
@@ -799,7 +735,7 @@ impl OverviewTab {
                     "Community updated.",
                 ))
             });
-        let settings = card(
+        let settings = settings_group(
             "Community",
             div()
                 .flex()
@@ -807,49 +743,17 @@ impl OverviewTab {
                 .gap(spacing(2.5))
                 .child(self.pictures(editable, narrow, cx))
                 .child(name_field)
-                .child(self.description_field(description_error, editable, window, cx))
+                .child(self.description_field(description_error, editable, cx))
                 .children(upload_bar("community-upload", upload.as_ref(), cx))
                 .child(div().flex().justify_end().child(save)),
             cx,
         );
-        let delete_locked = (!self.caps.delete_community).then(|| needs("Delete community"));
-        let delete = Button::new("community-delete", "Delete Community")
-            .danger()
-            .start_icon(DesignIcon::DeleteOutline)
-            .disabled(delete_locked.is_some() || self.busy())
-            .on_click(cx.listener(|tab, _, window, cx| {
-                tab.deleting = true;
-                tab.delete_typed
-                    .update(cx, |field, cx| field.set_value("", window, cx));
-                cx.notify();
-            }));
-        let danger = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.error.opacity(0.5))
-            .bg(sem.paper)
-            .p(spacing(2.))
-            .gap(spacing(1.5))
-            .child(text(Variant::Subtitle1, "Danger zone").text_color(sem.error))
-            .child(
-                text(
-                    Variant::Body2,
-                    "Deleting the community removes it, its channels and its messages for everyone. This can't be undone.",
-                )
-                .text_color(sem.text_secondary),
-            )
-            .child(div().flex().child(delete))
-            .children(delete_locked.map(|reason| locked_note("community-delete-locked", reason, cx)));
         div()
             .flex()
             .flex_col()
             .gap(spacing(3.))
             .child(notices)
             .child(settings)
-            .child(danger)
             .into_any_element()
     }
 }

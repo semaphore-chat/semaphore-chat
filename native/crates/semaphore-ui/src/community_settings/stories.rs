@@ -12,8 +12,10 @@ use crate::dms::picker::Found;
 use crate::dms::stories::failed;
 use crate::messages::TimeFormat;
 use crate::messages::fixture::NOW_MS;
+use crate::nav::Route;
 use crate::panel::PanelClock;
 use crate::profile::stories::picture;
+use crate::shell::{ContentProps, RouteSidebarProps};
 use crate::stories::{Story, StoryEnv};
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -24,6 +26,7 @@ use semaphore_core::model::{
     MemberList, MemberView, PrivateMemberRow, PrivateMembersView, SoundboardSound, SoundboardView,
     UploadView, UserView, WebhookRow, WebhooksView,
 };
+use std::rc::Rc;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 const COMMUNITY: &str = "community-1";
@@ -516,13 +519,13 @@ fn private_view(state: LoadState, users: Vec<UserView>, op: AdminOp) -> PrivateM
 
 // ---- Builders. ----
 
-fn shell(
+fn screen(
     caps: CommunityCaps,
     state: LoadState,
     tab: Option<CommunityTab>,
     window: &mut Window,
     cx: &mut App,
-) -> AnyView {
+) -> Entity<CommunitySettingsScreen> {
     cx.new(|cx| {
         let mut screen = CommunitySettingsScreen::new(COMMUNITY, window, cx);
         screen.set_settings(settings(AdminOp::default()), window, cx);
@@ -576,7 +579,60 @@ fn shell(
         });
         screen
     })
-    .into()
+}
+
+/// The screen alone: its own square nav beside the tab (what a phone draws, and what the shell
+/// shows until its route sidebar is in place).
+fn shell(
+    caps: CommunityCaps,
+    state: LoadState,
+    tab: Option<CommunityTab>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    screen(caps, state, tab, window, cx).into()
+}
+
+/// The screen in the app's shell, its nav in the rounded left island and the section in the
+/// centre island, as the app draws `/community/:id/edit/:section`.
+fn in_shell(
+    env: &StoryEnv,
+    caps: CommunityCaps,
+    state: LoadState,
+    tab: CommunityTab,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let screen = screen(caps, state, Some(tab), window, cx);
+    screen.update(cx, |screen, cx| {
+        screen.sidebar_nav(cx);
+    });
+    let nav_screen = screen.clone();
+    let centre_screen = screen.clone();
+    crate::shell::stories_impl::shell_view(
+        env,
+        crate::shell::stories_impl::Options {
+            route: Some(Route::CommunitySettings {
+                community_id: COMMUNITY.into(),
+                tab,
+            }),
+            messages: false,
+            route_sidebar: Some(Rc::new(
+                move |_: &RouteSidebarProps, _: &mut Window, cx: &mut App| {
+                    let nav = nav_screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
+                    Some(nav.into_any_element())
+                },
+            )),
+            content: Some(Rc::new(
+                move |_: &ContentProps, _: &mut Window, _: &mut App| {
+                    centre_screen.clone().into_any_element()
+                },
+            )),
+            ..crate::shell::stories_impl::Options::default()
+        },
+        window,
+        cx,
+    )
 }
 
 fn overview(
@@ -789,6 +845,37 @@ pub(crate) fn stories() -> Vec<Story> {
                 caps_owner(),
                 LoadState::Ready,
                 Some(CommunityTab::Members),
+                w,
+                cx,
+            )
+        }),
+        // The nav in the shell's left island and the section in the centre island, as the app.
+        ("community-settings-shell-overview", |env, w, cx| {
+            in_shell(
+                env,
+                caps_owner(),
+                LoadState::Ready,
+                CommunityTab::Overview,
+                w,
+                cx,
+            )
+        }),
+        ("community-settings-shell-channels", |env, w, cx| {
+            in_shell(
+                env,
+                caps_owner(),
+                LoadState::Ready,
+                CommunityTab::Channels,
+                w,
+                cx,
+            )
+        }),
+        ("community-settings-shell-members", |env, w, cx| {
+            in_shell(
+                env,
+                caps_owner(),
+                LoadState::Ready,
+                CommunityTab::Members,
                 w,
                 cx,
             )

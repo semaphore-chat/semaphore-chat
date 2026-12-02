@@ -3,8 +3,8 @@
 //! confirm.
 
 use super::common::{
-    Confirm, action_icon, card, empty_line, field_error, list, loading_rows, locked_note, mono,
-    page, row, server_error, stored_image, upload_bar,
+    Confirm, action_icon, empty_line, field_error, list, loading_rows, locked_note, mono,
+    server_error, settings_group, settings_page, settings_row, stored_image, upload_bar,
 };
 use super::rules::{
     Outcome, Pending, act, check_emoji_file, check_emoji_name, failure_of, needs, running,
@@ -280,7 +280,7 @@ impl EmojiTab {
                             &self.view.op,
                             &act(AdminActionKind::DeleteCustomEmoji, Some(&emoji.id)),
                         );
-                        row(
+                        settings_row(
                             SharedString::from(format!("emoji-{}", emoji.id)),
                             format!(":{}:", emoji.name),
                             cx,
@@ -354,8 +354,8 @@ impl Render for EmojiTab {
             .flex_col()
             .gap(spacing(3.))
             .children(error)
-            .child(card("Add Emoji", form, cx))
-            .child(card(title, table, cx));
+            .child(settings_group("Add Emoji", form, cx))
+            .child(settings_group(title, table, cx));
         let dialog = self.deleting.clone().map(|emoji| {
             let confirm = cx.weak_entity();
             let cancel = cx.weak_entity();
@@ -396,7 +396,7 @@ impl Render for EmojiTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-emoji",
                 "Custom Emoji",
                 Some("Upload small images (PNG, GIF, or WebP, max 256KB) and give them a shortcode members can use in messages and reactions.".into()),

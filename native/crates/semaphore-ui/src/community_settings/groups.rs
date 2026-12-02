@@ -3,8 +3,8 @@
 //! delete; the editor's name, member search, select all, and the members picked.
 
 use super::common::{
-    Confirm, action_icon, card, list, loading_rows, locked_button, page, row, server_error,
-    tone_chip,
+    Confirm, action_icon, list, loading_rows, locked_button, server_error, settings_group,
+    settings_page, settings_row, tone_chip,
 };
 use super::rules::{
     Outcome, Pending, act, check_group_name, failure_of, needs, running, running_of,
@@ -332,7 +332,7 @@ impl MentionGroupsTab {
                             &self.view.op,
                             &act(AdminActionKind::DeleteAliasGroup, Some(&group.id)),
                         );
-                        row(SharedString::from(format!("group-{}", group.id)), format!("@{}", group.name), cx)
+                        settings_row(SharedString::from(format!("group-{}", group.id)), format!("@{}", group.name), cx)
                             .child(design_icon_at(cx))
                             .child(
                                 div()
@@ -388,7 +388,7 @@ impl MentionGroupsTab {
             .flex_col()
             .gap(spacing(2.))
             .children(error)
-            .child(card("Mention Groups", body, cx))
+            .child(settings_group("Mention Groups", body, cx))
             .into_any_element()
     }
 
@@ -486,7 +486,7 @@ impl MentionGroupsTab {
                         let id = user.id.clone();
                         let checked = editor.selected.contains(&user.id);
                         let toggle = cx.weak_entity();
-                        row(
+                        settings_row(
                             SharedString::from(format!("group-member-{id}")),
                             super::common::who(user),
                             cx,
@@ -597,7 +597,7 @@ impl MentionGroupsTab {
                     })),
             )
             .child(save);
-        card(
+        settings_group(
             if editing {
                 "Edit Mention Group"
             } else {
@@ -701,7 +701,7 @@ impl Render for MentionGroupsTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-mention-groups",
                 "Mention Groups",
                 Some("Groups members can @mention to reach everyone in them.".into()),

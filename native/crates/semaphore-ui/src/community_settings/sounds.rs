@@ -3,8 +3,8 @@
 //! audio file (1 MB at most).
 
 use super::common::{
-    Confirm, action_icon, card, empty_line, field_error, list, loading_rows, locked_button, page,
-    row, server_error, upload_bar,
+    Confirm, action_icon, empty_line, field_error, list, loading_rows, locked_button, server_error,
+    settings_group, settings_page, settings_row, upload_bar,
 };
 use super::rules::{
     Outcome, Pending, act, check_sound_emoji, check_sound_file, check_sound_name, failure,
@@ -345,7 +345,7 @@ impl SoundboardTab {
                                 None => design_icon(DesignIcon::MusicNote, 20., sem.text_secondary)
                                     .into_any_element(),
                             };
-                        row(
+                        settings_row(
                             SharedString::from(format!("sound-{}", sound.id)),
                             sound.name.clone(),
                             cx,
@@ -435,7 +435,7 @@ impl Render for SoundboardTab {
             .flex_col()
             .gap(spacing(2.))
             .children(delete_error)
-            .child(card(title, table, cx));
+            .child(settings_group(title, table, cx));
         let mut overlays: Vec<AnyElement> = Vec::new();
         if self.adding {
             overlays.push(self.add_dialog(cx).into_any_element());
@@ -485,7 +485,7 @@ impl Render for SoundboardTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-soundboard",
                 "Soundboard",
                 Some("Upload short audio clips (max 1MB). Members can play them for everyone in a voice channel.".into()),

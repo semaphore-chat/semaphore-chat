@@ -276,6 +276,13 @@ impl AppRoot {
                         let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
                         Some(nav.into_any_element())
                     }
+                    // Its nav too, as the web's community settings list; `None` until the
+                    // community's screen exists.
+                    Route::CommunitySettings { .. } => {
+                        let screen = root.read(cx).community_settings()?;
+                        let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
+                        Some(nav.into_any_element())
+                    }
                     _ => None,
                 }
             },

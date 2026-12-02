@@ -3,8 +3,8 @@
 //! them behind a confirm, and add community members who aren't.
 
 use super::common::{
-    Confirm, card, empty_line, list, loading_rows, locked_note, page, row, server_error, user_line,
-    who,
+    Confirm, empty_line, list, loading_rows, locked_note, server_error, settings_group,
+    settings_page, settings_row, user_line, who,
 };
 use super::rules::{Pending, act, date_label, failure_of, needs, running};
 use crate::kit::IconButtonVariant;
@@ -209,7 +209,7 @@ impl PrivateChannelsTab {
                     .map(|member| {
                         let user = member.user.clone();
                         let busy = self.running(AdminActionKind::RemovePrivateMember, &user.id);
-                        row(
+                        settings_row(
                             SharedString::from(format!("private-member-{}", user.id)),
                             who(&user),
                             cx,
@@ -248,7 +248,7 @@ impl PrivateChannelsTab {
                     .into_any_element()
             }
         };
-        card(
+        settings_group(
             match self.view.state {
                 LoadState::Ready => {
                     format!("Members of #{} ({})", channel.name, self.view.members.len())
@@ -263,7 +263,7 @@ impl PrivateChannelsTab {
 
     fn add_card(&self, channel: &ChannelRow, cx: &mut Context<Self>) -> AnyElement {
         if !self.caps.manage_private_members {
-            return card(
+            return settings_group(
                 "Add Community Members",
                 locked_note("private-add-locked", needs("Add members"), cx),
                 cx,
@@ -300,7 +300,7 @@ impl PrivateChannelsTab {
                         let id = user.id.clone();
                         let busy = self.running(AdminActionKind::AddPrivateMember, &user.id);
                         let channel_id = channel.id.clone();
-                        row(
+                        settings_row(
                             SharedString::from(format!("private-candidate-{id}")),
                             who(user),
                             cx,
@@ -353,7 +353,7 @@ impl PrivateChannelsTab {
                     .into_any_element()
             }
         };
-        card("Add Community Members", body, cx).into_any_element()
+        settings_group("Add Community Members", body, cx).into_any_element()
     }
 }
 
@@ -449,7 +449,7 @@ impl Render for PrivateChannelsTab {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "community-private-channels",
                 "Private Channels",
                 Some("Choose who can see each private channel.".into()),

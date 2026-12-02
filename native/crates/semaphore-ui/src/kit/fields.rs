@@ -10,7 +10,8 @@ use super::look::{Surface, c, focus_ring, stand_out_fill, styled_text};
 use super::{Icon, Variant, text};
 use crate::theme::SemTheme;
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -165,8 +166,15 @@ fn shell(
 }
 
 /// The box itself: fill, clear or danger border, the ring while focused (on any focus, as a
-/// browser field shows it).
-fn field_box(p: &Palette, on: Surface, error: bool, shape: FieldShape, focused: bool) -> Div {
+/// browser field shows it). A multiline field's box grows with its text and starts at the top.
+fn field_box(
+    p: &Palette,
+    on: Surface,
+    error: bool,
+    shape: FieldShape,
+    focused: bool,
+    multiline: bool,
+) -> Div {
     let (fill, border) = field_box_paint(p, on, error);
     div()
         .relative()
@@ -174,9 +182,10 @@ fn field_box(p: &Palette, on: Surface, error: bool, shape: FieldShape, focused: 
         .min_w_0()
         .min_h(px(CONTROL_LG))
         .flex()
-        .items_center()
         .gap(px(SPACE_SM))
         .px(px(SPACE_LG - BORDER_SELECTED))
+        .when(multiline, |frame| frame.items_start().py(px(SPACE_SM)))
+        .when(!multiline, |frame| frame.items_center())
         .rounded(px(shape.radius()))
         .border(px(BORDER_SELECTED))
         .border_color(border.map(c).unwrap_or(transparent_black()))
@@ -187,12 +196,20 @@ fn field_box(p: &Palette, on: Surface, error: bool, shape: FieldShape, focused: 
         })
 }
 
-/// A field where the user types text (`TextField`), on one line. The label sits above it unless
-/// hidden; `error` marks it invalid and shows the helper as the error in its place.
+/// What a [`TextField`] edits: one line, or a multiline box (the web `TextField`'s `multiline`).
+#[derive(Clone)]
+enum FieldText {
+    Line(Entity<InputState>),
+    Multiline(Entity<TextareaState>),
+}
+
+/// A field where the user types text (`TextField`): one line, or multiline for long text. The
+/// label sits above it unless hidden; `error` marks it invalid and shows the helper as the error
+/// in its place.
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
-    state: Entity<InputState>,
+    text: FieldText,
     label: SharedString,
     label_hidden: bool,
     placeholder: Option<SharedString>,
@@ -213,7 +230,30 @@ impl TextField {
     ) -> Self {
         Self {
             id: id.into(),
-            state: state.clone(),
+            text: FieldText::Line(state.clone()),
+            label: label.into(),
+            label_hidden: false,
+            placeholder: None,
+            helper: None,
+            error: false,
+            required: false,
+            disabled: false,
+            shape: FieldShape::default(),
+            start_icon: None,
+            on: None,
+        }
+    }
+
+    /// The web's `TextField` with `multiline`: a field that grows with its text (`rows` in the
+    /// state's `auto_grow`), in the same filled box and with the same label above.
+    pub fn multiline(
+        id: impl Into<ElementId>,
+        state: &Entity<TextareaState>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            text: FieldText::Multiline(state.clone()),
             label: label.into(),
             label_hidden: false,
             placeholder: None,
@@ -280,13 +320,23 @@ impl TextField {
 
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (focused, empty) = {
-            let state = self.state.read(cx);
-            (
-                state.focus_handle(cx).is_focused(window),
-                state.value().is_empty(),
-            )
+        let (focused, empty) = match &self.text {
+            FieldText::Line(state) => {
+                let state = state.read(cx);
+                (
+                    state.focus_handle(cx).is_focused(window),
+                    state.value().is_empty(),
+                )
+            }
+            FieldText::Multiline(state) => {
+                let state = state.read(cx);
+                (
+                    state.focus_handle(cx).is_focused(window),
+                    state.value().is_empty(),
+                )
+            }
         };
+        let multiline = matches!(&self.text, FieldText::Multiline(_));
         let p = cx.sem().roles;
         let field = field_box(
             &p,
@@ -294,6 +344,7 @@ impl RenderOnce for TextField {
             self.error,
             self.shape,
             focused,
+            multiline,
         )
         .children(
             self.start_icon
@@ -304,26 +355,41 @@ impl RenderOnce for TextField {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    Input::new(&self.state)
+                .child(match &self.text {
+                    FieldText::Line(state) => Input::new(state)
                         .id(self.id.clone())
                         .aria_label(self.label.clone())
                         .appearance(false)
                         .disabled(self.disabled)
                         .px_0()
-                        .text_size(px(TEXT_BODY.size)),
-                )
-                .children(self.placeholder.filter(|_| empty).map(|shown| {
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .text_color(c(p.text_dim))
-                        .child(styled_text(TEXT_BODY, shown))
-                })),
+                        .text_size(px(TEXT_BODY.size))
+                        .into_any_element(),
+                    FieldText::Multiline(state) => Textarea::new(state)
+                        .aria_label(self.label.clone())
+                        .appearance(false)
+                        .bordered(false)
+                        .with_size(gpui_kit::component::Size::XSmall)
+                        .disabled(self.disabled)
+                        .text_size(px(TEXT_BODY.size))
+                        .line_height(px(TEXT_BODY.line_height))
+                        .font_family(TEXT_BODY.family)
+                        .into_any_element(),
+                })
+                .children(
+                    self.placeholder
+                        .filter(|_| empty && !multiline)
+                        .map(|shown| {
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .text_color(c(p.text_dim))
+                                .child(styled_text(TEXT_BODY, shown))
+                        }),
+                ),
         );
         shell(
             ElementId::NamedChild(std::sync::Arc::new(self.id), "shell".into()),
@@ -410,6 +476,7 @@ impl RenderOnce for SelectField {
             self.error,
             FieldShape::Field,
             focused,
+            false,
         )
         .px_0()
         .child(
