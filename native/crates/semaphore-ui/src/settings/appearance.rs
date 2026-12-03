@@ -17,6 +17,7 @@ use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, DEFAULT_BASE, LoadState, Rgb, ThemeIntensity,
     ThemeMode,
 };
+use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use semaphore_design::{Icon as DesignIcon, Intensity, Mode, Rgba};
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
@@ -128,8 +129,8 @@ impl Render for AppearanceSettings {
         };
         tab_page(
             "appearance-settings",
-            DesignIcon::Palette,
             "Appearance",
+            Some("Pick a colour and the app works out the rest. Changes apply as you go.".into()),
             Vec::new(),
             body,
             cx,
@@ -165,7 +166,7 @@ impl AppearanceSettings {
         } else {
             &[(ModeChoice::Light, "Light"), (ModeChoice::Dark, "Dark")]
         };
-        let mode = section("Theme Mode", cx).child(segmented(
+        let mode = section("Mode", cx).child(segmented(
             "appearance-mode",
             modes,
             chosen_mode,
@@ -206,7 +207,7 @@ impl AppearanceSettings {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.))
+            .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .bg(tile.role.accent)
             .border_3()
@@ -244,7 +245,7 @@ impl AppearanceSettings {
             .child(caption(chosen_name, cx));
 
         let intensity_send = send.clone();
-        let intensity = section("Theme Intensity", cx)
+        let intensity = section("Intensity", cx)
             .child(segmented(
                 "appearance-intensity",
                 &[
@@ -277,8 +278,13 @@ impl AppearanceSettings {
 
 fn preview(input: ThemeInput) -> AnyElement {
     let tile = Sem::new(input);
-    let line =
-        |width: f32, color: Hsla| div().h(px(8.)).w(relative(width)).rounded(px(4.)).bg(color);
+    let line = |width: f32, color: Hsla| {
+        div()
+            .h(px(8.))
+            .w(relative(width))
+            .rounded(px(RADIUS_SM))
+            .bg(color)
+    };
     let message = |name: &'static str, width: f32| {
         div()
             .flex()
@@ -310,7 +316,7 @@ fn preview(input: ThemeInput) -> AnyElement {
         .h(px(200.))
         .flex()
         .flex_col()
-        .rounded(px(8.))
+        .rounded(px(RADIUS_MD))
         .overflow_hidden()
         .border_1()
         .border_color(tile.paper_border)
@@ -341,7 +347,12 @@ fn preview(input: ThemeInput) -> AnyElement {
                         .p(px(10.))
                         .bg(tile.drawer.background())
                         .child(line(0.8, tile.text_secondary.opacity(0.6)))
-                        .child(div().h(px(18.)).rounded(px(4.)).bg(tile.list_selected))
+                        .child(
+                            div()
+                                .h(px(18.))
+                                .rounded(px(RADIUS_SM))
+                                .bg(tile.list_selected),
+                        )
                         .child(line(0.6, tile.text_secondary.opacity(0.6)))
                         .child(line(0.7, tile.text_secondary.opacity(0.6))),
                 )
@@ -367,7 +378,7 @@ fn preview(input: ThemeInput) -> AnyElement {
                                         .px(px(10.))
                                         .flex()
                                         .items_center()
-                                        .rounded(px(4.))
+                                        .rounded(px(RADIUS_SM))
                                         .bg(tile.contained.background())
                                         .text_color(tile.primary_contrast)
                                         .child(text(Variant::Caption, "Button")),
@@ -378,7 +389,7 @@ fn preview(input: ThemeInput) -> AnyElement {
                                         .px(px(8.))
                                         .flex()
                                         .items_center()
-                                        .rounded(px(10.))
+                                        .rounded(px(RADIUS_FULL))
                                         .bg(tile.chip_bg)
                                         .text_color(tile.chip_text)
                                         .child(text(Variant::Caption, "Chip")),

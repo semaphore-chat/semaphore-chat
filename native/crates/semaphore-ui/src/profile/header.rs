@@ -45,6 +45,7 @@ pub(crate) fn banner(
     file_id: Option<&str>,
     preview: Option<ImageSource>,
     height: f32,
+    radius: Option<f32>,
     cx: &App,
 ) -> Stateful<Div> {
     let sem = cx.sem();
@@ -52,32 +53,41 @@ pub(crate) fn banner(
         let images = cx.try_global::<AvatarImages>()?;
         Some(((images.resolve)(file_id)?, images.cache.clone()))
     });
-    div()
+    let banner = div()
         .id(id)
         .relative()
         .w_full()
         .h(px(height))
         .flex_shrink_0()
         .overflow_hidden()
-        .bg(sem.primary)
-        .map(|banner| match (preview, file) {
-            (Some(source), _) => banner.child(
-                img(source)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
-            ),
-            (None, Some((resource, cache))) => banner.child(
-                img(ImageSource::Resource(resource))
-                    .image_cache(&cache)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
-            ),
-            (None, None) => banner,
-        })
+        .bg(sem.primary);
+    let banner = match radius {
+        Some(radius) => banner.rounded(px(radius)),
+        None => banner,
+    };
+    let corner = radius.unwrap_or(0.);
+    banner.map(|banner| match (preview, file) {
+        (Some(source), _) => banner.child(
+            img(source)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(px(corner))
+                .overflow_hidden()
+                .object_fit(ObjectFit::Cover),
+        ),
+        (None, Some((resource, cache))) => banner.child(
+            img(ImageSource::Resource(resource))
+                .image_cache(&cache)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(px(corner))
+                .overflow_hidden()
+                .object_fit(ObjectFit::Cover),
+        ),
+        (None, None) => banner,
+    })
 }
 
 /// The avatar with its 4 px ring in the paper colour, on the primary colour without a picture.

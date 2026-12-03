@@ -147,6 +147,7 @@ impl Render for ProfileModal {
                     None,
                     None,
                     size.banner_height(),
+                    None,
                     cx,
                 ))
                 .child(
@@ -187,6 +188,7 @@ impl Render for ProfileModal {
                         profile.banner_file_id.as_deref(),
                         self.images.1.clone(),
                         size.banner_height(),
+                        None,
                         cx,
                     ))
                     .child(
@@ -392,6 +394,7 @@ impl Render for ProfilePage {
                         profile.banner_file_id.as_deref(),
                         self.images.1.clone(),
                         size.banner_height(),
+                        None,
                         cx,
                     ))
                     .child(content.when(!actions.is_empty(), |content| {

@@ -26,6 +26,7 @@ pub use settings::{SettingsError, SettingsForm, valid_time};
 
 use crate::panel::PanelClock;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::SelectState;
 use gpui_kit::*;
 use semaphore_core::model::{
     ChannelNotifyLevelView, MessageLink, NotificationList, NotificationSettingsPatch, NotifyLevel,
@@ -164,6 +165,7 @@ pub struct NotificationSettingsSection {
     state: semaphore_core::model::LoadState,
     start: Entity<InputState>,
     end: Entity<InputState>,
+    sound: Entity<SelectState<Vec<SharedString>>>,
     saving: bool,
     local_timezone: Option<String>,
     _subscriptions: Vec<Subscription>,

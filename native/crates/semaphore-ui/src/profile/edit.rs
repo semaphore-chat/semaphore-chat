@@ -4,15 +4,14 @@
 use super::header::{banner, ringed_avatar};
 use super::{ImageSlot, Picked, ProfileEditEvent, ProfileEditForm};
 use crate::kit::{
-    Alert, Button, ButtonSize, LinearProgress, LiveElement, Paper, Severity, Spinner, TextField,
-    Variant, floating_label, notched, spacing, text, text_state,
+    Alert, Button, ButtonSize, LinearProgress, LiveElement, Severity, Spinner, TextField, Variant,
+    spacing, text, text_state,
 };
 use crate::panel::common::{design_icon, error_block, is_phone};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -20,6 +19,7 @@ use semaphore_core::model::{
     ProfileView,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
 use std::sync::Arc;
 
 /// "Your display name (1-32 characters)", once trimmed.
@@ -365,7 +365,7 @@ impl ProfileEditForm {
         let banner_box = div()
             .relative()
             .w_full()
-            .rounded(px(8.))
+            .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .border_1()
             .border_color(sem.divider)
@@ -374,6 +374,7 @@ impl ProfileEditForm {
                 banner_file,
                 banner_preview,
                 if phone { 120. } else { 140. },
+                Some(RADIUS_MD),
                 cx,
             ))
             .when(!has_banner, |frame| {
@@ -401,7 +402,7 @@ impl ProfileEditForm {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_secondary))
+            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_primary))
             .child(banner_box)
             .child(self.picker_buttons(ImageSlot::Banner, cx))
             .children(error_line(
@@ -422,8 +423,8 @@ impl ProfileEditForm {
                             .flex_col()
                             .gap(spacing(1.))
                             .child(
-                                text(Variant::Body2, "Upload a profile picture")
-                                    .text_color(sem.text_secondary),
+                                text(Variant::Subtitle2, "Upload a profile picture")
+                                    .text_color(sem.text_primary),
                             )
                             .child(self.picker_buttons(ImageSlot::Avatar, cx))
                             .children(error_line(
@@ -434,63 +435,13 @@ impl ProfileEditForm {
             )
     }
 
-    fn bio_field(&self, error: Option<String>, count: usize, window: &Window, cx: &App) -> Div {
-        let sem = cx.sem();
-        let focused = self.bio.read(cx).focus_handle(cx).is_focused(window);
-        let border = if error.is_some() {
-            sem.error
-        } else if focused {
-            sem.input_border_focused
-        } else {
-            sem.input_border
-        };
-        let label_color = if error.is_some() {
-            sem.error
-        } else if focused {
-            sem.primary
-        } else {
-            sem.text_secondary
-        };
-        let helper = error
-            .clone()
-            .unwrap_or_else(|| format!("{count}/{BIO_MAX} characters"));
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(notched(
-                div()
-                    .w_full()
-                    .rounded(px(4.))
-                    .border_1()
-                    .when(focused || error.is_some(), |frame| frame.border_2())
-                    .border_color(border)
-                    .px(px(10.))
-                    .pt(px(14.))
-                    .pb(px(10.))
-                    .child(
-                        Textarea::new(&self.bio)
-                            .with_size(gpui_kit::component::Size::XSmall)
-                            .text_size(px(16.))
-                            .appearance(false)
-                            .bordered(false)
-                            .disabled(self.is_busy())
-                            .aria_label("About Me")
-                            .accessibility_id("profile-bio-input"),
-                    ),
-                floating_label("About Me".into(), false, true, label_color, sem.paper),
-            ))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pt(px(3.))
-                    .text_color(if error.is_some() {
-                        sem.error
-                    } else {
-                        sem.text_secondary
-                    })
-                    .child(text(Variant::Caption, helper)),
-            )
+    fn bio_field(&self, error: Option<String>, count: usize, _: &Window, _: &App) -> TextField {
+        let invalid = error.is_some();
+        let helper = error.unwrap_or_else(|| format!("{count}/{BIO_MAX} characters"));
+        TextField::multiline("profile-bio-input", &self.bio, "About Me")
+            .helper(helper)
+            .error(invalid)
+            .disabled(self.is_busy())
     }
 
     fn progress(&self, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -528,9 +479,17 @@ impl ProfileEditForm {
                         .child(text(Variant::Caption, label.clone()).min_w_0().truncate())
                         .child(text(Variant::Caption, format!("{percent:.0}%")).flex_shrink_0()),
                 )
-                .child(div().w_full().rounded(px(2.)).overflow_hidden().child(
-                    LinearProgress::new("profile-upload-bar", Some(percent), label),
-                )),
+                .child(
+                    div()
+                        .w_full()
+                        .rounded(px(RADIUS_FULL))
+                        .overflow_hidden()
+                        .child(LinearProgress::new(
+                            "profile-upload-bar",
+                            Some(percent),
+                            label,
+                        )),
+                ),
         )
     }
 }
@@ -696,16 +655,15 @@ impl Render for ProfileEditForm {
                     .p(spacing(if phone { 2. } else { 3. }))
                     .child(div().mb(spacing(3.)).child(back))
                     .child(
-                        Paper::new()
-                            .radius(8.)
+                        div()
                             .w_full()
-                            .p(spacing(if phone { 2. } else { 4. }))
+                            .pb(if phone { spacing(4.) } else { spacing(6.) })
                             .flex()
                             .flex_col()
                             .child(
                                 text(Variant::H5, "Edit Profile")
                                     .font_weight(FontWeight(600.))
-                                    .mb(spacing(2.)),
+                                    .mb(spacing(3.)),
                             )
                             .child(body),
                     ),

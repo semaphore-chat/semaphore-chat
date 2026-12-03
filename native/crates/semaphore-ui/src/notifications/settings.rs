@@ -4,11 +4,16 @@
 
 use super::menu::level_label;
 use super::{NotificationSettingsSection, SettingsEvent};
-use crate::kit::{Button, ButtonSize, Radio, Skeleton, Switch, TextField, Variant, spacing, text};
-use crate::panel::common::{design_icon, error_block, icon_button};
+use crate::kit::{
+    Button, ButtonSize, Radio, SelectField, Skeleton, Switch, TextField, Variant, select_state,
+    spacing, text,
+};
+use crate::panel::common::error_block;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::SelectEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -16,6 +21,13 @@ use semaphore_core::model::{
     NotifyLevel, NotifySound,
 };
 use semaphore_design::Icon as DesignIcon;
+
+/// The sounds offered, as the web's `SOUND_OPTIONS`.
+const SOUNDS: [(NotifySound, &str); 3] = [
+    (NotifySound::Default, "Default"),
+    (NotifySound::Mention, "Mention"),
+    (NotifySound::Dm, "Direct message"),
+];
 
 /// `HH:mm`, 24-hour, as the server keeps the DND hours.
 pub fn valid_time(value: &str) -> bool {
@@ -154,6 +166,15 @@ impl NotificationSettingsSection {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let start = cx.new(|cx| InputState::new(window, cx));
         let end = cx.new(|cx| InputState::new(window, cx));
+        let sound = select_state(
+            SOUNDS
+                .iter()
+                .map(|(_, label)| SharedString::from(*label))
+                .collect(),
+            Some(0),
+            window,
+            cx,
+        );
         let subscriptions = vec![
             cx.subscribe_in(&start, window, |section, field, event, _, cx| {
                 section.on_time(true, field, event, cx)
@@ -161,12 +182,21 @@ impl NotificationSettingsSection {
             cx.subscribe_in(&end, window, |section, field, event, _, cx| {
                 section.on_time(false, field, event, cx)
             }),
+            cx.subscribe_in(&sound, window, |section, _, event, _, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                if let Some((value, _)) = SOUNDS.iter().find(|(_, name)| *name == label.as_ref()) {
+                    section.edit(cx, |draft| draft.sound = *value);
+                }
+            }),
         ];
         Self {
             form: SettingsForm::default(),
             state: LoadState::Loading,
             start,
             end,
+            sound,
             saving: false,
             local_timezone: None,
             _subscriptions: subscriptions,
@@ -235,6 +265,13 @@ impl NotificationSettingsSection {
             .update(cx, |field, cx| field.set_value(start, window, cx));
         self.end
             .update(cx, |field, cx| field.set_value(end, window, cx));
+        let sound = SOUNDS
+            .iter()
+            .position(|(value, _)| *value == self.form.draft.sound)
+            .map(|index| IndexPath::default().row(index));
+        self.sound.update(cx, |select, cx| {
+            select.set_selected_index(sound, window, cx)
+        });
     }
 
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
@@ -268,36 +305,11 @@ fn switch_row(switch: Switch, label: &'static str, caption: &'static str, cx: &A
     )
 }
 
-fn section_title(title: &'static str, caption: Option<&'static str>, cx: &App) -> Div {
-    let sem = cx.sem();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(text(Variant::Subtitle2, title).text_color(sem.text_primary))
-        .children(
-            caption.map(|caption| text(Variant::Caption, caption).text_color(sem.text_secondary)),
-        )
-}
-
 impl Render for NotificationSettingsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let view = cx.weak_entity();
-        let heading = div()
-            .flex()
-            .items_center()
-            .gap(spacing(1.))
-            .pb(spacing(2.))
-            .mb(spacing(1.))
-            .border_b_1()
-            .border_color(sem.divider)
-            .child(design_icon(
-                DesignIcon::Notifications,
-                24.,
-                sem.text_primary,
-            ))
-            .child(text(Variant::H6, "Notification Settings").text_color(sem.text_primary));
+        let heading = text(Variant::H6, "Notifications").text_color(sem.text_primary);
         let body: AnyElement =
             match &self.state {
                 LoadState::Loading => div()
@@ -338,7 +350,7 @@ impl Render for NotificationSettingsSection {
                 .gap(spacing(1.))
                 .border_t_1()
                 .border_color(sem.divider)
-                .bg(sem.background_default)
+                .bg(sem.paper)
                 .child(
                     text(
                         Variant::Body2,
@@ -387,7 +399,7 @@ impl Render for NotificationSettingsSection {
             .id("notification-settings")
             .test_support()
             .role(Role::Region)
-            .aria_label("Notification Settings")
+            .aria_label("Notifications")
             .size_full()
             .flex()
             .flex_col()
@@ -398,6 +410,9 @@ impl Render for NotificationSettingsSection {
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(spacing(3.))
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(2.))
                     .child(heading)
                     .child(body),
             )
@@ -422,236 +437,180 @@ impl NotificationSettingsSection {
                         .ok();
                 })
         };
-        let sound = |id: &'static str, label: &'static str, value: NotifySound| {
+        let level = |id: &'static str, value: NotifyLevel, caption: &'static str| {
             let view = view.clone();
-            Radio::new(id, label, draft.sound == value)
-                .disabled(!draft.play_sound)
+            Radio::new(id, level_label(value), draft.default_level == value)
+                .description(caption)
                 .on_select(move |_, cx| {
                     view.update(cx, |section, cx| {
-                        section.edit(cx, |draft| draft.sound = value)
+                        section.edit(cx, |draft| draft.default_level = value)
                     })
                     .ok();
                 })
         };
-        let level = |id: &'static str, value: NotifyLevel, caption: &'static str| {
-            let view = view.clone();
+        let preview = Button::new("notification-sound-preview", "Play")
+            .soft()
+            .size(ButtonSize::Sm)
+            .start_icon(DesignIcon::PlayArrow)
+            .disabled(!draft.play_sound)
+            .on_click(cx.listener(move |section, _, _, cx| {
+                cx.emit(SettingsEvent::PreviewSound(section.form.draft.sound));
+            }));
+        let group = |title: &'static str, body: Div| {
             div()
+                .w_full()
                 .flex()
                 .flex_col()
-                .child(
-                    Radio::new(id, level_label(value), draft.default_level == value).on_select(
-                        move |_, cx| {
-                            view.update(cx, |section, cx| {
-                                section.edit(cx, |draft| draft.default_level = value)
-                            })
-                            .ok();
-                        },
-                    ),
-                )
-                .child(
-                    text(Variant::Caption, caption)
-                        .pl(px(42.))
-                        .text_color(sem.text_secondary),
-                )
+                .gap(spacing(1.))
+                .child(text(Variant::Subtitle2, title).text_color(sem.text_primary))
+                .child(body)
         };
-        let preview = icon_button(
-            "notification-sound-preview",
-            DesignIcon::PlayArrow,
-            "Test notification sound",
-            false,
-            sem.action_active,
-            cx,
-        )
-        .disabled(!draft.play_sound)
-        .on_click(cx.listener(move |section, _, _, cx| {
-            cx.emit(SettingsEvent::PreviewSound(section.form.draft.sound));
-        }));
         let error = self.form.error();
-        div()
+        let desktop = div()
             .flex()
             .flex_col()
-            .gap(spacing(2.5))
+            .gap(spacing(2.))
             .child(switch_row(
                 toggle(
                     "notification-desktop",
-                    "Desktop Notifications",
+                    "Desktop notifications",
                     draft.desktop_enabled,
                     |d, on| d.desktop_enabled = on,
                 ),
-                "Desktop Notifications",
-                "Show desktop notifications for new messages and mentions",
+                "Desktop notifications",
+                "Show notifications for new messages and mentions.",
                 cx,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(1.))
-                    .child(switch_row(
-                        toggle(
-                            "notification-sound",
-                            "Notification Sounds",
-                            draft.play_sound,
-                            |d, on| d.play_sound = on,
-                        ),
-                        "Notification Sounds",
-                        "Play a sound when you receive a notification",
-                        cx,
-                    ))
+            .child(switch_row(
+                toggle(
+                    "notification-dms",
+                    "Direct messages",
+                    draft.dm_notifications,
+                    |d, on| d.dm_notifications = on,
+                ),
+                "Direct messages",
+                "Get notified for every direct message.",
+                cx,
+            ));
+        let channels = div()
+            .flex()
+            .flex_col()
+            .gap(spacing(1.))
+            .child(level(
+                "notification-level-all",
+                NotifyLevel::All,
+                "Get notified for every message in channels.",
+            ))
+            .child(level(
+                "notification-level-mentions",
+                NotifyLevel::Mentions,
+                "Only get notified when someone mentions you.",
+            ))
+            .child(level(
+                "notification-level-muted",
+                NotifyLevel::Muted,
+                "No channel notifications. You can still choose per channel.",
+            ));
+        let sound = div()
+            .flex()
+            .flex_col()
+            .gap(spacing(2.))
+            .child(switch_row(
+                toggle(
+                    "notification-sound",
+                    "Notification sounds",
+                    draft.play_sound,
+                    |d, on| d.play_sound = on,
+                ),
+                "Notification sounds",
+                "Play a sound when a notification arrives.",
+                cx,
+            ))
+            .when(draft.play_sound, |column| {
+                column.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_end()
+                        .gap(spacing(2.))
+                        .child(div().w(px(220.)).child(SelectField::new(
+                            "notification-sound-type",
+                            &self.sound,
+                            "Sound",
+                        )))
+                        .child(preview),
+                )
+            });
+        let dnd = div()
+            .flex()
+            .flex_col()
+            .gap(spacing(2.))
+            .child(switch_row(
+                toggle("notification-dnd", "Do Not Disturb", draft.dnd, |d, on| {
+                    d.dnd = on
+                }),
+                "Do Not Disturb",
+                "No notifications between these times, in this device's time zone.",
+                cx,
+            ))
+            .when(draft.dnd, |column| {
+                column
                     .child(
                         div()
-                            .pl(px(62.))
                             .flex()
-                            .flex_col()
-                            .gap(px(2.))
+                            .flex_wrap()
+                            .gap(spacing(2.))
                             .child(
-                                text(Variant::Body2, "Sound Type").text_color(sem.text_secondary),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(spacing(1.))
-                                    .child(sound(
-                                        "notification-sound-default",
-                                        "Default",
-                                        NotifySound::Default,
-                                    ))
-                                    .child(sound(
-                                        "notification-sound-mention",
-                                        "Mention",
-                                        NotifySound::Mention,
-                                    ))
-                                    .child(sound(
-                                        "notification-sound-dm",
-                                        "Direct Message",
-                                        NotifySound::Dm,
-                                    ))
-                                    .child(preview),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(1.))
-                    .child(switch_row(
-                        toggle("notification-dnd", "Do Not Disturb", draft.dnd, |d, on| {
-                            d.dnd = on
-                        }),
-                        "Do Not Disturb",
-                        "Suppress notifications during specific hours",
-                        cx,
-                    ))
-                    .when(draft.dnd, |dnd| {
-                        dnd.child(
-                            div()
-                                .pl(px(62.))
-                                .flex()
-                                .flex_wrap()
-                                .gap(spacing(2.))
-                                .child(
-                                    div().w(px(140.)).child(
-                                        TextField::new(
-                                            "notification-dnd-start",
-                                            &self.start,
-                                            "Start Time",
-                                        )
+                                div().w(px(140.)).child(
+                                    TextField::new("notification-dnd-start", &self.start, "From")
                                         .placeholder("22:00")
                                         .error(
                                             error == Some(SettingsError::BadTime)
                                                 && !valid_time(time_text(&draft.dnd_start))
                                                 && draft.dnd_start.is_some(),
                                         ),
-                                    ),
-                                )
-                                .child(
-                                    div().w(px(140.)).child(
-                                        TextField::new(
-                                            "notification-dnd-end",
-                                            &self.end,
-                                            "End Time",
-                                        )
+                                ),
+                            )
+                            .child(
+                                div().w(px(140.)).child(
+                                    TextField::new("notification-dnd-end", &self.end, "Until")
                                         .placeholder("08:00")
                                         .error(
                                             error == Some(SettingsError::BadTime)
                                                 && !valid_time(time_text(&draft.dnd_end))
                                                 && draft.dnd_end.is_some(),
                                         ),
-                                    ),
                                 ),
-                        )
-                        .child(
-                            text(
-                                Variant::Caption,
-                                if draft.dnd_start.is_none() && draft.dnd_end.is_none() {
-                                    "No hours set: notifications stay quiet until you turn this off"
-                                } else {
-                                    "Quiet between these times every day"
-                                },
-                            )
-                            .pl(px(62.))
-                            .text_color(sem.text_secondary),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(1.))
-                    .child(section_title(
-                        "Default Channel Notifications",
-                        Some("Choose when to receive notifications from channels"),
-                        cx,
-                    ))
-                    .child(level(
-                        "notification-level-all",
-                        NotifyLevel::All,
-                        "Get notified for every message in channels",
-                    ))
-                    .child(level(
-                        "notification-level-mentions",
-                        NotifyLevel::Mentions,
-                        "Only get notified when someone mentions you",
-                    ))
-                    .child(level(
-                        "notification-level-muted",
-                        NotifyLevel::Muted,
-                        "No channel notifications (you can override per channel)",
-                    )),
-            )
-            .child(switch_row(
-                toggle(
-                    "notification-dms",
-                    "Direct Message Notifications",
-                    draft.dm_notifications,
-                    |d, on| d.dm_notifications = on,
-                ),
-                "Direct Message Notifications",
-                "Get notified for all direct messages",
-                cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(1.))
-                    .child(section_title("Test Notifications", None, cx))
+                            ),
+                    )
                     .child(
-                        div().child(
-                            Button::new("notification-send-test", "Send Test Notification")
-                                .soft()
-                                .size(ButtonSize::Sm)
-                                .start_icon(DesignIcon::Send)
-                                .disabled(!self.form.saved.desktop_enabled)
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SendTest)),
-                                ),
-                        ),
-                    ),
-            )
+                        text(
+                            Variant::Caption,
+                            if draft.dnd_start.is_none() && draft.dnd_end.is_none() {
+                                "No hours set: notifications stay quiet until you turn this off"
+                            } else {
+                                "Quiet between these times every day"
+                            },
+                        )
+                        .text_color(sem.text_secondary),
+                    )
+            });
+        let test = div().flex().child(
+            Button::new("notification-send-test", "Send a test notification")
+                .soft()
+                .size(ButtonSize::Sm)
+                .start_icon(DesignIcon::Send)
+                .disabled(!self.form.saved.desktop_enabled)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SendTest))),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(spacing(3.))
+            .child(group("Desktop", desktop))
+            .child(group("Channels", channels))
+            .child(group("Sounds", sound))
+            .child(group("Do Not Disturb", dnd))
+            .child(group("Test", test))
     }
 }

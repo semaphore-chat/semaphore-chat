@@ -25,6 +25,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{CAMERA_TEST_TRACK_SID, LoadState, ShareResolution};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use std::sync::Arc;
 
 /// A device select's row: what it says, and the device it picks (`None` = the system default).
@@ -471,8 +472,11 @@ impl Render for VoiceVideoSettings {
             .child(self.share(cx));
         tab_page(
             "voice-settings",
-            DesignIcon::VolumeUp,
-            "Voice & Video",
+            "Voice & video",
+            Some(
+                "Choose your devices, check your microphone and camera, and set how your voice is sent."
+                    .into(),
+            ),
             vec![refresh],
             body,
             cx,
@@ -535,7 +539,7 @@ impl VoiceVideoSettings {
             .items_center()
             .justify_center()
             .gap(spacing(1.))
-            .rounded(px(4.))
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(sem.divider)
             .bg(ground)
@@ -818,7 +822,7 @@ impl VoiceVideoSettings {
                     .h(px(200.))
                     .w_full()
                     .overflow_hidden()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS_MD))
                     .bg(sem.action_selected)
                     .child(surface),
             )
@@ -985,7 +989,7 @@ impl VoiceVideoSettings {
                         .relative()
                         .h(px(8.))
                         .w_full()
-                        .rounded(px(4.))
+                        .rounded(px(RADIUS_FULL))
                         .bg(sem.action_selected)
                         .child(
                             div()
@@ -994,7 +998,7 @@ impl VoiceVideoSettings {
                                 .top_0()
                                 .h_full()
                                 .w(relative(level))
-                                .rounded(px(4.))
+                                .rounded(px(RADIUS_FULL))
                                 .bg(fill),
                         )
                         .children(threshold.map(|threshold| {
