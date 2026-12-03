@@ -1667,7 +1667,7 @@ impl AppRoot {
             this.clone(),
             this.clone(),
         );
-        let (choose, share, cancel) = (this.clone(), this.clone(), this);
+        let (share, cancel) = (this.clone(), this);
         share_dialog(
             model,
             ShareDialogActions {
@@ -1730,16 +1730,6 @@ impl AppRoot {
                         })
                         .ok();
                 }),
-                on_choose_window: Rc::new(move |_, cx| {
-                    choose
-                        .update(cx, |root, cx| {
-                            if let Some(model) = &mut root.share {
-                                model.choose_different_window();
-                            }
-                            root.start_share_from_dialog(cx);
-                        })
-                        .ok();
-                }),
                 on_share: Rc::new(move |_, cx| {
                     share
                         .update(cx, |root, cx| {
@@ -1770,8 +1760,7 @@ impl AppRoot {
         self.update_settings(|s| s.voice.screen_share = settings);
     }
 
-    /// Share: closes the dialog and starts the share the dialog describes. On Wayland, the
-    /// "Choose a different window" choice drops this session's portal restore token first.
+    /// Share: closes the dialog and starts the share the dialog describes.
     fn start_share_from_dialog(&mut self, cx: &mut Context<Self>) {
         if !self.share.as_ref().is_some_and(ShareDialogModel::can_share) {
             return;
@@ -1782,9 +1771,6 @@ impl AppRoot {
         let settings = share_settings_of(&model);
         self.update_settings(|s| s.voice.screen_share = settings);
         if let Some(voice) = &self.voice {
-            if model.is_portal() && model.fresh_portal_pick {
-                semaphore_media_livekit::forget_portal_restore();
-            }
             voice.start_share(model.request());
         }
         cx.notify();

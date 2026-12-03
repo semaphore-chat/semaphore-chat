@@ -202,9 +202,6 @@ pub struct ShareDialogModel {
     /// Whether this build has a system-audio capturer (`LiveKitEngine::can_share_system_audio`).
     pub audio_supported: bool,
     pub mode: ShareMode,
-    /// Wayland: the next Share must ask the portal for a fresh pick instead of reusing this
-    /// session's restore token.
-    pub fresh_portal_pick: bool,
 }
 
 impl ShareDialogModel {
@@ -221,7 +218,6 @@ impl ShareDialogModel {
             audio,
             audio_supported,
             mode,
-            fresh_portal_pick: false,
         }
     }
 
@@ -265,11 +261,6 @@ impl ShareDialogModel {
         matches!(self.mode, ShareMode::Portal)
     }
 
-    /// "Choose a different window": do not hand the portal this session's restore token.
-    pub fn choose_different_window(&mut self) {
-        self.fresh_portal_pick = true;
-    }
-
     /// What to ask core for. A source id comes from the grid; on Wayland the portal's picker
     /// chooses after the request.
     pub fn request(&self) -> ScreenShareRequest {
@@ -297,7 +288,6 @@ pub struct ShareDialogActions {
     pub on_audio: Handler<bool>,
     pub on_tab: Handler<CaptureKind>,
     pub on_select: Handler<String>,
-    pub on_choose_window: Action,
     pub on_share: Action,
     pub on_cancel: Action,
 }
@@ -497,8 +487,8 @@ fn source_grid(
         .child(body)
 }
 
-/// The share dialog, on every platform. Wayland carries the settings and a fresh-pick link; X11
-/// and Windows also carry the screens-and-windows grid.
+/// The share dialog, on every platform. Wayland carries the settings and the notice that its
+/// portal picks next; X11 and Windows also carry the screens-and-windows grid.
 pub fn share_dialog(
     model: &ShareDialogModel,
     actions: ShareDialogActions,
@@ -560,24 +550,9 @@ pub fn share_dialog(
     }
 
     let content = match &model.mode {
-        ShareMode::Portal => {
-            let choose = actions.on_choose_window.clone();
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(SPACE_MD))
-                .child(
-                    text(Variant::Body2, "You'll choose a window or screen next.")
-                        .text_color(muted),
-                )
-                .child(
-                    Button::new("share-choose-window", "Choose a different window")
-                        .text()
-                        .on_click(move |_, window, cx| choose(window, cx)),
-                )
-                .into_any_element()
-        }
+        ShareMode::Portal => div()
+            .child(text(Variant::Body2, "You'll choose a window or screen next.").text_color(muted))
+            .into_any_element(),
         ShareMode::Listed(picker) => div()
             .flex()
             .flex_col()
@@ -700,7 +675,6 @@ mod tests {
         assert_eq!(model.resolution, ShareResolutionChoice::P1080);
         assert_eq!(model.fps, 30);
         assert!(model.audio);
-        assert!(!model.fresh_portal_pick);
         assert!(model.can_share());
         let request = model.request();
         assert_eq!(request.resolution, ShareResolution::P1080);
@@ -767,21 +741,5 @@ mod tests {
         assert!(!model.is_portal());
         assert!(!model.can_share());
         assert_eq!(model.source_id(), None);
-    }
-
-    #[test]
-    fn choosing_a_different_window_resets_the_reused_pick() {
-        let mut model = portal(ShareResolution::P1080, 30, true, true);
-        assert!(!model.fresh_portal_pick, "the session's token is reused");
-        model.choose_different_window();
-        assert!(
-            model.fresh_portal_pick,
-            "the next share asks the portal again"
-        );
-        let reopened = portal(ShareResolution::P1080, 30, true, true);
-        assert!(
-            !reopened.fresh_portal_pick,
-            "a new dialog reuses the session's token again"
-        );
     }
 }

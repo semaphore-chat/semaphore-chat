@@ -361,7 +361,6 @@ impl Render for ShareStory {
             on_audio: Rc::new(|_, _, _| {}),
             on_tab: Rc::new(|_, _, _| {}),
             on_select: Rc::new(|_, _, _| {}),
-            on_choose_window: Rc::new(|_, _| {}),
             on_share: Rc::new(|_, _| {}),
             on_cancel: Rc::new(|_, _| {}),
         };
