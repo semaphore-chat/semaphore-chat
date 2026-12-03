@@ -12,9 +12,9 @@ use crate::theme::color::{blend, hsla_of};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{
-    AVATAR_MD, BORDER_FOCUS, BORDER_HAIRLINE, BORDER_SELECTED, ICON_XS, RADIUS_FULL, RADIUS_MD,
-    SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS, STATE_DISABLED, STATE_HOVER, STATE_HOVER_ON_FILL,
-    STATE_PRESSED, TEXT_BODY, TEXT_NAME, TEXT_SMALL,
+    BORDER_FOCUS, BORDER_HAIRLINE, BORDER_SELECTED, ICON_XS, LAYOUT_MESSAGE_GUTTER, RADIUS_FULL,
+    RADIUS_MD, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS, STATE_DISABLED, STATE_HOVER,
+    STATE_HOVER_ON_FILL, STATE_PRESSED, TEXT_BODY, TEXT_NAME, TEXT_SMALL,
 };
 use semaphore_design::{LoungeIcon, Rgba};
 use std::cell::Cell;
@@ -419,11 +419,15 @@ impl RenderOnce for MessageRow {
                 .image(self.avatar.clone())
                 .colour(self.avatar_colour)
         };
+        // Wide enough for the longest gutter time ("12:59 PM" at `TEXT_SMALL`) plus a little slack.
+        // The avatar is centred in the same column on header rows, so both stay aligned.
         let gutter = div()
+            .id(child_id(&self.id, "gutter"))
+            .test_support()
             .flex_none()
-            .w(px(AVATAR_MD))
+            .w(px(LAYOUT_MESSAGE_GUTTER))
             .flex()
-            .justify_end()
+            .justify_center()
             .child(if self.continued {
                 // Centred on the first body line.
                 div()

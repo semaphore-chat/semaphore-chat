@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_design::Icon as I;
+use semaphore_design::lounge::LAYOUT_MESSAGE_GUTTER;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -159,6 +160,52 @@ fn a_continued_row_is_shorter_than_a_first_one(cx: &mut TestAppContext) {
         let first = window.find("first").bounds().size.height;
         let next = window.find("next").bounds().size.height;
         assert!(next < first, "continued {next:?} vs first {first:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn a_continued_rows_time_fits_in_the_gutter(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| {
+        div()
+            .w(px(640.))
+            .child(
+                MessageRow::new("wide", "aiko", "12:59 PM")
+                    .continued(true)
+                    .time_label("Monday 16 November 2026, 12:59 PM")
+                    .body(words("b1", "hello")),
+            )
+            .child(
+                MessageRow::new("day", "aiko", "23:59")
+                    .continued(true)
+                    .time_label("Monday 16 November 2026, 23:59")
+                    .body(words("b2", "hello")),
+            )
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        for row in ["wide", "day"] {
+            let gutter = ElementId::NamedChild(std::sync::Arc::new(row.into()), "gutter".into());
+            let time = ElementId::NamedChild(std::sync::Arc::new(row.into()), "time".into());
+            let gutter = window.find(gutter).bounds();
+            let time = window.find(time).bounds();
+            assert_eq!(
+                gutter.size.width,
+                px(LAYOUT_MESSAGE_GUTTER),
+                "{row}: the column is the message gutter token"
+            );
+            assert!(
+                time.size.width <= gutter.size.width
+                    && time.origin.x >= gutter.origin.x
+                    && time.origin.x + time.size.width <= gutter.origin.x + gutter.size.width,
+                "{row}: the time {time:?} spills out of the gutter {gutter:?}"
+            );
+            let time_center = time.origin.x + time.size.width * 0.5;
+            let gutter_center = gutter.origin.x + gutter.size.width * 0.5;
+            assert!(
+                (time_center - gutter_center).abs() <= px(1.),
+                "{row}: the time {time:?} is not centred in the gutter {gutter:?}"
+            );
+        }
     });
 }
 
