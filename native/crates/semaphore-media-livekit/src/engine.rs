@@ -621,6 +621,12 @@ impl LiveKitEngine {
         }
     }
 
+    /// Whether this build can capture the system's audio: what decides if the share dialog offers
+    /// its "Share audio" switch.
+    pub fn can_share_system_audio(&self) -> bool {
+        self.inner.system_audio_capture.is_some()
+    }
+
     /// Starts capturing system audio (everything but our own call) and publishes it as the screen
     /// share's audio track, in stereo with no voice processing, as the web client does. Works
     /// before or during a call; a rejoin republishes it.

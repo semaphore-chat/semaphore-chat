@@ -34,6 +34,43 @@ pub fn uses_portal() -> bool {
         && std::env::var("XDG_SESSION_TYPE").is_ok_and(|session| session == "wayland")
 }
 
+/// The source id whose portal restore token this app session may reuse. libwebrtc keeps the
+/// tokens themselves in process memory, keyed by the id its earlier capturer reported; selecting
+/// that id again on a new capturer makes it take the token and skip the portal's dialog. Nothing
+/// is written to disk.
+#[derive(Debug, Default)]
+struct PortalRestore {
+    source_id: Option<u64>,
+}
+
+impl PortalRestore {
+    fn reusable(&self) -> Option<u64> {
+        self.source_id
+    }
+
+    fn remember(&mut self, source_id: u64) {
+        self.source_id = Some(source_id);
+    }
+
+    fn forget(&mut self) {
+        self.source_id = None;
+    }
+}
+
+static PORTAL_RESTORE: Mutex<PortalRestore> = Mutex::new(PortalRestore { source_id: None });
+
+fn portal_restore() -> std::sync::MutexGuard<'static, PortalRestore> {
+    PORTAL_RESTORE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The "Choose a different window" link: the next share asks the portal for a fresh pick rather
+/// than offering this session's restore token.
+pub fn forget_portal_restore() {
+    portal_restore().forget();
+}
+
 #[derive(Default)]
 pub struct PlatformVideoSources;
 
@@ -163,6 +200,18 @@ fn run_screen(
         let _ = ready.send(Err("screen capture isn't available here".into()));
         return;
     };
+    if matches!(source.kind, ScreenKind::Portal) {
+        // The portal's own capturer reports a synthetic id; libwebrtc stores the restore token
+        // from a successful pick under that id. Selecting the previous one offers the token
+        // again, so the portal can skip its dialog.
+        let previous = portal_restore().reusable();
+        if let Some(previous) = previous {
+            let _ = capturer.select_source(previous);
+        }
+        if let Some(own) = capturer.get_source_list().first().map(|source| source.id()) {
+            portal_restore().remember(own);
+        }
+    }
     let selected = match wanted {
         None => None,
         Some(id) => match capturer
@@ -421,6 +470,22 @@ mod tests {
             format,
             interlaced: false,
         }
+    }
+
+    #[test]
+    fn a_portal_pick_is_reused_until_it_is_forgotten() {
+        let mut restore = PortalRestore::default();
+        assert_eq!(
+            restore.reusable(),
+            None,
+            "nothing to reuse on the first share"
+        );
+        restore.remember(7);
+        assert_eq!(restore.reusable(), Some(7));
+        restore.remember(9);
+        assert_eq!(restore.reusable(), Some(9), "the latest pick's id wins");
+        restore.forget();
+        assert_eq!(restore.reusable(), None, "a different window asks afresh");
     }
 
     #[test]

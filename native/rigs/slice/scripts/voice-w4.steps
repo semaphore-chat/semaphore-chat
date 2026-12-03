@@ -211,8 +211,8 @@ wait core requests LivekitController_muteParticipant >= 1
 # 7. A screen share starts the replay buffer: the Capture button and the recording dot.
 click voice-share
 wait core label "Screen 1"
-click picker-source-screen-1
-click picker-share
+click share-source-screen-1
+click share-confirm
 wait core voice screen on within 15
 wait core replay recording within 20
 wait core element voice-capture

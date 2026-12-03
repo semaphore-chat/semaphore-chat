@@ -8,16 +8,15 @@
 //! - The stage's buttons come back here as a `VoiceController`.
 
 use crate::runtime::{Activity, Exec};
-use crate::settings::ShareSettings;
 use semaphore_core::Core;
-use semaphore_core::model::{LocalShare, VideoDemand};
+use semaphore_core::model::{LocalShare, ScreenShareRequest, VideoDemand};
 use semaphore_core::platform::{CaptureSource, CoreError, PickerKind, ScreenCapture};
 use semaphore_media_livekit::audio::AudioDevices;
 use semaphore_media_livekit::{LiveKitEngine, TokenSource, VideoFrameRef, VideoSink};
 use semaphore_ui::voice::{TileDemand, VideoFrames, VoiceController};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 /// How often the server hears this client is still in its call. Its presence TTL is 90 s.
@@ -147,9 +146,9 @@ pub enum VoiceRequest {
     OpenMore,
     /// B11: the call bar's room name: the call view.
     OpenCallView,
-    /// Our own picker (X11, Windows): open it, loading, while the sources are listed.
-    OpenPicker,
-    /// The sources for the picker, or why they couldn't be listed.
+    /// The share dialog: the portal's pick, or our grid while the sources are listed.
+    OpenShareDialog(PickerKind),
+    /// The sources for the grid, or why they couldn't be listed.
     PickerSources(Result<Vec<CaptureSource>, String>),
 }
 
@@ -161,8 +160,6 @@ pub struct AppVoice {
     pub exec: Exec,
     /// Who picks what to share: the system's portal, or our picker over this list.
     pub screens: Arc<dyn ScreenCapture>,
-    /// The saved resolution, frame rate and audio switch for screen shares.
-    pub share_settings: Mutex<ShareSettings>,
     pub requests: async_channel::Sender<VoiceRequest>,
     /// The voice-activity threshold last handed to the engine, which doesn't report it back.
     pub vad_applied: std::sync::atomic::AtomicU8,
@@ -198,33 +195,15 @@ impl AppVoice {
         self.engine.set_vad_threshold(threshold);
         self.vad_applied
             .store(threshold, std::sync::atomic::Ordering::Relaxed);
-        *self
-            .share_settings
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = voice.screen_share;
     }
 
     pub fn devices(&self) -> AudioDevices {
         self.engine.devices()
     }
 
-    pub fn share_settings(&self) -> ShareSettings {
-        *self
-            .share_settings
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-    }
-
-    pub fn set_share_settings(&self, settings: ShareSettings) {
-        *self
-            .share_settings
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = settings;
-    }
-
-    /// Starts a share of this source (`None`: the system's picker chooses), with the saved settings.
-    pub fn start_share(&self, source_id: Option<String>) {
-        let request = self.share_settings().request(source_id);
+    /// Starts the share the dialog described: source (`None` on Wayland, where the portal
+    /// chooses), box, frame rate and audio.
+    pub fn start_share(&self, request: ScreenShareRequest) {
         let core = self.core.clone();
         self.exec.fire(async move {
             if let Err(error) = core.start_screen_share(request).await {
@@ -334,7 +313,8 @@ impl VoiceController for AppVoice {
         });
     }
 
-    /// On: stop. Off or failed: the portal straight away on Wayland, our picker elsewhere.
+    /// On: stop. Off or failed: the share dialog on every platform, which then either lists our
+    /// sources or hands over to the portal.
     fn toggle_screen_share(&self) {
         match self.core.voice().local.screen {
             LocalShare::On => {
@@ -345,13 +325,13 @@ impl VoiceController for AppVoice {
             }
             // The bar doesn't offer this, but a stale click mustn't start a second share.
             LocalShare::Starting => {}
-            LocalShare::Off | LocalShare::Failed { .. } => match self.screens.picker() {
-                PickerKind::System => self.start_share(None),
-                PickerKind::Listed => {
-                    let _ = self.requests.try_send(VoiceRequest::OpenPicker);
+            LocalShare::Off | LocalShare::Failed { .. } => {
+                let kind = self.screens.picker();
+                let _ = self.requests.try_send(VoiceRequest::OpenShareDialog(kind));
+                if kind == PickerKind::Listed {
                     self.list_sources();
                 }
-            },
+            }
         }
     }
 }

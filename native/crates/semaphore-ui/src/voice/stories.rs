@@ -3,14 +3,19 @@
 
 use super::frames::VideoFrames;
 use super::model::{NoController, PttState, QualityLevel, VoiceStageModel};
-use super::picker::{PickerActions, PickerModel, PickerSource, source_picker, thumbnail_image};
+use super::picker::{
+    PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, thumbnail_image,
+};
 use super::stage::VoiceStage;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use gpui_kit::*;
 use semaphore_core::model::{
-    LocalMediaView, LocalShare, ParticipantView, UserView, VideoTrackView, VoiceStatus, VoiceView,
+    LocalMediaView, LocalShare, ParticipantView, ShareResolution, UserView, VideoTrackView,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CaptureKind, Thumbnail};
+use semaphore_design::{Intensity, Mode};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -342,62 +347,180 @@ fn picker_sources() -> Vec<PickerSource> {
     sources
 }
 
-/// The picker over a call, as the app shows it.
-struct PickerStory {
+/// The share dialog over a call, as the app shows it.
+struct ShareStory {
     stage: AnyView,
-    picker: PickerModel,
+    share: ShareDialogModel,
 }
 
-impl Render for PickerStory {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let actions = PickerActions {
+impl Render for ShareStory {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions = ShareDialogActions {
+            on_resolution: Rc::new(|_, _, _| {}),
+            on_fps: Rc::new(|_, _, _| {}),
+            on_audio: Rc::new(|_, _, _| {}),
             on_tab: Rc::new(|_, _, _| {}),
             on_select: Rc::new(|_, _, _| {}),
-            on_share: Rc::new(|_, _, _| {}),
+            on_choose_window: Rc::new(|_, _| {}),
+            on_share: Rc::new(|_, _| {}),
             on_cancel: Rc::new(|_, _| {}),
         };
         div()
             .size_full()
             .relative()
             .child(self.stage.clone())
-            .child(source_picker(&self.picker, actions))
+            .child(super::picker::share_dialog(
+                &self.share,
+                actions,
+                window,
+                cx,
+            ))
     }
 }
 
-fn picker_story(picker: PickerModel, window: &mut Window, cx: &mut App) -> AnyView {
+fn share_story(share: ShareDialogModel, window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(cameras(4));
     m.voice.local.screen = LocalShare::Starting;
     let stage = stage(m, window, cx);
-    cx.new(|_| PickerStory { stage, picker }).into()
+    cx.new(|_| ShareStory { stage, share }).into()
+}
+
+fn grid_share(tab: Option<CaptureKind>, selected: Option<&str>) -> ShareDialogModel {
+    let mut picker = PickerModel::ready(picker_sources());
+    if let Some(tab) = tab {
+        picker.set_tab(tab);
+    }
+    if let Some(id) = selected {
+        picker.select(id);
+    }
+    ShareDialogModel::new(
+        ShareResolution::P1080,
+        30,
+        true,
+        true,
+        ShareMode::Listed(picker),
+    )
+}
+
+fn portal_share(audio_supported: bool) -> ShareDialogModel {
+    ShareDialogModel::new(
+        ShareResolution::P1080,
+        30,
+        audio_supported,
+        audio_supported,
+        ShareMode::Portal,
+    )
 }
 
 fn picker(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    let mut picker = PickerModel::ready(picker_sources());
-    picker.select("screen-1");
-    picker_story(picker, window, cx)
+    share_story(grid_share(None, Some("screen-1")), window, cx)
 }
 
 fn picker_windows(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    let mut picker = PickerModel::ready(picker_sources());
-    picker.set_tab(CaptureKind::Window);
-    picker.select("window-2");
-    picker_story(picker, window, cx)
-}
-
-fn picker_loading(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    picker_story(PickerModel::loading(), window, cx)
-}
-
-fn picker_empty(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    picker_story(PickerModel::ready(Vec::new()), window, cx)
-}
-
-fn picker_error(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    picker_story(
-        PickerModel::failed("the X server refused the connection".into()),
+    share_story(
+        grid_share(Some(CaptureKind::Window), Some("window-2")),
         window,
         cx,
     )
+}
+
+fn picker_loading(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(
+        ShareDialogModel::new(
+            ShareResolution::P1080,
+            30,
+            true,
+            true,
+            ShareMode::Listed(PickerModel::loading()),
+        ),
+        window,
+        cx,
+    )
+}
+
+fn picker_empty(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(
+        ShareDialogModel::new(
+            ShareResolution::P1080,
+            30,
+            true,
+            true,
+            ShareMode::Listed(PickerModel::ready(Vec::new())),
+        ),
+        window,
+        cx,
+    )
+}
+
+fn picker_error(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(
+        ShareDialogModel::new(
+            ShareResolution::P1080,
+            30,
+            true,
+            true,
+            ShareMode::Listed(PickerModel::failed(
+                "the X server refused the connection".into(),
+            )),
+        ),
+        window,
+        cx,
+    )
+}
+
+fn share_dialog(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(portal_share(true), window, cx)
+}
+
+fn share_dialog_no_audio(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(portal_share(false), window, cx)
+}
+
+fn share_dialog_grid(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(grid_share(None, None), window, cx)
+}
+
+fn share_dialog_grid_selected(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(
+        grid_share(Some(CaptureKind::Window), Some("window-2")),
+        window,
+        cx,
+    )
+}
+
+fn light(cx: &mut App) {
+    theme::apply(
+        ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal),
+        cx,
+    );
+}
+
+fn share_dialog_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    share_story(portal_share(true), window, cx)
+}
+
+fn share_dialog_grid_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    share_story(grid_share(None, None), window, cx)
+}
+
+fn share_dialog_grid_selected_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    share_story(
+        grid_share(Some(CaptureKind::Window), Some("window-2")),
+        window,
+        cx,
+    )
+}
+
+fn self_preview(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(own_share(LocalShare::On), window, cx)
+}
+
+fn self_preview_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    stage(own_share(LocalShare::On), window, cx)
 }
 
 fn deafened(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -496,6 +619,21 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-picker-loading", picker_loading),
         Story::new("voice-picker-empty", picker_empty),
         Story::new("voice-picker-error", picker_error),
+        Story::new("voice-share-dialog", share_dialog),
+        Story::new("voice-share-dialog-no-audio", share_dialog_no_audio),
+        Story::new("voice-share-dialog-grid", share_dialog_grid),
+        Story::new(
+            "voice-share-dialog-grid-selected",
+            share_dialog_grid_selected,
+        ),
+        Story::new("voice-share-dialog-light", share_dialog_light),
+        Story::new("voice-share-dialog-grid-light", share_dialog_grid_light),
+        Story::new(
+            "voice-share-dialog-grid-selected-light",
+            share_dialog_grid_selected_light,
+        ),
+        Story::new("voice-self-preview", self_preview),
+        Story::new("voice-self-preview-light", self_preview_light),
         Story::new("voice-reconnecting", reconnecting),
         Story::new("voice-screen-share", screen_share),
         Story::new("voice-ptt-held", ptt_held),

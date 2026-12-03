@@ -21,7 +21,7 @@ pub use input_test::InputTest;
 pub use video::local::{
     Capturing, NoVideoSources, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources,
 };
-pub use video::platform::{DesktopScreenCapture, PlatformVideoSources};
+pub use video::platform::{DesktopScreenCapture, PlatformVideoSources, forget_portal_restore};
 pub use video::publish;
 pub use video::{TrackVideoStats, VideoDemand, layer_for};
 
