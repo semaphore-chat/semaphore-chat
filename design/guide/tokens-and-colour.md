@@ -121,6 +121,7 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |Token|px|Use it for|
 |---|---|---|
 |gutter|8|The gap between islands and the padding around the screen|
+|messageGutter|62|Width of the avatar column in a message row: wide enough for "12:59 PM" at `text.small`|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
 |dock|60|Height of the dock, the rounded bar of pinned communities|

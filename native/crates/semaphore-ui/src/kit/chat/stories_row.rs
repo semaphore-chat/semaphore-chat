@@ -332,6 +332,58 @@ fn toolbar_story(
         .into()
 }
 
+/// A continued row with focus, so its gutter time shows: the longest 12-hour time fits the column,
+/// and the avatar above stays centred in the same one.
+struct GutterRows {
+    handle: FocusHandle,
+}
+
+impl GutterRows {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let handle = cx.focus_handle();
+        window.focus(&handle, cx);
+        Self { handle }
+    }
+}
+
+impl Render for GutterRows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = |id: &'static str, continued: bool, body: &'static str| {
+            MessageRow::new(id, "aiko", "12:59 PM")
+                .avatar_colour(colour(0xff8fb8))
+                .continued(continued)
+                .body(text(id, body))
+        };
+        div()
+            .id("gutter-story")
+            .size_full()
+            .bg(cx.sem().role.ground)
+            .text_color(cx.sem().role.text)
+            .p(px(LAYOUT_GUTTER))
+            .child(chat_column(
+                "gutter-rows",
+                640.,
+                vec![
+                    row("g1", false, "the first of a group: avatar and name")
+                        .on_open_author(|_, _| {})
+                        .into_any_element(),
+                    row(
+                        "g2",
+                        true,
+                        "a continued row, focused: its time sits in the avatar gutter",
+                    )
+                    .focus(RowFocus {
+                        handle: self.handle.clone(),
+                        tab_stop: true,
+                    })
+                    .into_any_element(),
+                    row("g3", true, "a continued row at rest: the time is hidden")
+                        .into_any_element(),
+                ],
+            ))
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // ChatPane
 
@@ -711,6 +763,10 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("kit-message-row-actions-light", |_, window, cx| {
             toolbar_story(Light, 2, false, window, cx)
+        }),
+        Story::new("kit-message-row-gutter-time", |_, window, cx| {
+            theme::apply(Palette::Dark.input(), cx);
+            cx.new(|cx| GutterRows::new(window, cx)).into()
         }),
         Story::new("kit-message-row-toolbar-tab-order", |_, window, cx| {
             toolbar_story(Dark, 3, true, window, cx)

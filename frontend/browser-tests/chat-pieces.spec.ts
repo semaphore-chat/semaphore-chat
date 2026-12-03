@@ -100,6 +100,25 @@ test('row toolbar and continued time: hidden at rest, shown on hover and on keyb
   await expect.poll(() => revealOpacity(page, 1)).toBe('1');
 });
 
+test("a continued row's gutter time fits inside the gutter, centred, on one line", async ({ page }) => {
+  await openStory(page, 'kit-message-row--gutter-time', DESKTOP);
+  const measured = await page.evaluate(() => {
+    const time = document.querySelector('[data-reveal]') as HTMLElement;
+    const gutter = time.parentElement as HTMLElement;
+    const t = time.getBoundingClientRect();
+    const g = gutter.getBoundingClientRect();
+    const css = getComputedStyle(time);
+    return {
+      inside: t.left >= g.left - 0.5 && t.right <= g.right + 0.5,
+      centred: Math.abs(t.left + t.width / 2 - (g.left + g.width / 2)) <= 0.5,
+      whiteSpace: css.whiteSpace,
+      fontSize: css.fontSize,
+      gutter: Math.round(g.width),
+    };
+  });
+  expect(measured).toMatchObject({ inside: true, centred: true, whiteSpace: 'nowrap', fontSize: '12px', gutter: 62 });
+});
+
 test('jump to latest floats centred at the bottom of its list region', async ({ page }) => {
   await openStory(page, 'kit-jump-to-latest--states', PHONE);
   const placed = await page.evaluate(() => {

@@ -75,6 +75,7 @@ export const tokens = {
   },
   layout: {
     gutter: 8,
+    messageGutter: 62,
     leftColumn: 288,
     rightColumn: 264,
     dock: 60,

@@ -198,6 +198,9 @@ pub const BREAKPOINT_DOCKED: f32 = 1200.0;
 /// `layout.gutter`, px.
 pub const LAYOUT_GUTTER: f32 = 8.0;
 
+/// `layout.messageGutter`, px.
+pub const LAYOUT_MESSAGE_GUTTER: f32 = 62.0;
+
 /// `layout.leftColumn`, px.
 pub const LAYOUT_LEFT_COLUMN: f32 = 288.0;
 
