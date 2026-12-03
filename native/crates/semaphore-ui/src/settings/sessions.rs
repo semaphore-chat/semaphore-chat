@@ -2,11 +2,14 @@
 //! last used, a revoke button on all but this one, and "Sign out all other devices" behind a
 //! confirm.
 
-use super::shell::{caption, tab_page};
+use super::shell::{section, tab_page};
 use super::{SessionsEvent, SessionsSettings};
-use crate::kit::{Alert, Button, Chip, Dialog, Skeleton, Spinner, Variant, spacing, text};
+use crate::kit::{
+    Alert, Button, Dialog, IconButton, IconButtonVariant, ListRow, Pill, PillTone, Skeleton,
+    Spinner, Variant, spacing, text,
+};
 use crate::messages::TimeFormat;
-use crate::panel::common::{design_icon, error_block, icon_button, relative_time};
+use crate::panel::common::{design_icon, error_block, relative_time};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -76,9 +79,13 @@ impl SessionsSettings {
     fn row(&self, row: &SessionRow, now_ms: i64, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let name = session_device_name(row);
-        let details = session_details(row, &self.time, now_ms);
+        let details = session_details(row, &self.time, now_ms).join(" · ");
         let trailing: Option<AnyElement> = if row.is_current {
-            None
+            Some(
+                Pill::new("This device")
+                    .tone(PillTone::Accent)
+                    .into_any_element(),
+            )
         } else if row.busy {
             Some(
                 div()
@@ -99,14 +106,13 @@ impl SessionsSettings {
         } else {
             let id = row.id.clone();
             Some(
-                icon_button(
+                IconButton::new(
                     SharedString::from(format!("session-revoke-{}", row.id)),
-                    DesignIcon::Delete,
+                    DesignIcon::Logout,
                     format!("Sign out {name}"),
-                    false,
-                    sem.error,
-                    cx,
                 )
+                .small()
+                .variant(IconButtonVariant::Ghost)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(SessionsEvent::Revoke {
                         session_id: id.clone(),
@@ -115,66 +121,17 @@ impl SessionsSettings {
                 .into_any_element(),
             )
         };
-        let current_chip = row
-            .is_current
-            .then(|| Chip::new("Current").colors(transparent_black(), sem.primary, sem.primary));
-        div()
-            .id(SharedString::from(format!("session-{}", row.id)))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(name.clone()))
-            .flex()
-            .items_start()
-            .gap(spacing(2.))
-            .px(spacing(2.))
-            .py(spacing(1.5))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(if row.is_current {
-                sem.primary
-            } else {
-                transparent_black()
-            })
-            .when(row.is_current, |row| row.bg(sem.action_selected))
-            .child(
-                div()
-                    .pt(px(2.))
-                    .child(design_icon(device_icon(&name), 24., sem.action_active)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(spacing(1.))
-                            .child(
-                                text(Variant::Body1, name)
-                                    .min_w_0()
-                                    .text_color(sem.text_primary),
-                            )
-                            .children(current_chip),
-                    )
-                    .children(details.into_iter().enumerate().map(|(index, line)| {
-                        text(
-                            if index == 0 {
-                                Variant::Body2
-                            } else {
-                                Variant::Caption
-                            },
-                            line,
-                        )
-                        .text_color(sem.text_secondary)
-                    })),
-            )
-            .children(trailing)
-            .into_any_element()
+        let row = ListRow::new(
+            SharedString::from(format!("session-{}", row.id)),
+            name.clone(),
+        )
+        .secondary(details)
+        .leading(design_icon(device_icon(&name), 24., sem.action_active))
+        .trailing_label(if row.is_current { "this device" } else { "" });
+        match trailing {
+            Some(trailing) => row.trailing(trailing).into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -229,12 +186,28 @@ impl SessionsSettings {
             }
             LoadState::Ready => {
                 let now = self.clock.now_ms();
-                let rows: Vec<_> = self
-                    .view
-                    .sessions
-                    .iter()
+                let (current, others): (Vec<_>, Vec<_>) =
+                    self.view.sessions.iter().partition(|row| row.is_current);
+                let current: Vec<_> = current
+                    .into_iter()
                     .map(|row| self.row(row, now, cx))
                     .collect();
+                let others: Vec<_> = others
+                    .into_iter()
+                    .map(|row| self.row(row, now, cx))
+                    .collect();
+                let other_rows: AnyElement = if others.is_empty() {
+                    text(Variant::Body2, "You are not signed in anywhere else.")
+                        .text_color(sem.text_secondary)
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(spacing(1.))
+                        .children(others)
+                        .into_any_element()
+                };
                 div()
                     .id("sessions-list")
                     .test_support()
@@ -242,8 +215,12 @@ impl SessionsSettings {
                     .aria_label("Active sessions")
                     .flex()
                     .flex_col()
-                    .gap(spacing(1.))
-                    .children(rows)
+                    .gap(spacing(3.))
+                    .child(
+                        section("This device", cx)
+                            .child(div().flex().flex_col().gap(spacing(1.)).children(current)),
+                    )
+                    .child(section("Other devices", cx).child(other_rows))
                     .into_any_element()
             }
         }
@@ -256,7 +233,7 @@ impl Render for SessionsSettings {
         let ready = matches!(self.view.state, LoadState::Ready);
         let revoking = self.view.revoking_others;
         let sign_out_all = (ready && others > 0).then(|| {
-            div().flex().justify_end().child(
+            div().flex().child(
                 Button::new("sessions-revoke-others", "Sign out all other devices")
                     .quiet_danger()
                     .start_icon(DesignIcon::Logout)
@@ -271,15 +248,9 @@ impl Render for SessionsSettings {
             .flex()
             .flex_col()
             .gap(spacing(2.))
-            .child(caption(
-                "Manage your active sessions across devices. You can sign out of any session to protect your account.",
-                cx,
-            ))
-            .children(
-                self.notice
-                    .as_ref()
-                    .map(|(severity, message)| Alert::new("settings-sessions-alert", *severity, message.clone())),
-            )
+            .children(self.notice.as_ref().map(|(severity, message)| {
+                Alert::new("settings-sessions-alert", *severity, message.clone())
+            }))
             .child(self.list(cx))
             .children(sign_out_all);
         let dialog =
@@ -332,8 +303,11 @@ impl Render for SessionsSettings {
             .size_full()
             .child(tab_page(
                 "sessions-settings",
-                DesignIcon::Devices,
-                "Active Sessions",
+                "Sessions",
+                Some(
+                    "Every device signed in to your account. Sign out of any you don't recognise."
+                        .into(),
+                ),
                 Vec::new(),
                 body,
                 cx,
