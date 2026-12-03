@@ -220,33 +220,37 @@ impl Render for SettingsScreen {
 
 // ---- What every tab is drawn with. ----
 
-/// A tab's page: its heading with an icon (and actions at the right), over its scrolling body,
-/// as `NotificationSettingsSection` draws its own.
+/// A settings tab's page: its heading, an optional line under it and actions at the right, over
+/// its scrolling body, as the web's `SectionHeading` and the community settings' `settings_page`.
+/// The shell's centre island draws the surface and the corners, so the page paints no background.
 pub(super) fn tab_page(
     id: &'static str,
-    icon: DesignIcon,
     title: &'static str,
+    caption: Option<SharedString>,
     actions: Vec<AnyElement>,
     body: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
     let sem = cx.sem();
-    let heading = div()
-        .flex()
-        .items_center()
-        .gap(spacing(1.))
-        .pb(spacing(2.))
-        .mb(spacing(2.))
-        .border_b_1()
-        .border_color(sem.divider)
-        .child(design_icon(icon, 24., sem.text_primary))
-        .child(
-            text(Variant::H6, title)
-                .flex_1()
-                .min_w_0()
-                .text_color(sem.text_primary),
-        )
-        .children(actions);
+    let heading =
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(spacing(1.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(text(Variant::H6, title).text_color(sem.text_primary))
+                    .children(caption.map(|caption| {
+                        text(Variant::Body2, caption).text_color(sem.text_secondary)
+                    })),
+            )
+            .child(div().flex().flex_wrap().gap(spacing(1.)).children(actions));
     div()
         .id(id)
         .test_support()
@@ -263,6 +267,9 @@ pub(super) fn tab_page(
                 .min_h_0()
                 .overflow_y_scroll()
                 .p(spacing(3.))
+                .flex()
+                .flex_col()
+                .gap(spacing(2.))
                 .child(heading)
                 .child(body),
         )

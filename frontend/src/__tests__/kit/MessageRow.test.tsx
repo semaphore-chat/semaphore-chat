@@ -6,6 +6,7 @@ import { GHOST_CLICK_MS, LONG_PRESS_MS } from '../../kit/chat/MessageRow';
 import { renderWithKit } from '../test-utils/renderWithKit';
 import { expectNoAxeViolations, runAxe } from '../test-utils/a11y';
 import { rawCssFor } from './cssRules';
+import { tokens } from '../../theme/generated/tokens';
 
 const row = (props: Partial<MessageRowProps> = {}) => (
   <MessageRow author="aiko" time="8:19 PM" timeLabel="Monday 16 November 2026, 8:19 PM" body={<p>hello</p>} {...props} />
@@ -29,6 +30,19 @@ describe('MessageRow', () => {
     // The only avatar-sized thing is the gutter time, hidden from assistive technology.
     expect(container.querySelector('[data-reveal]')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it("a continued row's gutter fits the longest time at the smallest size, on one line", () => {
+    renderWithKit(row({ continued: true, time: '12:59 PM' }));
+    const gutter = screen.getByRole('article').firstElementChild as HTMLElement;
+    const time = gutter.firstElementChild as HTMLElement;
+    // "12:59 PM" at 12 px is 58 px in the native client's shaping (48.46 px in the web's), and the
+    // token leaves room on both sides.
+    expect(tokens.layout.messageGutter).toBeGreaterThanOrEqual(48.46 + 2);
+    expect(rawCssFor(gutter)).toMatch(new RegExp(`width:\\s*${tokens.layout.messageGutter}px`));
+    const timeCss = rawCssFor(time);
+    expect(timeCss).toMatch(new RegExp(`font-size:\\s*${tokens.text.small.size}px`));
+    expect(timeCss).toMatch(/white-space:\s*nowrap/);
   });
 
   it('the name opens the profile when onOpenAuthor is given; the avatar is a pointer shortcut out of the Tab order', () => {

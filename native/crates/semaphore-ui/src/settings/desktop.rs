@@ -231,8 +231,8 @@ impl Render for DesktopAppSettings {
             }));
         tab_page(
             "desktop-settings",
-            DesignIcon::DesktopWindows,
             "Desktop App",
+            None,
             Vec::new(),
             div()
                 .flex()

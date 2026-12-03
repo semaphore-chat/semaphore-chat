@@ -199,6 +199,8 @@ object Tokens {
     object Layout {
         /** `layout.gutter`, dp. */
         val Gutter: Dp = 8.dp
+        /** `layout.messageGutter`, dp. */
+        val MessageGutter: Dp = 62.dp
         /** `layout.leftColumn`, dp. */
         val LeftColumn: Dp = 288.dp
         /** `layout.rightColumn`, dp. */

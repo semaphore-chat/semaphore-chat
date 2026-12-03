@@ -195,10 +195,13 @@ const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(
 );
 
 const Gutter = styled('div')({
-  flex: `0 0 ${tokens.avatar.md}px`,
-  width: `${tokens.avatar.md}px`,
+  // Wide enough for the longest gutter time ("12:59 PM" at `text.small`) plus a little slack, so the
+  // continued row's time never spills out of the row's hover background. The avatar is centred in the
+  // same column on header rows, so both stay aligned.
+  flex: `0 0 ${tokens.layout.messageGutter}px`,
+  width: `${tokens.layout.messageGutter}px`,
   display: 'flex',
-  justifyContent: 'flex-end',
+  justifyContent: 'center',
 });
 
 const AvatarButton = styled('button')(({ theme }) => ({

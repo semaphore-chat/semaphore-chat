@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Composer, Icon, IconButton, Menu, MessageRow, MessageText, ReactionChip, Stack, Text } from '../../kit';
 import { useAnchor } from './useAnchor';
 import { tokens } from '../../theme/generated/tokens';
@@ -174,6 +174,27 @@ const ActionsBody = () => (
     />
     <MessageRow author="gracie" avatarColour="#FFA366" time="8:22 PM" continued focus={{ tabStop: false }} body={<MessageText segments={text('a continued row: its time shows in the gutter on hover and focus')} />} />
   </ChatColumn>
+);
+
+/** A continued row focused, so the gutter time shows: it is the longest 12-hour time, and the avatar above stays in the same column. */
+const GutterTimeBody = () => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return (
+    <ChatColumn>
+      <MessageRow author="aiko" avatarColour="#FF8FB8" time="12:59 PM" onOpenAuthor={noop} body={<MessageText segments={text('the first of a group: avatar and name')} />} />
+      <MessageRow ref={ref} author="aiko" avatarColour="#FF8FB8" time="12:59 PM" continued focus={{ tabStop: true }} body={<MessageText segments={text('a continued row, focused: its time sits in the avatar gutter')} />} />
+      <MessageRow author="aiko" avatarColour="#FF8FB8" time="12:59 PM" continued body={<MessageText segments={text('a continued row at rest: the time is hidden')} />} />
+    </ChatColumn>
+  );
+};
+
+export const GutterTime = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <GutterTimeBody />
+  </OnPalette>
 );
 
 /** The hover and focus toolbar (compact and wide) and a continued row's gutter time. */

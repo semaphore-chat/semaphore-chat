@@ -457,10 +457,13 @@ impl OverviewTab {
             .overflow_hidden()
             .bg(sem.primary)
             .children(banner_img.map(|image| {
+                // The picture is clipped to the preview's corners, as the empty state is.
                 image
                     .absolute()
                     .inset_0()
                     .size_full()
+                    .rounded(px(RADIUS_MD))
+                    .overflow_hidden()
                     .object_fit(ObjectFit::Cover)
             }))
             .when(!has_banner && editable, |frame| {
