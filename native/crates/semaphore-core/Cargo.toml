@@ -14,11 +14,6 @@ fixtures = []
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 # Inline, not workspace, for the same reason as jiff below.
 proptest = "1.12"
-# The reconnect test runs core against the fake server over the real transports, as
-# semaphore-net's own tests do. Dev-only: neither reaches a consumer of core.
-semaphore-fake-server = { path = "../semaphore-fake-server" }
-semaphore-net.workspace = true
-reqwest.workspace = true
 
 # Keep [dependencies] last: scripts/test-policy.sh appends a dependency line to this file.
 # Rule, enforced by scripts/check-core-boundary.py: no UI crate, no desktop-only crate,
