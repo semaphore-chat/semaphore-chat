@@ -282,6 +282,18 @@ object SemaphoreHost {
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
+        // Pictures from other sites: only ever through the library's gate, off until core's rule
+        // says otherwise for the account signed in (RemoteContent).
+        val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = imageSide(app))
+        var signedInServer: () -> String? = { null }
+        val remoteContent = RemoteContent(
+            core = CoreRemoteContent(core),
+            switch = HostThirdPartySwitch(started, core),
+            prefs = PrefsRemoteContent(app.getSharedPreferences(PrefsRemoteContent.FILE, Context.MODE_PRIVATE)),
+            scope = modelScope,
+            account = { remoteContentAccount(core.session(), signedInServer()) },
+            onOff = pictures::clear,
+        )
         val voice = VoiceStore(
             core = AndroidVoiceCore(core),
             events = events.observed,
@@ -312,7 +324,9 @@ object SemaphoreHost {
             foreground = inForeground,
         )
         val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
-            onPlaySound = { PrefsPushStore(app).playSound = it }) {
+            onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
+            remoteContent.sessionEnded()
+            pictures.clear()
             images.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
@@ -334,7 +348,10 @@ object SemaphoreHost {
             voice = voice,
             voiceSettings = voiceSettings,
             ringing = incoming.ring,
+            remoteContent = remoteContent,
+            pictures = pictures,
         )
+        signedInServer = { model.server }
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)

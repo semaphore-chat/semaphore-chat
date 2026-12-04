@@ -5,6 +5,9 @@ package app.semaphorechat.android.screens.stories
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.AppearanceActions
+import app.semaphorechat.android.screens.PrivacyActions
+import app.semaphorechat.android.screens.PrivacyModel
+import app.semaphorechat.android.screens.PrivacyScreen
 import app.semaphorechat.android.screens.AppearanceModel
 import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.ChannelLevel
@@ -74,6 +77,9 @@ private val SESSIONS = listOf(
     item("s2", "Firefox on Linux"),
     item("s3", "Semaphore Desktop on Windows"),
 )
+
+@Composable
+private fun Privacy(model: PrivacyModel) = PrivacyScreen(model, PrivacyActions(), none)
 
 @Composable
 private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActions(), none)
@@ -172,6 +178,15 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-appearance-match-system") { Appearance(AppearanceModel(ModeChoice.Light, matchSystem = true)) },
     Story("settings-appearance-older-server") { Appearance(AppearanceModel(colourSettings = false, colourHex = "#3b82f6")) },
     Story("settings-appearance-custom-colour") { Appearance(AppearanceModel(colourHex = "#8e75ff")) },
+
+    Story("settings-privacy") { Privacy(PrivacyModel(ready = true, on = true)) },
+    Story("settings-privacy-off") { Privacy(PrivacyModel(ready = true, on = false)) },
+    Story("settings-privacy-loading") { Privacy(PrivacyModel()) },
+    Story("settings-privacy-error") { Privacy(PrivacyModel(failedRead = true)) },
+    Story("settings-privacy-saving") { Privacy(PrivacyModel(ready = true, on = false, saving = true)) },
+    Story("settings-privacy-held-off") { Privacy(PrivacyModel(ready = true, on = false, heldOff = true)) },
+    Story("settings-privacy-save-failed") { Privacy(PrivacyModel(ready = true, on = false, saveFailed = true)) },
+    Story("settings-privacy-older-server") { Privacy(PrivacyModel(ready = true, on = false, deviceOnly = true)) },
 
     Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
     Story("settings-sessions-loading") { Sessions(SessionsModel()) },

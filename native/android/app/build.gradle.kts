@@ -67,7 +67,7 @@ android {
  * The notices the bundled dependencies must travel with, as one text asset
  * (`assets/open_source_licences.txt`): the fonts' SIL Open Font License (design/fonts), the
  * icons' licence (design/icons), and the Apache-2.0 libraries the Android build bundles (the
- * UnifiedPush connector, Tink and LiveKit, in src/main/licences). An "Open source licences"
+ * UnifiedPush connector, Tink, LiveKit and Accompanist's drawable painter, in src/main/licences). An "Open source licences"
  * screen can show it later.
  */
 abstract class OpenSourceLicences : DefaultTask() {
@@ -85,6 +85,7 @@ abstract class OpenSourceLicences : DefaultTask() {
                 file.parentFile.name == "icons" -> "Icons: Lucide"
                 file.name.startsWith("unifiedpush") -> "UnifiedPush connector and Tink (Apache-2.0)"
                 file.name.startsWith("livekit") -> "LiveKit Android SDK (Apache-2.0)"
+                file.name.startsWith("accompanist") -> "Accompanist Drawable Painter (Apache-2.0)"
                 else -> file.parentFile.name
             }
             "$title\n${"=".repeat(title.length)}\n\n${file.readText().trim()}"
@@ -100,6 +101,7 @@ val openSourceLicences by tasks.registering(OpenSourceLicences::class) {
         layout.projectDirectory.file("../../../design/icons/LICENSE"),
         layout.projectDirectory.file("src/main/licences/unifiedpush-connector-and-tink-license.txt"),
         layout.projectDirectory.file("src/main/licences/livekit-license.txt"),
+        layout.projectDirectory.file("src/main/licences/accompanist-license.txt"),
     )
     output.set(layout.buildDirectory.file("generated/licenceAssets/open_source_licences.txt"))
 }

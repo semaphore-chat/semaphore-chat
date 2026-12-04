@@ -98,6 +98,8 @@ class CoreStore(
     private val notifier: Notifier = Notifier.None,
     /** Core's `play_sound`, cached for push, whose payload cannot carry a user's settings. */
     private val onPlaySound: (Boolean) -> Unit = {},
+    /** After each burst's re-read: the Privacy setting's gate follows core's appearance ([RemoteContent.refresh]). */
+    private val onRefreshed: () -> Unit = {},
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -348,6 +350,7 @@ class CoreStore(
         val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
+        onRefreshed()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each

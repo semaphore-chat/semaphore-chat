@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.PrivacyActions
+import app.semaphorechat.android.screens.PrivacyScreen
 import app.semaphorechat.android.screens.AppearanceActions
 import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.NotificationsActions
@@ -102,6 +104,13 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
                 )
             }
             AppearanceScreen(appearanceModel(appearance, systemDark), actions, onBack = model::back)
+        }
+        SettingsSection.Privacy -> model.remoteContent?.let { remote ->
+            val privacy by remote.privacy.collectOnMain()
+            val actions = remember(remote) {
+                PrivacyActions(onSet = remote::set, onRetrySave = remote::retrySave, onRetryRead = remote::retryRead)
+            }
+            PrivacyScreen(privacy, actions, onBack = model::back)
         }
         SettingsSection.Sessions -> {
             val sessions by settings.sessions.model.collectOnMain()

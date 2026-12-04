@@ -24,6 +24,18 @@ sealed interface MessageState {
     data class Failed(val reason: String, val retrying: Boolean = false) : MessageState
 }
 
+/**
+ * A link's preview as a card draws it: the site (its name, else the link's host), the page's
+ * title and summary, and its picture's address (fetched only while pictures from other sites are on).
+ */
+data class LinkCardModel(
+    val url: String,
+    val site: String,
+    val title: String?,
+    val description: String?,
+    val imageUrl: String?,
+)
+
 /** The message a reply answers, shown above its words. */
 data class QuoteItem(val author: String, val text: String, val deleted: Boolean = false)
 
@@ -47,11 +59,12 @@ data class ChatMessage(
     val attachments: List<AttachmentModel> = emptyList(),
     /** Its files still on their way (a send from this device), each by core's upload id. */
     val uploads: List<UploadModel> = emptyList(),
-    /**
-     * One line for each thing this build does not draw yet (a GIF, link previews), so nothing in a
-     * message is silently missing.
-     */
+    /** One line for each thing this build does not draw yet, so nothing in a message is silently missing. */
     val extras: List<String> = emptyList(),
+    /** Its links' previews, in the server's order: drawn as cards unless the message is a GIF that draws. */
+    val linkCards: List<LinkCardModel> = emptyList(),
+    /** The whole message is one GIF link (core's `gif`): drawn as the GIF while pictures from other sites are on. */
+    val gif: String? = null,
     /** A send from this device (core's `client_nonce`): what Retry and Delete of a failed one name. */
     val clientNonce: String? = null,
     /** The reader wrote it (core's `mine`): they may delete it. */

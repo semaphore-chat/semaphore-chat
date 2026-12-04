@@ -101,6 +101,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     // BackHandler: an open Sheet takes the system Back (design/behaviour/overlay-stack, rule 20).
     implementation("androidx.activity:activity-compose:1.9.3")
+    // GifEmbed draws Android's AnimatedImageDrawable: the painter keeps it playing while shown.
+    // 0.36.0 is built for Compose 1.7 (this BOM). Its licence is in the app's licences asset.
+    implementation("com.google.accompanist:accompanist-drawablepainter:0.36.0")
     // VideoTile hosts LiveKit's TextureViewRenderer. Compile only: the app ships the SDK, and the
     // kit's stories render tiles without a room. The stories still need the class at test time.
     compileOnly("io.livekit:livekit-android:2.31.0")
