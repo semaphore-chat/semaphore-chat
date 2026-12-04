@@ -439,3 +439,50 @@ fn warning_and_success_text_sit_on_the_ground_in_dark_and_the_surface_in_light(
     }
     let _ = cx;
 }
+
+/// `assets/fonts/SOURCES`: what `native/scripts/gen-fonts.sh` cut the bundled fonts from.
+const FONT_SOURCES: &str = include_str!("../../assets/fonts/SOURCES");
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn the_bundled_fonts_are_cut_from_the_current_design_fonts() {
+    // The desktop fonts are static cuts of design/fonts (shared with Android). When those files
+    // change, this fails until `native/scripts/gen-fonts.sh` cuts the desktop fonts again.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut inputs = 0;
+    let mut outputs = Vec::new();
+    for line in FONT_SOURCES.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            ["input", sum, path] => {
+                let bytes = std::fs::read(root.join(path))
+                    .unwrap_or_else(|error| panic!("reading {path}: {error}"));
+                assert_eq!(
+                    sha256_hex(&bytes),
+                    *sum,
+                    "{path} changed since the desktop fonts were cut: run native/scripts/gen-fonts.sh"
+                );
+                inputs += 1;
+            }
+            ["output", sum, name, ..] => outputs.push((*sum, *name)),
+            _ => panic!("assets/fonts/SOURCES: unexpected line {line:?}"),
+        }
+    }
+    assert_eq!(inputs, 3, "SOURCES lists every design/fonts file");
+    // Every font the app registers is one of the cuts, unedited, and every cut is registered.
+    assert_eq!(outputs.len(), FONTS.len());
+    for (index, bytes) in FONTS.iter().enumerate() {
+        let sum = sha256_hex(bytes);
+        assert!(
+            outputs.iter().any(|(expected, _)| *expected == sum),
+            "font {index} is not a file gen-fonts.sh cut (SOURCES has no SHA-256 {sum})"
+        );
+    }
+}
