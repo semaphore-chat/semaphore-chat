@@ -43,6 +43,11 @@ pub trait ShellSource {
         false
     }
     fn rail_counts(&self) -> RailCounts;
+    /// The channel mentions waiting for this user, the inbox's own count (`Core::inbox_mentions`).
+    /// Sources without one sum the communities' rows, so the dock and the inbox tabs agree.
+    fn inbox_mentions(&self, communities: &[CommunityRow]) -> u32 {
+        super::lounge::lines::community_mentions(communities)
+    }
     fn voice(&self) -> VoiceView;
     /// W5: what this user may do in the community, for the shell's gated entries (the settings
     /// button, the channel list's "+"). All false until known, and in sources that don't say.
@@ -124,6 +129,10 @@ impl ShellSource for CoreSource {
             dm_unread: counts.dm_unread,
             notifications_unread: counts.notifications_unread,
         }
+    }
+
+    fn inbox_mentions(&self, _: &[CommunityRow]) -> u32 {
+        self.0.inbox_mentions()
     }
 
     fn voice(&self) -> VoiceView {

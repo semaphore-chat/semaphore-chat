@@ -118,7 +118,9 @@ shot 08-group-created
 # 4. A friend request from someone else: it shows when the list is read, and accepting it makes a
 # friend.
 server friend_request_as "{\"fromId\": \"$ID(u-zara)\", \"id\": \"w2-zara\"}"
-navigate /friends
+wait core element inbox-friends
+click inbox-friends
+wait core route /friends
 wait core incoming 2
 click friends-tabs-1
 wait core element request-$ID(w2-zara)

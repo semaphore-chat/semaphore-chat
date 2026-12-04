@@ -105,6 +105,19 @@ fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeaderState {
     }
 }
 
+/// The tab a route shows: `/notifications` is Mentions; a DM route keeps the tab the person
+/// picked (Mentions, whose rows are no DMs, falls back to All); other routes leave it. Pure.
+pub(super) fn tab_for_route(route: &Route, current: InboxTab) -> Option<InboxTab> {
+    match route {
+        Route::Notifications => Some(InboxTab::Mentions),
+        Route::DirectMessage { .. } | Route::DirectMessages => Some(match current {
+            InboxTab::Mentions => InboxTab::All,
+            keep => keep,
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 fn error_view(error: &CoreError) -> ErrorView {
     ErrorView {
@@ -364,6 +377,9 @@ impl AppRoot {
                 self.refresh_inbox(cx);
             }
             CoreEvent::ViewChanged {
+                view: ViewKey::Friends,
+            } => self.refresh_inbox(cx),
+            CoreEvent::ViewChanged {
                 view: ViewKey::Profile { .. },
             } => self.refresh_aside(cx),
             CoreEvent::ViewChanged {
@@ -445,9 +461,11 @@ impl AppRoot {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         };
+        let friend_requests = core.friends().incoming.len() as u32;
         inbox.update(cx, |inbox, cx| {
             inbox.set_dms(dms, me, cx);
             inbox.set_notifications(notifications, mentions, cx);
+            inbox.set_friend_requests(friend_requests, cx);
         });
         self.refresh_aside(cx);
     }
@@ -571,6 +589,12 @@ impl AppRoot {
         let Some(core) = self.core() else {
             return;
         };
+        let current_tab = self
+            .inbox
+            .inbox
+            .as_ref()
+            .map_or(InboxTab::All, |inbox| inbox.read(cx).tab());
+        let tab = tab_for_route(route, current_tab);
         let (tab, selected) = match route {
             Route::DirectMessage { dm_group_id } => {
                 self.inbox.focus_dm.set(true);
@@ -579,10 +603,9 @@ impl AppRoot {
                     header.update(cx, |header, cx| header.set_state(state, cx));
                     self.u9_dm_header_updated(&header, dm_group_id, cx);
                 }
-                (Some(InboxTab::All), Some(dm_group_id.clone()))
+                (tab, Some(dm_group_id.clone()))
             }
-            Route::DirectMessages => (Some(InboxTab::All), None),
-            Route::Notifications => (Some(InboxTab::Mentions), None),
+            Route::DirectMessages | Route::Notifications => (tab, None),
             _ => (None, None),
         };
         if let (Some(tab), Some(inbox)) = (tab, self.inbox.inbox.clone()) {
@@ -822,16 +845,14 @@ impl AppRoot {
                 )
             }),
             NotificationEvent::LoadMore => {
-                self.inbox.loading_more = true;
-                self.refresh_centre(cx);
+                self.set_inbox_loading_more(true, cx);
                 exec.run(
                     window,
                     cx,
                     async move { core.load_more_notifications().await },
                     |this, result, _, cx| {
                         log_failure("loading more notifications", result);
-                        this.inbox.loading_more = false;
-                        this.refresh_centre(cx);
+                        this.set_inbox_loading_more(false, cx);
                     },
                 );
             }
@@ -902,6 +923,19 @@ impl AppRoot {
                 self.open_message_link(link, parent_message_id, window, cx);
             }
             InboxLeftEvent::NewMessage => self.open_create_dm(window, cx),
+            InboxLeftEvent::OpenFriends => self.navigate(Route::Friends, cx),
+            InboxLeftEvent::LoadMore => {
+                self.set_inbox_loading_more(true, cx);
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.load_more_notifications().await },
+                    |this, result, _, cx| {
+                        log_failure("loading more notifications", result);
+                        this.set_inbox_loading_more(false, cx);
+                    },
+                );
+            }
             InboxLeftEvent::MarkAllRead => exec.fire(async move {
                 log_failure(
                     "marking every notification read",
@@ -910,6 +944,15 @@ impl AppRoot {
             }),
             InboxLeftEvent::Retry => core.retry_failed(),
         }
+    }
+
+    /// The inbox's "Load more" spinner, and the notification centre's, which share the one load.
+    fn set_inbox_loading_more(&mut self, loading: bool, cx: &mut Context<Self>) {
+        self.inbox.loading_more = loading;
+        if let Some(inbox) = self.inbox.inbox.clone() {
+            inbox.update(cx, |inbox, cx| inbox.set_loading_more(loading, cx));
+        }
+        self.refresh_centre(cx);
     }
 
     /// A tab: Mentions is the `/notifications` route (as the web's tab paths); the others leave it
@@ -922,11 +965,9 @@ impl AppRoot {
                     self.navigate(Route::Notifications, cx);
                 }
             }
+            // The filter of the list never closes the conversation open beside it.
             InboxTab::All | InboxTab::Messages => {
-                if matches!(
-                    current,
-                    Some(Route::Notifications) | Some(Route::DirectMessage { .. })
-                ) {
+                if current == Some(Route::Notifications) {
                     self.navigate(Route::DirectMessages, cx);
                 }
             }
@@ -1140,6 +1181,28 @@ pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_dm_route_keeps_the_tab_the_person_picked() {
+        let dm = Route::DirectMessage {
+            dm_group_id: "dm-1".into(),
+        };
+        assert_eq!(
+            tab_for_route(&dm, InboxTab::Messages),
+            Some(InboxTab::Messages)
+        );
+        assert_eq!(
+            tab_for_route(&Route::DirectMessages, InboxTab::Messages),
+            Some(InboxTab::Messages)
+        );
+        assert_eq!(tab_for_route(&dm, InboxTab::All), Some(InboxTab::All));
+        assert_eq!(tab_for_route(&dm, InboxTab::Mentions), Some(InboxTab::All));
+        assert_eq!(
+            tab_for_route(&Route::Notifications, InboxTab::Messages),
+            Some(InboxTab::Mentions)
+        );
+        assert_eq!(tab_for_route(&Route::Friends, InboxTab::Messages), None);
+    }
 
     #[test]
     fn a_refused_call_reads_as_its_message() {

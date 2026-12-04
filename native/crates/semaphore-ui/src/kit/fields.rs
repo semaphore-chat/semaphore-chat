@@ -364,32 +364,38 @@ impl RenderOnce for TextField {
                         .px_0()
                         .text_size(px(TEXT_BODY.size))
                         .into_any_element(),
-                    FieldText::Multiline(state) => Textarea::new(state)
-                        .aria_label(self.label.clone())
-                        .appearance(false)
-                        .bordered(false)
-                        .with_size(gpui_kit::component::Size::XSmall)
-                        .disabled(self.disabled)
-                        .text_size(px(TEXT_BODY.size))
-                        .line_height(px(TEXT_BODY.line_height))
-                        .font_family(TEXT_BODY.family)
+                    // The textarea takes no element id of its own: a wrapper carries the field's,
+                    // as the single line's input does.
+                    FieldText::Multiline(state) => div()
+                        .id(self.id.clone())
+                        .test_support()
+                        .w_full()
+                        .child(
+                            Textarea::new(state)
+                                .aria_label(self.label.clone())
+                                .appearance(false)
+                                .bordered(false)
+                                .with_size(gpui_kit::component::Size::XSmall)
+                                .disabled(self.disabled)
+                                .text_size(px(TEXT_BODY.size))
+                                .line_height(px(TEXT_BODY.line_height))
+                                .font_family(TEXT_BODY.family),
+                        )
                         .into_any_element(),
                 })
-                .children(
-                    self.placeholder
-                        .filter(|_| empty && !multiline)
-                        .map(|shown| {
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .text_color(c(p.text_dim))
-                                .child(styled_text(TEXT_BODY, shown))
-                        }),
-                ),
+                .children(self.placeholder.filter(|_| empty).map(|shown| {
+                    // One line at the top of a multiline box, the whole height of a line.
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .when(!multiline, |hint| hint.bottom_0())
+                        .when(multiline, |hint| hint.h(px(TEXT_BODY.line_height)))
+                        .flex()
+                        .items_center()
+                        .text_color(c(p.text_dim))
+                        .child(styled_text(TEXT_BODY, shown))
+                })),
         );
         shell(
             ElementId::NamedChild(std::sync::Arc::new(self.id), "shell".into()),

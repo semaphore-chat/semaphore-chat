@@ -1081,3 +1081,33 @@ fn role_dates_are_written_in_the_panels_zone(cx: &mut TestAppContext) {
         assert_eq!(shown, want, "{minutes} minutes east");
     }
 }
+
+#[test]
+fn a_search_keeps_the_whole_group_behind_the_narrowed_rows() {
+    let all = |id: &str, actions: &[&str]| PermissionGroup {
+        id: id.to_owned(),
+        actions: strings(actions),
+    };
+    let groups = vec![
+        all(
+            "messages",
+            &["READ_MESSAGE", "CREATE_MESSAGE", "DELETE_MESSAGE"],
+        ),
+        all("channels", &["READ_CHANNEL", "CREATE_CHANNEL"]),
+    ];
+    let everything = super::editor::search_groups(groups.clone(), "");
+    assert_eq!(everything.len(), 2);
+    assert!(
+        everything
+            .iter()
+            .all(|shown| shown.group.actions == shown.full)
+    );
+    let found = super::editor::search_groups(groups, "create_message");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].group.actions, strings(&["CREATE_MESSAGE"]));
+    assert_eq!(
+        found[0].full,
+        strings(&["READ_MESSAGE", "CREATE_MESSAGE", "DELETE_MESSAGE"]),
+        "the count and the group's state read from the whole group"
+    );
+}
