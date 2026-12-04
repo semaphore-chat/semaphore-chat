@@ -1,6 +1,7 @@
 //! Push notifications (D8): the VAPID key, subscribe and unsubscribe, as
 //! `backend/src/push-notifications/push-notifications.controller.ts`, plus a test control that
-//! builds a real Web Push message for a stored subscription.
+//! builds a real Web Push message for a stored subscription. `POST /api/push/test` encrypts the
+//! backend's test payload to each of the user's subscriptions the same way.
 
 use super::{invalid, json_response, typed};
 use crate::push::{self, Message, Subscription};
@@ -22,6 +23,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/push/vapid-public-key", get(vapid_key))
         .route("/api/push/subscribe", post(subscribe))
         .route("/api/push/unsubscribe", delete(unsubscribe))
+        .route("/api/push/test", post(send_test))
         .route("/api/voice-presence/push/decline", post(push_decline))
 }
 
@@ -30,6 +32,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/push/vapid-public-key") => "PushNotificationsController_getVapidPublicKey",
         ("POST", "/api/push/subscribe") => "PushNotificationsController_subscribe",
         ("DELETE", "/api/push/unsubscribe") => "PushNotificationsController_unsubscribe",
+        ("POST", "/api/push/test") => "PushNotificationsController_sendTestPushToSelf",
         ("POST", "/api/voice-presence/push/decline") => "VoicePresencePushController_declineDmCall",
         _ => return None,
     })
@@ -85,6 +88,101 @@ async fn unsubscribe(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: 
     )
 }
 
+/// `POST /api/push/test`: `200` and `TestPushResponseDto`, as
+/// `push-notifications.controller.ts::sendTestPushToSelf`. The fake has push configured, so it is
+/// never the backend's 404. Each of the user's subscriptions gets the backend's test payload
+/// (`data.type == "TEST"`), encrypted and kept like the `push_message` control's, where
+/// `FakeServer::push_messages` and the `push_last` control find it: a device test delivers those
+/// bytes through its distributor. A user with no subscription gets `sent: 0` and
+/// "No active push subscriptions found", as the backend answers.
+async fn send_test(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
+    let user_id = inner.user_of(super::bearer_token(&headers));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    let payload = json!({
+        "title": "Test Push Notification",
+        "body": "Push notifications are working! You will receive notifications for mentions and messages.",
+        "tag": format!("test-{now}"),
+        "data": { "type": "TEST" },
+    });
+    let Ok(plaintext) = serde_json::to_vec(&payload) else {
+        return inner.error(500, "UNKNOWN", "cannot serialize the payload", false);
+    };
+    let mut push = lock(&inner.push);
+    let subscriptions: Vec<Subscription> = push
+        .subscriptions
+        .iter()
+        .filter(|stored| stored.user_id == user_id)
+        .cloned()
+        .collect();
+    let (mut sent, mut failed) = (0u32, 0u32);
+    for subscription in subscriptions {
+        match encrypt_for(&subscription, &plaintext) {
+            Ok(body) => {
+                let id = format!("push-{}", push.messages.len() + 1);
+                push.messages.push(Message {
+                    id,
+                    endpoint: subscription.endpoint.clone(),
+                    plaintext: plaintext.clone(),
+                    body,
+                });
+                sent += 1;
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    drop(push);
+    json_response(
+        StatusCode::OK,
+        json!({
+            "success": sent > 0,
+            "sent": sent,
+            "failed": failed,
+            "message": if sent > 0 {
+                format!("Push notification sent to {sent} device(s)")
+            } else {
+                "No active push subscriptions found".to_owned()
+            },
+        }),
+    )
+}
+
+/// RFC 8291 `aes128gcm` of `plaintext` to `subscription`'s keys.
+fn encrypt_for(subscription: &Subscription, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let ua_public = push::decode_key(&subscription.p256dh)
+        .map_err(|reason| format!("stored p256dh: {reason}"))?;
+    let auth_secret =
+        push::decode_key(&subscription.auth).map_err(|reason| format!("stored auth: {reason}"))?;
+    push::encrypt(&ua_public, &auth_secret, plaintext)
+}
+
+/// `POST /__control/push_last`: the newest kept push message, optionally only one for
+/// `endpoint`, as `{ "id", "endpoint", "ciphertext": base64url, "plaintext": base64url }`, or
+/// 400 when there is none. A device test delivers what the app's own request (`POST
+/// /api/push/test`) made, as a push service would.
+pub(super) fn last_control(inner: &Arc<Inner>, request: &Value) -> Response {
+    let endpoint = request.get("endpoint").and_then(Value::as_str);
+    let push = lock(&inner.push);
+    let Some(message) = push
+        .messages
+        .iter()
+        .rev()
+        .find(|message| endpoint.is_none_or(|endpoint| message.endpoint == endpoint))
+    else {
+        return invalid("no push message is kept");
+    };
+    json_response(
+        StatusCode::OK,
+        json!({
+            "id": message.id,
+            "endpoint": message.endpoint,
+            "ciphertext": URL_SAFE_NO_PAD.encode(&message.body),
+            "plaintext": URL_SAFE_NO_PAD.encode(&message.plaintext),
+        }),
+    )
+}
+
 /// `POST /__control/push_message`: encrypts a payload shaped like the backend's
 /// (`notifications.service.ts::sendPushNotification`) to a stored subscription, keeps both forms,
 /// and returns them. `userId` picks the subscriber, defaulting to the scenario's `me`; `endpoint`
@@ -129,15 +227,7 @@ fn encrypt_and_keep(
         Ok(bytes) => bytes,
         Err(_) => return inner.error(500, "UNKNOWN", "cannot serialize the payload", false),
     };
-    let ua_public = match push::decode_key(&subscription.p256dh) {
-        Ok(key) => key,
-        Err(reason) => return invalid(&format!("stored p256dh: {reason}")),
-    };
-    let auth_secret = match push::decode_key(&subscription.auth) {
-        Ok(key) => key,
-        Err(reason) => return invalid(&format!("stored auth: {reason}")),
-    };
-    let body = match push::encrypt(&ua_public, &auth_secret, &plaintext) {
+    let body = match encrypt_for(&subscription, &plaintext) {
         Ok(body) => body,
         Err(reason) => return invalid(&reason),
     };

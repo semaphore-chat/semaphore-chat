@@ -380,3 +380,79 @@ async fn the_dm_call_control_builds_ring_and_cancel_payloads_and_a_token_decline
         })
     );
 }
+
+#[tokio::test]
+async fn the_test_push_answers_as_the_backend_and_is_kept_for_each_subscription() {
+    let server = start("big-community").await;
+    let base = server.base_url();
+    let client = http();
+
+    // No subscription: the backend's 200 with nothing sent.
+    let (status, body) = post(&client, &base, "/api/push/test", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "success": false,
+            "sent": 0,
+            "failed": 0,
+            "message": "No active push subscriptions found",
+        })
+    );
+    let (status, body) = post(&client, &base, "/__control/push_last", json!({})).await;
+    assert_eq!(status, 400, "nothing kept yet: {body}");
+
+    let other = "https://push.example.com/another-topic";
+    for endpoint in [ENDPOINT, other] {
+        let (status, body) = post(
+            &client,
+            &base,
+            "/api/push/subscribe",
+            subscribe_body(endpoint, None),
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+    }
+
+    let (status, body) = post(&client, &base, "/api/push/test", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["success"], true);
+    assert_eq!(body["sent"], 2);
+    assert_eq!(body["failed"], 0);
+    assert_eq!(body["message"], "Push notification sent to 2 device(s)");
+
+    let kept = server.push_messages();
+    assert_eq!(kept.len(), 2);
+    let endpoints: Vec<&str> = kept
+        .iter()
+        .map(|(_, endpoint, _, _)| endpoint.as_str())
+        .collect();
+    assert_eq!(endpoints, [ENDPOINT, other]);
+    for (_, _, plaintext, body) in &kept {
+        let payload: Value = serde_json::from_slice(plaintext).expect("JSON");
+        assert_eq!(payload["title"], "Test Push Notification");
+        assert_eq!(payload["data"], json!({ "type": "TEST" }));
+        assert!(payload["tag"].as_str().unwrap().starts_with("test-"));
+        assert_ne!(body, plaintext, "encrypted");
+    }
+
+    // The last one, or the last one for an endpoint, as a device test fetches it.
+    let (status, body) = post(&client, &base, "/__control/push_last", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["endpoint"], other);
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/push_last",
+        json!({ "endpoint": ENDPOINT }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["endpoint"], ENDPOINT);
+    assert_eq!(
+        URL_SAFE_NO_PAD
+            .decode(body["ciphertext"].as_str().unwrap())
+            .unwrap(),
+        kept[0].3
+    );
+}

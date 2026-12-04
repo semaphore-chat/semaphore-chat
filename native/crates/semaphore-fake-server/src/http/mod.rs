@@ -748,6 +748,8 @@ async fn control(
         // D8: a real Web Push message for a stored subscription, for a client or device test.
         "push_message" => return push::message_control(&inner, &request),
         "push_dm_call" => return push::dm_call_control(&inner, &request),
+        // The newest push message kept (a control's, or `POST /api/push/test`'s), to deliver.
+        "push_last" => return push::last_control(&inner, &request),
         // The DM call declines the server has seen, for a device test: by the member's own route
         // or by a push decline token, as `[{ "dmGroupId", "userId" }]` each.
         "dm_call_declines" => {

@@ -1186,6 +1186,23 @@ impl Core {
             .map_err(|error| self.backend_failed(error))
     }
 
+    /// Sends a test push to every one of the user's subscriptions (`POST /api/push/test`): the
+    /// notification troubleshooter's "Send a test notification". `sent == 0` means the server has
+    /// no subscription for this user. A 404 (`CODE (404)`) means push is not configured, and the
+    /// server allows 3 a minute (429). Works while suspended, as [`Core::push_vapid_key`].
+    pub async fn push_test(&self) -> Result<crate::model::PushTestResult, CoreError> {
+        let (services, _) = self.begin("push notifications")?;
+        let response = services
+            .backend
+            .push_notifications_controller_send_test_push_to_self()
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        Ok(crate::model::PushTestResult {
+            sent: u32::try_from(response.sent.max(0)).unwrap_or(u32::MAX),
+            failed: u32::try_from(response.failed.max(0)).unwrap_or(u32::MAX),
+        })
+    }
+
     /// The tray and dock badge: unread notifications, as the web's `useAppBadge`. 0 when signed
     /// out. `ViewKey::Badge` says when to read again.
     pub fn badge_count(&self) -> u32 {

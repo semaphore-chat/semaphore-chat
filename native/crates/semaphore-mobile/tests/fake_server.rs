@@ -479,6 +479,10 @@ fn the_push_commands_reach_the_mobile_library() {
         Some("Semaphore-Test/1.0".into()),
     ))
     .expect("the fake accepts the subscription");
+    // The test push reaches the one subscription (these keys are not a real point, so the fake
+    // counts it as one it could not encrypt to; either way it was tried).
+    let outcome = block_on(app.core.push_test()).expect("the fake answers");
+    assert_eq!(outcome.sent + outcome.failed, 1);
     block_on(app.core.push_unsubscribe(endpoint)).expect("the fake answers");
     app.host.shutdown();
 }

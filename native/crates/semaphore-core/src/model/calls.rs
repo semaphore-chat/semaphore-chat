@@ -112,4 +112,19 @@ pub enum PushPayload {
     CallCancel {
         cancel: PushedCallCancel,
     },
+    /// The test push the user asked for (`POST /api/push/test`, `data.type == "TEST"`): proof
+    /// that the push path delivers. It carries no conversation.
+    Test {
+        title: String,
+        body: String,
+    },
+}
+
+/// What `POST /api/push/test` did: how many of the user's subscriptions the server sent the test
+/// push to, and how many it could not reach. `sent == 0` means the server has no subscription for
+/// this user, so nothing can arrive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PushTestResult {
+    pub sent: u32,
+    pub failed: u32,
 }

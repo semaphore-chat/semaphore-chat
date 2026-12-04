@@ -6,7 +6,7 @@ use semaphore_core::model::{
     CallCancelReason, ChannelNotifyLevelView, LoadState, MessageLink, NotificationKind,
     NotificationList, NotificationRow, NotificationSettings, NotificationSettingsPatch,
     NotificationSettingsView, NotifyLevel, NotifySound, OsNotification, PushPayload,
-    PushedCallCancel, PushedCallRing, UserView,
+    PushTestResult, PushedCallCancel, PushedCallRing, UserView,
 };
 
 #[uniffi::remote(Enum)]
@@ -181,6 +181,13 @@ impl SemaphoreCore {
         .await
     }
 
+    /// Sends a test push to every one of the user's subscriptions (`POST /api/push/test`).
+    /// `sent == 0`: the server has no subscription for this user.
+    pub async fn push_test(&self) -> Result<PushTestResult, CoreError> {
+        self.run(move |core| async move { core.push_test().await })
+            .await
+    }
+
     /// Forgets a push subscription.
     pub async fn push_unsubscribe(&self, endpoint: String) -> Result<(), CoreError> {
         self.run(move |core| async move { core.push_unsubscribe(endpoint).await })
@@ -227,6 +234,13 @@ pub enum PushPayload {
     Message { notification: OsNotification },
     CallRing { ring: PushedCallRing },
     CallCancel { cancel: PushedCallCancel },
+    Test { title: String, body: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct PushTestResult {
+    pub sent: u32,
+    pub failed: u32,
 }
 
 /// What the bytes a UnifiedPush connector decrypted are: a message notification, a DM call's ring
