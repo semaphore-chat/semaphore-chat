@@ -31,6 +31,7 @@ vi.mock('../../features/roles/useUserPermissions', () => ({
     hasPermissions: actions.every((a) => mockPerms[a]),
     isLoading: false,
   }),
+  useMyInstanceRoles: () => ({ data: { roles: [] }, isLoading: false }),
 }));
 
 const community = (id: string, name: string): CommunityResponseDto => ({

@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { renderWithProviders } from '../test-utils';
 import AdminDashboard from '../../pages/admin/AdminDashboard';
-import { LIVEKIT_SETUP_DOCS_URL } from '../../pages/admin/adminAttention';
+import { LIVEKIT_SETUP_DOCS_URL } from '../../data/adminAttention';
 import type {
   InstanceStatsResponseDto,
   InstanceStorageStatsDto,

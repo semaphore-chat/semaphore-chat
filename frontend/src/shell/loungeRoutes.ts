@@ -176,6 +176,24 @@ export function communitySettingsPath(communityId: string, section?: string): st
  */
 export const CREATE_COMMUNITY_PATH = '/community/create';
 
+/**
+ * Instance administration (#848 C4): `/admin` is the Dashboard, and each page is its own path, as the classic
+ * AdminLayout's nav has them. The old shell keeps the same paths for the design off (`routes.tsx`'s admin routes).
+ */
+export const INSTANCE_ADMIN_PATH = '/admin';
+
+export const INSTANCE_ADMIN_USERS_PATH = '/admin/users';
+
+export const INSTANCE_ADMIN_COMMUNITIES_PATH = '/admin/communities';
+
+export const INSTANCE_ADMIN_INVITES_PATH = '/admin/invites';
+
+export const INSTANCE_ADMIN_ROLES_PATH = '/admin/roles';
+
+export const INSTANCE_ADMIN_STORAGE_PATH = '/admin/storage';
+
+export const INSTANCE_ADMIN_SETTINGS_PATH = '/admin/settings';
+
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
     path: LOUNGE_MARKER_PATH,
@@ -262,6 +280,42 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: CREATE_COMMUNITY_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CreateCommunityScreen'),
+  },
+  {
+    path: INSTANCE_ADMIN_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen'),
+  },
+  {
+    path: INSTANCE_ADMIN_USERS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminUsersScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_COMMUNITIES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () =>
+      import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminCommunitiesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_INVITES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminInvitesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_ROLES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminRolesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_STORAGE_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminStorageScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_SETTINGS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminSettingsScreen })),
   },
   {
     path: COMMUNITIES_PATH,

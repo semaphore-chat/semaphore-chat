@@ -14,6 +14,7 @@ import { useSignOutRequest } from '../signOutRequest';
 import { useCallBarModel } from '../../../../data/callBar';
 import { callFromModel, callState } from './lines';
 import { useConnectionState } from '../../../../data/connection';
+import { hasInstanceAdmin, useInstanceAdminAccess } from '../../../../data/instanceAdmin';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { UserProfileContext } from '../../../../contexts/UserProfileContext';
@@ -43,22 +44,29 @@ export interface UserCardProps {
   onProfile(): void;
   /** Sign out… : the connected card opens the confirmation. */
   onSignOut(): void;
+  /** Present only for an admin: the entry to `/admin`. */
+  onInstanceAdmin?: () => void;
 }
 
 export const ACCOUNT_MENU_LABEL = 'Account menu';
 
-type AccountMenuProps = Pick<UserCardProps, 'onSettings' | 'onProfile' | 'onSignOut'>;
+type AccountMenuProps = Pick<UserCardProps, 'onSettings' | 'onProfile' | 'onSignOut' | 'onInstanceAdmin'>;
 
 /** The card's one button: a menu of the account's places and Sign out…. */
-function AccountMenu({ onSettings, onProfile, onSignOut }: AccountMenuProps): JSX.Element {
+function AccountMenu({ onSettings, onProfile, onSignOut, onInstanceAdmin }: AccountMenuProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const choose = (action: () => void) => () => {
     setOpen(false);
     action();
   };
+  const adminItems: MenuEntry[] =
+    onInstanceAdmin === undefined
+      ? []
+      : [{ id: 'instance-admin', label: 'Instance admin', icon: 'Shield', onSelect: choose(onInstanceAdmin) }];
   const items: MenuEntry[] = [
     { id: 'settings', label: 'Settings', icon: 'Settings', onSelect: choose(onSettings) },
+    ...adminItems,
     { id: 'profile', label: 'Your profile', icon: 'User', onSelect: choose(onProfile) },
     { id: 'sign-out', label: 'Sign out…', icon: 'LogOut', tone: 'danger', onSelect: choose(onSignOut) },
   ];
@@ -85,9 +93,22 @@ function AccountMenu({ onSettings, onProfile, onSignOut }: AccountMenuProps): JS
   );
 }
 
-export function UserCard({ name, src, colour, online, line, call, onSettings, onProfile, onSignOut }: UserCardProps): JSX.Element {
+export function UserCard({
+  name,
+  src,
+  colour,
+  online,
+  line,
+  call,
+  onSettings,
+  onProfile,
+  onSignOut,
+  onInstanceAdmin,
+}: UserCardProps): JSX.Element {
   const state = call ? callState(call) : null;
-  const menu = <AccountMenu onSettings={onSettings} onProfile={onProfile} onSignOut={onSignOut} />;
+  const menu = (
+    <AccountMenu onSettings={onSettings} onProfile={onProfile} onSignOut={onSignOut} onInstanceAdmin={onInstanceAdmin} />
+  );
   if (name === null) {
     return (
       <Card padding="md">
@@ -139,6 +160,8 @@ export function UserCardConnected(): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(user?.avatarUrl ?? null);
   const requestSignOut = useSignOutRequest();
   const openProfile = useContext(UserProfileContext)?.openProfile;
+  const access = useInstanceAdminAccess();
+  const isAdmin = access.ready && hasInstanceAdmin(access);
 
   // While a join runs the card says so (the model already names the room being joined).
   const line = model ? `${model.phase === 'connecting' ? 'Joining' : 'In'} ${model.place.name}` : (user?.status ?? null);
@@ -154,6 +177,7 @@ export function UserCardConnected(): JSX.Element {
       // Your own profile Sheet (#848 C4, U2), with Edit profile; the old shell's dialog only where there is no Lounge provider.
       onProfile={() => (user && openProfile ? openProfile(user.id) : startTransition(() => navigate('/profile')))}
       onSignOut={requestSignOut}
+      onInstanceAdmin={isAdmin ? () => startTransition(() => navigate('/admin')) : undefined}
     />
   );
 }

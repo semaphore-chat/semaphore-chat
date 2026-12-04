@@ -45,6 +45,7 @@ vi.mock('../../features/roles/useUserPermissions', () => ({
     isLoading: false,
   }),
   useCanPerformAction: (_t: string, _id: string | undefined, action: string) => !!mockPerms[action],
+  useMyInstanceRoles: () => ({ data: { roles: [] }, isLoading: false }),
 }));
 
 describe('HomePage', () => {

@@ -12,7 +12,12 @@ import { UserCard, UserCardConnected } from '../../../shell/lounge/pieces/commun
 import { SignOutConfirmHost } from '../../../shell/lounge/pieces/signOutConfirm';
 
 const signOut = vi.hoisted(() => ({ fn: vi.fn(() => Promise.resolve()) }));
+const admin = vi.hoisted(() => ({ access: vi.fn() }));
 vi.mock('../../../data/session', () => ({ useSignOut: () => ({ signOut: signOut.fn }) }));
+vi.mock('../../../data/instanceAdmin', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../data/instanceAdmin')>();
+  return { ...actual, useInstanceAdminAccess: admin.access };
+});
 vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => null }));
 vi.mock('../../../data/connection', () => ({ useConnectionState: () => 'connected' }));
 vi.mock('../../../hooks/useCurrentUser', () => ({
@@ -23,6 +28,10 @@ vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: 
 let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   signOut.fn.mockClear();
+  admin.access.mockReturnValue({
+    ready: true,
+    sections: { dashboard: false, users: false, communities: false, invites: false, roles: false, storage: false, settings: false },
+  });
   consoleError = vi.spyOn(console, 'error');
 });
 afterEach(() => {
@@ -78,6 +87,25 @@ describe('UserCard account menu (view)', () => {
     expect(calls.profile).toHaveBeenCalledTimes(1);
   });
 
+  it('offers Instance admin only when the card is given it', async () => {
+    const onInstanceAdmin = vi.fn();
+    const { user } = renderWithKit(
+      <UserCard
+        name="alexk"
+        online
+        line={null}
+        call={null}
+        onSettings={vi.fn()}
+        onProfile={vi.fn()}
+        onSignOut={vi.fn()}
+        onInstanceAdmin={onInstanceAdmin}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Instance admin' }));
+    expect(onInstanceAdmin).toHaveBeenCalledTimes(1);
+  });
+
   it('while the profile loads the menu is there too', async () => {
     const onSignOut = vi.fn();
     const { user } = renderWithKit(
@@ -112,6 +140,24 @@ describe('UserCardConnected sign-out', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sign out?' })).toBeNull());
     expect(signOut.fn).not.toHaveBeenCalled();
     await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it('shows Instance admin to an admin and goes to /admin', async () => {
+    admin.access.mockReturnValue({
+      ready: true,
+      sections: { dashboard: true, users: false, communities: false, invites: false, roles: false, storage: false, settings: false },
+    });
+    const { user } = renderConnected();
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Instance admin' }));
+    await waitFor(() => expect(path.current).toBe('/admin'));
+  });
+
+  it('hides Instance admin from everyone else', async () => {
+    const { user } = renderConnected();
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    const menu = await screen.findByRole('menu', { name: 'Account menu' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Instance admin' })).toBeNull();
   });
 
   it('Settings and Your profile go to the classic screens', async () => {
