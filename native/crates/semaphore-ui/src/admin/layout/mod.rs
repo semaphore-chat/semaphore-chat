@@ -182,14 +182,14 @@ impl AdminShell {
             .child(design_icon(
                 DesignIcon::AdminPanelSettingsOutlined,
                 24.,
-                sem.primary,
+                sem.role.accent,
             ))
             .child(
                 text(Variant::H6, "Admin")
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             );
         let rows: Vec<_> = PAGES
             .into_iter()
@@ -197,12 +197,12 @@ impl AdminShell {
                 let view = cx.weak_entity();
                 let locked = self.locked(page);
                 let colour = if locked.is_some() {
-                    sem.text_disabled
+                    sem.role.text_dim
                 } else if !phone && page == self.page {
                     // The selected row is the accent pill: its ink reads on it.
                     sem.role.on_accent
                 } else {
-                    sem.action_active
+                    sem.role.text_secondary
                 };
                 let mut row = ListRow::new(
                     SharedString::from(format!("admin-page-{}", key(page))),
@@ -219,7 +219,7 @@ impl AdminShell {
                         row = row.trailing(design_icon(
                             DesignIcon::ChevronRight,
                             22.,
-                            sem.text_secondary,
+                            sem.role.text_secondary,
                         ));
                     }
                 }
@@ -244,7 +244,11 @@ impl AdminShell {
             .collect();
         let exit_view = cx.weak_entity();
         let exit = ListRow::new("admin-exit", "Back to the app")
-            .leading(design_icon(DesignIcon::ExitToApp, 22., sem.text_secondary))
+            .leading(design_icon(
+                DesignIcon::ExitToApp,
+                22.,
+                sem.role.text_secondary,
+            ))
             .on_click(move |_, cx| {
                 exit_view
                     .update(cx, |_, cx| cx.emit(AdminShellEvent::Back))
@@ -275,7 +279,7 @@ impl AdminShell {
                 div()
                     .flex_shrink_0()
                     .border_t_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .p(spacing(1.))
                     .child(exit),
             )
@@ -322,7 +326,7 @@ impl Render for AdminShell {
             // open page fills the island.
             return root.child(div().size_full().min_w_0().child(self.content(window)));
         }
-        let root = root.bg(sem.background_default);
+        let root = root.bg(sem.role.ground);
         if !phone(window) {
             return root
                 .child(
@@ -330,9 +334,9 @@ impl Render for AdminShell {
                         .w(px(260.))
                         .flex_shrink_0()
                         .h_full()
-                        .bg(sem.paper)
+                        .bg(sem.role.surface)
                         .border_r_1()
-                        .border_color(sem.divider)
+                        .border_color(sem.role.hairline)
                         .child(self.nav(false, cx)),
                 )
                 .child(
@@ -352,7 +356,12 @@ impl Render for AdminShell {
                 );
         }
         if !self.phone_open {
-            return root.child(div().size_full().bg(sem.paper).child(self.nav(true, cx)));
+            return root.child(
+                div()
+                    .size_full()
+                    .bg(sem.role.surface)
+                    .child(self.nav(true, cx)),
+            );
         }
         let bar = div()
             .flex_shrink_0()
@@ -362,15 +371,15 @@ impl Render for AdminShell {
             .px(spacing(1.))
             .min_h(px(56.))
             .border_b_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
+            .border_color(sem.role.hairline)
+            .bg(sem.role.surface)
             .child(
                 icon_button(
                     "admin-back",
                     DesignIcon::ArrowBack,
                     "Back to admin pages",
                     true,
-                    sem.action_active,
+                    sem.role.text_secondary,
                     cx,
                 )
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -384,7 +393,7 @@ impl Render for AdminShell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             );
         root.flex_col()
             .child(bar)

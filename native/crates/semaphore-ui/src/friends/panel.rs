@@ -4,7 +4,8 @@ use super::{FriendsEvent, FriendsPanel, FriendsTab, RequestsTab};
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
 use crate::kit::{
-    Button, ButtonSize, Icon, IconButton, IconButtonVariant, Skeleton, Tabs, Variant, spacing, text,
+    AvatarSize, Button, ButtonSize, Icon, IconButton, IconButtonVariant, Skeleton, Tabs, Variant,
+    spacing, text,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{error_block_lounge, is_phone};
@@ -14,7 +15,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{FriendRequestRow, FriendRow, LoadState};
-use semaphore_design::lounge::{AVATAR_LG, DENSITY_TOUCH_LIST_ROW_MD, ICON_LG, ICON_XL, RADIUS_MD};
+use semaphore_design::lounge::{DENSITY_TOUCH_LIST_ROW_MD, ICON_LG, ICON_XL, RADIUS_MD};
 use semaphore_design::{Icon as IconName, LoungeIcon};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -35,7 +36,7 @@ fn section_label(label: String, cx: &App) -> Div {
     text(Variant::SectionLabel, label)
         .px(spacing(2.))
         .py(spacing(1.))
-        .text_color(cx.sem().text_secondary)
+        .text_color(cx.sem().role.text_secondary)
 }
 
 /// A list's empty state with one of the design system's icons: a short title and a hint.
@@ -49,9 +50,9 @@ fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &
         .gap(spacing(0.5))
         .py(spacing(4.))
         .px(spacing(2.))
-        .child(Icon::lounge(icon).size(ICON_XL).color(sem.text_disabled))
-        .child(text(Variant::Body2, title).text_color(sem.text_secondary))
-        .child(text(Variant::Caption, hint).text_color(sem.text_secondary))
+        .child(Icon::lounge(icon).size(ICON_XL).color(sem.role.text_dim))
+        .child(text(Variant::Body2, title).text_color(sem.role.text_secondary))
+        .child(text(Variant::Caption, hint).text_color(sem.role.text_secondary))
 }
 
 impl FriendsPanel {
@@ -62,7 +63,7 @@ impl FriendsPanel {
         let user_id = row.user.id.clone();
         let busy = row.busy;
         let menu_open = self.menu.as_deref() == Some(id.as_str());
-        let hover = sem.list_hover;
+        let hover = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
         let status = if row.online { "Online" } else { "Offline" };
         let more = IconButton::new(
             ElementId::Name(format!("friend-more-{id}").into()),
@@ -109,7 +110,7 @@ impl FriendsPanel {
                 format!("friend-message-{id}"),
                 LoungeIcon::MessageSquare,
                 "Message",
-                sem.text_primary,
+                sem.role.text,
             )
             .on_click(cx.listener({
                 let user_id = user_id.clone();
@@ -124,7 +125,7 @@ impl FriendsPanel {
                 format!("friend-profile-{id}"),
                 LoungeIcon::User,
                 "View Profile",
-                sem.text_primary,
+                sem.role.text,
             )
             .on_click(cx.listener({
                 let user_id = user_id.clone();
@@ -139,7 +140,7 @@ impl FriendsPanel {
                 format!("friend-remove-{id}"),
                 LoungeIcon::Trash2,
                 "Remove Friend",
-                sem.error,
+                sem.role.danger,
             )
             .on_click(cx.listener({
                 let id = id.clone();
@@ -162,7 +163,7 @@ impl FriendsPanel {
                         .rounded(px(RADIUS_MD))
                         .bg(sem.role.surface)
                         .border_1()
-                        .border_color(sem.divider)
+                        .border_color(sem.role.hairline)
                         .shadow_lg()
                         .occlude()
                         .on_mouse_down_out(cx.listener(|panel, _, _, cx| {
@@ -200,7 +201,7 @@ impl FriendsPanel {
                             .hover(move |style| style.bg(hover))
                             .focus_visible(move |style| style.bg(hover))
                     })
-                    .child(user_face(&row.user, AVATAR_LG, Some(row.online), cx))
+                    .child(user_face(&row.user, AvatarSize::Lg, Some(row.online), cx))
                     .child(
                         div()
                             .flex_1()
@@ -209,12 +210,12 @@ impl FriendsPanel {
                             .flex_col()
                             .child(
                                 text(Variant::Body1, name.clone())
-                                    .text_color(sem.text_primary)
+                                    .text_color(sem.role.text)
                                     .truncate(),
                             )
                             .child(
                                 text(Variant::Body2, format!("@{}", row.user.username))
-                                    .text_color(sem.text_secondary)
+                                    .text_color(sem.role.text_secondary)
                                     .truncate(),
                             ),
                     )
@@ -281,7 +282,7 @@ impl FriendsPanel {
                     "accept",
                     LoungeIcon::Check,
                     format!("Accept {name}"),
-                    sem.success,
+                    sem.role.positive,
                     IconButtonVariant::Ghost,
                     FriendsEvent::Accept {
                         friendship_id: id.clone(),
@@ -292,7 +293,7 @@ impl FriendsPanel {
                     "decline",
                     LoungeIcon::X,
                     format!("Decline {name}"),
-                    sem.error,
+                    sem.role.danger,
                     IconButtonVariant::Danger,
                     FriendsEvent::Decline {
                         friendship_id: id.clone(),
@@ -305,7 +306,7 @@ impl FriendsPanel {
                 "cancel",
                 LoungeIcon::X,
                 format!("Cancel request to {name}"),
-                sem.error,
+                sem.role.danger,
                 IconButtonVariant::Danger,
                 FriendsEvent::Cancel {
                     friendship_id: id.clone(),
@@ -326,7 +327,7 @@ impl FriendsPanel {
             .items_center()
             .gap(spacing(2.))
             .when(busy, |row| row.opacity(0.5))
-            .child(user_face(&row.user, AVATAR_LG, None, cx))
+            .child(user_face(&row.user, AvatarSize::Lg, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -335,12 +336,12 @@ impl FriendsPanel {
                     .flex_col()
                     .child(
                         text(Variant::Body1, name)
-                            .text_color(sem.text_primary)
+                            .text_color(sem.role.text)
                             .truncate(),
                     )
                     .child(
                         text(Variant::Body2, secondary)
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .truncate(),
                     ),
             )
@@ -441,7 +442,7 @@ impl Render for FriendsPanel {
                 header.child(
                     text(Variant::H5, "Friends")
                         .font_weight(FontWeight(600.))
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
             })
             .child(
@@ -493,12 +494,11 @@ impl Render for FriendsPanel {
                             .flex()
                             .items_center()
                             .gap(spacing(2.))
-                            .child(Skeleton::circle(("friend-loading-face", index), AVATAR_LG))
-                            .child(Skeleton::sized(
-                                ("friend-loading-name", index),
-                                relative(0.6),
-                                14.,
+                            .child(Skeleton::circle(
+                                ("friend-loading-face", index),
+                                AvatarSize::Lg,
                             ))
+                            .child(Skeleton::text(("friend-loading-name", index), 1))
                     }))
                     .into_any_element(),
             ],

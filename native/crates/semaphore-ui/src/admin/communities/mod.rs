@@ -39,7 +39,6 @@ use semaphore_core::model::{
     InstanceAdminCaps, LoadState,
 };
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{AVATAR_LG, AVATAR_MD};
 
 /// From this window width a row has room for its counts and the creation date beside the name.
 const WIDE_MIN_WINDOW: f32 = 1060.;
@@ -264,7 +263,7 @@ impl CommunitiesPage {
         let sem = cx.sem().clone();
         let id = community.id.clone();
         let open_id = id.clone();
-        let hover = sem.list_hover;
+        let hover = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
         let name = community.name.clone();
         let mut words = div()
             .flex_1()
@@ -276,18 +275,18 @@ impl CommunitiesPage {
                 text(Variant::Body2, name)
                     .font_weight(FontWeight(500.))
                     .truncate()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
             .children(community.description.clone().map(|description| {
                 text(Variant::Caption, description)
                     .truncate()
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
             }));
         if !wide {
             words = words.child(
                 text(Variant::Caption, Self::phone_meta(community))
                     .truncate()
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
             );
         }
         let entry = settings_row(
@@ -302,7 +301,7 @@ impl CommunitiesPage {
             &id,
             &community.name,
             community.avatar_file_id.as_deref(),
-            AVATAR_MD,
+            crate::kit::AvatarSize::Md,
         ))
         .child(words)
         .when(wide, |entry| {
@@ -318,7 +317,7 @@ impl CommunitiesPage {
         .child(design_icon(
             DesignIcon::ChevronRight,
             20.,
-            sem.text_secondary,
+            sem.role.text_secondary,
         ))
         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             cx.emit(CommunitiesEvent::Open {
@@ -431,7 +430,7 @@ impl CommunitiesPage {
                         &community.id,
                         &community.name,
                         community.avatar_file_id.as_deref(),
-                        AVATAR_LG,
+                        crate::kit::AvatarSize::Lg,
                     ))
                     .child(
                         div()
@@ -444,12 +443,12 @@ impl CommunitiesPage {
                                 text(Variant::Body1, community.name.clone())
                                     .font_weight(FontWeight(500.))
                                     .truncate()
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             )
                             .children(community.description.clone().map(|description| {
                                 text(Variant::Caption, description)
                                     .truncate()
-                                    .text_color(sem.text_secondary)
+                                    .text_color(sem.role.text_secondary)
                             })),
                     ),
             )
@@ -550,7 +549,7 @@ impl CommunitiesPage {
                         ))
                         .child(
                             text(Variant::Body2, "Type the community's name to confirm.")
-                                .text_color(sem.text_primary),
+                                .text_color(sem.role.text),
                         )
                         .child(
                             TextField::new(
@@ -621,12 +620,12 @@ fn stat(value: impl std::fmt::Display, label: &'static str, cx: &App) -> Div {
             text(Variant::Body2, value.to_string())
                 .font_weight(FontWeight(600.))
                 .whitespace_nowrap()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
         .child(
             text(Variant::Caption, label)
                 .whitespace_nowrap()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
 }
 

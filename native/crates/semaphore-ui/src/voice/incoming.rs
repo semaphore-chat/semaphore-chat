@@ -69,7 +69,7 @@ fn round_action(
         .aria_label(label)
         .child(if busy {
             Spinner::new(SharedString::from(format!("{id}-busy")))
-                .size(20.)
+                .size(crate::kit::IconSize::Lg)
                 .color(gpui_kit::white())
                 .into_any_element()
         } else {
@@ -96,7 +96,7 @@ pub fn incoming_call_banner(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let sem = cx.sem();
-    let success = sem.success;
+    let success = sem.role.positive;
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
     let busy = props.accepting;
@@ -117,11 +117,16 @@ pub fn incoming_call_banner(
         .gap(px(16.))
         .px(px(if props.touch { 16. } else { 24. }))
         .py(px(12.))
-        .bg(sem.paper)
+        .bg(sem.role.surface)
         .border_b_2()
         .border_color(success)
         .shadow_md()
-        .child(user_face(&call.caller, 40., None, cx))
+        .child(user_face(
+            &call.caller,
+            crate::kit::AvatarSize::Lg,
+            None,
+            cx,
+        ))
         .child(
             div()
                 .flex_1()
@@ -131,20 +136,19 @@ pub fn incoming_call_banner(
                 .child(
                     text(Variant::Subtitle1, name)
                         .font_weight(FontWeight::BOLD)
-                        .text_color(sem.text_primary)
+                        .text_color(sem.role.text)
                         .truncate(),
                 )
                 .child(
                     text(Variant::Body2, incoming_subtitle(call, props.is_group))
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .truncate(),
                 )
-                .children(
-                    props
-                        .error
-                        .clone()
-                        .map(|error| text(Variant::Body2, error).text_color(sem.error).truncate()),
-                ),
+                .children(props.error.clone().map(|error| {
+                    text(Variant::Body2, error)
+                        .text_color(sem.role.danger)
+                        .truncate()
+                })),
         )
         .child(
             div()
@@ -164,7 +168,7 @@ pub fn incoming_call_banner(
                     "incoming-decline",
                     IconName::CallEnd,
                     "Decline call",
-                    sem.error,
+                    sem.role.danger,
                     size,
                     (busy, false),
                     actions.on_decline,
@@ -245,8 +249,11 @@ fn call_button(
     } else {
         label
     };
-    let hover = sem.icon_button_hover;
-    let primary = sem.primary;
+    let hover = sem
+        .role
+        .text
+        .opacity(semaphore_design::lounge::STATE_PRESSED);
+    let primary = sem.role.accent;
     let button = div()
         .id(id)
         .test_support()
@@ -260,15 +267,15 @@ fn call_button(
         .aria_label(tip)
         .child(if state == DmCallState::Joining {
             Spinner::new(SharedString::from(format!("{id}-busy")))
-                .size(20.)
+                .size(crate::kit::IconSize::Lg)
                 .into_any_element()
         } else {
             Icon::new(glyph)
                 .size(20.)
                 .color(if disabled {
-                    sem.action_disabled
+                    sem.role.text_dim
                 } else {
-                    sem.text_secondary
+                    sem.role.text_secondary
                 })
                 .into_any_element()
         });
@@ -290,7 +297,7 @@ pub fn dm_call_controls(
 ) -> impl IntoElement + use<> {
     if state == DmCallState::InThisCall {
         let sem = cx.sem();
-        let success = sem.success;
+        let success = sem.role.positive;
         // MUI's success chip: dark text on the light green of a dark theme.
         let ink = if sem.is_dark {
             hsla(0., 0., 0., 0.87)

@@ -2,7 +2,7 @@
 //! colour until then, or without one: the web's own fallback for a community, and for a user. Fixtures use `avatar:<key>:<label>` file ids, which the
 //! web's sandbox turns into exactly such an SVG (`stories/fixtures/avatars.ts`), so stories match.
 
-use crate::kit::Avatar;
+use crate::kit::{Avatar, AvatarSize};
 use gpui_kit::{Hsla, SharedString, hsla, rgb};
 
 const FIXTURE_PALETTE: [u32; 15] = [
@@ -56,7 +56,7 @@ fn fixture_face(file_id: Option<&str>) -> Option<(String, Hsla)> {
     ))
 }
 
-pub fn community_avatar(id: &str, name: &str, file_id: Option<&str>, size: f32) -> Avatar {
+pub fn community_avatar(id: &str, name: &str, file_id: Option<&str>, size: AvatarSize) -> Avatar {
     let (label, color): (SharedString, Hsla) = match fixture_face(file_id) {
         Some((initials, color)) => (initials.into(), color),
         None => (community_initials(name).into(), string_to_color(id)),
@@ -64,17 +64,17 @@ pub fn community_avatar(id: &str, name: &str, file_id: Option<&str>, size: f32) 
     Avatar::new(label)
         .decorative(true)
         .size(size)
-        .background(color)
+        .colour(crate::theme::color::token_of(color))
         .file(file_id.filter(|id| !id.starts_with("avatar:")))
 }
 
 /// `UserAvatar` falls back to the first letter on MUI's grey.
-pub fn user_avatar(name: &str, file_id: Option<&str>, size: f32) -> Avatar {
+pub fn user_avatar(name: &str, file_id: Option<&str>, size: AvatarSize) -> Avatar {
     match fixture_face(file_id) {
         Some((initials, color)) => Avatar::new(initials)
             .decorative(true)
             .size(size)
-            .background(color),
+            .colour(crate::theme::color::token_of(color)),
         None => {
             let initial = name
                 .chars()

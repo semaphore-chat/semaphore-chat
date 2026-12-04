@@ -411,7 +411,7 @@ compiled in:
 | Asset | Where |
 |---|---|
 | Notification and call sounds (9 WAV files) | `crates/semaphore-app/assets/sounds`, `include_bytes!` in `sounds.rs` |
-| Figtree 400/400 italic/500/600, Bricolage Grotesque 600/700 | `crates/semaphore-ui/assets/fonts`, `include_bytes!` in `theme/mod.rs` |
+| Figtree and Bricolage Grotesque variable faces | `design/fonts`, `include_bytes!` in `theme/mod.rs` |
 | Emoji names and categories | `crates/semaphore-core/assets/emoji/emoji.json`, `include_str!` in `emoji/mod.rs` |
 | 317 design icons and Material icons | `crates/semaphore-design/assets/icons`, `include_bytes!` in `generated.rs` |
 | gpui-kit's Lucide icons | `gpui-kit-assets`, RustEmbed in the crate |

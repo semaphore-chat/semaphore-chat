@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{DraftFile, ErrorView, UploadView, UserView};
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
+use semaphore_design::lounge::RADIUS_SM;
 use std::sync::Arc;
 
 /// A div with an id, observable by the test rig.
@@ -53,25 +53,24 @@ fn page_in(
     let sem = cx.sem();
     let title = title.into();
     let narrow = phone(window);
-    let heading =
-        div()
-            .flex()
-            .when(narrow, |heading| heading.flex_col().items_start())
-            .when(!narrow, |heading| heading.items_start().justify_between())
-            .gap(spacing(1.))
-            .child(
-                div()
-                    .when(!narrow, |title| title.flex_1())
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(text(Variant::H6, title.clone()).text_color(sem.text_primary))
-                    .children(caption.map(|caption| {
-                        text(Variant::Body2, caption).text_color(sem.text_secondary)
-                    })),
-            )
-            .child(div().flex().flex_wrap().gap(spacing(1.)).children(actions));
+    let heading = div()
+        .flex()
+        .when(narrow, |heading| heading.flex_col().items_start())
+        .when(!narrow, |heading| heading.items_start().justify_between())
+        .gap(spacing(1.))
+        .child(
+            div()
+                .when(!narrow, |title| title.flex_1())
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(text(Variant::H6, title.clone()).text_color(sem.role.text))
+                .children(caption.map(|caption| {
+                    text(Variant::Body2, caption).text_color(sem.role.text_secondary)
+                })),
+        )
+        .child(div().flex().flex_wrap().gap(spacing(1.)).children(actions));
     div()
         .id(id)
         .test_support()
@@ -109,7 +108,7 @@ pub(crate) fn settings_group(
         .flex()
         .flex_col()
         .gap(spacing(1.))
-        .child(text(Variant::Subtitle2, title).text_color(sem.text_primary))
+        .child(text(Variant::Subtitle2, title).text_color(sem.role.text))
         .child(div().flex().flex_col().gap(spacing(1.)).child(body))
 }
 
@@ -142,7 +141,7 @@ fn row_with(
         .py(spacing(1.))
         .rounded(radius)
         .border_1()
-        .border_color(sem.divider)
+        .border_color(sem.role.hairline)
 }
 
 /// A list's container, for its accessible name.
@@ -177,13 +176,13 @@ pub(crate) fn locked_note(
         .child(design_icon(
             DesignIcon::LockOutlined,
             16.,
-            sem.text_secondary,
+            sem.role.text_secondary,
         ))
         .child(
             text(Variant::Caption, reason)
                 .flex_1()
                 .min_w_0()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
 }
 
@@ -257,7 +256,7 @@ pub(crate) fn upload_bar(id: &'static str, upload: Option<&UploadView>, cx: &App
             .gap(px(4.))
             .child(
                 text(Variant::Caption, format!("Uploading {}…", upload.name))
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
             )
             .child(LinearProgress::new(
                 id,
@@ -284,15 +283,18 @@ pub(crate) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                 .gap(spacing(2.))
                 .px(spacing(1.5))
                 .py(spacing(1.))
-                .child(Skeleton::circle((id, index * 3), 32.))
+                .child(Skeleton::circle(
+                    (id, index * 3),
+                    crate::kit::AvatarSize::Md,
+                ))
                 .child(
                     div()
                         .flex_1()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(Skeleton::sized((id, index * 3 + 1), relative(0.5), 16.))
-                        .child(Skeleton::sized((id, index * 3 + 2), relative(0.3), 12.)),
+                        .child(Skeleton::text((id, index * 3 + 1), 1))
+                        .child(Skeleton::text((id, index * 3 + 2), 1)),
                 )
         }))
         .into_any_element()
@@ -302,7 +304,7 @@ pub(crate) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
 pub(crate) fn empty_line(content: impl Into<SharedString>, cx: &App) -> Div {
     div().py(spacing(2.)).flex().justify_center().child(
         text(Variant::Body2, content)
-            .text_color(cx.sem().text_secondary)
+            .text_color(cx.sem().role.text_secondary)
             .text_center(),
     )
 }
@@ -321,7 +323,7 @@ pub(crate) fn user_line(user: &UserView, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(spacing(1.5))
-        .child(user_face(user, AVATAR_MD, None, cx))
+        .child(user_face(user, crate::kit::AvatarSize::Md, None, cx))
         .child(
             div()
                 .flex_1()
@@ -332,12 +334,12 @@ pub(crate) fn user_line(user: &UserView, cx: &App) -> Div {
                     text(Variant::Body1, user.username.clone())
                         .font_weight(FontWeight(500.))
                         .truncate()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .children(display.map(|name| {
                     text(Variant::Body2, name.to_owned())
                         .truncate()
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                 })),
         )
 }
@@ -386,21 +388,24 @@ impl Confirm {
     }
 }
 
-/// A chip in a colour of its own: the outlined `Chip color=…` of the web.
-pub(crate) fn tone_chip(label: impl Into<SharedString>, color: Hsla) -> crate::kit::Chip {
-    crate::kit::Chip::new(label).colors(color.opacity(0.12), color, color)
+/// A status pill in the tone the web's `Chip color=…` stands for.
+pub(crate) fn tone_chip(
+    label: impl Into<SharedString>,
+    tone: crate::kit::PillTone,
+) -> crate::kit::Pill {
+    crate::kit::Pill::new(label).tone(tone)
 }
 
 /// Monospace text, for shortcodes and invite codes.
 pub(crate) fn mono(content: impl Into<SharedString>, cx: &App) -> Div {
     text(Variant::Body2, content)
         .font_family(crate::messages::fonts::Fonts::pick(cx).code)
-        .text_color(cx.sem().text_primary)
+        .text_color(cx.sem().role.text)
 }
 
 /// A field's error line.
 pub(crate) fn field_error(message: impl Into<SharedString>, cx: &App) -> Div {
-    text(Variant::Caption, message).text_color(cx.sem().error)
+    text(Variant::Caption, message).text_color(cx.sem().role.danger)
 }
 
 /// The picked bytes as something `img` decodes.

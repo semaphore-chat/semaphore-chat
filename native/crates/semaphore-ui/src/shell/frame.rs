@@ -564,7 +564,7 @@ impl Shell {
             .and_then(|slot| slot(&props, window, cx))
             .unwrap_or_else(|| {
                 text(Variant::Body1, "Inbox")
-                    .text_color(cx.sem().text_secondary)
+                    .text_color(cx.sem().role.text_secondary)
                     .into_any_element()
             })
     }

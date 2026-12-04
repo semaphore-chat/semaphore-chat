@@ -4,7 +4,7 @@
 use super::format::{Tone, reason_counter, reason_error};
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
-use crate::kit::{Chip, Skeleton, TextField, Variant, spacing, text};
+use crate::kit::{Skeleton, TextField, Variant, spacing, text};
 use crate::panel::common::design_icon;
 use crate::theme::{Sem, SemTheme};
 use gpui_kit::base::TestSupportExt as _;
@@ -13,23 +13,38 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
+use semaphore_design::lounge::RADIUS_SM;
 
 pub(super) type Observed = gpui_kit::base::ObservedElement<Stateful<Div>>;
 
 pub(super) fn tone_color(tone: Tone, sem: &Sem) -> Hsla {
     match tone {
-        Tone::Error => sem.error,
-        Tone::Success => sem.success,
-        Tone::Warning => sem.warning,
-        Tone::Primary => sem.primary,
-        Tone::Neutral => sem.text_secondary,
+        Tone::Error => sem.role.danger,
+        Tone::Success => sem.role.positive,
+        Tone::Warning => sem.role.warning,
+        Tone::Primary => sem.role.accent,
+        Tone::Neutral => sem.role.text_secondary,
     }
 }
 
-/// The web's outlined `Chip color=…`.
-pub(super) fn tone_chip(label: impl Into<SharedString>, color: Hsla) -> Chip {
-    Chip::new(label).colors(color.opacity(0.12), color, color)
+/// A status pill in the tone the web's `Chip color=…` stands for.
+pub(super) fn tone_chip(
+    label: impl Into<SharedString>,
+    tone: crate::kit::PillTone,
+) -> crate::kit::Pill {
+    crate::kit::Pill::new(label).tone(tone)
+}
+
+/// The pill tone for one of the log's tones.
+pub(super) fn tone_pill(tone: Tone) -> crate::kit::PillTone {
+    use crate::kit::PillTone;
+    match tone {
+        Tone::Error => PillTone::Danger,
+        Tone::Success => PillTone::Positive,
+        Tone::Warning => PillTone::Warning,
+        Tone::Primary => PillTone::Accent,
+        Tone::Neutral => PillTone::Neutral,
+    }
 }
 
 /// A titled group: its heading (and what sits at its right) over its body, with a heading's
@@ -63,7 +78,7 @@ pub(super) fn card(
                 .child(
                     text(Variant::Subtitle2, title)
                         .min_w_0()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .children(trailing),
         )
@@ -100,14 +115,14 @@ pub(super) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: 
         .py(spacing(1.))
         .rounded(px(RADIUS_SM))
         .border_1()
-        .border_color(sem.divider)
+        .border_color(sem.role.hairline)
 }
 
 /// A muted line where a list would be.
 pub(super) fn empty_line(content: impl Into<SharedString>, cx: &App) -> Div {
     div().py(spacing(2.)).flex().justify_center().child(
         text(Variant::Body2, content)
-            .text_color(cx.sem().text_secondary)
+            .text_color(cx.sem().role.text_secondary)
             .text_center(),
     )
 }
@@ -129,22 +144,25 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                 .gap(spacing(2.))
                 .px(spacing(1.5))
                 .py(spacing(1.))
-                .child(Skeleton::circle((id, index * 3), AVATAR_MD))
+                .child(Skeleton::circle(
+                    (id, index * 3),
+                    crate::kit::AvatarSize::Md,
+                ))
                 .child(
                     div()
                         .flex_1()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(Skeleton::sized((id, index * 3 + 1), relative(0.5), 16.))
-                        .child(Skeleton::sized((id, index * 3 + 2), relative(0.3), 12.)),
+                        .child(Skeleton::text((id, index * 3 + 1), 1))
+                        .child(Skeleton::text((id, index * 3 + 2), 1)),
                 )
         }))
         .into_any_element()
 }
 
 /// A face and the name the web shows, cut to fit.
-pub(super) fn face_and_name(user: &UserView, size: f32, cx: &App) -> Div {
+pub(super) fn face_and_name(user: &UserView, size: crate::kit::AvatarSize, cx: &App) -> Div {
     let sem = cx.sem();
     div()
         .min_w_0()
@@ -156,7 +174,7 @@ pub(super) fn face_and_name(user: &UserView, size: f32, cx: &App) -> Div {
             text(Variant::Subtitle2, user_name(user))
                 .min_w_0()
                 .truncate()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
 }
 
@@ -179,13 +197,13 @@ pub(super) fn locked_note(
         .child(design_icon(
             DesignIcon::LockOutlined,
             16.,
-            sem.text_secondary,
+            sem.role.text_secondary,
         ))
         .child(
             text(Variant::Caption, reason)
                 .flex_1()
                 .min_w_0()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
 }
 

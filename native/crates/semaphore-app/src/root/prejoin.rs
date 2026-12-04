@@ -145,7 +145,7 @@ impl AppRoot {
                     .items_center()
                     .justify_center()
                     .gap(px(8.))
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .child(text(Variant::H5, "Loading"))
                     .into_any_element(),
             );

@@ -114,9 +114,9 @@ impl Render for AppearanceSettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(2.))
-                .children((0..4usize).map(|index| {
-                    Skeleton::sized(("appearance-skeleton", index), relative(1.), 48.)
-                }))
+                .children(
+                    (0..4usize).map(|index| Skeleton::text(("appearance-skeleton", index), 2)),
+                )
                 .into_any_element(),
             LoadState::Failed { .. } => error_block(
                 "appearance-retry",
@@ -191,7 +191,7 @@ impl AppearanceSettings {
         ));
 
         let effective = theme_input(appearance, system);
-        let ring = sem.text_primary;
+        let ring = sem.role.text;
         let swatches = presets_for(appearance).into_iter().map(|(base, name)| {
             let send = send.clone();
             // The accent the base gives in the current mode and intensity: what the user gets.
@@ -294,7 +294,7 @@ fn preview(input: ThemeInput) -> AnyElement {
                     .size(px(28.))
                     .flex_shrink_0()
                     .rounded_full()
-                    .bg(tile.primary),
+                    .bg(tile.role.accent),
             )
             .child(
                 div()
@@ -302,8 +302,8 @@ fn preview(input: ThemeInput) -> AnyElement {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(text(Variant::Caption, name).text_color(tile.text_primary))
-                    .child(line(width, tile.text_secondary.opacity(0.5))),
+                    .child(text(Variant::Caption, name).text_color(tile.role.text))
+                    .child(line(width, tile.role.text_secondary.opacity(0.5))),
             )
     };
     div()
@@ -319,8 +319,8 @@ fn preview(input: ThemeInput) -> AnyElement {
         .rounded(px(RADIUS_MD))
         .overflow_hidden()
         .border_1()
-        .border_color(tile.paper_border)
-        .bg(tile.body.background())
+        .border_color(tile.role.hairline)
+        .bg(tile.role.ground)
         .child(
             div()
                 .h(px(32.))
@@ -328,8 +328,8 @@ fn preview(input: ThemeInput) -> AnyElement {
                 .flex()
                 .items_center()
                 .px(px(12.))
-                .bg(tile.app_bar.background())
-                .text_color(tile.app_bar_text)
+                .bg(tile.role.surface)
+                .text_color(tile.role.text)
                 .child(text(Variant::Body2, "# general").font_weight(FontWeight(500.))),
         )
         .child(
@@ -345,16 +345,16 @@ fn preview(input: ThemeInput) -> AnyElement {
                         .flex_col()
                         .gap(px(6.))
                         .p(px(10.))
-                        .bg(tile.drawer.background())
-                        .child(line(0.8, tile.text_secondary.opacity(0.6)))
+                        .bg(tile.role.surface)
+                        .child(line(0.8, tile.role.text_secondary.opacity(0.6)))
                         .child(
-                            div()
-                                .h(px(18.))
-                                .rounded(px(RADIUS_SM))
-                                .bg(tile.list_selected),
+                            div().h(px(18.)).rounded(px(RADIUS_SM)).bg(tile
+                                .role
+                                .accent
+                                .opacity(semaphore_design::lounge::STATE_HOVER_ON_FILL)),
                         )
-                        .child(line(0.6, tile.text_secondary.opacity(0.6)))
-                        .child(line(0.7, tile.text_secondary.opacity(0.6))),
+                        .child(line(0.6, tile.role.text_secondary.opacity(0.6)))
+                        .child(line(0.7, tile.role.text_secondary.opacity(0.6))),
                 )
                 .child(
                     div()
@@ -364,7 +364,7 @@ fn preview(input: ThemeInput) -> AnyElement {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(12.))
-                        .bg(tile.paper)
+                        .bg(tile.role.surface)
                         .child(message("Ava", 0.7))
                         .child(message("Ben", 0.5))
                         .child(
@@ -379,8 +379,8 @@ fn preview(input: ThemeInput) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .rounded(px(RADIUS_SM))
-                                        .bg(tile.contained.background())
-                                        .text_color(tile.primary_contrast)
+                                        .bg(tile.role.accent)
+                                        .text_color(tile.role.on_accent)
                                         .child(text(Variant::Caption, "Button")),
                                 )
                                 .child(
@@ -390,8 +390,8 @@ fn preview(input: ThemeInput) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .rounded(px(RADIUS_FULL))
-                                        .bg(tile.chip_bg)
-                                        .text_color(tile.chip_text)
+                                        .bg(tile.role.fill)
+                                        .text_color(tile.role.text)
                                         .child(text(Variant::Caption, "Chip")),
                                 ),
                         ),

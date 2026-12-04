@@ -379,7 +379,7 @@ impl TrimPreview {
                         .justify_center()
                         .child(
                             Spinner::new("trim-preview-spinner")
-                                .size(40.)
+                                .size(crate::kit::IconSize::Xl)
                                 .color(white()),
                         ),
                 )
@@ -445,7 +445,7 @@ impl Render for TrimPreview {
                         .test_support()
                         .flex()
                         .justify_center()
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .child(text(Variant::Caption, VIDEO_ONLY)),
                 )
             })

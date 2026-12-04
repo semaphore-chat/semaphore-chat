@@ -175,7 +175,7 @@ impl PinsPanel {
     }
 
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let secondary = cx.sem().text_secondary;
+        let secondary = cx.sem().role.text_secondary;
         div()
             .id("pins-empty")
             .test_support()

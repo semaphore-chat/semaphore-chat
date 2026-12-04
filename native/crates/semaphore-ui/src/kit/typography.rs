@@ -78,13 +78,13 @@ pub fn link(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let sem = cx.sem();
-    let hover = sem.link_hover;
+    let hover = sem.role.accent_text;
     let content: SharedString = content.into();
     gpui_kit::base::Button::new(id)
         .role(Role::Link)
         .accessibility_label(content.clone())
         .cursor_pointer()
-        .text_color(sem.link)
+        .text_color(sem.role.accent_text)
         .hover(move |style| style.text_color(hover))
         .focus_visible(move |style| style.text_color(hover).underline())
         .on_click(move |_, window, cx| on_click(window, cx))

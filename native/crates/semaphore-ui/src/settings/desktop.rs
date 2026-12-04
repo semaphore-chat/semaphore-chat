@@ -98,7 +98,7 @@ impl Render for DesktopAppSettings {
                         .test_support()
                         .role(Role::Status)
                         .aria_label(SharedString::from(note))
-                        .child(text(Variant::Caption, note).text_color(sem.text_secondary))
+                        .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
                 }),
             )
             .children(blocked.clone().or(state.links_note.clone()).map(|note| {
@@ -107,7 +107,7 @@ impl Render for DesktopAppSettings {
                     .test_support()
                     .role(Role::Note)
                     .aria_label(SharedString::from(note.clone()))
-                    .child(text(Variant::Caption, note).text_color(sem.text_secondary))
+                    .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
             }));
         let previews_view = view.clone();
         let previews = section("Link previews", cx).child(switch_row(
@@ -140,7 +140,7 @@ impl Render for DesktopAppSettings {
                     .child(
                         text(Variant::Body1, state.server_url.clone())
                             .font_family("monospace")
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     ),
             )
             .child(
@@ -154,10 +154,10 @@ impl Render for DesktopAppSettings {
             );
         let (severity, summary) = state.update.summary();
         let (icon, tone) = match severity {
-            Severity::Danger => (DesignIcon::ErrorOutline, sem.error),
-            Severity::Warning => (DesignIcon::WarningAmber, sem.warning),
-            Severity::Info => (DesignIcon::InfoOutlined, sem.info),
-            Severity::Success => (DesignIcon::CheckCircleOutline, sem.success),
+            Severity::Danger => (DesignIcon::ErrorOutline, sem.role.danger),
+            Severity::Warning => (DesignIcon::WarningAmber, sem.role.warning),
+            Severity::Info => (DesignIcon::InfoOutlined, sem.role.accent),
+            Severity::Success => (DesignIcon::CheckCircleOutline, sem.role.positive),
         };
         let updates = section("Updates", cx)
             .child(
@@ -174,7 +174,7 @@ impl Render for DesktopAppSettings {
                         text(Variant::Body2, summary)
                             .flex_1()
                             .min_w_0()
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     ),
             )
             .child(
@@ -195,7 +195,7 @@ impl Render for DesktopAppSettings {
                     .test_support()
                     .role(Role::Note)
                     .aria_label(SharedString::from(note.clone()))
-                    .child(text(Variant::Caption, note).text_color(sem.text_secondary))
+                    .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
             }));
         let logs = state.log_folder;
         let about = section("About", cx)
@@ -226,7 +226,7 @@ impl Render for DesktopAppSettings {
                             Variant::Caption,
                             "Logs and crash reports live in the app's data folder.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
             }));
         tab_page(

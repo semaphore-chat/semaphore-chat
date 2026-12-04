@@ -462,7 +462,7 @@ impl InstanceSettingsPage {
                 .disabled(!editable),
             )
             .child(div().px(px(14.)).pt(px(3.)).child(
-                text(Variant::Caption, registration_hint(mode)).text_color(sem.text_secondary),
+                text(Variant::Caption, registration_hint(mode)).text_color(sem.role.text_secondary),
             ));
 
         let quota_field = TextField::new(
@@ -515,8 +515,8 @@ impl InstanceSettingsPage {
             .child(name_field)
             .child(description_field)
             .child(registration)
-            .child(div().w_full().border_t_1().border_color(sem.divider))
-            .child(text(Variant::H6, "Storage Settings").text_color(sem.text_primary))
+            .child(div().w_full().border_t_1().border_color(sem.role.hairline))
+            .child(text(Variant::H6, "Storage Settings").text_color(sem.role.text))
             .child(quota_field)
             .child(max_field)
             .child(

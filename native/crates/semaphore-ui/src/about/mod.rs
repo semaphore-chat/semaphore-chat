@@ -168,7 +168,7 @@ impl Render for AboutDialog {
                             .id("about-platform")
                             .test_support()
                             .aria_label(platform)
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                     })
                     .child(
                         div()

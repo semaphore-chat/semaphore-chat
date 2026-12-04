@@ -84,7 +84,7 @@ impl Picker {
         let sem = cx.sem();
         let note = |line: &'static str| {
             text(Variant::Body2, line)
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .py(px(8.))
                 .into_any_element()
         };

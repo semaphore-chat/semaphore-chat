@@ -227,3 +227,15 @@ fn sections_follow_what_has_loaded(cx: &mut TestAppContext) {
 fn healthy() -> AdminDashboardView {
     ready(Some(storage(42., 0)), Vec::new())
 }
+
+#[test]
+fn storage_resource_types_read_as_words() {
+    assert_eq!(
+        storage_kind_label("MESSAGE_ATTACHMENT"),
+        "Message attachments"
+    );
+    assert_eq!(storage_kind_label("USER_AVATAR"), "Profile pictures");
+    assert_eq!(storage_kind_label("SOUNDBOARD_SOUND"), "Soundboard sounds");
+    // A kind this build doesn't know still reads as words, not as its wire name.
+    assert_eq!(storage_kind_label("SOME_NEW_KIND"), "Some new kind");
+}

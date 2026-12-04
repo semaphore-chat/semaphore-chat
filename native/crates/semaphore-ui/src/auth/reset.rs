@@ -200,7 +200,7 @@ impl Render for ResetPasswordScreen {
         }
         let sem = cx.sem().clone();
         let request_new = |cx: &mut Context<Self>| {
-            div().text_color(sem.text_secondary).child(event_link(
+            div().text_color(sem.role.text_secondary).child(event_link(
                 "reset-password-request-new",
                 "Request a new link",
                 ResetEvent::RequestNewLink,
@@ -279,7 +279,7 @@ impl Render for ResetPasswordScreen {
                     .mb(spacing(2.))
                     .child(
                         text(Variant::Body2, target_line(host))
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .text_center(),
                     )
             }))
@@ -357,7 +357,7 @@ impl Render for ResetPasswordScreen {
                         .on_click(cx.listener(|screen, _, _, cx| screen.submit(cx))),
                 ),
             )
-            .child(div().text_color(sem.text_secondary).child(event_link(
+            .child(div().text_color(sem.role.text_secondary).child(event_link(
                 "reset-password-back",
                 "Back to sign in",
                 ResetEvent::SignIn,

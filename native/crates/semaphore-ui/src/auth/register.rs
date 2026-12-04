@@ -249,7 +249,7 @@ impl RegisterScreen {
             .justify_center()
             .gap_x(px(4.))
             .mb(spacing(2.))
-            .text_color(sem.text_secondary)
+            .text_color(sem.role.text_secondary)
             .child(text(Variant::Body2, "Server:"))
             .child(
                 text(Variant::Body2, self.server_name.clone())
@@ -406,7 +406,7 @@ impl RegisterScreen {
                     .flex_wrap()
                     .justify_center()
                     .gap_x(px(4.))
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .child(text(Variant::Body2, "Already have an account?"))
                     .child(event_link(
                         "register-sign-in",

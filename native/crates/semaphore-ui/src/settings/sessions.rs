@@ -99,7 +99,7 @@ impl SessionsSettings {
                     .justify_center()
                     .child(
                         Spinner::new(SharedString::from(format!("session-spinner-{}", row.id)))
-                            .size(20.),
+                            .size(crate::kit::IconSize::Lg),
                     )
                     .into_any_element(),
             )
@@ -126,7 +126,11 @@ impl SessionsSettings {
             name.clone(),
         )
         .secondary(details)
-        .leading(design_icon(device_icon(&name), 24., sem.action_active))
+        .leading(design_icon(
+            device_icon(&name),
+            24.,
+            sem.role.text_secondary,
+        ))
         .trailing_label(if row.is_current { "this device" } else { "" });
         match trailing {
             Some(trailing) => row.trailing(trailing).into_any_element(),
@@ -152,23 +156,18 @@ impl SessionsSettings {
                         .gap(spacing(2.))
                         .px(spacing(2.))
                         .py(spacing(1.))
-                        .child(Skeleton::circle(("session-skeleton-icon", index), 24.))
+                        .child(Skeleton::circle(
+                            ("session-skeleton-icon", index),
+                            crate::kit::AvatarSize::Sm,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::sized(
-                                    ("session-skeleton-a", index),
-                                    relative(0.6),
-                                    18.,
-                                ))
-                                .child(Skeleton::sized(
-                                    ("session-skeleton-b", index),
-                                    relative(0.4),
-                                    14.,
-                                )),
+                                .child(Skeleton::text(("session-skeleton-a", index), 1))
+                                .child(Skeleton::text(("session-skeleton-b", index), 1)),
                         )
                 }))
                 .into_any_element(),
@@ -181,7 +180,7 @@ impl SessionsSettings {
             ),
             LoadState::Ready if self.view.sessions.is_empty() => {
                 text(Variant::Body2, "No active sessions found.")
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .into_any_element()
             }
             LoadState::Ready => {
@@ -198,7 +197,7 @@ impl SessionsSettings {
                     .collect();
                 let other_rows: AnyElement = if others.is_empty() {
                     text(Variant::Body2, "You are not signed in anywhere else.")
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .into_any_element()
                 } else {
                     div()

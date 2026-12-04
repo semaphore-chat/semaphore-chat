@@ -150,10 +150,10 @@ impl RenderOnce for Paper {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem();
         self.base
-            .bg(sem.paper)
-            .text_color(sem.text_primary)
+            .bg(sem.role.surface)
+            .text_color(sem.role.text)
             .border_1()
-            .border_color(sem.paper_border)
+            .border_color(sem.role.hairline)
             .rounded(px(self.radius))
             .when(self.elevated, |paper| {
                 paper.shadow(shadow(sem, ShadowKind::Overlay))
@@ -1349,8 +1349,8 @@ impl Tip {
             .px(px(SPACE_SM))
             .py(px(SPACE_XS))
             .rounded(px(RADIUS_SM))
-            .bg(sem.tooltip_bg)
-            .text_color(sem.tooltip_text)
+            .bg(sem.role.text)
+            .text_color(sem.role.ground)
     }
 }
 

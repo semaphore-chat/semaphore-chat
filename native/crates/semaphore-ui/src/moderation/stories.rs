@@ -75,7 +75,7 @@ impl Render for Frame {
         div()
             .size_full()
             .relative()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .children(self.under.clone())
             .when(self.under.is_none(), |frame| {
                 frame.child(
@@ -84,10 +84,10 @@ impl Render for Frame {
                         .flex()
                         .flex_col()
                         .gap(spacing(1.))
-                        .child(text(Variant::H6, "Members").text_color(sem.text_primary))
+                        .child(text(Variant::H6, "Members").text_color(sem.role.text))
                         .children(
                             ["maple_admin", "harbor_mod", "quill", "juniper"].map(|name| {
-                                text(Variant::Body1, name).text_color(sem.text_secondary)
+                                text(Variant::Body1, name).text_color(sem.role.text_secondary)
                             }),
                         ),
                 )

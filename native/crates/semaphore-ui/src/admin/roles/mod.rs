@@ -352,7 +352,7 @@ impl InstanceRolesPage {
                                 Variant::Body2,
                                 format!("Assigned users ({})", view.users.len()),
                             )
-                            .text_color(cx.sem().text_secondary),
+                            .text_color(cx.sem().role.text_secondary),
                         )
                         .child(
                             crate::community_settings::common::list(

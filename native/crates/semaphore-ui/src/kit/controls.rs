@@ -9,7 +9,7 @@ use super::look::{
     ButtonLook, ButtonVariant, ControlSize, Surface, button_look, c, focus_handle,
     outer_focus_ring, shows_focus, stand_out_fill, styled_text, tint_base,
 };
-use super::{Action, Icon, Spinner, ValueAction};
+use super::{Action, Icon, IconSize, Spinner, ValueAction};
 use crate::theme::SemTheme;
 use gpui_kit::base;
 use gpui_kit::component::slider as kit_slider;
@@ -278,7 +278,7 @@ impl RenderOnce for Button {
         }
         let spinner = || {
             Spinner::new("button-spinner")
-                .size(ICON_SM)
+                .size(IconSize::Sm)
                 .color(label_color)
         };
         let over_label = state.busy && self.start_icon.is_none();
@@ -675,7 +675,11 @@ impl RenderOnce for IconButton {
         if state.busy {
             button.child(
                 Spinner::new("icon-button-spinner")
-                    .size(icon_size)
+                    .size(match icon_size {
+                        ICON_SM => IconSize::Sm,
+                        ICON_MD => IconSize::Md,
+                        _ => IconSize::Lg,
+                    })
                     .color(ink),
             )
         } else {

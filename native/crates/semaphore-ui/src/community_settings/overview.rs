@@ -455,7 +455,7 @@ impl OverviewTab {
             .h(px(if narrow { 110. } else { 140. }))
             .rounded(px(RADIUS_MD))
             .overflow_hidden()
-            .bg(sem.primary)
+            .bg(sem.role.accent)
             .children(banner_img.map(|image| {
                 // The picture is clipped to the preview's corners, as the empty state is.
                 image
@@ -476,12 +476,12 @@ impl OverviewTab {
                         .items_center()
                         .justify_center()
                         .gap(spacing(0.5))
-                        .text_color(sem.primary_contrast)
-                        .child(design_icon(DesignIcon::Upload, 28., sem.primary_contrast))
+                        .text_color(sem.role.on_accent)
+                        .child(design_icon(DesignIcon::Upload, 28., sem.role.on_accent))
                         .child(text(Variant::Body2, "Upload a banner image"))
                         .child(
                             text(Variant::Caption, "Recommended: 1200x400px")
-                                .text_color(sem.primary_contrast.opacity(0.8)),
+                                .text_color(sem.role.on_accent.opacity(0.8)),
                         ),
                 )
             });
@@ -502,11 +502,11 @@ impl OverviewTab {
             .flex_shrink_0()
             .rounded_full()
             .overflow_hidden()
-            .bg(sem.primary)
+            .bg(sem.role.accent)
             .flex()
             .items_center()
             .justify_center()
-            .text_color(sem.primary_contrast)
+            .text_color(sem.role.on_accent)
             .map(|frame| match avatar_img {
                 Some(image) => frame.child(
                     image
@@ -531,7 +531,7 @@ impl OverviewTab {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_primary))
+            .child(text(Variant::Subtitle2, "Banner").text_color(sem.role.text))
             .child(banner)
             .child(self.picker_buttons(CommunityImage::Banner, editable, cx))
             .children(self.pick_error(CommunityImage::Banner, cx))
@@ -551,7 +551,7 @@ impl OverviewTab {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Subtitle2, "Community icon")
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             )
                             .child(self.picker_buttons(CommunityImage::Avatar, editable, cx))
                             .children(self.pick_error(CommunityImage::Avatar, cx)),
@@ -596,7 +596,7 @@ impl OverviewTab {
                     ))
                     .child(
                         text(Variant::Body2, "Type the community's name to confirm.")
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .child(
                         TextField::new("community-delete-typed", &self.delete_typed, "Community name")

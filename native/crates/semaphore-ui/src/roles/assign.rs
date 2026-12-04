@@ -13,7 +13,7 @@ use super::rules::{
     permissions_count, role_action, running,
 };
 use crate::kit::{
-    Alert, Button, Checkbox, Chip, Dialog, Severity, Variant, spacing, text, with_tip,
+    Alert, Button, Checkbox, Dialog, Pill, Severity, Variant, spacing, text, with_tip,
 };
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -239,14 +239,14 @@ impl RoleAssignmentDialog {
                             .gap(spacing(1.))
                             .child(checkbox)
                             .when(held.contains(&role.id), |row| {
-                                row.child(tone_chip("Current", sem.primary))
+                                row.child(tone_chip("Current", crate::kit::PillTone::Accent))
                             }),
                     )
                     .when(self.role_running(&role.id), |row| {
                         row.child(
                             text(Variant::Caption, "Saving\u{2026}")
                                 .pl(px(54.))
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                     })
                     .when_some(self.role_failure(&role.id), |row, message| {
@@ -283,17 +283,17 @@ impl RoleAssignmentDialog {
                     Variant::Body2,
                     "Select which roles this user should have in the community:",
                 )
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
             )
             .child(div().flex().child(if count > 0 {
                 tone_chip(
                     format!("{count} role{} selected", if count == 1 { "" } else { "s" }),
-                    sem.primary,
+                    crate::kit::PillTone::Accent,
                 )
             } else {
-                Chip::new("0 roles selected")
+                Pill::new("0 roles selected")
             }))
-            .child(div().h(px(1.)).bg(sem.divider))
+            .child(div().h(px(1.)).bg(sem.role.hairline))
             .child(
                 div()
                     .id("role-assign-list")

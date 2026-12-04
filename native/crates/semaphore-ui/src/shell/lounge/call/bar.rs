@@ -346,7 +346,9 @@ impl RenderOnce for CallBar {
                         .aria_label(words.clone())
                         .child(
                             ListRow::new("call-bar-reconnecting-row", words)
-                                .leading(Spinner::new("call-bar-spinner").size(16.))
+                                .leading(
+                                    Spinner::new("call-bar-spinner").size(crate::kit::IconSize::Sm),
+                                )
                                 .trailing(
                                     Button::new("call-bar-cancel", "Cancel")
                                         .ghost()

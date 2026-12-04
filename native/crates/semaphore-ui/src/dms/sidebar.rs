@@ -71,11 +71,14 @@ impl DmSidebar {
         let sem = cx.sem();
         let selected = self.tab == tab;
         let color = if selected {
-            sem.tab_selected
+            sem.role.accent_text
         } else {
-            sem.text_secondary
+            sem.role.text_secondary
         };
-        let (line, hover) = (sem.primary, sem.action_hover);
+        let (line, hover) = (
+            sem.role.accent,
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+        );
         let id = match tab {
             DmTab::Messages => "dm-tab-messages",
             DmTab::Friends => "dm-tab-friends",
@@ -136,7 +139,7 @@ impl Render for DmSidebar {
                 DesignIcon::Add,
                 "New conversation",
                 touch,
-                sem.action_active,
+                sem.role.text_secondary,
                 cx,
             )
             .on_click(
@@ -154,7 +157,7 @@ impl Render for DmSidebar {
                 .px(spacing(2.))
                 .min_h(px(if touch { 48. } else { 64. }))
                 .border_b_1()
-                .border_color(sem.divider)
+                .border_color(sem.role.hairline)
                 .child(if touch {
                     div().flex_1().into_any_element()
                 } else {
@@ -167,7 +170,7 @@ impl Render for DmSidebar {
                         },
                     )
                     .font_weight(FontWeight(700.))
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .truncate()
                     .into_any_element()
                 })
@@ -184,7 +187,7 @@ impl Render for DmSidebar {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .children(header)
             .child(
                 div()
@@ -195,7 +198,7 @@ impl Render for DmSidebar {
                     .flex_shrink_0()
                     .flex()
                     .border_b_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .child(self.tab_button(DmTab::Messages, DesignIcon::Chat, "Messages", 0, cx))
                     .child(self.tab_button(
                         DmTab::Friends,

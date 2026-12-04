@@ -370,7 +370,7 @@ impl Render for ForgotPasswordScreen {
             self.email.update(cx, |field, cx| field.focus(window, cx));
         }
         let sem = cx.sem().clone();
-        let back = div().text_color(sem.text_secondary).child(event_link(
+        let back = div().text_color(sem.role.text_secondary).child(event_link(
             "forgot-back",
             "Back to sign in",
             ForgotEvent::Back,
@@ -420,7 +420,7 @@ impl Render for ForgotPasswordScreen {
                             Variant::Body2,
                             "Have a reset link? Paste it here to finish in the app.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child({
                         let field = TextField::new(
@@ -449,7 +449,7 @@ impl Render for ForgotPasswordScreen {
                     Variant::Body2,
                     "Enter your account email and we'll send you a link to reset your password.",
                 )
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .text_center()
                 .mb(spacing(2.)),
             )

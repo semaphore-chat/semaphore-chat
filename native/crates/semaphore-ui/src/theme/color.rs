@@ -12,8 +12,7 @@ pub fn hsla_of(color: Token) -> Hsla {
     Hsla::from(rgba(color.0))
 }
 
-/// For tests: back from an `Hsla` to the nearest packed colour.
-#[cfg(test)]
+/// Back from an `Hsla` to the nearest packed colour.
 pub fn token_of(color: Hsla) -> Token {
     let rgba = gpui_kit::Rgba::from(color);
     let byte = |value: f32| (value * 255.).round() as u32;

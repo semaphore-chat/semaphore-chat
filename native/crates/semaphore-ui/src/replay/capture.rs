@@ -220,9 +220,9 @@ impl CaptureReplayDialog {
         let tile = |minutes: ReplayMinutes| {
             let selected = !self.trim_on && self.minutes == minutes;
             let (bg, border, fg) = if selected {
-                (sem.primary, sem.primary, sem.primary_contrast)
+                (sem.role.accent, sem.role.accent, sem.role.on_accent)
             } else {
-                (transparent_black(), sem.outlined_border, sem.primary)
+                (transparent_black(), sem.role.hairline, sem.role.accent)
             };
             div()
                 .id(SharedString::from(format!(
@@ -246,7 +246,13 @@ impl CaptureReplayDialog {
                 .text_color(fg)
                 .when(!self.busy, |tile| {
                     tile.cursor_pointer()
-                        .hover(|style| style.bg(if selected { bg } else { sem.outlined_hover_bg }))
+                        .hover(|style| {
+                            style.bg(if selected {
+                                bg
+                            } else {
+                                sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER)
+                            })
+                        })
                         .on_click(
                             cx.listener(move |dialog, _, _, cx| dialog.set_minutes(minutes, cx)),
                         )
@@ -310,8 +316,8 @@ impl CaptureReplayDialog {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().size(px(8.)).rounded_full().bg(sem.positive))
-                    .child(text(Variant::Body2, line).text_color(sem.text_secondary))
+                    .child(div().size(px(8.)).rounded_full().bg(sem.role.positive))
+                    .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
                     .into_any_element()
             }
             BufferStatus::Failed { .. } => {
@@ -361,7 +367,7 @@ impl Render for CaptureReplayDialog {
         };
         let heading = |line: &'static str| {
             text(Variant::Body2, line)
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .mb(px(8.))
         };
         let trim_button = Button::new(
@@ -407,7 +413,7 @@ impl Render for CaptureReplayDialog {
                 .mt(px(16.))
                 .p(px(16.))
                 .rounded(px(4.))
-                .bg(sem.action_hover)
+                .bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
                 .child(
                     text(
                         Variant::Body2,
@@ -418,7 +424,7 @@ impl Render for CaptureReplayDialog {
                             model::preset_label(self.minutes)
                         ),
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
         });
         let download_note = (self.trim_on && self.target == CaptureTarget::Download).then(|| {
@@ -429,7 +435,7 @@ impl Render for CaptureReplayDialog {
                     model::preset_label(self.minutes)
                 ),
             )
-            .text_color(sem.warning)
+            .text_color(sem.role.warning)
             .ml(px(42.))
         });
         let body = div()

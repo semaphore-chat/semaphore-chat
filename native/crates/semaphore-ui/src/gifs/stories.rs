@@ -212,14 +212,14 @@ impl Render for PickerFrame {
                         .w_full()
                         .rounded_t(px(16.))
                         .overflow_hidden()
-                        .bg(sem.paper)
+                        .bg(sem.role.surface)
                         .child(self.picker.clone()),
                 )
                 .into_any_element();
         }
         div()
             .size_full()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .p(px(40.))
             .child(
                 div()
@@ -227,7 +227,7 @@ impl Render for PickerFrame {
                     .rounded(px(8.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .shadow_lg()
                     .child(self.picker.clone()),
             )
@@ -282,7 +282,7 @@ impl Render for ComposerHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(cx.sem().background_default)
+            .bg(cx.sem().role.ground)
             .flex()
             .flex_col()
             .justify_end()

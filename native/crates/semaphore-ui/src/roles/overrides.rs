@@ -203,7 +203,11 @@ impl ChannelOverrides {
             Card::ModsOnly => DesignIcon::ShieldOutlined,
             Card::Custom => DesignIcon::Tune,
         };
-        let border = if selected { sem.primary } else { sem.divider };
+        let border = if selected {
+            sem.role.accent
+        } else {
+            sem.role.hairline
+        };
         let element = div()
             .id(SharedString::from(format!("preset-{}", card.key())))
             .test_support()
@@ -216,18 +220,19 @@ impl ChannelOverrides {
             .rounded(px(RADIUS_MD))
             .border_2()
             .border_color(border)
-            .when(selected, |c| c.bg(sem.primary.opacity(0.08)))
+            .when(selected, |c| c.bg(sem.role.accent.opacity(0.08)))
             .when(disabled, |c| c.opacity(0.55))
             .when(!disabled && !selected, |c| {
-                c.cursor_pointer().hover(|s| s.bg(sem.action_hover))
+                c.cursor_pointer()
+                    .hover(|s| s.bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER)))
             })
             .child(design_icon(
                 icon,
                 22.,
                 if selected {
-                    sem.primary
+                    sem.role.accent
                 } else {
-                    sem.text_secondary
+                    sem.role.text_secondary
                 },
             ))
             .child(
@@ -240,17 +245,18 @@ impl ChannelOverrides {
                     .child(
                         text(Variant::Subtitle2, card.title())
                             .font_weight(FontWeight(600.))
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .child(
-                        text(Variant::Caption, card.description()).text_color(sem.text_secondary),
+                        text(Variant::Caption, card.description())
+                            .text_color(sem.role.text_secondary),
                     )
                     .when_some(
                         block.filter(|_| card != Card::ModsOnly && !selected),
                         |c, reason| {
                             c.child(
                                 text(Variant::Caption, reason)
-                                    .text_color(sem.text_secondary)
+                                    .text_color(sem.role.text_secondary)
                                     .italic(),
                             )
                         },
@@ -305,17 +311,26 @@ impl ChannelOverrides {
                     let id = role.id.clone();
                     base.role(Role::Button)
                         .aria_label(role.name.clone())
-                        .border_color(if on { sem.primary } else { sem.divider })
+                        .border_color(if on {
+                            sem.role.accent
+                        } else {
+                            sem.role.hairline
+                        })
                         .when(on, |c| {
-                            c.bg(sem.primary.opacity(0.12)).child(design_icon(
+                            c.bg(sem.role.accent.opacity(0.12)).child(design_icon(
                                 DesignIcon::Check,
                                 16.,
-                                sem.primary,
+                                sem.role.accent,
                             ))
                         })
                         .when(editable, |c| {
                             c.cursor_pointer()
-                                .hover(|s| s.bg(sem.action_hover))
+                                .hover(|s| {
+                                    s.bg(sem
+                                        .role
+                                        .text
+                                        .opacity(semaphore_design::lounge::STATE_HOVER))
+                                })
                                 .on_click(
                                     cx.listener(move |view, _, _, cx| view.toggle_poster(&id, cx)),
                                 )
@@ -325,21 +340,21 @@ impl ChannelOverrides {
                             text(Variant::Body2, role.name.clone())
                                 .truncate()
                                 .min_w_0()
-                                .text_color(if on { sem.primary } else { sem.text_primary }),
+                                .text_color(if on { sem.role.accent } else { sem.role.text }),
                         )
                         .into_any_element()
                 } else {
                     with_tip(
                         base.role(Role::Note)
                             .aria_label(format!("{} (kept automatically)", role.name))
-                            .border_color(sem.divider)
-                            .bg(sem.chip_bg)
-                            .child(design_icon(DesignIcon::Lock, 14., sem.text_secondary))
+                            .border_color(sem.role.hairline)
+                            .bg(sem.role.fill)
+                            .child(design_icon(DesignIcon::Lock, 14., sem.role.text_secondary))
                             .child(
                                 text(Variant::Body2, role.name.clone())
                                     .truncate()
                                     .min_w_0()
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             ),
                         "Kept automatically: this role ranks at or above yours",
                     )
@@ -352,7 +367,7 @@ impl ChannelOverrides {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, "Roles that can post").text_color(sem.text_primary))
+            .child(text(Variant::Subtitle2, "Roles that can post").text_color(sem.role.text))
             .child(
                 div()
                     .id("posters")
@@ -365,7 +380,7 @@ impl ChannelOverrides {
             .when(none, |c| {
                 c.child(
                     text(Variant::Caption, "No roles below yours to choose from.")
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
             })
             .when(!kept.is_empty() && self.view.editable, |c| {
@@ -374,7 +389,7 @@ impl ChannelOverrides {
                         Variant::Caption,
                         "Locked roles rank at or above yours and keep what they have.",
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
             })
             .into_any_element()
@@ -392,16 +407,16 @@ impl ChannelOverrides {
             .gap(spacing(1.))
             .child(
                 text(Variant::Subtitle2, "This channel has custom permissions")
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
             .children(lines.into_iter().map(|line| {
                 text(Variant::Body2, line)
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0()
             }))
             .child(
                 text(Variant::Caption, "Pick a preset above to replace them.")
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
             )
             .into_any_element()
     }
@@ -426,7 +441,7 @@ impl Render for ChannelOverrides {
                 return root
                     .items_center()
                     .py(spacing(4.))
-                    .child(Spinner::new("overrides-loading").size(28.))
+                    .child(Spinner::new("overrides-loading").size(crate::kit::IconSize::Xl))
                     .into_any_element();
             }
             LoadState::Failed { error } => {
@@ -493,7 +508,7 @@ impl Render for ChannelOverrides {
                 .flex()
                 .flex_col()
                 .gap(spacing(1.))
-                .child(text(Variant::Subtitle2, "Channel type").text_color(sem.text_primary))
+                .child(text(Variant::Subtitle2, "Channel type").text_color(sem.role.text))
                 .child(grid),
         )
         .children(custom)

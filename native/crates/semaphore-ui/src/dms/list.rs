@@ -27,24 +27,26 @@ impl DmListView {
         let unread = mark.is_some();
         let name = dm_name(row);
         let (primary, secondary, hover, selected_bg, error, success) = (
-            sem.text_primary,
-            sem.text_secondary,
-            sem.list_hover,
-            sem.list_selected,
-            sem.error,
-            sem.success,
+            sem.role.text,
+            sem.role.text_secondary,
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role
+                .accent
+                .opacity(semaphore_design::lounge::STATE_HOVER_ON_FILL),
+            sem.role.danger,
+            sem.role.positive,
         );
         let weight = FontWeight(if unread { 700. } else { 500. });
         let face = if row.is_group {
-            group_face(40., cx)
+            group_face(crate::kit::AvatarSize::Lg, cx)
         } else {
             let online = row
                 .members
                 .first()
                 .map(|user| row.online || self.online.contains(&user.id));
             match row.members.first() {
-                Some(user) => user_face(user, 40., online, cx),
-                None => group_face(40., cx),
+                Some(user) => user_face(user, crate::kit::AvatarSize::Lg, online, cx),
+                None => group_face(crate::kit::AvatarSize::Lg, cx),
             }
         };
         let in_call = self.in_call.as_deref() == Some(row.id.as_str());
@@ -167,23 +169,18 @@ impl Render for DmListView {
                         .flex()
                         .items_center()
                         .gap(spacing(2.))
-                        .child(Skeleton::circle(("dm-loading-face", index), 40.))
+                        .child(Skeleton::circle(
+                            ("dm-loading-face", index),
+                            crate::kit::AvatarSize::Lg,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::sized(
-                                    ("dm-loading-name", index),
-                                    relative(0.6),
-                                    14.,
-                                ))
-                                .child(Skeleton::sized(
-                                    ("dm-loading-text", index),
-                                    relative(0.9),
-                                    12.,
-                                )),
+                                .child(Skeleton::text(("dm-loading-name", index), 1))
+                                .child(Skeleton::text(("dm-loading-text", index), 1)),
                         )
                 }))
                 .into_any_element(),
@@ -205,12 +202,12 @@ impl Render for DmListView {
                 .px(spacing(3.))
                 .py(spacing(6.))
                 .child(
-                    design_icon(DesignIcon::ChatBubbleOutline, 48., sem.text_disabled)
+                    design_icon(DesignIcon::ChatBubbleOutline, 48., sem.role.text_dim)
                         .mb(spacing(1.)),
                 )
                 .child(
                     text(Variant::Subtitle1, "No conversations yet")
-                        .text_color(sem.text_primary)
+                        .text_color(sem.role.text)
                         .text_center(),
                 )
                 .child(
@@ -218,7 +215,7 @@ impl Render for DmListView {
                         Variant::Body2,
                         "Start a conversation with a friend or another member.",
                     )
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .text_center()
                     .mb(spacing(2.)),
                 )

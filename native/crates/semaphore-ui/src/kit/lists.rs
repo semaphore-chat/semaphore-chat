@@ -298,7 +298,7 @@ impl RenderOnce for ListRow {
         let end = if working {
             Some(
                 Spinner::new(ElementId::Name(format!("{}-busy", self.id).into()))
-                    .size(ICON_SM)
+                    .size(crate::kit::IconSize::Sm)
                     .color(paint.ink)
                     .into_any_element(),
             )

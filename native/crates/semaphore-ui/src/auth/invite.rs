@@ -206,7 +206,7 @@ impl InviteScreen {
                                 Variant::Body2,
                                 "You're already in every community this invite adds",
                             )
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .text_center(),
                         ),
                 ),
@@ -260,7 +260,7 @@ impl InviteScreen {
         let body = Self::heading(&sem, "Join the community")
             .child(
                 text(Variant::Body2, subtitle)
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .text_center()
                     .mb(spacing(3.)),
             )
@@ -284,7 +284,7 @@ impl InviteScreen {
                 .flex_wrap()
                 .justify_center()
                 .gap_x(px(4.))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .child(text(Variant::Body2, "Already have an account?"))
                 .child(event_link(
                     "invite-login",
@@ -320,7 +320,7 @@ impl InviteScreen {
             )
             .child(
                 text(Variant::Body2, "Ask whoever invited you for a new link.")
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .text_center()
                     .mb(spacing(2.)),
             )
@@ -335,7 +335,7 @@ impl InviteScreen {
                 .flex()
                 .justify_between()
                 .gap(spacing(2.))
-                .child(text(Variant::Caption, label).text_color(sem.text_secondary))
+                .child(text(Variant::Caption, label).text_color(sem.role.text_secondary))
                 .child(text(Variant::Caption, value).min_w_0().truncate())
         };
         let uses = match invite.max_uses {
@@ -357,7 +357,9 @@ impl InviteScreen {
                     .items_center()
                     .gap(spacing(2.))
                     .mb(spacing(0.5))
-                    .child(text(Variant::Subtitle2, "Invite Code").text_color(sem.text_secondary))
+                    .child(
+                        text(Variant::Subtitle2, "Invite Code").text_color(sem.role.text_secondary),
+                    )
                     .child(
                         text(Variant::Body2, invite.code.clone())
                             .font_weight(FontWeight(500.))
@@ -412,10 +414,10 @@ fn community_row(
             text(Variant::Body2, name)
                 .min_w_0()
                 .truncate()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
         .children(
-            reason.map(|reason| text(Variant::Caption, reason).text_color(sem.text_secondary)),
+            reason.map(|reason| text(Variant::Caption, reason).text_color(sem.role.text_secondary)),
         )
         .into_any_element()
 }
@@ -437,7 +439,7 @@ impl Render for InviteScreen {
                 .gap(spacing(2.))
                 .child(brand(&sem))
                 .child(title(&sem, "Join the community"))
-                .child(Spinner::new("invite-spinner").size(40.))
+                .child(Spinner::new("invite-spinner").size(crate::kit::IconSize::Xl))
                 .child(text(Variant::Body1, "Validating invite..."))
                 .into_any_element(),
             (LoadState::Failed { .. }, None) => error_block_lounge(

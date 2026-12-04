@@ -1486,7 +1486,7 @@ impl AppRoot {
                     .gap(px(8.))
                     .p(px(8.))
                     .rounded(px(8.))
-                    .bg(cx.sem().paper)
+                    .bg(cx.sem().role.surface)
                     .shadow_lg()
                     .child(Alert::new("root-account-alert", Severity::Warning, message))
                     .child(

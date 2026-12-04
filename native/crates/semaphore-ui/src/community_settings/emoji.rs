@@ -204,7 +204,7 @@ impl EmojiTab {
                             .min_w_0()
                             .max_w(px(260.))
                             .truncate()
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
             )
             .child(
@@ -272,7 +272,7 @@ impl EmojiTab {
                                 design_icon(
                                     DesignIcon::EmojiEmotionsOutlined,
                                     ICON_XL,
-                                    sem.text_secondary,
+                                    sem.role.text_secondary,
                                 )
                                 .into_any_element()
                             });
@@ -308,7 +308,7 @@ impl EmojiTab {
                                         format!("Added by {}", super::common::who(user)),
                                     )
                                     .truncate()
-                                    .text_color(sem.text_secondary)
+                                    .text_color(sem.role.text_secondary)
                                 })),
                         )
                         .child(action_icon(

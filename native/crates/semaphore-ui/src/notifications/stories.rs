@@ -180,7 +180,7 @@ impl Render for HeaderFrame {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .child(
                 div()
                     .h(px(56.))
@@ -188,10 +188,10 @@ impl Render for HeaderFrame {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .bg(sem.paper)
+                    .bg(sem.role.surface)
                     .border_b_1()
-                    .border_color(sem.divider)
-                    .child(text(Variant::H6, "# general").text_color(sem.text_primary))
+                    .border_color(sem.role.hairline)
+                    .child(text(Variant::H6, "# general").text_color(sem.role.text))
                     .child(self.menu.clone()),
             )
     }
@@ -252,7 +252,7 @@ impl Render for SettingsFrame {
             .size_full()
             .flex()
             .justify_center()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .when(!phone, |frame| frame.p(px(24.)))
             .child(
                 div()
@@ -262,7 +262,7 @@ impl Render for SettingsFrame {
                     .rounded(px(if phone { 0. } else { 8. }))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .child(self.section.clone()),
             )
     }

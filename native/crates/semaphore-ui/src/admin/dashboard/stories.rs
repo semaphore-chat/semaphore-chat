@@ -33,7 +33,7 @@ impl Render for Ground {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(cx.sem().background_default)
+            .bg(cx.sem().role.ground)
             .child(self.0.clone())
     }
 }

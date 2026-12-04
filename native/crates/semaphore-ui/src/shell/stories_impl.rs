@@ -83,7 +83,7 @@ fn stub_rows(props: &ContentProps, _: &mut Window, cx: &mut App) -> AnyElement {
                     .child(user_avatar(
                         &name,
                         row.author.avatar_file_id.as_deref(),
-                        32.,
+                        crate::kit::AvatarSize::Md,
                     ))
                     .child(
                         div()
@@ -100,7 +100,7 @@ fn stub_rows(props: &ContentProps, _: &mut Window, cx: &mut App) -> AnyElement {
             .flex_col()
             .items_center()
             .justify_center()
-            .text_color(sem.text_secondary)
+            .text_color(sem.role.text_secondary)
             .child(text(Variant::H5, format!("Welcome to #{}", channel.name)))
             .child(text(Variant::Body1, "No messages yet"))
             .into_any_element(),
@@ -110,7 +110,7 @@ fn stub_rows(props: &ContentProps, _: &mut Window, cx: &mut App) -> AnyElement {
 
 /// `HomePage`'s empty state.
 fn home_card(props: &ContentProps, sem: &crate::theme::Sem) -> impl IntoElement + use<> {
-    let (primary, secondary) = (sem.primary, sem.text_secondary);
+    let (primary, secondary) = (sem.role.accent, sem.role.text_secondary);
     let heading = match props.route {
         Route::DirectMessages => "Direct messages",
         _ => "Home",
@@ -366,7 +366,7 @@ impl Render for PlaceholderPanel {
         div()
             .size_full()
             .p(px(16.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .child(crate::kit::text(crate::kit::Variant::H6, "Side panel"))
     }
 }
@@ -378,7 +378,7 @@ fn placeholder_sidebar(_: &RouteSidebarProps, _: &mut Window, cx: &mut App) -> O
         div()
             .size_full()
             .p(px(16.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .child(crate::kit::text(crate::kit::Variant::H6, "Route sidebar"))
             .into_any_element(),
     )
@@ -395,7 +395,7 @@ impl Render for PlaceholderAccessory {
             .py(px(2.))
             .rounded(px(4.))
             .border_1()
-            .border_color(sem.primary)
+            .border_color(sem.role.accent)
             .child(crate::kit::text(crate::kit::Variant::Caption, "Level"))
     }
 }

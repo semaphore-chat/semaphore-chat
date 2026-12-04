@@ -296,7 +296,7 @@ impl TrimTimeline {
                 .bg(color)
                 .rounded(px(4.))
                 .cursor(CursorStyle::ResizeLeftRight)
-                .when(keyed, |el| el.border_2().border_color(sem.text_primary))
+                .when(keyed, |el| el.border_2().border_color(sem.role.text))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -322,8 +322,11 @@ impl TrimTimeline {
             .h(px(if phone { 100. } else { 80. }))
             .rounded(px(8.))
             .border_1()
-            .border_color(sem.divider)
-            .bg(sem.action_selected)
+            .border_color(sem.role.hairline)
+            .bg(sem
+                .role
+                .text
+                .opacity(semaphore_design::lounge::STATE_PRESSED))
             .cursor_pointer()
             .child(measure)
             // Dimmed outside the selection.
@@ -354,10 +357,10 @@ impl TrimTimeline {
                     .bottom_0()
                     .left(relative(start))
                     .w(relative(end - start))
-                    .bg(sem.primary.opacity(0.22))
+                    .bg(sem.role.accent.opacity(0.22))
                     .border_t(px(3.))
                     .border_b(px(3.))
-                    .border_color(sem.primary),
+                    .border_color(sem.role.accent),
             )
             .children(playhead.map(|at| {
                 div()
@@ -370,10 +373,10 @@ impl TrimTimeline {
                     .ml(px(-1.))
                     .w(px(2.))
                     .rounded(px(1.))
-                    .bg(sem.text_primary)
+                    .bg(sem.role.text)
             }))
-            .child(handle(Handle::Start, start, sem.success))
-            .child(handle(Handle::End, end, sem.error))
+            .child(handle(Handle::Start, start, sem.role.positive))
+            .child(handle(Handle::End, end, sem.role.danger))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
@@ -453,7 +456,7 @@ impl TrimTimeline {
                         .w(px(GUTTER * 2.))
                         .flex()
                         .justify_center()
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .child(text(Variant::Xs, model::clock(mark)))
                 }),
         );
@@ -482,18 +485,18 @@ impl TrimTimeline {
                     Variant::Body2,
                     format!("Start: {}", model::clock(range.start)),
                 )
-                .text_color(sem.success),
+                .text_color(sem.role.positive),
             )
             .child(
                 text(
                     Variant::Subtitle2,
                     format!("Duration: {}", model::clock(range.duration())),
                 )
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
             )
             .child(
                 text(Variant::Body2, format!("End: {}", model::clock(range.end)))
-                    .text_color(sem.error),
+                    .text_color(sem.role.danger),
             );
         div()
             .flex()
@@ -506,7 +509,7 @@ impl TrimTimeline {
                     .justify_between()
                     .gap(px(8.))
                     .mb(px(4.))
-                    .child(text(Variant::Subtitle2, "Trim the clip").text_color(sem.text_primary))
+                    .child(text(Variant::Subtitle2, "Trim the clip").text_color(sem.role.text))
                     .when(self.preview.is_none(), |el| el.child(refresh)),
             )
             .child(
@@ -525,7 +528,7 @@ impl TrimTimeline {
                         model::clock(range.max)
                     ),
                 )
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .mt(px(8.)),
             )
     }
@@ -540,7 +543,7 @@ impl Render for TrimTimeline {
                 .flex()
                 .justify_center()
                 .py(px(32.))
-                .child(Spinner::new("trim-loading").size(32.))
+                .child(Spinner::new("trim-loading").size(crate::kit::IconSize::Xl))
                 .into_any_element(),
             (LoadState::Failed { error }, None) => div()
                 .flex()

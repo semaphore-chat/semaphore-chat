@@ -192,7 +192,7 @@ impl UsersPage {
                         )
                         .child(
                             text(Variant::Body2, "Their sessions end.")
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                         .child(
                             TextField::new(
@@ -244,7 +244,7 @@ impl UsersPage {
                                 Variant::Body2,
                                 "The most this user's files may take, in GB. 0 sets no quota.",
                             )
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                         )
                         .child(
                             TextField::new("admin-quota-field", &self.quota, "Quota (GB)")
@@ -364,7 +364,7 @@ impl UsersPage {
                             Variant::Body2,
                             "Assign instance-level roles to grant administrative permissions.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     );
                     if view.held.is_empty() && view.available.is_empty() {
                         sections = sections.child(
@@ -373,7 +373,7 @@ impl UsersPage {
                                 "No instance roles available. Create roles in the Roles page \
                                  first.",
                             )
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                         );
                     }
                     if !view.held.is_empty() {
@@ -431,7 +431,7 @@ impl UsersPage {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, title).text_color(sem.text_primary))
+            .child(text(Variant::Subtitle2, title).text_color(sem.role.text))
             .children(rows)
             .into_any_element()
     }
@@ -482,10 +482,11 @@ impl UsersPage {
                 .child(
                     text(Variant::Body1, role.name.clone())
                         .truncate()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .children(
-                    refused.map(|message| text(Variant::Caption, message).text_color(sem.error)),
+                    refused
+                        .map(|message| text(Variant::Caption, message).text_color(sem.role.danger)),
                 ),
         )
         .child(button)

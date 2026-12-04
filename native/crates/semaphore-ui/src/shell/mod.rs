@@ -579,7 +579,7 @@ impl Shell {
     ) -> Option<impl IntoElement + use<>> {
         let channel = self.channel()?;
         let sem = cx.sem();
-        let secondary = sem.text_secondary;
+        let secondary = sem.role.text_secondary;
         let voice = channel.kind == ChannelKind::Voice;
         let title = header_title(channel.kind, &channel.name);
         let members = {

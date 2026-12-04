@@ -959,8 +959,8 @@ impl AppRoot {
                     .h(px(6.))
                     .flex_shrink_0()
                     .cursor_row_resize()
-                    .bg(sem.divider)
-                    .hover(move |style| style.bg(sem.primary))
+                    .bg(sem.role.hairline)
+                    .hover(move |style| style.bg(sem.role.accent))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         if let Some(b) = bounds.get() {
                             start.set(Some((f32::from(b.top()), f32::from(b.size.height))));

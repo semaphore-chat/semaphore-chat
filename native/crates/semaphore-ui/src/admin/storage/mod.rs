@@ -300,7 +300,7 @@ impl StoragePage {
                             Variant::Body2,
                             "The most this user's files may take, in GB. 0 sets no quota.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child(
                         TextField::new("admin-storage-quota-field", &self.quota, "Quota (GB)")

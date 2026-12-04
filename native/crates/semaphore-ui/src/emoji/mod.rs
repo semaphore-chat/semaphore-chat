@@ -291,10 +291,10 @@ impl EmojiPicker {
         let sem = cx.sem();
         let focused = self.field.read(cx).focus_handle(cx).is_focused(window);
         let (fill, primary, disabled, secondary) = (
-            sem.action_hover,
-            sem.primary,
-            sem.text_disabled,
-            sem.text_secondary,
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.accent,
+            sem.role.text_dim,
+            sem.role.text_secondary,
         );
         div()
             .id("emoji-search")
@@ -352,9 +352,15 @@ impl EmojiPicker {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sem = cx.sem();
-        let hover = sem.primary.opacity(0.12);
-        let selected = sem.action_selected;
-        let (fill, secondary) = (sem.action_hover, sem.text_secondary);
+        let hover = sem.role.accent.opacity(0.12);
+        let selected = sem
+            .role
+            .text
+            .opacity(semaphore_design::lounge::STATE_PRESSED);
+        let (fill, secondary) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.text_secondary,
+        );
         let side = if touch { 44. } else { 32. };
         let (id, label, content): (SharedString, String, AnyElement) = match cell {
             Cell::Unicode(emoji) => (
@@ -417,7 +423,7 @@ impl EmojiPicker {
     /// The scroller's children: per section a header, then its rows of `COLUMNS`.
     fn grid(&self, touch: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sem = cx.sem();
-        let (disabled, secondary) = (sem.text_disabled, sem.text_secondary);
+        let (disabled, secondary) = (sem.role.text_dim, sem.role.text_secondary);
         if self.sections.is_empty() {
             return vec![
                 div()
@@ -500,7 +506,7 @@ impl Render for EmojiPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let touch = is_phone(window);
         let sem = cx.sem();
-        let (paper, divider) = (sem.paper, sem.divider);
+        let (paper, divider) = (sem.role.surface, sem.role.hairline);
         let field = self.search_field(touch, window, cx);
         let grid = self.grid(touch, window, cx);
         div()

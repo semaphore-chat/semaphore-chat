@@ -57,7 +57,9 @@ impl CommunitySettingsScreen {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Spinner::new("community-settings-spinner").size(40.))
+                    .child(
+                        Spinner::new("community-settings-spinner").size(crate::kit::IconSize::Xl),
+                    )
                     .into_any_element();
             }
             LoadState::Failed { .. } => {
@@ -144,9 +146,9 @@ impl CommunitySettingsScreen {
                     .child(
                         text(Variant::Caption, name)
                             .truncate()
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     )
-                    .child(text(Variant::H6, "Manage Community").text_color(sem.text_primary)),
+                    .child(text(Variant::H6, "Manage Community").text_color(sem.role.text)),
             )
             .child(
                 icon_button(
@@ -154,7 +156,7 @@ impl CommunitySettingsScreen {
                     DesignIcon::Close,
                     "Close community settings",
                     phone,
-                    sem.action_active,
+                    sem.role.text_secondary,
                     cx,
                 )
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CommunityShellEvent::Close))),
@@ -172,12 +174,12 @@ impl CommunitySettingsScreen {
                     tab_icon(tab),
                     22.,
                     if locked.is_some() {
-                        sem.text_disabled
+                        sem.role.text_dim
                     } else if !phone && tab == self.tab {
                         // The selected row is the accent pill: its ink reads on it.
                         sem.role.on_accent
                     } else {
-                        sem.action_active
+                        sem.role.text_secondary
                     },
                 ))
                 .selected(!phone && tab == self.tab)
@@ -196,7 +198,7 @@ impl CommunitySettingsScreen {
                         row = row.trailing(design_icon(
                             DesignIcon::ChevronRight,
                             22.,
-                            sem.text_secondary,
+                            sem.role.text_secondary,
                         ));
                     }
                 }
@@ -306,7 +308,7 @@ impl Render for CommunitySettingsScreen {
             // open section fills the island.
             return root.child(div().size_full().min_w_0().child(self.content(window, cx)));
         }
-        let root = root.bg(sem.background_default);
+        let root = root.bg(sem.role.ground);
         if !is_phone(window) {
             return root
                 .child(
@@ -314,9 +316,9 @@ impl Render for CommunitySettingsScreen {
                         .w(px(260.))
                         .flex_shrink_0()
                         .h_full()
-                        .bg(sem.paper)
+                        .bg(sem.role.surface)
                         .border_r_1()
-                        .border_color(sem.divider)
+                        .border_color(sem.role.hairline)
                         .child(self.nav(false, cx)),
                 )
                 .child(
@@ -336,7 +338,12 @@ impl Render for CommunitySettingsScreen {
                 );
         }
         if !self.phone_open {
-            return root.child(div().size_full().bg(sem.paper).child(self.nav(true, cx)));
+            return root.child(
+                div()
+                    .size_full()
+                    .bg(sem.role.surface)
+                    .child(self.nav(true, cx)),
+            );
         }
         let bar = div()
             .flex_shrink_0()
@@ -346,15 +353,15 @@ impl Render for CommunitySettingsScreen {
             .px(spacing(1.))
             .min_h(px(56.))
             .border_b_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
+            .border_color(sem.role.hairline)
+            .bg(sem.role.surface)
             .child(
                 icon_button(
                     "community-settings-back",
                     DesignIcon::ArrowBack,
                     "Back to community settings",
                     true,
-                    sem.action_active,
+                    sem.role.text_secondary,
                     cx,
                 )
                 .on_click(cx.listener(|screen, _, _, cx| {
@@ -367,7 +374,7 @@ impl Render for CommunitySettingsScreen {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             );
         root.flex_col()
             .child(bar)

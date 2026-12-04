@@ -24,7 +24,7 @@ use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
 use semaphore_ui::kit::{
-    Button, Dialog, Menu, MenuCloseReason, MenuItem, Spinner, Variant, emit_core_event,
+    Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant, emit_core_event,
     on_core_event, text,
 };
 use semaphore_ui::messages::{LruImageCache, MediaRef};
@@ -878,7 +878,7 @@ impl AppRoot {
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             MediaRef::Pending => Spinner::new("viewer-loading")
-                .size(40.)
+                .size(IconSize::Xl)
                 .label("Loading")
                 .into_any_element(),
             _ => text(Variant::Body1, "This image can't be shown.").into_any_element(),
@@ -1901,7 +1901,7 @@ impl AppRoot {
             .child(
                 div()
                     .max_w(px(480.))
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .child(text(
                         Variant::Body2,
                         format!(
@@ -1976,7 +1976,7 @@ fn content(
             .items_center()
             .justify_center()
             .gap(px(8.))
-            .text_color(sem.text_secondary)
+            .text_color(sem.role.text_secondary)
             .child(text(Variant::H5, title))
             .child(text(Variant::Body1, body))
             .into_any_element()
@@ -2022,7 +2022,7 @@ fn content(
                 .items_center()
                 .justify_center()
                 .gap(px(12.))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .child(text(Variant::H5, channel.name.clone()))
                 .child(text(Variant::Body1, "You're not in this call."))
                 .child(Button::new("voice-join", "Join voice").primary().on_click(
@@ -2135,8 +2135,8 @@ impl AppRoot {
             .id("app-root")
             .size_full()
             .relative()
-            .bg(sem.background_default)
-            .text_color(sem.text_primary);
+            .bg(sem.role.ground)
+            .text_color(sem.role.text);
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
                 .child(self.unreachable(url, error, cx))
@@ -2212,7 +2212,7 @@ impl AppRoot {
 /// The full-window loader at start and while a session is restored: the old 40 px spinner, named
 /// "Loading" for a screen reader (the kit's spinner is decorative without a label).
 fn app_loader(id: &'static str) -> Spinner {
-    Spinner::new(id).size(40.).label("Loading")
+    Spinner::new(id).size(IconSize::Xl).label("Loading")
 }
 
 #[cfg(test)]
@@ -2253,7 +2253,7 @@ mod loader_tests {
                     .collect::<Vec<_>>()
             })
             .expect("window");
-        assert_eq!(found, [("Loading".to_owned(), size(px(40.), px(40.)))]);
+        assert_eq!(found, [("Loading".to_owned(), size(px(24.), px(24.)))]);
     }
 }
 

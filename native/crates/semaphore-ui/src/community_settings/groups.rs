@@ -11,7 +11,7 @@ use super::rules::{
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Checkbox, Chip, Severity, TextField, Variant, spacing, text, text_state,
+    Alert, Button, Checkbox, Pill, Severity, TextField, Variant, spacing, text, text_state,
 };
 use crate::panel::common::error_block;
 use crate::theme::SemTheme;
@@ -313,10 +313,10 @@ impl MentionGroupsTab {
                 .items_center()
                 .gap(px(4.))
                 .py(spacing(3.))
-                .child(text(Variant::Body2, "No mention groups yet").text_color(sem.text_secondary))
+                .child(text(Variant::Body2, "No mention groups yet").text_color(sem.role.text_secondary))
                 .child(
                     text(Variant::Caption, "Create a group so members can mention several people at once, like @designers.")
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .text_center(),
                 )
                 .into_any_element(),
@@ -347,9 +347,9 @@ impl MentionGroupsTab {
                                             .font_weight(FontWeight(500.))
                                             .min_w_0()
                                             .truncate()
-                                            .text_color(sem.text_primary),
+                                            .text_color(sem.role.text),
                                     )
-                                    .child(Chip::new(format!(
+                                    .child(Pill::new(format!(
                                         "{count} member{}",
                                         if count == 1 { "" } else { "s" }
                                     ))),
@@ -518,7 +518,7 @@ impl MentionGroupsTab {
                             text(Variant::Body2, format!("@{}", user.username))
                                 .min_w_0()
                                 .truncate()
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                         .into_any_element()
                     })
@@ -616,11 +616,11 @@ impl MentionGroupsTab {
                         .items_center()
                         .justify_between()
                         .gap(spacing(1.))
-                        .child(text(Variant::Subtitle2, "Members").text_color(sem.text_primary))
+                        .child(text(Variant::Subtitle2, "Members").text_color(sem.role.text))
                         .child(if selected > 0 {
-                            tone_chip(format!("{selected} selected"), sem.primary)
+                            tone_chip(format!("{selected} selected"), crate::kit::PillTone::Accent)
                         } else {
-                            Chip::new("0 selected")
+                            Pill::new("0 selected")
                         }),
                 )
                 .child(
@@ -636,7 +636,11 @@ impl MentionGroupsTab {
 }
 
 fn design_icon_at(cx: &App) -> Svg {
-    crate::panel::common::design_icon(DesignIcon::AlternateEmail, 20., cx.sem().text_secondary)
+    crate::panel::common::design_icon(
+        DesignIcon::AlternateEmail,
+        20.,
+        cx.sem().role.text_secondary,
+    )
 }
 
 impl Render for MentionGroupsTab {

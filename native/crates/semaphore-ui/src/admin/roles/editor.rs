@@ -8,7 +8,7 @@ use super::InstanceRolesPage;
 use super::rules::{Draft, Tri, check_name, groups, name_length};
 use crate::community_settings::rules::needs;
 use crate::kit::{
-    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, Switch, TextField, Variant,
+    Alert, Button, CheckState, Checkbox, IconButton, Pill, Severity, Switch, TextField, Variant,
     spacing, text, text_state, with_tip,
 };
 use crate::roles::rules::{label_of, permissions_count};
@@ -219,16 +219,16 @@ impl InstanceRolesPage {
             )
             .child(
                 text(Variant::Subtitle2, label.clone())
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0(),
             )
             .child(if on > 0 {
                 crate::community_settings::common::tone_chip(
                     format!("{on}/{}", group.actions.len()),
-                    sem.primary,
+                    crate::kit::PillTone::Accent,
                 )
             } else {
-                Chip::new(format!("{on}/{}", group.actions.len()))
+                Pill::new(format!("{on}/{}", group.actions.len()))
             })
             .child(div().flex_1())
             .child(
@@ -263,7 +263,6 @@ impl InstanceRolesPage {
                         label_of(action),
                         checked,
                     )
-                    .description(action.clone())
                     .disabled(disabled)
                     .on_change(move |_, _, cx| {
                         if !disabled {
@@ -397,11 +396,7 @@ impl InstanceRolesPage {
             .when(narrow, |heading| heading.flex_col().items_start())
             .when(!narrow, |heading| heading.items_center().justify_between())
             .gap(spacing(1.))
-            .child(
-                text(Variant::H6, title)
-                    .text_color(sem.text_primary)
-                    .min_w_0(),
-            )
+            .child(text(Variant::H6, title).text_color(sem.role.text).min_w_0())
             .when(!narrow, |heading| heading.child(top_buttons));
         let group_views: Vec<AnyElement> = permission_groups
             .iter()
@@ -428,7 +423,7 @@ impl InstanceRolesPage {
                 ))
             })
             .child(name)
-            .child(text(Variant::H6, "Permissions").text_color(sem.text_primary))
+            .child(text(Variant::H6, "Permissions").text_color(sem.role.text))
             .child(search)
             .when(count == 0, |body| {
                 body.child(
@@ -455,16 +450,8 @@ impl InstanceRolesPage {
                     .justify_between()
                     .child(
                         text(Variant::Body2, format!("Selected: {}", permissions_count(count)))
-                            .text_color(sem.text_secondary),
-                    )
-                    .child(if count > 0 {
-                        crate::community_settings::common::tone_chip(
-                            format!("{count} selected"),
-                            sem.primary,
-                        )
-                    } else {
-                        Chip::new("0 selected")
-                    }),
+                            .text_color(sem.role.text_secondary),
+                    ),
             )
             .child(
                 div()
@@ -476,12 +463,12 @@ impl InstanceRolesPage {
                     .when(permission_groups.is_empty(), |matrix| {
                         matrix.child(
                             text(Variant::Body2, "No permission matches that search.")
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                     })
                     .children(group_views),
             )
-            .child(div().h(px(1.)).bg(sem.divider))
+            .child(div().h(px(1.)).bg(sem.role.hairline))
             .child(
                 div()
                     .flex()
@@ -500,7 +487,7 @@ impl InstanceRolesPage {
                                 "Changes will take effect immediately"
                             },
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child(bottom_buttons),
             );

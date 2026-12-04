@@ -183,13 +183,13 @@ fn key_cap(label: &'static str, sem: &Sem) -> Div {
         .rounded(px(4.))
         .border_1()
         .border_b_2()
-        .border_color(sem.divider)
-        .bg(sem.action_hover)
+        .border_color(sem.role.hairline)
+        .bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
         .child(
             text(Variant::Caption, label)
                 .font_weight(FontWeight(600.))
                 .line_height(px(12.))
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
 }
 
@@ -210,12 +210,14 @@ fn shortcut_row(
         .justify_between()
         .gap(spacing(2.))
         .py(px(6.))
-        .when(!last, |row| row.border_b_1().border_color(sem.divider))
+        .when(!last, |row| {
+            row.border_b_1().border_color(sem.role.hairline)
+        })
         .child(
             text(Variant::Body2, shortcut.description)
                 .flex_1()
                 .min_w_0()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
         .child(
             div()
@@ -259,7 +261,7 @@ fn shortcut_section(
         .child(
             text(Variant::Overline, group)
                 .mb(px(4.))
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
         .child(
             div()

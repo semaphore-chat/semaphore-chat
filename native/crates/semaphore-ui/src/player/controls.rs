@@ -64,7 +64,7 @@ impl Ink {
             icon: white,
             track: white.opacity(0.25),
             buffered: white.opacity(0.5),
-            played: cx.sem().primary,
+            played: cx.sem().role.accent,
             tip_bg: black().opacity(0.85),
             tip_text: white,
         }
@@ -73,17 +73,17 @@ impl Ink {
     pub fn on_card(cx: &App) -> Self {
         let sem = cx.sem();
         Self {
-            text: sem.text_secondary,
-            icon: sem.action_active,
-            track: sem.progress_track,
-            buffered: sem.text_disabled,
-            played: sem.primary,
+            text: sem.role.text_secondary,
+            icon: sem.role.text_secondary,
+            track: sem.role.hairline,
+            buffered: sem.role.text_dim,
+            played: sem.role.accent,
             // Opaque: on a card the tip sits over the file name, which would show through.
             tip_bg: Hsla {
                 a: 1.,
-                ..sem.tooltip_bg
+                ..sem.role.text
             },
-            tip_text: sem.tooltip_text,
+            tip_text: sem.role.ground,
         }
     }
 }

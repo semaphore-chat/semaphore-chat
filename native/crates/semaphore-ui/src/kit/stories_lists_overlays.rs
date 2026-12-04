@@ -13,8 +13,8 @@ use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{
-    self as t, AVATAR_SM, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, RADIUS_ISLAND, SPACE_3XL, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XL,
+    self as t, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, RADIUS_ISLAND, SPACE_3XL, SPACE_LG, SPACE_MD,
+    SPACE_SM, SPACE_XL,
 };
 use semaphore_design::{Icon as I, Intensity, Mode};
 
@@ -89,10 +89,8 @@ fn hash(cx: &App) -> Icon {
 
 fn avatar(name: &str, colour: u32) -> Avatar {
     Avatar::new(name.chars().next().unwrap_or('?').to_string())
-        .size(AVATAR_SM)
-        .background(theme::color::hsla_of(semaphore_design::Rgba(
-            colour << 8 | 0xff,
-        )))
+        .size(crate::kit::AvatarSize::Sm)
+        .colour(semaphore_design::Rgba(colour << 8 | 0xff))
 }
 
 fn noop(_: &mut Window, _: &mut App) {}

@@ -31,14 +31,14 @@ impl Render for PanelFrame {
         if f32::from(window.viewport_size().width) < PHONE {
             return div()
                 .size_full()
-                .bg(sem.paper)
+                .bg(sem.role.surface)
                 .child(self.view.clone())
                 .into_any_element();
         }
         div()
             .size_full()
             .flex()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .child(
                 div()
                     .flex_1()
@@ -47,7 +47,7 @@ impl Render for PanelFrame {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(sem.text_disabled)
+                    .text_color(sem.role.text_dim)
                     .child(text(Variant::Body2, "Conversation")),
             )
             .child(
@@ -56,7 +56,7 @@ impl Render for PanelFrame {
                     .flex_shrink_0()
                     .h_full()
                     .border_l_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .child(self.view.clone()),
             )
             .into_any_element()

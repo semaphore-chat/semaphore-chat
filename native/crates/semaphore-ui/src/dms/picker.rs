@@ -322,7 +322,7 @@ impl UserPicker {
             DesignIcon::Cancel,
             format!("Remove {name}"),
             false,
-            sem.text_secondary,
+            sem.role.text_secondary,
             cx,
         )
         .size(px(22.))
@@ -338,21 +338,28 @@ impl UserPicker {
             .pl(px(4.))
             .pr(px(2.))
             .rounded(px(16.))
-            .bg(sem.chip_bg)
-            .text_color(sem.chip_text)
-            .child(user_face(user, 24., None, cx))
+            .bg(sem.role.fill)
+            .text_color(sem.role.text)
+            .child(user_face(user, crate::kit::AvatarSize::Sm, None, cx))
             .child(text(Variant::Body2, name).min_w_0().truncate())
             .child(remove)
     }
 
     fn option_row(&self, user: &UserView, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sem = cx.sem();
-        let (hover, primary, secondary) = (sem.action_hover, sem.text_primary, sem.text_secondary);
-        let (chip_bg, chip_text) = (sem.chip_bg, sem.chip_text);
+        let (hover, primary, secondary) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.text,
+            sem.role.text_secondary,
+        );
+        let (chip_bg, chip_text) = (sem.role.fill, sem.role.text);
         let name = user_name(user);
         let tag = self.tags.get(&user.id).cloned();
         let picked = !self.model.multiple && self.model.picked().iter().any(|p| p.id == user.id);
-        let selected = sem.action_selected;
+        let selected = sem
+            .role
+            .text
+            .opacity(semaphore_design::lounge::STATE_PRESSED);
         let chosen = user.clone();
         let mut label = format!("{name}, @{}", user.username);
         if let Some(tag) = &tag {
@@ -377,7 +384,7 @@ impl UserPicker {
         .when(picked, |row| row.bg(selected))
         .hover(move |style| style.bg(hover))
         .focus_visible(move |style| style.bg(hover))
-        .child(user_face(user, 32., None, cx))
+        .child(user_face(user, crate::kit::AvatarSize::Md, None, cx))
         .child(
             div()
                 .flex_1()
@@ -426,7 +433,7 @@ impl Render for UserPicker {
             text(Variant::Body2, line.to_owned())
                 .px(spacing(2.))
                 .py(spacing(1.5))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .into_any_element()
         };
         let options = self.model.options();
@@ -442,8 +449,11 @@ impl Render for UserPicker {
                 .gap(spacing(1.))
                 .px(spacing(2.))
                 .py(spacing(1.5))
-                .child(Spinner::new(SharedString::from(format!("{}-spinner", self.id))).size(18.))
-                .child(text(Variant::Body2, "Searching...").text_color(sem.text_secondary))
+                .child(
+                    Spinner::new(SharedString::from(format!("{}-spinner", self.id)))
+                        .size(crate::kit::IconSize::Md),
+                )
+                .child(text(Variant::Body2, "Searching...").text_color(sem.role.text_secondary))
                 .into_any_element(),
             Found::Failed(message) => div()
                 .id(SharedString::from(format!("{}-failed", self.id)))
@@ -453,11 +463,11 @@ impl Render for UserPicker {
                 .gap(spacing(1.))
                 .px(spacing(2.))
                 .py(spacing(1.5))
-                .child(design_icon(DesignIcon::ErrorOutline, 18., sem.error))
+                .child(design_icon(DesignIcon::ErrorOutline, 18., sem.role.danger))
                 .child(
                     text(Variant::Body2, format!("Couldn't search users: {message}"))
                         .min_w_0()
-                        .text_color(sem.error),
+                        .text_color(sem.role.danger),
                 )
                 .into_any_element(),
             Found::Ready(_) if options.is_empty() => status("No users found"),
@@ -513,7 +523,7 @@ impl Render for UserPicker {
                     .overflow_y_scroll()
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .child(body),
             )
     }

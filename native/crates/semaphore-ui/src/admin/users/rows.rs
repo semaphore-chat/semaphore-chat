@@ -21,7 +21,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminNotAllowed, AdminOp, AdminUserRow, LoadState};
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::AVATAR_MD;
 
 /// What a menu item does once picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,10 +181,10 @@ impl UsersPage {
                     .items_center()
                     .gap(spacing(1.))
                     .when(person.is_owner, |chips| {
-                        chips.child(tone_chip("Owner", sem.primary))
+                        chips.child(tone_chip("Owner", crate::kit::PillTone::Accent))
                     })
                     .when(person.banned, |chips| {
-                        chips.child(tone_chip("Banned", sem.error))
+                        chips.child(tone_chip("Banned", crate::kit::PillTone::Danger))
                     })
             })
         };
@@ -207,7 +206,12 @@ impl UsersPage {
             .flex()
             .items_center()
             .gap(spacing(1.5))
-            .child(user_face(&person.user, AVATAR_MD, None, cx))
+            .child(user_face(
+                &person.user,
+                crate::kit::AvatarSize::Md,
+                None,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -218,30 +222,30 @@ impl UsersPage {
                         text(Variant::Body1, person.user.username.clone())
                             .font_weight(FontWeight(500.))
                             .truncate()
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .children(display.map(|name| {
                         text(Variant::Body2, name.to_owned())
                             .truncate()
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                     }))
                     .children(email.map(|email| {
                         text(Variant::Caption, email)
                             .truncate()
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                     })),
             );
         let storage = text(Variant::Body2, storage_text(person))
             .whitespace_nowrap()
             .flex_shrink_0()
-            .text_color(sem.text_secondary);
+            .text_color(sem.role.text_secondary);
         let joined = text(
             Variant::Body2,
             format!("Joined {}", date_label(&self.time, person.created_at_ms)),
         )
         .whitespace_nowrap()
         .flex_shrink_0()
-        .text_color(sem.text_secondary);
+        .text_color(sem.role.text_secondary);
         // A phone's row is one column: the chips and the figures go under the name.
         let content = if narrow {
             div()

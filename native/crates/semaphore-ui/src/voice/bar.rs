@@ -199,7 +199,9 @@ pub(super) fn voice_bar(
                     .flex_shrink_0()
                     .rounded(px(t::RADIUS_SM))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(sem.action_hover))
+                    .hover(move |s| {
+                        s.bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
+                    })
                     .on_click(move |_, _, _| leave.leave())
                     .child("Cancel"),
             )

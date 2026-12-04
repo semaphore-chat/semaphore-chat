@@ -36,7 +36,7 @@ use semaphore_core::model::{
     ModerationLogRow, ModerationLogView, TimeoutListView, TimeoutRow, UserView,
 };
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{AVATAR_MD, AVATAR_SM};
+use semaphore_design::lounge::AVATAR_MD;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,9 +223,9 @@ impl ModerationTab {
         let sem = cx.sem().clone();
         let status = ban_status(now, ban.expires_at_ms);
         let chip = match &status {
-            BanStatus::Permanent => tone_chip(status.label(), sem.error),
-            BanStatus::Expired => tone_chip(status.label(), sem.text_secondary),
-            BanStatus::Expires(_) => tone_chip(status.label(), sem.warning),
+            BanStatus::Permanent => tone_chip(status.label(), crate::kit::PillTone::Danger),
+            BanStatus::Expired => tone_chip(status.label(), crate::kit::PillTone::Neutral),
+            BanStatus::Expires(_) => tone_chip(status.label(), crate::kit::PillTone::Warning),
         };
         let name = crate::dms::names::user_name(&ban.user);
         let mut lines = vec![(
@@ -234,18 +234,21 @@ impl ModerationTab {
                 date_time(&self.time, ban.created_at_ms),
                 log_by(Some(&ban.moderator))
             ),
-            sem.text_secondary,
+            sem.role.text_secondary,
         )];
         if let Some(reason) = ban.reason.as_deref().filter(|r| !r.trim().is_empty()) {
             lines.push((
                 format!("Reason: {}", reason_preview(reason, 160)),
-                sem.text_primary,
+                sem.role.text,
             ));
         }
         let unban = admin_action(AdminActionKind::Unban, &ban.user.id);
         let busy = running(&self.bans.op, &unban);
         if let Some(error) = failure(&self.bans.op, &unban) {
-            lines.push((format!("Couldn't unban: {}", error.message), sem.error));
+            lines.push((
+                format!("Couldn't unban: {}", error.message),
+                sem.role.danger,
+            ));
         }
         let user = ban.user.clone();
         row(
@@ -266,7 +269,7 @@ impl ModerationTab {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(1.))
-                        .child(face_and_name(&ban.user, AVATAR_SM, cx))
+                        .child(face_and_name(&ban.user, crate::kit::AvatarSize::Sm, cx))
                         .child(chip),
                 )
                 .child(Self::details(lines)),
@@ -289,9 +292,9 @@ impl ModerationTab {
         let sem = cx.sem().clone();
         let left = timeout_left(now, timeout.expires_at_ms);
         let chip = if left == "Expired" {
-            tone_chip(left.clone(), sem.text_secondary)
+            tone_chip(left.clone(), crate::kit::PillTone::Neutral)
         } else {
-            tone_chip(left.clone(), sem.warning)
+            tone_chip(left.clone(), crate::kit::PillTone::Warning)
         };
         let name = crate::dms::names::user_name(&timeout.user);
         let mut lines = vec![(
@@ -300,12 +303,12 @@ impl ModerationTab {
                 date_time(&self.time, timeout.created_at_ms),
                 log_by(Some(&timeout.moderator))
             ),
-            sem.text_secondary,
+            sem.role.text_secondary,
         )];
         if let Some(reason) = timeout.reason.as_deref().filter(|r| !r.trim().is_empty()) {
             lines.push((
                 format!("Reason: {}", reason_preview(reason, 160)),
-                sem.text_primary,
+                sem.role.text,
             ));
         }
         let lift = admin_action(AdminActionKind::RemoveTimeout, &timeout.user.id);
@@ -313,7 +316,7 @@ impl ModerationTab {
         if let Some(error) = failure(&self.timeouts.op, &lift) {
             lines.push((
                 format!("Couldn't remove the timeout: {}", error.message),
-                sem.error,
+                sem.role.danger,
             ));
         }
         let user = timeout.user.clone();
@@ -335,7 +338,7 @@ impl ModerationTab {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(1.))
-                        .child(face_and_name(&timeout.user, AVATAR_SM, cx))
+                        .child(face_and_name(&timeout.user, crate::kit::AvatarSize::Sm, cx))
                         .child(chip),
                 )
                 .child(Self::details(lines)),
@@ -400,24 +403,27 @@ impl ModerationTab {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(1.))
-                        .child(tone_chip(label, color))
+                        .child(tone_chip(
+                            label,
+                            super::common::tone_pill(action_tone(entry.action)),
+                        ))
                         .child(
                             text(Variant::Caption, log_by(entry.moderator.as_ref()))
                                 .min_w_0()
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         ),
                 )
                 .child(
                     text(Variant::Body2, detail)
                         .min_w_0()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .child(
                     text(
                         Variant::Caption,
                         date_time_seconds(&self.time, entry.created_at_ms),
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 ),
         )
         .into_any_element()
@@ -564,7 +570,7 @@ impl ModerationTab {
                     .gap(spacing(1.))
                     .child(
                         text(Variant::Caption, log_count(shown, total))
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     )
                     .child(if self.log.loading_more {
                         div()
@@ -575,10 +581,10 @@ impl ModerationTab {
                             .flex()
                             .items_center()
                             .gap(spacing(1.))
-                            .child(Spinner::new("log-more-spinner").size(18.))
+                            .child(Spinner::new("log-more-spinner").size(crate::kit::IconSize::Md))
                             .child(
                                 text(Variant::Body2, "Loading more\u{2026}")
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             )
                             .into_any_element()
                     } else if more {
@@ -591,7 +597,7 @@ impl ModerationTab {
                             .into_any_element()
                     } else {
                         text(Variant::Caption, "End of the log")
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .into_any_element()
                     });
                 div()

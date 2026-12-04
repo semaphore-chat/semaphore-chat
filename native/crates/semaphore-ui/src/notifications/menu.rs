@@ -61,7 +61,12 @@ impl ChannelNotifyMenu {
     ) -> impl IntoElement + use<> {
         let sem = cx.sem();
         let selected = level.is_some() && level == self.view.level;
-        let (hover, selected_bg) = (sem.action_hover, sem.action_selected);
+        let (hover, selected_bg) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role
+                .text
+                .opacity(semaphore_design::lounge::STATE_PRESSED),
+        );
         let icon = if selected { DesignIcon::Check } else { icon };
         base::Button::new(id)
             .role(Role::MenuItemRadio)
@@ -78,15 +83,15 @@ impl ChannelNotifyMenu {
             .when(selected, |row| row.bg(selected_bg))
             .hover(move |style| style.bg(hover))
             .focus_visible(move |style| style.bg(hover))
-            .child(design_icon(icon, 20., sem.action_active))
+            .child(design_icon(icon, 20., sem.role.text_secondary))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(text(Variant::Body1, primary).text_color(sem.text_primary))
-                    .child(text(Variant::Body2, secondary).text_color(sem.text_secondary)),
+                    .child(text(Variant::Body1, primary).text_color(sem.role.text))
+                    .child(text(Variant::Body2, secondary).text_color(sem.role.text_secondary)),
             )
             .on_click(cx.listener(move |menu, _, _, cx| menu.choose(level, cx)))
     }
@@ -101,7 +106,7 @@ impl ChannelNotifyMenu {
             div()
                 .flex()
                 .flex_col()
-                .child(div().my(px(4.)).h(px(1.)).bg(sem.divider))
+                .child(div().my(px(4.)).h(px(1.)).bg(sem.role.hairline))
                 .child(self.item(
                     "notify-level-default",
                     None,
@@ -119,9 +124,9 @@ impl ChannelNotifyMenu {
             .w(px(300.))
             .py(px(8.))
             .rounded(px(4.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|menu, _, _, cx| {
@@ -133,10 +138,10 @@ impl ChannelNotifyMenu {
                     .px(px(16.))
                     .py(px(6.))
                     .font_weight(FontWeight(700.))
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .truncate(),
             )
-            .child(div().my(px(4.)).h(px(1.)).bg(sem.divider))
+            .child(div().my(px(4.)).h(px(1.)).bg(sem.role.hairline))
             .child(self.item(
                 "notify-level-all",
                 Some(NotifyLevel::All),
@@ -179,7 +184,7 @@ impl Render for ChannelNotifyMenu {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Spinner::new("notify-level-spinner").size(20.))
+                .child(Spinner::new("notify-level-spinner").size(crate::kit::IconSize::Lg))
                 .into_any_element()
         } else {
             with_tip(

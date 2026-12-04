@@ -31,8 +31,6 @@ use semaphore_core::model::{
 use semaphore_design::{Icon as I, person_colour};
 use std::rc::Rc;
 
-const AVATAR: f32 = 40.;
-
 // ---------------------------------------------------------------------------------------------
 // The model
 
@@ -486,9 +484,9 @@ impl InboxLeft {
                 line = line.child(
                     text(Variant::Caption, time)
                         .text_color(if selected {
-                            sem.text_primary
+                            sem.role.text
                         } else {
-                            sem.text_secondary
+                            sem.role.text_secondary
                         })
                         .whitespace_nowrap(),
                 );
@@ -542,11 +540,11 @@ impl InboxLeft {
             let mut line = div().flex().items_center().gap(spacing(1.));
             line = line.child(
                 text(Variant::Caption, time)
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .whitespace_nowrap(),
             );
             if !mention.read && mention.is_mention {
-                line = line.child(design_icon(I::AlternateEmail, 16., sem.primary));
+                line = line.child(design_icon(I::AlternateEmail, 16., sem.role.accent));
             }
             line.into_any_element()
         };
@@ -596,15 +594,18 @@ impl InboxLeft {
                         .flex()
                         .items_center()
                         .gap(spacing(2.))
-                        .child(Skeleton::circle(("inbox-face", index), AVATAR))
+                        .child(Skeleton::circle(
+                            ("inbox-face", index),
+                            crate::kit::AvatarSize::Lg,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::sized(("inbox-name", index), relative(0.6), 14.))
-                                .child(Skeleton::sized(("inbox-text", index), relative(0.9), 12.)),
+                                .child(Skeleton::text(("inbox-name", index), 1))
+                                .child(Skeleton::text(("inbox-text", index), 1)),
                         )
                 }))
                 .into_any_element(),
@@ -613,10 +614,10 @@ impl InboxLeft {
                 .gap(spacing(1.))
                 .px(spacing(1.))
                 .py(spacing(4.))
-                .child(text(Variant::H6, title).text_color(cx.sem().text_primary))
+                .child(text(Variant::H6, title).text_color(cx.sem().role.text))
                 .child(
                     text(Variant::Body2, body)
-                        .text_color(cx.sem().text_secondary)
+                        .text_color(cx.sem().role.text_secondary)
                         .whitespace_normal(),
                 )
                 .into_any_element(),
@@ -736,7 +737,7 @@ impl Render for InboxLeft {
             .flex()
             .flex_col()
             .gap(spacing(3.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .child(
                 div()
                     .flex()
@@ -746,7 +747,7 @@ impl Render for InboxLeft {
                     .child(
                         text(Variant::H6, "Inbox")
                             .font_weight(FontWeight(700.))
-                            .text_color(sem.text_primary)
+                            .text_color(sem.role.text)
                             .truncate(),
                     )
                     .child({
@@ -837,14 +838,14 @@ impl RenderOnce for InboxHome {
                 .child(
                     text(Variant::H5, "Your inbox")
                         .font_weight(FontWeight(700.))
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .child(
                     text(
                         Variant::Body1,
                         "Pick a conversation or a mention from the list.",
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
                 .children(button),
         )
@@ -981,35 +982,30 @@ impl Render for DmAside {
                         .flex()
                         .items_center()
                         .gap(spacing(2.))
-                        .child(Skeleton::circle(("dm-aside-face", index), AVATAR))
+                        .child(Skeleton::circle(
+                            ("dm-aside-face", index),
+                            crate::kit::AvatarSize::Lg,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::sized(
-                                    ("dm-aside-name", index),
-                                    relative(0.6),
-                                    14.,
-                                ))
-                                .child(Skeleton::sized(
-                                    ("dm-aside-line", index),
-                                    relative(0.9),
-                                    12.,
-                                )),
+                                .child(Skeleton::text(("dm-aside-name", index), 1))
+                                .child(Skeleton::text(("dm-aside-line", index), 1)),
                         )
                 }))
                 .into_any_element(),
             DmAsideState::Missing => column()
                 .gap(spacing(1.))
-                .child(text(Variant::H6, "Conversation not found").text_color(sem.text_primary))
+                .child(text(Variant::H6, "Conversation not found").text_color(sem.role.text))
                 .child(
                     text(
                         Variant::Body2,
                         "It may have been deleted, or the link is wrong.",
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
                 .into_any_element(),
             DmAsideState::Ready { row, profile } if row.is_group => {
@@ -1025,7 +1021,7 @@ impl Render for DmAside {
                     .child(
                         column()
                             .gap(spacing(1.))
-                            .child(text(Variant::H6, "Members").text_color(sem.text_primary))
+                            .child(text(Variant::H6, "Members").text_color(sem.role.text))
                             .child(
                                 text(
                                     Variant::Body2,
@@ -1035,7 +1031,7 @@ impl Render for DmAside {
                                         format!("{count} members")
                                     },
                                 )
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                             ),
                     )
                     .child(
@@ -1057,12 +1053,12 @@ impl Render for DmAside {
                         .child(
                             text(Variant::H5, user_name(user))
                                 .font_weight(FontWeight(700.))
-                                .text_color(sem.text_primary)
+                                .text_color(sem.role.text)
                                 .truncate(),
                         )
                         .child(
                             text(Variant::Body2, format!("@{}", user.username))
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                         .child(
                             text(
@@ -1070,9 +1066,9 @@ impl Render for DmAside {
                                 if row.online { "Online" } else { "Offline" },
                             )
                             .text_color(if row.online {
-                                sem.success
+                                sem.role.positive
                             } else {
-                                sem.text_secondary
+                                sem.role.text_secondary
                             }),
                         );
                 }
@@ -1080,14 +1076,13 @@ impl Render for DmAside {
                     && let Some(profile) = &profile.profile
                 {
                     if let Some(status) = &profile.status {
-                        details = details.child(
-                            text(Variant::Body2, status.clone()).text_color(sem.text_primary),
-                        );
+                        details = details
+                            .child(text(Variant::Body2, status.clone()).text_color(sem.role.text));
                     }
                     if let Some(bio) = &profile.bio {
                         details = details.child(
                             text(Variant::Body2, bio.clone())
-                                .text_color(sem.text_secondary)
+                                .text_color(sem.role.text_secondary)
                                 .whitespace_normal(),
                         );
                     }
