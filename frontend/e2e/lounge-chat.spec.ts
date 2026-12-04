@@ -328,8 +328,8 @@ test.describe('The Lounge chat (390 px)', () => {
   });
 
   // Since C3 the real route is the new shell's at 820 px too (lounge-wide.spec.ts covers it there); since V1d a voice
-  // channel is the Lounge stage there too, and on a phone; its search stays the old shell's.
-  test('at 820 px the real route is the Lounge chat; a voice channel is the Lounge stage, cold links included; its search stays the old shell’s', async ({ browser, request }) => {
+  // channel is the Lounge stage there too, and on a phone; since C4 its search is the Lounge's channel search too.
+  test('at 820 px the real route is the Lounge chat; a voice channel is the Lounge stage, cold links included; its search is the Lounge search', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, { width: 820, height: 1180 });
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
@@ -347,10 +347,12 @@ test.describe('The Lounge chat (390 px)', () => {
         await expect(page.getByRole('heading', { name: 'hangout', level: 1 }), `${viewport.width}px`).toBeVisible(EVENTUAL);
         await expect(page.getByRole('textbox', { name: /^Message #/ }), `${viewport.width}px`).toHaveCount(0);
 
-        // The chat's search stays the old shell's full-screen search.
+        // The chat's search is the Lounge's channel search: its heading names the channel, and its field searches it.
         await page.goto(`/#${real}/search`);
-        await expect(page.getByPlaceholder('Search #lobby'), `${viewport.width}px`).toBeVisible(EVENTUAL);
-        await expect(page.locator('[data-shell="lounge"]'), `${viewport.width}px`).toHaveCount(0);
+        await expect(page.locator('[data-shell="lounge"]'), `${viewport.width}px`).toBeAttached(EVENTUAL);
+        await expect(page.getByRole('heading', { name: 'Search #lobby', level: 1 }), `${viewport.width}px`).toBeVisible(EVENTUAL);
+        await expect(page.getByRole('searchbox', { name: 'Search messages' }), `${viewport.width}px`).toBeVisible(EVENTUAL);
+        await expect(page.getByPlaceholder('Search this channel'), `${viewport.width}px`).toBeVisible(EVENTUAL);
 
         // A voice channel on a cold link: a fresh tab whose first route it is, so no Lounge community screen has
         // mounted and nothing is known of the channel yet (voiceChannelMemory empty). The list's own type picks the
