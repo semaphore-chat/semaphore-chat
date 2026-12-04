@@ -929,6 +929,10 @@ impl State {
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
+                // Role, overwrite and timeout events sent while the socket was down never
+                // reached core: read each held community's channel capabilities again, as the
+                // web's handlers would have, so the composer and the timeout notice are current.
+                self.refresh_channel_capabilities();
                 // The first connection follows nothing, so there's no gap to close.
                 if std::mem::replace(&mut self.had_connection, true) {
                     self.start_resync();
