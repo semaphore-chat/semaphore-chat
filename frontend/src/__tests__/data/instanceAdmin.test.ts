@@ -3,7 +3,7 @@
  * states and filters, the settings draft's changes and the permission catalog's plain labels.
  */
 import { describe, expect, it } from 'vitest';
-import { hasInstanceAdmin, instanceAdminAccess } from '../../data/instanceAdmin';
+import { hasInstanceAdmin, instanceAdminAccess, storageKindLabel } from '../../data/instanceAdmin';
 import { inviteMatches, statusLabel, toAdminInvite, usesLabel, type AdminInvite } from '../../data/adminInvites';
 import { draftFieldErrors, draftFromSettings, settingsChanges } from '../../data/adminSettings';
 import { INSTANCE_ADMIN_ACTIONS, isDefaultInstanceRole, permissionCount } from '../../data/adminRoles';
@@ -207,5 +207,24 @@ describe('the instance permission catalog', () => {
     expect(isDefaultInstanceRole({ name: 'Moderator' })).toBe(false);
     expect(permissionCount(1)).toBe('1 permission');
     expect(permissionCount(4)).toBe('4 permissions');
+  });
+});
+
+describe('storage kind labels', () => {
+  it.each([
+    ['USER_AVATAR', 'Profile pictures'],
+    ['USER_BANNER', 'Profile banners'],
+    ['COMMUNITY_AVATAR', 'Community icons'],
+    ['COMMUNITY_BANNER', 'Community banners'],
+    ['MESSAGE_ATTACHMENT', 'Message attachments'],
+    ['CUSTOM_EMOJI', 'Custom emoji'],
+    ['REPLAY_CLIP', 'Replay clips'],
+    ['SOUNDBOARD_SOUND', 'Soundboard sounds'],
+  ])('labels %s as "%s", matching the native dashboard', (kind, label) => {
+    expect(storageKindLabel(kind)).toBe(label);
+  });
+
+  it('reads an unknown kind as capitalized words rather than its wire name', () => {
+    expect(storageKindLabel('SOME_NEW_KIND')).toBe('Some new kind');
   });
 });

@@ -243,3 +243,23 @@ const compactFormat = new Intl.NumberFormat(undefined, { notation: 'compact', ma
 export function formatCount(value: number): string {
   return value >= COMPACT_FROM ? compactFormat.format(value) : value.toLocaleString();
 }
+
+/** Each storage resource type (`ResourceType`) in words, the native dashboard's labels (`storage_kind_label`). */
+const STORAGE_KIND_LABELS: Record<string, string> = {
+  USER_AVATAR: 'Profile pictures',
+  USER_BANNER: 'Profile banners',
+  COMMUNITY_AVATAR: 'Community icons',
+  COMMUNITY_BANNER: 'Community banners',
+  MESSAGE_ATTACHMENT: 'Message attachments',
+  CUSTOM_EMOJI: 'Custom emoji',
+  REPLAY_CLIP: 'Replay clips',
+  SOUNDBOARD_SOUND: 'Soundboard sounds',
+};
+
+/** A storage resource type as a user reads it; an unknown wire name still reads as words, capitalized. */
+export function storageKindLabel(kind: string): string {
+  const known = STORAGE_KIND_LABELS[kind];
+  if (typeof known === 'string') return known;
+  const label = kind.replace(/_/g, ' ').toLowerCase();
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
