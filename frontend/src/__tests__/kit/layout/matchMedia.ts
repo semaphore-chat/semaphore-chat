@@ -26,6 +26,8 @@ export function matches(query: string, width: number): boolean {
   if (query === '(hover: none) and (pointer: coarse)') return false;
   // The OS colour scheme ("match system" in Settings > Appearance): the fake's device prefers dark.
   if (query === '(prefers-color-scheme: dark)') return true;
+  // The fake's device does not ask for reduced motion.
+  if (query === '(prefers-reduced-motion: reduce)') return false;
   const px = '(\\d+(?:\\.\\d+)?)px';
   const below = new RegExp(`^not all and \\(min-width: ${px}\\)$`).exec(query);
   if (below) {

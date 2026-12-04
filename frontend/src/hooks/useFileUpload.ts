@@ -1,6 +1,25 @@
 import { useState } from "react";
 import { getApiUrl } from "../config/env";
+import { getErrorMessage } from "../utils/format";
 import { getAccessToken } from "../utils/tokenService";
+
+/** A rejected upload: the status and the server's own message stay available for the caller to explain it. */
+export class FileUploadError extends Error {
+  constructor(
+    readonly statusCode: number,
+    /** What the server said, or null when it sent no usable message. */
+    readonly serverMessage: string | null
+  ) {
+    super(serverMessage ?? `Upload failed with status ${statusCode}`);
+    this.name = "FileUploadError";
+  }
+}
+
+/** The server's reason for a failed upload, or `fallback` when it sent none. */
+export function uploadErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof FileUploadError) return error.serverMessage ?? fallback;
+  return getErrorMessage(error, fallback);
+}
 
 export type ResourceType =
   | "USER_AVATAR"
@@ -74,8 +93,9 @@ export const useFileUpload = (): UseFileUploadReturn => {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(
-          errorData.message || `Upload failed with status ${response.status}`
+        throw new FileUploadError(
+          response.status,
+          getErrorMessage(errorData, "") || null
         );
       }
 

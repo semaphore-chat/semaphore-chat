@@ -226,10 +226,11 @@ describe('Community settings: the nav', () => {
     expect(within(nav()).queryByRole('button', { name: 'Delete community' })).toBeNull();
   });
 
-  it('a visible section the new shell has not converted opens the classic page on its tab', async () => {
+  it('every section opens in the new shell, including the last four', async () => {
     communityActions = ['MANAGE_EMOJIS'];
     renderAt('/community/c-1/settings/custom-emoji');
-    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=custom-emoji'));
+    expect(await screen.findByRole('heading', { name: 'Custom emoji', level: 2 })).toBeInTheDocument();
+    expect(where()).toHaveTextContent('/community/c-1/settings/custom-emoji');
   });
 
   it('with nothing to manage it says so, with Back', async () => {

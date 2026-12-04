@@ -23,7 +23,10 @@ import { RBAC_ACTIONS } from '../constants/rbacActions';
 import { invalidateCommunityQueries } from '../utils/queryInvalidation';
 import type { QueryStatus } from './channels';
 import { channelAdminRights, type ChannelAdminRights } from './channelAdmin';
+import { mentionGroupRights, type MentionGroupRights } from './communityMentionGroups';
+import { moderationAdminRights, type ModerationRights } from './communityModeration';
 import { memberAdminRights, roleAdminRights, type MemberAdminRights, type RoleAdminRights } from './communityPeople';
+import { soundboardAdminRights, type SoundboardRights } from './communitySoundboard';
 
 /** Every section of a community's settings, converted to the new shell or not yet. */
 export type CommunitySectionId =
@@ -58,6 +61,12 @@ export interface CommunitySettingsAccess {
   roles: RoleAdminRights;
   /** What the user may do to the members: the Members section. */
   members: MemberAdminRights;
+  /** What the user may do in the Soundboard section. */
+  soundboard: SoundboardRights;
+  /** What the user may do to the mention groups: the Mention groups section. */
+  mentionGroups: MentionGroupRights;
+  /** What the user may do in the Moderation section. */
+  moderation: ModerationRights;
 }
 
 const holds = (held: HeldActions, action: string) => held === 'all' || held.has(action);
@@ -80,7 +89,12 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
       roles: holdsAny(community, [A.CREATE_ROLE, A.UPDATE_ROLE, A.DELETE_ROLE]),
       'custom-emoji': holds(community, A.MANAGE_EMOJIS),
       soundboard: holdsAny(community, [A.CREATE_SOUNDBOARD_SOUND, A.DELETE_SOUNDBOARD_SOUND]),
-      'mention-groups': holdsAny(community, [A.CREATE_ALIAS_GROUP, A.UPDATE_ALIAS_GROUP, A.DELETE_ALIAS_GROUP]),
+      'mention-groups': holdsAny(community, [
+        A.CREATE_ALIAS_GROUP,
+        A.UPDATE_ALIAS_GROUP,
+        A.UPDATE_ALIAS_GROUP_MEMBER,
+        A.DELETE_ALIAS_GROUP,
+      ]),
       members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER, A.CREATE_MEMBER]),
       // The server lists a community's invites to whoever may invite to it (#685): the community's CREATE_INVITE
       // (the instance OWNER passes 'all'), not the instance-wide CREATE_INSTANCE_INVITE.
@@ -94,6 +108,9 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
     channels: channelAdminRights(community),
     roles: roleAdminRights(community),
     members: memberAdminRights(community),
+    soundboard: soundboardAdminRights(community),
+    mentionGroups: mentionGroupRights(community),
+    moderation: moderationAdminRights(community),
   };
 }
 
