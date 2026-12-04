@@ -17,29 +17,38 @@ enum class PinAction { Pin, Unpin }
 data class MessageActionsModel(
     val canReact: Boolean,
     val canReply: Boolean = false,
+    val canReplyInThread: Boolean = false,
     val canEdit: Boolean = false,
     val canCopy: Boolean,
     val canDelete: Boolean,
     val pin: PinAction?,
     val seeReactions: Boolean,
 ) {
-    val any: Boolean get() = canReact || canReply || canEdit || canCopy || canDelete || pin != null || seeReactions
+    val any: Boolean
+        get() = canReact || canReply || canReplyInThread || canEdit || canCopy || canDelete || pin != null || seeReactions
 }
 
 /**
  * Who may do what to [message]. Nothing on a message still sending or not sent (it has no id the
  * server knows) and nothing on a removed one. Delete: the author's own, or in a channel with
  * the right to remove others'. Pin and Unpin: channels only, each behind its own right; a DM
- * has no pins. Reply and Edit: a sent message, while the reader may post here ([canPost]); Edit
- * only the reader's own (the web's `canEdit && !optimistic`). Null when there is nothing to offer,
- * so a long press opens nothing.
+ * has no pins. Reply, Reply in thread and Edit: a sent message, while the reader may post here
+ * ([canPost]); Edit only the reader's own (the web's `canEdit && !optimistic`), and Reply in thread
+ * not inside a thread ([inThread]: a thread's replies have no thread of their own). Null when
+ * there is nothing to offer, so a long press opens nothing.
  */
-fun messageActions(message: ChatMessage, rights: MessageRights, canPost: Boolean = true): MessageActionsModel? {
+fun messageActions(
+    message: ChatMessage,
+    rights: MessageRights,
+    canPost: Boolean = true,
+    inThread: Boolean = false,
+): MessageActionsModel? {
     if (message.removed) return null
     val sent = message.state == MessageState.Sent && message.id != null
     val model = MessageActionsModel(
         canReact = sent && rights.canReact,
         canReply = sent && canPost,
+        canReplyInThread = sent && canPost && !inThread,
         canEdit = sent && canPost && message.mine,
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
         canDelete = sent && (message.mine || (!rights.inDm && rights.removeAny)),
@@ -77,6 +86,7 @@ object MessageActionText {
     fun react(name: String) = "React with $name"
     const val MORE_REACTIONS = "More reactions"
     const val REPLY = "Reply"
+    const val REPLY_IN_THREAD = "Reply in thread"
     const val EDIT = "Edit message"
     const val COULDNT_EDIT = "Couldn't edit the message. Try again."
     const val EDIT_GONE = "The message you were editing is no longer here."
@@ -99,4 +109,5 @@ object MessageActionText {
     const val CANNOT_REACT = "You can't react in this channel"
     const val COULDNT_DELETE = "Couldn't delete the message. Try again."
     const val COULDNT_PIN = "Couldn't update the pin. Try again."
+    const val COULDNT_FOLLOW = "Couldn't update the thread. Try again."
 }

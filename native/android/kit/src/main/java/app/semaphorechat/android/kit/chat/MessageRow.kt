@@ -8,6 +8,7 @@
 package app.semaphorechat.android.kit.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,8 +29,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
@@ -64,6 +67,8 @@ object ChatKitText {
     const val DELETE = "Delete"
     /** The row's long press, as the custom action TalkBack lists. */
     const val MESSAGE_ACTIONS = "Message actions"
+    /** The "N replies" link, for tests that tap it. */
+    const val REPLIES_TAG = "message-replies"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -73,7 +78,7 @@ object ChatKitText {
  * drops the avatar and the header. [mentioned] tints it and draws the mention rail. A pending row
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
- * build does not draw yet.
+ * build does not draw yet. [onOpenThread] makes "N replies" open the thread.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -98,6 +103,8 @@ fun MessageRow(
     onDelete: (() -> Unit)? = null,
     reactions: (@Composable () -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
+    /** "N replies" opens the thread when given. */
+    onOpenThread: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -182,7 +189,19 @@ fun MessageRow(
             }
             if (!removed) reactions?.invoke()
             if (replyCount > 0) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                val open = onOpenThread
+                val link = if (open != null) {
+                    Modifier
+                        .clickable(onClickLabel = ChatKitText.replies(replyCount), role = Role.Button, onClick = open)
+                        .testTag(ChatKitText.REPLIES_TAG)
+                } else {
+                    Modifier
+                }
+                Row(
+                    link,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                ) {
                     Icon(Icons.MessageSquare, size = IconSize.Xs)
                     Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
                 }
