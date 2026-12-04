@@ -187,16 +187,14 @@ const where = () => screen.getByTestId('where');
 const toast = () => document.querySelector<HTMLElement>('[data-kit-toast-region]');
 
 describe('Community settings: the nav', () => {
-  it('lists the sections the user may manage, Back first; the old page’s sections open it on their tab', async () => {
+  it('lists the sections the user may manage, Back first, and the current one', async () => {
     communityActions = ['UPDATE_COMMUNITY', 'CREATE_INVITE', 'CREATE_CHANNEL', 'UPDATE_ROLE'];
-    const { user } = renderAt('/community/c-1/settings');
+    renderAt('/community/c-1/settings');
     await screen.findByRole('heading', { name: 'Overview' });
     await within(nav()).findByRole('button', { name: /^Invites/ });
     const rows = within(nav()).getAllByRole('button').map((row) => row.textContent);
     expect(rows).toEqual(['Back to Couch Co-op', 'Overview', 'Channels', 'Private channels', 'Roles', 'Invites']);
     expect(within(nav()).getByRole('button', { name: /^Overview/ })).toHaveAttribute('aria-current');
-    await user.click(within(nav()).getByRole('button', { name: 'Roles, opens the classic settings page' }));
-    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=roles'));
   });
 
   it('the instance owner sees every section and Delete community', async () => {
@@ -228,10 +226,11 @@ describe('Community settings: the nav', () => {
     expect(within(nav()).queryByRole('button', { name: 'Delete community' })).toBeNull();
   });
 
-  it('a visible section the new shell has not converted opens the classic page on its tab', async () => {
-    communityActions = ['UPDATE_ROLE'];
-    renderAt('/community/c-1/settings/roles');
-    await waitFor(() => expect(where()).toHaveTextContent('/community/c-1/edit?tab=roles'));
+  it('every section opens in the new shell, including the last four', async () => {
+    communityActions = ['MANAGE_EMOJIS'];
+    renderAt('/community/c-1/settings/custom-emoji');
+    expect(await screen.findByRole('heading', { name: 'Custom emoji', level: 2 })).toBeInTheDocument();
+    expect(where()).toHaveTextContent('/community/c-1/settings/custom-emoji');
   });
 
   it('with nothing to manage it says so, with Back', async () => {

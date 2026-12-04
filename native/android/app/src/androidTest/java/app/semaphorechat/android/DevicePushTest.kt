@@ -104,13 +104,13 @@ class DevicePushTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = 30_000) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun until(what: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(50)
         }
     }
@@ -206,14 +206,14 @@ class DevicePushTest {
         try {
             waitFor(hasText(ConnectText.TITLE))
             compose.onNode(hasSetTextAction()).performTextInput(server)
-            compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
+            compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(INSECURE_WARNING))
-            compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
+            compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(SignInText.USERNAME))
             val fields = compose.onAllNodes(hasSetTextAction())
             fields[0].performTextInput("me")
             fields[1].performTextInput("pw")
-            compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
+            compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText("Couch Co-op"))
 
             // Signed in with notifications allowed: the app registered with the distributor.

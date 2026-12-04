@@ -103,10 +103,28 @@ export const COMMUNITY_HOME_PATH = '/community/:communityId';
 
 /**
  * A channel's route. The new shell's at every width, whatever the channel's type: the screen picks a text channel's
- * chat or a voice channel's room by the channel's type (`ChannelChatScreen`). `.../search` and the rest under it stay
- * the old shell's (whole-path match).
+ * chat or a voice channel's room by the channel's type (`ChannelChatScreen`).
  */
 export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
+
+/**
+ * A channel's message search (`ChannelSearchScreen`) at every width: a full-screen search on a phone, the centre
+ * island beside the community's list at compact and wide. A phone's channel header opens it; at compact and wide the
+ * chat's own search panel stays in the right region.
+ */
+export const CHANNEL_SEARCH_PATH = '/community/:communityId/channel/:channelId/search';
+
+/**
+ * The communities list (`CommunitiesScreen`): the user's communities and, for an instance admin, the ones they are
+ * not in, with create and join-with-an-invite actions.
+ */
+export const COMMUNITIES_PATH = '/communities';
+
+/**
+ * The Lounge's not-found screen (the old router's `*`). It is the new shell only for a path neither shell serves: a
+ * known old-shell route stays classic (`chooseShell` checks `src/data/appRoutes`), and the fixtures below stay out.
+ */
+export const NOT_FOUND_PATH = '*';
 
 /**
  * The inbox (C4 I1a): conversations and mentions in the left island, All / Messages (`?tab=messages`) / Mentions.
@@ -158,6 +176,24 @@ export function communitySettingsPath(communityId: string, section?: string): st
  */
 export const CREATE_COMMUNITY_PATH = '/community/create';
 
+/**
+ * Instance administration (#848 C4): `/admin` is the Dashboard, and each page is its own path, as the classic
+ * AdminLayout's nav has them. The old shell keeps the same paths for the design off (`routes.tsx`'s admin routes).
+ */
+export const INSTANCE_ADMIN_PATH = '/admin';
+
+export const INSTANCE_ADMIN_USERS_PATH = '/admin/users';
+
+export const INSTANCE_ADMIN_COMMUNITIES_PATH = '/admin/communities';
+
+export const INSTANCE_ADMIN_INVITES_PATH = '/admin/invites';
+
+export const INSTANCE_ADMIN_ROLES_PATH = '/admin/roles';
+
+export const INSTANCE_ADMIN_STORAGE_PATH = '/admin/storage';
+
+export const INSTANCE_ADMIN_SETTINGS_PATH = '/admin/settings';
+
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
     path: LOUNGE_MARKER_PATH,
@@ -200,6 +236,11 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     load: () => import('./lounge/screens/ChannelChatScreen'),
   },
   {
+    path: CHANNEL_SEARCH_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/ChannelSearchScreen'),
+  },
+  {
     path: USER_SETTINGS_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/UserSettingsScreen'),
@@ -239,5 +280,51 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: CREATE_COMMUNITY_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CreateCommunityScreen'),
+  },
+  {
+    path: INSTANCE_ADMIN_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen'),
+  },
+  {
+    path: INSTANCE_ADMIN_USERS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminUsersScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_COMMUNITIES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () =>
+      import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminCommunitiesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_INVITES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminInvitesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_ROLES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminRolesScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_STORAGE_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminStorageScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_SETTINGS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminSettingsScreen })),
+  },
+  {
+    path: COMMUNITIES_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/CommunitiesScreen'),
+  },
+  {
+    path: NOT_FOUND_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/NotFoundScreen'),
   },
 ];

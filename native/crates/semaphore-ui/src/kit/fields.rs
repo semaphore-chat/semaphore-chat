@@ -5,9 +5,9 @@
 //! [`notched`] and [`floating_label`] are the old outlined frame, for the hand-built multiline
 //! fields of screens not yet on the design system (epic #848).
 
+use super::Icon;
 use super::controls::field_label;
 use super::look::{Surface, c, focus_ring, stand_out_fill, styled_text};
-use super::{Icon, Variant, text};
 use crate::theme::SemTheme;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable as _;
@@ -35,44 +35,6 @@ pub fn select_state(
 ) -> Entity<SelectState<Vec<SharedString>>> {
     let selected = selected.map(|index| IndexPath::default().row(index));
     cx.new(|cx| SelectState::new(items, selected, window, cx))
-}
-
-/// A bordered `frame` with its `label` (from [`floating_label`]) painted over the border.
-pub(crate) fn notched(frame: impl IntoElement, label: Div) -> Div {
-    div().relative().w_full().child(frame).child(label)
-}
-
-/// The floated or resting label for [`notched`]. `surface` is whatever the field sits on.
-/// Positions are from the frame's outer edge, so the label stays put when the border thickens.
-pub(crate) fn floating_label(
-    label: SharedString,
-    required: bool,
-    floated: bool,
-    color: Hsla,
-    surface: Hsla,
-) -> Div {
-    let content: SharedString = if required {
-        format!("{label} *").into()
-    } else {
-        label
-    };
-    let at_rest = div()
-        .absolute()
-        .left(px(15.))
-        .top(px(17.))
-        .text_color(color);
-    if floated {
-        div()
-            .absolute()
-            .left(px(10.))
-            .top(px(-8.))
-            .px(px(5.))
-            .bg(surface)
-            .text_color(color)
-            .child(text(Variant::Caption, content).line_height(px(18.)))
-    } else {
-        at_rest.child(text(Variant::Body1, content))
-    }
 }
 
 /// A field's shape: the standard rounded box, or fully round (a search).

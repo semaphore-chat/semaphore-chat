@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{DraftFile, ErrorView, UploadView, UserView};
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::RADIUS_SM;
+use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
 use std::sync::Arc;
 
 /// A div with an id, observable by the test rig.
@@ -26,21 +26,9 @@ pub(crate) fn phone(window: &Window) -> bool {
     crate::panel::common::is_phone(window)
 }
 
-/// A tab's page: its heading (and actions at the right) over its scrolling body.
-pub(crate) fn page(
-    id: &'static str,
-    title: impl Into<SharedString>,
-    caption: Option<SharedString>,
-    actions: Vec<AnyElement>,
-    body: impl IntoElement,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    page_in(id, title, caption, actions, body, window, cx, true)
-}
-
-/// A community settings tab's page, filling the shell's centre island: the island draws the
-/// surface and the corners, so the page paints no background of its own.
+/// A page filling the shell's centre island: its heading (and actions at the right) over its
+/// scrolling body. The island draws the surface and the corners, so the page paints no
+/// background of its own.
 pub(crate) fn settings_page(
     id: &'static str,
     title: impl Into<SharedString>,
@@ -50,10 +38,9 @@ pub(crate) fn settings_page(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    page_in(id, title, caption, actions, body, window, cx, false)
+    page_in(id, title, caption, actions, body, window, cx)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn page_in(
     id: &'static str,
     title: impl Into<SharedString>,
@@ -62,7 +49,6 @@ fn page_in(
     body: impl IntoElement,
     window: &Window,
     cx: &App,
-    grounded: bool,
 ) -> AnyElement {
     let sem = cx.sem();
     let title = title.into();
@@ -94,7 +80,6 @@ fn page_in(
         .size_full()
         .flex()
         .flex_col()
-        .when(grounded, |root| root.bg(sem.background_default))
         .child(
             div()
                 .id(SharedString::from(format!("{id}-scroll")))
@@ -109,35 +94,6 @@ fn page_in(
                 .child(body),
         )
         .into_any_element()
-}
-
-/// MUI's `Card` with a title and a divider: one section of a tab (the admin pages).
-pub(crate) fn card(title: impl Into<SharedString>, body: impl IntoElement, cx: &App) -> Div {
-    let sem = cx.sem();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(sem.divider)
-        .bg(sem.paper)
-        .child(
-            div()
-                .px(spacing(2.))
-                .py(spacing(1.5))
-                .border_b_1()
-                .border_color(sem.divider)
-                .child(text(Variant::Subtitle1, title).text_color(sem.text_primary)),
-        )
-        .child(
-            div()
-                .p(spacing(2.))
-                .flex()
-                .flex_col()
-                .gap(spacing(1.))
-                .child(body),
-        )
 }
 
 /// A community settings group: its title, then its rows, with no box or border, as the web's
@@ -157,12 +113,7 @@ pub(crate) fn settings_group(
         .child(div().flex().flex_col().gap(spacing(1.)).child(body))
 }
 
-/// A list row with the web's divider border.
-pub(crate) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Observed {
-    row_with(id, label, cx, px(4.))
-}
-
-/// A community settings list row: the same row in the design system's small radius.
+/// A community settings list row: the design system's small radius.
 pub(crate) fn settings_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -370,7 +321,7 @@ pub(crate) fn user_line(user: &UserView, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(spacing(1.5))
-        .child(user_face(user, 36., None, cx))
+        .child(user_face(user, AVATAR_MD, None, cx))
         .child(
             div()
                 .flex_1()

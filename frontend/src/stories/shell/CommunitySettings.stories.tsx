@@ -1,10 +1,11 @@
 /**
  * A community's settings in the new shell (`/community/:communityId/settings`, `.../settings/:section`;
  * shell/lounge/screens/CommunitySettingsScreen.tsx) in the real Lounge frame (#848 C4, U3a): Overview and Invites on the
- * `settings` template with their loading, error, empty and long states, the dialogs (create and delete an invite,
+ * template with their loading, error, empty and long states, the dialogs (create and delete an invite,
  * delete the community), the nav for each kind of manager, and create community (`/community/create`). Part 2: Channels
  * (the list, its row actions per permission, create, delete and the channel editor's General, Permissions and Webhooks
- * tabs) and Private channels (members, remove, the add-members sheet).
+ * tabs) and Private channels (members, remove, the add-members sheet). Part 3: Roles and Members. Part 4 (M2): Custom
+ * emoji, Soundboard, Mention groups and Moderation.
  */
 import { useRef, type JSX } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
@@ -60,6 +61,12 @@ const ADMIN = [
   'CREATE_MEMBER',
   'MANAGE_WEBHOOKS',
   'MANAGE_CHANNEL_PERMISSIONS',
+  'READ_ROLE',
+  'READ_MEMBER',
+  'KICK_USER',
+  'BAN_USER',
+  'UPDATE_MEMBER',
+  'DELETE_MEMBER',
 ];
 
 const roles = (actions: string[]) =>
@@ -555,3 +562,518 @@ export const PrivateChannelsAdd = channelStory('private-channels', { clicks: () 
 
 /** Remove someone: the question. */
 export const PrivateChannelsRemove = channelStory('private-channels', { clicks: () => [click('button', 'Remove Samira')] });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 3: Roles and Members
+
+const ROLES_URL = `/api/roles/community/${LOUNGE_COMMUNITY_ID}`;
+const MEMBERS_URL = `/api/membership/community/${LOUNGE_COMMUNITY_ID}`;
+const AT_ROLES = '2026-01-01T00:00:00.000Z';
+
+const storyRole = (id: string, name: string, position: number, isDefault: boolean, actions: string[]) => ({
+  id,
+  name,
+  position,
+  isDefault,
+  createdAt: AT_ROLES,
+  actions,
+});
+const STORY_PEOPLE_ROLES = [
+  storyRole('r-admin', 'Community Admin', 1, true, ADMIN),
+  storyRole('r-mod', 'Moderator', 5, true, ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER', 'TIMEOUT_USER', 'MANAGE_CHANNEL_PERMISSIONS']),
+  storyRole('r-host', 'Event host', 10, false, ['CREATE_MESSAGE', 'CREATE_REACTION']),
+  storyRole('r-member', 'Member', 100, true, ['CREATE_MESSAGE', 'READ_MESSAGE', 'CREATE_REACTION']),
+];
+const MANY_ROLES = [
+  storyRole('r-long', 'Senior Release Coordination and Announcements Team for the Desktop App', 1, false, ADMIN),
+  ...Array.from({ length: 18 }, (_, i) => storyRole(`r-${i}`, `Team ${i + 1}`, i * 5 + 5, false, ['CREATE_MESSAGE'])),
+  ...STORY_PEOPLE_ROLES.slice(0, 3),
+  STORY_PEOPLE_ROLES[3],
+];
+
+const rolesHandler = (list: unknown[] = STORY_PEOPLE_ROLES) => http.get(ROLES_URL, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: list }));
+const ROLE_HOLDERS: Record<string, ReturnType<typeof person>[]> = {
+  'r-admin': [person(me.id, me.username)],
+  'r-mod': [person('u-samira', 'samira', 'Samira'), person('u-dropbear', 'dropbear')],
+  'r-host': [person('u-gracie', 'gracie', 'Gracie Abernathy')],
+  'r-member': [person(me.id, me.username), person('u-samira', 'samira', 'Samira'), person('u-dropbear', 'dropbear'), person('u-gracie', 'gracie', 'Gracie Abernathy')],
+};
+const roleHoldersHandler = (holders: Record<string, ReturnType<typeof person>[]> = ROLE_HOLDERS) =>
+  http.get(`${ROLES_URL}/:roleId/users`, ({ params }) =>
+    HttpResponse.json((holders[String(params.roleId)] ?? []).map((person) => ({ userId: person.id, username: person.username, displayName: person.displayName }))),
+  );
+
+const roleMember = (user: ReturnType<typeof person>, roleIds: string[]) => ({
+  id: `m-${user.id}`,
+  userId: user.id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  joinedAt: AT_ROLES,
+  user: { ...user, avatarUrl: null, bannerUrl: null, lastSeen: null, bio: null, status: null, role: 'USER' },
+  roles: STORY_PEOPLE_ROLES.filter((role) => roleIds.includes(role.id)),
+});
+const membersHandler = (list: unknown[]) => http.get(MEMBERS_URL, () => HttpResponse.json({ members: list }));
+/** The four people the role counts and the role editor's people agree on. */
+const rolesMembersHandler = () =>
+  membersHandler([
+    roleMember(person(me.id, me.username), ['r-admin', 'r-member']),
+    roleMember(person('u-samira', 'samira', 'Samira'), ['r-mod', 'r-member']),
+    roleMember(person('u-dropbear', 'dropbear'), ['r-mod', 'r-member']),
+    roleMember(person('u-gracie', 'gracie', 'Gracie Abernathy'), ['r-host', 'r-member']),
+  ]);
+const MEMBER_ROLE_IDS: Record<string, string[]> = {
+  [me.id]: ['r-admin', 'r-member'],
+  'u-samira': ['r-admin', 'r-member'],
+  'u-dropbear': ['r-mod', 'r-member'],
+  'u-gracie': ['r-mod', 'r-member'],
+};
+const roleOfMemberHandler = (roleIdsByUser: Record<string, string[]> = MEMBER_ROLE_IDS) =>
+  http.get(`/api/roles/user/:userId/community/${LOUNGE_COMMUNITY_ID}`, ({ params }) =>
+    HttpResponse.json({
+      userId: params.userId,
+      resourceId: LOUNGE_COMMUNITY_ID,
+      resourceType: 'COMMUNITY',
+      roles: STORY_PEOPLE_ROLES.filter((role) => (roleIdsByUser[String(params.userId)] ?? ['r-member']).includes(role.id)),
+    }),
+  );
+const accountsHandler = (list: unknown[]) => http.get('/api/users', () => HttpResponse.json({ users: list }));
+const account = (id: string, username: string, displayName: string | null = null) => ({
+  id,
+  username,
+  displayName,
+  avatarUrl: null,
+  bannerUrl: null,
+  lastSeen: null,
+  bio: null,
+  status: null,
+  role: 'USER',
+});
+const NEW_ACCOUNTS = [
+  account('u-newbie', 'newbie', 'Sam Newman'),
+  account('u-nightowl', 'nightowl', 'The Night Owl'),
+  account('u-jo', 'jo', 'Jo'),
+];
+
+/** Types into the field with this placeholder (the search fields hide their label visually). */
+const fill = (placeholder: string, text: string): DriverStep => () => {
+  const field = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((input) => input.placeholder === placeholder);
+  if (!field) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+};
+
+/** A role row's Edit/Delete: its own button at compact and wide; on a phone, its More menu (the first step passes at once once open). */
+const roleRowAction = (row: string, item: string): DriverStep[] => [
+  () => click('button', `Edit ${row}`)() !== false || click('button', `More for ${row}`)() !== false,
+  () => document.querySelector('[role="dialog"]') !== null || click('[role="menuitem"]', item)() !== false,
+];
+
+const rolesStory = (options: StoryOptions = {}) =>
+  settingsStory('roles', {
+    ...options,
+    handlers: [...(options.handlers ?? []), rolesMembersHandler(), rolesHandler(), roleHoldersHandler()],
+  });
+
+const membersStory = (options: StoryOptions = {}) =>
+  settingsStory('members', {
+    ...options,
+    handlers: [...(options.handlers ?? []), roleOfMemberHandler(), accountsHandler(NEW_ACCOUNTS)],
+  });
+
+/** A row's own action, or its phone menu's item: the second step passes once a dialog is open. */
+const roleButton = (button: string, row: string, item: string): DriverStep[] => [
+  () => click('button', button)() !== false || click('button', `More for ${row}`)() !== false,
+  () => document.querySelector('[role="dialog"]') !== null || click('[role="menuitem"]', item)() !== false,
+];
+
+/** Roles, as a community admin: the defaults and a custom role, in rank order, with member counts and Default tags. */
+export const Roles = rolesStory();
+
+/** Roles, light. */
+export const RolesLight = rolesStory({ mode: 'light' });
+
+/** Roles: many of them, and long names that cut before the row's controls. */
+export const RolesManyLongNames = rolesStory({ handlers: [rolesHandler(MANY_ROLES), roleHoldersHandler()] });
+
+/** Roles with none (the server's list came back empty). */
+export const RolesEmpty = rolesStory({ handlers: [rolesHandler([])] });
+
+/** Roles while they load. */
+export const RolesLoading = rolesStory({ handlers: [pending(ROLES_URL)] });
+
+/** Roles that failed to load. */
+export const RolesError = rolesStory({ handlers: [failing(ROLES_URL)] });
+
+/** Create role: the name field and every permission as a switch row, grouped. */
+export const RoleCreate = rolesStory({ clicks: () => [click('button', 'Create role')] });
+
+/** The role editor: Event host, its permissions and its people. */
+export const RoleEditor = rolesStory({ clicks: () => [...roleRowAction('Event host', 'Edit role')] });
+
+/** The role editor with the permissions searched: only what matches stays. */
+export const RoleEditorSearch = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'ban')],
+});
+
+/** The role editor with the people searched, ready to add someone. */
+export const RoleEditorMembers = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search members to add', 'samira')],
+});
+
+/** Someone who may edit roles but not read them: the list says so; Reset is still theirs. */
+export const RolesNoRead = rolesStory({ actions: ['UPDATE_ROLE'] });
+
+/** A member with nothing to manage sees no Roles row. */
+export const RolesNoAccess = rolesStory({ actions: ['READ_MEMBER'] });
+
+/** On a phone a role's controls are one More menu. */
+export const RolesPhoneMenu = rolesStory({ clicks: () => [click('button', 'More for Event host')] });
+RolesPhoneMenu.meta = { viewports: ['phone'] };
+
+/** Delete a role: the question. */
+export const RoleDelete = rolesStory({ clicks: () => [...roleButton('Delete Event host', 'Event host', 'Delete role')] });
+
+/** Members: everyone with their picture, handle and role tags, each with a More menu. */
+export const Members = membersStory();
+
+/** Members, light. */
+export const MembersLight = membersStory({ mode: 'light' });
+
+/** Members with long names and long user names. */
+export const MembersManyLongNames = membersStory({
+  handlers: [
+    membersHandler([
+      roleMember(person('u-long', 'maximilian_the_extraordinarily_long_username', 'Maximilian Alexander von Extraordinarily-Long'), ['r-admin', 'r-mod', 'r-host', 'r-member']),
+      ...['u-samira', 'u-dropbear', 'u-gracie'].map((id, i) => roleMember(person(id, id === 'u-samira' ? 'samira' : id === 'u-dropbear' ? 'dropbear' : 'gracie', id === 'u-gracie' ? 'Gracie Abernathy' : null), i === 0 ? ['r-admin', 'r-member'] : ['r-member'])),
+    ]),
+  ],
+});
+
+/** Members with none. */
+export const MembersEmpty = membersStory({ handlers: [membersHandler([])] });
+
+/** Members while they load. */
+export const MembersLoading = membersStory({ handlers: [pending(MEMBERS_URL)] });
+
+/** Members that failed to load. */
+export const MembersError = membersStory({ handlers: [failing(MEMBERS_URL)] });
+
+/** A member's More menu: change roles, remove, kick, time out, ban. */
+export const MembersMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
+
+/** Someone who may only change roles: the menu has Change roles alone. */
+export const MembersRolesOnly = membersStory({ actions: ['UPDATE_MEMBER'] });
+
+/** Someone who may only add members: Add member, and no row menus. */
+export const MembersAddOnly = membersStory({ actions: ['CREATE_MEMBER'] });
+
+/** A member with nothing to manage sees no Members row. */
+export const MembersNoAccess = membersStory({ actions: ['READ_MEMBER'] });
+
+/** Change roles: one switch per role for Samira. */
+export const MemberRoles = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Change roles')] });
+
+/** Add member: the accounts not in the community yet. */
+export const MemberAdd = membersStory({ clicks: () => [click('button', 'Add member')] });
+
+/** On a phone a member's More menu is the row's own control too. */
+export const MembersPhoneMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
+MembersPhoneMenu.meta = { viewports: ['phone'] };
+
+/** Remove someone: the question. */
+export const MemberRemove = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Remove from community')] });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 4: Custom emoji, Soundboard, Mention groups and Moderation (M2)
+
+const EMOJI_URL = `/api/custom-emoji/community/${LOUNGE_COMMUNITY_ID}`;
+const SOUNDS_URL = `/api/soundboard/community/${LOUNGE_COMMUNITY_ID}`;
+const GROUPS_URL = `/api/alias-groups/community/${LOUNGE_COMMUNITY_ID}`;
+const BANS_URL = `/api/moderation/bans/${LOUNGE_COMMUNITY_ID}`;
+const TIMEOUTS_URL = `/api/moderation/timeouts/${LOUNGE_COMMUNITY_ID}`;
+const LOGS_URL = `/api/moderation/logs/${LOUNGE_COMMUNITY_ID}`;
+
+/** The community admin plus what the last four sections need beyond it. */
+const MODERATION = [...ADMIN, 'UNBAN_USER', 'VIEW_MODERATION_LOGS'];
+const SOUNDBOARD = [...ADMIN, 'READ_SOUNDBOARD_SOUND'];
+const MENTION_GROUPS = [...ADMIN, 'READ_ALIAS_GROUP'];
+const ONLY_INVITES = ['CREATE_INVITE'];
+
+const storyEmoji = (name: string, key: string) => ({
+  id: `e-${key}`,
+  communityId: LOUNGE_COMMUNITY_ID,
+  name,
+  fileId: avatarFileId(`emoji-${key}`, `:${name}:`),
+  createdBy: me.id,
+  createdAt: AT,
+});
+const STORY_EMOJI = [storyEmoji('party_blob', 'party'), storyEmoji('thumbsup', 'thumbs'), storyEmoji('couch', 'couch'), storyEmoji('gg', 'gg')];
+const MANY_EMOJI = [
+  storyEmoji('party_blob_extra_long_shortcode', 'long'),
+  ...Array.from({ length: 18 }, (_, i) => storyEmoji(`emoji_${i + 1}`, `e-${i}`)),
+  ...STORY_EMOJI,
+];
+const emojiHandler = (list: unknown[] = STORY_EMOJI) => http.get(EMOJI_URL, () => HttpResponse.json(list));
+
+const storySound = (name: string, key: string, emoji: string | null = null) => ({
+  id: `s-${key}`,
+  communityId: LOUNGE_COMMUNITY_ID,
+  name,
+  emoji,
+  fileId: avatarFileId(`sound-${key}`, key),
+  createdBy: me.id,
+  createdAt: AT,
+});
+const STORY_SOUNDS = [
+  storySound('Air horn', 'horn', '📯'),
+  storySound('Sad trombone', 'sad', '🎺'),
+  storySound('Couch victory', 'win', '🏆'),
+  storySound('Nice', 'nice', '👌'),
+];
+const MANY_SOUNDS = [
+  storySound('The extremely long sound name that fills the row before its buttons', 'long', '📢'),
+  ...Array.from({ length: 18 }, (_, i) => storySound(`Sound ${i + 1}`, `s-${i}`)),
+  ...STORY_SOUNDS,
+];
+const soundsHandler = (list: unknown[] = STORY_SOUNDS) => http.get(SOUNDS_URL, () => HttpResponse.json(list));
+
+const storyGroup = (id: string, name: string, memberCount: number) => ({ id, name, communityId: LOUNGE_COMMUNITY_ID, memberCount });
+const STORY_GROUPS = [storyGroup('g-designers', 'designers', 2), storyGroup('g-mods', 'mods', 3), storyGroup('g-speedrun-crew', 'speedrun-crew', 1)];
+const MANY_GROUPS = [
+  storyGroup('g-long', 'the-group-with-a-name-that-is-exactly-fifty-characters', 2),
+  ...Array.from({ length: 16 }, (_, i) => storyGroup(`g-${i}`, `team-${i + 1}`, i % 3)),
+];
+const groupsHandler = (list: unknown[] = STORY_GROUPS) => http.get(GROUPS_URL, () => HttpResponse.json(list));
+const groupPerson = (id: string, username: string, displayName: string | null = null) => ({ id, username, displayName, avatarUrl: null });
+const GROUP_PEOPLE: Record<string, ReturnType<typeof groupPerson>[]> = {
+  'g-designers': [groupPerson('u-samira', 'samira', 'Samira'), groupPerson('u-gracie', 'gracie', 'Gracie Abernathy')],
+  'g-mods': [groupPerson(me.id, me.username), groupPerson('u-samira', 'samira', 'Samira'), groupPerson('u-dropbear', 'dropbear')],
+  'g-speedrun-crew': [groupPerson('u-dropbear', 'dropbear')],
+};
+const groupDetailHandler = (people: Record<string, ReturnType<typeof groupPerson>[]> = GROUP_PEOPLE) =>
+  http.get('/api/alias-groups/:groupId', ({ params }) => {
+    const id = String(params.groupId);
+    const summary = STORY_GROUPS.find((entry) => entry.id === id) ?? storyGroup(id, id, 0);
+    return HttpResponse.json({ ...summary, createdAt: AT, members: people[id] ?? [] });
+  });
+
+const moderationUser = (id: string, username: string, displayName: string | null = null) => ({
+  ...person(id, username, displayName),
+  avatarUrl: null,
+  bannerUrl: null,
+  lastSeen: null,
+  bio: null,
+  status: null,
+  role: 'USER',
+});
+const MOD_PEOPLE = {
+  samira: moderationUser('u-samira', 'samira', 'Samira'),
+  dropbear: moderationUser('u-dropbear', 'dropbear'),
+  gracie: moderationUser('u-gracie', 'gracie', 'Gracie Abernathy'),
+  long: moderationUser('u-long', 'maximilian_the_extraordinarily_long_username', 'Maximilian Alexander von Extraordinarily-Long'),
+};
+const storyBan = (id: string, userKey: keyof typeof MOD_PEOPLE, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  userId: MOD_PEOPLE[userKey].id,
+  moderatorId: me.id,
+  reason: 'Spam',
+  createdAt: AT,
+  expiresAt: null,
+  active: true,
+  user: MOD_PEOPLE[userKey],
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  ...overrides,
+});
+const STORY_BANS = [
+  storyBan('b-1', 'samira'),
+  storyBan('b-2', 'dropbear', { reason: null, createdAt: hoursFromNow(-48) }),
+  storyBan('b-3', 'gracie', { reason: 'Ban evasion', expiresAt: hoursFromNow(72) }),
+];
+const storyTimeout = (id: string, userKey: keyof typeof MOD_PEOPLE, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  userId: MOD_PEOPLE[userKey].id,
+  moderatorId: me.id,
+  reason: 'Cooling off',
+  createdAt: AT,
+  expiresAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  user: MOD_PEOPLE[userKey],
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  ...overrides,
+});
+const STORY_TIMEOUTS = [storyTimeout('t-1', 'dropbear'), storyTimeout('t-2', 'long', { reason: 'Spoilers in general' })];
+const storyLog = (id: string, action: string, userKey: keyof typeof MOD_PEOPLE | null, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  moderatorId: me.id,
+  targetUserId: userKey ? MOD_PEOPLE[userKey].id : null,
+  action,
+  reason: 'Raiding',
+  createdAt: AT,
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  targetUser: userKey ? MOD_PEOPLE[userKey] : null,
+  ...overrides,
+});
+const STORY_LOGS = [
+  storyLog('l-1', 'BAN_USER', 'samira', { reason: 'Spam' }),
+  storyLog('l-2', 'TIMEOUT_USER', 'dropbear', { reason: 'Cooling off' }),
+  storyLog('l-3', 'KICK_USER', 'gracie', { reason: null }),
+  storyLog('l-4', 'DELETE_MESSAGE', null, { reason: 'Spoilers', targetMessageId: 'm-1' }),
+  storyLog('l-5', 'REMOVE_TIMEOUT', 'dropbear', { reason: 'Appeal accepted' }),
+];
+const moderationHandlers = (bans: unknown[] = STORY_BANS, timeouts: unknown[] = STORY_TIMEOUTS, logs: { action: string }[] = STORY_LOGS) => [
+  http.get(BANS_URL, () => HttpResponse.json(bans)),
+  http.get(TIMEOUTS_URL, () => HttpResponse.json(timeouts)),
+  http.get(LOGS_URL, ({ request }) => {
+    const action = new URL(request.url).searchParams.get('action');
+    const matching = action ? logs.filter((entry) => entry.action === action) : logs;
+    return HttpResponse.json({ logs: matching, total: matching.length });
+  }),
+];
+
+const emojiStory = (options: StoryOptions = {}) => settingsStory('custom-emoji', { ...options, handlers: [...(options.handlers ?? []), emojiHandler()] });
+const soundboardStory = (options: StoryOptions = {}) =>
+  settingsStory('soundboard', { ...options, actions: options.actions ?? SOUNDBOARD, handlers: [...(options.handlers ?? []), soundsHandler()] });
+const groupsStory = (options: StoryOptions = {}) =>
+  settingsStory('mention-groups', {
+    ...options,
+    actions: options.actions ?? MENTION_GROUPS,
+    handlers: [...(options.handlers ?? []), groupsHandler(), groupDetailHandler(), rolesMembersHandler()],
+  });
+const moderationStory = (options: StoryOptions = {}) =>
+  settingsStory('moderation', { ...options, actions: options.actions ?? MODERATION, handlers: [...(options.handlers ?? []), ...moderationHandlers()] });
+
+/** Custom emoji: the list with pictures and shortcodes and the upload form. */
+export const CustomEmoji = emojiStory();
+
+/** Custom emoji, light. */
+export const CustomEmojiLight = emojiStory({ mode: 'light' });
+
+/** Custom emoji: many, with a shortcode at the 32-character limit. */
+export const CustomEmojiManyLongNames = emojiStory({ handlers: [emojiHandler(MANY_EMOJI)] });
+
+/** Custom emoji with none. */
+export const CustomEmojiEmpty = emojiStory({ handlers: [emojiHandler([])] });
+
+/** Custom emoji while they load. */
+export const CustomEmojiLoading = emojiStory({ handlers: [pending(EMOJI_URL)] });
+
+/** Custom emoji that failed to load. */
+export const CustomEmojiError = emojiStory({ handlers: [failing(EMOJI_URL)] });
+
+/** Delete an emoji: the question. */
+export const CustomEmojiDelete = emojiStory({ clicks: () => [click('button', 'Delete :party_blob:')] });
+
+/** A member without MANAGE_EMOJIS does not see the section. */
+export const CustomEmojiNoAccess = emojiStory({ actions: ONLY_INVITES });
+
+/** Custom emoji on a phone: rows instead of the table. */
+export const CustomEmojiPhone = emojiStory();
+CustomEmojiPhone.meta = { viewports: ['phone'] };
+
+/** Soundboard: the clips with their emoji, preview and delete. */
+export const Soundboard = soundboardStory();
+
+/** Soundboard, light. */
+export const SoundboardLight = soundboardStory({ mode: 'light' });
+
+/** Soundboard: many, with a name at the 50-character limit. */
+export const SoundboardManyLongNames = soundboardStory({ handlers: [soundsHandler(MANY_SOUNDS)] });
+
+/** Soundboard with none. */
+export const SoundboardEmpty = soundboardStory({ handlers: [soundsHandler([])] });
+
+/** Soundboard while it loads. */
+export const SoundboardLoading = soundboardStory({ handlers: [pending(SOUNDS_URL)] });
+
+/** Soundboard that failed to load. */
+export const SoundboardError = soundboardStory({ handlers: [failing(SOUNDS_URL)] });
+
+/** Add sound: the name, optional emoji and clip. */
+export const SoundboardAdd = soundboardStory({ clicks: () => [click('button', 'Add sound')] });
+
+/** Delete a sound: the question. */
+export const SoundboardDelete = soundboardStory({ clicks: () => [click('button', 'Delete Air horn')] });
+
+/** A member without a soundboard action does not see the section. */
+export const SoundboardNoAccess = soundboardStory({ actions: ONLY_INVITES });
+
+/** Soundboard on a phone: rows instead of the table. */
+export const SoundboardPhone = soundboardStory();
+SoundboardPhone.meta = { viewports: ['phone'] };
+
+/** Mention groups: `@group` and its member count, with Edit and Delete. */
+export const MentionGroups = groupsStory();
+
+/** Mention groups, light. */
+export const MentionGroupsLight = groupsStory({ mode: 'light' });
+
+/** Mention groups: many, with a long name. */
+export const MentionGroupsManyLongNames = groupsStory({ handlers: [groupsHandler(MANY_GROUPS)] });
+
+/** Mention groups with none. */
+export const MentionGroupsEmpty = groupsStory({ handlers: [groupsHandler([])] });
+
+/** Mention groups while they load. */
+export const MentionGroupsLoading = groupsStory({ handlers: [pending(GROUPS_URL)] });
+
+/** Mention groups that failed to load. */
+export const MentionGroupsError = groupsStory({ handlers: [failing(GROUPS_URL)] });
+
+/** Create a group: its name and the searched member list. */
+export const MentionGroupCreate = groupsStory({ clicks: () => [click('button', 'Create group')] });
+
+/** Edit a group: its current members picked. */
+export const MentionGroupEdit = groupsStory({ clicks: () => [click('button', 'Edit @designers')] });
+
+/** Delete a group: the question. */
+export const MentionGroupDelete = groupsStory({ clicks: () => [click('button', 'Delete @mods')] });
+
+/** A member without a mention-group action does not see the section. */
+export const MentionGroupsNoAccess = groupsStory({ actions: ONLY_INVITES });
+
+/** Mention groups on a phone: rows instead of the table. */
+export const MentionGroupsPhone = groupsStory();
+MentionGroupsPhone.meta = { viewports: ['phone'] };
+
+/** Moderation: the ban list, the active timeouts and the log in plain words. */
+export const Moderation = moderationStory();
+
+/** Moderation, light. */
+export const ModerationLight = moderationStory({ mode: 'light' });
+
+/** Moderation with many entries and a long name. */
+export const ModerationManyLongNames = moderationStory({
+  handlers: [
+    ...moderationHandlers(
+      [...STORY_BANS, storyBan('b-4', 'long', { reason: 'An extremely long reason that keeps going past the row it is meant for' })],
+      [...STORY_TIMEOUTS, storyTimeout('t-3', 'gracie')],
+      [...STORY_LOGS, storyLog('l-6', 'UNBAN_USER', 'gracie', { reason: 'Appeal accepted' })],
+    ),
+  ],
+});
+
+/** Moderation with nothing to show: nobody banned or timed out, an empty log. */
+export const ModerationEmpty = moderationStory({ handlers: [...moderationHandlers([], [], [])] });
+
+/** Moderation while it loads. */
+export const ModerationLoading = moderationStory({ handlers: [pending(BANS_URL), pending(TIMEOUTS_URL), pending(LOGS_URL)] });
+
+/** Moderation that failed to load. */
+export const ModerationError = moderationStory({ handlers: [failing(BANS_URL), failing(TIMEOUTS_URL), failing(LOGS_URL)] });
+
+/** Unban someone: the question with its optional reason. */
+export const ModerationUnban = moderationStory({ clicks: () => [click('button', 'Unban')] });
+
+/** A ban-list viewer without UNBAN_USER or VIEW_MODERATION_LOGS: the list alone. */
+export const ModerationBansOnly = moderationStory({ actions: ['VIEW_BAN_LIST'] });
+
+/** A member without a moderation action does not see the section. */
+export const ModerationNoAccess = moderationStory({ actions: ONLY_INVITES });
+
+/** Moderation on a phone: the rows and the log stack. */
+export const ModerationPhone = moderationStory();
+ModerationPhone.meta = { viewports: ['phone'] };
+

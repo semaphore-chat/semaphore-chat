@@ -6,14 +6,15 @@
 //! row and a failed one on another show on their own rows.
 
 use super::common::{
-    Confirm, action_icon, card, empty_line, list, loading_rows, locked_button, phone, row,
-    tone_chip, user_line,
+    Confirm, action_icon, empty_line, list, loading_rows, locked_button, phone, row, tone_chip,
+    user_line,
 };
 use super::editor::EditorState;
 use super::rules::{
     Outcome, Pending, actions_preview, delete_block, edit_block, failure, move_block, moved_order,
     needs, permissions_count, role_action, running,
 };
+use crate::community_settings::common::settings_page;
 use crate::kit::IconButtonVariant;
 use crate::kit::{Alert, Button, Chip, Dialog, Severity, Spinner, Variant, spacing, text};
 use crate::theme::SemTheme;
@@ -529,13 +530,6 @@ impl RolesPanel {
                     "Resetting the default roles\u{2026}",
                 ))
             })
-            .child(
-                text(
-                    Variant::Body2,
-                    "Roles higher in the list rank above the ones below them.",
-                )
-                .text_color(sem.text_secondary),
-            )
             .child(list("roles-list", "Roles").children(rows))
             .into_any_element()
     }
@@ -661,32 +655,24 @@ impl RolesPanel {
 impl Render for RolesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = phone(window);
-        let sem = cx.sem().clone();
         let content: AnyElement = if self.editor.is_some() {
-            self.editor_view(narrow, cx)
+            self.editor_view(window, cx)
         } else {
-            let heading =
-                div()
-                    .flex()
-                    .when(narrow, |h| h.flex_col().items_start())
-                    .when(!narrow, |h| h.items_start().justify_between())
-                    .gap(spacing(1.))
-                    .child(text(Variant::H6, "Role Management").text_color(sem.text_primary))
-                    .child(div().flex().flex_wrap().gap(spacing(1.)).children(
-                        if self.view.can_read {
-                            self.header_actions(narrow, cx)
-                        } else {
-                            Vec::new()
-                        },
-                    ));
+            let actions = if self.view.can_read {
+                self.header_actions(narrow, cx)
+            } else {
+                Vec::new()
+            };
             let body = self.list_body(narrow, cx);
-            div()
-                .flex()
-                .flex_col()
-                .gap(spacing(2.))
-                .child(heading)
-                .child(card("Roles", body, cx))
-                .into_any_element()
+            settings_page(
+                "community-roles",
+                "Roles",
+                Some("Roles higher in the list rank above the ones below them.".into()),
+                actions,
+                body,
+                window,
+                cx,
+            )
         };
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(dialog) = self.confirm_dialog(cx) {
@@ -698,23 +684,7 @@ impl Render for RolesPanel {
         div()
             .relative()
             .size_full()
-            .child(
-                div()
-                    .id("community-roles")
-                    .test_support()
-                    .role(Role::Region)
-                    .aria_label("Roles")
-                    .size_full()
-                    .bg(sem.background_default)
-                    .child(
-                        div()
-                            .id("community-roles-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .p(spacing(if narrow { 2. } else { 3. }))
-                            .child(content),
-                    ),
-            )
+            .child(content)
             .children(overlays)
     }
 }

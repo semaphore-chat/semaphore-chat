@@ -122,6 +122,8 @@ export { AppFrame } from './layout/AppFrame';
 export type { AppFrameProps } from './layout/AppFrame';
 export { Stack } from './layout/Stack';
 export type { StackGap, StackProps } from './layout/Stack';
+export { CardGrid } from './layout/CardGrid';
+export type { CardGridProps } from './layout/CardGrid';
 export { ThreeIslands } from './layout/ThreeIslands';
 export { CallStack } from './layout/CallStack';
 export { PanelPane } from './layout/PanelPane';

@@ -31,7 +31,6 @@ import uniffi.semaphore.CoreException
 import uniffi.semaphore.DmList
 import uniffi.semaphore.DmRow
 import uniffi.semaphore.LoadState
-import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotificationList
 import uniffi.semaphore.NotificationRow
@@ -190,7 +189,7 @@ class InboxStore(private val core: SemaphoreCoreInterface, private val scope: Co
     }
 
     /** A mention row was tapped: marked read (Mentions), and where it goes. */
-    fun openMention(id: String): MessageLink? {
+    fun openMention(id: String): NotificationRow? {
         val row = core.notifications().rows.firstOrNull { it.id == id } ?: return null
         if (!row.read) {
             scope.launch {
@@ -201,7 +200,7 @@ class InboxStore(private val core: SemaphoreCoreInterface, private val scope: Co
                 }
             }
         }
-        return row.link
+        return row
     }
 
     /** "Mark all read" on the Mentions tab: busy until core has it. */

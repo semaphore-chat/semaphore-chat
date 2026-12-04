@@ -25,7 +25,7 @@ use semaphore_core::platform::CoreError;
 use semaphore_ui::admin::communities::{CommunitiesEvent, CommunitiesPage};
 use semaphore_ui::admin::dashboard::{DashboardEvent, DashboardPage};
 use semaphore_ui::admin::invites::{InstanceInvitesEvent, InstanceInvitesPage};
-use semaphore_ui::admin::layout::{AdminShell, AdminShellEvent};
+use semaphore_ui::admin::layout::{AdminNav, AdminShell, AdminShellEvent};
 use semaphore_ui::admin::roles::{InstanceRolesEvent, InstanceRolesPage};
 use semaphore_ui::admin::settings::{InstanceSettingsEvent, InstanceSettingsPage};
 use semaphore_ui::admin::storage::{StorageEvent, StoragePage};
@@ -328,6 +328,13 @@ impl AppRoot {
             Route::Admin { .. } => self.admin.shell.clone().map(IntoElement::into_any_element),
             _ => None,
         }
+    }
+
+    /// The admin pages' nav, for the shell's left island (`Route::Admin`'s sidebar): `None` until
+    /// the shell exists.
+    pub(super) fn admin_nav(&self, cx: &mut App) -> Option<Entity<AdminNav>> {
+        let shell = self.admin.shell.clone()?;
+        Some(shell.update(cx, |shell, cx| shell.sidebar_nav(cx)))
     }
 
     /// Dialogs this module draws over the shell: none (each page draws its own).

@@ -67,6 +67,7 @@ describe('communitySettingsAccess', () => {
     expect(only('MANAGE_EMOJIS')).toEqual(['custom-emoji']);
     expect(only('CREATE_SOUNDBOARD_SOUND')).toEqual(['soundboard']);
     expect(only('UPDATE_ALIAS_GROUP')).toEqual(['mention-groups']);
+    expect(only('UPDATE_ALIAS_GROUP_MEMBER')).toEqual(['mention-groups']);
     expect(only('KICK_USER')).toEqual(['members']);
     expect(only('CREATE_MEMBER')).toEqual(['members']);
     expect(only('TIMEOUT_USER')).toEqual(['moderation']);

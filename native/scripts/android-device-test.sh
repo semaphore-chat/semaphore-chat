@@ -52,6 +52,18 @@ entity_uuid() {
 }
 
 if [ "${1:-}" != --inner ]; then
+  # Every tap, long press and swipe waits for a layout that has stopped moving (whenStill, in
+  # DeviceUi.kt): a bare one is aimed at where a control was before the keyboard moved it, and
+  # misses now and then on a slow emulator (#1040). Checked before anything is built or booted.
+  bare="$(grep -rnE '\.perform(Click|TouchInput) *[({]' "$NATIVE_DIR/android/app/src/androidTest" \
+            | grep -v 'whenStill(compose)\.perform' || true)"
+  if [ -n "$bare" ]; then
+    echo "$bare" >&2
+    echo "android-device-test: these gestures do not wait for a still layout: write" >&2
+    echo "  compose.onNode(...).whenStill(compose).performClick()   (on one line; see DeviceUi.kt)" >&2
+    exit 1
+  fi
+
   # The Android image, built if this is its first use: the emulator image is layered on it.
   # Its name only: it is pulled or built below only if the emulator image has to be built.
   android_image="$(bash "$NATIVE_DIR/scripts/android.sh" --print-name)"
@@ -288,6 +300,14 @@ done
 "$ADB" devices
 "$ADB" shell getprop ro.build.version.release
 
+# The system's own animations end at once: the keyboard's slide, which moves most of a screen under
+# the tests' taps, and activity and window transitions. What still moves is waited for by whenStill
+# (DeviceUi.kt). Compose's animations run on the tests' clock either way.
+echo "=== system animations off"
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  "$ADB" shell settings put global "$scale" 0
+done
+
 # DeviceVoiceTest joins with the microphone: the permissions are granted here, before Gradle
 # installs over this APK (an update keeps runtime grants, and connectedAndroidTest installs with -r).
 echo "=== microphone and camera permissions for DeviceVoiceTest"
@@ -309,29 +329,54 @@ done
 [ -e "$DEMO_SIGNAL/joined" ] || { echo "android-device-test: the demo participant never joined" >&2; exit 1; }
 
 echo "=== gradle connectedDebugAndroidTest"
-rm -rf "$APP/build/outputs/androidTest-results"
+results="$APP/build/outputs/androidTest-results"
 cd "$ANDROID_DIR"
+ran_tests() { [ -n "$(find "$results" -name '*.xml' -print -quit 2>/dev/null)" ]; }
+gradle_log="$(mktemp)"
 # A failing test fails the Gradle task, but the results below still say which: so its status is
 # kept rather than ending the script here.
-gradle_status=0
-./gradlew --no-daemon --console=plain connectedDebugAndroidTest \
-  -Psemaphore.abis=x86_64 \
-  -Pandroid.testInstrumentationRunnerArguments.server="http://10.0.2.2:$FAKE_PORT" \
-  -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
-  -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
-  -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \
-  -Pandroid.testInstrumentationRunnerArguments.bulkChannel="$(entity cc-lfg)" \
-  -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \
-  -Pandroid.testInstrumentationRunnerArguments.tlsSha256="$tls_sha" \
-  -Pandroid.testInstrumentationRunnerArguments.trustedServer="$TRUSTED_SERVER" \
-  -Pandroid.testInstrumentationRunnerArguments.voiceChannel="$VOICE_ROOM" \
-  -Pandroid.testInstrumentationRunnerArguments.voiceIdentity="$(entity me)" \
-  -Pandroid.testInstrumentationRunnerArguments.voiceDemo="demo" \
-  -Pandroid.testInstrumentationRunnerArguments.livekitUrl="$LK_URL" \
-  -Pandroid.testInstrumentationRunnerArguments.livekitKey="$LK_KEY" \
-  -Pandroid.testInstrumentationRunnerArguments.livekitSecret="$LK_SECRET" \
-  -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
-  || gradle_status=$?
+#
+# The instrumented test's own dependencies (its classpath, and the test platform Gradle runs it
+# with) are downloaded by this task, and Maven Central answers 429 now and then: that ended a run
+# before any test started (#1040). So a run that failed on a download, with no test run yet, is
+# tried again, twice at most. Any other failure is final.
+for attempt in 1 2 3; do
+  rm -rf "$results"
+  gradle_status=0
+  ./gradlew --no-daemon --console=plain connectedDebugAndroidTest \
+    -Psemaphore.abis=x86_64 \
+    -Pandroid.testInstrumentationRunnerArguments.server="http://10.0.2.2:$FAKE_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
+    -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
+    -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \
+    -Pandroid.testInstrumentationRunnerArguments.bulkChannel="$(entity cc-lfg)" \
+    -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.tlsSha256="$tls_sha" \
+    -Pandroid.testInstrumentationRunnerArguments.trustedServer="$TRUSTED_SERVER" \
+    -Pandroid.testInstrumentationRunnerArguments.voiceChannel="$VOICE_ROOM" \
+    -Pandroid.testInstrumentationRunnerArguments.voiceIdentity="$(entity me)" \
+    -Pandroid.testInstrumentationRunnerArguments.voiceDemo="demo" \
+    -Pandroid.testInstrumentationRunnerArguments.livekitUrl="$LK_URL" \
+    -Pandroid.testInstrumentationRunnerArguments.livekitKey="$LK_KEY" \
+    -Pandroid.testInstrumentationRunnerArguments.livekitSecret="$LK_SECRET" \
+    -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
+    2>&1 | tee "$gradle_log" || gradle_status=$?
+  if [ "$gradle_status" = 0 ] || ran_tests || [ "$attempt" = 3 ]; then break; fi
+  grep -qE 'Could not (resolve|GET|HEAD|download) |status code (429|5[0-9][0-9])|Too Many Requests|Read timed out|Connection (reset|refused|timed out)' "$gradle_log" \
+    || break
+  # A rate limit's backoff, inside this bounded retry: there is no condition to wait on.
+  backoff=$((attempt * 30))
+  echo "android-device-test: a dependency download failed before any test ran (attempt $attempt of 3): again in ${backoff}s" >&2
+  sleep "$backoff"
+done
+rm -f "$gradle_log"
+
+# Gradle failed with no test run: a build or download failure, which the device's log knows nothing
+# about. Said in so many words: "0 run" under a device crash log read as an emulator failure.
+if [ "$gradle_status" != 0 ] && ! ran_tests; then
+  echo "android-device-test: Gradle failed before any test ran (exit $gradle_status): the reason is in its output above, not on the device" >&2
+  exit 1
+fi
 
 # DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state, and
 # DeviceNotifyTest's report of whether a mention arrives under forced Doze.
@@ -345,7 +390,6 @@ if [ "$gradle_status" != 0 ]; then
   "$ADB" logcat -d 2>/dev/null | grep -E "AndroidRuntime|FATAL EXCEPTION|runtime.cc|Caused by|panicked" | head -n 80 || true
 fi
 
-results="$APP/build/outputs/androidTest-results"
 python3 - "$results" <<'PY'
 import glob, sys, xml.etree.ElementTree as ET
 

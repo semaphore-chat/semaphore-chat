@@ -58,6 +58,7 @@ import {
 } from './communitiesModel';
 
 const CREATE_PATH = '#/community/create';
+const COMMUNITIES_PATH = '#/communities';
 const NOTIFICATIONS_PATH = '#/notifications';
 const SETTINGS_PATH = '#/settings';
 const PROFILE_PATH = '#/profile';
@@ -122,6 +123,7 @@ function Body({
   );
   const foot = useMemo(
     () => [
+      { id: FOOT_ROWS.browse, label: 'Browse communities', disabled: false },
       ...(canCreate ? [{ id: FOOT_ROWS.create, label: 'Create a community', disabled: false }] : []),
       ...(showSettings
         ? [
@@ -171,6 +173,12 @@ function Body({
   const notificationWords = notificationCountText(notificationCount);
   const footRows = (
     <>
+      <ListRow
+        primary="Browse communities"
+        leading={<Icon name="LayoutGrid" />}
+        href={COMMUNITIES_PATH}
+        focus={list.rowFocus(FOOT_ROWS.browse)}
+      />
       {canCreate && (
         <ListRow
           primary="Create a community"

@@ -3,7 +3,7 @@ import {
   getAttentionItems,
   diskSeverity,
   LIVEKIT_SETUP_DOCS_URL,
-} from '../../pages/admin/adminAttention';
+} from '../../data/adminAttention';
 import type { InstanceStorageStatsDto } from '../../api-client/types.gen';
 
 const storage = (

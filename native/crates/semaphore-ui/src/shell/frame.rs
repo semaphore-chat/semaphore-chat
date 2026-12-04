@@ -554,7 +554,8 @@ impl Shell {
             | Route::DirectMessage { .. }
             | Route::Notifications
             | Route::Settings { .. }
-            | Route::CommunitySettings { .. }) => route.clone(),
+            | Route::CommunitySettings { .. }
+            | Route::Admin { .. }) => route.clone(),
             _ => Route::DirectMessages,
         };
         let props = RouteSidebarProps { route };
@@ -689,6 +690,7 @@ impl Render for Shell {
                 .map(|row| row.name)
                 .unwrap_or_else(|| "Community".into()),
             None if matches!(route, Route::Settings { .. }) => "Settings".into(),
+            None if matches!(route, Route::Admin { .. }) => "Admin".into(),
             None => "Inbox".into(),
         };
 
@@ -706,9 +708,11 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .children(header)
-            .when(phone && !has_header && !covered, |centre| {
-                centre.child(div().flex_none().p(px(4.)).child(self.phone_back(cx)))
-            })
+            // The admin shell draws its own phone bar with Back to the page list.
+            .when(
+                phone && !has_header && !covered && !matches!(route, Route::Admin { .. }),
+                |centre| centre.child(div().flex_none().p(px(4.)).child(self.phone_back(cx))),
+            )
             .child(div().flex_1().min_h_0().child(content));
         let centre_label = match (self.channel(), &community_id) {
             (Some(channel), _) => channel.name,
@@ -717,6 +721,7 @@ impl Render for Shell {
                 .community()
                 .map(|row| row.name)
                 .unwrap_or_else(|| "Community".into()),
+            (None, None) if matches!(route, Route::Admin { .. }) => "Admin".into(),
             (None, None) => "Conversation".into(),
         };
 

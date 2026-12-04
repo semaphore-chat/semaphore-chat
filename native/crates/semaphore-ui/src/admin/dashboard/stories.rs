@@ -1,7 +1,8 @@
 //! The dashboard's stories: loading, ready, each attention severity and target, all good, the
 //! storage read still loading or failed, the page's read failed, fewer permissions, no access, long
-//! numbers and names, and a server without a disk figure. `rigs/shot/scripts/ua2-admin-dashboard.steps`
-//! renders them all on a desktop (dark) and a phone (light).
+//! numbers and names, and a server without a disk figure, plus the dashboard in the admin frame.
+//! `rigs/shot/scripts/ua2-admin-dashboard.steps` renders them all on a desktop (dark) and a phone
+//! (light).
 
 use super::DashboardPage;
 use super::fixtures::*;
@@ -10,7 +11,7 @@ use crate::theme::SemTheme;
 use gpui_kit::*;
 use semaphore_core::model::{AdminDashboardView, AttentionSeverity, InstanceAdminCaps};
 
-fn page(
+fn page_view(
     caps: InstanceAdminCaps,
     view: AdminDashboardView,
     window: &mut Window,
@@ -25,61 +26,43 @@ fn page(
     .into()
 }
 
-/// The dashboard in the column the admin shell gives it: 260 px of page list at the left, then a
-/// content column at most 1100 px wide, as `AdminShell` lays them out on a desktop.
-struct InShell {
-    list: AnyView,
-    page: AnyView,
-}
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
 
-impl Render for InShell {
+impl Render for Ground {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sem = cx.sem().clone();
         div()
             .size_full()
-            .flex()
-            .bg(sem.background_default)
-            .child(
-                div()
-                    .w(px(super::SHELL_LIST))
-                    .flex_shrink_0()
-                    .h_full()
-                    .bg(sem.paper)
-                    .border_r_1()
-                    .border_color(sem.divider)
-                    .child(self.list.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(super::SHELL_CONTENT_MAX))
-                            .h_full()
-                            .child(self.page.clone()),
-                    ),
-            )
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
     }
 }
 
-/// An empty stand-in for the page list.
-struct List;
-
-impl Render for List {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
+fn page(
+    caps: InstanceAdminCaps,
+    view: AdminDashboardView,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let page = page_view(caps, view, window, cx);
+    cx.new(|_| Ground(page)).into()
 }
 
-fn in_shell(view: AdminDashboardView, window: &mut Window, cx: &mut App) -> AnyView {
-    let page = page(owner(), view, window, cx);
-    let list: AnyView = cx.new(|_| List).into();
-    cx.new(|_| InShell { list, page }).into()
+fn in_shell(
+    env: &StoryEnv,
+    view: AdminDashboardView,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let page = page_view(owner(), view, window, cx);
+    super::super::layout::shell_frame(
+        env,
+        owner(),
+        Some(semaphore_core::model::AdminPage::Dashboard),
+        Some(page),
+        window,
+        cx,
+    )
 }
 
 type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
@@ -142,15 +125,16 @@ pub(super) fn stories() -> Vec<Story> {
         ("admin-dashboard-long", |_, w, cx| {
             page(owner(), long_view(), w, cx)
         }),
-        ("admin-dashboard-in-shell", |_, w, cx| {
+        ("admin-dashboard-in-shell", |env, w, cx| {
             in_shell(
+                env,
                 ready(Some(storage(42., 3)), vec![over_quota_item("3", false)]),
                 w,
                 cx,
             )
         }),
-        ("admin-dashboard-in-shell-long", |_, w, cx| {
-            in_shell(long_view(), w, cx)
+        ("admin-dashboard-in-shell-long", |env, w, cx| {
+            in_shell(env, long_view(), w, cx)
         }),
         ("admin-dashboard-no-disk", |_, w, cx| {
             page(owner(), no_disk_view(), w, cx)

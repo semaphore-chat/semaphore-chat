@@ -1,7 +1,7 @@
 import type {
   InstanceStorageStatsDto,
   LivekitHealthResponseDto,
-} from "../../api-client/types.gen";
+} from "../api-client/types.gen";
 
 /** Server disk use (percent) at which the dashboard asks for attention. */
 export const DISK_WARNING_PERCENT = 80;

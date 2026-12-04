@@ -202,8 +202,15 @@ class CoreStore(
      * A conversation's list, kept current by core's list changes from here on. Created before the
      * conversation is opened, so the reset core sends on opening lands in it.
      */
-    fun conversation(conversation: Conversation, communityId: String? = null): ConversationStore = synchronized(conversations) {
-        conversations.getOrPut(conversation) { ConversationStore(conversation, core, scope, communityId = communityId, onCollector = ::onCollector) }
+    fun conversation(
+        conversation: Conversation,
+        communityId: String? = null,
+        /** A thread's channel, for its moderation rights; null in a DM (or a DM thread). */
+        channelId: String? = null,
+    ): ConversationStore = synchronized(conversations) {
+        conversations.getOrPut(conversation) {
+            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector)
+        }
     }
 
     /** A refused edit, said on the conversation's problem line (on the collector, after core put the row back). */
@@ -228,6 +235,27 @@ class CoreStore(
             composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation)) }
         }
     }
+
+    /**
+     * A thread's composer, with the draft left in it. Its community gives mention suggestions;
+     * [channelId] is its channel, whose posting rights and timeout gate it as that channel's own
+     * composer is gated (null in a DM thread, where anyone in it may post).
+     */
+    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?): ComposerStore {
+        val conversation = Conversation.Thread(parentMessageId)
+        return synchronized(composers) {
+            composers.getOrPut(conversation) {
+                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation))
+            }
+        }
+    }
+
+    /**
+     * Closes a conversation core had open around something else (a thread's parent) and no screen
+     * shows: it counts as unread again and its messages notify, as [ConversationStore.leave] does
+     * for the conversation on screen. Its list, if kept, stays loaded.
+     */
+    fun closeConversation(conversation: Conversation) = core.closeConversation(conversation)
 
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
     fun watchInbox() {

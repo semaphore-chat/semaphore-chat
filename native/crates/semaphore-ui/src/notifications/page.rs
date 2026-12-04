@@ -8,24 +8,26 @@
 use super::{NotificationEvent, kind_label, notification_label};
 use crate::dms::face::user_face;
 use crate::dms::names::{last_message_time, user_name};
-use crate::kit::{Button, ButtonSize, Skeleton, Tabs, Variant, spacing, text, with_tip};
+use crate::kit::{
+    Button, ButtonSize, Icon, IconButton, Skeleton, Tabs, Variant, spacing, text, with_tip,
+};
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
-use crate::panel::common::{
-    design_icon, empty_block, error_block, icon_button, is_phone, preview_text,
-};
+use crate::panel::common::{error_block_lounge, is_phone, preview_text};
 use crate::theme::SemTheme;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotificationKind, NotificationList, NotificationRow};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{
+    AVATAR_LG, BORDER_SELECTED, DENSITY_TOUCH_LIST_ROW_MD, ICON_MD, ICON_XL, ICON_XS, SPACE_SM,
+    SPACE_XS,
+};
+use semaphore_design::{Icon as IconName, LoungeIcon};
 
 /// `PAGE_FEED_MAX_WIDTH`: the web's list pages cap their column here.
 const PAGE_WIDTH: f32 = 960.;
-const AVATAR: f32 = 40.;
-const KIND_BADGE: f32 = 18.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotificationsPageEvent {
@@ -116,21 +118,21 @@ impl NotificationsPage {
         div()
             .relative()
             .flex_shrink_0()
-            .child(user_face(&row.author, AVATAR, None, cx))
+            .child(user_face(&row.author, AVATAR_LG, None, cx))
             .child(
                 div()
                     .absolute()
-                    .bottom(px(-3.))
-                    .right(px(-3.))
-                    .size(px(KIND_BADGE))
+                    .bottom(px(-SPACE_XS))
+                    .right(px(-SPACE_XS))
+                    .size(px(ICON_MD))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .border_2()
-                    .border_color(sem.paper)
+                    .border(px(BORDER_SELECTED))
+                    .border_color(sem.role.surface)
                     .bg(tint)
-                    .child(design_icon(icon, 11., ink)),
+                    .child(Icon::lounge(icon).size(ICON_XS).color(ink)),
             )
     }
 
@@ -177,16 +179,21 @@ impl NotificationsPage {
         };
         // A phone's row is narrower than the panel's, and tapping it already marks it read: the
         // check would only squeeze the name. Dismiss stays, since it is the only way to clear one.
+        let action_size = if touch {
+            crate::kit::ControlSize::Lg
+        } else {
+            crate::kit::ControlSize::Md
+        };
         let mark = (unread && !touch).then(|| {
             let id = id.clone();
-            icon_button(
+            IconButton::new(
                 ElementId::Name(format!("notification-read-{id}").into()),
-                DesignIcon::CheckCircle,
+                IconName::CheckCircle,
                 "Mark as read",
-                touch,
-                sem.text_secondary,
-                cx,
             )
+            .lounge_icon(LoungeIcon::Check)
+            .size(action_size)
+            .color(sem.text_secondary)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(NotificationsPageEvent::Notification(
@@ -194,14 +201,14 @@ impl NotificationsPage {
                 ));
             }))
         });
-        let dismiss = icon_button(
+        let dismiss = IconButton::new(
             ElementId::Name(format!("notification-dismiss-{id}").into()),
-            DesignIcon::Close,
+            IconName::Close,
             "Dismiss",
-            touch,
-            sem.text_secondary,
-            cx,
         )
+        .lounge_icon(LoungeIcon::X)
+        .size(action_size)
+        .color(sem.text_secondary)
         .on_click(cx.listener({
             let id = id.clone();
             move |_, _, _, cx| {
@@ -216,15 +223,13 @@ impl NotificationsPage {
             .flex()
             .items_center()
             .pr(spacing(1.))
-            .border_b_1()
-            .border_color(sem.divider)
             .when(unread, |row| row.bg(unread_bg))
             .child(
                 base::Button::new(ElementId::Name(format!("notification-{id}").into()))
                     .accessibility_label(notification_label(row, now_ms))
                     .flex_1()
                     .min_w_0()
-                    .min_h(px(56.))
+                    .min_h(px(DENSITY_TOUCH_LIST_ROW_MD))
                     .px(spacing(2.))
                     .py(spacing(1.))
                     .flex()
@@ -240,12 +245,12 @@ impl NotificationsPage {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(spacing(0.25))
                             .child(
                                 div()
                                     .flex()
                                     .items_baseline()
-                                    .gap(px(6.))
+                                    .gap(spacing(0.75))
                                     .min_w_0()
                                     .child(
                                         text(Variant::Body1, author)
@@ -273,7 +278,7 @@ impl NotificationsPage {
                                                 format!("notification-time-{id}").into(),
                                             ))
                                             .ml_auto()
-                                            .pl(px(8.))
+                                            .pl(px(SPACE_SM))
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
                                             .text_color(if unread {
@@ -316,7 +321,7 @@ impl NotificationsPage {
                                     .when(unread, |line| {
                                         line.child(
                                             div()
-                                                .size(px(8.))
+                                                .size(px(SPACE_SM))
                                                 .flex_shrink_0()
                                                 .rounded_full()
                                                 .bg(sem.primary),
@@ -358,14 +363,14 @@ impl NotificationsPage {
                         .gap(spacing(1.5))
                         .child(Skeleton::circle(
                             ("notification-loading-face", index),
-                            AVATAR,
+                            AVATAR_LG,
                         ))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.))
+                                .gap(spacing(0.75))
                                 .child(Skeleton::sized(
                                     ("notification-loading-name", index),
                                     relative(0.6),
@@ -379,7 +384,7 @@ impl NotificationsPage {
                         )
                 }))
                 .into_any_element(),
-            LoadState::Failed { .. } => error_block(
+            LoadState::Failed { .. } => error_block_lounge(
                 "notifications-retry",
                 "Couldn't load notifications",
                 "Check your connection and try again.",
@@ -398,8 +403,8 @@ impl NotificationsPage {
                         .flex_col()
                         .items_center()
                         .pt(spacing(4.))
-                        .child(empty_block(
-                            DesignIcon::NotificationsNone,
+                        .child(empty_lounge(
+                            LoungeIcon::Bell,
                             if unread_tab {
                                 "No unread notifications"
                             } else {
@@ -460,14 +465,30 @@ impl NotificationsPage {
     }
 }
 
-fn kind_icon(kind: NotificationKind) -> DesignIcon {
+fn kind_icon(kind: NotificationKind) -> LoungeIcon {
     match kind {
-        NotificationKind::Mention => DesignIcon::AlternateEmail,
-        NotificationKind::DirectMessage => DesignIcon::Chat,
-        NotificationKind::ChannelMessage => DesignIcon::Tag,
-        NotificationKind::ThreadReply => DesignIcon::Forum,
-        NotificationKind::IncomingCall => DesignIcon::Phone,
+        NotificationKind::Mention => LoungeIcon::AtSign,
+        NotificationKind::DirectMessage => LoungeIcon::MessageSquare,
+        NotificationKind::ChannelMessage => LoungeIcon::Hash,
+        NotificationKind::ThreadReply => LoungeIcon::Reply,
+        NotificationKind::IncomingCall => LoungeIcon::Phone,
     }
+}
+
+/// The list's empty state with one of the design system's icons.
+fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &App) -> Div {
+    let sem = cx.sem();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(spacing(0.5))
+        .py(spacing(4.))
+        .px(spacing(2.))
+        .child(Icon::lounge(icon).size(ICON_XL).color(sem.text_disabled))
+        .child(text(Variant::Body2, title).text_color(sem.text_secondary))
+        .child(text(Variant::Caption, hint).text_color(sem.text_secondary))
 }
 
 impl Render for NotificationsPage {
@@ -509,7 +530,6 @@ impl Render for NotificationsPage {
                     Button::new("notifications-mark-all", "Mark all as read")
                         .text()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::CheckCircle)
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(NotificationsPageEvent::Notification(
                                 NotificationEvent::MarkAllRead,
@@ -525,8 +545,7 @@ impl Render for NotificationsPage {
             .aria_label("Notifications")
             .size_full()
             .font_family(crate::theme::FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
             .child(
                 div()
                     .w_full()

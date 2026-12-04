@@ -4,7 +4,17 @@
 use gpui_kit::*;
 use semaphore_core::platform::CoreError;
 use semaphore_core::scenario::{self, ScenarioViews};
+use semaphore_design::{Intensity, Mode};
 use std::path::PathBuf;
+
+/// Puts a story on the light theme: the dark-teal-minimal look is the UI review's default, so a
+/// few stories state the other mode explicitly for the same screens.
+pub fn light_theme(cx: &mut App) {
+    crate::theme::apply(
+        crate::theme::ThemeInput::new(crate::theme::DEFAULT_BASE, Mode::Light, Intensity::Minimal),
+        cx,
+    );
+}
 
 pub type BuildStory = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
 

@@ -123,6 +123,25 @@ class NavigatorTest {
     }
 
     @Test
+    fun aThreadSitsOverItsChannelOrConversationAndBackReturnsThere() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Thread("p1", communityId = "c1", channelId = "general"))
+        assertEquals("c1", navigator.community)
+        assertEquals(Route.Thread("p1", communityId = "c1", channelId = "general"), navigator.top)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Channel("c1", "general"), navigator.top)
+
+        // A thread in a DM sits over its conversation, over the inbox.
+        navigator.openInbox()
+        navigator.openDm("dm-a")
+        navigator.push(Route.Thread("p2", dmId = "dm-a"))
+        assertTrue("a DM's thread is no community", navigator.community == null)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Dm("dm-a"), navigator.top)
+    }
+
+    @Test
     fun settingsOpenOverTheScreenTheyCameFromAndBackReturnsStepByStep() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.openSettings()

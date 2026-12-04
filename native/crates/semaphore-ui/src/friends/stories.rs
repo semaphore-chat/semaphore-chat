@@ -8,12 +8,16 @@ use crate::dms::stories::{
     sidebar_framed,
 };
 use crate::messages::fixture::NOW_MS;
+use crate::nav::Route;
 use crate::panel::PanelClock;
+use crate::shell::stories_impl::{Options, shell_view};
+use crate::shell::{ContentProps, RouteSidebarProps};
 use crate::stories::Story;
 use gpui_kit::*;
 use semaphore_core::model::{
     ErrorView, FriendRequestRow, FriendRow, FriendsView, LoadState, UserView,
 };
+use std::rc::Rc;
 
 fn panel_story(view: FriendsView, tab: FriendsTab, requests: RequestsTab, cx: &mut App) -> AnyView {
     let panel = cx.new(|cx| {
@@ -26,6 +30,52 @@ fn panel_story(view: FriendsView, tab: FriendsTab, requests: RequestsTab, cx: &m
         panel
     });
     sidebar_framed(panel.into(), cx)
+}
+
+/// The friends page in the shell's centre island, with the dock and the inbox's left island, as
+/// the app draws `/friends`.
+fn page_story(
+    view: FriendsView,
+    tab: FriendsTab,
+    requests: RequestsTab,
+    env: &crate::stories::StoryEnv,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let panel = cx.new(|cx| {
+        let mut panel = FriendsPanel::new(cx);
+        panel.set_clock(PanelClock::fixed(NOW_MS), cx);
+        panel.set_time(crate::messages::TimeFormat::fixed(NOW_MS), cx);
+        panel.set_view(view, cx);
+        panel.set_tab(tab, cx);
+        panel.set_requests_tab(requests, cx);
+        panel
+    });
+    let content = panel.clone();
+    shell_view(
+        env,
+        Options {
+            route: Some(Route::Friends),
+            content: Some(Rc::new(
+                move |_: &ContentProps, _: &mut Window, _: &mut App| {
+                    content.clone().into_any_element()
+                },
+            )),
+            phone_content: true,
+            route_sidebar: Some(Rc::new(
+                |_: &RouteSidebarProps, _: &mut Window, _cx: &mut App| {
+                    Some(
+                        crate::kit::text(crate::kit::Variant::H6, "Inbox")
+                            .p(crate::kit::spacing(2.))
+                            .into_any_element(),
+                    )
+                },
+            )),
+            ..Options::default()
+        },
+        window,
+        cx,
+    )
 }
 
 fn long_view() -> FriendsView {
@@ -98,6 +148,83 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("friends-all", |_, _, cx| {
             panel_story(sample_friends(), FriendsTab::All, RequestsTab::Received, cx)
+        }),
+        Story::new("friends-page-loading", |env, window, cx| {
+            page_story(
+                FriendsView::default(),
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-empty", |env, window, cx| {
+            page_story(
+                FriendsView {
+                    state: LoadState::Ready,
+                    ..FriendsView::default()
+                },
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-failed", |env, window, cx| {
+            page_story(
+                FriendsView {
+                    state: failed(),
+                    ..FriendsView::default()
+                },
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-all", |env, window, cx| {
+            page_story(
+                sample_friends(),
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-pending", |env, window, cx| {
+            page_story(
+                sample_friends(),
+                FriendsTab::Pending,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-long", |env, window, cx| {
+            page_story(
+                long_view(),
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-all-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page_story(
+                sample_friends(),
+                FriendsTab::All,
+                RequestsTab::Received,
+                env,
+                window,
+                cx,
+            )
         }),
         Story::new("friends-pending-received", |_, _, cx| {
             panel_story(

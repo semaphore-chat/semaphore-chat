@@ -22,6 +22,7 @@ use semaphore_core::model::{
     SoundboardSound, SoundboardView,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{CONTROL_MD, ICON_LG};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SoundboardEvent {
@@ -337,14 +338,15 @@ impl SoundboardTab {
                             &self.op,
                             &act(AdminActionKind::DeleteSound, Some(&sound.id)),
                         );
-                        let face: AnyElement =
-                            match sound.emoji.as_deref().filter(|e| !e.is_empty()) {
-                                Some(emoji) => {
-                                    text(Variant::H6, emoji.to_owned()).into_any_element()
-                                }
-                                None => design_icon(DesignIcon::MusicNote, 20., sem.text_secondary)
-                                    .into_any_element(),
-                            };
+                        let face: AnyElement = match sound
+                            .emoji
+                            .as_deref()
+                            .filter(|e| !e.is_empty())
+                        {
+                            Some(emoji) => text(Variant::H6, emoji.to_owned()).into_any_element(),
+                            None => design_icon(DesignIcon::MusicNote, ICON_LG, sem.text_secondary)
+                                .into_any_element(),
+                        };
                         settings_row(
                             SharedString::from(format!("sound-{}", sound.id)),
                             sound.name.clone(),
@@ -352,7 +354,7 @@ impl SoundboardTab {
                         )
                         .child(
                             div()
-                                .size(px(32.))
+                                .size(px(CONTROL_MD))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()

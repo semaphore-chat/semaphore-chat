@@ -35,6 +35,8 @@ pub struct AdminShell {
     content: Option<AnyView>,
     /// On a phone, a page was picked: draw it instead of the list.
     phone_open: bool,
+    /// The nav in the shell's left island (`AdminShell::sidebar_nav`).
+    sidebar_nav: Option<Entity<AdminNav>>,
 }
 
 impl EventEmitter<AdminShellEvent> for AdminShell {}
@@ -110,7 +112,21 @@ impl AdminShell {
             page: AdminPage::Dashboard,
             content: None,
             phone_open: false,
+            sidebar_nav: None,
         }
+    }
+
+    /// The nav in the shell's left island (`Route::Admin`'s sidebar): the island draws the
+    /// surface and the corners, so this draws no background or border of its own.
+    pub fn sidebar_nav(&mut self, cx: &mut Context<Self>) -> Entity<AdminNav> {
+        if let Some(nav) = &self.sidebar_nav {
+            return nav.clone();
+        }
+        let shell = cx.entity();
+        let nav = cx.new(|cx| AdminNav::new(shell, cx));
+        self.sidebar_nav = Some(nav.clone());
+        cx.notify();
+        nav
     }
 
     /// What this user may do on the instance (`InstancePermissionsView::admin`).
@@ -163,6 +179,11 @@ impl AdminShell {
             .gap(spacing(1.))
             .px(spacing(2.))
             .min_h(px(if phone { 56. } else { 64. }))
+            .child(design_icon(
+                DesignIcon::AdminPanelSettingsOutlined,
+                24.,
+                sem.primary,
+            ))
             .child(
                 text(Variant::H6, "Admin")
                     .flex_1()
@@ -262,6 +283,30 @@ impl AdminShell {
     }
 }
 
+/// The admin pages' nav in the shell's left island (`AdminShell::sidebar_nav`): the island draws
+/// the surface and the corners, so this draws no background or border of its own.
+pub struct AdminNav {
+    shell: Entity<AdminShell>,
+    _observe: Subscription,
+}
+
+impl AdminNav {
+    fn new(shell: Entity<AdminShell>, cx: &mut Context<Self>) -> Self {
+        // A page picked here or by the route: the selected row follows.
+        let observe = cx.observe(&shell, |_, _, cx| cx.notify());
+        Self {
+            shell,
+            _observe: observe,
+        }
+    }
+}
+
+impl Render for AdminNav {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shell.update(cx, |shell, cx| shell.nav(false, cx))
+    }
+}
+
 impl Render for AdminShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
@@ -271,8 +316,13 @@ impl Render for AdminShell {
             .role(Role::Region)
             .aria_label("Admin")
             .size_full()
-            .flex()
-            .bg(sem.background_default);
+            .flex();
+        if self.sidebar_nav.is_some() && !phone(window) {
+            // The centre island's own surface and rounded corners show through: as the web, the
+            // open page fills the island.
+            return root.child(div().size_full().min_w_0().child(self.content(window)));
+        }
+        let root = root.bg(sem.background_default);
         if !phone(window) {
             return root
                 .child(
@@ -345,4 +395,52 @@ impl Render for AdminShell {
 #[cfg(feature = "stories")]
 pub fn stories() -> Vec<crate::stories::Story> {
     stories::stories()
+}
+
+/// For a page's stories: the admin shell in the app's frame, its nav in the rounded left island
+/// and the page in the centre island, as the app draws `/admin/:page`. `page` `None` keeps a
+/// phone on the list; `content` `None` is the page still loading.
+#[cfg(feature = "stories")]
+pub(crate) fn shell_frame(
+    env: &crate::stories::StoryEnv,
+    caps: InstanceAdminCaps,
+    page: Option<AdminPage>,
+    content: Option<AnyView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use crate::nav::Route;
+    use crate::shell::stories_impl::{Options, shell_view};
+    use std::rc::Rc;
+    let route = Route::Admin {
+        page: page.unwrap_or(AdminPage::Dashboard),
+    };
+    let shell = cx.new(|cx| {
+        let mut shell = AdminShell::new(window, cx);
+        shell.set_caps(caps, cx);
+        if let Some(page) = page {
+            shell.set_page(page, cx);
+        }
+        shell.set_content(content, cx);
+        shell
+    });
+    let nav_shell = shell.clone();
+    let centre = shell;
+    shell_view(
+        env,
+        Options {
+            route: Some(route),
+            messages: false,
+            // The admin shell drills into a page on a phone, as the app does.
+            phone_content: true,
+            route_sidebar: Some(Rc::new(move |_, _, cx| {
+                let nav = nav_shell.update(cx, |shell, cx| shell.sidebar_nav(cx));
+                Some(nav.into_any_element())
+            })),
+            content: Some(Rc::new(move |_, _, _| centre.clone().into_any_element())),
+            ..Options::default()
+        },
+        window,
+        cx,
+    )
 }

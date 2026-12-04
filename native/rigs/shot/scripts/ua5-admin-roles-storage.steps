@@ -54,6 +54,12 @@ shot admin-roles-editor-default-desktop
 story admin-roles-editor-default 390 844 light-blue-balanced
 wait idle
 shot admin-roles-editor-default-phone
+story admin-roles-editor-search 1280 800 dark-blue-balanced
+wait idle
+shot admin-roles-editor-search-desktop
+story admin-roles-editor-search 390 844 light-blue-balanced
+wait idle
+shot admin-roles-editor-search-phone
 story admin-roles-editor-invalid 1280 800 dark-blue-balanced
 wait idle
 shot admin-roles-editor-invalid-desktop
