@@ -22,6 +22,7 @@ use semaphore_core::model::{
     LoadState,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_SM, CONTROL_MD, ICON_XL};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmojiEvent {
@@ -263,14 +264,14 @@ impl EmojiTab {
                         let picture = stored_image(Some(&emoji.file_id), cx)
                             .map(|image| {
                                 image
-                                    .size(px(28.))
+                                    .size(px(AVATAR_SM))
                                     .object_fit(ObjectFit::Contain)
                                     .into_any_element()
                             })
                             .unwrap_or_else(|| {
                                 design_icon(
                                     DesignIcon::EmojiEmotionsOutlined,
-                                    24.,
+                                    ICON_XL,
                                     sem.text_secondary,
                                 )
                                 .into_any_element()
@@ -287,7 +288,7 @@ impl EmojiTab {
                         )
                         .child(
                             div()
-                                .size(px(36.))
+                                .size(px(CONTROL_MD))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()

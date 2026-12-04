@@ -4,10 +4,10 @@
 //! was skipped and why. A code the server won't honour (unknown, expired, used up or disabled)
 //! shows the reason it gave, or the generic line when it gave none.
 
-use super::{card, event_link, page};
-use crate::kit::{Alert, Button, Icon, Severity, Spinner, Variant, spacing, text};
+use super::{brand, card, event_link, page, title};
+use crate::kit::{Alert, Button, Severity, Spinner, Variant, spacing, text};
 use crate::messages::TimeFormat;
-use crate::panel::common::error_block;
+use crate::panel::common::error_block_lounge;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -15,7 +15,6 @@ use gpui_kit::*;
 use semaphore_core::model::{
     InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, LoadState,
 };
-use semaphore_design::Icon as IconName;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InviteEvent {
@@ -113,18 +112,14 @@ impl InviteScreen {
         cx.notify();
     }
 
-    fn heading(icon: IconName, color: Hsla, title: &'static str) -> Div {
+    fn heading(sem: &crate::theme::Sem, label: &'static str) -> Div {
         div()
             .w_full()
             .flex()
             .flex_col()
             .items_center()
-            .child(
-                div()
-                    .mb(spacing(2.))
-                    .child(Icon::new(icon).size(40.).color(color)),
-            )
-            .child(text(Variant::H5, title).mb(spacing(2.)).text_center())
+            .child(brand(sem).mb(spacing(1.)))
+            .child(title(sem, label).mb(spacing(2.)).text_center())
     }
 
     fn back_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -262,7 +257,7 @@ impl InviteScreen {
         } else {
             "You've been invited to make an account here"
         };
-        let body = Self::heading(IconName::PersonAdd, sem.primary, "Join Semaphore Chat")
+        let body = Self::heading(&sem, "Join the community")
             .child(
                 text(Variant::Body2, subtitle)
                     .text_color(sem.text_secondary)
@@ -275,7 +270,7 @@ impl InviteScreen {
         }
         body.child(
             div().w_full().mb(spacing(2.)).child(
-                Button::new("invite-accept", "Join")
+                Button::new("invite-accept", "Join the community")
                     .primary()
                     .full_width()
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -293,7 +288,7 @@ impl InviteScreen {
                 .child(text(Variant::Body2, "Already have an account?"))
                 .child(event_link(
                     "invite-login",
-                    "Login here",
+                    "Sign in",
                     InviteEvent::SignIn,
                     cx,
                 )),
@@ -310,7 +305,7 @@ impl InviteScreen {
             .as_deref()
             .map(invite_reason)
             .unwrap_or_else(|| "This invite link is invalid or has expired.".to_owned());
-        Self::heading(IconName::ErrorOutline, sem.error, "Invalid Invite")
+        Self::heading(&sem, "Invite invalid")
             .child(
                 div()
                     .id("invite-invalid")
@@ -322,6 +317,12 @@ impl InviteScreen {
                         Severity::Danger,
                         message,
                     ))),
+            )
+            .child(
+                text(Variant::Body2, "Ask whoever invited you for a new link.")
+                    .text_color(sem.text_secondary)
+                    .text_center()
+                    .mb(spacing(2.)),
             )
             .child(self.leave_button(cx))
             .into_any_element()
@@ -346,11 +347,6 @@ impl InviteScreen {
             .test_support()
             .w_full()
             .mb(spacing(3.))
-            .p(spacing(2.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
             .flex()
             .flex_col()
             .gap(spacing(0.5))
@@ -412,9 +408,6 @@ fn community_row(
         .flex_col()
         .px(spacing(1.5))
         .py(spacing(1.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(sem.divider)
         .child(
             text(Variant::Body2, name)
                 .min_w_0()
@@ -442,10 +435,12 @@ impl Render for InviteScreen {
                 .flex_col()
                 .items_center()
                 .gap(spacing(2.))
+                .child(brand(&sem))
+                .child(title(&sem, "Join the community"))
                 .child(Spinner::new("invite-spinner").size(40.))
                 .child(text(Variant::Body1, "Validating invite..."))
                 .into_any_element(),
-            (LoadState::Failed { .. }, None) => error_block(
+            (LoadState::Failed { .. }, None) => error_block_lounge(
                 "invite-retry",
                 "Couldn't check this invite",
                 "Check your connection and try again.",
@@ -455,7 +450,7 @@ impl Render for InviteScreen {
             // Read and empty: the server refused the code, and says why when it knows how.
             (LoadState::Ready, None) => self.unusable(cx),
         };
-        page("invite-screen", &sem, card(sem.background_default, body))
+        page("invite-screen", &sem, card(sem.role.surface, body))
     }
 }
 
@@ -562,6 +557,10 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
 
     vec![
         Story::new("auth-invite-usable", |_, _, cx| screen(invite(), false, cx)),
+        Story::new("auth-invite-light", |_, _, cx| {
+            crate::stories::light_theme(cx);
+            screen(invite(), false, cx)
+        }),
         Story::new("auth-invite-long", |_, _, cx| {
             let mut view = invite();
             if let Some(invite) = view.invite.as_mut() {

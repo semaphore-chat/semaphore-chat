@@ -1,5 +1,5 @@
-//! What the roles views are drawn with: cards, rows, the reason a control is off, the confirm
-//! dialog, loading rows and a user's line.
+//! What the roles views are drawn with: settings groups, rows, the reason a control is off, the
+//! confirm dialog, loading rows and a user's line.
 
 use crate::dms::face::user_face;
 use crate::kit::IconButtonVariant;
@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ErrorView, UserView};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
 use std::rc::Rc;
 
 pub(super) type Observed = gpui_kit::base::ObservedElement<Stateful<Div>>;
@@ -21,36 +22,7 @@ pub(super) fn phone(window: &Window) -> bool {
     crate::panel::common::is_phone(window)
 }
 
-/// MUI's `Card` with a title: one section.
-pub(super) fn card(title: impl Into<SharedString>, body: impl IntoElement, cx: &App) -> Div {
-    let sem = cx.sem();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(sem.divider)
-        .bg(sem.paper)
-        .child(
-            div()
-                .px(spacing(2.))
-                .py(spacing(1.5))
-                .border_b_1()
-                .border_color(sem.divider)
-                .child(text(Variant::Subtitle1, title).text_color(sem.text_primary)),
-        )
-        .child(
-            div()
-                .p(spacing(2.))
-                .flex()
-                .flex_col()
-                .gap(spacing(1.))
-                .child(body),
-        )
-}
-
-/// A list row with the web's divider border.
+/// A list row in the design system's small radius.
 pub(super) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Observed {
     let sem = cx.sem();
     div()
@@ -63,7 +35,7 @@ pub(super) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: 
         .gap(spacing(1.5))
         .px(spacing(1.5))
         .py(spacing(1.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS_SM))
         .border_1()
         .border_color(sem.divider)
 }
@@ -280,7 +252,7 @@ pub(super) fn user_line(user: &UserView, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(spacing(1.5))
-        .child(user_face(user, 36., None, cx))
+        .child(user_face(user, AVATAR_MD, None, cx))
         .child(
             div()
                 .flex_1()

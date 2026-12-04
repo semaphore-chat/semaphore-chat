@@ -175,6 +175,8 @@ click admin-roles-new
 wait core element admin-role-name
 click admin-role-name
 type "Helpers"
+click admin-role-permission-search
+type "READ_USER"
 click admin-role-action-READ_USER
 wait idle
 shot 17-role-create
@@ -186,6 +188,8 @@ wait idle
 shot 18-roles
 click-label "Edit Helpers"
 wait core element admin-role-name
+click admin-role-permission-search
+type "READ_INSTANCE_STATS"
 click admin-role-action-READ_INSTANCE_STATS
 click admin-role-editor-save
 wait core no-element admin-role-name
