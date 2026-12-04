@@ -205,8 +205,12 @@ impl Render for DmHeader {
         let members = (ready && self.members_button).then(|| {
             icon_button(
                 "dm-header-members",
-                DesignIcon::People,
-                "Members",
+                if self.group {
+                    DesignIcon::People
+                } else {
+                    DesignIcon::Person
+                },
+                if self.group { "Members" } else { "Profile" },
                 touch,
                 sem.action_active,
                 cx,
