@@ -2,9 +2,9 @@
 //! token from `?token=`, and what became of it. A missing token, a refusal and success are three
 //! states of the same card; success leads back to sign-in with the new password.
 
-use super::{PASSWORD_MAX, PASSWORD_MIN, card, event_link, page};
+use super::{PASSWORD_MAX, PASSWORD_MIN, brand, card, event_link, page, title};
 use crate::kit::{
-    Alert, Button, Icon, LiveElement, Severity, TextField, Variant, spacing, text, text_state,
+    Alert, Button, LiveElement, Severity, TextField, Variant, spacing, text, text_state,
 };
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -12,14 +12,13 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
 
 /// What the web's helpers say, in its words.
 pub const TOO_SHORT: &str = "Must be at least 8 characters";
 pub const TOO_LONG: &str = "Must be at most 128 characters";
 pub const MISMATCH: &str = "Passwords do not match";
-pub const MISSING_TOKEN: &str = "This reset link is missing or invalid.";
-pub const DONE: &str = "Password has been reset. Sign in with your new password.";
+pub const MISSING_TOKEN: &str = "This reset link is invalid.";
+pub const DONE: &str = "You can now sign in with your new password.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResetEvent {
@@ -203,7 +202,7 @@ impl Render for ResetPasswordScreen {
         let request_new = |cx: &mut Context<Self>| {
             div().text_color(sem.text_secondary).child(event_link(
                 "reset-password-request-new",
-                "Request a new reset link",
+                "Request a new link",
                 ResetEvent::RequestNewLink,
                 cx,
             ))
@@ -213,14 +212,18 @@ impl Render for ResetPasswordScreen {
             .flex()
             .flex_col()
             .items_center()
+            .child(brand(&sem).mb(spacing(1.)))
             .child(
-                div().mb(spacing(2.)).child(
-                    Icon::new(IconName::LockOutlined)
-                        .size(40.)
-                        .color(sem.primary),
-                ),
-            )
-            .child(text(Variant::H5, "Reset Password").mb(spacing(2.)));
+                title(
+                    &sem,
+                    if self.success {
+                        "Password changed"
+                    } else {
+                        "Reset password"
+                    },
+                )
+                .mb(spacing(2.)),
+            );
         let body = if self.token.is_none() {
             head.child(
                 div()
@@ -346,7 +349,7 @@ impl Render for ResetPasswordScreen {
             }))
             .child(
                 div().w_full().mb(spacing(2.)).child(
-                    Button::new("reset-password-submit", "Reset Password")
+                    Button::new("reset-password-submit", "Reset password")
                         .primary()
                         .full_width()
                         .loading(self.busy)
@@ -356,16 +359,12 @@ impl Render for ResetPasswordScreen {
             )
             .child(div().text_color(sem.text_secondary).child(event_link(
                 "reset-password-back",
-                "Back to login",
+                "Back to sign in",
                 ResetEvent::SignIn,
                 cx,
             )))
         };
-        page(
-            "reset-password-screen",
-            &sem,
-            card(sem.background_default, body),
-        )
+        page("reset-password-screen", &sem, card(sem.role.surface, body))
     }
 }
 
@@ -391,6 +390,10 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
 
     vec![
         Story::new("auth-reset", |_, window, cx| {
+            screen(window, cx, Some("aB3x9Q2w"), |_, _, _| {})
+        }),
+        Story::new("auth-reset-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
             screen(window, cx, Some("aB3x9Q2w"), |_, _, _| {})
         }),
         Story::new("auth-reset-short", |_, window, cx| {

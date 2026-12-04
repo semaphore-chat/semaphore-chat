@@ -2,7 +2,10 @@
 
 use super::{FriendAction, ImageSlot, ProfileActions, ProfileEditForm, ProfileModal, ProfilePage};
 use crate::dms::stories::dialog_framed;
+use crate::nav::Route;
 use crate::replay::stories::{self as replay_stories, Library};
+use crate::shell::stories_impl::{Options, shell_view};
+use crate::shell::{ContentProps, RouteSidebarProps};
 use crate::stories::Story;
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
@@ -10,6 +13,7 @@ use semaphore_core::model::{
     DraftFile, ErrorView, LoadState, Profile, ProfileEditView, ProfileImage, ProfileUpload,
     ProfileView, UploadView, UserView,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub(crate) fn person(id: &str, username: &str, display: Option<&str>) -> UserView {
@@ -118,6 +122,95 @@ fn avatar_picture() -> ImageSource {
 
 fn banner_picture() -> ImageSource {
     picture(600, 200, [0x0e, 0xa5, 0xe9], [0x7c, 0x3a, 0xed])
+}
+
+/// The profile page in the shell's centre island, with the dock and the inbox's left island, as
+/// the app draws `/profile`.
+fn page_in_shell(
+    view: ProfileView,
+    actions: ProfileActions,
+    images: bool,
+    env: &crate::stories::StoryEnv,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let page = cx.new(|cx| {
+        let mut page = ProfilePage::new("u-ava", cx);
+        page.set_view(view, cx);
+        page.set_actions(actions, cx);
+        if images {
+            page.set_images(Some(avatar_picture()), Some(banner_picture()));
+        }
+        page
+    });
+    let content = page.clone();
+    shell_view(
+        env,
+        Options {
+            route: Some(Route::Profile {
+                user_id: "u-ava".into(),
+            }),
+            content: Some(Rc::new(
+                move |_: &ContentProps, _: &mut Window, _: &mut App| {
+                    content.clone().into_any_element()
+                },
+            )),
+            phone_content: true,
+            route_sidebar: Some(Rc::new(
+                |_: &RouteSidebarProps, _: &mut Window, _cx: &mut App| {
+                    Some(
+                        crate::kit::text(crate::kit::Variant::H6, "Inbox")
+                            .p(crate::kit::spacing(2.))
+                            .into_any_element(),
+                    )
+                },
+            )),
+            ..Options::default()
+        },
+        window,
+        cx,
+    )
+}
+
+/// The edit form in the same island, as `/profile/edit` draws it.
+fn edit_in_shell(
+    env: &crate::stories::StoryEnv,
+    window: &mut Window,
+    cx: &mut App,
+    setup: fn(&mut ProfileEditForm, &mut Window, &mut Context<ProfileEditForm>),
+) -> AnyView {
+    let form = cx.new(|cx| {
+        let mut form = ProfileEditForm::new(window, cx);
+        form.set_max_file_bytes(Some(8 * 1024 * 1024), cx);
+        form.set_view(ready(me()), window, cx);
+        setup(&mut form, window, cx);
+        form
+    });
+    let content = form.clone();
+    shell_view(
+        env,
+        Options {
+            route: Some(Route::ProfileEdit),
+            content: Some(Rc::new(
+                move |_: &ContentProps, _: &mut Window, _: &mut App| {
+                    content.clone().into_any_element()
+                },
+            )),
+            phone_content: true,
+            route_sidebar: Some(Rc::new(
+                |_: &RouteSidebarProps, _: &mut Window, _cx: &mut App| {
+                    Some(
+                        crate::kit::text(crate::kit::Variant::H6, "Inbox")
+                            .p(crate::kit::spacing(2.))
+                            .into_any_element(),
+                    )
+                },
+            )),
+            ..Options::default()
+        },
+        window,
+        cx,
+    )
 }
 
 fn modal(view: ProfileView, actions: ProfileActions, images: bool, cx: &mut App) -> AnyView {
@@ -236,6 +329,40 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("profile-page-own", |_, _, cx| {
             page(ready(me()), ProfileActions::default(), true, cx)
+        }),
+        Story::new("profile-page-shell-own", |env, window, cx| {
+            page_in_shell(
+                ready(me()),
+                ProfileActions::default(),
+                true,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("profile-page-shell-long", |env, window, cx| {
+            page_in_shell(
+                ready(long()),
+                ProfileActions {
+                    can_message: true,
+                    friend: FriendAction::Friends,
+                },
+                false,
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("profile-page-shell-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page_in_shell(ready(ava()), MESSAGE, true, env, window, cx)
+        }),
+        Story::new("profile-edit-shell", |env, window, cx| {
+            edit_in_shell(env, window, cx, |_, _, _| {})
+        }),
+        Story::new("profile-edit-shell-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            edit_in_shell(env, window, cx, |_, _, _| {})
         }),
         Story::new("profile-page-other", |_, _, cx| {
             page(
