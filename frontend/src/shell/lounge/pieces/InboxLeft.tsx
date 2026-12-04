@@ -9,13 +9,17 @@
  * Data: `useDmConversations` and `useInboxMentions` (the old shell's queries and keys), the counts from
  * `useUnreadSummary().inbox` (the one definition of the inbox count). A conversation opens its own route (I2b) and
  * its row is current while it is beside the list; a mention opens the channel's chat at the message and is marked
- * read. Friends (I3) are not here yet.
+ * read. Above the tabs, the Friends entry (I3) opens the Friends page (`/friends`): how many friends are online and
+ * how many requests wait on you, and the current row while that page is open.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  Badge,
   Button,
+  Icon,
   IconButton,
+  ListRow,
   LoadState,
   Skeleton,
   Stack,
@@ -39,6 +43,8 @@ import {
   type InboxTab,
 } from '../../../data/inbox';
 import { useUnreadSummary, type InboxUnread } from '../../../data/unread';
+import { FRIENDS_PATH, useFriendsSummary } from '../../../data/friends';
+import { requestsLabel } from './friends/friendsModel';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
 import { DmRow, MentionRow } from './inbox/InboxRows';
@@ -91,9 +97,44 @@ export interface InboxLeftViewProps {
   onNewMessage?(): void;
   /** The Mentions tab's "Mark all read"; absent elsewhere. */
   markAll?: { onClick(): void; disabled: boolean; loading: boolean };
+  /** The Friends entry above the tabs; absent: none (a story of the list alone). */
+  friends?: FriendsEntryProps;
 }
 
-export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll }: InboxLeftViewProps): JSX.Element {
+export interface FriendsEntryProps {
+  /** Friends online now (idle included). */
+  online: number;
+  /** Requests waiting on you. */
+  incoming: number;
+  /** The Friends page is open: the entry is the current row. */
+  current: boolean;
+}
+
+/** The inbox's Friends entry (the Friends mock-up): "Friends · 7 online", a badge for the requests waiting on you. */
+export function FriendsEntry({ online, incoming, current }: FriendsEntryProps): JSX.Element {
+  const label = [`${online} online`, incoming > 0 ? requestsLabel(incoming) : null].filter(Boolean).join(', ');
+  return (
+    <ListRow
+      size="md"
+      primary="Friends"
+      leading={<Icon name="Users" size="sm" tone="inherit" />}
+      trailing={
+        <Stack direction="row" gap="sm">
+          <Text variant="meta" tone="secondary">
+            {`${online} online`}
+          </Text>
+          {incoming > 0 && <Badge count={incoming} tone="danger" label={requestsLabel(incoming)} />}
+        </Stack>
+      }
+      trailingLabel={label}
+      selected={current}
+      strong
+      href={`#${FRIENDS_PATH}`}
+    />
+  );
+}
+
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll, friends }: InboxLeftViewProps): JSX.Element {
   const tabsId = useId();
   const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
@@ -119,6 +160,7 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
         </Stack>
         {onNewMessage !== undefined && <IconButton icon="Pencil" label="New message" onClick={onNewMessage} />}
       </Stack>
+      {friends !== undefined && <FriendsEntry {...friends} />}
       {/* Equal thirds only on a phone: in the 288 px island of compact and wide, three equal tabs with counts
           would overflow (the longest label sets each third), while their natural widths fit. */}
       <Tabs id={tabsId} label="Inbox" variant="segmented" fullWidth={range === 'phone'} tabs={tabs} value={tab} onChange={(id) => onTab(id as InboxTab)} />
@@ -202,6 +244,7 @@ export function InboxLeft(): JSX.Element {
   const { conversations, query: dmQuery } = useDmConversations();
   const { mentions, query: mentionsQuery, hasUnread, markRead, markAllRead, isMarkingAllRead } = useInboxMentions();
   const { inbox } = useUnreadSummary();
+  const friendsSummary = useFriendsSummary();
   const now = useMinuteClock();
 
   const dmLoad = useQueryLoadState(dmQuery, { notifyId: 'lounge-inbox-dms', resetKey: 'inbox', isEmpty: noDms });
@@ -262,6 +305,7 @@ export function InboxLeft(): JSX.Element {
       onActivate={onActivate}
       busyKey={busyKey}
       currentDmId={groupFromPath}
+      friends={{ ...friendsSummary, current: pathname.replace(/\/+$/, '') === FRIENDS_PATH }}
       markAll={
         // Only over a list of mentions: an empty tab has nothing to mark.
         tab === 'mentions' && mentions.length > 0

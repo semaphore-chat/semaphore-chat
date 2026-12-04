@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Blocking someone also ends your friendship with them**, as Discord does: `POST /users/block/:userId` now deletes any friendship and any pending friend request between the two of you, in either direction, in the same transaction as the block, and both sides' friends lists update live. Unblocking does not bring the friendship back. Every client (web, desktop, Android) gets the same behaviour from the server.
 - **Message links show the address they open.** A link in a message now reads as the address it goes to (a trailing slash on a bare domain, a lower-case host, a non-ASCII host as punycode, a non-ASCII path as `%xx`), in the current and the new design. An address with a user name or password is shown as text, not a link. Link labels and mentions draw in their own left-to-right isolate, and file names and notification text drop bidi control characters. (#911)
 
 ### Fixed

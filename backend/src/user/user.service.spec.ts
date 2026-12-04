@@ -23,6 +23,8 @@ import {
   RegistrationMode,
 } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { RoomEvents } from '@/rooms/room-subscription.events';
 import * as bcrypt from 'bcrypt';
 import { instanceToPlain } from 'class-transformer';
 import {
@@ -1377,6 +1379,143 @@ describe('UserService', () => {
       expect(sessionRevocationService.endAllUserSockets).toHaveBeenCalledWith(
         target.id,
         'ACCOUNT_DELETED',
+      );
+    });
+  });
+
+  describe('blockUser', () => {
+    const BLOCKER = 'user-blocker';
+    const BLOCKED = 'user-blocked';
+    let eventEmitter: Mocked<EventEmitter2>;
+
+    const friendship = (
+      id: string,
+      userAId: string,
+      userBId: string,
+      status: 'PENDING' | 'ACCEPTED',
+    ) => ({ id, userAId, userBId, status, createdAt: new Date() });
+
+    beforeEach(async () => {
+      const { unit, unitRef } = await TestBed.solitary(UserService)
+        .mock(DatabaseService)
+        .final(mockDatabase)
+        .compile();
+      service = unit;
+      eventEmitter = unitRef.get(EventEmitter2);
+      mockDatabase.user.findUnique.mockResolvedValue({ id: BLOCKED });
+      mockDatabase.userBlock.findUnique.mockResolvedValue(null);
+      mockDatabase.userBlock.create.mockResolvedValue({});
+      mockDatabase.friendship.deleteMany.mockResolvedValue({ count: 1 });
+    });
+
+    const friendEvents = () =>
+      eventEmitter.emit.mock.calls.filter(([event]) =>
+        String(event).startsWith('friendship.'),
+      );
+
+    it('removes the friendship with a friend, in the transaction, and announces it as removed', async () => {
+      mockDatabase.friendship.findMany.mockResolvedValue([
+        friendship('f-1', BLOCKED, BLOCKER, 'ACCEPTED'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockDatabase.userBlock.create).toHaveBeenCalledWith({
+        data: { blockerId: BLOCKER, blockedId: BLOCKED },
+      });
+      expect(mockDatabase.friendship.findMany).toHaveBeenCalledWith({
+        where: {
+          OR: [
+            { userAId: BLOCKER, userBId: BLOCKED },
+            { userAId: BLOCKED, userBId: BLOCKER },
+          ],
+        },
+      });
+      expect(mockDatabase.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-1'] } },
+      });
+      expect(friendEvents()).toEqual([
+        [
+          RoomEvents.FRIEND_REMOVED,
+          {
+            friendshipId: 'f-1',
+            userAId: BLOCKED,
+            userBId: BLOCKER,
+            actorId: BLOCKER,
+          },
+        ],
+      ]);
+    });
+
+    it('clears a request the blocker sent, announced as cancelled', async () => {
+      mockDatabase.friendship.findMany.mockResolvedValue([
+        friendship('f-sent', BLOCKER, BLOCKED, 'PENDING'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-sent'] } },
+      });
+      expect(friendEvents().map(([event]) => event)).toEqual([
+        RoomEvents.FRIEND_REQUEST_CANCELLED,
+      ]);
+    });
+
+    it('clears a request the blocker received, announced as declined', async () => {
+      mockDatabase.friendship.findMany.mockResolvedValue([
+        friendship('f-received', BLOCKED, BLOCKER, 'PENDING'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-received'] } },
+      });
+      expect(friendEvents().map(([event]) => event)).toEqual([
+        RoomEvents.FRIEND_REQUEST_DECLINED,
+      ]);
+    });
+
+    it('blocks a stranger as before: no friendship deleted, no friend event', async () => {
+      mockDatabase.friendship.findMany.mockResolvedValue([]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.userBlock.create).toHaveBeenCalledWith({
+        data: { blockerId: BLOCKER, blockedId: BLOCKED },
+      });
+      expect(mockDatabase.friendship.deleteMany).not.toHaveBeenCalled();
+      expect(friendEvents()).toEqual([]);
+    });
+
+    it('announces nothing when the transaction fails', async () => {
+      mockDatabase.friendship.findMany.mockResolvedValue([
+        friendship('f-1', BLOCKED, BLOCKER, 'ACCEPTED'),
+      ]);
+      mockDatabase.friendship.deleteMany.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(service.blockUser(BLOCKER, BLOCKED)).rejects.toThrow(
+        'db down',
+      );
+      expect(friendEvents()).toEqual([]);
+    });
+
+    it('is a no-op when already blocked', async () => {
+      mockDatabase.userBlock.findUnique.mockResolvedValue({ id: 'b-1' });
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.$transaction).not.toHaveBeenCalled();
+      expect(mockDatabase.userBlock.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses to block yourself', async () => {
+      await expect(service.blockUser(BLOCKER, BLOCKER)).rejects.toThrow(
+        'Cannot block yourself',
       );
     });
   });

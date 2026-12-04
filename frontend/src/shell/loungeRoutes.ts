@@ -16,7 +16,7 @@
  * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
  * show the `settings` and `stage` templates around placeholders) and the real screens at every
  * width: the community home (`COMMUNITY_HOME_PATH`), a channel's chat or room (`CHANNEL_CHAT_PATH`) the inbox
- * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab), the user's settings (`USER_SETTINGS_PATH`,
+ * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab), the friends page (`FRIENDS_PATH`), the user's settings (`USER_SETTINGS_PATH`,
  * `USER_SETTINGS_SECTION_PATH`), a community's settings (`COMMUNITY_SETTINGS_PATH`, `COMMUNITY_SETTINGS_SECTION_PATH`)
  * and creating a community (`CREATE_COMMUNITY_PATH`). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
@@ -141,6 +141,12 @@ export const DM_CONVERSATION_PATH = '/direct-messages/:dmGroupId';
 /** The old notifications page, now the inbox's Mentions tab (as Discord's inbox). */
 export const MENTIONS_PATH = '/notifications';
 
+/**
+ * The Friends page (C4 I3, `FriendsScreen`): Online / All (`?tab=all`) / Pending / Blocked, and Add friend
+ * (`?add=1`). The inbox's Friends entry leads here; the old shell keeps the same path.
+ */
+export const FRIENDS_PATH = '/friends';
+
 /** The user's settings (`UserSettingsScreen`): the list of sections. */
 export const USER_SETTINGS_PATH = '/settings';
 
@@ -264,6 +270,11 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: MENTIONS_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InboxScreen').then((m) => ({ default: m.mentionsScreen })),
+  },
+  {
+    path: FRIENDS_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/FriendsScreen'),
   },
   {
     path: COMMUNITY_SETTINGS_PATH,

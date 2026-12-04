@@ -974,8 +974,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
     // A opens a classic page (with the classic voice bar) and stays there while audio flows. Not a channel tap: on
     // the fixture (since 10c-1) and on the real route at phone width (since 10c-2b) a text channel opens the Lounge
-    // chat, which keeps the Lounge call bar; /direct-messages is the Lounge inbox since I1a.
-    await goTo(a.page, '/friends');
+    // chat, which keeps the Lounge call bar; /direct-messages is the Lounge inbox since I1a, /friends its Friends page
+    // since I3.
+    await goTo(a.page, '/profile/edit');
     await expect(fixture(a.page)).toHaveCount(0, { timeout: 20_000 });
     await expect(classicBar(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(b, a);

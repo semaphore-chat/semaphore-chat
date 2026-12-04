@@ -83,6 +83,12 @@ export function invalidateFriendQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'friendsControllerGetFriendshipStatus' }] });
 }
 
+/** The people you blocked, and whether you blocked one person. */
+export function invalidateBlockedQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetBlockedUsers' }] });
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerIsUserBlocked' }] });
+}
+
 export function invalidateDmGroupQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'directMessagesControllerFindUserDmGroups' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'directMessagesControllerFindDmGroup' }] });
