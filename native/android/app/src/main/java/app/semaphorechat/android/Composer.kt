@@ -392,13 +392,15 @@ class ComposerStore(
     /** Send ignores taps until then, just after an edit was saved. */
     private var quietUntilMs = 0L
     /**
-     * The words Send (or Save) just took out of the field, until the field shows what replaced
-     * them ([fieldShows]) or the reader types something else. Compose's text field takes in a value
-     * set from here only when it next recomposes, and a command the keyboard sends before then (as
-     * it catches up with the last keystroke) is applied to the text from before: passed on, it would
-     * put the sent words back in the field. Under [lock].
+     * Send (or Save) just took the words out of the field, and the field hasn't shown what replaced
+     * them yet ([fieldShows]; a restored draft ends it too). Compose's text field takes in a value set
+     * from here only when it next recomposes, and until then every change it reports is computed from
+     * its buffer of the text from before: the keyboard catching up with the last keystroke (a
+     * composing region, an autocorrection committed, several commands in one frame) would put the
+     * sent words back. Every change from the field is dropped meanwhile. It lasts one frame, too
+     * short for real typing to land in it. Under [lock].
      */
-    private var sentOut: String? = null
+    private var fieldStale = false
 
     private class Stash(
         val draft: TextFieldValue,
@@ -429,16 +431,13 @@ class ComposerStore(
 
     /** The field changed: the text (a typing signal), the caret (the mention typed at it), or both. */
     fun onDraftChange(value: TextFieldValue) {
-        val late = synchronized(lock) {
-            (sentOut != null && value.text == sentOut).also { if (!it) sentOut = null }
-        }
-        if (late) return
+        if (synchronized(lock) { fieldStale }) return
         setField(value, signal = true)
     }
 
-    /** The field has drawn [value]: what the keyboard sends from now on is made to it. */
+    /** The field has drawn [value]: once that is the draft, what the keyboard sends is made to it. */
     fun fieldShows(value: TextFieldValue) {
-        if (value == draft) synchronized(lock) { sentOut = null }
+        if (value == draft) synchronized(lock) { fieldStale = false }
     }
 
     /**
@@ -560,7 +559,7 @@ class ComposerStore(
             (picked.toList().also { picked.clear() }) to files.toList().also { files.clear() }
         }
         stopTyping()
-        synchronized(lock) { sentOut = raw.ifEmpty { null } }
+        synchronized(lock) { fieldStale = true }
         setField(TextFieldValue(), signal = true)
         scope.launch {
             try {
@@ -641,7 +640,7 @@ class ComposerStore(
         // Snapshot state may be written from any thread; the field picks it up next frame.
         val now = draft.text
         val back = if (now.isEmpty()) text else "$text\n$now"
-        synchronized(lock) { sentOut = null }
+        synchronized(lock) { fieldStale = false }
         draft = TextFieldValue(back, TextRange(back.length))
     }
 
@@ -730,7 +729,7 @@ class ComposerStore(
             taken
         }
         val back = synchronized(lock) {
-            sentOut = raw.ifEmpty { null }
+            fieldStale = true
             endEdit()
         }
         setField(back, signal = false)

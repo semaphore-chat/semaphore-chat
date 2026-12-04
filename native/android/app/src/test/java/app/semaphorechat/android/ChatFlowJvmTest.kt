@@ -190,7 +190,7 @@ class ChatFlowJvmTest {
             assertEquals(listOf("notes.txt", "data.bin"), composer.state.value.files.map { it.name })
             assertEquals(0, reads[0])
             composer.onDraftChange(TextFieldValue("two files", TextRange(9)))
-            composer.send()
+            composer.sendAndDraw()
             assertTrue("the tray clears at once", composer.state.value.files.isEmpty())
             until("the message with both files") {
                 last()?.let { words(it) == "two files" && it.state == MessageState.Sent && it.attachments.size == 2 && it.uploads.isEmpty() } == true
@@ -207,7 +207,7 @@ class ChatFlowJvmTest {
 
             // A file alone, no words, is a message too.
             composer.attach(listOf(MemoryFile("alone.txt", "x".toByteArray()).picked))
-            composer.send()
+            composer.sendAndDraw()
             until("the file-only message") { last()?.attachments?.singleOrNull()?.name == "alone.txt" }
 
             // Past the limits: the whole pick is refused and the tray says why.
@@ -221,7 +221,7 @@ class ChatFlowJvmTest {
             // A file that can't be read when sent: nothing goes, and text and file come back.
             composer.attach(listOf(PickedFile("gone.txt", 3, "text/plain") { throw UnreadableFile("gone.txt") }))
             composer.onDraftChange(TextFieldValue("with a lost file", TextRange(16)))
-            composer.send()
+            composer.sendAndDraw()
             until("the draft back") { composer.draft.text == "with a lost file" }
             assertEquals(listOf("gone.txt"), composer.state.value.files.map { it.name })
             assertEquals("Couldn't read \"gone.txt\"", composer.state.value.fileProblem)
@@ -241,7 +241,7 @@ class ChatFlowJvmTest {
             composer.attach(List(3) { PickedFile("oom$it.bin", cap, "application/octet-stream") { throw OutOfMemoryError() } })
             assertEquals(3, composer.state.value.files.size)
             composer.onDraftChange(TextFieldValue("out of memory", TextRange(14)))
-            composer.send()
+            composer.sendAndDraw()
             until("the draft back after running out of memory") { composer.draft.text == "out of memory" }
             assertEquals(listOf("oom0.bin", "oom1.bin"), composer.state.value.files.map { it.name })
             assertEquals("Couldn't bring back \"oom2.bin\"", composer.state.value.fileProblem)
@@ -253,7 +253,7 @@ class ChatFlowJvmTest {
             control("fail_route", """{"operationId":"FileUploadController_uploadFile","status":500,"code":"INTERNAL"}""")
             composer.attach(listOf(MemoryFile("retry.txt", "again".toByteArray()).picked))
             composer.onDraftChange(TextFieldValue("upload fails", TextRange(12)))
-            composer.send()
+            composer.sendAndDraw()
             until("the failed upload") { last()?.let { words(it) == "upload fails" && it.uploads.singleOrNull()?.failed != null } == true }
             chat.retryUpload(last()!!.clientNonce!!, last()!!.uploads.single().id)
             until("the retried file attached") {
@@ -264,7 +264,7 @@ class ChatFlowJvmTest {
             control("fail_route", """{"operationId":"FileUploadController_uploadFile","status":500,"code":"INTERNAL"}""")
             composer.attach(listOf(MemoryFile("drop.txt", "never".toByteArray()).picked))
             composer.onDraftChange(TextFieldValue("upload dropped", TextRange(14)))
-            composer.send()
+            composer.sendAndDraw()
             until("the second failed upload") { last()?.let { words(it) == "upload dropped" && it.uploads.singleOrNull()?.failed != null } == true }
             chat.removeUpload(last()!!.clientNonce!!, last()!!.uploads.single().id)
             until("the upload gone") { last()?.let { words(it) == "upload dropped" && it.uploads.isEmpty() && it.attachments.isEmpty() } == true }
@@ -301,7 +301,7 @@ class ChatFlowJvmTest {
             control("fail_next_send", """{"code":"RATE_LIMITED"}""")
             chat.open()
             composer.onDraftChange(TextFieldValue("early words", TextRange(11)))
-            composer.send()
+            composer.sendAndDraw()
             until("the text back") { composer.draft.text == "early words" }
             assertEquals("still loading", ChatFace.Loading, chat.state.value.face)
             assertFalse("nothing sent", "early words" in requestLog())
@@ -311,7 +311,7 @@ class ChatFlowJvmTest {
 
             // Now it goes, and fails (the fault armed above): the failed row keeps the text. Retry
             // sends it again with the same nonce, once, however often it is pressed.
-            composer.send()
+            composer.sendAndDraw()
             assertEquals("the field clears at once", "", composer.draft.text)
             until("the failed row") { last()?.let { words(it) == "early words" && it.state is MessageState.Failed } == true }
             val failed = last()!!
@@ -331,7 +331,7 @@ class ChatFlowJvmTest {
             composer.onDraftChange(TextFieldValue("h", TextRange(1)))
             composer.onDraftChange(TextFieldValue("hello from the composer", TextRange(23)))
             until("the typing signal") { clientEvents("typingStart") == startedBefore + 1 }
-            composer.send()
+            composer.sendAndDraw()
             until("the sent row") { last()?.let(::words) == "hello from the composer" }
             until("the stop signal") { clientEvents("typingStop") == stoppedBefore + 1 }
             until("confirmed") { last()!!.state == MessageState.Sent }
@@ -358,21 +358,21 @@ class ChatFlowJvmTest {
 
             // A blank draft sends nothing; padding is trimmed, as the web and desktop do.
             composer.onDraftChange(TextFieldValue("   \n  "))
-            composer.send()
+            composer.sendAndDraw()
             assertEquals("   \n  ", composer.draft.text)
             composer.onDraftChange(TextFieldValue("\n  padded words  \n\n"))
-            composer.send()
+            composer.sendAndDraw()
             until("the trimmed row") { last()?.let { words(it) == "padded words" && it.state == MessageState.Sent } == true }
 
             // A lone surrogate (half an emoji) is sent as U+FFFD, through the real FFI, not a crash.
             composer.onDraftChange(TextFieldValue("lone \uD83D half"))
-            composer.send()
+            composer.sendAndDraw()
             until("the lone surrogate row") { last()?.let { words(it) == "lone � half" && it.state == MessageState.Sent } == true }
 
             // Delete throws a failed one away.
             control("fail_next_send", """{"code":"RATE_LIMITED"}""")
             composer.onDraftChange(TextFieldValue("throw me away", TextRange(13)))
-            composer.send()
+            composer.sendAndDraw()
             until("the second failed row") { last()?.let { words(it) == "throw me away" && it.state is MessageState.Failed } == true }
             chat.discardSend(last()!!.clientNonce!!)
             until("the row gone") { chat.state.value.messages.none { words(it) == "throw me away" } }
@@ -387,7 +387,7 @@ class ChatFlowJvmTest {
             assertEquals(composer.draft.text.length, composer.draft.selection.end)
             assertTrue("picking closes the list", composer.state.value.suggestions.isEmpty())
             composer.onDraftChange(composer.draft.copy(text = composer.draft.text + "😀 look"))
-            composer.send()
+            composer.sendAndDraw()
             until("the mention confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("👩‍👩‍👧 hi") } == true }
             val mention = last()!!.pieces.single { it.kind is PieceKind.Mention }
             assertEquals(MentionTarget.User(member.id), (mention.kind as PieceKind.Mention).target)
@@ -404,7 +404,7 @@ class ChatFlowJvmTest {
                 typed += c
                 composer.onDraftChange(TextFieldValue(typed, TextRange(typed.length)))
             }
-            composer.send()
+            composer.sendAndDraw()
             until("the typed mentions confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("ping") } == true }
             control("delay_route", """{"operationId":"MembershipController_searchCommunityMembers","ms":0}""")
             val targets = last()!!.pieces.mapNotNull { (it.kind as? PieceKind.Mention)?.target }
