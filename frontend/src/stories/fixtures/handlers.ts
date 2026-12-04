@@ -539,9 +539,9 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         averageStoragePerUserBytes: 320 * 1024 * 1024,
         userStorageDistribution: { under25Percent: 10, under50Percent: 2, under75Percent: 1, under90Percent: 0, over90Percent: 0 },
         storageByType: [
-          { type: 'IMAGE', bytes: 2.1 * 1024 * 1024 * 1024, count: 80 },
-          { type: 'VIDEO', bytes: 1.8 * 1024 * 1024 * 1024, count: 12 },
-          { type: 'DOCUMENT', bytes: 0.3 * 1024 * 1024 * 1024, count: 36 },
+          { type: 'MESSAGE_ATTACHMENT', bytes: 2.1 * 1024 * 1024 * 1024, count: 80 },
+          { type: 'REPLAY_CLIP', bytes: 1.8 * 1024 * 1024 * 1024, count: 12 },
+          { type: 'USER_AVATAR', bytes: 0.3 * 1024 * 1024 * 1024, count: 36 },
         ],
         defaultQuotaBytes: 5 * 1024 * 1024 * 1024,
         maxFileSizeBytes: 25 * 1024 * 1024,

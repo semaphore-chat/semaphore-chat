@@ -23,9 +23,9 @@ export function adminStorageStats(
     averageStoragePerUserBytes: 320 * 1024 ** 2,
     userStorageDistribution: { under25Percent: 10, under50Percent: 2, under75Percent: 1, under90Percent: 0, over90Percent: 0 },
     storageByType: [
-      { type: 'IMAGE', bytes: 2.1 * GB, count: 80 },
-      { type: 'VIDEO', bytes: 1.8 * GB, count: 12 },
-      { type: 'DOCUMENT', bytes: 0.3 * GB, count: 36 },
+      { type: 'MESSAGE_ATTACHMENT', bytes: 2.1 * GB, count: 80 },
+      { type: 'REPLAY_CLIP', bytes: 1.8 * GB, count: 12 },
+      { type: 'USER_AVATAR', bytes: 0.3 * GB, count: 36 },
     ],
     defaultQuotaBytes: 5 * GB,
     maxFileSizeBytes: 25 * 1024 ** 2,
