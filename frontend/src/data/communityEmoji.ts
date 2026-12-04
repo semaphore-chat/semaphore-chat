@@ -15,8 +15,7 @@ import {
   customEmojiControllerListCommunityEmojisQueryKey,
 } from '../api-client/@tanstack/react-query.gen';
 import type { CustomEmojiDto, ErrorResponseDto } from '../api-client/types.gen';
-import { useFileUpload } from '../hooks/useFileUpload';
-import { getErrorMessage } from '../utils/format';
+import { uploadErrorMessage, useFileUpload } from '../hooks/useFileUpload';
 import { getHttpStatus } from '../utils/httpError';
 
 /** The server's shortcode pattern (`CUSTOM_EMOJI_NAME_REGEX`). */
@@ -53,8 +52,8 @@ export function emojiFileError(file: Pick<File, 'type' | 'size'> | null): string
 /** Pure: words for a failed add (a 409 is the shortcode already taken). */
 export function emojiSaveMessage(error: unknown): string {
   if (getHttpStatus(error) === 409) return 'That shortcode is already taken. Pick another one.';
-  if (getHttpStatus(error) === 403) return getErrorMessage(error, "You can't add emoji here any more.");
-  return "Couldn't add the emoji. Try again.";
+  if (getHttpStatus(error) === 403) return uploadErrorMessage(error, "You can't add emoji here any more.");
+  return uploadErrorMessage(error, "Couldn't add the emoji. Try again.");
 }
 
 const NO_EMOJI: CustomEmojiDto[] = [];

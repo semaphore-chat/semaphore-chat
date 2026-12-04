@@ -17,6 +17,7 @@ import { communitySettingsListScreen, communitySettingsSectionScreen } from '../
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+import { FileUploadError } from '../../../hooks/useFileUpload';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -41,7 +42,8 @@ vi.mock('../../../hooks/useAuthenticatedImage', () => ({
 }));
 
 const mocks = vi.hoisted(() => ({ upload: vi.fn() }));
-vi.mock('../../../hooks/useFileUpload', () => ({
+vi.mock('../../../hooks/useFileUpload', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useFileUpload: () => ({ uploadFile: mocks.upload, isUploading: false, error: null, resetError: vi.fn() }),
 }));
 
@@ -173,6 +175,19 @@ describe('Custom emoji', () => {
     await user.click(screen.getByRole('button', { name: 'Add emoji' }));
     expect(screen.getByText(/Choose an image file \(PNG, GIF, or WebP, max 256KB\)\./)).toBeInTheDocument();
     expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's reason when the upload is rejected", async () => {
+    mocks.upload.mockRejectedValue(new FileUploadError(400, 'The image is 400KB; custom emoji may be 256KB at most.'));
+    const { user } = renderAt('/community/c-1/settings/custom-emoji');
+    await screen.findByRole('button', { name: 'Add emoji' });
+    await user.upload(fileInput(), new File(['png'], 'party.png', { type: 'image/png' }));
+    await user.type(screen.getByRole('textbox', { name: 'Shortcode' }), 'party');
+    await user.click(screen.getByRole('button', { name: 'Add emoji' }));
+    expect(
+      await screen.findByText('The image is 400KB; custom emoji may be 256KB at most.'),
+    ).toBeInTheDocument();
+    expect(requests).toEqual([]);
   });
 
   it("says when the shortcode is taken", async () => {

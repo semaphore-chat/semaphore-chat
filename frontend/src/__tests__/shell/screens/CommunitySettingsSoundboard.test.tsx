@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { server } from '../../msw/server';
@@ -17,6 +17,7 @@ import { communitySettingsListScreen, communitySettingsSectionScreen } from '../
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+import { FileUploadError } from '../../../hooks/useFileUpload';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -42,7 +43,8 @@ vi.mock('../../../hooks/useAuthenticatedFile', () => ({
 }));
 
 const mocks = vi.hoisted(() => ({ upload: vi.fn() }));
-vi.mock('../../../hooks/useFileUpload', () => ({
+vi.mock('../../../hooks/useFileUpload', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useFileUpload: () => ({ uploadFile: mocks.upload, isUploading: false, error: null, resetError: vi.fn() }),
 }));
 
@@ -176,6 +178,61 @@ describe('Soundboard', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add sound' }));
     expect(await within(dialog).findByText('Sound is too large. Maximum size is 1MB.')).toBeInTheDocument();
     expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it('checks a name emptied after the file filled it before uploading anything', async () => {
+    const { user } = renderAt('/community/c-1/settings/soundboard');
+    await user.click(await screen.findByRole('button', { name: 'Add sound' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add sound' });
+    await user.upload(fileInput(), new File(['mp3'], 'horn.mp3', { type: 'audio/mpeg' }));
+    const name = within(dialog).getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveValue('horn');
+    await user.clear(name);
+    await user.click(within(dialog).getByRole('button', { name: 'Add sound' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter a name for the sound.');
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  it("shows the server's reason when the upload is rejected", async () => {
+    mocks.upload.mockRejectedValue(new FileUploadError(400, 'The sound is 40 seconds long. Keep clips to 30 seconds or less.'));
+    const { user } = renderAt('/community/c-1/settings/soundboard');
+    await user.click(await screen.findByRole('button', { name: 'Add sound' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add sound' });
+    await user.upload(fileInput(), new File(['mp3'], 'horn.mp3', { type: 'audio/mpeg' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add sound' }));
+    expect(
+      await within(dialog).findByText('The sound is 40 seconds long. Keep clips to 30 seconds or less.'),
+    ).toBeInTheDocument();
+    expect(requests).toEqual([]);
+  });
+
+  it('rejects MP4 but lets a clip with no reported type through to the server', async () => {
+    const { user } = renderAt('/community/c-1/settings/soundboard');
+    await user.click(await screen.findByRole('button', { name: 'Add sound' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add sound' });
+    // Past the input's accept list (which excludes MP4) to exercise the file check itself.
+    Object.defineProperty(fileInput(), 'files', {
+      value: [new File(['mp4'], 'clip.m4a', { type: 'audio/mp4' })],
+      configurable: true,
+    });
+    fireEvent.change(fileInput());
+    await user.click(within(dialog).getByRole('button', { name: 'Add sound' }));
+    expect(await within(dialog).findByText('Choose an MP3, WAV, OGG, WebM, or AAC file.')).toBeInTheDocument();
+    expect(mocks.upload).not.toHaveBeenCalled();
+
+    Object.defineProperty(fileInput(), 'files', {
+      value: [new File(['aac'], 'clip.m4a', { type: '' })],
+      configurable: true,
+    });
+    fireEvent.change(fileInput());
+    await user.click(within(dialog).getByRole('button', { name: 'Add sound' }));
+    await waitFor(() =>
+      expect(mocks.upload).toHaveBeenCalledWith(expect.any(File), { resourceType: 'SOUNDBOARD_SOUND', resourceId: 'c-1' }),
+    );
+    await waitFor(() =>
+      expect(requests).toEqual([{ method: 'POST', path: 'soundboard', body: { name: 'clip', fileId: 'f-new' } }]),
+    );
   });
 
   it("says when a sound's name is taken", async () => {

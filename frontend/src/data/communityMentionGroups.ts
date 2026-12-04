@@ -1,8 +1,8 @@
 /**
  * A community's mention groups as its settings manage them (#848 C4, M2): the groups with their member counts, one
  * group's members, creating a group, renaming it, changing who it mentions and deleting it. The gates are the classic
- * tab's and the server's: `READ_ALIAS_GROUP` lists, `CREATE_ALIAS_GROUP` makes one, `UPDATE_ALIAS_GROUP` renames it and
- * changes its members, and `DELETE_ALIAS_GROUP` deletes it. The name is 1-50 letters, numbers, hyphens or underscores
+ * tab's and the server's: `READ_ALIAS_GROUP` lists, `CREATE_ALIAS_GROUP` makes one, `UPDATE_ALIAS_GROUP` renames it,
+ * `UPDATE_ALIAS_GROUP_MEMBER` changes its members, and `DELETE_ALIAS_GROUP` deletes it. The name is 1-50 letters, numbers, hyphens or underscores
  * (`CreateAliasGroupDto`, `UpdateAliasGroupDto`).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -29,8 +29,10 @@ export interface MentionGroupRights {
   read: boolean;
   /** Make one (`CREATE_ALIAS_GROUP`). */
   create: boolean;
-  /** Rename it and change its members (`UPDATE_ALIAS_GROUP`). */
+  /** Rename it (`UPDATE_ALIAS_GROUP`). */
   update: boolean;
+  /** Change its members (`UPDATE_ALIAS_GROUP_MEMBER`). */
+  updateMembers: boolean;
   /** Delete it (`DELETE_ALIAS_GROUP`). */
   remove: boolean;
 }
@@ -44,6 +46,7 @@ export function mentionGroupRights(held: HeldActions): MentionGroupRights {
     read: holds(held, A.READ_ALIAS_GROUP),
     create: holds(held, A.CREATE_ALIAS_GROUP),
     update: holds(held, A.UPDATE_ALIAS_GROUP),
+    updateMembers: holds(held, A.UPDATE_ALIAS_GROUP_MEMBER),
     remove: holds(held, A.DELETE_ALIAS_GROUP),
   };
 }

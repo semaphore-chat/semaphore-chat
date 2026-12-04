@@ -89,7 +89,12 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
       roles: holdsAny(community, [A.CREATE_ROLE, A.UPDATE_ROLE, A.DELETE_ROLE]),
       'custom-emoji': holds(community, A.MANAGE_EMOJIS),
       soundboard: holdsAny(community, [A.CREATE_SOUNDBOARD_SOUND, A.DELETE_SOUNDBOARD_SOUND]),
-      'mention-groups': holdsAny(community, [A.CREATE_ALIAS_GROUP, A.UPDATE_ALIAS_GROUP, A.DELETE_ALIAS_GROUP]),
+      'mention-groups': holdsAny(community, [
+        A.CREATE_ALIAS_GROUP,
+        A.UPDATE_ALIAS_GROUP,
+        A.UPDATE_ALIAS_GROUP_MEMBER,
+        A.DELETE_ALIAS_GROUP,
+      ]),
       members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER, A.CREATE_MEMBER]),
       // The server lists a community's invites to whoever may invite to it (#685): the community's CREATE_INVITE
       // (the instance OWNER passes 'all'), not the instance-wide CREATE_INSTANCE_INVITE.

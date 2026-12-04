@@ -39,10 +39,12 @@ import { SectionHeading } from '../settings/parts';
 function GroupEditor({
   communityId,
   group,
+  rights,
   onClose,
 }: {
   communityId: string;
   group: AliasGroupSummaryDto | null;
+  rights: MentionGroupRights;
   onClose(): void;
 }): JSX.Element {
   const { members, query: membersQuery } = useCommunityMembers(communityId);
@@ -55,6 +57,10 @@ function GroupEditor({
   const [failure, setFailure] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const working = creating || saving;
+  // Creating takes the name with the group itself; editing renames and changes members under separate permissions
+  // (`UPDATE_ALIAS_GROUP` and `UPDATE_ALIAS_GROUP_MEMBER`).
+  const canRename = group === null || rights.update;
+  const canEditMembers = group === null || rights.updateMembers;
 
   useEffect(() => {
     if (group !== null && details !== null) {
@@ -62,7 +68,7 @@ function GroupEditor({
     }
   }, [group, details]);
 
-  const nameProblem = tried ? groupNameError(name) : name === '' ? null : groupNameError(name);
+  const nameProblem = canRename ? (tried ? groupNameError(name) : name === '' ? null : groupNameError(name)) : null;
   const shown = members.filter((member) => memberMatches(member, search));
   const picked = selected ?? new Set<string>();
 
@@ -90,7 +96,7 @@ function GroupEditor({
   };
   const submit = async () => {
     setTried(true);
-    const problem = groupNameError(name);
+    const problem = canRename ? groupNameError(name) : null;
     if (problem !== null) {
       setFailure(problem);
       return;
@@ -99,9 +105,19 @@ function GroupEditor({
     setFailure(null);
     try {
       if (group !== null) {
-        if (name.trim() !== group.name) await rename(group.id, name);
-        await setMembers(group.id, [...selected]);
-        toasts.show({ id: 'group-saved', tone: 'positive', message: `Saved @${name.trim()}` });
+        // Only what the user may change and actually changed is sent: a name PUT needs UPDATE_ALIAS_GROUP, a members
+        // PUT needs UPDATE_ALIAS_GROUP_MEMBER.
+        const renamed = rights.update && name.trim() !== group.name;
+        const before = new Set(details?.members.map((member) => member.id) ?? []);
+        const membersChanged =
+          rights.updateMembers &&
+          details !== null &&
+          (selected.size !== before.size || [...selected].some((id) => !before.has(id)));
+        if (renamed) await rename(group.id, name);
+        if (membersChanged) await setMembers(group.id, [...selected]);
+        if (renamed || membersChanged) {
+          toasts.show({ id: 'group-saved', tone: 'positive', message: `Saved @${name.trim()}` });
+        }
       } else {
         await create(name, [...selected]);
         toasts.show({ id: 'group-created', tone: 'positive', message: `Created @${name.trim()}` });
@@ -152,7 +168,7 @@ function GroupEditor({
             description={member.user ? `@${member.user.username}` : undefined}
             checked={picked.has(member.userId)}
             onChange={(on) => toggle(member.userId, on)}
-            disabled={working || selected === null}
+            disabled={working || selected === null || !canEditMembers}
           />
         ))}
       </div>
@@ -174,7 +190,7 @@ function GroupEditor({
           helper={`Mention it with @name. Letters, numbers, hyphens and underscores, ${GROUP_NAME_MAX} characters at most.`}
           error={nameProblem ?? undefined}
           maxLength={GROUP_NAME_MAX}
-          disabled={working}
+          disabled={working || !canRename}
         />
       }
       actions={
@@ -202,7 +218,12 @@ function GroupEditor({
             disabled={working}
           />
           <Stack gap="sm" direction="row" wrap>
-            <Button variant="soft" size="sm" onClick={toggleAll} disabled={working || shown.length === 0}>
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={toggleAll}
+              disabled={working || shown.length === 0 || !canEditMembers}
+            >
               {allShownPicked ? 'Deselect all' : 'Select all'}
             </Button>
             <Text tone="secondary" as="p">
@@ -270,7 +291,7 @@ export function MentionGroupsSection({ communityId, rights }: { communityId: str
               leading={<Icon name="Users" size="md" tone="secondary" />}
               trailing={
                 <>
-                  {rights.update && (
+                  {(rights.update || rights.updateMembers) && (
                     <IconButton
                       icon="Pencil"
                       label={`Edit @${group.name}`}
@@ -317,6 +338,7 @@ export function MentionGroupsSection({ communityId, rights }: { communityId: str
           key={editor.group?.id ?? 'new'}
           communityId={communityId}
           group={editor.group}
+          rights={rights}
           onClose={() => setEditor(null)}
         />
       )}

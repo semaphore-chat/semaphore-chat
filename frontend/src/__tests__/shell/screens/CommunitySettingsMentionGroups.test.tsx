@@ -86,7 +86,13 @@ beforeEach(() => {
   requests = [];
   groups = [group('g-designers', 'designers', 2), group('g-mods', 'mods', 1)];
   groupMembers = { 'g-designers': ['u-samira', 'u-dropbear'], 'g-mods': ['u-me'] };
-  communityActions = ['READ_ALIAS_GROUP', 'CREATE_ALIAS_GROUP', 'UPDATE_ALIAS_GROUP', 'DELETE_ALIAS_GROUP'];
+  communityActions = [
+    'READ_ALIAS_GROUP',
+    'CREATE_ALIAS_GROUP',
+    'UPDATE_ALIAS_GROUP',
+    'UPDATE_ALIAS_GROUP_MEMBER',
+    'DELETE_ALIAS_GROUP',
+  ];
   conflict = false;
   forgetRouteMemory();
   forgetSettingsReturn();
@@ -194,7 +200,7 @@ describe('Mention groups', () => {
     expect(screen.getByRole('list', { name: 'Mention groups' })).toHaveTextContent('@Designers');
   });
 
-  it('edits a name and its members; only what changed is sent', async () => {
+  it('edits a name and its members, sending each change', async () => {
     const { user } = renderAt('/community/c-1/settings/mention-groups');
     await user.click(await screen.findByRole('button', { name: 'Edit @designers' }));
     const sheet = await screen.findByRole('dialog', { name: 'Edit @designers' });
@@ -213,6 +219,54 @@ describe('Mention groups', () => {
     );
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit @designers' })).toBeNull());
     expect(screen.getByRole('list', { name: 'Mention groups' })).toHaveTextContent('@artists');
+  });
+
+  it('a rename sends only the name, not the member list', async () => {
+    const { user } = renderAt('/community/c-1/settings/mention-groups');
+    await user.click(await screen.findByRole('button', { name: 'Edit @designers' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit @designers' });
+    const name = within(sheet).getByRole('textbox', { name: 'Group name' });
+    expect(await within(sheet).findByRole('checkbox', { name: /Samira/ })).toBeChecked();
+    await user.clear(name);
+    await user.type(name, 'artists');
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(requests).toEqual([{ method: 'PUT', path: 'alias-groups/g-designers', body: { name: 'artists' } }]),
+    );
+  });
+
+  it('UPDATE_ALIAS_GROUP alone renames but leaves the members read-only', async () => {
+    communityActions = ['READ_ALIAS_GROUP', 'UPDATE_ALIAS_GROUP'];
+    const { user } = renderAt('/community/c-1/settings/mention-groups');
+    await user.click(await screen.findByRole('button', { name: 'Edit @designers' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit @designers' });
+    expect(await within(sheet).findByRole('checkbox', { name: /Samira/ })).toBeDisabled();
+    expect(within(sheet).getByRole('checkbox', { name: /dropbear/ })).toBeDisabled();
+    const name = within(sheet).getByRole('textbox', { name: 'Group name' });
+    expect(name).toBeEnabled();
+    await user.clear(name);
+    await user.type(name, 'artists');
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(requests).toEqual([{ method: 'PUT', path: 'alias-groups/g-designers', body: { name: 'artists' } }]),
+    );
+  });
+
+  it('UPDATE_ALIAS_GROUP_MEMBER alone edits the members but leaves the name read-only', async () => {
+    communityActions = ['READ_ALIAS_GROUP', 'UPDATE_ALIAS_GROUP_MEMBER'];
+    const { user } = renderAt('/community/c-1/settings/mention-groups');
+    await user.click(await screen.findByRole('button', { name: 'Edit @designers' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit @designers' });
+    expect(within(sheet).getByRole('textbox', { name: 'Group name' })).toBeDisabled();
+    const samira = await within(sheet).findByRole('checkbox', { name: /Samira/ });
+    expect(samira).toBeChecked();
+    await user.click(samira);
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(requests).toEqual([
+        { method: 'PUT', path: 'alias-groups/g-designers/members', body: { memberIds: ['u-dropbear'] } },
+      ]),
+    );
   });
 
   it('checks the group name before saving', async () => {

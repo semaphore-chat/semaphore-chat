@@ -113,9 +113,14 @@ function AddSoundDialog({
   };
   const submit = async () => {
     setTried(true);
+    // The name is checked here, not from the render's `nameProblem`: a name emptied since the last render would
+    // otherwise pass and upload the clip before the create fails.
+    const currentNameProblem = soundNameError(name);
     const fileProblem = soundFileError(file);
-    if (nameProblem !== null || emojiProblem !== null || fileProblem !== null) {
-      setFailure([nameProblem, emojiProblem, fileProblem].filter((problem): problem is string => problem !== null).join(' '));
+    if (currentNameProblem !== null || emojiProblem !== null || fileProblem !== null) {
+      setFailure(
+        [currentNameProblem, emojiProblem, fileProblem].filter((problem): problem is string => problem !== null).join(' '),
+      );
       return;
     }
     setFailure(null);

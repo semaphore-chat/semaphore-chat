@@ -16,8 +16,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import type { SoundboardSoundDto } from '../api-client/types.gen';
 import { RBAC_ACTIONS } from '../constants/rbacActions';
-import { useFileUpload } from '../hooks/useFileUpload';
-import { getErrorMessage } from '../utils/format';
+import { uploadErrorMessage, useFileUpload } from '../hooks/useFileUpload';
 import { getHttpStatus } from '../utils/httpError';
 import type { HeldActions } from './communitySettings';
 
@@ -54,7 +53,6 @@ export const SOUND_TYPES: readonly string[] = [
   'audio/ogg',
   'audio/webm',
   'audio/aac',
-  'audio/mp4',
 ];
 
 /** Pure: what is wrong with a sound's name, or null. */
@@ -77,7 +75,8 @@ export function soundEmojiError(emoji: string): string | null {
 export function soundFileError(file: Pick<File, 'type' | 'size'> | null): string | null {
   if (file === null) return 'Choose an audio file (MP3, WAV, OGG, WebM, or AAC, max 1MB).';
   if (file.size > SOUND_MAX_BYTES) return 'Sound is too large. Maximum size is 1MB.';
-  if (!SOUND_TYPES.includes(file.type)) return 'Choose an MP3, WAV, OGG, WebM, or AAC file.';
+  // A browser that reports no type (some report `audio/x-m4a` for AAC too) is left to the server, as the classic tab did.
+  if (file.type !== '' && !SOUND_TYPES.includes(file.type)) return 'Choose an MP3, WAV, OGG, WebM, or AAC file.';
   return null;
 }
 
@@ -90,9 +89,9 @@ export function soundNameFromFile(fileName: string): string {
 
 /** Pure: words for a failed add (a 409 is the name or the file already in use). */
 export function soundSaveMessage(error: unknown): string {
-  if (getHttpStatus(error) === 409) return getErrorMessage(error, 'That sound already exists. Pick another name or file.');
-  if (getHttpStatus(error) === 403) return getErrorMessage(error, "You can't add sounds here any more.");
-  return "Couldn't add the sound. Try again.";
+  if (getHttpStatus(error) === 409) return uploadErrorMessage(error, 'That sound already exists. Pick another name or file.');
+  if (getHttpStatus(error) === 403) return uploadErrorMessage(error, "You can't add sounds here any more.");
+  return uploadErrorMessage(error, "Couldn't add the sound. Try again.");
 }
 
 const NO_SOUNDS: SoundboardSoundDto[] = [];

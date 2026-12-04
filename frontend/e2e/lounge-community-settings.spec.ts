@@ -730,12 +730,15 @@ test.describe('The Lounge community settings: emoji, soundboard, mention groups 
       await dialog.getByRole('button', { name: 'Unban' }).click();
       await expect(dialog).toBeHidden(EVENTUAL);
       await expect(page.getByText('No one is banned.')).toBeVisible(EVENTUAL);
+      // The log refreshes on screen after the action, not only through the API.
+      await expect(log).toContainText(`Unban: ${world.member.username}`, EVENTUAL);
 
       await timeouts.getByRole('button', { name: 'Remove' }).click();
       dialog = page.getByRole('dialog', { name: `Remove ${timedOut.username}'s timeout?` });
       await dialog.getByRole('button', { name: 'Remove timeout' }).click();
       await expect(dialog).toBeHidden(EVENTUAL);
       await expect(page.getByText('No active timeouts.')).toBeVisible(EVENTUAL);
+      await expect(log).toContainText(`Timeout removed: ${timedOut.username}`, EVENTUAL);
 
       const res = await request.get(`${API_BASE}/moderation/logs/${world.c1.id}?limit=100`, { headers: auth(world.owner.token) });
       expect(res.ok(), `GET /moderation/logs: ${res.status()}`).toBe(true);
