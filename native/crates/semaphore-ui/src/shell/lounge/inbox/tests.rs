@@ -1,7 +1,10 @@
 //! The inbox model: tabs, ordering, the badge sum, mention rows and times.
 
 use super::*;
+use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{Conversation, DmPreview, NotificationKind};
 
 const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
@@ -321,4 +324,117 @@ fn a_conversation_rows_name_carries_its_badge_and_presence() {
     );
     assert_eq!(new_messages(1), "1 new message");
     assert_eq!(new_messages(3), "3 new messages");
+}
+
+#[test]
+fn the_dock_and_the_tabs_share_one_sum() {
+    assert_eq!(unread_total(5, 4), 9);
+    assert_eq!(unread_total(u32::MAX, 4), u32::MAX, "never wraps");
+    let dms = [dm("dm-1", false, vec![person("ava", "Ava")], None, 5)];
+    assert_eq!(inbox_counts(&dms, 4).total, unread_total(5, 4));
+    assert_eq!(badge_sum(&dms, 4), unread_total(5, 4));
+}
+
+#[test]
+fn the_friends_row_names_its_pending_requests() {
+    assert_eq!(friends_label(0), "Friends");
+    assert_eq!(friends_label(1), "Friends, 1 pending request");
+    assert_eq!(friends_label(3), "Friends, 3 pending requests");
+}
+
+fn inbox_rig(
+    cx: &mut TestAppContext,
+    friend_requests: u32,
+    has_more: bool,
+) -> Rig<InboxLeft, InboxLeftEvent> {
+    rig(cx, 360., move |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.dms = DmList {
+            state: LoadState::Ready,
+            rows: vec![
+                dm(
+                    "dm-1",
+                    false,
+                    vec![person("ava", "Ava")],
+                    Some(("one", NOW)),
+                    0,
+                ),
+                dm(
+                    "dm-2",
+                    false,
+                    vec![person("ben", "Ben")],
+                    Some(("two", NOW - 1000)),
+                    0,
+                ),
+            ],
+        };
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: vec![notification(
+                "n-1",
+                NotificationKind::Mention,
+                Some("ch-general"),
+                NOW - 2000,
+                false,
+            )],
+            unread_count: 1,
+            has_more,
+        };
+        left.friend_requests = friend_requests;
+        left
+    })
+}
+
+fn row_focused(rig: &Rig<InboxLeft, InboxLeftEvent>, cx: &mut TestAppContext, id: &str) -> bool {
+    let id = id.to_owned();
+    rig.with(cx, move |_, window, _| {
+        window.find(id).focused() == Some(true)
+    })
+}
+
+#[gpui_kit::test]
+fn down_moves_focus_to_the_next_row_and_the_list_is_one_tab_stop(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 0, false);
+    rig.with(cx, |_, window, _| window.activate_window());
+    // Focus the first row as a click or Tab into the list would.
+    rig.with(cx, |view, window, cx| {
+        let first = view.read(cx).scroll.clone();
+        drop(first);
+        window.click("dm-row-dm-1", cx);
+    });
+    assert!(row_focused(&rig, cx, "dm-row-dm-1"));
+    cx.simulate_keystrokes(rig.window, "down");
+    rig.with(cx, |_, _, _| {});
+    assert!(
+        row_focused(&rig, cx, "dm-row-dm-2"),
+        "Down moves to the next row"
+    );
+    cx.simulate_keystrokes(rig.window, "down");
+    rig.with(cx, |_, _, _| {});
+    assert!(
+        row_focused(&rig, cx, "mention-row-n-1"),
+        "a mention row takes arrows too"
+    );
+    // Tab from the first row leaves the list at once: the other rows are out of the Tab order, so
+    // it lands on none of them.
+    rig.with(cx, |_, window, cx| window.click("dm-row-dm-1", cx));
+    assert!(row_focused(&rig, cx, "dm-row-dm-1"));
+    rig.with(cx, |_, window, cx| window.focus_next(cx));
+    for id in ["dm-row-dm-1", "dm-row-dm-2", "mention-row-n-1"] {
+        assert!(!row_focused(&rig, cx, id), "{id} took the Tab");
+    }
+}
+
+#[gpui_kit::test]
+fn the_friends_row_opens_friends_and_load_more_asks_for_a_page(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 2, true);
+    assert!(rig.has(cx, "inbox-friends"));
+    rig.click(cx, "inbox-friends");
+    assert_eq!(rig.events(), [InboxLeftEvent::OpenFriends]);
+    rig.clear();
+    rig.click(cx, "inbox-more");
+    assert_eq!(rig.events(), [InboxLeftEvent::LoadMore]);
+    let rig = inbox_rig(cx, 0, false);
+    assert!(rig.has(cx, "inbox-friends"), "there with no requests too");
+    assert!(!rig.has(cx, "inbox-more"), "no more pages, no row");
 }

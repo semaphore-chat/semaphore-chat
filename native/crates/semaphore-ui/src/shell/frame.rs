@@ -4,7 +4,8 @@
 //! else the community's members) and the call slot. Each piece is a `lounge` view built here from
 //! the source, as the web's `ThreeIslandsFrame` builds its `*Connected` pieces.
 
-use super::lounge::lines::{CallStatus, Mic, around_count, group_members, inbox_count};
+use super::lounge::inbox::unread_total;
+use super::lounge::lines::{CallStatus, Mic, around_count, group_members};
 use super::lounge::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityHome,
     CommunityLeft, CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, FootRow,
@@ -94,7 +95,10 @@ impl Shell {
             cx.entity().downgrade(),
         );
         ShellDock::new(items, dock_current(self.nav.current()), status)
-            .inbox_count(inbox_count(counts.dm_unread, &communities))
+            .inbox_count(unread_total(
+                counts.dm_unread,
+                self.source.inbox_mentions(&communities),
+            ))
             .on_inbox(move |_, cx| {
                 inbox
                     .update(cx, |shell, cx| {

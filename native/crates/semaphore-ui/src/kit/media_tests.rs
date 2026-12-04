@@ -33,6 +33,19 @@ fn the_name_is_the_label_with_speaking_and_never_blank() {
 }
 
 #[test]
+fn a_moderators_mute_is_named_and_red_unlike_a_self_mute() {
+    assert_eq!(MediaStatus::Muted.spoken(), "muted");
+    assert_eq!(MediaStatus::ServerMuted.spoken(), "muted by a moderator");
+    assert_eq!(MediaStatus::ServerMuted.label(), "Muted by a moderator");
+    assert_eq!(MediaStatus::ServerMuted.icon(), MediaStatus::Muted.icon());
+    assert!(MediaStatus::ServerMuted.danger() && !MediaStatus::Muted.danger());
+    assert_eq!(
+        media_tile_status_label("pri", false, &[MediaStatus::ServerMuted]),
+        "pri, muted by a moderator"
+    );
+}
+
+#[test]
 fn the_breakpoints_come_from_the_tokens() {
     let need = ((2. * SPACE_MD + AVATAR_XL + SPACE_SM + TEXT_META.line_height) * 16. / 9.).ceil();
     let [xl, lg, md] = media_tile_breakpoints();

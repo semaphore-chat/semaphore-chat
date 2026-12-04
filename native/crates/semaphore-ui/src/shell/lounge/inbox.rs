@@ -92,7 +92,7 @@ pub fn inbox_counts(dms: &[DmRow], mentions: u32) -> InboxCounts {
     InboxCounts {
         direct_messages,
         mentions,
-        total: direct_messages.saturating_add(mentions),
+        total: unread_total(direct_messages, mentions),
     }
 }
 
@@ -297,6 +297,16 @@ pub fn dm_preview_line(row: &DmRow, me: Option<&str>) -> String {
     }
 }
 
+/// The Friends row's accessible name: "Friends", or with the pending requests "Friends, 2 pending
+/// requests". Pure.
+pub fn friends_label(requests: u32) -> String {
+    match requests {
+        0 => "Friends".to_owned(),
+        1 => "Friends, 1 pending request".to_owned(),
+        count => format!("Friends, {count} pending requests"),
+    }
+}
+
 /// A conversation row's accessible name, carrying what its trailing slot shows. Pure.
 pub fn dm_row_label(row: &DmRow, me: Option<&str>) -> String {
     let mut parts = vec![dm_name(row).full];
@@ -320,6 +330,12 @@ pub fn badge_sum(dms: &[DmRow], mentions: u32) -> u32 {
     inbox_counts(dms, mentions).total
 }
 
+/// The one sum behind every inbox count: the dock's badge, the All tab and [`badge_sum`]. Never
+/// wraps. Pure.
+pub fn unread_total(dm_unread: u32, mentions: u32) -> u32 {
+    dm_unread.saturating_add(mentions)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The left island
 
@@ -338,6 +354,10 @@ pub enum InboxLeftEvent {
     },
     /// The header's pencil.
     NewMessage,
+    /// The Friends row above the list: open `Route::Friends`.
+    OpenFriends,
+    /// Mentions: "Load more" at the end of the loaded notifications.
+    LoadMore,
     /// Mentions: "Mark all read".
     MarkAllRead,
     /// A failed load's Try again.
@@ -352,6 +372,10 @@ pub struct InboxLeft {
     notifications: NotificationList,
     /// The channel mentions core counts (`Core::inbox_mentions`), the Mentions tab's count.
     mention_count: u32,
+    /// Friend requests waiting for an answer: the Friends row's badge.
+    friend_requests: u32,
+    /// A `load_more_notifications` is on its way: "Load more" shows its spinner.
+    loading_more: bool,
     selected: Option<String>,
     me: Option<String>,
     clock: TimeFormat,
@@ -367,6 +391,8 @@ impl InboxLeft {
             dms: DmList::default(),
             notifications: NotificationList::default(),
             mention_count: 0,
+            friend_requests: 0,
+            loading_more: false,
             selected: None,
             me: None,
             clock: TimeFormat::default(),
@@ -395,6 +421,22 @@ impl InboxLeft {
         self.notifications = notifications;
         self.mention_count = mentions;
         cx.notify();
+    }
+
+    /// The incoming friend requests (`Core::friends().incoming.len()`), the Friends row's badge.
+    pub fn set_friend_requests(&mut self, count: u32, cx: &mut Context<Self>) {
+        if self.friend_requests != count {
+            self.friend_requests = count;
+            cx.notify();
+        }
+    }
+
+    /// A page of older notifications is loading.
+    pub fn set_loading_more(&mut self, loading: bool, cx: &mut Context<Self>) {
+        if self.loading_more != loading {
+            self.loading_more = loading;
+            cx.notify();
+        }
     }
 
     /// The conversation open beside the list: its row is the current one.
@@ -523,7 +565,7 @@ impl InboxLeft {
                         .ok();
                     }
                 });
-        focused(row_element, rows, &row.id, cx)
+        focused(row_element, rows, &format!("dm:{}", row.id), cx)
     }
 
     fn mention_row(
@@ -578,7 +620,7 @@ impl InboxLeft {
                 .ok();
             }
         });
-        focused(row, rows, &mention.id, cx)
+        focused(row, rows, &format!("mention:{}", mention.id), cx)
     }
 
     fn body(&mut self, rows: &Rows, load: &InboxLoad, cx: &mut Context<Self>) -> AnyElement {
@@ -649,10 +691,65 @@ impl InboxLeft {
                         InboxRow::Mention { mention, .. } => self.mention_row(mention, rows, cx),
                     })
                     .collect();
+                let mut items = items;
+                if self.tab != InboxTab::Messages && self.notifications.has_more {
+                    items.push(self.load_more_row(cx));
+                }
                 rows.keys(column().gap(spacing(1.)).children(items))
                     .into_any_element()
             }
         }
+    }
+
+    /// The end of the loaded mentions: older ones are on the server (as the notification centre).
+    fn load_more_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        div()
+            .flex()
+            .justify_center()
+            .p(spacing(2.))
+            .child(
+                Button::new("inbox-more", "Load more")
+                    .soft()
+                    .loading(self.loading_more)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |inbox, cx| {
+                            if !inbox.loading_more {
+                                inbox.emit_soon(InboxLeftEvent::LoadMore, cx);
+                            }
+                        })
+                        .ok();
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The Friends row above the tabs, as Discord's: the people, and their pending requests.
+    fn friends_row(&self, cx: &mut Context<Self>) -> ListRow {
+        let sem = cx.sem().clone();
+        let requests = self.friend_requests;
+        let mut row = ListRow::new("inbox-friends", "Friends")
+            .size(RowSize::Md)
+            .leading(design_icon(I::People, 24., sem.text_secondary))
+            .label(friends_label(requests))
+            .on_click({
+                let view = cx.weak_entity();
+                move |_, cx| {
+                    view.update(cx, |inbox, cx| {
+                        inbox.emit_soon(InboxLeftEvent::OpenFriends, cx)
+                    })
+                    .ok();
+                }
+            });
+        if requests > 0 {
+            row = row.trailing(
+                Badge::new(friends_label(requests))
+                    .count(requests)
+                    .tone(crate::kit::BadgeTone::Danger)
+                    .decorative(true),
+            );
+        }
+        row
     }
 
     fn visible_rows(&self) -> Vec<InboxRow> {
@@ -708,6 +805,7 @@ impl Render for InboxLeft {
             cx,
         );
         let body = self.body(&row_host, &load, cx);
+        let friends_row = self.friends_row(cx);
         let mark_all = (self.tab == InboxTab::Mentions
             && self.notifications.rows.iter().any(is_mention_notification))
         .then(|| {
@@ -735,7 +833,7 @@ impl Render for InboxLeft {
             .size_full()
             .flex()
             .flex_col()
-            .gap(spacing(3.))
+            .gap(spacing(2.))
             .bg(sem.paper)
             .child(
                 div()
@@ -761,6 +859,7 @@ impl Render for InboxLeft {
                             })
                     }),
             )
+            .child(friends_row)
             .child(
                 Tabs::items("inbox-tabs", items, selected_index)
                     .segmented()

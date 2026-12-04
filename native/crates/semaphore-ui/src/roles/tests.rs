@@ -1081,3 +1081,62 @@ fn role_dates_are_written_in_the_panels_zone(cx: &mut TestAppContext) {
         assert_eq!(shown, want, "{minutes} minutes east");
     }
 }
+
+#[gpui_kit::test]
+fn the_group_checkbox_is_hidden_while_a_search_narrows_the_rows(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, roles_view(vec![]));
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| panel.open_edit("a", window, cx))
+    });
+    assert!(
+        rig.has(cx, "role-group-voice"),
+        "no search: the group's box is there"
+    );
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| {
+            panel.search_permissions("speak", window, cx)
+        })
+    });
+    assert!(rig.has(cx, "role-action-SPEAK"), "the matching row stays");
+    assert!(
+        !rig.has(cx, "role-group-voice"),
+        "a narrowed group has no All-of box"
+    );
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| panel.search_permissions("", window, cx))
+    });
+    assert!(
+        rig.has(cx, "role-group-voice"),
+        "and it comes back with the full list"
+    );
+}
+
+#[test]
+fn a_search_keeps_the_whole_group_behind_the_narrowed_rows() {
+    let all = |id: &str, actions: &[&str]| PermissionGroup {
+        id: id.to_owned(),
+        actions: strings(actions),
+    };
+    let groups = vec![
+        all(
+            "messages",
+            &["READ_MESSAGE", "CREATE_MESSAGE", "DELETE_MESSAGE"],
+        ),
+        all("channels", &["READ_CHANNEL", "CREATE_CHANNEL"]),
+    ];
+    let everything = super::editor::search_groups(groups.clone(), "");
+    assert_eq!(everything.len(), 2);
+    assert!(
+        everything
+            .iter()
+            .all(|shown| shown.group.actions == shown.full)
+    );
+    let found = super::editor::search_groups(groups, "create_message");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].group.actions, strings(&["CREATE_MESSAGE"]));
+    assert_eq!(
+        found[0].full,
+        strings(&["READ_MESSAGE", "CREATE_MESSAGE", "DELETE_MESSAGE"]),
+        "the count and the group's state read from the whole group"
+    );
+}

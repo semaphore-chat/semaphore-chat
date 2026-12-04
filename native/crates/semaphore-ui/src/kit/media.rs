@@ -35,12 +35,13 @@ pub enum MediaKind {
 }
 
 /// A mark in the tile's top corner (`MediaTileStatus` on the web): what the person is, beyond
-/// their picture. `Deafened` is the headphone-off mark; `Muted` covers a self-mute and a
-/// moderator's mute, the same mark the web uses for the server's.
+/// their picture. `Deafened` is the headphone-off mark; `Muted` is a self-mute, and `ServerMuted`
+/// a moderator's: the same mic-off mark in red, since it is the one they can't undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaStatus {
     Deafened,
     Muted,
+    ServerMuted,
 }
 
 impl MediaStatus {
@@ -48,9 +49,8 @@ impl MediaStatus {
     pub fn label(self) -> &'static str {
         match self {
             MediaStatus::Deafened => "Deafened",
-            // A self-mute and a moderator's mute wear the same mark here, so the name is the
-            // general one (the web's tile only ever draws the server's).
             MediaStatus::Muted => "Muted",
+            MediaStatus::ServerMuted => "Muted by a moderator",
         }
     }
 
@@ -59,14 +59,20 @@ impl MediaStatus {
         match self {
             MediaStatus::Deafened => "deafened",
             MediaStatus::Muted => "muted",
+            MediaStatus::ServerMuted => "muted by a moderator",
         }
     }
 
     pub fn icon(self) -> LoungeIcon {
         match self {
             MediaStatus::Deafened => LoungeIcon::HeadphoneOff,
-            MediaStatus::Muted => LoungeIcon::MicOff,
+            MediaStatus::Muted | MediaStatus::ServerMuted => LoungeIcon::MicOff,
         }
+    }
+
+    /// Imposed by a moderator: drawn red rather than in the tile's text colour.
+    pub fn danger(self) -> bool {
+        self == MediaStatus::ServerMuted
     }
 }
 
@@ -277,11 +283,14 @@ impl RenderOnce for MediaTile {
                 .rounded(px(RADIUS_SM))
                 .bg(sem.role.surface)
                 .text_color(sem.role.text)
-                .children(
-                    self.status
-                        .iter()
-                        .map(|mark| Icon::lounge(mark.icon()).size(ICON_SM)),
-                )
+                .children(self.status.iter().map(|mark| {
+                    let icon = Icon::lounge(mark.icon()).size(ICON_SM);
+                    if mark.danger() {
+                        icon.color(sem.role.danger)
+                    } else {
+                        icon
+                    }
+                }))
         });
 
         let body: AnyElement = match video {

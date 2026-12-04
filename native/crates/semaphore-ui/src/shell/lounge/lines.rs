@@ -81,7 +81,13 @@ pub fn filter_announcement(query: &str, count: usize) -> String {
 
 /// The Inbox's count (design PA-6): DM unread plus the mentions in every community's channels.
 pub fn inbox_count(dm_unread: u32, communities: &[CommunityRow]) -> u32 {
-    communities.iter().fold(dm_unread, |sum, community| {
+    super::inbox::unread_total(dm_unread, community_mentions(communities))
+}
+
+/// Every community's mentions, summed: the dock's mentions when a source has no count of its own
+/// ([`super::super::source::ShellSource::inbox_mentions`]).
+pub fn community_mentions(communities: &[CommunityRow]) -> u32 {
+    communities.iter().fold(0u32, |sum, community| {
         sum.saturating_add(community.mention_count)
     })
 }
