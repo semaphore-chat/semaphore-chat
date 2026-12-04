@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { startTransition, useState } from 'react';
 import { Box, Button, Snackbar, Typography } from '@mui/material';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useElectronAPI } from '../../contexts/ElectronContext';
 import { useNewDesignSwitch } from '../../contexts/ThemeContext';
 import {
@@ -12,6 +13,9 @@ import {
   useToastPlacement,
   useToastQueue,
 } from '../../contexts/BottomChromeContext';
+import { chooseShell } from '../../shell/chooseShell';
+import { INBOX_PATH } from '../../shell/loungeRoutes';
+import { useShellWidthRange } from '../../shell/widthRange';
 import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shell/newDesignBanner';
 
 /**
@@ -24,6 +28,9 @@ import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shel
 export const NewDesignBanner: React.FC = () => {
   const design = useNewDesignSwitch();
   const isElectron = useElectronAPI() !== null;
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const width = useShellWidthRange();
   const [dismissed, setDismissed] = useState(readNewDesignBannerDismissed);
   const wanted = design !== null && !design.newDesign && !isElectron && !dismissed;
   const isMyTurn = useToastQueue('new-design', TOAST_PRIORITY.NEW_DESIGN, wanted);
@@ -85,7 +92,16 @@ export const NewDesignBanner: React.FC = () => {
           >
             No thanks
           </Button>
-          <Button size="small" variant="contained" onClick={() => design.setNewDesign(true)}>
+          <Button size="small" variant="contained" onClick={() => {
+              design.setNewDesign(true);
+              // A page the new shell does not show yet (Home) would stay as it is: land on the inbox instead,
+              // so "Try it" visibly does what it says.
+              if (chooseShell({ pathname, enabled: true, width, electron: false }).kind === 'classic') {
+                startTransition(() => {
+                  void navigate(INBOX_PATH);
+                });
+              }
+            }}>
             Try it
           </Button>
         </Box>

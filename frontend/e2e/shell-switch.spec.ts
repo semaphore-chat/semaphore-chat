@@ -146,6 +146,71 @@ test.describe('Shell switch', () => {
     }
   });
 
+  test('the banner in the old shell: "Try it" switches at once and saves; "No thanks" stays away after a reload', async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const lounge = (page: Page) => page.locator('[data-shell="lounge"]');
+    const eventually = { timeout: 30_000 };
+    const { context, page, token } = await openSession(browser, MEMBER_USER);
+    try {
+      await setAccountNewDesign(page, token, false);
+      await page.goto('/#/');
+      await page.reload();
+      await expect(oldShell(page)).toBeAttached();
+      const offer = page.getByText('Try the new design?');
+      await expect(offer).toBeVisible();
+      await shot(page, testInfo, '5-new-design-banner');
+
+      await page.getByRole('button', { name: 'No thanks' }).click();
+      await expect(offer).toHaveCount(0);
+      await page.reload();
+      await expect(oldShell(page)).toBeAttached();
+      await expect(offer).toHaveCount(0);
+
+      // The offer is gone, but Settings > Appearance still has the switch; turning it on saves to the account.
+      await page.goto('/#/settings');
+      const toggle = page.getByRole('switch', { name: 'New design' });
+      await expect(toggle).not.toBeChecked();
+      const saved = page.waitForResponse(
+        (response) => response.url().includes('/api/appearance-settings') && response.request().method() === 'PATCH',
+      );
+      await toggle.click();
+      expect((await saved).ok()).toBe(true);
+      await expect(lounge(page)).toBeAttached(eventually);
+
+      // And the way back, from inside the new shell's Settings > Appearance.
+      await page.goto('/#/settings/appearance');
+      const back = page.getByRole('switch', { name: 'New design' });
+      await expect(back).toBeChecked(eventually);
+      const savedOff = page.waitForResponse(
+        (response) => response.url().includes('/api/appearance-settings') && response.request().method() === 'PATCH',
+      );
+      await back.click();
+      expect((await savedOff).ok()).toBe(true);
+      await expect(lounge(page)).toHaveCount(0, eventually);
+    } finally {
+      await setAccountNewDesign(page, token, false).catch(() => {});
+      await context.close();
+    }
+    // "Try it" on a browser that has not dismissed the banner.
+    const fresh = await openSession(browser, MEMBER_USER);
+    try {
+      await setAccountNewDesign(fresh.page, fresh.token, false);
+      await fresh.page.goto('/#/');
+      await fresh.page.reload();
+      const saved = fresh.page.waitForResponse(
+        (response) => response.url().includes('/api/appearance-settings') && response.request().method() === 'PATCH',
+      );
+      await fresh.page.getByRole('button', { name: 'Try it' }).click();
+      expect((await saved).ok()).toBe(true);
+      await expect(lounge(fresh.page)).toBeAttached(eventually);
+    } finally {
+      await setAccountNewDesign(fresh.page, fresh.token, false).catch(() => {});
+      await fresh.context.close();
+    }
+  });
+
   test('"Back to the app" leads to the old shell at /', async ({ browser }) => {
     const { context, page, token } = await openSession(browser, TEST_USER);
     try {

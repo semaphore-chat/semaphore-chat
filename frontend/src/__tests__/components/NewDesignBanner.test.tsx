@@ -1,5 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLocation } from 'react-router-dom';
 import { screen } from '@testing-library/react';
 import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
 import { NewDesignBanner } from '../../components/PWA/NewDesignBanner';
@@ -23,10 +24,15 @@ function Setting(): React.JSX.Element {
   );
 }
 
+function Where(): React.JSX.Element {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
 function tree() {
   return (
     <ThemeProvider>
       <NewDesignBanner />
+      <Where />
       <Setting />
     </ThemeProvider>
   );
@@ -67,6 +73,18 @@ describe('NewDesignBanner', () => {
     await user.click(screen.getByRole('button', { name: 'Try it' }));
     expect(screen.getByTestId('setting')).toHaveTextContent('true');
     expect(screen.queryByText(TEXT)).toBeNull();
+  });
+
+  it('"Try it" on a page the new shell does not show yet (Home) lands on the inbox', async () => {
+    const { user } = renderWithProviders(tree(), { routerProps: { initialEntries: ['/'] } });
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/direct-messages');
+  });
+
+  it('"Try it" on a page the new shell shows stays where it is', async () => {
+    const { user } = renderWithProviders(tree(), { routerProps: { initialEntries: ['/settings/appearance'] } });
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/appearance');
   });
 
   it('"No thanks" hides it, leaves the setting off and stays away after a remount', async () => {
