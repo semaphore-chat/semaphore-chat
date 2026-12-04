@@ -14,12 +14,13 @@ package app.semaphorechat.android.screens
  */
 
 /**
- * The sections, in the web's order (`sections.ts`; Voice & video is the next PR's, Privacy waits
- * for link cards and remote images). Sign out is a row under the list, not a section.
+ * The sections, in the web's order (`sections.ts`; Privacy waits for link cards and remote
+ * images). Sign out is a row under the list, not a section.
  */
 enum class SettingsSection(val title: String) {
     Profile("Profile"),
     Notifications("Notifications"),
+    Voice("Voice & video"),
     Appearance("Appearance"),
     Sessions("Sessions"),
 }
@@ -313,6 +314,77 @@ class AppearanceActions(
     val onColour: (String) -> Unit = {},
     val onIntensity: (IntensityChoice) -> Unit = {},
 )
+
+// ----- voice & video -------------------------------------------------------------------------------
+
+/** The mic's encoding, with desktop's labels and descriptions (`settings/voice.rs`). */
+enum class MicQualityChoice(val label: String, val description: String) {
+    Standard("Standard (48 kbps)", "Clear speech with the least bandwidth."),
+    High("High (96 kbps)", "Transparent voice. Recommended."),
+    Music("Music (128 kbps)", "For instruments and music: highest bitrate, never gates silence."),
+}
+
+/**
+ * Settings > Voice & video as the section shows it: what applies on a phone (no push to talk, no
+ * device pickers: Android routes audio, and the call's output button picks the speaker).
+ * [level] is the mic's level now, 0..100, or null outside a call; [sending] is its gate's state.
+ */
+data class VoiceSettingsModel(
+    val noiseSuppression: Boolean = true,
+    val echoCancellation: Boolean = true,
+    val autoGain: Boolean = true,
+    val sensitivity: Int = 0,
+    val inputVolume: Int = 100,
+    val outputVolume: Int = 100,
+    val micQuality: MicQualityChoice = MicQualityChoice.High,
+    val dataSaver: Boolean = false,
+    val level: Float? = null,
+    /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
+    val sending: Boolean = false,
+)
+
+class VoiceSettingsActions(
+    val onNoiseSuppression: (Boolean) -> Unit = {},
+    val onEchoCancellation: (Boolean) -> Unit = {},
+    val onAutoGain: (Boolean) -> Unit = {},
+    val onSensitivity: (Int) -> Unit = {},
+    val onInputVolume: (Int) -> Unit = {},
+    val onOutputVolume: (Int) -> Unit = {},
+    val onMicQuality: (MicQualityChoice) -> Unit = {},
+    val onDataSaver: (Boolean) -> Unit = {},
+)
+
+/** The voice section's texts, shared with the tests. */
+object VoiceSettingsText {
+    const val PROCESSING = "Voice processing"
+    const val NOISE = "Noise suppression"
+    const val NOISE_DESCRIPTION = "Filters out steady background noise."
+    const val ECHO = "Echo cancellation"
+    const val ECHO_DESCRIPTION = "Stops others hearing themselves through your speaker."
+    const val ECHO_OFF_WARNING = "With echo cancellation off, others may hear themselves when you're on speaker."
+    const val AUTO_GAIN = "Automatic gain control"
+    const val AUTO_GAIN_DESCRIPTION = "Keeps your voice at a steady volume."
+    const val SENSITIVITY = "Input sensitivity"
+    const val THRESHOLD = "Threshold"
+    const val SENSITIVITY_DESCRIPTION = "Your mic sends only while your voice is louder than this. At 0 it always sends."
+    const val NO_LEVEL = "Join a call to see your mic level."
+    const val VOLUME = "Volume"
+    const val INPUT_VOLUME = "Input volume"
+    const val OUTPUT_VOLUME = "Output volume"
+    const val QUALITY = "Microphone quality"
+    const val QUALITY_NOTE = "Applies the next time you join a call."
+    const val VIDEO = "Video"
+    const val DATA_SAVER = "Data saver on metered connections"
+    const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
+    const val SENDING = "Sending"
+    const val GATED = "Too quiet to send"
+
+    fun level(level: Int) = "Mic level $level"
+
+    fun sensitivityValue(value: Int) = if (value == 0) "Off" else value.toString()
+
+    fun percent(value: Int) = "$value%"
+}
 
 // ----- sessions ------------------------------------------------------------------------------------
 

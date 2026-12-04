@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import io.livekit.android.room.track.TrackException
 import uniffi.semaphore.MediaException
 import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.ScreenShareRequest
@@ -160,6 +161,148 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertEquals(2.0, mic.volume, 0.0001)
         assertEquals("screen-share volume is its own", 0.5, share.volume, 0.0001)
+    }
+
+    @Test
+    fun outputVolumeScalesEveryVoiceOnTopOfItsOwn() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setParticipantVolume("bob", 200u)
+        runCurrent()
+        val mic = gateway.subscribe("bob")
+        val share = gateway.subscribe("bob", screenShareAudio = true)
+        val carol = gateway.subscribe("carol")
+        runCurrent()
+
+        engine.setMediaSettings(MediaSettings(outputVolume = 50))
+        runCurrent()
+        assertEquals("live, on the tracks there are", 1.0, mic.volume, 0.0001)
+        assertEquals(0.5, share.volume, 0.0001)
+        assertEquals(0.5, carol.volume, 0.0001)
+
+        val late = gateway.subscribe("dave")
+        runCurrent()
+        assertEquals("and on a track that comes later", 0.5, late.volume, 0.0001)
+
+        engine.setMediaSettings(MediaSettings(outputVolume = 400))
+        runCurrent()
+        assertEquals("clamped to 200%", 4.0, mic.volume, 0.0001)
+    }
+
+    @Test
+    fun settingsReachTheRoomAtOnceAndOnEveryJoin() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        val chosen = MediaSettings(noiseSuppression = false, sensitivity = 20, micPreset = MicPreset.Music)
+        engine.setMediaSettings(chosen)
+        runCurrent()
+        assertEquals("before any call", listOf(chosen), gateway.settings)
+
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+        assertEquals("again at the join", listOf(chosen, chosen), gateway.settings)
+        assertEquals("before the mic is published", listOf("settings", "settings", "mic on"), gateway.calls.take(3))
+
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("and at a rejoin", chosen, gateway.settings.last())
+        val rejoin = gateway.calls.drop(3)
+        assertTrue("the rejoin applies the settings before it publishes the mic: $rejoin",
+            rejoin.indexOf("settings") in 0 until rejoin.indexOf("mic on"))
+    }
+
+    @Test
+    fun aMicDroppedForItsSettingsComesBackThroughTheMuteRules() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+        gateway.calls.clear()
+
+        gateway.republishOnApply = true
+        engine.setMediaSettings(MediaSettings(echoCancellation = false))
+        runCurrent()
+        assertEquals("unmuted: published again", listOf("settings", "mic on"), gateway.calls)
+
+        engine.setMuted(true)
+        runCurrent()
+        gateway.calls.clear()
+        gateway.republishOnApply = true
+        engine.setMediaSettings(MediaSettings(echoCancellation = true))
+        runCurrent()
+        assertEquals("muted: it stays off", listOf("settings", "mic off"), gateway.calls)
+
+        gateway.calls.clear()
+        engine.setMediaSettings(MediaSettings(noiseSuppression = false))
+        runCurrent()
+        assertEquals("a live change touches no mic", listOf("settings"), gateway.calls)
+    }
+
+    @Test
+    fun aMicDroppedOutsideACallIsNotPublished() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        gateway.republishOnApply = true
+        engine.setMediaSettings(MediaSettings(echoCancellation = false))
+        runCurrent()
+        assertEquals(listOf("settings"), gateway.calls)
+    }
+
+    @Test
+    fun dataSaverResizesALiveCameraWhenTheNetworkTurnsMetered() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.setMediaSettings(MediaSettings(dataSaver = true))
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        runCurrent()
+        assertEquals(listOf(true), gateway.cameras)
+
+        gateway.emit(RoomGateway.Event.MeteredChanged(true))
+        runCurrent()
+        assertEquals("the gateway sizes it again for the network", listOf(true, true), gateway.cameras)
+
+        engine.setCamera(false)
+        runCurrent()
+        gateway.emit(RoomGateway.Event.MeteredChanged(false))
+        runCurrent()
+        assertEquals("a camera that is off is left alone", listOf(true, true, false), gateway.cameras)
+    }
+
+    @Test
+    fun withoutDataSaverTheNetworkLeavesTheCameraAlone() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        runCurrent()
+        gateway.emit(RoomGateway.Event.MeteredChanged(true))
+        runCurrent()
+        assertEquals(listOf(true), gateway.cameras)
+    }
+
+    @Test
+    fun onlyAnUnrejectedNativeFailureIsWorthARepublish() {
+        assertTrue(republishFor(TrackException.MediaException("Failed to apply audio processing options (ERROR)")))
+        assertFalse(
+            "the platform can't switch it: a new track would be the same",
+            republishFor(TrackException.MediaException("Failed to apply audio processing options (REJECTED_PLATFORM_UNAVAILABLE)")),
+        )
+        assertFalse(republishFor(TrackException.MediaException("Failed to apply audio processing options (REJECTED_INVALID_COMBINATION)")))
+        assertFalse(
+            "a disposed track belongs to a room that is gone",
+            republishFor(TrackException.InvalidTrackStateException("Cannot apply options to a disposed track")),
+        )
+        assertFalse(republishFor(IllegalStateException("anything else")))
     }
 
     @Test

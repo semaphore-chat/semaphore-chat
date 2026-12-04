@@ -12,6 +12,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
@@ -180,5 +184,73 @@ class SettingsScreensTest {
         assertEquals(1, signOut)
         rule.onNodeWithTag(LoungeTags.SETTINGS).performClick()
         assertEquals(1, settings)
+    }
+
+    // ----- voice & video ---------------------------------------------------------------------------
+
+    @Test
+    fun voiceSwitchesRadiosAndSlidersReportTheirChange() {
+        val changes = mutableListOf<String>()
+        val actions = VoiceSettingsActions(
+            onNoiseSuppression = { changes += "noise $it" },
+            onEchoCancellation = { changes += "echo $it" },
+            onAutoGain = { changes += "gain $it" },
+            onSensitivity = { changes += "sensitivity $it" },
+            onInputVolume = { changes += "input $it" },
+            onOutputVolume = { changes += "output $it" },
+            onMicQuality = { changes += "quality $it" },
+            onDataSaver = { changes += "saver $it" },
+        )
+        themed { VoiceSettingsScreen(VoiceSettingsModel(), actions, onBack = {}) }
+        rule.onNodeWithText(VoiceSettingsText.NOISE).performScrollTo().performClick()
+        rule.onNodeWithText(VoiceSettingsText.ECHO).performScrollTo().performClick()
+        rule.onNodeWithText(VoiceSettingsText.AUTO_GAIN).performScrollTo().performClick()
+        rule.onNodeWithContentDescription(VoiceSettingsText.THRESHOLD).performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(41.6f) }
+        rule.onNodeWithContentDescription(VoiceSettingsText.INPUT_VOLUME).performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(150f) }
+        rule.onNodeWithContentDescription(VoiceSettingsText.OUTPUT_VOLUME).performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
+        rule.onNodeWithText(MicQualityChoice.Music.label).performScrollTo().performClick()
+        rule.onNodeWithText(VoiceSettingsText.DATA_SAVER).performScrollTo().performClick()
+        assertEquals(
+            listOf(
+                "noise false", "echo false", "gain false", "sensitivity 42", "input 150", "output 30",
+                "quality Music", "saver true",
+            ),
+            changes,
+        )
+    }
+
+    @Test
+    fun noEchoWarningWhileItIsOn() {
+        themed { VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(), onBack = {}) }
+        rule.onAllNodesWithText(VoiceSettingsText.ECHO_OFF_WARNING).assertCountEquals(0)
+    }
+
+    @Test
+    fun theEchoWarningShowsWhileItIsOff() {
+        themed { VoiceSettingsScreen(VoiceSettingsModel(echoCancellation = false), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithTag(VoiceSettingsTags.ECHO_WARNING).assertExists()
+    }
+
+    @Test
+    fun outsideACallTheMeterSaysToJoinOne() {
+        themed { VoiceSettingsScreen(VoiceSettingsModel(level = null), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithText(VoiceSettingsText.NO_LEVEL).assertExists()
+    }
+
+    @Test
+    fun theMeterFollowsTheGateNotTheLevel() {
+        // Threshold 30, level 27: under the threshold, but the gate is held open (27 > 30 - 5).
+        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 27, Sending")
+        rule.onNodeWithText(VoiceSettingsText.SENDING, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun theMeterSaysWhenTheMicIsTooQuiet() {
+        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 31f, sending = false), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 31, Too quiet to send")
     }
 }

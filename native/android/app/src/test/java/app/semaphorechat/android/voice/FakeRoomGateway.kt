@@ -26,6 +26,15 @@ class FakeRoomGateway : RoomGateway {
     /** Every [setCameraEnabled] call, in order. */
     val cameras = mutableListOf<Boolean>()
 
+    /** Every [applySettings] call, in order. */
+    val settings = mutableListOf<MediaSettings>()
+
+    /** [applySettings] and [setMicrophoneEnabled] calls in one order: "settings", "mic on", "mic off". */
+    val calls = mutableListOf<String>()
+
+    /** The next [applySettings] reports the mic unpublished for a republish, as the gateway's fallback. */
+    var republishOnApply = false
+
     /** Why the camera cannot be used, as [cameraUnavailable] answers; null when it can. */
     var cameraUnavailable: String? = null
 
@@ -229,6 +238,12 @@ class FakeRoomGateway : RoomGateway {
         emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
     }
 
+    override suspend fun applySettings(settings: MediaSettings): Boolean {
+        this.settings += settings
+        calls += "settings"
+        return republishOnApply.also { republishOnApply = false }
+    }
+
     override fun cameraUnavailable(): String? = cameraUnavailable
 
     override fun screenShareUnavailable(): String? = if (shareConsent) null else "screen share (no consent)"
@@ -284,6 +299,7 @@ class FakeRoomGateway : RoomGateway {
             throw IllegalStateException("the mic refused")
         }
         mic += on
+        calls += if (on) "mic on" else "mic off"
     }
 
     override fun snapshot() = RoomGateway.Snapshot(

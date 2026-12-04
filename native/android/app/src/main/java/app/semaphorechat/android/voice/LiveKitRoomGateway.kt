@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.util.Log
 import android.util.DisplayMetrics
 import android.view.Display
 import app.semaphorechat.android.kit.voice.VideoSurface
@@ -15,6 +19,7 @@ import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
@@ -23,9 +28,14 @@ import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalAudioTrack
+import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalScreencastVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.TrackException
 import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
@@ -59,10 +69,20 @@ class LiveKitRoomGateway(
     private val shareNotification: () -> Pair<Int, Notification>? = { null },
 ) : RoomGateway {
     private val appContext = context.applicationContext
+
+    /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
+    private val mic = MicProcessor()
+
+    /** Settings > Voice & video, as last applied. */
+    @Volatile private var settings = MediaSettings()
+
     private val room = LiveKit.create(
         appContext,
         overrides = LiveKitOverrides(
-            audioOptions = AudioOptions(audioOutputType = AudioType.CallAudioType()),
+            audioOptions = AudioOptions(
+                audioOutputType = AudioType.CallAudioType(),
+                audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
+            ),
         ),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
@@ -99,9 +119,11 @@ class LiveKitRoomGateway(
         scope.launch {
             room.events.collect { onEvent(it) }
         }
+        watchMetered()
     }
 
     override suspend fun connect(url: String, token: String) {
+        mic.newCall()
         room.connect(url, token)
         // The permission event may have arrived during the connect handshake; read it again.
         val canPublish = room.localParticipant.permissions?.canPublish == true
@@ -116,8 +138,82 @@ class LiveKitRoomGateway(
         room.localParticipant.setMicrophoneEnabled(on)
     }
 
+    /**
+     * With data saver on and the phone on mobile data, the camera goes out at 360p and 15 fps in
+     * one layer; otherwise at the SDK's default. Turning the camera off keeps its track (muted),
+     * so a track captured at the other size is unpublished first and the SDK makes a new one.
+     */
     override suspend fun setCameraEnabled(on: Boolean) {
-        room.localParticipant.setCameraEnabled(on)
+        val local = room.localParticipant
+        if (on) {
+            val profile = CameraProfile.of(settings, metered())
+            val defaults = LocalVideoTrackOptions()
+            val capture = profile?.let { VideoCaptureParameter(it.width, it.height, it.fps) } ?: defaults.captureParams
+            local.videoTrackCaptureDefaults = defaults.copy(captureParams = capture)
+            local.videoTrackPublishDefaults = profile
+                ?.let { VideoTrackPublishDefaults(videoEncoding = VideoEncoding(it.bitrate, it.fps), simulcast = false) }
+                ?: VideoTrackPublishDefaults()
+            val existing = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+            if (existing != null && existing.options.captureParams != capture) {
+                local.unpublishTrack(existing)
+                runCatching { existing.dispose() }
+            }
+        }
+        local.setCameraEnabled(on)
+    }
+
+    private fun metered(): Boolean =
+        appContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
+
+    /**
+     * The mic's processing switches go on the track there is through the SDK's `applyOptions`
+     * (WebRTC's `setAudioProcessingOptions`), live; if that fails, the mic is published again
+     * with them. Its encoding is the next publish's, as on the web and desktop.
+     */
+    override suspend fun applySettings(settings: MediaSettings): Boolean {
+        val wanted = settings.clamped()
+        this.settings = wanted
+        mic.update(wanted.inputVolume, wanted.sensitivity)
+        val local = room.localParticipant
+        val options = audioOptions(wanted)
+        local.audioTrackCaptureDefaults = options
+        local.audioTrackPublishDefaults = AudioTrackPublishDefaults(
+            audioBitrate = wanted.micPreset.bitrate,
+            dtx = wanted.micPreset.dtx,
+        )
+        val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return false
+        val track = publication.track as? LocalAudioTrack ?: return false
+        if (track.options == options) return false
+        val failure = track.applyOptions(options).exceptionOrNull() ?: return false
+        if (!republishFor(failure)) {
+            Log.w(TAG, "the mic's processing did not apply live; it applies at the next join", failure)
+            return false
+        }
+        Log.w(TAG, "the mic's processing did not apply live; unpublishing it to publish it again", failure)
+        local.unpublishTrack(track)
+        return true
+    }
+
+    /** The mic's level and whether its gate is sending, or null when no audio is being captured. */
+    fun micState(): MicState? = mic.state()
+
+    /**
+     * Tells the engine when the network turns metered or unmetered (Wi-Fi to mobile data, a
+     * hotspot), so a camera under data saver can change its size mid-call. Registered for the
+     * gateway's life, which is the process's.
+     */
+    private fun watchMetered() {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val last = AtomicReference<Boolean?>(null)
+        runCatching {
+            connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    val before = last.getAndSet(metered)
+                    if (before != null && before != metered) send(RoomGateway.Event.MeteredChanged(metered))
+                }
+            })
+        }.onFailure { Log.w(TAG, "network changes are not watched; data saver applies when the camera turns on", it) }
     }
 
     override fun cameraUnavailable(): String? {
@@ -422,6 +518,25 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
         track.getAndSet(null)?.let(disposeTrack)
     }
 }
+
+/**
+ * Whether a failed live change of the mic's processing is worth a republish: only a native
+ * failure (`MediaException`) that WebRTC did not reject as such. A `REJECTED_*` result (the
+ * platform can't switch it, or an invalid combination) would come back the same on a new track
+ * from the same audio device, and a disposed track (`InvalidTrackStateException`) belongs to a
+ * room that is gone.
+ */
+internal fun republishFor(failure: Throwable): Boolean =
+    failure is TrackException.MediaException && failure.message?.contains("REJECTED_") != true
+
+/** The SDK's capture options for these settings; the high-pass filter and typing detection stay on. */
+internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(
+    noiseSuppression = settings.noiseSuppression,
+    echoCancellation = settings.echoCancellation,
+    autoGainControl = settings.autoGain,
+)
+
+private const val TAG = "LiveKitRoomGateway"
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT

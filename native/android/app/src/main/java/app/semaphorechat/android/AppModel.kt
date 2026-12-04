@@ -84,6 +84,8 @@ class AppModel(
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
     /** The call's state and controls over core, when the app has a voice engine. */
     val voice: VoiceStore? = null,
+    /** Settings > Voice & video, kept on this phone; null without a voice engine. */
+    val voiceSettings: VoiceSettingsStore? = null,
     /** The DM call ringing in the app ([IncomingCallController.ring]), for the in-app prompt. */
     val ringing: StateFlow<Ring?> = MutableStateFlow(null),
 ) {

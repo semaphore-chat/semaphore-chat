@@ -259,6 +259,8 @@ object SemaphoreHost {
             CallNotification.SHARE_NOTIFICATION_ID to CallNotification.buildShare(app)
         }
         val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
+        // A device preference: read before core starts, so the first call already has it.
+        val voiceSettings = VoiceSettingsStore(PrefsVoiceSettingsStorage(app), engine::setMediaSettings, gateway::micState)
         val started = start(
             MobileConfig(
                 dataDir = File(base, "core").path,
@@ -330,6 +332,7 @@ object SemaphoreHost {
             onSignedIn = { PushController.refresh(app) },
             onSignedOut = { PushController.sessionEnded(app) },
             voice = voice,
+            voiceSettings = voiceSettings,
             ringing = incoming.ring,
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
