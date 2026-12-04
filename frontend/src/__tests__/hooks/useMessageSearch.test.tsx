@@ -54,9 +54,20 @@ describe('useMessageSearch', () => {
   });
 
   it('asks nothing until there is text', async () => {
-    const { rerender } = renderSearch(SearchScope.Channel, '   ');
+    const queryClient = createTestQueryClient();
+    const { rerender } = renderHook(
+      ({ query }: { query: string }) =>
+        useMessageSearch({ channelId: 'ch-1', communityId: 'c-1', query, scope: SearchScope.Channel }),
+      // `initialProps` changes only through the rerender below.
+      { wrapper: createTestWrapper({ queryClient }), initialProps: { query: '' } },
+    );
+    // The fetch (had there been one) would start before this settles: the queries, enabled or not, are idle after it.
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    rerender({ query: '   ' });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(requested).toEqual([]);
-    rerender();
-    expect(requested).toEqual([]);
+    // The control: the endpoints do record a request once there is text, so the empty list above is not a dead handler.
+    rerender({ query: 'deploy' });
+    await waitFor(() => expect(requested).toEqual(['channel:/api/messages/search/channel/ch-1|q=deploy|limit=20']));
   });
 });

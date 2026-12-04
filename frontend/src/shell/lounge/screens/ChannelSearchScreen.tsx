@@ -7,7 +7,7 @@
  * pin does. The settled query and scope live in `?q=` and `?scope=` (replace), so Back from the jump restores them.
  */
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -32,7 +32,6 @@ import { useDebounce } from '../../../hooks/useDebounce';
 import { SearchScope, useMessageSearch, type SearchResult } from '../../../hooks/useMessageSearch';
 import { formatMessageTime } from '../../../utils/messageTime';
 import { pinnedJumpTarget } from '../../../data/chat/usePinnedList';
-import { previousPathname } from '../../routeMemory';
 import { useLoungeLinks } from '../links';
 import type { LoungeParams, ThreeIslandsScreen } from '../screen';
 import { resultText, SEARCH_DEBOUNCE_MS } from './chat/SearchPanel';
@@ -41,6 +40,15 @@ const SCOPE_TABS = [
   { id: SearchScope.Channel, label: 'This channel' },
   { id: SearchScope.Community, label: 'All channels' },
 ];
+
+/**
+ * The history entry a search was opened into from its chat: Back then steps back to it, as a thread's
+ * `ThreadEntryState` does. Opened any other way (a pasted link, or a result's round trip whose entry sits ahead in
+ * history) Back replaces this entry with the chat instead.
+ */
+export interface SearchEntryState {
+  searchFrom?: string;
+}
 
 /** The matching parts of `text` in the accent ink: the search's own highlight. */
 function MatchText({ text, query }: { text: string; query: string }): JSX.Element {
@@ -116,6 +124,7 @@ export function ChannelSearchBody({ params }: { params: LoungeParams }): JSX.Ele
   const communityId = params.communityId ?? '';
   const channelId = params.channelId ?? '';
   const navigate = useNavigate();
+  const location = useLocation();
   const links = useLoungeLinks();
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
@@ -148,8 +157,9 @@ export function ChannelSearchBody({ params }: { params: LoungeParams }): JSX.Ele
     else next.set('q', q);
     if (scope === SearchScope.Channel) next.delete('scope');
     else next.set('scope', scope);
-    setSearchParams(next, { replace: true });
-  }, [debounced, scope, searchParams, setSearchParams]);
+    // The entry's state (where the search was opened from) outlives its text: the replace keeps it.
+    setSearchParams(next, { replace: true, state: location.state });
+  }, [debounced, scope, searchParams, setSearchParams, location.state]);
 
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const rows = useRef(new Map<string, HTMLElement>());
@@ -169,7 +179,9 @@ export function ChannelSearchBody({ params }: { params: LoungeParams }): JSX.Ele
 
   const backLabel = channel?.name ? `Back to #${channel.name}` : 'Back to the channel';
   const back = () => {
-    if (previousPathname() === chatPath) void navigate(-1);
+    // Opened from the chat, this entry sits after the chat's: step back to it. Otherwise the entry behind this one is
+    // not the chat (a pasted link, or a result's round trip), so replace this entry with the chat instead.
+    if ((location.state as SearchEntryState | null)?.searchFrom === chatPath) void navigate(-1);
     else void navigate(chatPath, { replace: true });
   };
   const choose = (result: SearchResult) => {

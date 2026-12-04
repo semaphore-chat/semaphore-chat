@@ -53,6 +53,7 @@ import { getFileUrl } from '../../../../utils/fileHelpers';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { previousPathname } from '../../../routeMemory';
 import { noteVoiceChannels } from '../../../voiceChannelMemory';
+import type { SearchEntryState } from '../ChannelSearchScreen';
 import { useLoungeLinks } from '../../links';
 import { useScreenChrome, type LoungeScreenProps } from '../../screen';
 import { ChatHeader } from './ChatHeader';
@@ -416,7 +417,10 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   const moreRef = useRef<HTMLButtonElement>(null);
   const openSearch = useCallback(() => {
     if (range === 'phone') {
-      navigate(`/community/${communityId}/channel/${channelId}/search`);
+      // The search's own entry, after this chat's: its Back steps back here (as a thread's).
+      navigate(`/community/${communityId}/channel/${channelId}/search`, {
+        state: { searchFrom: chatPath } satisfies SearchEntryState,
+      });
       return;
     }
     setPinnedOpen(false);
@@ -429,7 +433,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
     search.setOpen(true);
     // A thread in the panel would hide the search: it closes first, and the panel takes focus as it shows.
     closeThreadForOther();
-  }, [range, navigate, communityId, channelId, search, closeThreadForOther]);
+  }, [range, navigate, communityId, channelId, chatPath, search, closeThreadForOther]);
   const closeSearch = useCallback(() => {
     search.setOpen(false);
     // The More button it was opened from (a jump closes the panel itself, with the focus its own case takes).

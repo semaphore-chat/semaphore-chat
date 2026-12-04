@@ -6,7 +6,8 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { HashRouter, useLocation } from 'react-router-dom';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 import { AllCommunitiesSheet, type AllCommunitiesSheetProps } from '../../../shell/lounge/pieces/AllCommunitiesSheet';
 import { stateLine } from '../../../shell/lounge/pieces/communitiesModel';
@@ -48,6 +49,11 @@ function renderSheet(props: Partial<Props> = {}) {
 
 const dialog = () => screen.getByRole('dialog', { name: 'All communities' });
 
+/** The router's path, as a hash link's click makes it. */
+function Where(): React.JSX.Element {
+  return <output data-testid="where">{useLocation().pathname}</output>;
+}
+
 describe('AllCommunitiesSheet (the view)', () => {
   it('heads the list with the instance and who you are there', async () => {
     renderSheet();
@@ -86,7 +92,7 @@ describe('AllCommunitiesSheet (the view)', () => {
     const field = await screen.findByRole('searchbox', { name: 'Find a community' });
     await user.type(field, 'lan');
     const links = within(dialog()).getAllByRole('link');
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(['#/community/c-4', '#/community/create']);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['#/community/c-4', '#/communities', '#/community/create']);
   });
 
   it('a filter that matches nothing says so', async () => {
@@ -185,6 +191,35 @@ describe('AllCommunitiesSheet (the view)', () => {
     const { user } = renderSheet({ onActivate });
     await user.click(await screen.findByRole('link', { name: /^Lumen Studio/ }));
     expect(onActivate).toHaveBeenCalledWith('c-3');
+  });
+
+  it('the Browse communities row at the bottom of the list leads to /communities', async () => {
+    window.history.replaceState(null, '', '#/');
+    const all: Props = {
+      open: true,
+      onClose: () => undefined,
+      instanceName: 'moss.social',
+      username: 'alexk',
+      communities: sampleCommunities(5, MOCKUP_STATES),
+      currentId: 'c-1',
+      canCreate: true,
+      useLoad: fixedLoad('ready'),
+      showSettings: true,
+      onSignOut: () => undefined,
+    };
+    const { user } = renderWithKit(
+      <HashRouter>
+        <Harness {...all} />
+        <Where />
+      </HashRouter>,
+    );
+    const link = await screen.findByRole('link', { name: 'Browse communities' });
+    // After the communities and before Create and the phone's foot: at the bottom of the list.
+    const links = within(dialog()).getAllByRole('link');
+    expect(links[all.communities.length]).toBe(link);
+    expect(link).toHaveAttribute('href', '#/communities');
+    await user.click(link);
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/communities'));
   });
 
   it('Escape asks to close', async () => {
