@@ -8403,6 +8403,7 @@ dependencies = [
  "semaphore-core",
  "semaphore-fake-server",
  "semaphore-ffi",
+ "semaphore-mobile",
  "semaphore-net",
  "serde_json",
  "thiserror 2.0.21",

@@ -4,7 +4,8 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    PrivacyView, Rgb, SessionRow, SessionsView, ThemeIntensity, ThemeMode,
+    PendingOff, PrivacyView, RemoteContentSave, Rgb, SessionRow, SessionsView, ThemeIntensity,
+    ThemeMode,
 };
 
 #[uniffi::remote(Record)]
@@ -108,6 +109,41 @@ pub struct PrivacyView {
     pub saving: bool,
     pub save_failed: bool,
     pub held_off: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum RemoteContentSave {
+    Server,
+    Device,
+    Unknown,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PendingOff {
+    Wait,
+    Resend,
+    Done,
+}
+
+/// `semaphore_core::model::remote_content_allowed`: whether pictures from other sites may load
+/// now. `local` is the device's own switch (used only on a server older than the setting) and
+/// `pending_off` whether a refused "off" for this server and user waits on the device.
+#[uniffi::export]
+pub fn remote_content_allowed(view: AppearanceView, local: bool, pending_off: bool) -> bool {
+    semaphore_core::model::remote_content_allowed(&view, local, pending_off)
+}
+
+/// `semaphore_core::model::remote_content_save`: where a move of the switch is saved.
+#[uniffi::export]
+pub fn remote_content_save(view: AppearanceView) -> RemoteContentSave {
+    semaphore_core::model::remote_content_save(&view)
+}
+
+/// `semaphore_core::model::pending_off_step`: what to do about a refused "off" kept on the
+/// device, once per session (`resent`: it was already saved again this session).
+#[uniffi::export]
+pub fn pending_off_step(view: PrivacyView, resent: bool) -> PendingOff {
+    semaphore_core::model::pending_off_step(&view, resent)
 }
 
 /// `semaphore_core::commands::account::SESSIONS_STALE_MS`.

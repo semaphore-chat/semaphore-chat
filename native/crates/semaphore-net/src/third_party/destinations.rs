@@ -86,8 +86,9 @@ pub enum Destinations {
     /// listens on 127.0.0.1. Set from `AppConfig::media_allow_private`, which only the rig sets:
     /// no setting or environment variable reaches it.
     AlsoPrivate,
-    /// Public addresses and these: the unit tests' local servers.
-    #[cfg(test)]
+    /// Public addresses and these: the unit tests' local servers (this crate's, and desktop's
+    /// through the `test-support` feature).
+    #[cfg(any(test, feature = "test-support"))]
     PublicAnd(Vec<IpAddr>),
 }
 
@@ -96,7 +97,7 @@ impl Destinations {
         match self {
             Self::PublicOnly => is_public(ip),
             Self::AlsoPrivate => true,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::PublicAnd(extra) => is_public(ip) || extra.contains(&ip),
         }
     }

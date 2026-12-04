@@ -22,7 +22,17 @@
 //!   dialog, so nothing is saved, or shown, on the machine running them.
 
 pub mod budget;
-pub mod destinations;
+
+// The fetcher for pictures from other sites, its destination guard and its caps are shared with
+// the mobile hosts (`semaphore_net::third_party`); the store and the one entry point stay here.
+pub use semaphore_net::third_party::{
+    FetchReport, GIF_MAX_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_REDIRECTS, PREVIEW_TIMEOUT,
+    PreviewFetcher, ThirdPartyKind, destinations, fetchable, fetchable_url,
+};
+const _: () = assert!(
+    GIF_MAX_BYTES <= MAX_IMAGE_BYTES,
+    "a GIF fetched must be decodable"
+);
 
 use crate::runtime::Exec;
 use gpui_kit::{AssetSource, Resource, SharedString};
@@ -33,9 +43,10 @@ use semaphore_ui::messages::{MediaRef, MediaSource};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+// The fetcher's tests below count requests.
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Encoded bytes kept, across every kind of file.
 pub const STORE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
@@ -311,31 +322,6 @@ fn file_path(file_id: &str, thumbnail: bool) -> String {
     )
 }
 
-/// A picture from another site: which cap it fetches under and where the store keeps it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThirdPartyKind {
-    /// A link preview's picture.
-    LinkImage,
-    /// A GIF from the GIF service: a GIF message's picture or a picker preview.
-    Gif,
-}
-
-impl ThirdPartyKind {
-    fn folder(self) -> &'static str {
-        match self {
-            Self::LinkImage => "link",
-            Self::Gif => "gif",
-        }
-    }
-
-    fn max_bytes(self) -> usize {
-        match self {
-            Self::LinkImage => PREVIEW_MAX_BYTES,
-            Self::Gif => GIF_MAX_BYTES,
-        }
-    }
-}
-
 fn third_party_path(kind: ThirdPartyKind, url: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -351,36 +337,6 @@ fn is_third_party_path(path: &str) -> bool {
                 .and_then(|rest| rest.strip_prefix(kind.folder()))
                 .is_some_and(|rest| rest.starts_with('/'))
         })
-}
-
-/// Top-level names that can never resolve (RFC 2606 / 6761): asking for one would only send a
-/// DNS query out for nothing (the showcase scenario's GIFs live on `media.gifs.example`).
-const NEVER_RESOLVES: [&str; 3] = ["example", "invalid", "test"];
-
-/// Whether `url` is one a third-party fetch may ask for at all: http or https, to a host that
-/// can exist.
-fn fetchable_url(url: &reqwest::Url) -> bool {
-    if !matches!(url.scheme(), "http" | "https") {
-        return false;
-    }
-    // `domain` is `None` for an IP address, which is fine as it is.
-    match url.domain() {
-        Some(domain) => {
-            let last = domain
-                .trim_end_matches('.')
-                .rsplit('.')
-                .next()
-                .unwrap_or("");
-            !NEVER_RESOLVES
-                .iter()
-                .any(|reserved| last.eq_ignore_ascii_case(reserved))
-        }
-        None => url.host_str().is_some(),
-    }
-}
-
-fn fetchable(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|url| fetchable_url(&url))
 }
 
 /// THE entry point for pictures from other sites. While the setting is off it answers `Missing`
@@ -443,230 +399,6 @@ pub fn set_third_party(previews: &PreviewFetcher, store: &FileStore, on: bool) {
 
 fn resource(path: String) -> MediaRef {
     MediaRef::Resource(Resource::Embedded(path.into()))
-}
-
-/// Third-party images for link previews: fetched only when allowed, and then only images, over
-/// http or https, a few redirects deep, with a byte cap and a deadline, and with nothing of the
-/// session (no cookies, no auth, a generic user agent).
-pub struct PreviewFetcher {
-    /// The settings' link preview images switch, as it is now.
-    allowed: std::sync::atomic::AtomicBool,
-    pub requests: AtomicUsize,
-    client: OnceLock<Option<reqwest::Client>>,
-    /// Where it may connect: public addresses only, but in the rig ([`destinations`]).
-    destinations: destinations::Destinations,
-}
-
-/// What a preview fetch may take.
-pub const PREVIEW_MAX_BYTES: usize = 5 * 1024 * 1024;
-/// What a GIF fetch may take: 16 MiB, the most the store decodes at all ([`MAX_IMAGE_BYTES`]).
-/// GIF files are far bigger than link-preview pictures for what they show, and the GIF service's
-/// full-size renditions often pass 5 MiB; past 16 MiB the frame budget would show only the first
-/// frame of almost any of them anyway.
-pub const GIF_MAX_BYTES: usize = 16 * 1024 * 1024;
-const _: () = assert!(
-    GIF_MAX_BYTES <= MAX_IMAGE_BYTES,
-    "a GIF fetched must be decodable"
-);
-pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(10);
-pub const PREVIEW_MAX_REDIRECTS: usize = 3;
-
-impl PreviewFetcher {
-    /// A fetcher that reaches public addresses only.
-    pub fn new(allowed: bool) -> Self {
-        Self::with_destinations(allowed, destinations::Destinations::PublicOnly)
-    }
-
-    /// A fetcher with its own destination rule: `AlsoPrivate` only for the rig
-    /// (`AppConfig::media_allow_private`).
-    pub fn with_destinations(allowed: bool, destinations: destinations::Destinations) -> Self {
-        Self {
-            allowed: std::sync::atomic::AtomicBool::new(allowed),
-            requests: AtomicUsize::new(0),
-            client: OnceLock::new(),
-            destinations,
-        }
-    }
-
-    pub fn allowed(&self) -> bool {
-        self.allowed.load(Ordering::Relaxed)
-    }
-
-    /// The switch changed: images load (or stop loading) from the next preview drawn.
-    pub fn set_allowed(&self, allowed: bool) {
-        self.allowed.store(allowed, Ordering::Relaxed);
-    }
-
-    fn client(&self) -> Option<reqwest::Client> {
-        self.client
-            .get_or_init(|| {
-                let tls = semaphore_net::tls_client_config().ok()?;
-                let destinations = self.destinations.clone();
-                reqwest::Client::builder()
-                    .tls_backend_preconfigured(rustls::ClientConfig::clone(&tls))
-                    .user_agent("Mozilla/5.0 (compatible; link preview)")
-                    // Names resolve to allowed addresses only, and reqwest connects to exactly
-                    // those. The environment's proxy is kept: through one, the proxy resolves
-                    // names, so only IP literals are filtered (by the checks on each URL).
-                    .dns_resolver(destinations::resolver(self.destinations.clone()))
-                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                        if !fetchable_url(attempt.url()) {
-                            attempt.error("a redirect left http(s) or went nowhere")
-                        } else if !destinations.allows_url(attempt.url()) {
-                            attempt.error("a redirect went to a private address")
-                        } else if attempt.previous().len() > PREVIEW_MAX_REDIRECTS {
-                            attempt.error("too many redirects")
-                        } else {
-                            attempt.follow()
-                        }
-                    }))
-                    .connect_timeout(PREVIEW_TIMEOUT)
-                    .timeout(PREVIEW_TIMEOUT)
-                    .build()
-                    .ok()
-            })
-            .clone()
-    }
-
-    /// A link preview's image at `url`, under [`PREVIEW_MAX_BYTES`].
-    pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, String> {
-        self.fetch_limited(url, PREVIEW_MAX_BYTES).await
-    }
-
-    /// The image at `url`, at most `max_bytes` (from Content-Length and while it streams), or why
-    /// not. Makes no request unless allowed and the URL is http(s).
-    pub async fn fetch_limited(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-        self.fetch_report(url, max_bytes).await.result
-    }
-
-    /// [`Self::fetch_limited`], with what a log line may say about it: the host, the status, the
-    /// content type and the byte count, never the URL's path or query.
-    pub async fn fetch_report(&self, url: &str, max_bytes: usize) -> FetchReport {
-        let mut report = FetchReport {
-            host: semaphore_core::text::gif::url_host(url),
-            ..FetchReport::default()
-        };
-        report.result = self.fetch_into(url, max_bytes, &mut report).await;
-        report
-    }
-
-    async fn fetch_into(
-        &self,
-        url: &str,
-        max_bytes: usize,
-        report: &mut FetchReport,
-    ) -> Result<Vec<u8>, String> {
-        if !self.allowed() {
-            return Err("link preview images are off".into());
-        }
-        let parsed = reqwest::Url::parse(url).map_err(|error| error.to_string())?;
-        if !fetchable_url(&parsed) || !self.destinations.allows_url(&parsed) {
-            return Err("not a URL this fetcher may ask for".into());
-        }
-        let client = self.client().ok_or("no HTTP client")?;
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        // `without_url`: reqwest's errors name the whole URL, query string included.
-        let response = client
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|error| error.without_url().to_string())?;
-        report.status = Some(response.status().as_u16());
-        let final_host = response.url().host_str().map(str::to_owned);
-        if final_host != report.host {
-            report.final_host = final_host;
-        }
-        report.content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(|value| value.trim().chars().take(64).collect());
-        if !response.status().is_success() {
-            return Err(format!("status {}", response.status()));
-        }
-        let is_image = report
-            .content_type
-            .as_deref()
-            .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"));
-        if !is_image {
-            return Err("not an image".into());
-        }
-        if let Some(length) = response.content_length()
-            && length > max_bytes as u64
-        {
-            report.bytes = Some(length);
-            return Err("too big".into());
-        }
-        let mut body = Vec::new();
-        let mut stream = response.bytes_stream();
-        use futures_util::StreamExt as _;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| error.without_url().to_string())?;
-            if body.len() + chunk.len() > max_bytes {
-                report.bytes = Some((body.len() + chunk.len()) as u64);
-                return Err("too big".into());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        report.bytes = Some(body.len() as u64);
-        Ok(body)
-    }
-}
-
-/// One third-party fetch, as far as it got: what its log line says, and its answer.
-#[derive(Debug)]
-pub struct FetchReport {
-    /// The asked URL's host, lower-case and without a port; never its path or query.
-    pub host: Option<String>,
-    /// Where redirects ended, when that's another host.
-    pub final_host: Option<String>,
-    pub status: Option<u16>,
-    /// At most 64 characters of it.
-    pub content_type: Option<String>,
-    /// The body's length, or as much of it as was seen before it went over the cap.
-    pub bytes: Option<u64>,
-    pub result: Result<Vec<u8>, String>,
-}
-
-impl Default for FetchReport {
-    fn default() -> Self {
-        Self {
-            host: None,
-            final_host: None,
-            status: None,
-            content_type: None,
-            bytes: None,
-            result: Err("not fetched".into()),
-        }
-    }
-}
-
-impl FetchReport {
-    /// The fetch's one log line: the host (never the URL), what came back and what the store did
-    /// with it (`outcome`, from [`Stored::label`], which carries a failed fetch's reason).
-    pub fn log_line(&self, kind: ThirdPartyKind, outcome: &str) -> String {
-        let mut line = format!(
-            "third-party {} from {}",
-            kind.folder(),
-            self.host.as_deref().unwrap_or("?")
-        );
-        if let Some(final_host) = &self.final_host {
-            line.push_str(&format!(" (redirected to {final_host})"));
-        }
-        match self.status {
-            Some(status) => line.push_str(&format!(": status {status}")),
-            None => line.push_str(": no response"),
-        }
-        line.push_str(&format!(
-            ", {}",
-            self.content_type.as_deref().unwrap_or("no content type")
-        ));
-        if let Some(bytes) = self.bytes {
-            line.push_str(&format!(", {bytes} bytes"));
-        }
-        line.push_str(&format!(", {outcome}"));
-        line
-    }
 }
 
 /// The list's `MediaSource` over the store: what's here is a resource GPUI decodes off the UI

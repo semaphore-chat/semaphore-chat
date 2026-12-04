@@ -11,6 +11,11 @@ publish.workspace = true
 # lib for the tests.
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+# `MobileHost::allow_private_media_for_tests`: the JVM and emulator tests only, never the shipped
+# library (scripts/android.sh checks its bindings).
+test-support = []
+
 [dependencies]
 semaphore-core.workspace = true
 semaphore-ffi = { path = "../semaphore-ffi" }
@@ -27,6 +32,8 @@ jni = { version = "0.22", default-features = false }
 android_logger = { version = "0.15", default-features = false }
 
 [dev-dependencies]
+# Its own tests reach the fake server on 127.0.0.1 through the test switch.
+semaphore-mobile = { path = ".", features = ["test-support"] }
 semaphore-fake-server = { path = "../semaphore-fake-server" }
 reqwest.workspace = true
 serde_json.workspace = true

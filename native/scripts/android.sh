@@ -112,11 +112,18 @@ echo "=== cargo ndk build (${abis[*]}, release)"
 # metadata out of the library's static symbol table, so this build keeps it: only debug
 # information is stripped. The copy that ships is stripped to its dynamic symbols below.
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
+# The emulator test build (android-device-test.sh sets SEMAPHORE_MOBILE_TEST_SUPPORT=1) adds the
+# tests' switch (`test-support`: allowPrivateMediaForTests); the APK that ships never has it.
+mobile_features=()
+if [ "${SEMAPHORE_MOBILE_TEST_SUPPORT:-}" = 1 ]; then
+  mobile_features=(--features test-support)
+  echo "android.sh: a test build (test-support), not for shipping"
+fi
 # Cleared first: a library left by a run for another ABI would otherwise ship in this APK too.
 rm -rf "$APP/build/rustJniLibs"
 cargo ndk "${targets[@]}" --platform 26 \
   -o "$APP/build/rustJniLibs" \
-  build --locked -p semaphore-mobile --release
+  build --locked -p semaphore-mobile --release "${mobile_features[@]}"
 
 rm -rf "$APP/build/generated/uniffi"
 echo "=== uniffi-bindgen (Kotlin)"
@@ -125,6 +132,15 @@ echo "=== uniffi-bindgen (Kotlin)"
 uniffi-bindgen generate --no-format --language kotlin \
   --out-dir "$APP/build/generated/uniffi" \
   --metadata-no-deps "$LIB"
+
+if [ "${SEMAPHORE_MOBILE_TEST_SUPPORT:-}" != 1 ]; then
+  echo "=== the tests' switch is not in the shipped library"
+  if grep -rq 'allowPrivateMediaForTests\|allow_private_media_for_tests' "$APP/build/generated/uniffi"; then
+    echo "android.sh: the shipped bindings name allowPrivateMediaForTests (test-support is on)" >&2
+    exit 1
+  fi
+  echo "allowPrivateMediaForTests: absent from the bindings"
+fi
 
 # What the app loads needs nothing beyond the exported dynamic symbols.
 ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -149,6 +165,11 @@ for abi in "${abis[@]}"; do
   grep -q ' T Java_app_semaphorechat_android_NativeLib_nativeInit$' <<<"$symbols" \
     || { echo "android.sh: the JNI entry point is missing from $shipped" >&2; exit 1; }
   echo "Java_app_semaphorechat_android_NativeLib_nativeInit: present"
+  if [ "${SEMAPHORE_MOBILE_TEST_SUPPORT:-}" != 1 ]; then
+    ! grep -q 'allow_private_media_for_tests' <<<"$symbols" \
+      || { echo "android.sh: $shipped exports the tests' switch" >&2; exit 1; }
+    echo "allow_private_media_for_tests: not exported"
+  fi
   # Every `external fun` the Kotlin bindings declare resolves in the shipped library.
   missing=0
   for name in $(grep -rhoE 'external fun [A-Za-z0-9_]+' "$APP/build/generated/uniffi" \
@@ -163,7 +184,9 @@ done
 echo "=== host build for the JVM test"
 # The same library for this machine, and the fake server it talks to.
 # Two builds: `--bin` would also limit semaphore-mobile to binaries, of which it has none.
-cargo build --locked -p semaphore-mobile --lib
+# With the tests' switch: the JVM tests call it straight through JNA,
+# since the bindings, made from the shipped library above, don't name it.
+cargo build --locked -p semaphore-mobile --lib --features test-support
 cargo build --locked -p semaphore-fake-server --bin fake-server
 [ -f /cache/target/debug/libsemaphore_mobile.so ] \
   || { echo "android.sh: no host libsemaphore_mobile.so" >&2; exit 1; }

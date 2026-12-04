@@ -252,7 +252,7 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
 emulator_pid=$!
 
 echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
-ANDROID_ABIS=x86_64 bash "$NATIVE_DIR/scripts/android.sh" --inner
+SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 bash "$NATIVE_DIR/scripts/android.sh" --inner
 
 echo "=== semaphore-fake-server on 127.0.0.1:$FAKE_PORT"
 /cache/target/debug/fake-server --scenario showcase --port "$FAKE_PORT" --bind 127.0.0.1 \

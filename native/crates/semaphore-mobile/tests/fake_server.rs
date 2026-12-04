@@ -11,8 +11,8 @@ use semaphore_core::{ConnectionState, CoreError, CoreEvent, NetworkState};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
 use semaphore_ffi::{CoreListener, SemaphoreCore, WallClock};
 use semaphore_mobile::{
-    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, decline_pushed_call,
-    start,
+    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, ThirdPartyError,
+    ThirdPartyKind, decline_pushed_call, start,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -846,5 +846,171 @@ fn a_probe_says_what_answered_at_the_address() {
         matches!(outcome, Ok(ProbeOutcome::TlsRefused { .. })),
         "{outcome:?}"
     );
+    app.host.shutdown();
+}
+
+// ----- pictures from other sites -----------------------------------------------------------------
+
+/// The fake server's stand-ins for a third-party site.
+fn fixture(server: &Server, name: &str) -> String {
+    format!("{}/__fixtures/{name}", server.url())
+}
+
+fn fixture_requests(server: &Server) -> usize {
+    server.answered("Fixture_image", 200)
+}
+
+/// Off from start, before and after sign-in, until the host turns it on: no request at all.
+#[test]
+fn pictures_from_other_sites_are_never_fetched_while_off() {
+    let server = Server::start();
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.allow_private_media_for_tests();
+    assert!(!app.host.third_party(), "off from start");
+    for kind in [ThirdPartyKind::LinkImage, ThirdPartyKind::Gif] {
+        let refused = block_on(app.host.third_party_image(fixture(&server, "a.png"), kind));
+        assert!(
+            matches!(refused, Err(ThirdPartyError::Refused { .. })),
+            "{refused:?}"
+        );
+    }
+    sign_in(&app, &server);
+    let refused = block_on(
+        app.host
+            .third_party_image(fixture(&server, "gif-1.gif"), ThirdPartyKind::Gif),
+    );
+    assert!(refused.is_err());
+    assert_eq!(fixture_requests(&server), 0, "nothing asked while off");
+
+    app.host.set_third_party(true);
+    let gif = block_on(
+        app.host
+            .third_party_image(fixture(&server, "gif-1.gif"), ThirdPartyKind::Gif),
+    )
+    .expect("fetched while on");
+    assert!(gif.starts_with(b"GIF8"), "the GIF's bytes");
+    assert_eq!(fixture_requests(&server), 1);
+
+    app.host.set_third_party(false);
+    assert!(
+        block_on(
+            app.host
+                .third_party_image(fixture(&server, "b.png"), ThirdPartyKind::LinkImage)
+        )
+        .is_err()
+    );
+    assert_eq!(fixture_requests(&server), 1, "nothing more once off again");
+    app.host.shutdown();
+}
+
+/// A picture server on 127.0.0.1 that holds its one answer until released: says when the request
+/// arrived, then answers with a small PNG.
+fn held_picture() -> (
+    String,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/held.png", listener.local_addr().unwrap());
+    let (arrived_tx, arrived) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buffer = [0u8; 4096];
+        let _ = stream.read(&mut buffer);
+        let _ = arrived_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        let body = b"\x89PNG\r\n\x1a\nheld";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body);
+    });
+    (url, arrived, release)
+}
+
+/// What a fetch in flight gets when `between` runs while its request is held at the server.
+fn held_fetch(between: impl FnOnce(&MobileHost)) -> Result<Vec<u8>, ThirdPartyError> {
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.allow_private_media_for_tests();
+    app.host.set_third_party(true);
+    let (url, arrived, release) = held_picture();
+    let landed = std::thread::scope(|scope| {
+        let host = app.host.clone();
+        let fetching =
+            scope.spawn(move || block_on(host.third_party_image(url, ThirdPartyKind::LinkImage)));
+        arrived
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the request reached the server");
+        between(&app.host);
+        release.send(()).unwrap();
+        fetching.join().unwrap()
+    });
+    app.host.shutdown();
+    landed
+}
+
+#[test]
+fn a_held_picture_arrives_while_the_setting_stays_on() {
+    let landed = held_fetch(|_| {});
+    assert!(landed.expect("fetched").starts_with(b"\x89PNG"));
+}
+
+/// Off while the fetch was on its way: the answer never reaches the host.
+#[test]
+fn an_answer_that_lands_after_off_is_refused() {
+    let landed = held_fetch(|host| host.set_third_party(false));
+    assert!(
+        matches!(landed, Err(ThirdPartyError::Refused { .. })),
+        "{landed:?}"
+    );
+}
+
+/// Off and on again while the fetch was on its way (an account switch): the answer asked for
+/// under the old setting is still refused, though the setting is on when it lands.
+#[test]
+fn an_answer_that_lands_after_off_and_on_again_is_refused() {
+    let landed = held_fetch(|host| {
+        host.set_third_party(false);
+        host.set_third_party(true);
+    });
+    assert!(
+        matches!(landed, Err(ThirdPartyError::Refused { .. })),
+        "{landed:?}"
+    );
+}
+
+/// Saying "on" again while on changes nothing: a fetch in flight still lands.
+#[test]
+fn saying_on_again_keeps_a_fetch_in_flight() {
+    let landed = held_fetch(|host| host.set_third_party(true));
+    assert!(landed.is_ok(), "{landed:?}");
+}
+
+/// Without the tests' own allowance, the fetcher reaches public addresses only: the fake server
+/// on 127.0.0.1 is never asked, even with the setting on.
+#[test]
+fn the_mobile_fetcher_reaches_public_addresses_only() {
+    let server = Server::start();
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.set_third_party(true);
+    for name in ["a.png", "gif-1.gif"] {
+        let refused = block_on(
+            app.host
+                .third_party_image(fixture(&server, name), ThirdPartyKind::LinkImage),
+        );
+        assert!(refused.is_err(), "{name}");
+    }
+    let not_http = block_on(
+        app.host
+            .third_party_image("file:///etc/hosts".into(), ThirdPartyKind::LinkImage),
+    );
+    assert!(not_http.is_err());
+    assert_eq!(fixture_requests(&server), 0);
     app.host.shutdown();
 }
