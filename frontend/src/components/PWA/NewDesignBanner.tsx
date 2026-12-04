@@ -78,7 +78,7 @@ export const NewDesignBanner: React.FC = () => {
           <Typography variant="body2" fontWeight={600}>
             Try the new design?
           </Typography>
-          <Typography variant="caption" color="text.secondary">
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
             A cleaner, denser look. You can switch back any time in Settings &gt; Appearance.
           </Typography>
         </Box>

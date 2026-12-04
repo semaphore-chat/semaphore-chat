@@ -22,9 +22,9 @@ export const BannerPhoneLight = edgeScreen(s, chatPath, {
 });
 BannerPhoneLight.meta = { viewports: ['phone'] };
 
-/** The narrowest phone: the buttons wrap under the text. */
-export const BannerPhone320 = edgeScreen(s, '/direct-messages', { overlay: banner });
-BannerPhone320.meta = { viewports: ['phone-short'] };
+/** The short phone viewport, over the Messages list and the bottom nav. */
+export const BannerPhoneShort = edgeScreen(s, '/direct-messages', { overlay: banner });
+BannerPhoneShort.meta = { viewports: ['phone-short'] };
 
 /** Tablet and desktop: bottom-left card in the sidebar column (desktop), beside the chat (tablet). */
 export const BannerWide = edgeScreen(s, chatPath, { overlay: banner });
