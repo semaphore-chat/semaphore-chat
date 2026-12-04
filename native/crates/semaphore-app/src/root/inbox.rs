@@ -1,10 +1,12 @@
-//! W2's wiring: DMs, friends, the notification centre, the channel level menu, notification
-//! settings, OS notifications and their sounds, the tray's count, deep links and idle.
+//! W2's wiring: DMs, the notification centre, the channel level menu, notification settings, OS
+//! notifications and their sounds, the tray's count, deep links and idle.
 //!
-//! - **Routes.** `Route::DirectMessages` and `Route::DirectMessage` get the `DmSidebar` in the
-//!   shell's route sidebar slot (the inbox's left island); a DM opens in the same
-//!   `ConversationPane` as a channel, in the centre, under a `DmHeader` (with search; pins and
-//!   custom emoji are channel things, and the pane offers neither without a community).
+//! - **Routes.** `Route::DirectMessages`, `Route::DirectMessage` and `Route::Notifications` get
+//!   the Lounge inbox (`InboxLeft`, B14) in the shell's route sidebar slot (the inbox's left
+//!   island); a DM opens in the same `ConversationPane` as a channel, in the centre, under a
+//!   `DmHeader` (with search; pins and custom emoji are channel things, and the pane offers
+//!   neither without a community), with the other person or the group's members in the right
+//!   island. `/notifications` is the inbox's Mentions tab, as on the web.
 //! - **The centre** is the shell's side panel while open: it closes the pane's pins, search or
 //!   thread first, and the pane's next panel closes it.
 //! - **OS notifications.** `CoreEvent::Notify` goes to the [`Notifier`](semaphore_core::platform)
@@ -19,24 +21,23 @@ use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::cache::keys;
+#[cfg(test)]
+use semaphore_core::model::ErrorView;
 use semaphore_core::model::{
-    Conversation, ErrorView, LoadState, MessageLink, NotifySound, OsNotification, SessionState,
-    ViewKey,
+    Conversation, LoadState, MessageLink, NotifySound, OsNotification, SessionState, ViewKey,
 };
 use semaphore_core::platform::{CoreError, Tray as _};
 use semaphore_ui::dms::names::dm_placeholder;
 use semaphore_ui::dms::{
-    CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, DmListEvent, DmSidebar,
-    DmSidebarEvent, DmTab, SEARCH_LIMIT,
-};
-use semaphore_ui::friends::{
-    AddFriendDialog, AddFriendDialogEvent, AddFriendEvent, AddOutcome, FriendsEvent,
+    CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, SEARCH_LIMIT,
 };
 use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
     ChannelNotifyEvent, ChannelNotifyMenu, NotificationCenter, NotificationEvent,
     NotificationSettingsSection, SettingsEvent,
+};
+use semaphore_ui::shell::lounge::{
+    DmAside, DmAsideEvent, DmAsideState, InboxLeft, InboxLeftEvent, InboxTab,
 };
 use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot};
 use std::cell::Cell;
@@ -63,7 +64,10 @@ pub struct Raised {
 
 #[derive(Default)]
 pub(super) struct Inbox {
-    sidebar: Option<Entity<DmSidebar>>,
+    /// B14: the Lounge inbox's left island (All / Messages / Mentions).
+    inbox: Option<Entity<InboxLeft>>,
+    /// B14: a conversation's right island (the other person, or the group's members).
+    aside: Option<Entity<DmAside>>,
     header: Option<Entity<DmHeader>>,
     centre: Option<Entity<NotificationCenter>>,
     centre_open: bool,
@@ -72,7 +76,6 @@ pub(super) struct Inbox {
     level_channel: Option<String>,
     settings: Option<Entity<NotificationSettingsSection>>,
     create_dm: Option<Entity<CreateDmDialog>>,
-    add_friend: Option<Entity<AddFriendDialog>>,
     raised: HashMap<String, Raised>,
     pending_link: Option<DeepLink>,
     sounds: Option<Sounds>,
@@ -102,6 +105,7 @@ fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeaderState {
     }
 }
 
+#[cfg(test)]
 fn error_view(error: &CoreError) -> ErrorView {
     ErrorView {
         code: String::new(),
@@ -229,32 +233,36 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> RouteSidebarSlot {
-        let sidebar = cx.new(DmSidebar::new);
+        let inbox = cx.new(InboxLeft::new);
+        let aside = cx.new(DmAside::new);
         let header = cx.new(|cx| {
             let mut header = DmHeader::new(cx);
             header.set_search(true, cx);
+            // B14: the right island's profile or members, as a Sheet below wide.
+            header.set_members_button(true, cx);
             header
         });
         let centre = cx.new(NotificationCenter::new);
         let level = cx.new(ChannelNotifyMenu::new);
         // One display clock for every age these show: the notification centre's labels and the
-        // DM list's must agree with each other and be the same on every run.
+        // inbox's must agree with each other and be the same on every run.
         let time = self.config.time;
-        sidebar.update(cx, |sidebar, cx| sidebar.set_time(time, cx));
+        inbox.update(cx, |inbox, cx| inbox.set_time(time, cx));
         centre.update(cx, |centre, cx| centre.set_clock(time.now, cx));
         self.inbox.subscriptions = vec![
-            cx.subscribe_in(&sidebar, window, Self::on_dm_sidebar),
+            cx.subscribe_in(&inbox, window, Self::on_inbox_left),
+            cx.subscribe_in(&aside, window, Self::on_dm_aside),
             cx.subscribe_in(&header, window, Self::on_dm_header),
             cx.subscribe_in(&centre, window, Self::on_centre),
             cx.subscribe_in(&level, window, Self::on_level),
         ];
-        self.inbox.sidebar = Some(sidebar);
+        self.inbox.inbox = Some(inbox);
+        self.inbox.aside = Some(aside);
         self.inbox.header = Some(header);
         self.inbox.centre = Some(centre);
         self.inbox.level = Some(level);
         self.inbox.centre_open = false;
         self.refresh_dms(cx);
-        self.refresh_friends(cx);
         self.refresh_level_default(cx);
 
         let root = cx.entity().downgrade();
@@ -263,12 +271,13 @@ impl AppRoot {
                 let root = root.upgrade()?;
                 let _ = window;
                 match &props.route {
-                    Route::DirectMessages | Route::DirectMessage { .. } => root
-                        .read(cx)
-                        .inbox
-                        .sidebar
-                        .clone()
-                        .map(|sidebar| sidebar.into_any_element()),
+                    Route::DirectMessages | Route::DirectMessage { .. } | Route::Notifications => {
+                        root.read(cx)
+                            .inbox
+                            .inbox
+                            .clone()
+                            .map(|inbox| inbox.into_any_element())
+                    }
                     // Its nav, as the web's settings list in the left island; `None` until the
                     // session's settings screen exists.
                     Route::Settings { .. } => {
@@ -287,6 +296,26 @@ impl AppRoot {
                 }
             },
         )
+    }
+
+    /// The dock's Inbox: the All tab, even when the route was already `/direct-messages`.
+    pub(super) fn inbox_opened(&mut self, cx: &mut Context<Self>) {
+        if let Some(inbox) = self.inbox.inbox.clone() {
+            inbox.update(cx, |inbox, cx| inbox.set_tab(InboxTab::All, cx));
+        }
+    }
+
+    /// The right island a conversation brings: its 1:1's profile, or its group's members.
+    pub(super) fn dm_aside(&self, route: &Route, cx: &App) -> Option<(AnyElement, SharedString)> {
+        if !matches!(route, Route::DirectMessage { .. }) {
+            return None;
+        }
+        let aside = self.inbox.aside.clone()?;
+        let group = aside.read(cx).is_group();
+        Some((
+            aside.into_any_element(),
+            if group { "Members" } else { "Profile" }.into(),
+        ))
     }
 
     /// The level menu, for the shell's header once its channel's level is known.
@@ -329,11 +358,14 @@ impl AppRoot {
                 view: ViewKey::DirectMessages,
             } => self.refresh_dms(cx),
             CoreEvent::ViewChanged {
-                view: ViewKey::Friends,
-            } => self.refresh_friends(cx),
-            CoreEvent::ViewChanged {
                 view: ViewKey::Notifications,
-            } => self.refresh_centre(cx),
+            } => {
+                self.refresh_centre(cx);
+                self.refresh_inbox(cx);
+            }
+            CoreEvent::ViewChanged {
+                view: ViewKey::Profile { .. },
+            } => self.refresh_aside(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::NotificationSettings,
             } => {
@@ -388,15 +420,11 @@ impl AppRoot {
     }
 
     fn refresh_dms(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(sidebar)) = (self.core(), self.inbox.sidebar.clone()) else {
+        self.refresh_inbox(cx);
+        let (Some(core), Some(header)) = (self.core(), self.inbox.header.clone()) else {
             return;
         };
-        let list = core.dm_list();
-        let list_view = sidebar.read(cx).list().clone();
-        list_view.update(cx, |view, cx| view.set_list(list, cx));
-        if let (Some(header), Some(Route::DirectMessage { dm_group_id })) =
-            (self.inbox.header.clone(), self.route(cx))
-        {
+        if let Some(Route::DirectMessage { dm_group_id }) = self.route(cx) {
             let state = header_state(&core, &dm_group_id);
             header.update(cx, |header, cx| header.set_state(state, cx));
             // UI freeze: WU offers a group's "Add people" and "Leave".
@@ -404,17 +432,58 @@ impl AppRoot {
         }
     }
 
-    fn refresh_friends(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(sidebar)) = (self.core(), self.inbox.sidebar.clone()) else {
+    /// The inbox's rows: core's DM list, its notifications (the Mentions tab) and its mention
+    /// count (the badge's sum with the unread DMs, a DM counted once).
+    fn refresh_inbox(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(inbox)) = (self.core(), self.inbox.inbox.clone()) else {
             return;
         };
-        let view = core.friends();
-        if let Some(dialog) = &self.inbox.add_friend {
-            let form = dialog.read(cx).form().clone();
-            form.update(cx, |form, cx| form.set_friends(&view, cx));
-        }
-        let panel = sidebar.read(cx).friends().clone();
-        panel.update(cx, |panel, cx| panel.set_view(view, cx));
+        let dms = core.dm_list();
+        let notifications = core.notifications();
+        let mentions = core.inbox_mentions();
+        let me = match core.session() {
+            SessionState::SignedIn { me } => Some(me.id),
+            _ => None,
+        };
+        inbox.update(cx, |inbox, cx| {
+            inbox.set_dms(dms, me, cx);
+            inbox.set_notifications(notifications, mentions, cx);
+        });
+        self.refresh_aside(cx);
+    }
+
+    /// The open conversation's right island: the other person (a 1:1) or the group's members.
+    fn refresh_aside(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(aside)) = (self.core(), self.inbox.aside.clone()) else {
+            return;
+        };
+        let me = match core.session() {
+            SessionState::SignedIn { me } => Some(me),
+            _ => None,
+        };
+        let state = match self.route(cx) {
+            Some(Route::DirectMessage { dm_group_id }) => match core.dm(dm_group_id) {
+                Some(row) => {
+                    let profile = if row.is_group {
+                        None
+                    } else {
+                        row.members
+                            .first()
+                            .map(|user| Box::new(core.profile(user.id.clone())))
+                    };
+                    DmAsideState::Ready {
+                        row: Box::new(row),
+                        profile,
+                    }
+                }
+                None => match core.dm_list().state {
+                    LoadState::Loading => DmAsideState::Loading,
+                    LoadState::Ready | LoadState::Failed { .. } => DmAsideState::Missing,
+                },
+            },
+            _ => DmAsideState::Missing,
+        };
+        aside.update(cx, |aside, cx| aside.set_state(state, me, cx));
     }
 
     fn refresh_centre(&mut self, cx: &mut Context<Self>) {
@@ -502,7 +571,7 @@ impl AppRoot {
         let Some(core) = self.core() else {
             return;
         };
-        let selected = match route {
+        let (tab, selected) = match route {
             Route::DirectMessage { dm_group_id } => {
                 self.inbox.focus_dm.set(true);
                 if let Some(header) = self.inbox.header.clone() {
@@ -510,14 +579,19 @@ impl AppRoot {
                     header.update(cx, |header, cx| header.set_state(state, cx));
                     self.u9_dm_header_updated(&header, dm_group_id, cx);
                 }
-                Some(dm_group_id.clone())
+                (Some(InboxTab::All), Some(dm_group_id.clone()))
             }
-            _ => None,
+            Route::DirectMessages => (Some(InboxTab::All), None),
+            Route::Notifications => (Some(InboxTab::Mentions), None),
+            _ => (None, None),
         };
-        if let Some(sidebar) = self.inbox.sidebar.clone() {
-            let list = sidebar.read(cx).list().clone();
-            list.update(cx, |list, cx| list.set_selected(selected, cx));
+        if let (Some(tab), Some(inbox)) = (tab, self.inbox.inbox.clone()) {
+            inbox.update(cx, |inbox, cx| {
+                inbox.set_tab(tab, cx);
+                inbox.set_selected(selected, cx);
+            });
         }
+        self.refresh_aside(cx);
         if let Route::Channel {
             community_id,
             channel_id,
@@ -797,10 +871,10 @@ impl AppRoot {
 
     // ---- DMs and friends. ----
 
-    fn on_dm_sidebar(
+    fn on_inbox_left(
         &mut self,
-        _: &Entity<DmSidebar>,
-        event: &DmSidebarEvent,
+        _: &Entity<InboxLeft>,
+        event: &InboxLeftEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -811,60 +885,66 @@ impl AppRoot {
             return;
         };
         match event.clone() {
-            DmSidebarEvent::List(DmListEvent::Open { dm_id }) => {
+            InboxLeftEvent::Tab(tab) => self.choose_inbox_tab(tab, cx),
+            InboxLeftEvent::OpenDm { dm_id } => {
                 self.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx)
             }
-            DmSidebarEvent::List(DmListEvent::NewMessage) => self.open_create_dm(window, cx),
-            DmSidebarEvent::List(DmListEvent::Retry)
-            | DmSidebarEvent::Friends(FriendsEvent::Retry) => core.retry_failed(),
-            DmSidebarEvent::Friends(FriendsEvent::Message { user_id }) => exec.run(
-                window,
-                cx,
-                async move { core.create_dm(vec![user_id], None).await },
-                |this, result, _, cx| match result {
-                    Ok(dm_id) => this.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx),
-                    Err(error) => log::warn!("opening the DM failed: {error}"),
-                },
-            ),
-            DmSidebarEvent::Friends(FriendsEvent::Accept { friendship_id }) => {
+            InboxLeftEvent::OpenMention {
+                notification_id,
+                link,
+                parent_message_id,
+            } => {
                 exec.fire(async move {
-                    log_failure(
-                        "accepting a friend request",
-                        core.accept_friend_request(friendship_id).await,
-                    )
-                })
+                    if let Err(error) = core.mark_notification_read(notification_id).await {
+                        log::warn!("marking a mention read: {error}");
+                    }
+                });
+                self.open_message_link(link, parent_message_id, window, cx);
             }
-            DmSidebarEvent::Friends(FriendsEvent::Decline { friendship_id }) => {
-                exec.fire(async move {
-                    log_failure(
-                        "declining a friend request",
-                        core.decline_friend_request(friendship_id).await,
-                    )
-                })
+            InboxLeftEvent::NewMessage => self.open_create_dm(window, cx),
+            InboxLeftEvent::MarkAllRead => exec.fire(async move {
+                log_failure(
+                    "marking every notification read",
+                    core.mark_all_notifications_read().await,
+                )
+            }),
+            InboxLeftEvent::Retry => core.retry_failed(),
+        }
+    }
+
+    /// A tab: Mentions is the `/notifications` route (as the web's tab paths); the others leave it
+    /// for `/direct-messages`.
+    fn choose_inbox_tab(&mut self, tab: InboxTab, cx: &mut Context<Self>) {
+        let current = self.route(cx);
+        match tab {
+            InboxTab::Mentions => {
+                if current != Some(Route::Notifications) {
+                    self.navigate(Route::Notifications, cx);
+                }
             }
-            DmSidebarEvent::Friends(FriendsEvent::Cancel { friendship_id }) => {
-                exec.fire(async move {
-                    log_failure(
-                        "cancelling a friend request",
-                        core.cancel_friend_request(friendship_id).await,
-                    )
-                })
+            InboxTab::All | InboxTab::Messages => {
+                if matches!(
+                    current,
+                    Some(Route::Notifications) | Some(Route::DirectMessage { .. })
+                ) {
+                    self.navigate(Route::DirectMessages, cx);
+                }
             }
-            DmSidebarEvent::Friends(FriendsEvent::Remove { friendship_id }) => {
-                exec.fire(async move {
-                    log_failure("removing a friend", core.remove_friend(friendship_id).await)
-                })
-            }
-            DmSidebarEvent::Friends(FriendsEvent::AddFriend) => self.open_add_friend(window, cx),
-            DmSidebarEvent::Friends(FriendsEvent::OpenProfile { user_id }) => {
-                self.open_profile(user_id, window, cx)
-            }
-            DmSidebarEvent::TabChanged(DmTab::Friends) => {
-                // As the web's list refetching when it mounts: requests come with no event.
-                core.invalidate(&keys::op(keys::FRIENDS));
-                self.refresh_friends(cx);
-            }
-            DmSidebarEvent::TabChanged(DmTab::Messages) => {}
+        }
+        if let Some(inbox) = self.inbox.inbox.clone() {
+            inbox.update(cx, |inbox, cx| inbox.set_tab(tab, cx));
+        }
+    }
+
+    fn on_dm_aside(
+        &mut self,
+        _: &Entity<DmAside>,
+        event: &DmAsideEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DmAsideEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
         }
     }
 
@@ -897,12 +977,15 @@ impl AppRoot {
                     self.start_dm_call(dm_group_id, *video, window, cx);
                 }
             }
-            // No members drawer yet: its button isn't offered.
-            DmHeaderEvent::OpenMembers => {}
+            DmHeaderEvent::OpenMembers => {
+                if let Some(shell) = self.shell.clone() {
+                    shell.update(cx, |shell, cx| shell.set_right_open(true, cx));
+                }
+            }
         }
     }
 
-    fn open_create_dm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_create_dm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = cx.new(|cx| CreateDmDialog::new(window, cx));
         dialog.update(cx, |dialog, cx| dialog.focus_field(window, cx));
         self.inbox
@@ -962,81 +1045,6 @@ impl AppRoot {
             }
             CreateDmEvent::Cancel => {
                 self.inbox.create_dm = None;
-                cx.notify();
-            }
-        }
-    }
-
-    fn open_add_friend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
-            return;
-        };
-        let dialog = cx.new(|cx| AddFriendDialog::new(window, cx));
-        let form = dialog.read(cx).form().clone();
-        let me = match core.session() {
-            SessionState::SignedIn { me } => vec![me.id],
-            _ => Vec::new(),
-        };
-        let friends = core.friends();
-        form.update(cx, |form, cx| {
-            form.set_friends(&friends, cx);
-            form.set_excluded(me, cx);
-            form.focus_field(window, cx);
-        });
-        self.inbox
-            .subscriptions
-            .push(cx.subscribe_in(&dialog, window, Self::on_add_friend));
-        self.inbox.add_friend = Some(dialog);
-        cx.notify();
-    }
-
-    fn on_add_friend(
-        &mut self,
-        dialog: &Entity<AddFriendDialog>,
-        event: &AddFriendDialogEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let form = dialog.read(cx).form().clone();
-        match event.clone() {
-            AddFriendDialogEvent::Form(AddFriendEvent::Search { query }) => {
-                let asked = query.clone();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.search_users(query, Some(25)).await },
-                    move |_, result, _, cx| {
-                        form.update(cx, |form, cx| {
-                            form.set_results(&asked, result.map_err(|e| e.to_string()), cx)
-                        });
-                    },
-                );
-            }
-            AddFriendDialogEvent::Form(AddFriendEvent::Send { user_id }) => {
-                form.update(cx, |form, cx| {
-                    form.set_outcome(AddOutcome::Sending, window, cx)
-                });
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.send_friend_request(user_id).await },
-                    move |_, result, window, cx| {
-                        let outcome = match result {
-                            Ok(()) => AddOutcome::Sent,
-                            Err(error) => AddOutcome::Failed(error_view(&error)),
-                        };
-                        form.update(cx, |form, cx| form.set_outcome(outcome, window, cx));
-                    },
-                );
-            }
-            AddFriendDialogEvent::Close => {
-                self.inbox.add_friend = None;
                 cx.notify();
             }
         }
@@ -1108,9 +1116,6 @@ impl AppRoot {
     pub(super) fn inbox_overlays(&self, _: &mut Context<Self>) -> Vec<AnyElement> {
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(dialog) = &self.inbox.create_dm {
-            overlays.push(dialog.clone().into_any_element());
-        }
-        if let Some(dialog) = &self.inbox.add_friend {
             overlays.push(dialog.clone().into_any_element());
         }
         overlays

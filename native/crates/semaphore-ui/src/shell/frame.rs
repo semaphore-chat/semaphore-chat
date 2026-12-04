@@ -11,7 +11,7 @@ use super::lounge::{
     HomeState, MembersIsland, Retry, RoomPerson, SheetCommunity, ShellDock, UserCard,
     VoiceRoomCard,
 };
-use super::{Load, RouteSidebarProps, Shell, ShellEvent};
+use super::{Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent};
 use crate::community_settings::rules::opens_settings;
 use crate::kit::{
     Alert, AppFrame, IconButton, PhonePane, Severity, ThreeIslands, Variant, WidthRange, text,
@@ -32,7 +32,7 @@ use std::collections::HashSet;
 /// list), or the centre.
 pub(crate) fn pane_for(route: &Route) -> PhonePane {
     match route {
-        Route::Community { .. } | Route::DirectMessages => PhonePane::Left,
+        Route::Community { .. } | Route::DirectMessages | Route::Notifications => PhonePane::Left,
         _ => PhonePane::Centre,
     }
 }
@@ -41,7 +41,9 @@ pub(crate) fn pane_for(route: &Route) -> PhonePane {
 /// pages the old shell drew outside a community).
 fn dock_current(route: &Route) -> DockCurrent {
     match route {
-        Route::DirectMessages | Route::DirectMessage { .. } => DockCurrent::Inbox,
+        Route::DirectMessages | Route::DirectMessage { .. } | Route::Notifications => {
+            DockCurrent::Inbox
+        }
         route => route
             .community_id()
             .map(|id| DockCurrent::Community(id.to_owned()))
@@ -97,6 +99,7 @@ impl Shell {
                 inbox
                     .update(cx, |shell, cx| {
                         shell.navigate(Route::DirectMessages, cx);
+                        cx.emit(ShellEvent::OpenInbox);
                     })
                     .ok();
             })
@@ -549,6 +552,7 @@ impl Shell {
         let route = match self.nav.current() {
             route @ (Route::DirectMessages
             | Route::DirectMessage { .. }
+            | Route::Notifications
             | Route::Settings { .. }
             | Route::CommunitySettings { .. }) => route.clone(),
             _ => Route::DirectMessages,
@@ -656,7 +660,21 @@ impl Render for Shell {
         let members_shown = self.side_panel.is_none()
             && community_id.is_some()
             && self.right_open.unwrap_or(range.is_wide());
-        let right_shown = island_panel.is_some() || members_shown;
+        // A conversation's own right content (its profile or members): its route provides it.
+        let aside = (self.side_panel.is_none() && community_id.is_none())
+            .then_some(self.route_aside.as_ref())
+            .flatten()
+            .and_then(|slot| {
+                slot(
+                    &RouteAsideProps {
+                        route: route.clone(),
+                    },
+                    window,
+                    cx,
+                )
+            });
+        let aside_shown = aside.is_some() && self.right_open.unwrap_or(range.is_wide());
+        let right_shown = island_panel.is_some() || members_shown || aside_shown;
         let right_beside = range.is_wide() && members_shown;
 
         let left = match &community_id {
@@ -735,6 +753,8 @@ impl Render for Shell {
                 )
                 .right_fill(true)
                 .right_label("Details");
+        } else if let Some((element, label)) = aside {
+            islands = islands.right(element).right_label(label);
         } else if let Some(id) = &community_id {
             islands = islands
                 .right(self.members_island(id, cx))
@@ -791,13 +811,14 @@ mod tests {
             }),
             PhonePane::Centre
         );
-        assert_eq!(pane_for(&Route::Notifications), PhonePane::Centre);
+        assert_eq!(pane_for(&Route::Notifications), PhonePane::Left);
     }
 
     #[test]
     fn the_dock_marks_the_community_or_the_inbox_it_is_in() {
         assert_eq!(dock_current(&channel()), DockCurrent::Community("c".into()));
         assert_eq!(dock_current(&Route::DirectMessages), DockCurrent::Inbox);
+        assert_eq!(dock_current(&Route::Notifications), DockCurrent::Inbox);
         assert_eq!(
             dock_current(&Route::DirectMessage {
                 dm_group_id: "d".into()

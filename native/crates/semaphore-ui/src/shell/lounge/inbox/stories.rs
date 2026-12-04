@@ -1,0 +1,477 @@
+//! The inbox in the real frame: All / Messages / Mentions, empty, loading, error, long names, and a
+//! 1:1 and a group conversation with their right island. Dark and light.
+
+use super::*;
+use crate::kit::{AppFrame, PhonePane, ThreeIslands};
+use crate::shell::lounge::{DockCommunity, DockCurrent, DockStatus, ShellDock};
+use crate::stories::Story;
+use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
+use semaphore_core::model::{
+    DmList, ErrorView, LoadState, NotificationKind, NotificationList, Profile, ProfileView,
+};
+use semaphore_design::{Intensity, Mode, person_colour};
+
+const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+fn person(key: &str, username: &str, display: &str) -> UserView {
+    UserView {
+        id: format!("u-{key}"),
+        username: username.into(),
+        display_name: Some(display.into()),
+        avatar_file_id: None,
+    }
+}
+
+fn ava() -> UserView {
+    person("ava", "ava", "Ava Chen")
+}
+fn ben() -> UserView {
+    person("ben", "ben", "Ben Okafor")
+}
+fn cleo() -> UserView {
+    person("cleo", "cleo", "Cleo Martin")
+}
+fn dev() -> UserView {
+    person("dev", "devraj", "Devraj Patel")
+}
+fn aiko() -> UserView {
+    person("aiko", "aiko", "aiko")
+}
+
+fn dm(
+    id: &str,
+    name: Option<&str>,
+    members: Vec<UserView>,
+    last: Option<(&str, &str, i64)>,
+    unread: u32,
+    online: bool,
+) -> DmRow {
+    DmRow {
+        id: id.into(),
+        name: name.map(str::to_owned),
+        is_group: members.len() > 1,
+        members,
+        last_message: last.map(|(author, text, at)| semaphore_core::model::DmPreview {
+            author_id: author.into(),
+            text: text.into(),
+            sent_at_ms: at,
+        }),
+        unread,
+        mentions: 0,
+        online,
+    }
+}
+
+fn conversations() -> Vec<DmRow> {
+    vec![
+        dm(
+            "dm-ava",
+            None,
+            vec![ava()],
+            Some(("u-ava", "See you at standup", NOW - 4 * MINUTE)),
+            1,
+            true,
+        ),
+        dm(
+            "dm-launch",
+            Some("Launch crew"),
+            vec![ava(), ben(), cleo()],
+            Some(("u-ben", "Ship it on Thursday, then.", NOW - 25 * MINUTE)),
+            4,
+            false,
+        ),
+        dm(
+            "dm-ben",
+            None,
+            vec![ben()],
+            Some(("u-ben", "lunch at noon?", NOW - 2 * HOUR)),
+            0,
+            false,
+        ),
+        dm(
+            "dm-many",
+            Some("Weekend plan"),
+            vec![dev(), cleo(), ben(), ava()],
+            Some(("u-cleo", "I'll bring snacks", NOW - 3 * HOUR)),
+            12,
+            false,
+        ),
+    ]
+}
+
+fn mentions() -> Vec<NotificationRow> {
+    let row = |id: &str,
+               kind: NotificationKind,
+               channel: Option<&str>,
+               preview: &str,
+               at: i64,
+               read: bool| {
+        NotificationRow {
+            id: id.into(),
+            kind,
+            author: aiko(),
+            link: MessageLink {
+                community_id: Some("c-couch".into()),
+                conversation: channel
+                    .map(|channel| Conversation::Channel { id: channel.into() })
+                    .unwrap_or(Conversation::DirectMessage {
+                        id: "dm-ava".into(),
+                    }),
+                message_id: Some(format!("m-{id}")),
+            },
+            parent_message_id: None,
+            channel_name: channel.map(|channel| channel.trim_start_matches("ch-").to_owned()),
+            preview: preview.into(),
+            created_at_ms: at,
+            read,
+        }
+    };
+    vec![
+        row(
+            "n-1",
+            NotificationKind::Mention,
+            Some("ch-general"),
+            "look at this",
+            NOW - 2 * MINUTE,
+            false,
+        ),
+        row(
+            "n-2",
+            NotificationKind::ThreadReply,
+            Some("ch-clips"),
+            "that clip is perfect",
+            NOW - 45 * MINUTE,
+            false,
+        ),
+        row(
+            "n-3",
+            NotificationKind::ChannelMessage,
+            Some("ch-lfg"),
+            "one more for the co-op run",
+            NOW - DAY,
+            true,
+        ),
+        // A DM's notification is the Messages tab's, not a mention row.
+        row(
+            "n-4",
+            NotificationKind::DirectMessage,
+            None,
+            "are you around later?",
+            NOW - 3 * HOUR,
+            false,
+        ),
+    ]
+}
+
+fn long_names() -> Vec<DmRow> {
+    let mut all = conversations();
+    all[1].name =
+        Some("The Late-Night Speedrunners, Tinkerers and Occasional Bakers Society".into());
+    all[3].name = Some(
+        "Weekend plan, but the one with the extremely long name and every cousin in it".into(),
+    );
+    all
+}
+
+fn failing() -> LoadState {
+    LoadState::Failed {
+        error: ErrorView {
+            code: "NETWORK".into(),
+            message: "network unreachable".into(),
+            retryable: true,
+            retry_after_ms: None,
+        },
+    }
+}
+
+fn profile_for(user: UserView) -> ProfileView {
+    ProfileView {
+        state: LoadState::Ready,
+        profile: Some(Profile {
+            user,
+            bio: Some("Usually in the co-op channel. Ask me about speedruns.".into()),
+            status: Some("playing Deep Rock".into()),
+            banner_file_id: None,
+            is_me: false,
+        }),
+    }
+}
+
+#[derive(Clone)]
+struct Scene {
+    mode: Mode,
+    tab: InboxTab,
+    dms: Vec<DmRow>,
+    mentions: Vec<NotificationRow>,
+    mentions_count: u32,
+    dm_state: LoadState,
+    mention_state: LoadState,
+    selected: Option<&'static str>,
+}
+
+fn base() -> Scene {
+    Scene {
+        mode: Mode::Dark,
+        tab: InboxTab::All,
+        dms: conversations(),
+        mentions: mentions(),
+        mentions_count: 3,
+        dm_state: LoadState::Ready,
+        mention_state: LoadState::Ready,
+        selected: None,
+    }
+}
+
+fn light(scene: Scene) -> Scene {
+    Scene {
+        mode: Mode::Light,
+        ..scene
+    }
+}
+
+fn empty() -> Scene {
+    Scene {
+        dms: Vec::new(),
+        mentions: Vec::new(),
+        mentions_count: 0,
+        ..base()
+    }
+}
+
+struct Demo {
+    inbox: Entity<InboxLeft>,
+    aside: Entity<DmAside>,
+    scene: Scene,
+}
+
+impl Render for Demo {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dock = ShellDock::new(
+            vec![
+                DockCommunity {
+                    id: "c-couch".into(),
+                    name: "Couch Co-op".into(),
+                    file: None,
+                    mentions: 0,
+                    new_messages: false,
+                },
+                DockCommunity {
+                    id: "c-lumen".into(),
+                    name: "Lumen Studio".into(),
+                    file: None,
+                    mentions: 2,
+                    new_messages: false,
+                },
+                DockCommunity {
+                    id: "c-lan".into(),
+                    name: "Friday LAN".into(),
+                    file: None,
+                    mentions: 0,
+                    new_messages: true,
+                },
+            ],
+            DockCurrent::Inbox,
+            DockStatus::Ready,
+        )
+        .inbox_count(
+            self.scene.dms.iter().map(|row| row.unread).sum::<u32>() + self.scene.mentions_count,
+        );
+        let selected = self
+            .scene
+            .selected
+            .and_then(|id| self.scene.dms.iter().find(|row| row.id == id).cloned());
+        let centre: AnyElement = match &selected {
+            Some(row) => conversation(row, cx).into_any_element(),
+            None => InboxHome::new().into_any_element(),
+        };
+        let pane = if selected.is_some() {
+            PhonePane::Centre
+        } else {
+            PhonePane::Left
+        };
+        let centre_label = selected
+            .as_ref()
+            .map(dm_title)
+            .unwrap_or_else(|| "Inbox".to_owned());
+        let mut islands = ThreeIslands::new(self.inbox.clone(), "Inbox", centre, centre_label)
+            .dock(dock)
+            .phone_pane(pane);
+        if selected.is_some() {
+            islands = islands
+                .right(self.aside.clone())
+                .right_label(if selected.as_ref().is_some_and(|row| row.is_group) {
+                    "Members"
+                } else {
+                    "Profile"
+                })
+                .right_open(Some(true));
+        }
+        div().size_full().child(AppFrame::new(islands))
+    }
+}
+
+fn dm_title(row: &DmRow) -> String {
+    crate::dms::names::dm_name(row).full
+}
+
+fn conversation(row: &DmRow, cx: &App) -> Div {
+    let sem = cx.sem().clone();
+    let name = dm_title(row);
+    let lines = [
+        ("u-ava", "ava", "the usual place?"),
+        ("u-ben", "ben", "works for me, I'll grab the table"),
+        ("u-cleo", "cleo", "give me ten minutes"),
+    ];
+    column()
+        .size_full()
+        .gap(px(16.))
+        .p(px(24.))
+        .child(text(Variant::H5, name).text_color(sem.text_primary))
+        .children(lines.iter().map(|(id, who, line)| {
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(
+                    Avatar::new(*who)
+                        .colour(person_colour(Some(*id)))
+                        .decorative(true),
+                )
+                .child(
+                    column()
+                        .child(text(Variant::Body1, *who).text_color(sem.text_primary))
+                        .child(text(Variant::Body2, *line).text_color(sem.text_secondary)),
+                )
+        }))
+}
+
+fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
+    let scene = scene();
+    theme::apply(
+        ThemeInput::new(DEFAULT_BASE, scene.mode, Intensity::Minimal),
+        cx,
+    );
+    let dms = DmList {
+        state: scene.dm_state.clone(),
+        rows: scene.dms.clone(),
+    };
+    let notifications = NotificationList {
+        state: scene.mention_state.clone(),
+        rows: scene.mentions.clone(),
+        unread_count: scene.mentions_count,
+        has_more: false,
+    };
+    let selected = scene
+        .selected
+        .and_then(|id| scene.dms.iter().find(|row| row.id == id).cloned());
+    let aside_state = match &selected {
+        Some(row) if row.is_group => DmAsideState::Ready {
+            row: Box::new(row.clone()),
+            profile: None,
+        },
+        Some(row) => DmAsideState::Ready {
+            row: Box::new(row.clone()),
+            profile: row
+                .members
+                .first()
+                .map(|user| Box::new(profile_for(user.clone()))),
+        },
+        None => DmAsideState::Missing,
+    };
+    let me = person("me", "alexk", "alexk");
+    let inbox = cx.new(InboxLeft::new);
+    inbox.update(cx, |inbox, cx| {
+        inbox.set_time(TimeFormat::fixed(NOW), cx);
+        inbox.set_dms(dms, Some(me.id.clone()), cx);
+        inbox.set_notifications(notifications, scene.mentions_count, cx);
+        inbox.set_tab(scene.tab, cx);
+        inbox.set_selected(scene.selected.map(str::to_owned), cx);
+    });
+    let aside = cx.new(DmAside::new);
+    aside.update(cx, |aside, cx| aside.set_state(aside_state, Some(me), cx));
+    let _ = window;
+    cx.new(|_| Demo {
+        inbox,
+        aside,
+        scene,
+    })
+    .into()
+}
+
+pub(crate) fn stories() -> Vec<Story> {
+    macro_rules! story {
+        ($name:literal, $scene:expr) => {
+            Story::new($name, |_, window, cx| demo($scene, window, cx))
+        };
+    }
+    vec![
+        story!("shell-inbox-all", base),
+        story!("shell-inbox-all-light", || light(base())),
+        story!("shell-inbox-messages", || Scene {
+            tab: InboxTab::Messages,
+            ..base()
+        }),
+        story!("shell-inbox-messages-light", || light(Scene {
+            tab: InboxTab::Messages,
+            ..base()
+        })),
+        story!("shell-inbox-mentions", || Scene {
+            tab: InboxTab::Mentions,
+            ..base()
+        }),
+        story!("shell-inbox-mentions-light", || light(Scene {
+            tab: InboxTab::Mentions,
+            ..base()
+        })),
+        story!("shell-inbox-empty", empty),
+        story!("shell-inbox-empty-light", || light(empty())),
+        story!("shell-inbox-loading", || Scene {
+            dm_state: LoadState::Loading,
+            mention_state: LoadState::Loading,
+            dms: Vec::new(),
+            mentions: Vec::new(),
+            ..base()
+        }),
+        story!("shell-inbox-loading-light", || light(Scene {
+            dm_state: LoadState::Loading,
+            mention_state: LoadState::Loading,
+            dms: Vec::new(),
+            mentions: Vec::new(),
+            ..base()
+        })),
+        story!("shell-inbox-error", || Scene {
+            dm_state: failing(),
+            ..base()
+        }),
+        story!("shell-inbox-error-light", || light(Scene {
+            dm_state: failing(),
+            ..base()
+        })),
+        story!("shell-inbox-long-names", || Scene {
+            dms: long_names(),
+            ..base()
+        }),
+        story!("shell-inbox-long-names-light", || light(Scene {
+            dms: long_names(),
+            ..base()
+        })),
+        story!("shell-inbox-dm-one", || Scene {
+            selected: Some("dm-ava"),
+            ..base()
+        }),
+        story!("shell-inbox-dm-one-light", || light(Scene {
+            selected: Some("dm-ava"),
+            ..base()
+        })),
+        story!("shell-inbox-dm-group", || Scene {
+            selected: Some("dm-launch"),
+            ..base()
+        }),
+        story!("shell-inbox-dm-group-light", || light(Scene {
+            selected: Some("dm-launch"),
+            ..base()
+        })),
+    ]
+}

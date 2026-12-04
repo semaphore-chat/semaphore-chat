@@ -1,10 +1,10 @@
-//! W2-ui-dms: the DM and group list, the DM header and the create DM or group dialog, from
-//! `DirectMessageList.tsx`, `DmListItem.tsx`, `DMChatHeader.tsx`, `CreateDmDialog.tsx` and the
-//! sidebar of `DirectMessagesPage.tsx`. Reads `DmList` and `DmRow`.
+//! W2-ui-dms: the DM header and the create DM or group dialog, from `DMChatHeader.tsx` and
+//! `CreateDmDialog.tsx`, plus the old W2 list still shown by its stories. Reads `DmList` and
+//! `DmRow`.
 //!
-//! - `DmSidebar`: the column the shell's route sidebar slot draws on `/direct-messages`: a
-//!   heading, Messages and Friends tabs, and under them the `DmListView` or a `FriendsPanel`.
-//! - `DmListView`: one row per conversation, newest first.
+//! - `DmSidebar` and `DmListView`: W2's list with Messages and Friends tabs. B14 replaced them on
+//!   screen with the Lounge inbox (`shell::lounge::InboxLeft`, `/notifications` as its Mentions
+//!   tab); they stay for their stories until the Friends flow has a Lounge home.
 //! - `DmHeader`: the top of an open conversation.
 //! - `CreateDmDialog`: pick users for a DM (one) or a group (several, optionally named).
 //! - `names`: what a row says, with no GPUI in it. `picker`: the user search both dialogs use.
