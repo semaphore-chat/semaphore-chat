@@ -12,7 +12,8 @@ use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
 use crate::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, InstancePermissionsView,
-    LoadState, ProfileUpload, Rgb, SessionRow, SessionsView, ThemeIntensity, ThemeMode, ViewKey,
+    LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView, ThemeIntensity,
+    ThemeMode, ViewKey,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::RbacAction;
@@ -41,6 +42,9 @@ pub struct W3State {
     pub(crate) revoking_others: u32,
     pub(crate) appearance_overlays: Vec<(u64, AppearancePatch)>,
     pub(crate) appearance_applied: u64,
+    /// Privacy saves on their way, and whether the last one failed (its switch went back).
+    pub(crate) privacy_saving: u32,
+    pub(crate) privacy_failed: bool,
 }
 
 fn mode(raw: &str) -> ThemeMode {
@@ -114,6 +118,7 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
         base: Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
         match_system: dto.match_system,
         new_design: dto.new_design,
+        load_remote_content: dto.load_remote_content,
         // A server with the base-colour settings always sends a valid `baseColor`; an older one
         // none.
         base_colour_settings: Rgb::parse(&dto.base_color).is_some(),
@@ -149,6 +154,9 @@ impl State {
             }
             if let Some(match_system) = patch.match_system {
                 appearance.match_system = match_system;
+            }
+            if let Some(load_remote_content) = patch.load_remote_content {
+                appearance.load_remote_content = load_remote_content;
             }
         }
         appearance
@@ -333,6 +341,21 @@ impl Core {
         })
     }
 
+    /// The Privacy section's switch: `loadRemoteContent` from the appearance settings it shares a
+    /// query with. `ViewKey::Appearance` says when to read again.
+    pub fn privacy(&self) -> PrivacyView {
+        self.write(|state, _| {
+            let key = keys::op(keys::APPEARANCE);
+            state.ensure_query(key.clone());
+            PrivacyView {
+                state: state.query_load_state(&key),
+                load_remote_content: state.effective_appearance().load_remote_content,
+                saving: state.w3.privacy_saving > 0,
+                save_failed: state.w3.privacy_failed,
+            }
+        })
+    }
+
     /// Changes the fields the patch sets. Shown at once; back if the server refuses.
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("appearance settings")?;
@@ -351,13 +374,18 @@ impl Core {
             },
             base_color: base,
             intensity: patch.intensity.map(wire_intensity),
-            load_remote_content: None,
+            load_remote_content: patch.load_remote_content,
             match_system: patch.match_system,
             new_design: None,
             theme_mode: patch.mode.map(wire_mode),
         };
+        let privacy = patch.load_remote_content.is_some();
         let change = self.write(|state, _| {
             let change = state.next_change();
+            if privacy {
+                state.w3.privacy_saving += 1;
+                state.w3.privacy_failed = false;
+            }
             state.w3.appearance_overlays.push((change, patch));
             state.view_changed(ViewKey::Appearance);
             change
@@ -375,6 +403,12 @@ impl Core {
                 .w3
                 .appearance_overlays
                 .retain(|(overlay, _)| *overlay != change);
+            if privacy {
+                state.w3.privacy_saving = state.w3.privacy_saving.saturating_sub(1);
+                if result.is_err() {
+                    state.w3.privacy_failed = true;
+                }
+            }
             if let Ok(dto) = &result
                 && change > state.w3.appearance_applied
             {

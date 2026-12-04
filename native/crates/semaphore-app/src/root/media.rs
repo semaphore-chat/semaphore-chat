@@ -9,7 +9,7 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{SessionState, ViewKey};
+use semaphore_core::model::{AppearancePatch, SessionState, ViewKey};
 use semaphore_ui::nav::Route;
 
 /// WM's state. Gone with the session.
@@ -29,14 +29,19 @@ pub(crate) fn gif_search(signed_in_probe: Option<bool>, own_read: Option<bool>) 
 }
 
 impl AppRoot {
-    /// The one third-party media switch ("Load images from other sites"), from the settings tab
-    /// or a message list's Load card: the settings store, the preview fetcher, core (whose views
-    /// say whether GIFs may load) and the conversation pane's lists all follow it.
+    /// The one third-party media switch ("Load pictures and previews from other sites"), stored
+    /// with the user's appearance settings: the settings store keeps the answer for the next
+    /// start, the preview fetcher, core (whose views say whether GIFs may load) and the
+    /// conversation pane's lists all follow it.
     ///
     /// Turning it off also drops every picture from another site already kept, so nothing is
-    /// served again without a new fetch (`files::set_third_party`).
-    pub(super) fn media_set_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.update_settings(|settings| settings.third_party_media = on);
+    /// served again without a new fetch (`files::set_third_party`). The caller saves the setting;
+    /// `refresh_appearance` applies the server's answer.
+    pub(super) fn media_apply_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.get().third_party_media != on {
+            // The server's answer, kept so a start gates pictures before the settings arrive.
+            self.update_settings(|settings| settings.third_party_media = on);
+        }
         if let Some(media) = &self.media {
             media.set_third_party(on);
         }
@@ -46,8 +51,29 @@ impl AppRoot {
         if let Some(pane) = self.pane.clone() {
             pane.update(cx, |pane, cx| pane.media_third_party(on, cx));
         }
-        self.refresh_desktop_tab(cx);
         cx.refresh_windows();
+    }
+
+    /// The switch moved (the Privacy section, or a GIF picker's "Allow"): show it everywhere at
+    /// once, then save it through core. A refused save goes back when `ViewChanged { Appearance }`
+    /// brings the server's answer to `refresh_appearance`.
+    pub(super) fn media_set_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.media_apply_third_party(on, cx);
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        exec.fire(async move {
+            let patch = AppearancePatch {
+                load_remote_content: Some(on),
+                ..AppearancePatch::default()
+            };
+            if let Err(error) = core.update_appearance(patch).await {
+                log::warn!("saving the remote-content setting failed: {error}");
+            }
+        });
     }
 
     /// GIF results reach the conversation pane; the session decides whether the server's GIF

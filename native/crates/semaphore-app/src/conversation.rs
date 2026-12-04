@@ -78,7 +78,8 @@ pub enum PaneEvent {
     PinnedCount(u32),
     /// An author or a mention was clicked: their profile.
     OpenProfile { user_id: String },
-    /// A list's "Load" card: turn the third-party media switch on (`AppRoot::media_set_third_party`).
+    /// GIFs wait for consent (pictures from other sites are off) and the picker's "Allow" was
+    /// pressed: save the switch on (`AppRoot::media_set_third_party`).
     EnableThirdPartyMedia,
     /// The pins or search panel closed by the user's hand: focus goes back to what opened it,
     /// the channel header's More.

@@ -7,8 +7,8 @@
 #   the one switch on, the featured grid loads and its previews are fetched.
 # - Search, load more, Escape; a pick sends the GIF's URL as the message: the list shows the GIF,
 #   and after a restart (read again from the server) it still does.
-# - The switch off in Settings: the same message is a "GIF from 127.0.0.1: Load" card and nothing is
-#   fetched; Load turns it on again. A link preview's picture: off, then on, without a restart.
+# - The switch off in Settings > Privacy: the same message is its link and nothing is fetched; the
+#   switch turns it on again. A link preview's picture: off, then on, without a restart.
 
 app 1280 800
 window activate
@@ -26,6 +26,9 @@ navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core rows >= 14
 wait idle
+# The server's default is on (the web's); these steps need the off state first.
+w7 set-third-party off
+wait core w7 third-party off
 
 # 1. The server has no GIF service: no button.
 wait core no-element composer-gif
@@ -108,7 +111,7 @@ wait idle
 shot 08-sent
 
 # 9. Read again from the server after a restart: still the GIF.
-link-images on
+w7 set-third-party on
 restart
 wait core session signed-in
 wait core channel $ID(cc-general)
@@ -117,35 +120,35 @@ wait core w7 gif shown within 10
 wait idle
 shot 09-sent-reloaded
 
-# 10. The switch off in Settings: the GIF is a Load card, and nothing is fetched.
+# 10. The switch off in Settings > Privacy: the GIF is a link, and nothing is fetched.
 click user-card-menu
 wait core label "Settings"
 click account-settings
 wait core route settings/notifications
-click settings-tab-desktop
-wait core route settings/desktop
-click desktop-link-preview-images
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
 wait core w7 third-party off
 expect settings /third_party_media false
 navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)
 w7 mark
 wait core w7 gif blocked within 10
-expect label "GIF from 127.0.0.1"
+wait core text "http://127.0.0.1:3999/__fixtures/gif-3-medium.gif"
 wait idle
 shot 10-blocked
 expect core w7 new-requests Fixture_image == 0
 
-# 11. Load: on again for everything, and the GIF is fetched and drawn.
-w7 click-gif-load
+# 11. On again for everything: the GIF is fetched and drawn.
+w7 set-third-party on
 wait core w7 third-party on
 expect settings /third_party_media true
 wait core w7 gif shown within 10
 wait idle
 shot 11-loaded
 
-# 12. A link preview's picture, at runtime: drawn while on; off, a Load card and no request; on, drawn
-# again (fetched afresh: turning off dropped what was kept).
+# 12. A link preview's picture, at runtime: drawn while on; off, the card keeps its words and no
+# request; on, drawn again (fetched afresh: turning off dropped what was kept).
 server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"a picture elsewhere \", \"linkPreview\": {\"url\": \"https://example.invalid/w7\", \"title\": \"A W7 article\", \"description\": \"Its picture is on another site.\", \"siteName\": \"Example\", \"imageUrl\": \"http://127.0.0.1:3999/__fixtures/w7-preview.png\"}}"
 wait core text "a picture elsewhere"
 w7 mark
@@ -153,14 +156,13 @@ click user-card-menu
 wait core label "Settings"
 click account-settings
 wait core route settings/notifications
-click settings-tab-desktop
-wait core route settings/desktop
-click desktop-link-preview-images
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
 wait core w7 third-party off
 navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core text "a picture elsewhere"
-expect label "Image from 127.0.0.1"
 wait idle
 shot 12-preview-off
 expect core w7 new-requests Fixture_image == 0
@@ -168,9 +170,9 @@ click user-card-menu
 wait core label "Settings"
 click account-settings
 wait core route settings/notifications
-click settings-tab-desktop
-wait core route settings/desktop
-click desktop-link-preview-images
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
 wait core w7 third-party on
 navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)

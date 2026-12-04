@@ -199,9 +199,10 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub window: Option<WindowState>,
     pub last_channel: Option<String>,
-    /// "Load images from other sites (link previews, GIFs)": one switch for every third-party
-    /// image, off by default, because each one tells that site the viewer's address. v2's
-    /// `link_preview_images`, widened to GIFs.
+    /// The last known "Load pictures and previews from other sites" answer (`loadRemoteContent`
+    /// from the user's appearance settings), kept so a start gates pictures before the settings
+    /// arrive. Off until the server first answers. v2's `link_preview_images`, widened to GIFs,
+    /// then moved to the server's Privacy switch (B16).
     pub third_party_media: bool,
     /// The last appearance this app showed (`ThemeInput::name`; an older `dark-teal-minimal` reads as
     /// that accent's primary), so a start draws in it before

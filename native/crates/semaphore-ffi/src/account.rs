@@ -4,7 +4,7 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    Rgb, SessionRow, SessionsView, ThemeIntensity, ThemeMode,
+    PrivacyView, Rgb, SessionRow, SessionsView, ThemeIntensity, ThemeMode,
 };
 
 #[uniffi::remote(Record)]
@@ -80,6 +80,7 @@ pub struct Appearance {
     pub match_system: bool,
     pub new_design: bool,
     pub base_colour_settings: bool,
+    pub load_remote_content: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -89,12 +90,21 @@ pub struct AppearancePatch {
     pub intensity: Option<ThemeIntensity>,
     pub base: Option<Rgb>,
     pub match_system: Option<bool>,
+    pub load_remote_content: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+}
+
+#[uniffi::remote(Record)]
+pub struct PrivacyView {
+    pub state: LoadState,
+    pub load_remote_content: bool,
+    pub saving: bool,
+    pub save_failed: bool,
 }
 
 /// `semaphore_core::commands::account::SESSIONS_STALE_MS`.
@@ -125,6 +135,10 @@ impl SemaphoreCore {
 
     pub fn appearance(&self) -> AppearanceView {
         self.sync(move |core| core.appearance())
+    }
+
+    pub fn privacy(&self) -> PrivacyView {
+        self.sync(move |core| core.privacy())
     }
 
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {

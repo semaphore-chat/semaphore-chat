@@ -1,6 +1,6 @@
 //! UG: the GIF picker (featured and search, a grid of previews, the one-click "Allow" notice while
-//! "Load images from other sites" is off), after `components/Message/GifPicker.tsx`. The
-//! composer's GIF button is this lane's too.
+//! "Load pictures and previews from other sites" is off), after `components/Message/GifPicker.tsx`.
+//! The composer's GIF button is this lane's too.
 //!
 //! Frozen by the UI freeze: the public API below (`new`, the setters and `GifPickerEvent`) is what the app
 //! wiring lane builds against while UG draws the screen; change it only with the coordinator.
@@ -51,7 +51,8 @@ pub enum GifPickerEvent {
     Query(String),
     /// `Core::load_more_gifs(query)`.
     LoadMore,
-    /// The notice's "Allow": `Core::set_third_party_media(true)` (the app also saves it).
+    /// The notice's "Allow": `Core::update_appearance` with `load_remote_content` (the app shows it
+    /// at once and saves it with the user's settings).
     Allow,
     /// A GIF was picked: the owner sends `gif.url` as the whole message.
     Pick(GifView),
@@ -64,7 +65,7 @@ pub enum GifPickerEvent {
 const NOTICE: &str = "GIFs load from Giphy, which sees your address.";
 /// The lines under the notice's button: two sentences, so neither width breaks the path.
 const NOTICE_HINT: &str = "This also loads link-preview images.";
-const NOTICE_HINT_2: &str = "You can turn it off in Settings > Desktop app.";
+const NOTICE_HINT_2: &str = "You can turn it off in Settings > Privacy.";
 
 pub struct GifPicker {
     view: GifResultsView,

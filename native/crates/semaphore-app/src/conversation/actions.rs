@@ -165,7 +165,6 @@ impl ConversationPane {
         let paged = self.conversation_of(which);
         match event.clone() {
             // UI freeze: WM's and WP's hub files.
-            MessageListEvent::EnableThirdPartyMedia => self.media_enable(which, cx),
             MessageListEvent::SeenByHovered { message_id } => {
                 self.seen_by_hovered(which, message_id, cx)
             }

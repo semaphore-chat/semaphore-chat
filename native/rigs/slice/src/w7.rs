@@ -6,11 +6,11 @@
 //! wait core w7 picker results >= 20        # results it was given
 //! wait core w7 picker query "fixture 1"    # the query its results are for
 //! wait core w7 third-party on              # on|off: core's setting and the settings store's
-//! wait core w7 gif shown                   # shown|blocked: the newest GIF message's picture or its Load card
+//! wait core w7 gif shown                   # shown|blocked: the newest GIF message's picture, or text
 //! wait core w7 sent-gif "gif-3.gif"        # the newest row is a GIF message whose URL contains this
 //! expect core w7 new-requests Fixture_image == 0   # since `w7 mark`; also `>= N`
 //! w7 mark                                  # remember the request counts now
-//! w7 click-gif-load                        # press the newest GIF message's Load
+//! w7 set-third-party on                    # the server's Privacy switch: on|off
 //! ```
 //!
 //! The generic element checks are W5's (`wait core w5 enabled|disabled|reason|label <id> ..`).
@@ -18,6 +18,7 @@
 use anyhow::{Result, anyhow, bail};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
+use semaphore_core::model::AppearancePatch;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -43,7 +44,8 @@ pub(crate) enum W7 {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum W7Step {
     Mark,
-    ClickGifLoad,
+    /// The server's "Load pictures and previews from other sites" setting, as the app saves it.
+    SetThirdParty(bool),
 }
 
 thread_local! {
@@ -88,7 +90,7 @@ pub(crate) fn parse(words: &[&str]) -> Result<W7> {
 pub(crate) fn parse_step(words: &[&str]) -> Result<W7Step> {
     Ok(match words {
         ["mark"] => W7Step::Mark,
-        ["click-gif-load"] => W7Step::ClickGifLoad,
+        ["set-third-party", state] => W7Step::SetThirdParty(on_off(state)?),
         _ => bail!("unknown w7 step: {}", words.join(" ")),
     })
 }
@@ -115,12 +117,8 @@ impl super::Rig {
                 let Some(seq) = self.newest_gif_seq()? else {
                     return Ok(false);
                 };
-                let id = if *shown {
-                    format!("message-gif-{seq}")
-                } else {
-                    format!("message-gif-blocked-{seq}")
-                };
-                return self.present(id);
+                let id = format!("message-gif-{seq}");
+                return Ok(self.present(id)? == *shown);
             }
             W7::SentGif(needle) => {
                 let (rows, _, _) = self.rows()?;
@@ -184,13 +182,30 @@ impl super::Rig {
                 MARKS.with(|marks| *marks.borrow_mut() = counts);
                 Ok(())
             }
-            W7Step::ClickGifLoad => {
-                self.driver.settle()?;
-                let seq = self
-                    .newest_gif_seq()?
-                    .ok_or_else(|| anyhow!("no GIF message on screen"))?;
-                let id = ElementId::Name(format!("message-gif-load-{seq}").into());
-                self.driver.update(|window, cx| window.click(id, cx))
+            W7Step::SetThirdParty(on) => {
+                let app = self.app()?.clone();
+                let core = self
+                    .driver
+                    .cx
+                    .update(|cx| app.read(cx).core())
+                    .ok_or_else(|| anyhow!("no core: not signed in"))?;
+                let on = *on;
+                // On a runtime of its own, as `revoke_other_sessions` does: the rig's thread waits
+                // while the app's runtime keeps the window alive.
+                std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|error| anyhow!("a runtime for the command: {error}"))?
+                        .block_on(core.update_appearance(AppearancePatch {
+                            load_remote_content: Some(on),
+                            ..AppearancePatch::default()
+                        }))
+                        .map_err(|error| anyhow!("update_appearance failed: {error}"))
+                })
+                .join()
+                .map_err(|_| anyhow!("update_appearance panicked"))??;
+                self.driver.settle()
             }
         }
     }

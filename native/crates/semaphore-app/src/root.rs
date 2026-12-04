@@ -390,8 +390,9 @@ impl AppRoot {
     fn started(&mut self, services: Services, window: &mut Window, cx: &mut Context<Self>) {
         calls::target_debug_panel(cx);
         let core = services.core.clone();
-        // The one third-party media switch (link previews and GIFs), as the store last saved it.
-        core.set_third_party_media(self.config.settings.get().third_party_media);
+        // The one third-party media switch (pictures from other sites), as the store last kept the
+        // server's answer. `refresh_appearance` replaces it once the settings arrive.
+        core.set_third_party_media(self.settings.get().third_party_media);
         // W4: the system stays awake during calls (`AppConfig::keep_awake`).
         if let Some(keep_awake) = self.config.keep_awake.clone() {
             core.set_keep_awake(keep_awake);
@@ -414,7 +415,8 @@ impl AppRoot {
             exec: services.exec.clone(),
             store: files::store(),
             previews: Arc::new(PreviewFetcher::with_destinations(
-                self.config.settings.get().third_party_media,
+                // The last known server answer; the appearance settings replace it when they land.
+                self.settings.get().third_party_media,
                 if self.config.media_allow_private {
                     files::destinations::Destinations::AlsoPrivate
                 } else {

@@ -15,6 +15,7 @@ fn tab_icon(tab: SettingsTab) -> DesignIcon {
         SettingsTab::Notifications => DesignIcon::Notifications,
         SettingsTab::VoiceVideo => DesignIcon::VolumeUp,
         SettingsTab::Appearance => DesignIcon::Palette,
+        SettingsTab::Privacy => DesignIcon::ShieldOutlined,
         SettingsTab::Sessions => DesignIcon::Devices,
         SettingsTab::DesktopApp => DesignIcon::DesktopWindows,
     }
@@ -33,6 +34,7 @@ impl SettingsScreen {
             SettingsTab::Notifications => self.notifications.clone().into(),
             SettingsTab::VoiceVideo => self.voice.clone().into(),
             SettingsTab::Appearance => self.appearance.clone().into(),
+            SettingsTab::Privacy => self.privacy.clone().into(),
             SettingsTab::Sessions => self.sessions.clone().into(),
             SettingsTab::DesktopApp => self.desktop.clone().into(),
         }

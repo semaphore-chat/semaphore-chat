@@ -297,14 +297,8 @@ impl ConversationPane {
         self.gif.as_ref().map(|host| &host.view)
     }
 
-    /// `MessageListEvent::EnableThirdPartyMedia` from the `which` list: the root turns the switch
-    /// on everywhere (`AppRoot::media_set_third_party`), which comes back to `media_third_party`.
-    pub(super) fn media_enable(&mut self, _which: Which, cx: &mut Context<Self>) {
-        cx.emit(PaneEvent::EnableThirdPartyMedia);
-    }
-
-    /// The third-party media switch changed: every list on screen draws its pictures or its Load
-    /// cards. New lists read it when made (`new_list`).
+    /// The remote-content switch changed: every list on screen draws its pictures or its text
+    /// only. New lists read it when made (`new_list`).
     pub(crate) fn media_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
         let lists = [Which::Main, Which::Thread]
             .into_iter()

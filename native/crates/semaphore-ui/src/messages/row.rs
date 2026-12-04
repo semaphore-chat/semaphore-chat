@@ -13,7 +13,7 @@ use super::segments::{DrawnMap, RowText, row_text};
 use super::selection::Selection;
 use super::store::RowStore;
 use super::text;
-use super::third_party::{self, ThirdParty};
+use super::third_party;
 use super::view::{MessageList, MessageListEvent};
 use crate::format::file_size;
 use crate::kit::chat::{
@@ -36,8 +36,8 @@ use semaphore_core::model::{
 };
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
 use semaphore_design::lounge::{
-    CONTROL_SM, ICON_MD, ICON_SM, ICON_XS, RADIUS_MD, RADIUS_SM, SPACE_2XS, SPACE_MD, SPACE_SM,
-    SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_BODY_STRONG, TEXT_SMALL,
+    CONTROL_SM, ICON_XS, RADIUS_MD, RADIUS_SM, SPACE_2XS, SPACE_SM, SPACE_XS, STATE_HOVER,
+    TEXT_BODY, TEXT_BODY_STRONG, TEXT_SMALL,
 };
 use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::cell::{Cell, RefCell};
@@ -783,7 +783,8 @@ fn preview_site(preview: &LinkPreviewView) -> String {
 }
 
 /// The link previews: the kit's `LinkCard`, opened through its checked address. The picture only
-/// where the source allows third-party images; while they are off, "Image from <host>" and Load.
+/// while pictures from other sites are allowed; off, the card keeps its words and no picture is
+/// requested, as the web's `MessageLinkPreviews`.
 fn render_link_previews(
     shared: &Rc<Shared>,
     row: &MessageRow,
@@ -811,23 +812,14 @@ fn render_link_previews(
         if let Some(description) = &preview.description {
             card = card.description(description.clone());
         }
-        let mut blocked = None;
-        match third_party::link_image(
+        if let Some(media) = third_party::link_image(
             shared.third_party.get(),
             shared.media.source.as_ref(),
             preview,
-        ) {
-            None | Some(ThirdParty::Allowed(MediaRef::Missing)) => {}
-            Some(ThirdParty::Blocked { host }) => {
-                blocked = Some(render_image_strip(shared, row.seq, index, &host, cx));
-            }
-            Some(ThirdParty::Allowed(media)) => {
-                if let MediaState::Ready(image) =
-                    shared.media.resolve(media, CacheKind::Images, window, cx)
-                {
-                    card = card.image(ImageSource::Render(shared.still(image, window, cx)));
-                }
-            }
+        ) && let MediaState::Ready(image) =
+            shared.media.resolve(media, CacheKind::Images, window, cx)
+        {
+            card = card.image(ImageSource::Render(shared.still(image, window, cx)));
         }
         items.push(
             div()
@@ -837,111 +829,10 @@ fn render_link_previews(
                 .w_full()
                 .min_w_0()
                 .child(card)
-                .children(blocked)
                 .into_any_element(),
         );
     }
     items
-}
-
-/// A "Load" button inside a row: it turns third-party pictures on for everything.
-fn load_button(shared: &Rc<Shared>, id: String) -> impl IntoElement {
-    let event_shared = shared.clone();
-    KitButton::new(SharedString::from(id), "Load")
-        .soft()
-        .size(ControlSize::Sm)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            event_shared.emit(MessageListEvent::EnableThirdPartyMedia, cx);
-        })
-}
-
-/// The quiet box third-party pictures wait in while they are off.
-fn blocked_look(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-    let sem = cx.sem();
-    el.role(Role::Group)
-        .flex()
-        .min_w_0()
-        .max_w(px(IMAGE_MAX.width))
-        .rounded(px(RADIUS_MD))
-        .bg(stand_out_fill(sem, Surface::or_current(None, cx)))
-        .text_color(sem.role.text_secondary)
-}
-
-/// A link preview's picture while third-party pictures are off: "Image from <host>" and Load.
-fn render_image_strip(
-    shared: &Rc<Shared>,
-    seq: i64,
-    index: usize,
-    host: &SharedString,
-    cx: &App,
-) -> AnyElement {
-    let title = SharedString::from(third_party::image_title(host));
-    let secondary = cx.sem().role.text_secondary;
-    blocked_look(
-        div().id(SharedString::from(format!(
-            "message-preview-blocked-{seq}-{index}"
-        ))),
-        cx,
-    )
-    .test_support()
-    .aria_label(title.clone())
-    .items_center()
-    .gap(px(SPACE_SM))
-    .w_full()
-    .px(px(SPACE_MD))
-    .py(px(SPACE_XS))
-    .child(
-        Icon::lounge(LoungeIcon::Image)
-            .size(ICON_SM)
-            .color(secondary),
-    )
-    .child(one_line(TEXT_SMALL, title).flex_1())
-    .child(load_button(
-        shared,
-        format!("message-preview-load-{seq}-{index}"),
-    ))
-    .into_any_element()
-}
-
-/// A GIF message while third-party pictures are off: "GIF from <host>", what Load does, and Load.
-fn render_gif_card(shared: &Rc<Shared>, seq: i64, host: &SharedString, cx: &App) -> AnyElement {
-    let sem = cx.sem();
-    let title = SharedString::from(third_party::gif_title(host));
-    blocked_look(
-        div().id(SharedString::from(format!("message-gif-blocked-{seq}"))),
-        cx,
-    )
-    .test_support()
-    .aria_label(title.clone())
-    .items_start()
-    .gap(px(SPACE_MD))
-    .p(px(SPACE_MD))
-    .child(
-        div().flex_none().pt(px(SPACE_2XS)).child(
-            Icon::lounge(LoungeIcon::ImagePlay)
-                .size(ICON_MD)
-                .color(sem.role.text_secondary),
-        ),
-    )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(SPACE_2XS))
-            .flex_1()
-            .min_w_0()
-            .child(one_line(TEXT_BODY_STRONG, title).text_color(sem.role.text))
-            .child(type_text(TEXT_SMALL, third_party::GIF_NOTE))
-            // Under the text, so a phone keeps the host and the note readable.
-            .child(
-                div()
-                    .mt(px(SPACE_XS))
-                    .flex()
-                    .child(load_button(shared, format!("message-gif-load-{seq}"))),
-            ),
-    )
-    .into_any_element()
 }
 
 /// A box of `width` x `height` in a flex column (a row's body) that narrows with a column
@@ -965,8 +856,8 @@ pub(crate) fn fitted_frame(width: f32, height: f32) -> Div {
 }
 
 /// A GIF message's picture, as the web's `GifEmbed`: its own shape inside 400x300, never wider
-/// than the column, opening its URL on a click. `None` when it failed: the row falls back to the
-/// URL and its preview, as the web's `onError` does.
+/// than the column, opening its URL on a click. `None` when it failed or pictures from other sites
+/// are off: the row falls back to the URL and its preview, as the web does.
 fn render_gif(
     shared: &Rc<Shared>,
     row: &MessageRow,
@@ -974,14 +865,11 @@ fn render_gif(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let media = match third_party::gif(
+    let media = third_party::gif(
         shared.third_party.get(),
         shared.media.source.as_ref(),
         embed,
-    ) {
-        ThirdParty::Blocked { host } => return Some(render_gif_card(shared, row.seq, &host, cx)),
-        ThirdParty::Allowed(media) => media,
-    };
+    )?;
     let state = shared.media.resolve(media, CacheKind::Images, window, cx);
     let (width, height, image) = match state {
         MediaState::Failed => return None,

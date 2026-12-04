@@ -38,9 +38,9 @@ use semaphore_ui::profile::{
 };
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
-    DesktopAppState, DeviceLists, DeviceOption, LinkHandler, Processing, SessionsEvent,
-    SessionsSettings, SettingsScreen, SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits,
-    VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    DesktopAppState, DeviceLists, DeviceOption, LinkHandler, PrivacyEvent, PrivacySettings,
+    Processing, SessionsEvent, SessionsSettings, SettingsScreen, SettingsShellEvent, SettingsTab,
+    ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
@@ -89,12 +89,13 @@ impl AppRoot {
         let screen = cx.new(|cx| SettingsScreen::new(window, cx));
         let home = cx.new(HomeScreen::new);
         let gate = cx.new(ZeroCommunityGate::new);
-        let (notifications, voice, appearance, sessions, desktop) = {
+        let (notifications, voice, appearance, privacy, sessions, desktop) = {
             let screen = screen.read(cx);
             (
                 screen.notifications(),
                 screen.voice(),
                 screen.appearance(),
+                screen.privacy(),
                 screen.sessions(),
                 screen.desktop(),
             )
@@ -110,6 +111,7 @@ impl AppRoot {
                 cx.subscribe_in(&screen, window, Self::on_settings_shell),
                 cx.subscribe_in(&voice, window, Self::on_voice_settings),
                 cx.subscribe_in(&appearance, window, Self::on_appearance),
+                cx.subscribe_in(&privacy, window, Self::on_privacy),
                 cx.subscribe_in(&sessions, window, Self::on_sessions),
                 cx.subscribe_in(&desktop, window, Self::on_desktop_settings),
                 cx.subscribe_in(&home, window, Self::on_home),
@@ -128,6 +130,7 @@ impl AppRoot {
         }
         self.refresh_voice_tab(window, cx);
         self.refresh_appearance(cx);
+        self.refresh_privacy(cx);
         self.refresh_desktop_tab(cx);
         self.refresh_links(cx);
         self.refresh_home(cx);
@@ -843,8 +846,19 @@ impl AppRoot {
             let view = view.clone();
             tab.update(cx, |tab, cx| tab.set_view(view, cx));
         }
+        self.refresh_privacy(cx);
         if view.state != LoadState::Ready {
             return;
+        }
+        // The one switch for pictures from other sites: the server's, so every client gates the
+        // same content. Off drops what was kept and stops every fetch (`media_apply_third_party`).
+        let remote = view.appearance.load_remote_content;
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|media| media.previews.allowed() != remote)
+        {
+            self.media_apply_third_party(remote, cx);
         }
         let system = semaphore_ui::theme::system_mode(cx);
         let choice = semaphore_ui::settings::theme_input(view.appearance, system);
@@ -865,6 +879,47 @@ impl AppRoot {
             .settings
             .as_ref()
             .map(|screen| screen.read(cx).appearance())
+    }
+
+    // ---- Privacy. ----
+
+    fn privacy_tab(&self, cx: &App) -> Option<Entity<PrivacySettings>> {
+        self.account
+            .settings
+            .as_ref()
+            .map(|screen| screen.read(cx).privacy())
+    }
+
+    /// The Privacy section's switch, from the appearance settings it shares a query with.
+    fn refresh_privacy(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(tab)) = (self.core(), self.privacy_tab(cx)) else {
+            return;
+        };
+        if !matches!(core.session(), SessionState::SignedIn { .. }) {
+            return;
+        }
+        let view = core.privacy();
+        tab.update(cx, |tab, cx| tab.set_view(view, cx));
+    }
+
+    /// The Privacy switch: it moves at once (`media_apply_third_party`), saves the server setting,
+    /// and goes back when the server refuses. `Core::update_appearance` shows the change at once
+    /// too, and `ViewChanged { Appearance }` brings the answer back here.
+    fn on_privacy(
+        &mut self,
+        _: &Entity<PrivacySettings>,
+        event: &PrivacyEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match *event {
+            PrivacyEvent::SetLoadRemoteContent(on) => self.media_set_third_party(on, cx),
+            PrivacyEvent::Retry => {
+                if let Some(core) = self.core() {
+                    core.retry_failed();
+                }
+            }
+        }
     }
 
     fn on_appearance(
@@ -1000,7 +1055,6 @@ impl AppRoot {
                     .is_some_and(|links| links.default_open_links())
             }),
             links: self.account.links,
-            link_preview_images: settings.third_party_media,
             server_url,
             server_name: self.server.as_ref().map(|(_, name)| name.clone()),
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -1090,10 +1144,6 @@ impl AppRoot {
         match *event {
             DesktopAppEvent::SetCloseToTray(on) => self.set_close_to_tray(on, cx),
             DesktopAppEvent::SetOpenLinks(on) => self.set_open_links(on, cx),
-            DesktopAppEvent::SetLinkPreviewImages(on) => {
-                // The one third-party media switch (`root/media.rs`).
-                self.media_set_third_party(on, cx);
-            }
             DesktopAppEvent::CheckForUpdates => self.check_for_updates(cx),
             DesktopAppEvent::OpenLogFolder => {
                 // The app's open seam, so tests and rigs record it instead of opening anything.

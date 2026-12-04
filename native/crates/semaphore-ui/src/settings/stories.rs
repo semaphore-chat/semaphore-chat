@@ -3,21 +3,23 @@
 
 use super::{
     AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
-    DeviceLists, DeviceOption, InputMode, LinkHandler, SessionsSettings, SettingsScreen,
-    SettingsTab, VoiceLimits, VoiceVideoSettings, VoiceVideoState,
+    DeviceLists, DeviceOption, InputMode, LinkHandler, PrivacySettings, SessionsSettings,
+    SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings, VoiceVideoState,
 };
 use crate::dms::stories::failed;
 use crate::kit::Severity;
 use crate::messages::fixture::NOW_MS;
 use crate::panel::PanelClock;
 use crate::stories::Story;
+use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use crate::voice::{VideoFrames, test_card};
 use gpui_kit::*;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, LoadState,
-    NotificationSettings, NotificationSettingsView, SessionRow, SessionsView, ThemeIntensity,
-    ThemeMode,
+    NotificationSettings, NotificationSettingsView, PrivacyView, SessionRow, SessionsView,
+    ThemeIntensity, ThemeMode,
 };
+use semaphore_design::{Intensity, Mode};
 
 const MIN: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MIN;
@@ -141,9 +143,29 @@ fn appearance_view(
             base: accent.primary(),
             match_system: false,
             new_design: false,
+            load_remote_content: true,
             base_colour_settings: true,
         },
     }
+}
+
+fn sample_privacy(load_remote_content: bool) -> PrivacyView {
+    PrivacyView {
+        state: LoadState::Ready,
+        load_remote_content,
+        saving: false,
+        save_failed: false,
+    }
+}
+
+fn privacy_story(view: PrivacyView, mode: Mode, cx: &mut App) -> AnyView {
+    theme::apply(ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal), cx);
+    cx.new(|cx| {
+        let mut settings = PrivacySettings::new(cx);
+        settings.set_view(view, cx);
+        settings
+    })
+    .into()
 }
 
 fn appearance_story(view: AppearanceView, cx: &mut App) -> AnyView {
@@ -235,7 +257,6 @@ pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
         close_to_tray: true,
         open_links: true,
         links,
-        link_preview_images: false,
         server_url: "https://chat.example.org".into(),
         server_name: Some("Example Community".into()),
         app_version: "0.9.0".into(),
@@ -287,6 +308,9 @@ fn shell_story(tab: Option<SettingsTab>, window: &mut Window, cx: &mut App) -> A
             settings.set_time(crate::messages::TimeFormat::fixed(NOW_MS), cx);
             settings.set_view(sample_sessions(), cx);
         });
+        screen.privacy().update(cx, |settings, cx| {
+            settings.set_view(sample_privacy(true), cx)
+        });
         screen.desktop().update(cx, |settings, cx| {
             settings.set_state(sample_desktop(LinkHandler::NotRegistered), cx)
         });
@@ -309,6 +333,9 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("settings-shell-appearance", |_, window, cx| {
             shell_story(Some(SettingsTab::Appearance), window, cx)
+        }),
+        Story::new("settings-shell-privacy", |_, window, cx| {
+            shell_story(Some(SettingsTab::Privacy), window, cx)
         }),
         Story::new("settings-shell-sessions", |_, window, cx| {
             shell_story(Some(SettingsTab::Sessions), window, cx)
@@ -510,6 +537,65 @@ pub fn stories() -> Vec<Story> {
                     state: failed(),
                     ..AppearanceView::default()
                 },
+                cx,
+            )
+        }),
+        // Privacy.
+        Story::new("settings-privacy-on", |_, _, cx| {
+            privacy_story(sample_privacy(true), Mode::Dark, cx)
+        }),
+        Story::new("settings-privacy-on-light", |_, _, cx| {
+            privacy_story(sample_privacy(true), Mode::Light, cx)
+        }),
+        Story::new("settings-privacy-off", |_, _, cx| {
+            privacy_story(sample_privacy(false), Mode::Dark, cx)
+        }),
+        Story::new("settings-privacy-off-light", |_, _, cx| {
+            privacy_story(sample_privacy(false), Mode::Light, cx)
+        }),
+        Story::new("settings-privacy-loading", |_, _, cx| {
+            privacy_story(PrivacyView::default(), Mode::Dark, cx)
+        }),
+        Story::new("settings-privacy-loading-light", |_, _, cx| {
+            privacy_story(PrivacyView::default(), Mode::Light, cx)
+        }),
+        Story::new("settings-privacy-failed", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    state: failed(),
+                    ..PrivacyView::default()
+                },
+                Mode::Dark,
+                cx,
+            )
+        }),
+        Story::new("settings-privacy-failed-light", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    state: failed(),
+                    ..PrivacyView::default()
+                },
+                Mode::Light,
+                cx,
+            )
+        }),
+        Story::new("settings-privacy-saving", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    saving: true,
+                    ..sample_privacy(false)
+                },
+                Mode::Dark,
+                cx,
+            )
+        }),
+        Story::new("settings-privacy-save-failed", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    save_failed: true,
+                    ..sample_privacy(false)
+                },
+                Mode::Dark,
                 cx,
             )
         }),
@@ -716,7 +802,6 @@ pub fn stories() -> Vec<Story> {
             let state = DesktopAppState {
                 server_name: None,
                 server_version: None,
-                link_preview_images: true,
                 close_to_tray: false,
                 server_url: "https://a-very-long-self-hosted-server-name.chat.example-community.org:8443/semaphore".into(),
                 ..sample_desktop(LinkHandler::Unknown)
