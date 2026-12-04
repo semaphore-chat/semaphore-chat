@@ -729,7 +729,7 @@ impl InboxLeft {
         let sem = cx.sem().clone();
         let requests = self.friend_requests;
         let mut row = ListRow::new("inbox-friends", "Friends")
-            .size(RowSize::Lg)
+            .size(RowSize::Md)
             .leading(design_icon(I::People, 24., sem.text_secondary))
             .label(friends_label(requests))
             .on_click({
@@ -833,7 +833,7 @@ impl Render for InboxLeft {
             .size_full()
             .flex()
             .flex_col()
-            .gap(spacing(3.))
+            .gap(spacing(2.))
             .bg(sem.paper)
             .child(
                 div()
