@@ -1223,6 +1223,63 @@ async fn the_remote_content_switch_is_read_saved_and_rolled_back() {
 }
 
 #[tokio::test]
+async fn a_theme_answer_never_undoes_a_privacy_save_sent_before_it() {
+    // The privacy "off" goes out first, then a theme change. The server handles the theme first
+    // (answering with the old "on") and the privacy save after it. The theme's answer arrives
+    // first and the privacy answer last: "off" is what stays.
+    let mut on = appearance_json("dark", "teal", "minimal");
+    on["loadRemoteContent"] = json!(true);
+    let rig = Rig::new();
+    rig.backend.w3.answer("appearance", on.clone());
+    let rig = rig.signed_in().await;
+    let hold = rig.backend.w3.hold("update_appearance");
+    let privacy = rig.core.update_appearance(AppearancePatch {
+        load_remote_content: Some(false),
+        ..AppearancePatch::default()
+    });
+    let (privacy_result, ()) = tokio::join!(privacy, async {
+        tokio::task::yield_now().await;
+        let mut light = on.clone();
+        light["themeMode"] = json!("light");
+        rig.backend.w3.answer("update_appearance", light);
+        rig.core
+            .update_appearance(AppearancePatch {
+                mode: Some(ThemeMode::Light),
+                ..AppearancePatch::default()
+            })
+            .await
+            .expect("the theme saves");
+        assert!(
+            !rig.core.privacy().load_remote_content,
+            "the theme's answer doesn't undo the privacy save on its way"
+        );
+        let mut off = appearance_json("light", "teal", "minimal");
+        off["loadRemoteContent"] = json!(false);
+        rig.backend.w3.answer("update_appearance", off);
+        hold.send(()).unwrap();
+    });
+    privacy_result.expect("the privacy save lands");
+    assert!(!rig.core.privacy().load_remote_content, "off stays");
+    assert!(!rig.core.appearance().appearance.load_remote_content);
+    assert_eq!(rig.core.appearance().appearance.mode, ThemeMode::Light);
+
+    // And the reverse: a privacy answer first, then a theme answer that still carries the old
+    // value. The theme's answer leaves the privacy field alone.
+    let mut stale = appearance_json("dark", "teal", "minimal");
+    stale["loadRemoteContent"] = json!(true);
+    rig.backend.w3.answer("update_appearance", stale);
+    rig.core
+        .update_appearance(AppearancePatch {
+            mode: Some(ThemeMode::Dark),
+            ..AppearancePatch::default()
+        })
+        .await
+        .expect("the theme saves");
+    assert!(!rig.core.privacy().load_remote_content);
+    assert_eq!(rig.core.appearance().appearance.mode, ThemeMode::Dark);
+}
+
+#[tokio::test]
 async fn a_refused_on_goes_back_to_off() {
     let rig = Rig::new();
     let mut served = appearance_json("dark", "teal", "minimal");

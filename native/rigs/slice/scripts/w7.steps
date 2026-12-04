@@ -9,7 +9,8 @@
 #   and after a restart (read again from the server) it still does.
 # - The switch off in Settings > Privacy: the same message is its link and nothing is fetched; the
 #   switch turns it on again. A link preview's picture: off, then on, without a restart.
-# - A refused "off" keeps pictures off (fail closed), and its retry saves it.
+# - A refused "off" keeps pictures off (fail closed), across a restart too, and its retry saves it.
+# - A server older than the setting: the switch is kept on the device and never sent.
 
 app 1280 800
 window activate
@@ -183,8 +184,8 @@ wait core w7 new-requests Fixture_image >= 2 within 10
 wait idle
 shot 13-preview-on
 
-# 13. A refused "off" fails closed: the switch stays off with a retry, nothing from other sites is
-# fetched though the server still says on, and the retry saves it.
+# 13. A refused "off" fails closed: the switch stays off with a retry, and nothing from other sites
+# is fetched though the server still says on.
 server fail_route "{\"operationId\": \"AppearanceSettingsController_updateSettings\", \"status\": 500, \"code\": \"INTERNAL\"}"
 click user-card-menu
 wait core label "Settings"
@@ -203,6 +204,8 @@ wait core text "refused but private"
 wait idle
 expect core w7 third-party off
 expect core w7 new-requests Fixture_image == 0
+# "Try again" sends one save, which the server takes: the device keeps nothing pending, and after a
+# restart the server's own "off" keeps pictures off with nothing fetched.
 click user-card-menu
 wait core label "Settings"
 click account-settings
@@ -210,14 +213,87 @@ wait core route settings/notifications
 click settings-tab-privacy
 wait core route settings/privacy
 wait core element privacy-save-failed
+w7 mark
 click privacy-save-failed-action
+wait core w7 new-requests AppearanceSettingsController_updateSettings >= 1 within 5
 wait core no-element privacy-save-failed within 5
-wait core requests AppearanceSettingsController_updateSettings >= 1
+wait idle
+expect core w7 new-requests AppearanceSettingsController_updateSettings == 1
+expect settings /remote_off_pending []
+w7 mark
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core w7 new-requests AppearanceSettingsController_getSettings >= 1 within 10
+wait core text "refused but private"
+wait idle
 expect core w7 third-party off
+expect core w7 new-requests Fixture_image == 0
+expect core w7 new-requests AppearanceSettingsController_updateSettings == 0
+
+# 13b. Refused, and the app quits before "Try again": the refused "off" is kept on the device, so
+# after the restart pictures stay off though the server says on, and the off is saved again.
 w7 set-third-party on
 wait core w7 third-party on
+server fail_route "{\"operationId\": \"AppearanceSettingsController_updateSettings\", \"status\": 500, \"code\": \"INTERNAL\"}"
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/notifications
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
+wait core element privacy-save-failed within 5
+wait core w7 third-party off
+w7 mark
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core w7 new-requests AppearanceSettingsController_getSettings >= 1 within 10
+wait core w7 new-requests AppearanceSettingsController_updateSettings >= 1 within 10
+wait core text "refused but private"
+wait idle
+expect core w7 third-party off
+expect core w7 new-requests Fixture_image == 0
+expect settings /remote_off_pending []
+
+# 13c. A server older than the setting (before v0.11.0): the switch is this device's own (off by
+# default), shown as such, applied, and never sent.
+w7 set-third-party on
+wait core w7 third-party on
+# The pictures that "on" fetches land before the mark.
+wait core w7 gif shown within 10
+wait idle
+server legacy_appearance "{\"on\": true}"
+w7 mark
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core w7 new-requests AppearanceSettingsController_getSettings >= 1 within 10
+wait core text "refused but private"
+wait idle
+expect core w7 third-party off
+expect core w7 new-requests Fixture_image == 0
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/notifications
+click settings-tab-privacy
+wait core route settings/privacy
+wait core element privacy-local-only
+click privacy-remote-content
+wait core w7 third-party on
+expect settings /third_party_media true
 navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)
+# Applied: the GIF is drawn (from the pictures kept in this process, or fetched).
+wait core w7 gif shown within 10
+expect core w7 new-requests AppearanceSettingsController_updateSettings == 0
+server legacy_appearance "{\"on\": false}"
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core w7 third-party on within 10
 
 # 14. At phone width the GIF button sits in the composer's field, as wide, and the picker is a
 # bottom sheet.

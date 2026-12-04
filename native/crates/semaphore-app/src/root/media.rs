@@ -9,7 +9,9 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{AppearancePatch, AppearanceView, LoadState, SessionState, ViewKey};
+use semaphore_core::model::{
+    AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionState, ViewKey,
+};
 use semaphore_ui::nav::Route;
 
 /// WM's state. Gone with the session.
@@ -20,6 +22,8 @@ pub struct MediaArea {
     gif_search: Option<bool>,
     /// That read is on its way.
     probing: bool,
+    /// A refused "off" kept on the device was saved again this session (`media_settle_pending_off`).
+    pending_off_resent: bool,
 }
 
 /// Whether pictures from other sites may load now, from the appearance settings as core has them
@@ -28,12 +32,18 @@ pub struct MediaArea {
 /// - Until the server has answered for this account (loading), or when its answer can't be read
 ///   (failed): off, so nothing from another site is fetched on the strength of an old value.
 /// - A server that stores `loadRemoteContent`: its answer, with core's changes on their way over it
-///   (and off while a refused "off" is held: `PrivacyView::held_off`).
+///   (and off while a refused "off" is held: `PrivacyView::held_off`), and off while a refused
+///   "off" for this account waits on the device to be saved (`pending_off`, which outlives a
+///   restart or a sign-out).
 /// - A server older than the setting: the device's own switch, now that we know it lacks one.
-pub(crate) fn remote_content_allowed(view: &AppearanceView, local: bool) -> bool {
+pub(crate) fn remote_content_allowed(
+    view: &AppearanceView,
+    local: bool,
+    pending_off: bool,
+) -> bool {
     match view.state {
         LoadState::Ready if view.appearance.remote_content_setting => {
-            view.appearance.load_remote_content
+            view.appearance.load_remote_content && !pending_off
         }
         LoadState::Ready => local,
         LoadState::Loading | LoadState::Failed { .. } => false,
@@ -56,6 +66,31 @@ pub(crate) fn remote_content_save(view: &AppearanceView) -> RemoteContentSave {
         LoadState::Ready if view.appearance.remote_content_setting => RemoteContentSave::Server,
         LoadState::Ready => RemoteContentSave::Device,
         LoadState::Loading | LoadState::Failed { .. } => RemoteContentSave::Unknown,
+    }
+}
+
+/// What to do about a refused "off" kept on the device (`Settings::remote_off_pending`) once the
+/// settings are read, from core's privacy view for a server that stores the setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingOff {
+    /// Nothing yet: a save is on its way, this session's save was refused (the user retries), or
+    /// it was already tried this session.
+    Wait,
+    /// The server still says on: save "off" again.
+    Resend,
+    /// The server already says off: nothing is left to save.
+    Done,
+}
+
+pub(crate) fn pending_off_step(view: &PrivacyView, resent: bool) -> PendingOff {
+    if view.state != LoadState::Ready || !view.synced || view.saving || view.held_off {
+        PendingOff::Wait
+    } else if !view.load_remote_content {
+        PendingOff::Done
+    } else if resent {
+        PendingOff::Wait
+    } else {
+        PendingOff::Resend
     }
 }
 
@@ -108,21 +143,92 @@ impl AppRoot {
                 return;
             }
         }
-        let (Some(core), Some(exec)) = (
+        // A refused "off" must outlive this session: kept on the device until a save succeeds or
+        // the user turns pictures back on.
+        if let Some(key) = self.media_account_key() {
+            self.update_settings(|settings| {
+                if on {
+                    settings.remote_off_pending.remove(&key);
+                } else {
+                    settings.remote_off_pending.insert(key);
+                }
+            });
+        }
+        self.media_save_remote_content(on, cx);
+    }
+
+    /// `"<server URL> <user id>"` for the signed-in account: the key of a refused "off" kept on
+    /// the device.
+    pub(super) fn media_account_key(&self) -> Option<String> {
+        let core = self.core()?;
+        let SessionState::SignedIn { me } = core.session() else {
+            return None;
+        };
+        let url = self.services.as_ref()?.backend.server_url()?;
+        Some(format!("{url} {}", me.id))
+    }
+
+    /// Whether a refused "off" for the signed-in account waits on the device.
+    pub(super) fn media_pending_off(&self) -> bool {
+        self.media_account_key()
+            .is_some_and(|key| self.settings.get().remote_off_pending.contains(&key))
+    }
+
+    /// Saves the switch through core; a saved "off" clears the account's pending one.
+    fn media_save_remote_content(&mut self, on: bool, cx: &mut Context<Self>) {
+        let (Some(core), Some(services), Some(key)) = (
             self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.services.as_ref(),
+            self.media_account_key(),
         ) else {
             return;
         };
-        exec.fire(async move {
-            let patch = AppearancePatch {
+        let save = services.exec.handle().spawn(async move {
+            core.update_appearance(AppearancePatch {
                 load_remote_content: Some(on),
                 ..AppearancePatch::default()
-            };
-            if let Err(error) = core.update_appearance(patch).await {
-                log::warn!("saving the remote-content setting failed: {error}");
-            }
+            })
+            .await
         });
+        cx.spawn(async move |root, cx| {
+            let answer = save.await;
+            root.update(cx, |root, cx| match answer {
+                Ok(Ok(())) => {
+                    if !on {
+                        root.update_settings(|settings| {
+                            settings.remote_off_pending.remove(&key);
+                        });
+                    }
+                    root.refresh_appearance(cx);
+                }
+                Ok(Err(error)) => log::warn!("saving the remote-content setting failed: {error}"),
+                Err(error) => log::warn!("saving the remote-content setting failed: {error}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A refused "off" kept on the device, once the settings are read: saved again once a
+    /// session, or dropped when the server already says off.
+    pub(super) fn media_settle_pending_off(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(key)) = (self.core(), self.media_account_key()) else {
+            return;
+        };
+        if !self.settings.get().remote_off_pending.contains(&key) {
+            return;
+        }
+        match pending_off_step(&core.privacy(), self.media_area.pending_off_resent) {
+            PendingOff::Wait => {}
+            PendingOff::Done => self.update_settings(|settings| {
+                settings.remote_off_pending.remove(&key);
+            }),
+            PendingOff::Resend => {
+                self.media_area.pending_off_resent = true;
+                log::info!("saving a refused remote-content \"off\" again");
+                self.media_save_remote_content(false, cx);
+            }
+        }
     }
 
     /// GIF results reach the conversation pane; the session decides whether the server's GIF
@@ -250,14 +356,24 @@ mod tests {
         for local in [false, true] {
             assert!(!remote_content_allowed(
                 &view(LoadState::Loading, true, true),
-                local
+                local,
+                false
             ));
-            assert!(!remote_content_allowed(&view(failed(), true, true), local));
+            assert!(!remote_content_allowed(
+                &view(failed(), true, true),
+                local,
+                false
+            ));
             assert!(!remote_content_allowed(
                 &view(LoadState::Loading, true, false),
-                local
+                local,
+                false
             ));
-            assert!(!remote_content_allowed(&view(failed(), true, false), local));
+            assert!(!remote_content_allowed(
+                &view(failed(), true, false),
+                local,
+                false
+            ));
         }
         assert_eq!(
             remote_content_save(&view(LoadState::Loading, true, true)),
@@ -274,11 +390,13 @@ mod tests {
         for local in [false, true] {
             assert!(remote_content_allowed(
                 &view(LoadState::Ready, true, true),
-                local
+                local,
+                false
             ));
             assert!(!remote_content_allowed(
                 &view(LoadState::Ready, false, true),
-                local
+                local,
+                false
             ));
         }
         assert_eq!(
@@ -288,16 +406,80 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_off_kept_on_the_device_keeps_pictures_off_though_the_server_says_on() {
+        // A refused "off" from an earlier run: the server still says on, and pictures stay off.
+        for local in [false, true] {
+            assert!(!remote_content_allowed(
+                &view(LoadState::Ready, true, true),
+                local,
+                true
+            ));
+        }
+        // It has no say on a server older than the setting, whose switch is the device's.
+        assert!(remote_content_allowed(
+            &view(LoadState::Ready, true, false),
+            true,
+            true
+        ));
+    }
+
+    fn privacy(load_remote_content: bool) -> PrivacyView {
+        PrivacyView {
+            state: LoadState::Ready,
+            load_remote_content,
+            synced: true,
+            ..PrivacyView::default()
+        }
+    }
+
+    #[test]
+    fn a_refused_off_is_saved_again_once_and_dropped_when_the_server_says_off() {
+        assert_eq!(pending_off_step(&privacy(true), false), PendingOff::Resend);
+        assert_eq!(
+            pending_off_step(&privacy(true), true),
+            PendingOff::Wait,
+            "once a session"
+        );
+        assert_eq!(pending_off_step(&privacy(false), false), PendingOff::Done);
+        let saving = PrivacyView {
+            saving: true,
+            ..privacy(false)
+        };
+        assert_eq!(pending_off_step(&saving, false), PendingOff::Wait);
+        let held = PrivacyView {
+            held_off: true,
+            ..privacy(false)
+        };
+        assert_eq!(
+            pending_off_step(&held, false),
+            PendingOff::Wait,
+            "refused this session: the user's retry"
+        );
+        assert_eq!(
+            pending_off_step(&PrivacyView::default(), false),
+            PendingOff::Wait,
+            "not read yet"
+        );
+        let older = PrivacyView {
+            synced: false,
+            ..privacy(true)
+        };
+        assert_eq!(pending_off_step(&older, false), PendingOff::Wait);
+    }
+
+    #[test]
     fn a_server_without_the_setting_uses_the_device_s_switch() {
         // An older server sends no `loadRemoteContent` (read as on): the device's switch decides,
         // and a dropped field never turns it back on.
         assert!(!remote_content_allowed(
             &view(LoadState::Ready, true, false),
+            false,
             false
         ));
         assert!(remote_content_allowed(
             &view(LoadState::Ready, true, false),
-            true
+            true,
+            false
         ));
         assert_eq!(
             remote_content_save(&view(LoadState::Ready, true, false)),

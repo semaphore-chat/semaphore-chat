@@ -852,8 +852,11 @@ impl AppRoot {
         // The one switch for pictures from other sites: the server's, so every client gates the
         // same content; off until it has answered for this account, and off if it can't be read.
         // Off drops what was kept and stops every fetch (`media_apply_third_party`).
-        let remote =
-            super::media::remote_content_allowed(&view, self.settings.get().third_party_media);
+        let remote = super::media::remote_content_allowed(
+            &view,
+            self.settings.get().third_party_media,
+            self.media_pending_off(),
+        );
         if let LoadState::Failed { error } = &view.state
             && !self.account.appearance_read_failed
         {
@@ -873,6 +876,7 @@ impl AppRoot {
         if view.state != LoadState::Ready {
             return;
         }
+        self.media_settle_pending_off(cx);
         let system = semaphore_ui::theme::system_mode(cx);
         let choice = semaphore_ui::settings::theme_input(view.appearance, system);
         let current = cx
@@ -915,6 +919,12 @@ impl AppRoot {
         if view.state == LoadState::Ready && !view.synced {
             // A server older than the setting: the switch is this device's own.
             view.load_remote_content = self.settings.get().third_party_media;
+        } else if view.state == LoadState::Ready && self.media_pending_off() {
+            // A refused "off" kept on the device (maybe from an earlier run): off, held, and
+            // offered again unless its save is on its way.
+            view.load_remote_content = false;
+            view.held_off = true;
+            view.save_failed = !view.saving;
         }
         tab.update(cx, |tab, cx| tab.set_view(view, cx));
     }

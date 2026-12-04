@@ -183,9 +183,9 @@ impl ConversationPane {
             return;
         };
         host.view = view.clone();
-        let saving = self.core.privacy().saving;
+        let allow = semaphore_ui::gifs::AllowState::from_privacy(&self.core.privacy());
         host.picker.update(cx, |picker, cx| {
-            picker.set_allow_saving(saving, cx);
+            picker.set_allow(allow, cx);
             picker.set_view(view, cx);
         });
     }

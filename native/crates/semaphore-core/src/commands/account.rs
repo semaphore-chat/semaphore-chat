@@ -442,15 +442,31 @@ impl Core {
                     Ok(_) => state.w3.remote_off_held = false,
                 }
             }
-            if let Ok(dto) = &result
-                && change > state.w3.appearance_applied
-            {
-                state.w3.appearance_applied = change;
+            if let Ok(dto) = &result {
                 let key = keys::op(keys::APPEARANCE);
-                state.note_direct_update(&key);
-                state
-                    .cache
-                    .set(key, CacheValue::Appearance(dto.clone()), now);
+                let cached = state.cache.appearance(&key).cloned();
+                // `loadRemoteContent` comes only from an answer to a request that sent it: the
+                // server may answer a theme change, processed before a privacy save it sent
+                // after, with the old value, and that must never undo the user's newer choice.
+                let mut answer = dto.clone();
+                if privacy.is_none()
+                    && let Some(cached) = &cached
+                {
+                    answer.load_remote_content = cached.load_remote_content;
+                }
+                if change > state.w3.appearance_applied {
+                    state.w3.appearance_applied = change;
+                    state.note_direct_update(&key);
+                    state.cache.set(key, CacheValue::Appearance(answer), now);
+                } else if privacy.is_some()
+                    && let Some(mut cached) = cached
+                {
+                    // An older privacy save answered after a newer theme change: its own field
+                    // still lands.
+                    cached.load_remote_content = answer.load_remote_content;
+                    state.note_direct_update(&key);
+                    state.cache.set(key, CacheValue::Appearance(cached), now);
+                }
             }
             state.view_changed(ViewKey::Appearance);
         });

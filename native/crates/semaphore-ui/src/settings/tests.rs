@@ -10,6 +10,7 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{SliderEvent, SliderValue};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Context, EventEmitter, Point, Render, Window, WindowBounds,
     WindowOptions, px, size,
@@ -995,6 +996,13 @@ fn a_refused_off_stays_off_and_offers_to_save_it_again(cx: &mut TestAppContext) 
     };
     let rig = privacy(cx, held);
     assert!(rig.has(cx, "privacy-save-failed"));
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find("privacy-remote-content").checked(),
+            Some(false),
+            "the switch shows off"
+        );
+    });
     rig.click(cx, "privacy-save-failed-action");
     assert_eq!(rig.events(), [PrivacyEvent::RetrySave]);
 }
