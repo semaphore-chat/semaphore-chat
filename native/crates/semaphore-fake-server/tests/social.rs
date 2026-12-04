@@ -537,7 +537,7 @@ async fn blocking_a_friend_ends_the_friendship_and_lists_them_as_blocked() {
     let (status, blocked) = get(&client, &base, "/api/users/blocked").await;
     assert_eq!(status, 200);
     assert_eq!(ids_of(&blocked, "id"), vec![id("u-priya")]);
-    // A second block is a no-op.
+    // A second block is idempotent: it still clears the pair, and lists them once.
     let (status, _) = post(
         &client,
         &base,
@@ -613,6 +613,33 @@ async fn blocking_has_the_backends_refusals() {
     );
     let (status, _) = post(&client, &base, "/api/users/block/nope", Value::Null).await;
     assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn a_blocked_pair_cannot_send_requests_and_blocking_again_is_fine() {
+    let (_server, client, base) = showcase().await;
+    let mateo = id("u-mateo");
+    let block = format!("/api/users/block/{mateo}");
+    let request = format!("/api/friends/request/{mateo}");
+    let (status, _) = post(&client, &base, &block, Value::Null).await;
+    assert_eq!(status, 201);
+    // Again: no early return, still 201, still blocked once.
+    let (status, _) = post(&client, &base, &block, Value::Null).await;
+    assert_eq!(status, 201);
+    let (status, body) = post(&client, &base, &request, Value::Null).await;
+    assert_eq!(
+        (status, body["errorCode"].as_str(), body["message"].as_str()),
+        (
+            403,
+            Some("FORBIDDEN"),
+            Some("Cannot send friend request to this user")
+        ),
+        "{body}"
+    );
+    let (status, _) = delete(&client, &base, &block, Value::Null).await;
+    assert_eq!(status, 200);
+    let (status, body) = post(&client, &base, &request, Value::Null).await;
+    assert_eq!(status, 201, "{body}");
 }
 
 #[tokio::test]

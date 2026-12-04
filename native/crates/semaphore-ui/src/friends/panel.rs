@@ -866,11 +866,16 @@ impl FriendsPanel {
                         .text_color(sem.role.text),
                 )
         };
-        if touch {
-            // A phone: the title and a round Add friend, then the tabs across the width.
+        if touch || !self.show_title {
+            // A phone, or a narrow column with no title of its own (the DM sidebar): the title and
+            // a round Add friend, then the tabs across the width.
             let add = IconButton::new("friends-add", LoungeIcon::UserPlus, "Add friend")
                 .variant(IconButtonVariant::Primary)
-                .size(ControlSize::Lg)
+                .size(if touch {
+                    ControlSize::Lg
+                } else {
+                    ControlSize::Md
+                })
                 .on_click(cx.listener(|panel, _, window, cx| panel.open_add(window, cx)));
             return div()
                 .flex_shrink_0()
@@ -886,6 +891,7 @@ impl FriendsPanel {
                         .items_center()
                         .justify_between()
                         .children(self.show_title.then(|| title(false)))
+                        .when(!self.show_title, |row| row.justify_end())
                         .child(ring(add.into_any_element())),
                 )
                 .child(tabs.full_width());

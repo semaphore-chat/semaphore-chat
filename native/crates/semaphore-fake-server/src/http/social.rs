@@ -187,6 +187,18 @@ async fn send_request(State(inner): State<Arc<Inner>>, Path(user_id): Path<Strin
     };
     let now = inner.now();
     let mut data = lock(&inner.data);
+    // A block either way refuses the request, as the backend does.
+    if data.social.blocks.iter().any(|(blocker, blocked)| {
+        (blocker == &me.id && blocked == &user_id) || (blocker == &user_id && blocked == &me.id)
+    }) {
+        drop(data);
+        return inner.error(
+            403,
+            "FORBIDDEN",
+            "Cannot send friend request to this user",
+            false,
+        );
+    }
     let existing = data.social.friendships.iter().position(|row| {
         (row.user_a_id == me.id && row.user_b_id == user_id)
             || (row.user_a_id == user_id && row.user_b_id == me.id)
