@@ -310,26 +310,29 @@ impl Render for NotificationSettingsSection {
         let sem = cx.sem().clone();
         let view = cx.weak_entity();
         let heading = text(Variant::H6, "Notifications").text_color(sem.role.text);
-        let body: AnyElement = match &self.state {
-            LoadState::Loading => div()
-                .id("notification-settings-loading")
-                .test_support()
-                .role(Role::ProgressIndicator)
-                .aria_label("Loading notification settings")
-                .flex()
-                .flex_col()
-                .gap(spacing(2.))
-                .children((0..6usize).map(|index| Skeleton::text(("settings-loading", index), 2)))
-                .into_any_element(),
-            LoadState::Failed { .. } => error_block(
-                "notification-settings-retry",
-                "Couldn't load notification settings",
-                "Check your connection and try again.",
-                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Retry)),
-                cx,
-            ),
-            LoadState::Ready => self.form_body(cx).into_any_element(),
-        };
+        let body: AnyElement =
+            match &self.state {
+                LoadState::Loading => div()
+                    .id("notification-settings-loading")
+                    .test_support()
+                    .role(Role::ProgressIndicator)
+                    .aria_label("Loading notification settings")
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(2.))
+                    .children((0..6usize).map(|index| {
+                        Skeleton::block(("settings-loading", index), relative(1.), 40.)
+                    }))
+                    .into_any_element(),
+                LoadState::Failed { .. } => error_block(
+                    "notification-settings-retry",
+                    "Couldn't load notification settings",
+                    "Check your connection and try again.",
+                    cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Retry)),
+                    cx,
+                ),
+                LoadState::Ready => self.form_body(cx).into_any_element(),
+            };
         let bar = (matches!(self.state, LoadState::Ready) && self.form.is_dirty()).then(|| {
             let error = self.form.error();
             div()

@@ -499,9 +499,10 @@ impl Render for ClipLibrary {
                                     .flex()
                                     .flex_col()
                                     .gap(px(8.))
-                                    .child(Skeleton::text(
+                                    .child(Skeleton::block(
                                         SharedString::from(format!("clip-sk-{i}")),
-                                        7,
+                                        relative(1.),
+                                        146.,
                                     ))
                                     .child(
                                         Skeleton::text(

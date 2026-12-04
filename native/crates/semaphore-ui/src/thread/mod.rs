@@ -263,9 +263,9 @@ impl ThreadPane {
                                     .line(crate::kit::SkeletonLine::Meta),
                             ),
                     )
-                    .children(
-                        (0..3usize).map(|index| Skeleton::text(("thread-reply-loading", index), 3)),
-                    )
+                    .children((0..3usize).map(|index| {
+                        Skeleton::block(("thread-reply-loading", index), relative(1.), 60.)
+                    }))
                     .into_any_element(),
             ),
             LoadState::Ready => None,

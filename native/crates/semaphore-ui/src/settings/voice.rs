@@ -657,9 +657,10 @@ impl VoiceVideoSettings {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label(SharedString::from(format!("Loading {label}")))
-                .child(Skeleton::text(
+                .child(Skeleton::block(
                     SharedString::from(format!("{id}-skeleton")),
-                    3,
+                    relative(1.),
+                    56.,
                 ))
                 .into_any_element(),
             _ => SelectField::new(id, select, label)
@@ -763,7 +764,11 @@ impl VoiceVideoSettings {
                 .aria_label("Loading cameras")
                 .absolute()
                 .inset_0()
-                .child(Skeleton::text("voice-camera-test-skeleton", 10))
+                .child(Skeleton::block(
+                    "voice-camera-test-skeleton",
+                    relative(1.),
+                    200.,
+                ))
                 .into_any_element()
         } else if no_camera {
             self.camera_test_note(

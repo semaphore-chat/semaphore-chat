@@ -240,7 +240,11 @@ impl DashboardPage {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label("Checking instance health")
-                .child(Skeleton::text("admin-attention-skeleton", 2))
+                .child(Skeleton::block(
+                    "admin-attention-skeleton",
+                    relative(1.),
+                    48.,
+                ))
                 .into_any_element();
         }
         if items.is_empty() {
@@ -577,7 +581,11 @@ impl DashboardPage {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label("Loading storage and server status")
-                .child(Skeleton::text("admin-storage-skeleton", 11))
+                .child(Skeleton::block(
+                    "admin-storage-skeleton",
+                    relative(1.),
+                    220.,
+                ))
                 .into_any_element(),
         };
         Some(

@@ -114,9 +114,9 @@ impl Render for AppearanceSettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(2.))
-                .children(
-                    (0..4usize).map(|index| Skeleton::text(("appearance-skeleton", index), 2)),
-                )
+                .children((0..4usize).map(|index| {
+                    Skeleton::block(("appearance-skeleton", index), relative(1.), 48.)
+                }))
                 .into_any_element(),
             LoadState::Failed { .. } => error_block(
                 "appearance-retry",

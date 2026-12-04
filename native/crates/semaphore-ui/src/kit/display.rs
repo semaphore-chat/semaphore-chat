@@ -1611,6 +1611,20 @@ impl Skeleton {
         }
     }
 
+    /// A block of its own width (a fraction of the parent, or px) and height in px, for content
+    /// that is not text: a card, a thumbnail, a preview.
+    pub fn block(key: impl Into<ElementId>, width: impl Into<Length>, height: f32) -> Self {
+        Self {
+            key: key.into(),
+            shape: SkeletonShape::Block {
+                width: width.into(),
+                height,
+                radius: RADIUS_SM,
+            },
+            on: None,
+        }
+    }
+
     /// A full-width block a control high.
     pub fn rect(key: impl Into<ElementId>, height: ControlHeight) -> Self {
         Self {
