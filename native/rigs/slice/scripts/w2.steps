@@ -122,7 +122,7 @@ wait core element inbox-friends
 click inbox-friends
 wait core route /friends
 wait core incoming 2
-click friends-tabs-1
+click friends-tabs-2
 wait core element request-$ID(w2-zara)
 wait idle
 shot 09-friend-request
@@ -132,6 +132,42 @@ wait core incoming 1
 wait core requests FriendsController_acceptFriendRequest >= 1
 wait idle
 shot 10-friend-accepted
+
+# 4b. Blocking a friend from their row's More menu asks first, then is one call: the server ends
+# the friendship with it, and they move to Blocked. Unblocking takes them off it.
+click friends-tabs-1
+wait core element friend-more-$ID(sc-friend-u-kwame)
+click friend-more-$ID(sc-friend-u-kwame)
+wait core element friend-block-$ID(sc-friend-u-kwame)
+click friend-block-$ID(sc-friend-u-kwame)
+wait core element friend-block-confirm
+wait idle
+shot 10b-block-confirm
+click friend-block-confirm
+wait core blocked $ID(u-kwame)
+wait core requests UserController_blockUser >= 1
+expect core requests FriendsController_removeFriend == 0
+click friends-tabs-3
+wait core element blocked-$ID(u-kwame)
+wait idle
+shot 10c-blocked
+click blocked-unblock-$ID(u-kwame)
+wait core requests UserController_unblockUser >= 1
+wait core element friends-blocked-empty
+
+# 4c. Add friend opens in place of the list: the search finds people with their states.
+click friends-add
+wait core element add-friend-form
+click add-friend-field
+type "ma"
+wait idle
+tick 400
+wait core element add-friend-send-$ID(u-mateo)
+wait idle
+shot 10d-add-friend
+click add-friend-send-$ID(u-mateo)
+wait core requests FriendsController_sendFriendRequest >= 1
+wait core element add-friend-sent-$ID(u-mateo)
 navigate /direct-messages
 
 # 5. A mention from another user raises a notification (with the mention sound), and reading the

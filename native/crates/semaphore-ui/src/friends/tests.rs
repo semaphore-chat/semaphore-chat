@@ -1,14 +1,18 @@
-//! The request dates, the 409 messages and the relationship chips, then the panel and the add
-//! form in a window.
+//! The pure parts (dates, "seen", filters, match states, the 409 messages), then the page and
+//! the add search in a window.
 
-use super::panel::request_date;
+use super::panel::where_and_when;
 use super::*;
+use crate::dms::picker::Found;
 use crate::dms::rig::rig;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
-use semaphore_core::model::{ErrorView, FriendRequestRow, FriendRow, LoadState, UserView};
+use semaphore_core::model::{
+    BlockedRow, ErrorView, FriendRequestRow, FriendRow, LoadState, UserView,
+};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
+const MIN: i64 = 60 * 1000;
 
 fn user(key: &str) -> UserView {
     UserView {
@@ -28,25 +32,43 @@ fn request(key: &str, busy: bool) -> FriendRequestRow {
     }
 }
 
+fn friend(key: &str, online: bool, busy: bool) -> FriendRow {
+    FriendRow {
+        friendship_id: format!("f-{key}"),
+        user: user(key),
+        online,
+        status: None,
+        last_seen_ms: None,
+        busy,
+    }
+}
+
 fn view() -> FriendsView {
     FriendsView {
         state: LoadState::Ready,
         friends: vec![
+            friend("ava", true, false),
+            friend("ben", false, true),
             FriendRow {
-                friendship_id: "f-ava".into(),
-                user: user("ava"),
-                online: true,
-                busy: false,
-            },
-            FriendRow {
-                friendship_id: "f-ben".into(),
-                user: user("ben"),
-                online: false,
-                busy: true,
+                user: UserView {
+                    display_name: Some("Gus Grey".into()),
+                    ..user("gus")
+                },
+                ..friend("gus", false, false)
             },
         ],
         incoming: vec![request("cleo", false), request("dev", true)],
         outgoing: vec![request("emma", false)],
+        blocked: vec![
+            BlockedRow {
+                user: user("troll"),
+                busy: false,
+            },
+            BlockedRow {
+                user: user("spam"),
+                busy: true,
+            },
+        ],
     }
 }
 
@@ -144,65 +166,223 @@ fn conflicts_are_said_as_the_web_says_them() {
 }
 
 #[test]
-fn everyone_already_known_gets_a_chip() {
-    let tags = relationship_tags(&view());
-    assert_eq!(tags.get("u-ava").map(|t| t.as_ref()), Some("Friends"));
+fn offline_rows_say_when_they_were_seen() {
+    let now = 100 * DAY;
+    assert_eq!(last_seen(now, None), "Offline");
+    assert_eq!(last_seen(now, Some(now)), "seen just now");
+    assert_eq!(last_seen(now, Some(now - 59_999)), "seen just now");
+    assert_eq!(last_seen(now, Some(now - MIN)), "seen 1m ago");
+    assert_eq!(last_seen(now, Some(now - 59 * MIN)), "seen 59m ago");
+    assert_eq!(last_seen(now, Some(now - 60 * MIN)), "seen 1h ago");
+    assert_eq!(last_seen(now, Some(now - DAY + 1)), "seen 23h ago");
+    assert_eq!(last_seen(now, Some(now - DAY)), "seen 1d ago");
+    assert_eq!(last_seen(now, Some(now - 40 * DAY)), "seen 40d ago");
     assert_eq!(
-        tags.get("u-cleo").map(|t| t.as_ref()),
-        Some("Request Received")
+        last_seen(now, Some(now + 5 * MIN)),
+        "seen just now",
+        "a clock ahead of ours is not the future"
     );
-    assert_eq!(tags.get("u-emma").map(|t| t.as_ref()), Some("Request Sent"));
-    assert_eq!(tags.get("u-zed"), None);
+}
+
+#[test]
+fn a_requests_line_names_the_instance_and_the_day_in_lower_case() {
+    assert_eq!(
+        where_and_when("moss.social", "Today"),
+        "moss.social · today"
+    );
+    assert_eq!(
+        where_and_when("moss.social", "Yesterday"),
+        "moss.social · yesterday"
+    );
+    assert_eq!(
+        where_and_when("moss.social", "3 days ago"),
+        "moss.social · 3 days ago"
+    );
+    assert_eq!(where_and_when("", "Today"), "today");
+}
+
+#[test]
+fn online_keeps_the_online_ones_and_search_matches_name_or_username_in_any_case() {
+    let rows = view().friends;
+    let ids =
+        |rows: Vec<FriendRow>| -> Vec<String> { rows.into_iter().map(|row| row.user.id).collect() };
+    assert_eq!(ids(filter_friends(&rows, true, "")), ["u-ava"]);
+    assert_eq!(
+        ids(filter_friends(&rows, false, "")),
+        ["u-ava", "u-ben", "u-gus"]
+    );
+    assert_eq!(
+        ids(filter_friends(&rows, false, "GREY")),
+        ["u-gus"],
+        "display name"
+    );
+    assert_eq!(
+        ids(filter_friends(&rows, false, "Be")),
+        ["u-ben"],
+        "username"
+    );
+    assert!(
+        filter_friends(&rows, true, "gus").is_empty(),
+        "offline and Online"
+    );
+}
+
+#[test]
+fn each_match_offers_what_fits_where_this_user_stands() {
+    let view = view();
+    assert_eq!(match_state(&view, "u-ava", false), MatchState::Friends);
+    assert_eq!(
+        match_state(&view, "u-cleo", false),
+        MatchState::RequestReceived {
+            friendship_id: "r-cleo".into()
+        }
+    );
+    assert_eq!(
+        match_state(&view, "u-emma", false),
+        MatchState::RequestSent {
+            friendship_id: "r-emma".into()
+        }
+    );
+    assert_eq!(match_state(&view, "u-zed", false), MatchState::None);
+    assert_eq!(match_state(&view, "u-zed", true), MatchState::Sending);
+    assert_eq!(
+        match_state(&view, "u-emma", true),
+        MatchState::RequestSent {
+            friendship_id: "r-emma".into()
+        },
+        "the server's answer wins over a send on its way"
+    );
+}
+
+#[test]
+fn the_instance_mark_and_people_count_read_plainly() {
+    assert_eq!(add::instance_initials("moss.social"), "MS");
+    assert_eq!(add::instance_initials("127.0.0.1:3999"), "12");
+    assert_eq!(add::instance_initials("localhost"), "LO");
+    assert_eq!(add::instance_initials(""), "");
+    assert_eq!(add::people_on(1, "moss.social"), "1 person on moss.social");
+    assert_eq!(add::people_on(5, "moss.social"), "5 people on moss.social");
+    assert_eq!(add::people_on(2, ""), "2 people");
 }
 
 fn panel(cx: &mut TestAppContext) -> crate::dms::rig::Rig<FriendsPanel, FriendsEvent> {
-    rig(cx, 400., |_, cx| {
+    rig(cx, 1000., |_, cx| {
         let mut panel = FriendsPanel::new(cx);
+        panel.set_instance("moss.social", cx);
         panel.set_view(view(), cx);
         panel
     })
 }
 
+fn show(
+    rig: &crate::dms::rig::Rig<FriendsPanel, FriendsEvent>,
+    cx: &mut TestAppContext,
+    tab: FriendsTab,
+) {
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| panel.set_tab(tab, cx))
+    });
+}
+
 #[gpui_kit::test]
-fn a_friend_row_messages_them_and_its_menu_removes_them(cx: &mut TestAppContext) {
+fn online_is_the_first_tab_and_lists_only_the_online(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    assert!(rig.has(cx, "friend-f-ava"));
+    assert!(!rig.has(cx, "friend-f-gus"), "offline: All only");
+    assert!(rig.has(cx, "friends-group"), "under the instance's heading");
+    rig.click(cx, "friends-tabs-1");
+    assert!(rig.has(cx, "friend-f-gus"));
+    assert!(rig.has(cx, "friend-f-ben"));
+}
+
+#[gpui_kit::test]
+fn a_friend_row_and_its_button_message_them(cx: &mut TestAppContext) {
     let rig = panel(cx);
     rig.click(cx, "friend-f-ava");
-    assert!(!rig.has(cx, "friend-menu"));
-    rig.click(cx, "friend-more-f-ava");
-    assert!(rig.has(cx, "friend-menu"), "the more button opens the menu");
-    rig.click(cx, "friend-remove-f-ava");
-    assert!(!rig.has(cx, "friend-menu"), "choosing closes it");
+    rig.click(cx, "friend-message-f-ava");
     assert_eq!(
         rig.events(),
         [
             FriendsEvent::Message {
                 user_id: "u-ava".into()
             },
-            FriendsEvent::Remove {
-                friendship_id: "f-ava".into()
+            FriendsEvent::Message {
+                user_id: "u-ava".into()
             }
         ]
     );
 }
 
 #[gpui_kit::test]
+fn the_more_menu_views_a_profile(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    assert!(!rig.has(cx, "friend-menu"));
+    rig.click(cx, "friend-more-f-ava");
+    assert!(rig.has(cx, "friend-menu"), "the more button opens the menu");
+    rig.click(cx, "friend-profile-f-ava");
+    assert!(!rig.has(cx, "friend-menu"), "choosing closes it");
+    assert_eq!(
+        rig.events(),
+        [FriendsEvent::OpenProfile {
+            user_id: "u-ava".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn remove_and_block_ask_first_and_cancel_does_nothing(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.click(cx, "friend-more-f-ava");
+    rig.click(cx, "friend-remove-f-ava");
+    assert!(rig.events().is_empty(), "nothing until confirmed");
+    assert!(rig.has(cx, "friend-remove-confirm"));
+    rig.click(cx, "friend-remove-cancel");
+    assert!(!rig.has(cx, "friend-remove-confirm"));
+    assert!(rig.events().is_empty());
+
+    rig.click(cx, "friend-more-f-ava");
+    rig.click(cx, "friend-remove-f-ava");
+    rig.click(cx, "friend-remove-confirm");
+    rig.click(cx, "friend-more-f-ava");
+    rig.click(cx, "friend-block-f-ava");
+    assert!(rig.has(cx, "friend-block-confirm"));
+    rig.click(cx, "friend-block-confirm");
+    assert!(!rig.has(cx, "friend-block-confirm"));
+    assert_eq!(
+        rig.events(),
+        [
+            FriendsEvent::Remove {
+                friendship_id: "f-ava".into()
+            },
+            FriendsEvent::Block {
+                user_id: "u-ava".into()
+            }
+        ],
+        "one Block, no separate removal"
+    );
+}
+
+#[gpui_kit::test]
 fn a_busy_friend_does_nothing(cx: &mut TestAppContext) {
     let rig = panel(cx);
+    show(&rig, cx, FriendsTab::All);
     rig.click(cx, "friend-f-ben");
+    rig.click(cx, "friend-message-f-ben");
     rig.click(cx, "friend-more-f-ben");
     assert!(rig.events().is_empty());
     assert!(!rig.has(cx, "friend-menu"));
 }
 
 #[gpui_kit::test]
-fn requests_accept_decline_and_cancel_by_friendship(cx: &mut TestAppContext) {
+fn pending_is_one_list_incoming_then_sent(cx: &mut TestAppContext) {
     let rig = panel(cx);
     // The tabs are clicked by id, as the slice rig does: `<tabs id>-<index>`.
-    rig.click(cx, "friends-tabs-1");
+    rig.click(cx, "friends-tabs-2");
+    assert!(rig.has(cx, "requests-incoming"));
+    assert!(rig.has(cx, "requests-sent"));
     rig.click(cx, "request-accept-r-cleo");
     rig.click(cx, "request-decline-r-cleo");
     rig.click(cx, "request-accept-r-dev");
-    rig.click(cx, "requests-tabs-1");
     rig.click(cx, "request-cancel-r-emma");
     assert_eq!(
         rig.events(),
@@ -222,6 +402,99 @@ fn requests_accept_decline_and_cancel_by_friendship(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn blocked_lists_them_with_unblock(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.click(cx, "friends-tabs-3");
+    assert!(rig.has(cx, "blocked-u-troll"));
+    rig.click(cx, "blocked-unblock-u-troll");
+    rig.click(cx, "blocked-unblock-u-spam");
+    assert_eq!(
+        rig.events(),
+        [FriendsEvent::Unblock {
+            user_id: "u-troll".into()
+        }],
+        "the busy one is on its way already"
+    );
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_view(
+                FriendsView {
+                    blocked: Vec::new(),
+                    ..view()
+                },
+                cx,
+            )
+        })
+    });
+    assert!(rig.has(cx, "friends-blocked-empty"));
+}
+
+#[gpui_kit::test]
+fn every_tab_has_its_empty_state(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_view(
+                FriendsView {
+                    state: LoadState::Ready,
+                    ..FriendsView::default()
+                },
+                cx,
+            )
+        })
+    });
+    assert!(
+        rig.has(cx, "friends-empty"),
+        "Online with no friends at all"
+    );
+    rig.click(cx, "friends-empty-add");
+    assert!(
+        rig.has(cx, "add-friend-form"),
+        "its button opens Add friend"
+    );
+    show(&rig, cx, FriendsTab::Pending);
+    assert!(rig.has(cx, "friends-pending-empty"));
+    show(&rig, cx, FriendsTab::Blocked);
+    assert!(rig.has(cx, "friends-blocked-empty"));
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_view(
+                FriendsView {
+                    friends: vec![friend("gus", false, false)],
+                    ..FriendsView::default()
+                },
+                cx,
+            );
+            panel.set_tab(FriendsTab::Online, cx);
+        })
+    });
+    // `state` defaulted to Loading above: back to Ready with one offline friend.
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            let mut view = panel.view().clone();
+            view.state = LoadState::Ready;
+            panel.set_view(view, cx)
+        })
+    });
+    assert!(rig.has(cx, "friends-online-empty"));
+}
+
+#[gpui_kit::test]
+fn the_search_filters_the_list(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    show(&rig, cx, FriendsTab::All);
+    rig.with(cx, |panel, window, cx| {
+        panel.update(cx, |panel, cx| panel.set_query("grey", window, cx))
+    });
+    assert!(rig.has(cx, "friend-f-gus"));
+    assert!(!rig.has(cx, "friend-f-ava"));
+    rig.with(cx, |panel, window, cx| {
+        panel.update(cx, |panel, cx| panel.set_query("nobody", window, cx))
+    });
+    assert!(!rig.has(cx, "friends-group"), "no heading over nothing");
+}
+
+#[gpui_kit::test]
 fn a_failed_panel_retries(cx: &mut TestAppContext) {
     let rig = panel(cx);
     rig.with(cx, |panel, _, cx| {
@@ -238,50 +511,128 @@ fn a_failed_panel_retries(cx: &mut TestAppContext) {
         })
     });
     rig.click(cx, "friends-retry");
-    rig.click(cx, "friends-add");
-    assert_eq!(rig.events(), [FriendsEvent::Retry, FriendsEvent::AddFriend]);
+    assert_eq!(rig.events(), [FriendsEvent::Retry]);
 }
 
 #[gpui_kit::test]
-fn the_form_sends_the_picked_user_and_never_a_known_one(cx: &mut TestAppContext) {
-    let rig = rig(cx, 600., AddFriendForm::new);
-    rig.with(cx, |form, _, cx| {
-        form.update(cx, |form, cx| {
-            form.set_friends(&view(), cx);
-            let picker = form.picker.clone();
-            picker.update(cx, |picker, cx| picker.query_changed("a", cx));
+fn add_friend_opens_in_place_and_a_tab_closes_it(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.click(cx, "friends-add");
+    assert!(rig.has(cx, "add-friend-form"));
+    assert!(!rig.has(cx, "friend-f-ava"), "in place of the list");
+    assert!(rig.has(cx, "add-friend-instance"), "names the instance");
+    assert!(
+        rig.has(cx, "add-friend-waiting-r-emma"),
+        "the requests still waiting"
+    );
+    assert_eq!(rig.events(), [FriendsEvent::AddFriend]);
+    rig.click(cx, "friends-tabs-1");
+    assert!(!rig.has(cx, "add-friend-form"));
+    assert!(rig.has(cx, "friend-f-ava"));
+}
+
+#[gpui_kit::test]
+fn the_add_search_debounces_and_each_match_acts_by_its_state(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.click(cx, "friends-add");
+    rig.clear();
+    let form = rig.with(cx, |panel, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_excluded(vec!["u-me".into()], cx);
+            panel.add_form(window, cx)
         })
+    });
+    rig.with(cx, |_, _, cx| {
+        form.update(cx, |form, cx| form.query_changed("a", cx))
     });
     cx.executor().advance_clock(crate::dms::picker::DEBOUNCE);
     cx.run_until_parked();
-    assert_eq!(rig.events(), [AddFriendEvent::Search { query: "a".into() }]);
-    rig.with(cx, |form, _, cx| {
-        form.update(cx, |form, cx| {
-            form.set_results("a", Ok(vec![user("ava"), user("zed")]), cx)
-        })
-    });
-    rig.click(cx, "add-friend-user-u-ava");
-    rig.click(cx, "add-friend-send");
     assert_eq!(
-        rig.events().len(),
-        1,
-        "a friend can't be picked, so nothing to send"
+        rig.events(),
+        [FriendsEvent::Add(AddFriendEvent::Search {
+            query: "a".into()
+        })]
     );
-    rig.click(cx, "add-friend-user-u-zed");
-    rig.click(cx, "add-friend-send");
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_add_results(
+                "a",
+                Ok(vec![
+                    user("ava"),
+                    user("cleo"),
+                    user("emma"),
+                    user("zed"),
+                    user("me"),
+                ]),
+                cx,
+            )
+        })
+    });
+    assert!(rig.has(cx, "add-friend-friends-u-ava"));
+    assert!(rig.has(cx, "add-friend-sent-u-emma"));
+    assert!(!rig.has(cx, "add-friend-match-u-me"), "never this user");
+    rig.click(cx, "add-friend-accept-u-cleo");
+    rig.click(cx, "add-friend-send-u-zed");
+    rig.click(cx, "add-friend-cancel-r-emma");
     assert_eq!(
-        rig.events().last(),
-        Some(&AddFriendEvent::Send {
-            user_id: "u-zed".into()
-        })
+        rig.events()[1..],
+        [
+            FriendsEvent::Accept {
+                friendship_id: "r-cleo".into()
+            },
+            FriendsEvent::Add(AddFriendEvent::Send {
+                user_id: "u-zed".into()
+            }),
+            FriendsEvent::Cancel {
+                friendship_id: "r-emma".into()
+            }
+        ]
     );
-    rig.with(cx, |form, window, cx| {
-        form.update(cx, |form, cx| {
-            form.set_outcome(AddOutcome::Sent, window, cx)
+    rig.clear();
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_add_outcome("u-zed", AddOutcome::Sending, cx)
         })
     });
-    let picked = rig.with(cx, |form, _, cx| {
-        form.read(cx).picker.read(cx).picked().len()
+    rig.click(cx, "add-friend-send-u-zed");
+    assert!(rig.events().is_empty(), "one request at a time");
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_add_outcome(
+                "u-zed",
+                AddOutcome::Failed(error("Friend request already sent")),
+                cx,
+            )
+        })
     });
-    assert_eq!(picked, 0, "a sent request clears the pick");
+    assert!(rig.has(cx, "add-friend-error"));
+    let message = rig.with(cx, |_, _, cx| form.read(cx).error().map(str::to_owned));
+    assert_eq!(
+        message.as_deref(),
+        Some("You have already sent a friend request to this user.")
+    );
+}
+
+#[gpui_kit::test]
+fn the_add_search_drops_answers_to_older_queries(cx: &mut TestAppContext) {
+    let rig = panel(cx);
+    rig.click(cx, "friends-add");
+    let form = rig.with(cx, |panel, window, cx| {
+        panel.update(cx, |panel, cx| panel.add_form(window, cx))
+    });
+    rig.with(cx, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.preset("zed", Found::Loading, window, cx)
+        })
+    });
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_add_results("ze", Ok(vec![user("zed")]), cx)
+        })
+    });
+    assert!(
+        rig.has(cx, "add-friend-searching"),
+        "still waiting for \"zed\""
+    );
+    assert!(!rig.has(cx, "add-friend-match-u-zed"));
 }

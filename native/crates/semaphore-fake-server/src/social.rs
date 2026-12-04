@@ -29,6 +29,8 @@ pub(crate) struct Social {
     /// Every DM group, including those `me` left (they stop being listed for them).
     pub dm_groups: Vec<DmGroupResponseDto>,
     pub friendships: Vec<FriendshipWithUsersDto>,
+    /// `(blocker, blocked)` user ids, oldest block first.
+    pub blocks: Vec<(String, String)>,
     /// Every user's notifications, in the order they were created.
     pub notifications: Vec<NotificationDto>,
     /// By user. A user with no row gets the defaults the first time anyone reads them, as the
@@ -43,6 +45,7 @@ impl Social {
         Self {
             dm_groups: scenario.dm_groups.clone(),
             friendships: scenario.friendships.clone(),
+            blocks: Vec::new(),
             notifications: scenario.notifications.clone(),
             settings: scenario
                 .notification_settings

@@ -66,6 +66,8 @@ pub(crate) struct W2State {
     last_context_read: Option<(Conversation, String)>,
     /// Friendships with a change on its way, and which change.
     pub busy_friendships: HashMap<String, u64>,
+    /// Users with a block or unblock on its way, and which change.
+    pub busy_blocks: HashMap<String, u64>,
     /// Notification ids the auto-mark has tried this session. A failed one is dropped, so the
     /// next visit tries again.
     auto_read_attempted: HashSet<String>,

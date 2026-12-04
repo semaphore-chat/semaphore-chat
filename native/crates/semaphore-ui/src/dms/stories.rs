@@ -167,6 +167,8 @@ pub(crate) fn sample_friends() -> FriendsView {
         friendship_id: format!("f-{}", user.id),
         user,
         online,
+        status: None,
+        last_seen_ms: (!online).then_some(NOW_MS - 3 * HOUR),
         busy,
     };
     let request = |user: UserView, ago: i64| FriendRequestRow {
@@ -185,6 +187,7 @@ pub(crate) fn sample_friends() -> FriendsView {
         ],
         incoming: vec![request(dev(), 2 * HOUR), request(emma(), 3 * DAY)],
         outgoing: vec![request(finn(), 20 * DAY)],
+        blocked: Vec::new(),
     }
 }
 

@@ -2,6 +2,10 @@
 //! remove calls. As `backend/src/friends`: `userA` is the sender, a request to someone who already
 //! asked me accepts theirs, only the receiver accepts or declines and only the sender cancels,
 //! the last three delete the row, and nothing is sent over the socket.
+//!
+//! Blocking (`backend/src/user`): block, unblock and the list of blocked users. A block also
+//! deletes any friendship and pending request between the two, either way. That is the backend
+//! after the web Friends page's change to `blockUser`; before it, a block left the friendship.
 
 use super::dms::bad_id;
 use super::json_response;
@@ -29,6 +33,8 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/friends/decline/{id}", delete(decline))
         .route("/api/friends/cancel/{id}", delete(cancel))
         .route("/api/friends/{id}", delete(remove))
+        .route("/api/users/blocked", get(blocked))
+        .route("/api/users/block/{userId}", post(block).delete(unblock))
 }
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
@@ -41,6 +47,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("DELETE", "/api/friends/decline/{id}") => "FriendsController_declineFriendRequest",
         ("DELETE", "/api/friends/cancel/{id}") => "FriendsController_cancelFriendRequest",
         ("DELETE", "/api/friends/{id}") => "FriendsController_removeFriend",
+        ("GET", "/api/users/blocked") => "UserController_getBlockedUsers",
+        ("POST", "/api/users/block/{userId}") => "UserController_blockUser",
+        ("DELETE", "/api/users/block/{userId}") => "UserController_unblockUser",
         _ => return None,
     })
 }
@@ -314,5 +323,58 @@ async fn remove(State(inner): State<Arc<Inner>>, Path(id): Path<String>) -> Resp
         return inner.error(409, "CONFLICT", "Not friends with this user", false);
     }
     data.social.friendships.remove(index);
+    success()
+}
+
+/// `getBlockedUsers`: the users I blocked, oldest block first.
+async fn blocked(State(inner): State<Arc<Inner>>) -> Response {
+    let me = &inner.scenario.me.id;
+    let data = lock(&inner.data);
+    let users: Vec<Value> = data
+        .social
+        .blocks
+        .iter()
+        .filter(|(blocker, _)| blocker == me)
+        .filter_map(|(_, blocked)| inner.scenario.user(blocked))
+        .map(to_value)
+        .collect();
+    json_response(StatusCode::OK, Value::Array(users))
+}
+
+/// `blockUser`: no-op if already blocked. Ends any friendship or pending request between the two.
+async fn block(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>) -> Response {
+    if !valid_id(&user_id, inner.scenario.user(&user_id).is_some()) {
+        return bad_id(&inner, "a UUID");
+    }
+    let me = inner.scenario.me.id.clone();
+    if me == user_id {
+        return inner.error(403, "FORBIDDEN", "Cannot block yourself", false);
+    }
+    if inner.scenario.user(&user_id).is_none() {
+        return inner.error(404, "NOT_FOUND", "User to block not found", false);
+    }
+    let mut data = lock(&inner.data);
+    let pair = (me.clone(), user_id.clone());
+    if !data.social.blocks.contains(&pair) {
+        data.social.blocks.push(pair);
+    }
+    data.social.friendships.retain(|row| {
+        !((row.user_a_id == me && row.user_b_id == user_id)
+            || (row.user_a_id == user_id && row.user_b_id == me))
+    });
+    // A POST: Nest answers 201.
+    json_response(StatusCode::CREATED, json!({ "success": true }))
+}
+
+/// `unblockUser`: no-op if not blocked.
+async fn unblock(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>) -> Response {
+    if !valid_id(&user_id, inner.scenario.user(&user_id).is_some()) {
+        return bad_id(&inner, "a UUID");
+    }
+    let me = inner.scenario.me.id.clone();
+    let mut data = lock(&inner.data);
+    data.social
+        .blocks
+        .retain(|(blocker, blocked)| !(blocker == &me && blocked == &user_id));
     success()
 }

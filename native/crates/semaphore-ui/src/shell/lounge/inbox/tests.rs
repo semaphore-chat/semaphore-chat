@@ -342,6 +342,17 @@ fn the_friends_row_names_its_pending_requests() {
     assert_eq!(friends_label(3), "Friends, 3 pending requests");
 }
 
+#[test]
+fn the_friends_row_says_how_many_are_online() {
+    assert_eq!(friends_row_label(0, 0), "Friends");
+    assert_eq!(friends_row_label(7, 0), "Friends, 7 online");
+    assert_eq!(
+        friends_row_label(7, 2),
+        "Friends, 7 online, 2 pending requests"
+    );
+    assert_eq!(friends_row_label(0, 1), "Friends, 1 pending request");
+}
+
 fn inbox_rig(
     cx: &mut TestAppContext,
     friend_requests: u32,

@@ -518,6 +518,104 @@ async fn removing_a_friend_deletes_the_row_and_only_accepted_ones_can_be_removed
 }
 
 #[tokio::test]
+async fn blocking_a_friend_ends_the_friendship_and_lists_them_as_blocked() {
+    let (_server, client, base) = showcase().await;
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/users/block/{}", id("u-priya")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!((status, &body), (201, &json!({ "success": true })));
+    let (_, friends) = get(&client, &base, "/api/friends").await;
+    assert!(
+        !ids_of(&friends, "id").contains(&id("u-priya")),
+        "no longer a friend"
+    );
+    assert_eq!(friends.as_array().unwrap().len(), 4);
+    let (status, blocked) = get(&client, &base, "/api/users/blocked").await;
+    assert_eq!(status, 200);
+    assert_eq!(ids_of(&blocked, "id"), vec![id("u-priya")]);
+    // A second block is a no-op.
+    let (status, _) = post(
+        &client,
+        &base,
+        &format!("/api/users/block/{}", id("u-priya")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 201);
+    let (_, blocked) = get(&client, &base, "/api/users/blocked").await;
+    assert_eq!(blocked.as_array().unwrap().len(), 1);
+    // Unblocking lists them no more, and does not make them a friend again.
+    let (status, body) = delete(
+        &client,
+        &base,
+        &format!("/api/users/block/{}", id("u-priya")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!((status, &body), (200, &json!({ "success": true })));
+    let (_, blocked) = get(&client, &base, "/api/users/blocked").await;
+    assert!(blocked.as_array().unwrap().is_empty());
+    let (_, friends) = get(&client, &base, "/api/friends").await;
+    assert_eq!(friends.as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn blocking_drops_pending_requests_either_way() {
+    let (_server, client, base) = showcase().await;
+    // chlo asked me; I asked tomatillo.
+    for user in ["u-chloe", "u-tomas"] {
+        let (status, _) = post(
+            &client,
+            &base,
+            &format!("/api/users/block/{}", id(user)),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, 201);
+    }
+    let (_, requests) = get(&client, &base, "/api/friends/requests").await;
+    assert!(requests["received"].as_array().unwrap().is_empty());
+    assert!(requests["sent"].as_array().unwrap().is_empty());
+    let (_, blocked) = get(&client, &base, "/api/users/blocked").await;
+    assert_eq!(ids_of(&blocked, "id"), vec![id("u-chloe"), id("u-tomas")]);
+}
+
+#[tokio::test]
+async fn blocking_has_the_backends_refusals() {
+    let (_server, client, base) = showcase().await;
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/users/block/{}", id("me")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (status, body["errorCode"].as_str()),
+        (403, Some("FORBIDDEN")),
+        "{body}"
+    );
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/users/block/{}", uuid::Uuid::nil()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (status, body["errorCode"].as_str()),
+        (404, Some("NOT_FOUND")),
+        "{body}"
+    );
+    let (status, _) = post(&client, &base, "/api/users/block/nope", Value::Null).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
 async fn friend_and_dm_group_changes_send_no_socket_events() {
     let (server, client, base) = showcase().await;
     let mut me = connect_as(&base, &id("me")).await;

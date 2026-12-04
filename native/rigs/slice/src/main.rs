@@ -361,6 +361,8 @@ enum Condition {
     Sound(bool),
     Incoming(usize),
     Friend(String),
+    /// `blocked ID`: core lists this user as blocked.
+    Blocked(String),
     Dms(usize),
     /// An element with this id is drawn (`element ID`), or isn't (`no-element ID`).
     Element(String, bool),
@@ -746,6 +748,7 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["sound", "silent"] => Condition::Sound(false),
         ["incoming", count] => Condition::Incoming(number(count)?),
         ["friend", id] => Condition::Friend((*id).into()),
+        ["blocked", id] => Condition::Blocked((*id).into()),
         ["dms", count] => Condition::Dms(number(count)?),
         ["route", route] => Condition::Route((*route).into()),
         ["theme", name] => Condition::Theme((*name).into()),
@@ -1853,6 +1856,9 @@ impl Rig {
                         .iter()
                         .any(|friend| friend.user.id == *id)
                 }),
+                Condition::Blocked(id) => core.is_some_and(|core| {
+                    core.friends().blocked.iter().any(|row| row.user.id == *id)
+                }),
                 Condition::Dms(count) => {
                     core.is_some_and(|core| core.dm_list().rows.len() == *count)
                 }
@@ -2040,6 +2046,7 @@ impl Rig {
             | Condition::Sound(_)
             | Condition::Incoming(_)
             | Condition::Friend(_)
+            | Condition::Blocked(_)
             | Condition::Dms(_)
             | Condition::Element(..)
             | Condition::Above(..)

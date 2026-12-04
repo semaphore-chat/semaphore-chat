@@ -1,4 +1,4 @@
-//! Friends and friend requests. Unit W2-core.
+//! Friends, friend requests and blocked users. Unit W2-core.
 
 use super::{LoadState, UserView};
 
@@ -6,8 +6,21 @@ use super::{LoadState, UserView};
 pub struct FriendRow {
     pub friendship_id: String,
     pub user: UserView,
+    /// Online or idle: the server tells no one apart from the other, so idle shows as online.
     pub online: bool,
-    /// A removal is on its way: show the row disabled.
+    /// The friend's own status line ("back at 9"), if they set one.
+    pub status: Option<String>,
+    /// When the server last saw them, for "seen 2h ago" on an offline row.
+    pub last_seen_ms: Option<i64>,
+    /// A removal or a block is on its way: show the row disabled.
+    pub busy: bool,
+}
+
+/// Someone this user blocked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlockedRow {
+    pub user: UserView,
+    /// An unblock is on its way: show the row disabled.
     pub busy: bool,
 }
 
@@ -22,7 +35,7 @@ pub struct FriendRequestRow {
     pub busy: bool,
 }
 
-/// Friends and pending requests. The server sends no events for any of it, so core reads it again
+/// Friends, pending requests and blocked users. The server sends no events for any of it, so core reads it again
 /// after each change made here, on reconnect, and when read while more than 30 s old.
 /// `ViewKey::Friends` says when to read again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,6 +46,8 @@ pub struct FriendsView {
     pub incoming: Vec<FriendRequestRow>,
     /// Sent by this user: cancel.
     pub outgoing: Vec<FriendRequestRow>,
+    /// Blocked by this user: unblock.
+    pub blocked: Vec<BlockedRow>,
 }
 
 /// Where this user stands with another, for an "Add friend" button.

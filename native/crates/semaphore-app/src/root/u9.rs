@@ -38,9 +38,7 @@ use semaphore_ui::auth::{InviteJoinState, InviteScreen};
 use semaphore_ui::dms::names::dm_title;
 use semaphore_ui::dms::picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 use semaphore_ui::dms::{DmHeader, DmHeaderEvent};
-use semaphore_ui::friends::{
-    AddFriendDialog, AddFriendDialogEvent, AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel,
-};
+use semaphore_ui::friends::{AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel};
 use semaphore_ui::kit::{Alert, Button, Dialog, Severity, Speaker, spacing};
 use semaphore_ui::nav::Route;
 use semaphore_ui::shortcuts::{ShortcutSheet, ShortcutSheetEvent};
@@ -55,9 +53,6 @@ actions!(
         ToggleShortcutSheet
     ]
 );
-
-/// `FRIENDS_LIST_MAX_WIDTH`: the friends page's column, as the web caps it.
-const FRIENDS_WIDTH: f32 = 720.;
 
 /// One global shortcut the keymap can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +98,6 @@ enum Plan {
 #[derive(Default)]
 pub struct U9Area {
     friends: Option<Page<FriendsPanel>>,
-    /// The friends page's "Add Friend".
-    add_friend: Option<Page<AddFriendDialog>>,
     add_people: Option<AddPeople>,
     sheet: Option<Page<ShortcutSheet>>,
     /// The window's key bindings and global action handlers are registered once.
@@ -167,7 +160,6 @@ impl AppRoot {
         // A page lives while its route is open.
         if u9_plan(route) != Plan::Friends {
             self.u9.friends = None;
-            self.u9.add_friend = None;
         }
         match u9_plan(route) {
             Plan::Ignore => {}
@@ -222,16 +214,7 @@ impl AppRoot {
                 div()
                     .id("friends-page")
                     .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(FRIENDS_WIDTH))
-                            .h_full()
-                            .child(page.view.clone()),
-                    )
+                    .child(page.view.clone())
                     .into_any_element()
             }),
             _ => None,
@@ -262,9 +245,6 @@ impl AppRoot {
         }
         if let Some(add) = &self.u9.add_people {
             overlays.push(add_people_dialog(add, cx));
-        }
-        if let Some(dialog) = &self.u9.add_friend {
-            overlays.push(dialog.view.clone().into_any_element());
         }
         overlays
     }
@@ -407,9 +387,17 @@ impl AppRoot {
         if self.u9.friends.is_none() {
             let time = self.config.time;
             let panel = cx.new(FriendsPanel::new);
+            let instance = self
+                .server
+                .as_ref()
+                .map(|(url, _)| super::server_label(url))
+                .unwrap_or_default();
+            let me: Vec<String> = self.u9_me().into_iter().collect();
             panel.update(cx, |panel, cx| {
                 panel.set_clock(time.now, cx);
                 panel.set_time(time, cx);
+                panel.set_instance(instance, cx);
+                panel.set_excluded(me, cx);
             });
             let subscription = cx.subscribe_in(&panel, window, Self::u9_on_friends);
             self.u9.friends = Some(Page {
@@ -477,81 +465,59 @@ impl AppRoot {
             FriendsEvent::Remove { friendship_id } => exec.fire(async move {
                 log_failure("removing a friend", core.remove_friend(friendship_id).await)
             }),
-            FriendsEvent::AddFriend => self.u9_open_add_friend(window, cx),
-            FriendsEvent::OpenProfile { user_id } => self.open_profile(user_id, window, cx),
-            FriendsEvent::Retry => core.retry_failed(),
-        }
-    }
-
-    fn u9_open_add_friend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
-            return;
-        };
-        let dialog = cx.new(|cx| AddFriendDialog::new(window, cx));
-        let form = dialog.read(cx).form().clone();
-        let excluded: Vec<String> = self.u9_me().into_iter().collect();
-        let friends = core.friends();
-        form.update(cx, |form, cx| {
-            form.set_friends(&friends, cx);
-            form.set_excluded(excluded, cx);
-            form.focus_field(window, cx);
-        });
-        self.u9.add_friend = Some(Page {
-            view: dialog.clone(),
-            _subscription: cx.subscribe_in(&dialog, window, Self::u9_on_add_friend),
-        });
-        cx.notify();
-    }
-
-    fn u9_on_add_friend(
-        &mut self,
-        dialog: &Entity<AddFriendDialog>,
-        event: &AddFriendDialogEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let form = dialog.read(cx).form().clone();
-        match event.clone() {
-            AddFriendDialogEvent::Form(AddFriendEvent::Search { query }) => {
+            // One call: the server ends the friendship and any request with the block.
+            FriendsEvent::Block { user_id } => {
+                exec.fire(
+                    async move { log_failure("blocking a user", core.block_user(user_id).await) },
+                )
+            }
+            FriendsEvent::Unblock { user_id } => exec.fire(async move {
+                log_failure("unblocking a user", core.unblock_user(user_id).await)
+            }),
+            FriendsEvent::AddFriend => {}
+            FriendsEvent::Add(AddFriendEvent::Search { query }) => {
+                let Some(panel) = self.u9.friends.as_ref().map(|page| page.view.clone()) else {
+                    return;
+                };
                 let asked = query.clone();
                 exec.run(
                     window,
                     cx,
                     async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
                     move |_, result, _, cx| {
-                        form.update(cx, |form, cx| {
-                            form.set_results(&asked, result.map_err(|error| error.to_string()), cx)
+                        panel.update(cx, |panel, cx| {
+                            panel.set_add_results(
+                                &asked,
+                                result.map_err(|error| error.to_string()),
+                                cx,
+                            )
                         });
                     },
                 );
             }
-            AddFriendDialogEvent::Form(AddFriendEvent::Send { user_id }) => {
-                form.update(cx, |form, cx| {
-                    form.set_outcome(AddOutcome::Sending, window, cx)
+            FriendsEvent::Add(AddFriendEvent::Send { user_id }) => {
+                let Some(panel) = self.u9.friends.as_ref().map(|page| page.view.clone()) else {
+                    return;
+                };
+                panel.update(cx, |panel, cx| {
+                    panel.set_add_outcome(&user_id, AddOutcome::Sending, cx)
                 });
+                let to = user_id.clone();
                 exec.run(
                     window,
                     cx,
                     async move { core.send_friend_request(user_id).await },
-                    move |_, result, window, cx| {
+                    move |_, result, _, cx| {
                         let outcome = match result {
                             Ok(()) => AddOutcome::Sent,
                             Err(error) => AddOutcome::Failed(error_view(&error)),
                         };
-                        form.update(cx, |form, cx| form.set_outcome(outcome, window, cx));
+                        panel.update(cx, |panel, cx| panel.set_add_outcome(&to, outcome, cx));
                     },
                 );
             }
-            AddFriendDialogEvent::Close => {
-                self.u9.add_friend = None;
-                cx.notify();
-            }
+            FriendsEvent::OpenProfile { user_id } => self.open_profile(user_id, window, cx),
+            FriendsEvent::Retry => core.retry_failed(),
         }
     }
 
@@ -821,7 +787,6 @@ impl AppRoot {
     /// Signing out: nothing of this session's stays here.
     fn u9_forget(&mut self, cx: &mut Context<Self>) {
         self.u9.friends = None;
-        self.u9.add_friend = None;
         self.u9.add_people = None;
         self.u9.sheet = None;
         cx.notify();

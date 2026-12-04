@@ -159,6 +159,8 @@ pub enum CacheValue {
 pub struct FriendsData {
     pub friends: Vec<wire::FriendListItemDto>,
     pub requests: wire::PendingRequestsDto,
+    /// `userControllerGetBlockedUsers`, read with them.
+    pub blocked: Vec<wire::UserEntity>,
 }
 
 /// As many pages of notifications as were read, as the server sent them (dismissed rows too).

@@ -154,6 +154,22 @@ impl SocialBackend for FakeBackend {
             .await
             .map(|_| ())
     }
+    /// No one blocked unless a test says otherwise.
+    async fn user_controller_get_blocked_users(&self) -> BackendResult<Vec<wire::UserEntity>> {
+        if !self.w2.answers.lock().unwrap().contains_key("blocked") {
+            self.w2.answer("blocked", json!([]));
+        }
+        self.w2.run("blocked", &[]).await
+    }
+    async fn user_controller_block_user(&self, user_id: String) -> BackendResult<()> {
+        self.w2.run::<Value>("block", &[&user_id]).await.map(|_| ())
+    }
+    async fn user_controller_unblock_user(&self, user_id: String) -> BackendResult<()> {
+        self.w2
+            .run::<Value>("unblock", &[&user_id])
+            .await
+            .map(|_| ())
+    }
 }
 
 #[async_trait::async_trait]

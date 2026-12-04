@@ -1,44 +1,150 @@
-//! The friends stories: the panel in the DM sidebar's column (or filling a phone), and the add
-//! friend dialog.
+//! The Friends page stories, in the shell's centre island beside the inbox (or filling a phone):
+//! every tab with its rows and its empty state, the search, the More menu and the Block confirm,
+//! and Add friend with each match's state.
 
-use super::{AddFriendDialog, AddOutcome, FriendsPanel, FriendsTab, RequestsTab};
+use super::{AddOutcome, FriendsPanel, FriendsTab};
 use crate::dms::picker::Found;
-use crate::dms::stories::{
-    DAY, ava, dev, dialog_framed, emma, failed, finn, long_user, person, sample_friends,
-    sidebar_framed,
-};
+use crate::dms::stories::{DAY, HOUR, failed, long_user, person};
 use crate::messages::fixture::NOW_MS;
 use crate::nav::Route;
 use crate::panel::PanelClock;
 use crate::shell::stories_impl::{Options, shell_view};
 use crate::shell::{ContentProps, RouteSidebarProps};
-use crate::stories::Story;
+use crate::stories::{Story, StoryEnv};
 use gpui_kit::*;
 use semaphore_core::model::{
-    ErrorView, FriendRequestRow, FriendRow, FriendsView, LoadState, UserView,
+    BlockedRow, ErrorView, FriendRequestRow, FriendRow, FriendsView, LoadState, UserView,
 };
 use std::rc::Rc;
 
-fn panel_story(view: FriendsView, tab: FriendsTab, requests: RequestsTab, cx: &mut App) -> AnyView {
-    let panel = cx.new(|cx| {
-        let mut panel = FriendsPanel::new(cx);
-        panel.set_clock(PanelClock::fixed(NOW_MS), cx);
-        panel.set_time(crate::messages::TimeFormat::fixed(NOW_MS), cx);
-        panel.set_view(view, cx);
-        panel.set_tab(tab, cx);
-        panel.set_requests_tab(requests, cx);
-        panel
-    });
-    sidebar_framed(panel.into(), cx)
+const INSTANCE: &str = "moss.social";
+const MINUTE: i64 = 60 * 1000;
+
+fn friend(user: UserView, online: bool, status: Option<&str>, seen_ago: Option<i64>) -> FriendRow {
+    FriendRow {
+        friendship_id: format!("f-{}", user.id),
+        user,
+        online,
+        status: status.map(str::to_owned),
+        last_seen_ms: seen_ago.map(|ago| NOW_MS - ago),
+        busy: false,
+    }
 }
 
+fn request(user: UserView, ago: i64) -> FriendRequestRow {
+    FriendRequestRow {
+        friendship_id: format!("r-{}", user.id),
+        user,
+        sent_at_ms: NOW_MS - ago,
+        busy: false,
+    }
+}
+
+/// The mock-up's people: six online (one with no status), two offline, two requests each way.
+fn page_view() -> FriendsView {
+    FriendsView {
+        state: LoadState::Ready,
+        friends: vec![
+            friend(person("aiko", "aiko", None), true, None, None),
+            friend(
+                person("chloe", "chlo", None),
+                true,
+                Some("painting minis"),
+                None,
+            ),
+            friend(
+                person("marcus", "dropbear", None),
+                true,
+                Some("back at 9"),
+                None,
+            ),
+            friend(
+                person("grace", "gracie", None),
+                true,
+                Some("work tomorrow"),
+                None,
+            ),
+            friend(person("kwame", "kwam3", None), true, None, None),
+            friend(
+                person("priya", "pri", None),
+                true,
+                Some("downloading 40gb update"),
+                None,
+            ),
+            friend(
+                person("mira", "mira", Some("Mira Okafor")),
+                false,
+                Some("heads down till 6"),
+                Some(2 * HOUR),
+            ),
+            friend(person("noah", "noahbody", None), false, None, Some(3 * DAY)),
+        ],
+        incoming: vec![
+            request(person("tomas", "tomatillo", None), 2 * HOUR),
+            request(person("samira", "Samira", None), DAY + HOUR),
+        ],
+        outgoing: vec![
+            request(person("lowpoly", "lowpoly", None), 3 * DAY),
+            request(person("beanz", "beanz", None), 5 * DAY),
+        ],
+        blocked: vec![
+            BlockedRow {
+                user: person("troll", "troll_account", None),
+                busy: false,
+            },
+            BlockedRow {
+                user: person("spam", "spammy", Some("Totally Real Giveaways")),
+                busy: true,
+            },
+        ],
+    }
+}
+
+fn long_view() -> FriendsView {
+    let mut view = page_view();
+    let many: Vec<FriendRow> = (0..14)
+        .map(|index| FriendRow {
+            busy: index == 4,
+            ..friend(
+                person(
+                    &format!("many{index}"),
+                    &format!("someone_with_a_long_username_{index}"),
+                    Some(&format!(
+                        "A Friend With An Unreasonably Long Display Name {index}"
+                    )),
+                ),
+                index % 3 != 0,
+                Some("a status line that goes on and on well past the width of any row it is in"),
+                Some(index * 7 * MINUTE),
+            )
+        })
+        .collect();
+    view.friends.splice(0..0, many);
+    view.friends
+        .push(friend(long_user(), false, None, Some(40 * DAY)));
+    view.incoming.push(FriendRequestRow {
+        busy: true,
+        ..request(long_user(), 30 * DAY)
+    });
+    view
+}
+
+fn ready() -> FriendsView {
+    FriendsView {
+        state: LoadState::Ready,
+        ..FriendsView::default()
+    }
+}
+
+type Setup = Box<dyn FnOnce(&mut FriendsPanel, &mut Window, &mut Context<FriendsPanel>)>;
+
 /// The friends page in the shell's centre island, with the dock and the inbox's left island, as
-/// the app draws `/friends`.
-fn page_story(
+/// the app draws `/friends`. `setup` runs on the panel once it has its view and tab.
+fn page(
     view: FriendsView,
     tab: FriendsTab,
-    requests: RequestsTab,
-    env: &crate::stories::StoryEnv,
+    setup: Option<Setup>,
+    env: &StoryEnv,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -46,11 +152,14 @@ fn page_story(
         let mut panel = FriendsPanel::new(cx);
         panel.set_clock(PanelClock::fixed(NOW_MS), cx);
         panel.set_time(crate::messages::TimeFormat::fixed(NOW_MS), cx);
+        panel.set_instance(INSTANCE, cx);
         panel.set_view(view, cx);
         panel.set_tab(tab, cx);
-        panel.set_requests_tab(requests, cx);
         panel
     });
+    if let Some(setup) = setup {
+        panel.update(cx, |panel, cx| setup(panel, window, cx));
+    }
     let content = panel.clone();
     shell_view(
         env,
@@ -78,241 +187,271 @@ fn page_story(
     )
 }
 
-fn long_view() -> FriendsView {
-    let many: Vec<FriendRow> = (0..14)
-        .map(|index| FriendRow {
-            friendship_id: format!("f-many-{index}"),
-            user: person(
-                &format!("many{index}"),
-                &format!("someone_with_a_long_username_{index}"),
-                Some(&format!(
-                    "A Friend With An Unreasonably Long Display Name {index}"
-                )),
-            ),
-            online: index % 3 == 0,
-            busy: index == 4,
-        })
-        .collect();
-    let mut view = sample_friends();
-    view.friends.splice(0..0, many);
-    view.incoming.push(FriendRequestRow {
-        friendship_id: "r-long".into(),
-        user: long_user(),
-        sent_at_ms: NOW_MS - 30 * DAY,
-        busy: true,
-    });
-    view
-}
-
-fn add_story(
-    query: &str,
+/// Add friend open, with `query` searched and `found` under it.
+fn adding(
+    view: FriendsView,
+    query: &'static str,
     found: Found,
-    picked: Vec<UserView>,
-    outcome: AddOutcome,
+    outcomes: Vec<(&'static str, AddOutcome)>,
+    env: &StoryEnv,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let dialog = cx.new(|cx| AddFriendDialog::new(window, cx));
-    let form = dialog.read(cx).form().clone();
-    let query = query.to_owned();
-    form.update(cx, |form, cx| {
-        form.set_friends(&sample_friends(), cx);
-        let picker = form.picker.clone();
-        picker.update(cx, |picker, cx| {
-            picker.preset(&query, found, picked, window, cx)
-        });
-        form.set_outcome(outcome, window, cx);
-    });
-    dialog_framed(dialog.into(), cx)
+    page(
+        view,
+        FriendsTab::Online,
+        Some(Box::new(move |panel, window, cx| {
+            panel.open_add(window, cx);
+            let form = panel.add_form(window, cx);
+            form.update(cx, |form, cx| {
+                form.preset(query, found, window, cx);
+                for (user_id, outcome) in outcomes {
+                    form.set_outcome(user_id, outcome, cx);
+                }
+            });
+        })),
+        env,
+        window,
+        cx,
+    )
+}
+
+/// Five matches for "tom": one who asked first, one already asked, three to ask.
+fn tom_matches() -> Found {
+    Found::Ready(vec![
+        person("tomas", "tomatillo", None),
+        person("tombraider", "tomb.raider", None),
+        person("tommyk", "tommy_k", None),
+        person("tomoko", "tomoko", None),
+        person("atomic", "atomic.ash", None),
+    ])
+}
+
+fn tom_view() -> FriendsView {
+    let mut view = page_view();
+    view.outgoing
+        .insert(0, request(person("tommyk", "tommy_k", None), 10 * MINUTE));
+    view
 }
 
 pub fn stories() -> Vec<Story> {
     vec![
-        Story::new("friends-loading", |_, _, cx| {
-            let view = FriendsView::default();
-            panel_story(view, FriendsTab::All, RequestsTab::Received, cx)
-        }),
-        Story::new("friends-empty", |_, _, cx| {
-            let view = FriendsView {
-                state: LoadState::Ready,
-                ..FriendsView::default()
-            };
-            panel_story(view, FriendsTab::All, RequestsTab::Received, cx)
-        }),
-        Story::new("friends-failed", |_, _, cx| {
-            let view = FriendsView {
-                state: failed(),
-                ..FriendsView::default()
-            };
-            panel_story(view, FriendsTab::All, RequestsTab::Received, cx)
-        }),
-        Story::new("friends-all", |_, _, cx| {
-            panel_story(sample_friends(), FriendsTab::All, RequestsTab::Received, cx)
-        }),
         Story::new("friends-page-loading", |env, window, cx| {
-            page_story(
+            page(
                 FriendsView::default(),
-                FriendsTab::All,
-                RequestsTab::Received,
-                env,
-                window,
-                cx,
-            )
-        }),
-        Story::new("friends-page-empty", |env, window, cx| {
-            page_story(
-                FriendsView {
-                    state: LoadState::Ready,
-                    ..FriendsView::default()
-                },
-                FriendsTab::All,
-                RequestsTab::Received,
+                FriendsTab::Online,
+                None,
                 env,
                 window,
                 cx,
             )
         }),
         Story::new("friends-page-failed", |env, window, cx| {
-            page_story(
-                FriendsView {
-                    state: failed(),
-                    ..FriendsView::default()
-                },
-                FriendsTab::All,
-                RequestsTab::Received,
-                env,
-                window,
-                cx,
-            )
+            let view = FriendsView {
+                state: failed(),
+                ..FriendsView::default()
+            };
+            page(view, FriendsTab::Online, None, env, window, cx)
+        }),
+        Story::new("friends-page-online", |env, window, cx| {
+            page(page_view(), FriendsTab::Online, None, env, window, cx)
+        }),
+        Story::new("friends-page-online-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page(page_view(), FriendsTab::Online, None, env, window, cx)
         }),
         Story::new("friends-page-all", |env, window, cx| {
-            page_story(
-                sample_friends(),
+            page(page_view(), FriendsTab::All, None, env, window, cx)
+        }),
+        Story::new("friends-page-all-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page(page_view(), FriendsTab::All, None, env, window, cx)
+        }),
+        Story::new("friends-page-pending", |env, window, cx| {
+            page(page_view(), FriendsTab::Pending, None, env, window, cx)
+        }),
+        Story::new("friends-page-pending-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page(page_view(), FriendsTab::Pending, None, env, window, cx)
+        }),
+        Story::new("friends-page-pending-sent-only", |env, window, cx| {
+            let view = FriendsView {
+                incoming: Vec::new(),
+                ..page_view()
+            };
+            page(view, FriendsTab::Pending, None, env, window, cx)
+        }),
+        Story::new("friends-page-blocked", |env, window, cx| {
+            page(page_view(), FriendsTab::Blocked, None, env, window, cx)
+        }),
+        Story::new("friends-page-blocked-empty", |env, window, cx| {
+            let view = FriendsView {
+                blocked: Vec::new(),
+                ..page_view()
+            };
+            page(view, FriendsTab::Blocked, None, env, window, cx)
+        }),
+        Story::new("friends-page-empty", |env, window, cx| {
+            page(ready(), FriendsTab::All, None, env, window, cx)
+        }),
+        Story::new("friends-page-online-empty", |env, window, cx| {
+            let mut view = page_view();
+            for row in &mut view.friends {
+                row.online = false;
+                row.last_seen_ms = Some(NOW_MS - 5 * HOUR);
+            }
+            page(view, FriendsTab::Online, None, env, window, cx)
+        }),
+        Story::new("friends-page-pending-empty", |env, window, cx| {
+            let view = FriendsView {
+                incoming: Vec::new(),
+                outgoing: Vec::new(),
+                ..page_view()
+            };
+            page(view, FriendsTab::Pending, None, env, window, cx)
+        }),
+        Story::new("friends-page-search", |env, window, cx| {
+            page(
+                page_view(),
                 FriendsTab::All,
-                RequestsTab::Received,
+                Some(Box::new(|panel, window, cx| {
+                    panel.set_query("MI", window, cx)
+                })),
                 env,
                 window,
                 cx,
             )
         }),
-        Story::new("friends-page-pending", |env, window, cx| {
-            page_story(
-                sample_friends(),
-                FriendsTab::Pending,
-                RequestsTab::Received,
+        Story::new("friends-page-search-none", |env, window, cx| {
+            page(
+                page_view(),
+                FriendsTab::All,
+                Some(Box::new(|panel, window, cx| {
+                    panel.set_query("zzz", window, cx)
+                })),
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-menu", |env, window, cx| {
+            page(
+                page_view(),
+                FriendsTab::Online,
+                Some(Box::new(|panel, _, cx| panel.open_menu("f-u-marcus", cx))),
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-page-confirm-block", |env, window, cx| {
+            page(
+                page_view(),
+                FriendsTab::Online,
+                Some(Box::new(|panel, _, cx| panel.confirm_block("u-marcus", cx))),
                 env,
                 window,
                 cx,
             )
         }),
         Story::new("friends-page-long", |env, window, cx| {
-            page_story(
-                long_view(),
-                FriendsTab::All,
-                RequestsTab::Received,
-                env,
-                window,
-                cx,
-            )
+            page(long_view(), FriendsTab::All, None, env, window, cx)
         }),
-        Story::new("friends-page-all-light", |env, window, cx| {
-            crate::stories::light_theme(cx);
-            page_story(
-                sample_friends(),
-                FriendsTab::All,
-                RequestsTab::Received,
-                env,
-                window,
-                cx,
-            )
+        Story::new("friends-page-long-pending", |env, window, cx| {
+            page(long_view(), FriendsTab::Pending, None, env, window, cx)
         }),
-        Story::new("friends-pending-received", |_, _, cx| {
-            panel_story(
-                sample_friends(),
-                FriendsTab::Pending,
-                RequestsTab::Received,
-                cx,
-            )
-        }),
-        Story::new("friends-pending-sent", |_, _, cx| {
-            panel_story(sample_friends(), FriendsTab::Pending, RequestsTab::Sent, cx)
-        }),
-        Story::new("friends-pending-empty", |_, _, cx| {
+        Story::new("friends-add-empty", |env, window, cx| {
             let view = FriendsView {
-                incoming: Vec::new(),
                 outgoing: Vec::new(),
-                ..sample_friends()
+                ..page_view()
             };
-            panel_story(view, FriendsTab::Pending, RequestsTab::Received, cx)
+            adding(view, "", Found::Idle, Vec::new(), env, window, cx)
         }),
-        Story::new("friends-long", |_, _, cx| {
-            panel_story(long_view(), FriendsTab::All, RequestsTab::Received, cx)
-        }),
-        Story::new("friends-long-pending", |_, _, cx| {
-            panel_story(long_view(), FriendsTab::Pending, RequestsTab::Received, cx)
-        }),
-        Story::new("friends-add-empty", |_, window, cx| {
-            add_story("", Found::Idle, Vec::new(), AddOutcome::Idle, window, cx)
-        }),
-        Story::new("friends-add-results", |_, window, cx| {
-            let found = Found::Ready(vec![
-                ava(),
-                dev(),
-                finn(),
-                emma(),
-                person("gus", "gus", None),
-            ]);
-            add_story(
-                "a",
-                found,
-                vec![person("gus", "gus", None)],
-                AddOutcome::Idle,
+        Story::new("friends-add-results", |env, window, cx| {
+            adding(
+                tom_view(),
+                "tom",
+                tom_matches(),
+                Vec::new(),
+                env,
                 window,
                 cx,
             )
         }),
-        Story::new("friends-add-sending", |_, window, cx| {
-            let gus = person("gus", "gus", None);
-            add_story(
-                "gus",
-                Found::Ready(vec![gus.clone()]),
-                vec![gus],
-                AddOutcome::Sending,
+        Story::new("friends-add-results-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            adding(
+                tom_view(),
+                "tom",
+                tom_matches(),
+                Vec::new(),
+                env,
                 window,
                 cx,
             )
         }),
-        Story::new("friends-add-sent", |_, window, cx| {
-            add_story("", Found::Idle, Vec::new(), AddOutcome::Sent, window, cx)
+        Story::new("friends-add-sending", |env, window, cx| {
+            adding(
+                tom_view(),
+                "tom",
+                tom_matches(),
+                vec![("u-tomoko", AddOutcome::Sending)],
+                env,
+                window,
+                cx,
+            )
         }),
-        Story::new("friends-add-failed", |_, window, cx| {
+        Story::new("friends-add-searching", |env, window, cx| {
+            adding(
+                page_view(),
+                "tom",
+                Found::Loading,
+                Vec::new(),
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-add-no-match", |env, window, cx| {
+            adding(
+                page_view(),
+                "qqq",
+                Found::Ready(Vec::new()),
+                Vec::new(),
+                env,
+                window,
+                cx,
+            )
+        }),
+        Story::new("friends-add-failed", |env, window, cx| {
             let error = ErrorView {
                 code: "CONFLICT".into(),
                 message: "Friend request already sent".into(),
                 retryable: false,
                 retry_after_ms: None,
             };
-            let hana = person("hana", "hana", Some("Hana Sato"));
-            add_story(
-                "hana",
-                Found::Ready(vec![hana.clone()]),
-                vec![hana],
-                AddOutcome::Failed(error),
+            adding(
+                tom_view(),
+                "tom",
+                tom_matches(),
+                vec![("u-tomoko", AddOutcome::Failed(error))],
+                env,
                 window,
                 cx,
             )
         }),
-        Story::new("friends-add-long", |_, window, cx| {
+        Story::new("friends-add-long", |env, window, cx| {
             let stranger = person(
                 "longer",
                 "a_stranger_with_an_extremely_long_username_indeed",
                 Some("Bartholomew Maximilian Featherstonehaugh-Wolfeschlegelsteinhausen III"),
             );
-            add_story(
+            adding(
+                long_view(),
                 "bart",
-                Found::Ready(vec![stranger.clone(), long_user()]),
-                vec![stranger],
-                AddOutcome::Idle,
+                Found::Ready(vec![stranger, long_user()]),
+                Vec::new(),
+                env,
                 window,
                 cx,
             )
