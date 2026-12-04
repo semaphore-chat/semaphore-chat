@@ -2,8 +2,8 @@
 //! state, the 16:9 box and the video slot, against the web kit's `MediaTile.test.tsx`.
 
 use super::{
-    AvatarSize, MediaKind, MediaTile, VideoFit, VideoSlot, media_step, media_tile_breakpoints,
-    media_tile_label,
+    AvatarSize, MediaKind, MediaStatus, MediaTile, VideoFit, VideoSlot, media_step,
+    media_tile_breakpoints, media_tile_label, media_tile_status_label,
 };
 use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
@@ -22,6 +22,14 @@ fn the_name_is_the_label_with_speaking_and_never_blank() {
     assert_eq!(media_tile_label("pri", true), "pri, speaking");
     assert_eq!(media_tile_label(" ", false), "Unknown user");
     assert_eq!(media_tile_label("", true), "Unknown user, speaking");
+    assert_eq!(
+        media_tile_status_label("pri", true, &[MediaStatus::Deafened, MediaStatus::Muted]),
+        "pri, speaking, deafened, muted"
+    );
+    assert_eq!(
+        media_tile_status_label("pri", false, &[]),
+        media_tile_label("pri", false)
+    );
 }
 
 #[test]
@@ -109,6 +117,27 @@ fn a_tile_is_a_group_named_by_its_label(cx: &mut TestAppContext) {
     // The avatar inside is decorative: the group carries the name.
     rig.with(cx, |_, window, _| {
         assert!(window.find_all_by_role(Role::Image).is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn the_marks_are_one_chip_and_said_in_the_name(cx: &mut TestAppContext) {
+    let rig = host(cx, 320., || {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(MediaTile::new("plain", "pri", MediaKind::Camera))
+            .child(
+                MediaTile::new("marked", "pri", MediaKind::Camera)
+                    .status([MediaStatus::Deafened, MediaStatus::Muted]),
+            )
+            .into_any_element()
+    });
+    assert_eq!(group_labels(&rig, cx), ["pri", "pri, deafened, muted"]);
+    rig.with(cx, |_, window, _| {
+        assert!(window.within("plain").try_find("media-status").is_none());
+        assert!(window.within("marked").try_find("media-status").is_some());
     });
 }
 

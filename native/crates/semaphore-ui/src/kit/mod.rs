@@ -93,8 +93,8 @@ pub use lounge::{
     dock_fades, dock_item_name, reveal_scroll,
 };
 pub use media::{
-    MediaKind, MediaStep, MediaTile, VideoFit, VideoSlot, media_step, media_tile_breakpoints,
-    media_tile_label,
+    MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, media_step,
+    media_tile_breakpoints, media_tile_label, media_tile_status_label,
 };
 pub(crate) use overlays::type_text;
 pub use overlays::{
