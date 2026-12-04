@@ -443,4 +443,20 @@ impl InstanceRolesPage {
             editor.touched = true;
         }
     }
+
+    /// For stories and tests: filters the permission matrix.
+    pub(crate) fn search_permissions(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_owned();
+        if let Some(editor) = self.editor.as_mut() {
+            editor
+                .search
+                .update(cx, |field, cx| field.set_value(query, window, cx));
+        }
+        cx.notify();
+    }
 }

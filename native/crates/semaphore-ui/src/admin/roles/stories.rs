@@ -447,6 +447,18 @@ pub(super) fn stories() -> Vec<Story> {
         ("admin-roles-editor-default", |_, w, cx| {
             editing(ready(), caps(), Some("r-admin"), w, cx, |_, _, _| {})
         }),
+        ("admin-roles-editor-search", |_, w, cx| {
+            editing(
+                ready(),
+                caps(),
+                Some("r-support"),
+                w,
+                cx,
+                |page, window, cx| {
+                    page.search_permissions("user", window, cx);
+                },
+            )
+        }),
         ("admin-roles-editor-invalid", |_, w, cx| {
             editing(ready(), caps(), None, w, cx, |page, window, cx| {
                 page.type_name("", window, cx);

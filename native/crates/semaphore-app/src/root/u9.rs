@@ -41,10 +41,9 @@ use semaphore_ui::dms::{DmHeader, DmHeaderEvent};
 use semaphore_ui::friends::{
     AddFriendDialog, AddFriendDialogEvent, AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel,
 };
-use semaphore_ui::kit::{Alert, Button, Dialog, Paper, Severity, Speaker, spacing};
+use semaphore_ui::kit::{Alert, Button, Dialog, Severity, Speaker, spacing};
 use semaphore_ui::nav::Route;
 use semaphore_ui::shortcuts::{ShortcutSheet, ShortcutSheetEvent};
-use semaphore_ui::theme::SemTheme as _;
 
 actions!(
     u9,
@@ -216,20 +215,18 @@ impl AppRoot {
     }
 
     /// The route's content when it's WU's; `None` otherwise.
-    pub(super) fn u9_content(&self, route: &Route, cx: &App) -> Option<AnyElement> {
+    pub(super) fn u9_content(&self, route: &Route, _cx: &App) -> Option<AnyElement> {
         match route {
             Route::Friends => self.u9.friends.as_ref().map(|page| {
-                // The web's page is the panel in a card, at `FRIENDS_LIST_MAX_WIDTH`.
+                // The panel fills the shell's centre island, which draws the surface and corners.
                 div()
+                    .id("friends-page")
                     .size_full()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .bg(cx.sem().background_default)
                     .child(
-                        Paper::new()
-                            .radius(8.)
-                            .overflow_hidden()
+                        div()
                             .w_full()
                             .max_w(px(FRIENDS_WIDTH))
                             .h_full()

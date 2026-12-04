@@ -35,8 +35,8 @@ pub use reset::{
 };
 
 use crate::kit::{
-    Alert, Button, ButtonSize, Icon, LiveElement, Severity, Spinner, TextField, Variant, link,
-    spacing, text, text_state,
+    Alert, Button, ButtonSize, LiveElement, Severity, Spinner, TextField, Variant, link, spacing,
+    text, text_state,
 };
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
@@ -47,7 +47,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, RegisterRequirements, RegistrationMode, SessionState,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
@@ -217,18 +217,14 @@ impl AuthScreen {
         let view = cx.entity().downgrade();
         let open_url = web_url.to_owned();
         card(
-            sem.background_default,
+            sem.role.surface,
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(
-                    div()
-                        .mb(spacing(2.))
-                        .child(Icon::new(IconName::Settings).size(40.).color(sem.primary)),
-                )
-                .child(text(Variant::H5, "Set up this server").mb(spacing(1.)))
+                .child(brand(&sem).mb(spacing(1.)))
+                .child(title(&sem, "Set up this server").mb(spacing(2.)))
                 .child(
                     div().w_full().mb(spacing(2.)).flex().justify_center().child(
                         text(Variant::Body2, web_url.to_owned())
@@ -249,7 +245,6 @@ impl AuthScreen {
                             .primary()
                             .size(ButtonSize::Lg)
                             .full_width()
-                            .start_icon(IconName::OpenInBrowser)
                             .on_click(move |_, _, cx| {
                                 view.update(cx, |_, cx| {
                                     cx.emit(AuthEvent::OpenInBrowser {
@@ -286,13 +281,22 @@ impl AuthScreen {
         let (url_state, name_state) = (self.server_url.clone(), self.server_name.clone());
         let can_connect = !testing && !url_state.read(cx).value().trim().is_empty();
         card(
-            sem.background_default,
+            sem.role.surface,
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(spacing(2.))
-                .child(text(Variant::H6, "Enter Server Details"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(spacing(0.5))
+                        .mb(spacing(1.))
+                        .child(brand(&sem))
+                        .child(title(&sem, "Connect to a server")),
+                )
                 .child(
                     TextField::new("auth-server-url", &self.server_url, "Server URL")
                         .placeholder("https://chat.example.com")
@@ -405,7 +409,7 @@ impl AuthScreen {
             }
         };
         let browser_available = browser != BrowserLogin::Unavailable;
-        let login = Button::new("auth-login", "Login")
+        let login = Button::new("auth-login", "Sign in")
             .text()
             .full_width()
             .loading(signing_in)
@@ -420,25 +424,19 @@ impl AuthScreen {
         let can_register = self.requirements.can_register;
 
         card(
-            sem.background_default,
+            sem.role.surface,
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(
-                    div().mb(spacing(2.)).child(
-                        Icon::new(IconName::LockOutlined)
-                            .size(40.)
-                            .color(rgb(0x1976d2).into()),
-                    ),
-                )
-                .child(text(Variant::H5, "Login").mb(spacing(2.)))
+                .child(brand(&sem).mb(spacing(1.)))
+                .child(title(&sem, "Sign in").mb(spacing(2.)))
                 .when(failed, |form| {
                     form.child(div().w_full().mb(spacing(2.)).child(Alert::new(
                         "auth-alert-2",
                         Severity::Danger,
-                        "Login failed. Please try again.",
+                        "Couldn't sign in. Check your username and password and try again.",
                     )))
                 })
                 .when_some(notice.filter(|_| !failed), |form, notice| {
@@ -483,7 +481,7 @@ impl AuthScreen {
                 .when(password_reset, |form| {
                     form.child(div().mb(spacing(1.)).child(link(
                         "auth-forgot",
-                        "Forgot password?",
+                        "Forgot your password?",
                         cx,
                         move |_, cx| {
                             reset_view
@@ -500,8 +498,8 @@ impl AuthScreen {
                             .justify_center()
                             .gap_x(px(4.))
                             .text_color(sem.text_secondary)
-                            .child(text(Variant::Body2, "Don't have an account?"))
-                            .child(link("auth-register", "Register here", cx, move |_, cx| {
+                            .child(text(Variant::Body2, "Need an account?"))
+                            .child(link("auth-register", "Register", cx, move |_, cx| {
                                 register_view
                                     .update(cx, |_, cx| cx.emit(AuthEvent::Register))
                                     .ok();
@@ -519,7 +517,7 @@ impl AuthScreen {
                             .text_color(sem.text_secondary)
                             .child(text(
                                 Variant::Body2,
-                                "Registration is closed on this server",
+                                "Registration is closed on this server.",
                             )),
                     )
                 }),
@@ -536,17 +534,31 @@ fn requirements_of(mode: RegistrationMode) -> RegisterRequirements {
     }
 }
 
-/// The login card: `boxShadow: 3` and the page's own colour. GPUI paints a shadow as a filled shape
-/// under the element, so with CSS's "no fill" the card would show the shadow through it.
+/// The auth card: the one surface on the screen, in the design system's card radius, at the
+/// single column's 400 px. The page's ground shows around it.
 pub(super) fn card(surface: Hsla, child: impl IntoElement) -> Div {
     div()
         .w_full()
-        .max_w(px(400.))
+        .max_w(px(LAYOUT_DIALOG_SM))
         .p(spacing(4.))
-        .rounded(px(8.))
+        .rounded(px(RADIUS_CARD))
         .bg(surface)
         .shadow_lg()
         .child(child)
+}
+
+/// The app's wordmark above the screen's title: the brand the web's `SingleColumn` carries.
+pub(super) fn brand(sem: &crate::theme::Sem) -> Div {
+    text(Variant::H6, "Semaphore Chat")
+        .font_weight(FontWeight(700.))
+        .text_color(sem.primary)
+}
+
+/// A screen title under the brand, in the card's heading style.
+pub(super) fn title(sem: &crate::theme::Sem, label: &'static str) -> Div {
+    text(Variant::H5, label)
+        .font_weight(FontWeight(600.))
+        .text_color(sem.text_primary)
 }
 
 /// A link that emits `event` from the view it's drawn in.
@@ -577,8 +589,8 @@ pub(super) fn page(
         .id(id)
         .size_full()
         .font_family(FONT_FAMILY)
-        .text_color(sem.text_primary)
-        .bg(sem.background_default)
+        .text_color(sem.role.text)
+        .bg(sem.role.ground)
         .overflow_y_scroll()
         .flex()
         .flex_col()
@@ -676,7 +688,6 @@ fn browser_panel(
                 .primary()
                 .size(ButtonSize::Lg)
                 .full_width()
-                .start_icon(IconName::OpenInBrowser)
                 .on_click(move |_, _, cx| {
                     let server_url = server_url.clone();
                     view.update(cx, |_, cx| {
@@ -735,8 +746,8 @@ impl Render for AuthScreen {
             .track_focus(&self.focus)
             .size_full()
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
+            .bg(sem.role.ground)
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -794,6 +805,18 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 cx,
             )
         }),
+        Story::new("auth-server-url-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
+            screen(
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error: None,
+                },
+                SessionState::SignedOut,
+                window,
+                cx,
+            )
+        }),
         Story::new("auth-server-testing", |_, window, cx| {
             screen(
                 AuthStep::ServerUrl {
@@ -819,6 +842,15 @@ pub fn stories() -> Vec<crate::stories::Story> {
             )
         }),
         Story::new("auth-sign-in", |_, window, cx| {
+            screen(
+                sign_in(BrowserLogin::Idle, None),
+                SessionState::SignedOut,
+                window,
+                cx,
+            )
+        }),
+        Story::new("auth-sign-in-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
             screen(
                 sign_in(BrowserLogin::Idle, None),
                 SessionState::SignedOut,

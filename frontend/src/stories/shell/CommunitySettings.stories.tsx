@@ -60,6 +60,12 @@ const ADMIN = [
   'CREATE_MEMBER',
   'MANAGE_WEBHOOKS',
   'MANAGE_CHANNEL_PERMISSIONS',
+  'READ_ROLE',
+  'READ_MEMBER',
+  'KICK_USER',
+  'BAN_USER',
+  'UPDATE_MEMBER',
+  'DELETE_MEMBER',
 ];
 
 const roles = (actions: string[]) =>
@@ -555,3 +561,224 @@ export const PrivateChannelsAdd = channelStory('private-channels', { clicks: () 
 
 /** Remove someone: the question. */
 export const PrivateChannelsRemove = channelStory('private-channels', { clicks: () => [click('button', 'Remove Samira')] });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 3: Roles and Members
+
+const ROLES_URL = `/api/roles/community/${LOUNGE_COMMUNITY_ID}`;
+const MEMBERS_URL = `/api/membership/community/${LOUNGE_COMMUNITY_ID}`;
+const AT_ROLES = '2026-01-01T00:00:00.000Z';
+
+const storyRole = (id: string, name: string, position: number, isDefault: boolean, actions: string[]) => ({
+  id,
+  name,
+  position,
+  isDefault,
+  createdAt: AT_ROLES,
+  actions,
+});
+const STORY_PEOPLE_ROLES = [
+  storyRole('r-admin', 'Community Admin', 1, true, ADMIN),
+  storyRole('r-mod', 'Moderator', 5, true, ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER', 'TIMEOUT_USER', 'MANAGE_CHANNEL_PERMISSIONS']),
+  storyRole('r-host', 'Event host', 10, false, ['CREATE_MESSAGE', 'CREATE_REACTION']),
+  storyRole('r-member', 'Member', 100, true, ['CREATE_MESSAGE', 'READ_MESSAGE', 'CREATE_REACTION']),
+];
+const MANY_ROLES = [
+  storyRole('r-long', 'Senior Release Coordination and Announcements Team for the Desktop App', 1, false, ADMIN),
+  ...Array.from({ length: 18 }, (_, i) => storyRole(`r-${i}`, `Team ${i + 1}`, i * 5 + 5, false, ['CREATE_MESSAGE'])),
+  ...STORY_PEOPLE_ROLES.slice(0, 3),
+  STORY_PEOPLE_ROLES[3],
+];
+
+const rolesHandler = (list: unknown[] = STORY_PEOPLE_ROLES) => http.get(ROLES_URL, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: list }));
+const ROLE_HOLDERS: Record<string, ReturnType<typeof person>[]> = {
+  'r-admin': [person(me.id, me.username)],
+  'r-mod': [person('u-samira', 'samira', 'Samira'), person('u-dropbear', 'dropbear')],
+  'r-host': [person('u-gracie', 'gracie', 'Gracie Abernathy')],
+  'r-member': [person(me.id, me.username), person('u-samira', 'samira', 'Samira'), person('u-dropbear', 'dropbear'), person('u-gracie', 'gracie', 'Gracie Abernathy')],
+};
+const roleHoldersHandler = (holders: Record<string, ReturnType<typeof person>[]> = ROLE_HOLDERS) =>
+  http.get(`${ROLES_URL}/:roleId/users`, ({ params }) =>
+    HttpResponse.json((holders[String(params.roleId)] ?? []).map((person) => ({ userId: person.id, username: person.username, displayName: person.displayName }))),
+  );
+
+const roleMember = (user: ReturnType<typeof person>, roleIds: string[]) => ({
+  id: `m-${user.id}`,
+  userId: user.id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  joinedAt: AT_ROLES,
+  user: { ...user, avatarUrl: null, bannerUrl: null, lastSeen: null, bio: null, status: null, role: 'USER' },
+  roles: STORY_PEOPLE_ROLES.filter((role) => roleIds.includes(role.id)),
+});
+const membersHandler = (list: unknown[]) => http.get(MEMBERS_URL, () => HttpResponse.json({ members: list }));
+/** The four people the role counts and the role editor's people agree on. */
+const rolesMembersHandler = () =>
+  membersHandler([
+    roleMember(person(me.id, me.username), ['r-admin', 'r-member']),
+    roleMember(person('u-samira', 'samira', 'Samira'), ['r-mod', 'r-member']),
+    roleMember(person('u-dropbear', 'dropbear'), ['r-mod', 'r-member']),
+    roleMember(person('u-gracie', 'gracie', 'Gracie Abernathy'), ['r-host', 'r-member']),
+  ]);
+const MEMBER_ROLE_IDS: Record<string, string[]> = {
+  [me.id]: ['r-admin', 'r-member'],
+  'u-samira': ['r-admin', 'r-member'],
+  'u-dropbear': ['r-mod', 'r-member'],
+  'u-gracie': ['r-mod', 'r-member'],
+};
+const roleOfMemberHandler = (roleIdsByUser: Record<string, string[]> = MEMBER_ROLE_IDS) =>
+  http.get(`/api/roles/user/:userId/community/${LOUNGE_COMMUNITY_ID}`, ({ params }) =>
+    HttpResponse.json({
+      userId: params.userId,
+      resourceId: LOUNGE_COMMUNITY_ID,
+      resourceType: 'COMMUNITY',
+      roles: STORY_PEOPLE_ROLES.filter((role) => (roleIdsByUser[String(params.userId)] ?? ['r-member']).includes(role.id)),
+    }),
+  );
+const accountsHandler = (list: unknown[]) => http.get('/api/users', () => HttpResponse.json({ users: list }));
+const account = (id: string, username: string, displayName: string | null = null) => ({
+  id,
+  username,
+  displayName,
+  avatarUrl: null,
+  bannerUrl: null,
+  lastSeen: null,
+  bio: null,
+  status: null,
+  role: 'USER',
+});
+const NEW_ACCOUNTS = [
+  account('u-newbie', 'newbie', 'Sam Newman'),
+  account('u-nightowl', 'nightowl', 'The Night Owl'),
+  account('u-jo', 'jo', 'Jo'),
+];
+
+/** Types into the field with this placeholder (the search fields hide their label visually). */
+const fill = (placeholder: string, text: string): DriverStep => () => {
+  const field = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((input) => input.placeholder === placeholder);
+  if (!field) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+};
+
+/** A role row's Edit/Delete: its own button at compact and wide; on a phone, its More menu (the first step passes at once once open). */
+const roleRowAction = (row: string, item: string): DriverStep[] => [
+  () => click('button', `Edit ${row}`)() !== false || click('button', `More for ${row}`)() !== false,
+  () => document.querySelector('[role="dialog"]') !== null || click('[role="menuitem"]', item)() !== false,
+];
+
+const rolesStory = (options: StoryOptions = {}) =>
+  settingsStory('roles', {
+    ...options,
+    handlers: [...(options.handlers ?? []), rolesMembersHandler(), rolesHandler(), roleHoldersHandler()],
+  });
+
+const membersStory = (options: StoryOptions = {}) =>
+  settingsStory('members', {
+    ...options,
+    handlers: [...(options.handlers ?? []), roleOfMemberHandler(), accountsHandler(NEW_ACCOUNTS)],
+  });
+
+/** A row's own action, or its phone menu's item: the second step passes once a dialog is open. */
+const roleButton = (button: string, row: string, item: string): DriverStep[] => [
+  () => click('button', button)() !== false || click('button', `More for ${row}`)() !== false,
+  () => document.querySelector('[role="dialog"]') !== null || click('[role="menuitem"]', item)() !== false,
+];
+
+/** Roles, as a community admin: the defaults and a custom role, in rank order, with member counts and Default tags. */
+export const Roles = rolesStory();
+
+/** Roles, light. */
+export const RolesLight = rolesStory({ mode: 'light' });
+
+/** Roles: many of them, and long names that cut before the row's controls. */
+export const RolesManyLongNames = rolesStory({ handlers: [rolesHandler(MANY_ROLES), roleHoldersHandler()] });
+
+/** Roles with none (the server's list came back empty). */
+export const RolesEmpty = rolesStory({ handlers: [rolesHandler([])] });
+
+/** Roles while they load. */
+export const RolesLoading = rolesStory({ handlers: [pending(ROLES_URL)] });
+
+/** Roles that failed to load. */
+export const RolesError = rolesStory({ handlers: [failing(ROLES_URL)] });
+
+/** Create role: the name field and every permission as a switch row, grouped. */
+export const RoleCreate = rolesStory({ clicks: () => [click('button', 'Create role')] });
+
+/** The role editor: Event host, its permissions and its people. */
+export const RoleEditor = rolesStory({ clicks: () => [...roleRowAction('Event host', 'Edit role')] });
+
+/** The role editor with the permissions searched: only what matches stays. */
+export const RoleEditorSearch = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'ban')],
+});
+
+/** The role editor with the people searched, ready to add someone. */
+export const RoleEditorMembers = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search members to add', 'samira')],
+});
+
+/** Someone who may edit roles but not read them: the list says so; Reset is still theirs. */
+export const RolesNoRead = rolesStory({ actions: ['UPDATE_ROLE'] });
+
+/** A member with nothing to manage sees no Roles row. */
+export const RolesNoAccess = rolesStory({ actions: ['READ_MEMBER'] });
+
+/** On a phone a role's controls are one More menu. */
+export const RolesPhoneMenu = rolesStory({ clicks: () => [click('button', 'More for Event host')] });
+RolesPhoneMenu.meta = { viewports: ['phone'] };
+
+/** Delete a role: the question. */
+export const RoleDelete = rolesStory({ clicks: () => [...roleButton('Delete Event host', 'Event host', 'Delete role')] });
+
+/** Members: everyone with their picture, handle and role tags, each with a More menu. */
+export const Members = membersStory();
+
+/** Members, light. */
+export const MembersLight = membersStory({ mode: 'light' });
+
+/** Members with long names and long user names. */
+export const MembersManyLongNames = membersStory({
+  handlers: [
+    membersHandler([
+      roleMember(person('u-long', 'maximilian_the_extraordinarily_long_username', 'Maximilian Alexander von Extraordinarily-Long'), ['r-admin', 'r-mod', 'r-host', 'r-member']),
+      ...['u-samira', 'u-dropbear', 'u-gracie'].map((id, i) => roleMember(person(id, id === 'u-samira' ? 'samira' : id === 'u-dropbear' ? 'dropbear' : 'gracie', id === 'u-gracie' ? 'Gracie Abernathy' : null), i === 0 ? ['r-admin', 'r-member'] : ['r-member'])),
+    ]),
+  ],
+});
+
+/** Members with none. */
+export const MembersEmpty = membersStory({ handlers: [membersHandler([])] });
+
+/** Members while they load. */
+export const MembersLoading = membersStory({ handlers: [pending(MEMBERS_URL)] });
+
+/** Members that failed to load. */
+export const MembersError = membersStory({ handlers: [failing(MEMBERS_URL)] });
+
+/** A member's More menu: change roles, remove, kick, time out, ban. */
+export const MembersMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
+
+/** Someone who may only change roles: the menu has Change roles alone. */
+export const MembersRolesOnly = membersStory({ actions: ['UPDATE_MEMBER'] });
+
+/** Someone who may only add members: Add member, and no row menus. */
+export const MembersAddOnly = membersStory({ actions: ['CREATE_MEMBER'] });
+
+/** A member with nothing to manage sees no Members row. */
+export const MembersNoAccess = membersStory({ actions: ['READ_MEMBER'] });
+
+/** Change roles: one switch per role for Samira. */
+export const MemberRoles = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Change roles')] });
+
+/** Add member: the accounts not in the community yet. */
+export const MemberAdd = membersStory({ clicks: () => [click('button', 'Add member')] });
+
+/** On a phone a member's More menu is the row's own control too. */
+export const MembersPhoneMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
+MembersPhoneMenu.meta = { viewports: ['phone'] };
+
+/** Remove someone: the question. */
+export const MemberRemove = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Remove from community')] });

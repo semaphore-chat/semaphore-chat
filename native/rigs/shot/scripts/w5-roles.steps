@@ -157,6 +157,12 @@ shot w5-role-editor-top-desktop
 story role-editor-top 390 844 light-blue-balanced
 wait idle
 shot w5-role-editor-top-phone
+story role-editor-search 1280 800 dark-blue-balanced
+wait idle
+shot w5-role-editor-search-desktop
+story role-editor-search 390 844 light-blue-balanced
+wait idle
+shot w5-role-editor-search-phone
 story role-editor-readonly 1280 800 dark-blue-balanced
 wait idle
 shot w5-role-editor-readonly-desktop

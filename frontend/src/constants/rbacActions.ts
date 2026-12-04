@@ -297,3 +297,98 @@ export const ACTION_LABELS: Record<RbacAction, string> = {
   [RBAC_ACTIONS.READ_INSTANCE_STATS]: 'View instance stats',
   [RBAC_ACTIONS.MANAGE_USER_STORAGE]: 'Manage user storage',
 };
+// One line under each permission in the role editor: what turning it on lets a role do.
+export const ACTION_DESCRIPTIONS: Record<RbacAction, string> = {
+  // Messages
+  [RBAC_ACTIONS.CREATE_MESSAGE]: 'Send messages in channels.',
+  [RBAC_ACTIONS.DELETE_MESSAGE]: 'Delete their own messages.',
+  [RBAC_ACTIONS.READ_MESSAGE]: 'Read the messages in channels.',
+
+  // Channels
+  [RBAC_ACTIONS.CREATE_CHANNEL]: 'Create new channels.',
+  [RBAC_ACTIONS.UPDATE_CHANNEL]: "Change a channel's name, order and privacy.",
+  [RBAC_ACTIONS.DELETE_CHANNEL]: 'Delete channels and what is in them.',
+  [RBAC_ACTIONS.READ_CHANNEL]: 'See channels.',
+  [RBAC_ACTIONS.JOIN_CHANNEL]: 'Join voice channels.',
+  [RBAC_ACTIONS.MANAGE_CHANNEL_PERMISSIONS]: 'Change who can see and post in a channel.',
+  [RBAC_ACTIONS.MANAGE_WEBHOOKS]: "Add and remove a channel's webhooks.",
+
+  // Voice
+  [RBAC_ACTIONS.SPEAK]: 'Talk in voice channels.',
+  [RBAC_ACTIONS.VIDEO]: 'Turn their camera on.',
+  [RBAC_ACTIONS.SCREEN_SHARE]: 'Share their screen in a call.',
+  [RBAC_ACTIONS.CAPTURE_REPLAY]: 'Capture voice replays.',
+
+  // Community
+  [RBAC_ACTIONS.CREATE_COMMUNITY]: 'Create communities.',
+  [RBAC_ACTIONS.UPDATE_COMMUNITY]: "Change the community's name, picture and description.",
+  [RBAC_ACTIONS.DELETE_COMMUNITY]: 'Delete the community.',
+  [RBAC_ACTIONS.READ_COMMUNITY]: 'See the community.',
+  [RBAC_ACTIONS.READ_ALL_COMMUNITIES]: 'See every community on the instance.',
+
+  // Members
+  [RBAC_ACTIONS.CREATE_MEMBER]: 'Add people to the community.',
+  [RBAC_ACTIONS.UPDATE_MEMBER]: 'Change what roles a member has.',
+  [RBAC_ACTIONS.DELETE_MEMBER]: 'Remove people from the community.',
+  [RBAC_ACTIONS.READ_MEMBER]: 'See who is in the community.',
+
+  // Roles
+  [RBAC_ACTIONS.CREATE_ROLE]: 'Create roles.',
+  [RBAC_ACTIONS.UPDATE_ROLE]: 'Change roles and their permissions.',
+  [RBAC_ACTIONS.DELETE_ROLE]: 'Delete custom roles.',
+  [RBAC_ACTIONS.READ_ROLE]: 'See the roles and their permissions.',
+
+  // Users
+  [RBAC_ACTIONS.UPDATE_USER]: "Change other people's profiles.",
+  [RBAC_ACTIONS.DELETE_USER]: "Delete other people's accounts.",
+  [RBAC_ACTIONS.READ_USER]: 'See every account on the instance.',
+
+  // Invites
+  [RBAC_ACTIONS.CREATE_INVITE]: 'Create invite links to this community.',
+  [RBAC_ACTIONS.DELETE_INVITE]: "Delete this community's invite links.",
+  [RBAC_ACTIONS.CREATE_INSTANCE_INVITE]: 'Create invites that join the instance.',
+  [RBAC_ACTIONS.DELETE_INSTANCE_INVITE]: 'Delete instance invites.',
+  [RBAC_ACTIONS.READ_INSTANCE_INVITE]: "See the instance's invites.",
+  [RBAC_ACTIONS.UPDATE_INSTANCE_INVITE]: 'Change instance invites.',
+
+  // Content
+  [RBAC_ACTIONS.CREATE_REACTION]: 'Add reactions to messages.',
+  [RBAC_ACTIONS.DELETE_REACTION]: 'Remove reactions from messages.',
+  [RBAC_ACTIONS.ATTACH_FILES]: 'Attach files to messages.',
+  [RBAC_ACTIONS.CREATE_ATTACHMENT]: 'Upload attachments.',
+  [RBAC_ACTIONS.DELETE_ATTACHMENT]: "Delete other people's attachments.",
+  [RBAC_ACTIONS.MANAGE_EMOJIS]: 'Add and remove custom emoji.',
+
+  // Alias Groups
+  [RBAC_ACTIONS.CREATE_ALIAS_GROUP]: 'Create mention groups.',
+  [RBAC_ACTIONS.UPDATE_ALIAS_GROUP]: 'Change mention groups.',
+  [RBAC_ACTIONS.DELETE_ALIAS_GROUP]: 'Delete mention groups.',
+  [RBAC_ACTIONS.READ_ALIAS_GROUP]: 'See mention groups.',
+  [RBAC_ACTIONS.CREATE_ALIAS_GROUP_MEMBER]: 'Add people to mention groups.',
+  [RBAC_ACTIONS.DELETE_ALIAS_GROUP_MEMBER]: 'Remove people from mention groups.',
+  [RBAC_ACTIONS.READ_ALIAS_GROUP_MEMBER]: 'See who is in each mention group.',
+  [RBAC_ACTIONS.UPDATE_ALIAS_GROUP_MEMBER]: 'Change who is in mention groups.',
+
+  // Moderation
+  [RBAC_ACTIONS.BAN_USER]: 'Ban people from the community.',
+  [RBAC_ACTIONS.UNBAN_USER]: 'Lift bans.',
+  [RBAC_ACTIONS.KICK_USER]: 'Kick people from the community.',
+  [RBAC_ACTIONS.TIMEOUT_USER]: 'Stop people sending messages for a while.',
+  [RBAC_ACTIONS.PIN_MESSAGE]: 'Pin messages in a channel.',
+  [RBAC_ACTIONS.UNPIN_MESSAGE]: 'Unpin messages.',
+  [RBAC_ACTIONS.DELETE_ANY_MESSAGE]: "Delete anyone's messages.",
+  [RBAC_ACTIONS.VIEW_BAN_LIST]: 'See who is banned.',
+  [RBAC_ACTIONS.VIEW_MODERATION_LOGS]: 'See the moderation history.',
+  [RBAC_ACTIONS.MUTE_PARTICIPANT]: 'Mute people in a voice call.',
+
+  // Soundboard
+  [RBAC_ACTIONS.READ_SOUNDBOARD_SOUND]: 'See the soundboard.',
+  [RBAC_ACTIONS.CREATE_SOUNDBOARD_SOUND]: 'Add sounds to the soundboard.',
+  [RBAC_ACTIONS.DELETE_SOUNDBOARD_SOUND]: 'Remove soundboard sounds.',
+
+  // Instance Administration
+  [RBAC_ACTIONS.READ_INSTANCE_SETTINGS]: 'See the instance settings.',
+  [RBAC_ACTIONS.UPDATE_INSTANCE_SETTINGS]: 'Change the instance settings.',
+  [RBAC_ACTIONS.READ_INSTANCE_STATS]: "See the instance's usage.",
+  [RBAC_ACTIONS.MANAGE_USER_STORAGE]: 'Manage how much storage people use.',
+};

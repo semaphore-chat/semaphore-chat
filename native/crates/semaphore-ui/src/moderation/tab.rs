@@ -17,6 +17,7 @@ use super::format::{
     BanStatus, LOG_KINDS, action_label, action_tone, admin_action, ban_status, date_time,
     date_time_seconds, log_by, log_count, log_detail, now_ms, reason_preview, timeout_left,
 };
+use crate::community_settings::common::settings_page;
 use crate::community_settings::rules::{failure, running};
 use crate::kit::{
     Alert, Button, ButtonSize, SelectField, Severity, Spinner, Variant, select_state, spacing,
@@ -35,6 +36,7 @@ use semaphore_core::model::{
     ModerationLogRow, ModerationLogView, TimeoutListView, TimeoutRow, UserView,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_MD, AVATAR_SM};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,7 +266,7 @@ impl ModerationTab {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(1.))
-                        .child(face_and_name(&ban.user, 28., cx))
+                        .child(face_and_name(&ban.user, AVATAR_SM, cx))
                         .child(chip),
                 )
                 .child(Self::details(lines)),
@@ -333,7 +335,7 @@ impl ModerationTab {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(1.))
-                        .child(face_and_name(&timeout.user, 28., cx))
+                        .child(face_and_name(&timeout.user, AVATAR_SM, cx))
                         .child(chip),
                 )
                 .child(Self::details(lines)),
@@ -377,7 +379,7 @@ impl ModerationTab {
         .child(
             div()
                 .flex_none()
-                .size(px(32.))
+                .size(px(AVATAR_MD))
                 .rounded_full()
                 .flex()
                 .items_center()
@@ -621,21 +623,8 @@ impl Render for ModerationTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_filter(window, cx);
         self.tick(window, cx);
-        let sem = cx.sem().clone();
         let phone = is_phone(window);
         let now = now_ms(&self.time);
-        let heading = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(text(Variant::H6, "Moderation").text_color(sem.text_primary))
-            .child(
-                text(
-                    Variant::Body2,
-                    "Bans, timeouts and what moderators have done here.",
-                )
-                .text_color(sem.text_secondary),
-            );
         let body: AnyElement = if !self.caps.view_bans && !self.caps.view_moderation_log {
             Alert::new(
                 "moderation-tab-alert",
@@ -670,27 +659,14 @@ impl Render for ModerationTab {
                 .child(self.log_card(phone, cx))
                 .into_any_element()
         };
-        div()
-            .id("community-moderation")
-            .test_support()
-            .role(Role::Region)
-            .aria_label("Moderation")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(sem.background_default)
-            .child(
-                div()
-                    .id("community-moderation-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(spacing(if phone { 2. } else { 3. }))
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(2.))
-                    .child(heading)
-                    .child(body),
-            )
+        settings_page(
+            "community-moderation",
+            "Moderation",
+            Some("Bans, timeouts and what moderators have done here.".into()),
+            Vec::new(),
+            body,
+            window,
+            cx,
+        )
     }
 }

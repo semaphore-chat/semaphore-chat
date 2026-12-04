@@ -4,10 +4,10 @@
 use super::header::{banner, ringed_avatar};
 use super::{ImageSlot, Picked, ProfileEditEvent, ProfileEditForm};
 use crate::kit::{
-    Alert, Button, ButtonSize, LinearProgress, LiveElement, Severity, Spinner, TextField, Variant,
-    spacing, text, text_state,
+    Alert, Button, ButtonSize, Icon, LinearProgress, LiveElement, Severity, Spinner, TextField,
+    Variant, spacing, text, text_state,
 };
-use crate::panel::common::{design_icon, error_block, is_phone};
+use crate::panel::common::{error_block, is_phone};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
@@ -18,8 +18,8 @@ use semaphore_core::model::{
     DraftFile, ImageChange, LoadState, Profile, ProfileEditView, ProfileImage, ProfilePatch,
     ProfileView,
 };
-use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
+use semaphore_design::LoungeIcon;
+use semaphore_design::lounge::{AVATAR_XL, RADIUS_FULL, RADIUS_MD};
 use std::sync::Arc;
 
 /// "Your display name (1-32 characters)", once trimmed.
@@ -306,11 +306,6 @@ impl ProfileEditForm {
                 )
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(if slot == ImageSlot::Avatar {
-                    DesignIcon::PhotoCamera
-                } else {
-                    DesignIcon::Upload
-                })
                 .disabled(busy)
                 .on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(ProfileEditEvent::PickImage { slot })),
@@ -324,7 +319,6 @@ impl ProfileEditForm {
                     )
                     .quiet_danger()
                     .size(ButtonSize::Sm)
-                    .start_icon(DesignIcon::Delete)
                     .disabled(busy)
                     .on_click(cx.listener(move |form, _, _, cx| form.remove(slot, cx))),
                 )
@@ -389,7 +383,11 @@ impl ProfileEditForm {
                         .justify_center()
                         .gap(spacing(0.5))
                         .text_color(sem.primary_contrast)
-                        .child(design_icon(DesignIcon::Upload, 32., sem.primary_contrast))
+                        .child(
+                            Icon::lounge(LoungeIcon::Image)
+                                .size(32.)
+                                .color(sem.primary_contrast),
+                        )
                         .child(text(Variant::Body2, "Upload a banner image"))
                         .child(
                             text(Variant::Caption, "Recommended: 600x200px")
@@ -415,7 +413,13 @@ impl ProfileEditForm {
                     .flex()
                     .items_center()
                     .gap(spacing(2.))
-                    .child(ringed_avatar(&name, avatar_file, avatar_preview, 96., cx))
+                    .child(ringed_avatar(
+                        &name,
+                        avatar_file,
+                        avatar_preview,
+                        AVATAR_XL,
+                        cx,
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -501,7 +505,6 @@ impl Render for ProfileEditForm {
         let busy = self.is_busy();
         let back = Button::new("profile-edit-back", "Back")
             .ghost()
-            .start_icon(DesignIcon::ArrowBack)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEditEvent::Cancel)));
         let body: AnyElement = match (&self.view.state, &self.base) {
             (_, Some(_)) => {
@@ -640,8 +643,7 @@ impl Render for ProfileEditForm {
             .test_support()
             .size_full()
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
             .overflow_y_scroll()
             .child(
                 div()
@@ -653,7 +655,7 @@ impl Render for ProfileEditForm {
                     }))
                     .mx_auto()
                     .p(spacing(if phone { 2. } else { 3. }))
-                    .child(div().mb(spacing(3.)).child(back))
+                    .child(div().mb(spacing(3.)).flex().items_center().child(back))
                     .child(
                         div()
                             .w_full()

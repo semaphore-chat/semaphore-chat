@@ -2,14 +2,13 @@
 //! link". The mail's link is a web URL; its success card also takes one pasted back here (the
 //! whole URL or just the token) and opens the native reset screen with it.
 
-use super::{card, event_link, page};
-use crate::kit::{Alert, Button, Icon, Severity, TextField, Variant, spacing, text, text_state};
+use super::{brand, card, event_link, page, title};
+use crate::kit::{Alert, Button, Severity, TextField, Variant, spacing, text, text_state};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForgotEvent {
@@ -373,7 +372,7 @@ impl Render for ForgotPasswordScreen {
         let sem = cx.sem().clone();
         let back = div().text_color(sem.text_secondary).child(event_link(
             "forgot-back",
-            "Back to login",
+            "Back to sign in",
             ForgotEvent::Back,
             cx,
         ));
@@ -382,14 +381,18 @@ impl Render for ForgotPasswordScreen {
             .flex()
             .flex_col()
             .items_center()
+            .child(brand(&sem).mb(spacing(1.)))
             .child(
-                div().mb(spacing(2.)).child(
-                    Icon::new(IconName::LockOutlined)
-                        .size(40.)
-                        .color(sem.primary),
-                ),
-            )
-            .child(text(Variant::H5, "Forgot Password").mb(spacing(2.)));
+                title(
+                    &sem,
+                    if self.sent {
+                        "Check your email"
+                    } else {
+                        "Forgot your password?"
+                    },
+                )
+                .mb(spacing(2.)),
+            );
         let body = if self.sent {
             head.child(
                 div()
@@ -397,9 +400,10 @@ impl Render for ForgotPasswordScreen {
                     .test_support()
                     .w_full()
                     .mb(spacing(2.))
-                    .child(Alert::new("auth-forgot-alert-1", 
+                    .child(Alert::new(
+                        "auth-forgot-alert-1",
                         Severity::Success,
-                        "If an account with that email exists, we've sent a reset link. Open it to choose a new password, then sign in here.",
+                        "If an account with that email exists, we've sent a reset link.",
                     )),
             )
             .child(
@@ -434,9 +438,7 @@ impl Render for ForgotPasswordScreen {
                         Button::new("forgot-reset-open", "Continue")
                             .soft()
                             .full_width()
-                            .on_click(
-                                cx.listener(|screen, _, _, cx| screen.open_pasted_link(cx)),
-                            ),
+                            .on_click(cx.listener(|screen, _, _, cx| screen.open_pasted_link(cx))),
                     ),
             )
             .child(back)
@@ -487,7 +489,7 @@ impl Render for ForgotPasswordScreen {
             )
             .child(back)
         };
-        page("forgot-screen", &sem, card(sem.background_default, body))
+        page("forgot-screen", &sem, card(sem.role.surface, body))
     }
 }
 
@@ -510,6 +512,10 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
 
     vec![
         Story::new("auth-forgot", |_, window, cx| {
+            screen(window, cx, |_, _, _| {})
+        }),
+        Story::new("auth-forgot-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
             screen(window, cx, |_, _, _| {})
         }),
         Story::new("auth-forgot-empty", |_, window, cx| {
