@@ -39,6 +39,8 @@ use semaphore_core::realtime::Realtime as _;
 use semaphore_core::{Core, Services};
 use semaphore_ffi::{CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCore, WallClock};
 use semaphore_net::socket::SocketConfig;
+pub use semaphore_net::third_party::ThirdPartyKind;
+use semaphore_net::third_party::{PreviewFetcher, destinations::Destinations};
 use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
@@ -165,6 +167,28 @@ pub struct MobileHost {
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
     last_server: Option<String>,
     store_failure: Arc<Mutex<Option<String>>>,
+    /// The one fetcher for pictures from other sites ([`MobileHost::third_party_image`]). Off
+    /// from the start: the host turns it on ([`MobileHost::set_third_party`]) only once core's
+    /// rule (`remote_content_allowed`) says so for the account signed in.
+    previews: Mutex<Arc<PreviewFetcher>>,
+}
+
+/// A picture from another site: which cap it is fetched under. `semaphore_net::third_party`'s.
+#[uniffi::remote(Enum)]
+pub enum ThirdPartyKind {
+    /// A link preview's picture.
+    LinkImage,
+    /// A GIF message's picture.
+    Gif,
+}
+
+/// Why [`MobileHost::third_party_image`] gave no picture. Never carries the URL's path or query.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum ThirdPartyError {
+    /// The setting is off, the URL isn't one that may be fetched, or the fetch failed (its
+    /// status, type, size or the network).
+    #[error("{reason}")]
+    Refused { reason: String },
 }
 
 /// Builds the core over the real transports, and starts its driver.
@@ -264,6 +288,7 @@ fn build(
         runtime: Mutex::new(Some(runtime)),
         last_server,
         store_failure,
+        previews: Mutex::new(Arc::new(PreviewFetcher::new(false))),
     }))
 }
 
@@ -292,6 +317,60 @@ impl MobileHost {
     /// too. For the host to say so; nothing else changes.
     pub fn secret_store_failure(&self) -> Option<String> {
         lock(&self.store_failure).clone()
+    }
+
+    /// Whether pictures from other sites may be fetched: the host calls this with core's
+    /// `remote_content_allowed` every time the appearance settings, the session or its own
+    /// device switch change, and with `false` at sign-out. Off from [`start`]. Turning it off
+    /// also drops every fetch still on its way (its answer is refused when it lands); the host
+    /// drops what it decoded.
+    pub fn set_third_party(&self, on: bool) {
+        lock(&self.previews).set_allowed(on);
+    }
+
+    /// Whether [`MobileHost::set_third_party`] last said on.
+    pub fn third_party(&self) -> bool {
+        lock(&self.previews).allowed()
+    }
+
+    /// THE way a mobile host gets a picture from another site: its bytes, under the kind's cap,
+    /// from a public address only, with nothing of the session. While the setting is off it
+    /// refuses with no request, and an answer that lands after it went off is refused too.
+    /// Decoding is the host's.
+    pub async fn third_party_image(
+        &self,
+        url: String,
+        kind: ThirdPartyKind,
+    ) -> Result<Vec<u8>, ThirdPartyError> {
+        let refused = |reason: String| ThirdPartyError::Refused { reason };
+        let previews = lock(&self.previews).clone();
+        // Before anything else, so an off switch never even reaches the runtime.
+        if !previews.allowed() {
+            return Err(refused("pictures from other sites are off".into()));
+        }
+        let handle = lock(&self.runtime)
+            .as_ref()
+            .map(|runtime| runtime.handle().clone())
+            .ok_or_else(|| refused("shut down".into()))?;
+        handle
+            .spawn(async move {
+                semaphore_net::third_party::fetch_third_party(&previews, kind, &url).await
+            })
+            .await
+            .map_err(|_| refused("the fetch was cancelled".into()))?
+            .map_err(refused)
+    }
+
+    /// Tests only (the JVM flow tests against the fake server on 127.0.0.1): let the fetcher
+    /// reach private addresses too, as desktop's rig does (`media_allow_private`). The app never
+    /// calls it; a JVM test checks that no main source does.
+    pub fn allow_private_media_for_tests(&self) {
+        let mut previews = lock(&self.previews);
+        let allowed = previews.allowed();
+        *previews = Arc::new(PreviewFetcher::with_destinations(
+            allowed,
+            Destinations::AlsoPrivate,
+        ));
     }
 
     /// Stops everything `start` began. Not a sign-out: the stored session stays for the next

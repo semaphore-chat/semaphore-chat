@@ -11,8 +11,8 @@ use semaphore_core::{ConnectionState, CoreError, CoreEvent, NetworkState};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
 use semaphore_ffi::{CoreListener, SemaphoreCore, WallClock};
 use semaphore_mobile::{
-    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, decline_pushed_call,
-    start,
+    LAST_SERVER_FILE, MobileConfig, MobileHost, SecretStore, SecretStoreError, ThirdPartyError,
+    ThirdPartyKind, decline_pushed_call, start,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -846,5 +846,82 @@ fn a_probe_says_what_answered_at_the_address() {
         matches!(outcome, Ok(ProbeOutcome::TlsRefused { .. })),
         "{outcome:?}"
     );
+    app.host.shutdown();
+}
+
+// ----- pictures from other sites -----------------------------------------------------------------
+
+/// The fake server's stand-ins for a third-party site.
+fn fixture(server: &Server, name: &str) -> String {
+    format!("{}/__fixtures/{name}", server.url())
+}
+
+fn fixture_requests(server: &Server) -> usize {
+    server.answered("Fixture_image", 200)
+}
+
+/// Off from start, before and after sign-in, until the host turns it on: no request at all.
+#[test]
+fn pictures_from_other_sites_are_never_fetched_while_off() {
+    let server = Server::start();
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.allow_private_media_for_tests();
+    assert!(!app.host.third_party(), "off from start");
+    for kind in [ThirdPartyKind::LinkImage, ThirdPartyKind::Gif] {
+        let refused = block_on(app.host.third_party_image(fixture(&server, "a.png"), kind));
+        assert!(
+            matches!(refused, Err(ThirdPartyError::Refused { .. })),
+            "{refused:?}"
+        );
+    }
+    sign_in(&app, &server);
+    let refused = block_on(
+        app.host
+            .third_party_image(fixture(&server, "gif-1.gif"), ThirdPartyKind::Gif),
+    );
+    assert!(refused.is_err());
+    assert_eq!(fixture_requests(&server), 0, "nothing asked while off");
+
+    app.host.set_third_party(true);
+    let gif = block_on(
+        app.host
+            .third_party_image(fixture(&server, "gif-1.gif"), ThirdPartyKind::Gif),
+    )
+    .expect("fetched while on");
+    assert!(gif.starts_with(b"GIF8"), "the GIF's bytes");
+    assert_eq!(fixture_requests(&server), 1);
+
+    app.host.set_third_party(false);
+    assert!(
+        block_on(
+            app.host
+                .third_party_image(fixture(&server, "b.png"), ThirdPartyKind::LinkImage)
+        )
+        .is_err()
+    );
+    assert_eq!(fixture_requests(&server), 1, "nothing more once off again");
+    app.host.shutdown();
+}
+
+/// Without the tests' own allowance, the fetcher reaches public addresses only: the fake server
+/// on 127.0.0.1 is never asked, even with the setting on.
+#[test]
+fn the_mobile_fetcher_reaches_public_addresses_only() {
+    let server = Server::start();
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.set_third_party(true);
+    for name in ["a.png", "gif-1.gif"] {
+        let refused = block_on(
+            app.host
+                .third_party_image(fixture(&server, name), ThirdPartyKind::LinkImage),
+        );
+        assert!(refused.is_err(), "{name}");
+    }
+    let not_http = block_on(
+        app.host
+            .third_party_image("file:///etc/hosts".into(), ThirdPartyKind::LinkImage),
+    );
+    assert!(not_http.is_err());
+    assert_eq!(fixture_requests(&server), 0);
     app.host.shutdown();
 }

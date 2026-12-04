@@ -6,11 +6,15 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `Destinations::PublicAnd`, for other crates' tests of the third-party fetcher (desktop's).
+test-support = []
+
 [dependencies]
 # reqwest 0.13 has no webpki-roots feature any more: `rustls` pulls aws-lc-rs, and
 # `rustls-no-provider` leaves the choice to us. We pick ring, which the graph already
 # builds, and install it in `install_crypto_provider`.
-reqwest = { workspace = true, features = ["rustls-no-provider"] }
+reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The update feed's Ed25519 signature (`ed25519`). The ring rustls already builds, so nothing new
 # is compiled; it lives here rather than in semaphore-platform-desktop because ring needs MSVC
