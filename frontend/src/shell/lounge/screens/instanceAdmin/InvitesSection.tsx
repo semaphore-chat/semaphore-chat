@@ -88,6 +88,8 @@ function CreateInviteDialog({ open, onClose }: { open: boolean; onClose(): void 
   const [maxUses, setMaxUses] = useState('');
   const [expiry, setExpiry] = useState('604800000');
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  /** Whether this opening has seeded the ticks from the invitable communities. */
+  const [seeded, setSeeded] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -95,16 +97,18 @@ function CreateInviteDialog({ open, onClose }: { open: boolean; onClose(): void 
     if (!open) return;
     setMaxUses('');
     setExpiry('604800000');
+    setPicked(new Set());
+    setSeeded(false);
     setCreated(null);
     setFailure(null);
   }, [open]);
 
-  // Auto-select where the user may invite (the server refuses the whole invite over any other), once those load.
+  // Tick where the user may invite (the server refuses the whole invite over any other), once per opening.
   useEffect(() => {
-    if (open && !loading && invitable.length > 0) {
-      setPicked((was) => (was.size > 0 ? was : new Set(invitable.map((community) => community.id))));
-    }
-  }, [open, loading, invitable]);
+    if (!open || loading || seeded) return;
+    setPicked(new Set(invitable.map((community) => community.id)));
+    setSeeded(true);
+  }, [open, loading, invitable, seeded]);
 
   const close = () => {
     if (creating) return;
@@ -206,15 +210,19 @@ function CreateInviteDialog({ open, onClose }: { open: boolean; onClose(): void 
               <Text tone="secondary">No communities yet. New users join the instance only.</Text>
             ) : (
               <Stack gap="xs">
-                {communities.map((community) => (
-                  <Checkbox
-                    key={community.id}
-                    label={community.name}
-                    description={invitable.some((entry) => entry.id === community.id) ? community.description ?? undefined : 'You cannot invite to this community.'}
-                    checked={picked.has(community.id)}
-                    onChange={(on) => toggleCommunity(community.id, on)}
-                  />
-                ))}
+                {communities.map((community) => {
+                  const invitableHere = invitable.some((entry) => entry.id === community.id);
+                  return (
+                    <Checkbox
+                      key={community.id}
+                      label={community.name}
+                      description={invitableHere ? community.description ?? undefined : 'You cannot invite to this community.'}
+                      checked={picked.has(community.id)}
+                      disabled={!invitableHere}
+                      onChange={(on) => toggleCommunity(community.id, on)}
+                    />
+                  );
+                })}
               </Stack>
             )}
           </Stack>
@@ -229,7 +237,7 @@ function CreateInviteDialog({ open, onClose }: { open: boolean; onClose(): void 
 }
 
 export function InvitesSection({ rights, onBack }: { rights: AdminInvitesRights; onBack: () => void }): JSX.Element {
-  const { invites, query } = useInstanceInvites();
+  const { invites, query } = useInstanceInvites(rights.read);
   const { remove } = useDeleteInstanceInvite();
   const copy = useCopyInvite();
   const toasts = useToasts();
@@ -238,7 +246,7 @@ export function InvitesSection({ rights, onBack }: { rights: AdminInvitesRights;
   const [filters, setFilters] = useState<AdminInviteFilters>({ status: 'all', usage: 'all' });
   const [creating, setCreating] = useState(false);
   const [target, setTarget] = useState<AdminInvite | null>(null);
-  const { communities } = useInviteTargets(!query.isPending);
+  const { communities } = useInviteTargets(rights.read && !query.isPending);
 
   const communityName = (communityId: string) =>
     communities.find((community) => community.id === communityId)?.name ?? 'Unknown community';

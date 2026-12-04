@@ -36,7 +36,7 @@ export function CommunitiesSection({ rights, onBack }: { rights: AdminCommunitie
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<CommunityStatsDto | null>(null);
-  const { communities, query } = useAdminCommunities(search);
+  const { communities, query } = useAdminCommunities(search, rights.read);
   const { remove } = useForceRemoveCommunity();
   const toasts = useToasts();
   const phone = useWidthRange() === 'phone';

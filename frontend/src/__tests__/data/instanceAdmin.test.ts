@@ -70,6 +70,8 @@ describe('instanceAdminAccess', () => {
       ban: false,
       remove: false,
       roles: false,
+      actorIsOwner: false,
+      actorId: null,
     });
     expect(instanceAdminAccess(held('READ_USER', 'BAN_USER')).rights.users.ban).toBe(true);
     expect(instanceAdminAccess(held('READ_USER', 'DELETE_USER')).rights.users.remove).toBe(true);
@@ -98,13 +100,29 @@ describe('instanceAdminAccess', () => {
       write: false,
       readUsers: false,
       assign: false,
+      actorId: null,
     });
     expect(instanceAdminAccess(held('READ_INSTANCE_SETTINGS', 'UPDATE_INSTANCE_SETTINGS', 'READ_USER', 'UPDATE_USER')).rights.roles).toEqual({
       read: true,
       write: true,
       readUsers: true,
       assign: true,
+      actorId: null,
     });
+  });
+
+  it('carries who is acting into the owner-only and self rules', () => {
+    const admin = instanceAdminAccess(held('READ_USER', 'UPDATE_USER', 'BAN_USER', 'DELETE_USER'), {
+      id: 'u-me',
+      isOwner: false,
+    });
+    expect(admin.rights.users.actorIsOwner).toBe(false);
+    expect(admin.rights.users.actorId).toBe('u-me');
+    expect(admin.rights.roles.actorId).toBe('u-me');
+
+    const owner = instanceAdminAccess('all', { id: 'u-owner', isOwner: true });
+    expect(owner.rights.users.actorIsOwner).toBe(true);
+    expect(owner.rights.users.actorId).toBe('u-owner');
   });
 });
 

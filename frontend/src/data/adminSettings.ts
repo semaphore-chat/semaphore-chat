@@ -81,11 +81,11 @@ export function draftFieldErrors(draft: InstanceSettingsDraft): Partial<Record<k
   return errors;
 }
 
-export function useInstanceSettings(): {
+export function useInstanceSettings(enabled = true): {
   settings: InstanceSettingsResponseDto | undefined;
   query: UseQueryResult<InstanceSettingsResponseDto, ErrorResponseDto>;
 } {
-  const query = useQuery(instanceControllerGetSettingsOptions());
+  const query = useQuery({ ...instanceControllerGetSettingsOptions(), enabled });
   return { settings: query.data, query };
 }
 

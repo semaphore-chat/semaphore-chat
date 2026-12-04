@@ -48,13 +48,24 @@ vi.mock('../../../../../data/instanceAdmin', async (importOriginal) => {
 });
 
 function LocationProbe(): JSX.Element {
-  return <p data-testid="location">{useLocation().pathname}</p>;
+  const location = useLocation();
+  return <p data-testid="location">{`${location.pathname}${location.search}`}</p>;
 }
 
-const render = (rights = { read: true }) =>
+const SECTIONS = {
+  dashboard: true,
+  users: true,
+  communities: true,
+  invites: true,
+  roles: true,
+  storage: true,
+  settings: true,
+};
+
+const render = (rights = { read: true }, sections = SECTIONS) =>
   renderWithProviders(
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
-      <DashboardSection rights={rights} onBack={() => {}} />
+      <DashboardSection rights={rights} sections={sections} onBack={() => {}} />
       <LocationProbe />
     </KitProvider>,
   );
@@ -93,6 +104,30 @@ describe('DashboardSection', () => {
     const { user } = render();
     await user.click(screen.getByRole('button', { name: 'Users: 1,234,567' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/admin/users');
+  });
+
+  it('the banned-users tile opens the filtered list', async () => {
+    dashboard.mockReturnValue(loaded());
+    const { user } = render();
+    await user.click(screen.getByRole('button', { name: 'Banned users: 2' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/users?status=banned');
+  });
+
+  it('the over-quota notice opens the storage list at its threshold', async () => {
+    dashboard.mockReturnValue(loaded());
+    const { user } = render();
+    const alert = screen.getByText('2 users are over 90% of their storage quota').closest('[role="alert"]');
+    expect(alert).not.toBeNull();
+    await user.click(within(alert as HTMLElement).getByRole('button', { name: 'Storage' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/storage?minPercent=90');
+  });
+
+  it('a tile for a page this admin cannot open is not a link and says why', () => {
+    dashboard.mockReturnValue(loaded());
+    render({ read: true }, { ...SECTIONS, users: false });
+    expect(screen.queryByRole('button', { name: 'Users: 1,234,567' })).toBeNull();
+    // Both the Users and Banned users tiles point at the Users page.
+    expect(screen.getAllByTitle("Your instance roles don't include access to Users.")).toHaveLength(2);
   });
 
   it('says all is well when nothing needs attention', () => {

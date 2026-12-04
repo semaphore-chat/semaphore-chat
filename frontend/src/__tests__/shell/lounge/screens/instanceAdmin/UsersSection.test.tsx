@@ -2,15 +2,24 @@
  * Instance admin > Users (shell/lounge/screens/instanceAdmin/UsersSection.tsx): the list, each action's call and its
  * error, the password and instance-role dialogs, and the permission gates.
  */
-import { describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../../test-utils';
 import { KitProvider } from '../../../../../kit';
+import { copyToClipboard } from '../../../../../utils/clipboard';
 import { UsersSection } from '../../../../../shell/lounge/screens/instanceAdmin/UsersSection';
 import type { AdminUsersRights } from '../../../../../data/instanceAdmin';
 import type { AdminUserEntity, RoleDto } from '../../../../../api-client/types.gen';
 
-const RIGHTS: AdminUsersRights = { read: true, update: true, ban: true, remove: true, roles: true };
+const RIGHTS: AdminUsersRights = {
+  read: true,
+  update: true,
+  ban: true,
+  remove: true,
+  roles: true,
+  actorIsOwner: true,
+  actorId: 'u-admin',
+};
 
 const user = (overrides: Partial<AdminUserEntity> = {}): AdminUserEntity => ({
   id: 'u-ada',
@@ -50,6 +59,7 @@ const m = vi.hoisted(() => ({
   demote: vi.fn(),
   remove: vi.fn(),
   setPassword: vi.fn(),
+  resetPassword: vi.fn(),
   assign: vi.fn(),
   removeRole: vi.fn(),
   roleUserIds: new Set<string>(),
@@ -69,19 +79,27 @@ vi.mock('../../../../../data/adminUsers', () => ({
     demote: m.demote,
     remove: m.remove,
     setPassword: m.setPassword,
+    resetPassword: m.resetPassword,
     saving: false,
   }),
   useAdminUserRoleAssignment: () => ({ assign: m.assign, remove: m.removeRole, saving: false }),
 }));
 
 vi.mock('../../../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
+vi.mock('../../../../../utils/clipboard', () => ({ copyToClipboard: vi.fn().mockResolvedValue(undefined) }));
 
-const render = (rights: AdminUsersRights = RIGHTS) =>
+const render = (rights: AdminUsersRights = RIGHTS, path = '/admin/users') =>
   renderWithProviders(
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
       <UsersSection rights={rights} onBack={() => {}} />
     </KitProvider>,
+    { routerProps: { initialEntries: [path] } },
   );
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.roleUserIds.clear();
+});
 
 describe('UsersSection', () => {
   it('lists accounts with plain role and status labels', () => {
@@ -187,7 +205,7 @@ describe('UsersSection', () => {
     expect(m.remove).toHaveBeenCalledWith('u-ada');
   });
 
-  it('takes a role away again', async () => {
+  it('takes a role away again after the question', async () => {
     m.removeRole.mockResolvedValue(undefined);
     m.roleUserIds.add('u-ada');
     m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
@@ -196,19 +214,156 @@ describe('UsersSection', () => {
     await actor.click(await screen.findByRole('menuitem', { name: 'Instance roles' }));
     const dialog = await screen.findByRole('dialog', { name: 'Instance roles for Ada Lovelace' });
     await actor.click(within(dialog).getByRole('switch', { name: /Moderator/ }));
+    const confirm = await screen.findByRole('dialog', { name: 'Remove Moderator from Ada Lovelace?' });
+    expect(m.removeRole).not.toHaveBeenCalled();
+    await actor.click(within(confirm).getByRole('button', { name: 'Remove role' }));
     expect(m.removeRole).toHaveBeenCalledWith('u-ada', 'r-mod');
+    m.roleUserIds.clear();
+  });
+
+  it('warns before taking your own role away', async () => {
+    m.roleUserIds.add('u-ada');
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render({ ...RIGHTS, actorId: 'u-ada' });
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Instance roles' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Instance roles for Ada Lovelace' });
+    await actor.click(within(dialog).getByRole('switch', { name: /Moderator/ }));
+    const confirm = await screen.findByRole('dialog', { name: 'Remove Moderator from yourself?' });
+    expect(confirm).toHaveTextContent("You'll lose this role's access straight away. Only an owner can give it back.");
     m.roleUserIds.clear();
   });
 
   it('hides every action without its permission', async () => {
     m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
-    render({ read: true, update: false, ban: false, remove: false, roles: false });
+    render({ read: true, update: false, ban: false, remove: false, roles: false, actorIsOwner: false, actorId: 'u-admin' });
     expect(screen.queryByRole('button', { name: 'Actions for Ada Lovelace' })).toBeNull();
   });
 
-  it('a user without READ_USER gets the no-access notice', () => {
+  it('offers exactly the actions each permission alone allows', async () => {
+    const cases: { rights: Partial<AdminUsersRights>; expected: string[] }[] = [
+      { rights: { ban: true }, expected: ['Ban user'] },
+      { rights: { update: true }, expected: ['Reset password'] },
+      { rights: { remove: true }, expected: ['Delete user'] },
+      { rights: { roles: true }, expected: ['Instance roles'] },
+      { rights: { update: true, remove: true }, expected: ['Reset password', 'Delete user'] },
+    ];
+    for (const entry of cases) {
+      m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+      const { user: actor, unmount } = render({
+        read: true,
+        update: false,
+        ban: false,
+        remove: false,
+        roles: false,
+        actorIsOwner: false,
+        actorId: 'u-admin',
+        ...entry.rights,
+      });
+      await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+      const menu = await screen.findByRole('menu', { name: 'Actions for Ada Lovelace' });
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(entry.expected);
+      unmount();
+    }
+  });
+
+  it('offers owner-only actions only to an owner', async () => {
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render({ ...RIGHTS, actorIsOwner: false });
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    const menu = await screen.findByRole('menu', { name: 'Actions for Ada Lovelace' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Make owner' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: 'Reset password' })).toBeInTheDocument();
+  });
+
+  it("hides an owner's password reset from a non-owner admin", async () => {
+    m.users.mockReturnValue({
+      users: [user({ id: 'u-owner', username: 'owner', displayName: 'Owner', role: 'OWNER' })],
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+    });
+    render({ ...RIGHTS, actorIsOwner: false, roles: false });
+    expect(screen.queryByRole('button', { name: 'Actions for Owner' })).toBeNull();
+  });
+
+  it('hides ban and delete on your own account', async () => {
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render({ ...RIGHTS, actorId: 'u-ada' });
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    const menu = await screen.findByRole('menu', { name: 'Actions for Ada Lovelace' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Ban user' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: 'Delete user' })).toBeNull();
+  });
+
+  it('starts the status filter from the URL', () => {
+    m.users.mockReturnValue({ users: [user({ banned: true })], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    render(RIGHTS, '/admin/users?status=banned');
+    expect(m.users).toHaveBeenLastCalledWith(
+      { search: '', status: 'banned', role: 'all' },
+      true,
+    );
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Banned');
+  });
+
+  it('does not fetch the list without READ_USER', () => {
     m.users.mockReturnValue({ users: [], query: { isPending: false, isError: false, refetch: vi.fn() } });
-    render({ read: false, update: false, ban: false, remove: false, roles: false });
+    render({ read: false, update: false, ban: false, remove: false, roles: false, actorIsOwner: false, actorId: null });
+    expect(m.users).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(screen.getByText("You don't have access")).toBeInTheDocument();
+  });
+
+  it('generates a revealed password with a copy button', async () => {
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render();
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+    await actor.click(within(dialog).getByRole('button', { name: 'Generate a password' }));
+    const field = within(dialog).getByLabelText('New password');
+    expect(field).toHaveAttribute('type', 'text');
+    const generated = (field as HTMLInputElement).value;
+    expect(generated.length).toBe(16);
+    expect(within(dialog).getByLabelText('Confirm password')).toHaveValue(generated);
+    await actor.click(within(dialog).getByRole('button', { name: 'Copy password' }));
+    expect(copyToClipboard).toHaveBeenCalledWith(generated);
+  });
+
+  it('keeps the password on screen after it is set, then clears everything on close', async () => {
+    m.setPassword.mockResolvedValue(undefined);
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render();
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+    await actor.type(within(dialog).getByLabelText('New password'), 'supersecret');
+    await actor.type(within(dialog).getByLabelText('Confirm password'), 'supersecret');
+    await actor.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+    expect(await within(dialog).findByText('Password updated. The user can sign in with it now.')).toBeInTheDocument();
+    expect(within(dialog).getByText('supersecret')).toBeInTheDocument();
+    await actor.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(m.resetPassword).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+    expect(within(reopened).getByLabelText('New password')).toHaveValue('');
+    expect(within(reopened).getByLabelText('Confirm password')).toHaveValue('');
+  });
+
+  it('clears the typed password fields on Cancel', async () => {
+    m.users.mockReturnValue({ users: [user()], query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const { user: actor } = render();
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+    await actor.type(within(dialog).getByLabelText('New password'), 'supersecret');
+    await actor.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(m.resetPassword).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await actor.click(screen.getByRole('button', { name: 'Actions for Ada Lovelace' }));
+    await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+    expect(within(reopened).getByLabelText('New password')).toHaveValue('');
   });
 });

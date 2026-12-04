@@ -82,7 +82,7 @@ function InstanceAdminContent({ section }: { section: InstanceAdminSectionId }):
     case 'settings':
       return <SettingsSection rights={access.rights.settings} onBack={back} />;
     default:
-      return <DashboardSection rights={access.rights.dashboard} onBack={back} />;
+      return <DashboardSection rights={access.rights.dashboard} sections={access.sections} onBack={back} />;
   }
 }
 

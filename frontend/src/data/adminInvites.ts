@@ -104,8 +104,8 @@ export function usesLabel(invite: Pick<AdminInvite, 'uses' | 'maxUses'>): string
   return invite.maxUses === null ? `${invite.uses} ${noun(invite.uses)}` : `${invite.uses} of ${invite.maxUses} ${noun(invite.maxUses)}`;
 }
 
-export function useInstanceInvites(): { invites: AdminInvite[]; query: UseQueryResult<InviteResponseDto[], ErrorResponseDto> } {
-  const query = useQuery(inviteControllerGetInvitesOptions());
+export function useInstanceInvites(enabled = true): { invites: AdminInvite[]; query: UseQueryResult<InviteResponseDto[], ErrorResponseDto> } {
+  const query = useQuery({ ...inviteControllerGetInvitesOptions(), enabled });
   const now = query.dataUpdatedAt || Date.now();
   const invites = useMemo(() => (query.data ?? []).map((dto) => toAdminInvite(dto, now)), [query.data, now]);
   return { invites, query };
@@ -117,7 +117,7 @@ export function useInviteTargets(enabled: boolean): {
   invitable: CommunityResponseDto[];
   loading: boolean;
 } {
-  const communitiesQuery = useQuery(communityControllerFindAllMineOptions());
+  const communitiesQuery = useQuery({ ...communityControllerFindAllMineOptions(), enabled });
   const communities = useMemo(() => communitiesQuery.data ?? [], [communitiesQuery.data]);
   const { invitable, isLoading } = useInvitableCommunities(communities, enabled);
   return { communities, invitable, loading: communitiesQuery.isPending || isLoading };

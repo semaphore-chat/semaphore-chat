@@ -3,6 +3,7 @@
  * and the per-user recalculation. All of it needs `MANAGE_USER_STORAGE`.
  */
 import { useState, type JSX } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -65,15 +66,23 @@ function Percent({ percent }: { percent: number }): JSX.Element {
 }
 
 export function StorageSection({ rights, onBack }: { rights: AdminStorageRights; onBack: () => void }): JSX.Element {
+  const [searchParams] = useSearchParams();
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(25);
-  const [minPercent, setMinPercent] = useState('');
-  const [sort, setSort] = useState<StorageSort>('desc');
-  const { users, total, query } = useStorageUsers({
-    page,
-    perPage,
-    minPercent: minPercent === '' ? null : Number(minPercent),
+  // `?minPercent=90` (the dashboard's over-quota notice) starts the filter there.
+  const [minPercent, setMinPercent] = useState(() => {
+    const initial = searchParams.get('minPercent') ?? '';
+    return /^\d+$/.test(initial) ? initial : '';
   });
+  const [sort, setSort] = useState<StorageSort>('desc');
+  const { users, total, query } = useStorageUsers(
+    {
+      page,
+      perPage,
+      minPercent: minPercent === '' ? null : Number(minPercent),
+    },
+    rights.read,
+  );
   const { recalculate, recalculating } = useRecalculateStorage();
   const toasts = useToasts();
   const phone = useWidthRange() === 'phone';

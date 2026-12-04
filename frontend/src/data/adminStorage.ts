@@ -19,20 +19,21 @@ export interface StoragePageInput {
   minPercent: number | null;
 }
 
-export function useStorageUsers(input: StoragePageInput): {
+export function useStorageUsers(input: StoragePageInput, enabled = true): {
   users: UserStorageStatsDto[];
   total: number;
   query: UseQueryResult<UserStorageListResponseDto, ErrorResponseDto>;
 } {
-  const query = useQuery(
-    storageQuotaControllerGetUsersStorageListOptions({
+  const query = useQuery({
+    ...storageQuotaControllerGetUsersStorageListOptions({
       query: {
         skip: input.page * input.perPage,
         take: input.perPage,
         minPercentUsed: input.minPercent ?? undefined,
       },
     }),
-  );
+    enabled,
+  });
   return { users: query.data?.users ?? [], total: query.data?.total ?? 0, query };
 }
 

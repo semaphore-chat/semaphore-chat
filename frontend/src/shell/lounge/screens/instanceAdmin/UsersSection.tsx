@@ -4,11 +4,13 @@
  * Each action is offered only when the user holds its permission; every destructive one asks first.
  */
 import { useEffect, useState, type JSX } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Avatar,
   Button,
   Dialog,
+  Icon,
   IconButton,
   ListRow,
   Menu,
@@ -41,6 +43,7 @@ import {
 import type { AdminUsersRights } from '../../../../data/instanceAdmin';
 import { permissionCount } from '../../../../data/adminRoles';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { copyToClipboard } from '../../../../utils/clipboard';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
 import { AdminHeading, EmptyLine, FilterRow, LoadError, LoadingRows, NoAccess } from './parts';
@@ -127,26 +130,40 @@ function UserRolePill({ user }: { user: AdminUserEntity }): JSX.Element {
   );
 }
 
-/** Whether the menu has anything for this account (the classic page's own rules). */
+const isSelf = (user: AdminUserEntity, rights: AdminUsersRights): boolean =>
+  rights.actorId !== null && user.id === rights.actorId;
+
+/** An owner's password is the owner's to reset (`user.service.ts:694-704`). */
+const canResetPassword = (user: AdminUserEntity, rights: AdminUsersRights): boolean =>
+  rights.update && (user.role !== 'OWNER' || rights.actorIsOwner);
+
+/** Whether the menu has anything for this account, by the server's own rules. */
 function hasUserActions(user: AdminUserEntity, rights: AdminUsersRights): boolean {
+  const self = isSelf(user, rights);
   return (
-    rights.ban ||
-    (rights.update && (user.role === 'USER' || user.role === 'OWNER')) ||
+    (rights.ban && user.role !== 'OWNER' && !self) ||
+    (rights.update && rights.actorIsOwner) ||
     rights.roles ||
-    (rights.remove && user.role !== 'OWNER')
+    canResetPassword(user, rights) ||
+    (rights.remove && user.role !== 'OWNER' && !self)
   );
 }
 
 export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onBack: () => void }): JSX.Element {
+  const [searchParams] = useSearchParams();
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<AdminUserFilters['status']>('all');
+  // `?status=banned|active` (the dashboard's "Banned users" tile) starts the filter there.
+  const [status, setStatus] = useState<AdminUserFilters['status']>(() => {
+    const initial = searchParams.get('status');
+    return initial === 'banned' || initial === 'active' ? initial : 'all';
+  });
   const [role, setRole] = useState<AdminUserFilters['role']>('all');
   const [menuUser, setMenuUser] = useState<AdminUserEntity | null>(null);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [action, setAction] = useState<{ kind: UserAction; user: AdminUserEntity } | null>(null);
   const [rolesUser, setRolesUser] = useState<AdminUserEntity | null>(null);
   const [passwordUser, setPasswordUser] = useState<AdminUserEntity | null>(null);
-  const { users, query } = useAdminUsers({ search, status, role });
+  const { users, query } = useAdminUsers({ search, status, role }, rights.read);
   const actions = useAdminUserActions();
   const toasts = useToasts();
   const phone = useWidthRange() === 'phone';
@@ -186,25 +203,26 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
   const menuItems: MenuEntry[] = [];
   if (menuUser !== null) {
     const user = menuUser;
-    if (!user.banned && user.role !== 'OWNER' && rights.ban) {
+    const self = isSelf(user, rights);
+    if (!user.banned && user.role !== 'OWNER' && rights.ban && !self) {
       menuItems.push({ id: 'ban', label: 'Ban user', icon: 'Lock', tone: 'danger', onSelect: () => ask('ban', user) });
     }
-    if (user.banned && rights.ban) {
+    if (user.banned && rights.ban && !self) {
       menuItems.push({ id: 'unban', label: 'Unban user', icon: 'CircleCheck', onSelect: () => ask('unban', user) });
     }
-    if (user.role === 'USER' && rights.update) {
+    if (user.role === 'USER' && rights.update && rights.actorIsOwner) {
       menuItems.push({ id: 'promote', label: 'Make owner', icon: 'Crown', onSelect: () => ask('promote', user) });
     }
-    if (user.role === 'OWNER' && rights.update) {
+    if (user.role === 'OWNER' && rights.update && rights.actorIsOwner) {
       menuItems.push({ id: 'demote', label: 'Make user', icon: 'User', onSelect: () => ask('demote', user) });
     }
     if (rights.roles) {
       menuItems.push({ id: 'roles', label: 'Instance roles', icon: 'Shield', onSelect: () => setRolesUser(user) });
     }
-    if (rights.update) {
+    if (canResetPassword(user, rights)) {
       menuItems.push({ id: 'password', label: 'Reset password', icon: 'Lock', onSelect: () => setPasswordUser(user) });
     }
-    if (user.role !== 'OWNER' && rights.remove) {
+    if (user.role !== 'OWNER' && rights.remove && !self) {
       menuItems.push({ id: 'delete', label: 'Delete user', icon: 'Trash2', tone: 'danger', onSelect: () => ask('delete', user) });
     }
   }
@@ -402,6 +420,8 @@ function InstanceRolesDialog({
                   roleName={role.name}
                   permissionTotal={role.actions.length}
                   userId={user.id}
+                  userName={adminUserName(user)}
+                  self={user.id === rights.actorId}
                   assign={assignment.assign}
                   remove={assignment.remove}
                   saving={assignment.saving}
@@ -421,6 +441,8 @@ function RoleToggle({
   roleName,
   permissionTotal,
   userId,
+  userName,
+  self,
   assign,
   remove,
   saving,
@@ -430,6 +452,9 @@ function RoleToggle({
   roleName: string;
   permissionTotal: number;
   userId: string;
+  userName: string;
+  /** The row is the acting admin's own account: turning the role off can lock them out. */
+  self: boolean;
   assign(userId: string, roleId: string): Promise<void>;
   remove(userId: string, roleId: string): Promise<void>;
   saving: boolean;
@@ -438,12 +463,29 @@ function RoleToggle({
   const { userIds, query } = useInstanceRoleUsers(roleId, true);
   const [working, setWorking] = useState(false);
   const assigned = userIds?.has(userId) ?? false;
+  const confirm = useConfirmDestructive({
+    title: `Remove ${roleName} from ${self ? 'yourself' : userName}?`,
+    description: self
+      ? "You'll lose this role's access straight away. Only an owner can give it back."
+      : `${userName} keeps the permissions their other roles grant.`,
+    confirmLabel: 'Remove role',
+    run: async () => {
+      await remove(userId, roleId);
+    },
+    errorMessage: (error) => {
+      logger.error('Failed to change an instance role:', error);
+      return getErrorMessage(error, "Couldn't change the role. Try again.");
+    },
+  });
   const toggle = async (on: boolean) => {
+    if (!on) {
+      confirm.request();
+      return;
+    }
     setWorking(true);
     onFailure(null);
     try {
-      if (on) await assign(userId, roleId);
-      else await remove(userId, roleId);
+      await assign(userId, roleId);
     } catch (error) {
       logger.error('Failed to change an instance role:', error);
       onFailure(getErrorMessage(error, "Couldn't change the role. Try again."));
@@ -452,13 +494,16 @@ function RoleToggle({
     }
   };
   return (
-    <Switch
-      label={roleName}
-      description={permissionCount(permissionTotal)}
-      checked={assigned}
-      disabled={query.isPending || saving || working}
-      onChange={(on) => void toggle(on)}
-    />
+    <>
+      <Switch
+        label={roleName}
+        description={permissionCount(permissionTotal)}
+        checked={assigned}
+        disabled={query.isPending || saving || working}
+        onChange={(on) => void toggle(on)}
+      />
+      {confirm.dialog}
+    </>
   );
 }
 
@@ -473,16 +518,46 @@ function generatePassword(length = 16): string {
 function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; onClose(): void }): JSX.Element {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [visible, setVisible] = useState(false);
   const [success, setSuccess] = useState(false);
+  /** The password the server now has, kept on screen (and copyable) until the dialog closes. */
+  const [savedPassword, setSavedPassword] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const { setPassword: save, saving } = useAdminUserActions();
+  const { setPassword: save, resetPassword, saving } = useAdminUserActions();
 
   useEffect(() => {
     setPassword('');
     setConfirm('');
+    setVisible(false);
     setSuccess(false);
+    setSavedPassword(null);
+    setCopied(false);
     setFailure(null);
   }, [user?.id]);
+
+  const close = () => {
+    setPassword('');
+    setConfirm('');
+    setVisible(false);
+    setSuccess(false);
+    setSavedPassword(null);
+    setCopied(false);
+    setFailure(null);
+    // The plaintext must not stay in the mutation cache after the dialog that set it goes.
+    resetPassword();
+    onClose();
+  };
+
+  const copyPassword = async (value: string) => {
+    try {
+      await copyToClipboard(value);
+      setCopied(true);
+    } catch (error) {
+      logger.error('Failed to copy a password:', error);
+      setCopied(false);
+    }
+  };
 
   const tooShort = password.length > 0 && password.length < 8;
   const tooLong = password.length > 128;
@@ -494,6 +569,7 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
     setFailure(null);
     try {
       await save(user.id, password);
+      setSavedPassword(password);
       setSuccess(true);
     } catch (error) {
       logger.error('Failed to reset a password:', error);
@@ -505,18 +581,18 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
     <Dialog
       open={user !== null}
       onClose={() => {
-        if (!saving) onClose();
+        if (!saving) close();
       }}
       title={user ? `Reset password for ${adminUserName(user)}` : 'Reset password'}
       description="Their sessions are signed out. Signed-in devices stay active until their current token expires (up to an hour)."
       actions={
         success ? (
-          <Button variant="primary" onClick={onClose}>
+          <Button variant="primary" onClick={close}>
             Close
           </Button>
         ) : (
           <>
-            <Button variant="ghost" onClick={onClose} disabled={saving}>
+            <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
             <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!canSubmit}>
@@ -527,7 +603,24 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
       }
     >
       {success ? (
-        <Alert severity="success">Password updated. The user can sign in with it now.</Alert>
+        <Stack gap="md">
+          <Alert severity="success">Password updated. The user can sign in with it now.</Alert>
+          {savedPassword !== null && (
+            <Stack gap="sm">
+              <Text variant="name" as="p">
+                {savedPassword}
+              </Text>
+              <Button
+                variant="soft"
+                size="sm"
+                startIcon={<Icon name="Copy" size="sm" />}
+                onClick={() => void copyPassword(savedPassword)}
+              >
+                {copied ? 'Copied' : 'Copy password'}
+              </Button>
+            </Stack>
+          )}
+        </Stack>
       ) : (
         <Stack gap="md">
           {failure !== null && <Alert severity="danger">{failure}</Alert>}
@@ -537,6 +630,8 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
             onChange={setPassword}
             autoComplete="new-password"
             name="new-password"
+            visible={visible}
+            onVisibilityChange={setVisible}
             error={tooShort || tooLong ? (tooShort ? 'At least 8 characters.' : 'At most 128 characters.') : undefined}
             helper="8 to 128 characters."
           />
@@ -546,19 +641,34 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
             onChange={setConfirm}
             autoComplete="new-password"
             name="confirm-password"
+            visible={visible}
+            onVisibilityChange={setVisible}
             error={mismatch ? 'The passwords do not match.' : undefined}
           />
-          <Button
-            variant="soft"
-            size="sm"
-            onClick={() => {
-              const generated = generatePassword();
-              setPassword(generated);
-              setConfirm(generated);
-            }}
-          >
-            Generate a password
-          </Button>
+          <Stack gap="sm" direction="row" wrap>
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={() => {
+                const generated = generatePassword();
+                setPassword(generated);
+                setConfirm(generated);
+                setVisible(true);
+                setCopied(false);
+              }}
+            >
+              Generate a password
+            </Button>
+            <Button
+              variant="soft"
+              size="sm"
+              startIcon={<Icon name="Copy" size="sm" />}
+              disabled={password === ''}
+              onClick={() => void copyPassword(password)}
+            >
+              {copied ? 'Copied' : 'Copy password'}
+            </Button>
+          </Stack>
         </Stack>
       )}
     </Dialog>

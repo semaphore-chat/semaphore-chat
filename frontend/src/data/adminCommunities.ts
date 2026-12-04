@@ -13,13 +13,14 @@ import {
 import type { CommunityStatsDto, CommunityStatsListResponseDto, ErrorResponseDto } from '../api-client/types.gen';
 import { invalidateCommunityQueries } from '../utils/queryInvalidation';
 
-export function useAdminCommunities(search: string): {
+export function useAdminCommunities(search: string, enabled = true): {
   communities: CommunityStatsDto[];
   query: UseQueryResult<CommunityStatsListResponseDto, ErrorResponseDto>;
 } {
-  const query = useQuery(
-    communityControllerFindAllWithStatsOptions({ query: { search: search.trim() || undefined, limit: 100 } }),
-  );
+  const query = useQuery({
+    ...communityControllerFindAllWithStatsOptions({ query: { search: search.trim() || undefined, limit: 100 } }),
+    enabled,
+  });
   return { communities: query.data?.communities ?? [], query };
 }
 

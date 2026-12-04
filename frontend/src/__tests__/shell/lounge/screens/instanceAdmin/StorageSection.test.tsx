@@ -33,11 +33,12 @@ vi.mock('../../../../../data/adminStorage', async (importOriginal) => {
   };
 });
 
-const render = (rights: AdminStorageRights = RIGHTS) =>
+const render = (rights: AdminStorageRights = RIGHTS, path = '/admin/storage') =>
   renderWithProviders(
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
       <StorageSection rights={rights} onBack={() => {}} />
     </KitProvider>,
+    { routerProps: { initialEntries: [path] } },
   );
 
 const page = (users: UserStorageStatsDto[], total = users.length) => ({
@@ -76,10 +77,17 @@ describe('StorageSection', () => {
     m.storage.mockReturnValue(page([storageUser()], 60));
     const { user } = render();
     await user.type(screen.getByLabelText('Minimum % used'), '90');
-    expect(m.storage).toHaveBeenLastCalledWith({ page: 0, perPage: 25, minPercent: 90 });
+    expect(m.storage).toHaveBeenLastCalledWith({ page: 0, perPage: 25, minPercent: 90 }, true);
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(m.storage).toHaveBeenLastCalledWith({ page: 1, perPage: 25, minPercent: 90 });
+    expect(m.storage).toHaveBeenLastCalledWith({ page: 1, perPage: 25, minPercent: 90 }, true);
     expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+  });
+
+  it('starts the minimum filter from the URL', () => {
+    m.storage.mockReturnValue(page([storageUser({ percentUsed: 95 })]));
+    render(RIGHTS, '/admin/storage?minPercent=90');
+    expect(m.storage).toHaveBeenLastCalledWith({ page: 0, perPage: 25, minPercent: 90 }, true);
+    expect(screen.getByLabelText('Minimum % used')).toHaveValue('90');
   });
 
   it('flips the sort order', async () => {
@@ -102,9 +110,10 @@ describe('StorageSection', () => {
     expect(screen.getByText('No accounts yet.')).toBeInTheDocument();
   });
 
-  it('a user without MANAGE_USER_STORAGE gets the no-access notice', () => {
+  it('a user without MANAGE_USER_STORAGE gets the no-access notice and sends no list request', () => {
     m.storage.mockReturnValue(page([]));
     render({ read: false });
+    expect(m.storage).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(screen.getByText("You don't have access")).toBeInTheDocument();
   });
 });

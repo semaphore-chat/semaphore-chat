@@ -3,7 +3,7 @@
  * filters, creating an invite (with its community selection), deleting one, and the permission gates.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../../test-utils';
 import { KitProvider } from '../../../../../kit';
 import { InvitesSection } from '../../../../../shell/lounge/screens/instanceAdmin/InvitesSection';
@@ -37,7 +37,7 @@ vi.mock('../../../../../data/adminInvites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../../data/adminInvites')>();
   return {
     ...actual,
-    useInstanceInvites: () => m.invites(),
+    useInstanceInvites: (...args: unknown[]) => m.invites(...args),
     useInviteTargets: () => ({
       communities: [
         { id: 'c-1', name: 'Couch Co-op', description: null, avatar: null, banner: null, createdAt: '2026-01-01T00:00:00.000Z' },
@@ -123,6 +123,23 @@ describe('InvitesSection', () => {
     expect(await screen.findByRole('dialog', { name: 'Your invite link' })).toBeInTheDocument();
   });
 
+  it('disables the communities the server would refuse, and clears ticks when reopened', async () => {
+    m.invites.mockReturnValue({ invites: [], query: query() });
+    const { user } = render();
+    await user.click(screen.getByRole('button', { name: 'Create invite' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Create instance invite' });
+    expect(within(dialog).getByRole('checkbox', { name: 'Couch Co-op' })).toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: 'Book Club' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Couch Co-op' }));
+    expect(within(dialog).getByRole('checkbox', { name: 'Couch Co-op' })).not.toBeChecked();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: 'Create invite' }));
+    dialog = await screen.findByRole('dialog', { name: 'Create instance invite' });
+    expect(within(dialog).getByRole('checkbox', { name: 'Couch Co-op' })).toBeChecked();
+  });
+
   it('offers Create only with CREATE_INSTANCE_INVITE and Delete only with DELETE_INSTANCE_INVITE', () => {
     m.invites.mockReturnValue({ invites: [invite()], query: query() });
     render({ read: true, create: false, remove: false });
@@ -136,9 +153,10 @@ describe('InvitesSection', () => {
     expect(screen.getByText('No invites yet. Create one to let people join the instance.')).toBeInTheDocument();
   });
 
-  it('a user without READ_INSTANCE_INVITE gets the no-access notice', () => {
+  it('a user without READ_INSTANCE_INVITE gets the no-access notice and sends no list request', () => {
     m.invites.mockReturnValue({ invites: [], query: query() });
     render({ read: false, create: false, remove: false });
+    expect(m.invites).toHaveBeenLastCalledWith(false);
     expect(screen.getByText("You don't have access")).toBeInTheDocument();
   });
 });

@@ -18,6 +18,7 @@ export function StatTile({
   display,
   icon,
   onClick,
+  lockedReason,
 }: {
   label: string;
   value: number;
@@ -25,6 +26,8 @@ export function StatTile({
   display: string;
   icon: IconName;
   onClick?: () => void;
+  /** Why the tile does not link (the page behind it is not open to this admin): shown as its title. */
+  lockedReason?: string;
 }): JSX.Element {
   const body = (
     <Stack gap="sm">
@@ -38,13 +41,15 @@ export function StatTile({
       <Text tone="secondary">{label}</Text>
     </Stack>
   );
-  return onClick === undefined ? (
-    <Card>{body}</Card>
-  ) : (
-    <Card onClick={onClick} label={`${label}: ${value.toLocaleString()}`}>
-      {body}
-    </Card>
-  );
+  const card =
+    onClick === undefined ? (
+      <Card>{body}</Card>
+    ) : (
+      <Card onClick={onClick} label={`${label}: ${value.toLocaleString()}`}>
+        {body}
+      </Card>
+    );
+  return lockedReason === undefined ? card : <div title={lockedReason}>{card}</div>;
 }
 
 /** One labelled value, right-aligned, as the storage panel lists them. */

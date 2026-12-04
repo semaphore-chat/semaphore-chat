@@ -65,8 +65,8 @@ export function permissionCount(count: number): string {
   return `${count} ${count === 1 ? 'permission' : 'permissions'}`;
 }
 
-export function useInstanceRoles(): { roles: RoleDto[]; query: UseQueryResult<RoleDto[], ErrorResponseDto> } {
-  const query = useQuery(rolesControllerGetInstanceRolesOptions());
+export function useInstanceRoles(enabled = true): { roles: RoleDto[]; query: UseQueryResult<RoleDto[], ErrorResponseDto> } {
+  const query = useQuery({ ...rolesControllerGetInstanceRolesOptions(), enabled });
   return { roles: query.data ?? [], query };
 }
 

@@ -47,7 +47,7 @@ const draftFor = (role: RoleDto | null): RoleDraft => ({
 });
 
 export function RolesSection({ rights, onBack }: { rights: AdminRolesRights; onBack: () => void }): JSX.Element {
-  const { roles, query } = useInstanceRoles();
+  const { roles, query } = useInstanceRoles(rights.read);
   const { create, update, remove, saving } = useInstanceRoleEditor();
   const toasts = useToasts();
   const [openRole, setOpenRole] = useState<string | null>(null);
@@ -172,9 +172,14 @@ function RoleDetail({ role, rights }: { role: RoleDto; rights: AdminRolesRights 
   const { remove, removing } = useRemoveInstanceRoleMember(role.id);
   const [removingUser, setRemovingUser] = useState<{ userId: string; name: string } | null>(null);
   const toasts = useToasts();
+  const removingSelf = removingUser !== null && removingUser.userId === rights.actorId;
   const confirm = useConfirmDestructive({
-    title: removingUser ? `Remove ${removingUser.name} from ${role.name}?` : 'Remove this member?',
-    description: 'They keep the permissions their other roles grant.',
+    title: removingUser
+      ? `Remove ${removingSelf ? 'yourself' : removingUser.name} from ${role.name}?`
+      : 'Remove this member?',
+    description: removingSelf
+      ? "You'll lose this role's access straight away. Only an owner can give it back."
+      : 'They keep the permissions their other roles grant.',
     confirmLabel: 'Remove role',
     run: async () => {
       if (removingUser !== null) await remove(removingUser.userId);

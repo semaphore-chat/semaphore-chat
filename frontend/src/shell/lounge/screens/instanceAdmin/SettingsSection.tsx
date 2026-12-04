@@ -20,7 +20,7 @@ import { logger } from '../../../../utils/logger';
 import { AdminHeading, LoadError, LoadingRows, NoAccess } from './parts';
 
 export function SettingsSection({ rights, onBack }: { rights: AdminSettingsRights; onBack: () => void }): JSX.Element {
-  const { settings, query } = useInstanceSettings();
+  const { settings, query } = useInstanceSettings(rights.read);
   const { save, saving } = useSaveInstanceSettings();
   const toasts = useToasts();
   const [draft, setDraft] = useState<InstanceSettingsDraft | null>(null);

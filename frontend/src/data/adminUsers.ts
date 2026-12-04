@@ -31,12 +31,15 @@ export interface AdminUserFilters {
 }
 
 /** The instance's accounts, filtered. The classic page's limit: the first hundred. */
-export function useAdminUsers(filters: AdminUserFilters): {
+export function useAdminUsers(
+  filters: AdminUserFilters,
+  enabled = true,
+): {
   users: AdminUserEntity[];
   query: UseQueryResult<AdminUserListResponseDto, ErrorResponseDto>;
 } {
-  const query = useQuery(
-    userControllerFindAllUsersAdminOptions({
+  const query = useQuery({
+    ...userControllerFindAllUsersAdminOptions({
       query: {
         search: filters.search.trim() || undefined,
         banned:
@@ -49,7 +52,8 @@ export function useAdminUsers(filters: AdminUserFilters): {
         limit: 100,
       },
     }),
-  );
+    enabled,
+  });
   return { users: query.data?.users ?? [], query };
 }
 
@@ -72,6 +76,8 @@ export function useInstanceRoleUsers(roleId: string, enabled: boolean): {
   return { userIds, query };
 }
 
+const PASSWORD_MUTATION_KEY = [{ _id: 'userControllerSetUserPassword' }];
+
 /** The admin actions on an account, all invalidating the same list. */
 export function useAdminUserActions(): {
   ban(userId: string): Promise<void>;
@@ -80,6 +86,8 @@ export function useAdminUserActions(): {
   demote(userId: string): Promise<void>;
   remove(userId: string): Promise<void>;
   setPassword(userId: string, password: string): Promise<void>;
+  /** Forget the last password: its plaintext must not outlive the dialog that set it. */
+  resetPassword(): void;
   saving: boolean;
 } {
   const queryClient = useQueryClient();
@@ -87,14 +95,41 @@ export function useAdminUserActions(): {
     void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerFindAllUsersAdmin' }] });
     void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetUserByIdAdmin' }] });
   }, [queryClient]);
+  // A role change may be the acting admin's own: every page's gates read the profile and the held instance roles.
+  const invalidateOwnAccess = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetProfile' }] });
+    void queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyInstanceRoles' }] });
+  }, [queryClient]);
   const banMutation = useMutation({ ...userControllerSetBanStatusMutation(), onSuccess: invalidate });
-  const roleMutation = useMutation({ ...userControllerUpdateUserRoleMutation(), onSuccess: invalidate });
-  const deleteMutation = useMutation({ ...userControllerDeleteUserMutation(), onSuccess: invalidate });
-  const passwordMutation = useMutation({ ...userControllerSetUserPasswordMutation() });
+  const roleMutation = useMutation({
+    ...userControllerUpdateUserRoleMutation(),
+    onSuccess: () => {
+      invalidate();
+      invalidateOwnAccess();
+    },
+  });
+  const deleteMutation = useMutation({
+    ...userControllerDeleteUserMutation(),
+    onSuccess: () => {
+      invalidate();
+      invalidateInstanceRoleQueries(queryClient);
+    },
+  });
+  const passwordMutation = useMutation({
+    ...userControllerSetUserPasswordMutation(),
+    mutationKey: PASSWORD_MUTATION_KEY,
+  });
   const { mutateAsync: setBanStatus } = banMutation;
   const { mutateAsync: updateRole } = roleMutation;
   const { mutateAsync: deleteUser } = deleteMutation;
-  const { mutateAsync: setUserPassword } = passwordMutation;
+  const { mutateAsync: setUserPassword, reset: resetPasswordMutation } = passwordMutation;
+  const resetPassword = useCallback(() => {
+    resetPasswordMutation();
+    // `reset` clears the hook's state; the cache entry, which holds the plaintext `variables`, goes too.
+    for (const entry of queryClient.getMutationCache().findAll({ mutationKey: PASSWORD_MUTATION_KEY })) {
+      queryClient.getMutationCache().remove(entry);
+    }
+  }, [queryClient, resetPasswordMutation]);
 
   const ban = useCallback(
     async (userId: string) => {
@@ -139,6 +174,7 @@ export function useAdminUserActions(): {
     demote,
     remove,
     setPassword,
+    resetPassword,
     saving: banMutation.isPending || roleMutation.isPending || deleteMutation.isPending || passwordMutation.isPending,
   };
 }

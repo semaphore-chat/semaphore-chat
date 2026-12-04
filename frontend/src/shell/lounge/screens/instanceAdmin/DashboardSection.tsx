@@ -5,7 +5,7 @@
  */
 import { useNavigate } from 'react-router-dom';
 import type { JSX } from 'react';
-import { Alert, Button, CardGrid, Icon, Skeleton, Stack, Text } from '../../../../kit';
+import { Alert, Button, CardGrid, Icon, Skeleton, Stack, Text, type IconName } from '../../../../kit';
 import type { InstanceStorageStatsDto } from '../../../../api-client/types.gen';
 import { formatFileSize } from '../../../../utils/format';
 import { diskSeverity, getAttentionItems, type AttentionItem } from '../../../../data/adminAttention';
@@ -14,25 +14,50 @@ import {
   formatUptime,
   useInstanceDashboard,
   type AdminDashboardRights,
+  type InstanceAdminSectionId,
 } from '../../../../data/instanceAdmin';
 import { INSTANCE_ADMIN_INVITES_PATH, INSTANCE_ADMIN_STORAGE_PATH, INSTANCE_ADMIN_USERS_PATH } from '../../../loungeRoutes';
+import { sectionById } from './sections';
 import { AdminHeading, LoadError, NoAccess, StatTile, UsageBar, ValueRow } from './parts';
 
-export function DashboardSection({ rights, onBack }: { rights: AdminDashboardRights; onBack: () => void }): JSX.Element {
+interface DashboardTile {
+  label: string;
+  value: number;
+  icon: IconName;
+  to?: string;
+  section?: InstanceAdminSectionId;
+}
+
+export function DashboardSection({
+  rights,
+  sections,
+  onBack,
+}: {
+  rights: AdminDashboardRights;
+  /** Which pages this admin may open: a tile for another one names why it does not link. */
+  sections: Record<InstanceAdminSectionId, boolean>;
+  onBack: () => void;
+}): JSX.Element {
   const navigate = useNavigate();
   const { stats, statsQuery, storage, storageQuery, livekit } = useInstanceDashboard(rights.read);
   if (!rights.read) return <NoAccess title="Dashboard" onBack={onBack} />;
   if (statsQuery.isError && !stats) return <LoadError title="Dashboard" onRetry={() => void statsQuery.refetch()} />;
 
   const items = getAttentionItems({ storage, storageError: storageQuery.isError, livekit });
-  const tiles = stats
+  const tiles: DashboardTile[] = stats
     ? [
-        { label: 'Users', value: stats.totalUsers, icon: 'Users' as const, to: INSTANCE_ADMIN_USERS_PATH },
-        { label: 'Communities', value: stats.totalCommunities, icon: 'LayoutGrid' as const, to: '/admin/communities' },
-        { label: 'Channels', value: stats.totalChannels, icon: 'Hash' as const, to: '/admin/communities' },
+        { label: 'Users', value: stats.totalUsers, icon: 'Users' as const, to: INSTANCE_ADMIN_USERS_PATH, section: 'users' as const },
+        { label: 'Communities', value: stats.totalCommunities, icon: 'LayoutGrid' as const, to: '/admin/communities', section: 'communities' as const },
+        { label: 'Channels', value: stats.totalChannels, icon: 'Hash' as const, to: '/admin/communities', section: 'communities' as const },
         { label: 'Messages', value: stats.totalMessages, icon: 'MessageSquare' as const },
-        { label: 'Active invites', value: stats.activeInvites, icon: 'Link' as const, to: INSTANCE_ADMIN_INVITES_PATH },
-        { label: 'Banned users', value: stats.bannedUsers, icon: 'Lock' as const, to: `${INSTANCE_ADMIN_USERS_PATH}?status=banned` },
+        { label: 'Active invites', value: stats.activeInvites, icon: 'Link' as const, to: INSTANCE_ADMIN_INVITES_PATH, section: 'invites' as const },
+        {
+          label: 'Banned users',
+          value: stats.bannedUsers,
+          icon: 'Lock' as const,
+          to: `${INSTANCE_ADMIN_USERS_PATH}?status=banned`,
+          section: 'users' as const,
+        },
       ]
     : [];
 
@@ -75,16 +100,24 @@ export function DashboardSection({ rights, onBack }: { rights: AdminDashboardRig
         </Stack>
         {!statsQuery.isPending && (
           <CardGrid>
-            {tiles.map((tile) => (
-              <StatTile
-                key={tile.label}
-                label={tile.label}
-                value={tile.value}
-                display={formatCount(tile.value)}
-                icon={tile.icon}
-                onClick={tile.to === undefined ? undefined : () => navigate(tile.to as string)}
-              />
-            ))}
+            {tiles.map((tile) => {
+              const open = tile.section === undefined || sections[tile.section];
+              return (
+                <StatTile
+                  key={tile.label}
+                  label={tile.label}
+                  value={tile.value}
+                  display={formatCount(tile.value)}
+                  icon={tile.icon}
+                  onClick={tile.to === undefined || !open ? undefined : () => navigate(tile.to as string)}
+                  lockedReason={
+                    !open && tile.section !== undefined
+                      ? `Your instance roles don't include access to ${sectionById(tile.section).name}.`
+                      : undefined
+                  }
+                />
+              );
+            })}
           </CardGrid>
         )}
       </Stack>

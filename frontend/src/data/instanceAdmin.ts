@@ -37,6 +37,12 @@ export type InstanceAdminSectionId =
 /** The actions the user holds: every action (the instance OWNER), or the union of their instance roles' actions. */
 export type HeldActions = 'all' | ReadonlySet<string>;
 
+/** Who is acting: the self rules (ban, delete, an owner's password) and the owner-only rules need it. */
+export interface InstanceAdminActor {
+  id: string;
+  isOwner: boolean;
+}
+
 /** What the users page's actions need, as the backend gates them (`user.controller.ts`). */
 export interface AdminUsersRights {
   /** `READ_USER`: the list. */
@@ -52,6 +58,10 @@ export interface AdminUsersRights {
    * the instance roles dialog.
    */
   roles: boolean;
+  /** Only an owner may grant or take away the owner role (`user.service.ts:541`). */
+  actorIsOwner: boolean;
+  /** The actor's own account: no ban and no delete (`user.service.ts:596`, `:734`). */
+  actorId: string | null;
 }
 
 /** What the communities page needs: `READ_ALL_COMMUNITIES`, and `DELETE_COMMUNITY` to force-delete one. */
@@ -75,6 +85,8 @@ export interface AdminRolesRights {
   readUsers: boolean;
   /** `UPDATE_USER`: assign and remove roles. */
   assign: boolean;
+  /** The actor's own account, whose removal needs the self warning. */
+  actorId: string | null;
 }
 
 /** What the storage page needs: `MANAGE_USER_STORAGE`. */
@@ -114,8 +126,14 @@ export interface InstanceAdminAccess {
 const holds = (held: HeldActions, action: string): boolean => held === 'all' || held.has(action);
 const holdsAll = (held: HeldActions, actions: readonly string[]): boolean => actions.every((action) => holds(held, action));
 
-/** Pure: the pages and their actions, by the gates the backend checks. */
-export function instanceAdminAccess(held: HeldActions): Omit<InstanceAdminAccess, 'ready'> {
+/**
+ * Pure: the pages and their actions, by the gates the backend checks. `actor` adds who is acting; without it the
+ * owner-only actions stay hidden (and no account counts as the actor's own), which is the safe answer.
+ */
+export function instanceAdminAccess(
+  held: HeldActions,
+  actor: InstanceAdminActor | null = null,
+): Omit<InstanceAdminAccess, 'ready'> {
   const dashboard = holds(held, RBAC_ACTIONS.READ_INSTANCE_STATS);
   const usersRead = holds(held, RBAC_ACTIONS.READ_USER);
   const users = {
@@ -124,6 +142,8 @@ export function instanceAdminAccess(held: HeldActions): Omit<InstanceAdminAccess
     ban: holds(held, RBAC_ACTIONS.BAN_USER),
     remove: holds(held, RBAC_ACTIONS.DELETE_USER),
     roles: usersRead && holdsAll(held, [RBAC_ACTIONS.READ_INSTANCE_SETTINGS, RBAC_ACTIONS.UPDATE_USER]),
+    actorIsOwner: actor?.isOwner ?? held === 'all',
+    actorId: actor?.id ?? null,
   };
   const communities = {
     read: holds(held, RBAC_ACTIONS.READ_ALL_COMMUNITIES),
@@ -139,6 +159,7 @@ export function instanceAdminAccess(held: HeldActions): Omit<InstanceAdminAccess
     write: holds(held, RBAC_ACTIONS.UPDATE_INSTANCE_SETTINGS),
     readUsers: usersRead,
     assign: holds(held, RBAC_ACTIONS.UPDATE_USER),
+    actorId: actor?.id ?? null,
   };
   const storage = { read: holds(held, RBAC_ACTIONS.MANAGE_USER_STORAGE) };
   const settings = {
@@ -176,10 +197,11 @@ export function useInstanceAdminAccess(): InstanceAdminAccess {
   const owner = user?.role === 'OWNER';
   const ready = owner || (!(userLoading && !user) && !instance.isPending);
   const roles = instance.data;
+  const actorId = user?.id ?? '';
   return useMemo(() => {
-    const access = instanceAdminAccess(owner ? 'all' : heldBy(roles));
+    const access = instanceAdminAccess(owner ? 'all' : heldBy(roles), { id: actorId, isOwner: owner });
     return { ...access, ready };
-  }, [owner, roles, ready]);
+  }, [owner, roles, ready, actorId]);
 }
 
 /** The dashboard's three loads: the instance's totals, its storage and server, and whether LiveKit is configured. */
