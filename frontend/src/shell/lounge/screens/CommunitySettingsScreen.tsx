@@ -1,8 +1,7 @@
 /**
  * A community's settings (`/community/:communityId/settings` and `.../settings/:section`) on the `settings` template
- * (#848 C4, U3a): Overview, Channels, Private channels, Roles, Members and Invites in the new shell, the sections it
- * has not converted yet as rows that open the classic page on that tab, and "Delete community" at the foot of the nav,
- * as Discord's server settings.
+ * (#848 C4): Overview, Channels, Private channels, Roles, Custom emoji, Soundboard, Mention groups, Members, Invites and
+ * Moderation in the new shell, and "Delete community" at the foot of the nav, as Discord's server settings.
  *
  * Each section shows only to someone who may manage it (`useCommunitySettingsAccess`: the classic page's and the
  * server's gates); the community menu offers "Community settings" when any section shows. The list path shows the list
@@ -25,8 +24,12 @@ import { ChannelsSection } from './communitySettings/ChannelsSection';
 import { PrivateChannelsSection } from './communitySettings/PrivateChannelsSection';
 import { RolesSection } from './communitySettings/RolesSection';
 import { MembersSection } from './communitySettings/MembersSection';
+import { CustomEmojiSection } from './communitySettings/CustomEmojiSection';
+import { SoundboardSection } from './communitySettings/SoundboardSection';
+import { MentionGroupsSection } from './communitySettings/MentionGroupsSection';
+import { ModerationSection } from './communitySettings/ModerationSection';
 import { DeleteCommunityDialog } from './communitySettings/DeleteCommunityDialog';
-import { classicSectionPath, convertedSectionFor, visibleSections } from './communitySettings/sections';
+import { convertedSectionFor, visibleSections } from './communitySettings/sections';
 
 /** Where Back leaves to: where settings were opened from, if that is in this community; else the community. */
 export function communitySettingsReturn(communityId: string, opened: string): string {
@@ -81,25 +84,15 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
     <Stack gap="xs">
       <ListRow primary={name ? `Back to ${name}` : 'Back'} leading={<Icon name="ArrowLeft" size="md" />} onClick={leave} />
       {access.ready &&
-        visibleSections(access).map((section) =>
-          section.converted ? (
-            <ListRow
-              key={section.id}
-              primary={section.name}
-              selected={chosen && current?.id === section.id}
-              chevron={phone}
-              onClick={() => go(communitySettingsPath(communityId, section.id))}
-            />
-          ) : (
-            <ListRow
-              key={section.id}
-              primary={section.name}
-              label={`${section.name}, opens the classic settings page`}
-              trailing={<Icon name="ExternalLink" size="sm" tone="secondary" />}
-              onClick={() => go(classicSectionPath(communityId, section.id))}
-            />
-          ),
-        )}
+        visibleSections(access).map((section) => (
+          <ListRow
+            key={section.id}
+            primary={section.name}
+            selected={chosen && current?.id === section.id}
+            chevron={phone}
+            onClick={() => go(communitySettingsPath(communityId, section.id))}
+          />
+        ))}
       {access.ready && access.deleteCommunity && name !== null && (
         <>
           <Button variant="quietDanger" startIcon={<Icon name="Trash2" size="sm" />} onClick={() => setDeleting(true)}>
@@ -129,16 +122,7 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
   const communityId = params.communityId ?? '';
   const access = useCommunitySettingsAccess(communityId);
   const leave = useLeave(communityId);
-  const navigate = useNavigate();
-  const named = params.section === undefined ? undefined : visibleSections(access).find((section) => section.id === params.section);
-  const redirectTo = named !== undefined && !named.converted ? classicSectionPath(communityId, named.id) : null;
-  // A section this shell has not converted yet (a bookmark, a link from elsewhere) opens the classic page on its tab,
-  // as its row in the nav does, rather than falling back to Overview.
-  useEffect(() => {
-    if (redirectTo !== null) void navigate(redirectTo, { replace: true });
-  }, [navigate, redirectTo]);
   if (!access.ready) return <SectionSkeleton title="Community settings" label="Loading the community's settings" />;
-  if (redirectTo !== null) return <SectionSkeleton title="Community settings" label="Opening the classic settings page" />;
   const section = convertedSectionFor(params.section, access);
   if (section === null) {
     const others = visibleSections(access).length > 0 || access.deleteCommunity;
@@ -146,7 +130,7 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
       <Stack gap="md">
         <SectionHeading title="Community settings" />
         {others ? (
-          <Text tone="secondary">Pick a section from the list. These settings open on the classic page for now.</Text>
+          <Text tone="secondary">Pick a section from the list.</Text>
         ) : (
           <Alert severity="info" action={{ label: 'Back', onClick: leave }}>
             You don&apos;t have access to this community&apos;s settings.
@@ -164,8 +148,16 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
       return <RolesSection communityId={communityId} rights={access.roles} />;
     case 'members':
       return <MembersSection communityId={communityId} rights={access.members} />;
+    case 'custom-emoji':
+      return <CustomEmojiSection communityId={communityId} />;
+    case 'soundboard':
+      return <SoundboardSection communityId={communityId} rights={access.soundboard} />;
+    case 'mention-groups':
+      return <MentionGroupsSection communityId={communityId} rights={access.mentionGroups} />;
     case 'invites':
       return <InvitesSection communityId={communityId} deleteInvite={access.deleteInvite} deleteAnyInvite={access.deleteAnyInvite} />;
+    case 'moderation':
+      return <ModerationSection communityId={communityId} rights={access.moderation} />;
     default:
       return <OverviewSection communityId={communityId} />;
   }
