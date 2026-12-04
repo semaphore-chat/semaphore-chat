@@ -183,16 +183,37 @@ impl StoragePage {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(self.actions(row, true, cx))
-                            .children(self.row_error(row).map(|message| {
-                                text(Variant::Caption, message).text_color(cx.sem().error)
-                            })),
+                            .child(self.actions(row, true, cx)),
                     )
             })
             .collect();
-        Table::new("User storage", columns, rows)
-            .id("admin-storage-table")
-            .min_width(px(760.))
+        // A refusal goes under the table as an Alert, not in the (truncating) actions cell:
+        // full width, and announced.
+        let errors: Vec<AnyElement> = self
+            .view
+            .rows
+            .iter()
+            .filter_map(|row| {
+                self.row_error(row).map(|message| {
+                    Alert::new(
+                        SharedString::from(format!("admin-storage-error-{}", row.user_id)),
+                        Severity::Danger,
+                        format!("{}: {message}", row.username),
+                    )
+                    .into_any_element()
+                })
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(spacing(1.))
+            .child(
+                Table::new("User storage", columns, rows)
+                    .id("admin-storage-table")
+                    .min_width(px(760.)),
+            )
+            .children(errors)
             .into_any_element()
     }
 

@@ -11,7 +11,7 @@
 use crate::community_settings::common::{locked_button, locked_note, phone, settings_page};
 use crate::community_settings::rules::needs;
 use crate::format::file_size;
-use crate::kit::{Button, Card, LiveElement, Skeleton, Variant, link, spacing, text};
+use crate::kit::{Button, Card, LiveElement, Skeleton, Variant, link, spacing, text, with_tip};
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -533,10 +533,18 @@ impl DashboardPage {
                     })
                     .into_any_element()
             }
-            None => Card::new(tile.id)
-                .label(name)
-                .child(body)
-                .into_any_element(),
+            None => {
+                let card = Card::new(tile.id).label(name).child(body);
+                match locked {
+                    Some(reason) => with_tip(
+                        div().id(SharedString::from(format!("{}-locked", tile.id))),
+                        reason,
+                    )
+                    .child(card)
+                    .into_any_element(),
+                    None => card.into_any_element(),
+                }
+            }
         }
     }
 
