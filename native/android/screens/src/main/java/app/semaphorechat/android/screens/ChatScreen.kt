@@ -183,6 +183,8 @@ class ChatActions(
     val onOpenChannel: (String) -> Unit = {},
     /** The composer's text or caret changed. */
     val onDraftChange: (TextFieldValue) -> Unit = {},
+    /** The composer's field has drawn this value (`ComposerField`'s `onShown`). */
+    val onDraftShown: (TextFieldValue) -> Unit = {},
     val onSend: () -> Unit = {},
     val onPickMention: (MentionSuggestion) -> Unit = {},
     /** Retry of a failed send, by its client nonce. */
@@ -566,6 +568,7 @@ internal fun ComposerArea(
                 ComposerField(
                     value = draft,
                     onValueChange = actions.onDraftChange,
+                    onShown = actions.onDraftShown,
                     placeholder = when {
                         mode is ComposerMode.Editing -> ComposerText.EDIT_PLACEHOLDER
                         placeholder != null -> placeholder

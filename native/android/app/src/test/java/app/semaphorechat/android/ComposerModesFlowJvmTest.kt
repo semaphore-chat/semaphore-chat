@@ -162,6 +162,26 @@ class ComposerModesFlowJvmTest {
             composer.send()
             assertEquals("the bar closes with the field", ComposerMode.Normal, mode())
             assertEquals("", composer.draft.text)
+            // Until the field has drawn the cleared value, every change it reports was computed from its
+            // buffer of the words before (Compose takes in a new value only when it recomposes), so each
+            // is dropped: a composing region on the last word, an autocorrection committed after Send, and
+            // a second command in the same frame, built on the first.
+            composer.onDraftChange(TextFieldValue("my answer", TextRange(9), TextRange(3, 9)))
+            assertEquals("a late composing region", "", composer.draft.text)
+            composer.onDraftChange(TextFieldValue("my answer ", TextRange(10)))
+            assertEquals("a late autocorrection", "", composer.draft.text)
+            composer.onDraftChange(TextFieldValue("my answer!", TextRange(10)))
+            assertEquals("a second late command in the frame", "", composer.draft.text)
+            // A frame that drew something other than the draft doesn't end the wait.
+            composer.fieldShows(TextFieldValue("my answer", TextRange(9)))
+            composer.onDraftChange(TextFieldValue("my answer?", TextRange(10)))
+            assertEquals("still dropped", "", composer.draft.text)
+            // Once the field shows the cleared draft, typing counts, the same words too.
+            composer.fieldShows(composer.draft)
+            composer.onDraftChange(TextFieldValue("m", TextRange(1)))
+            composer.onDraftChange(TextFieldValue("my answer", TextRange(9)))
+            assertEquals("my answer", composer.draft.text)
+            composer.onDraftChange(TextFieldValue())
             fun answer() = chat.state.value.messages.lastOrNull { words(it) == "my answer" && it.state == MessageState.Sent }
             until("the reply confirmed with its quote") { answer()?.replyTo?.text?.startsWith("Reply to this") == true }
 
@@ -177,7 +197,7 @@ class ComposerModesFlowJvmTest {
             composer.onDraftChange(TextFieldValue("ping @", TextRange(6)))
             composer.pick(member)
             val sentText = "ping ${member.insertText}"
-            composer.send()
+            composer.sendAndDraw()
             fun own() = chat.state.value.messages.lastOrNull { it.mine && it.state == MessageState.Sent && words(it).endsWith(member.insertText) }
             until("my message confirmed") { own() != null }
             val mine = own()!!
@@ -201,20 +221,24 @@ class ComposerModesFlowJvmTest {
             assertTrue("the reply came back", mode() is ComposerMode.Replying)
             assertEquals("kept draft", composer.draft.text)
             assertEquals("the file came back", listOf("notes.txt"), composer.state.value.files.map { it.name })
+            // The keyboard's late command on the edit's words doesn't replace the draft that came back.
+            composer.onDraftChange(TextFieldValue("$sentText!", TextRange(sentText.length + 1)))
+            assertEquals("kept draft", composer.draft.text)
+            composer.fieldShows(composer.draft)
             now += SAVE_QUIET_MS
 
             // A blank edit can't be saved.
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
             composer.onDraftChange(TextFieldValue(""))
-            composer.send()
+            composer.sendAndDraw()
             assertTrue("still editing", mode() is ComposerMode.Editing)
             assertEquals(0, editCalls.get())
 
             // A changed edit keeps the mention's id; a second tap on Save sends nothing more.
             val edited = "pong ${member.insertText}"
             composer.onDraftChange(TextFieldValue(edited, TextRange(edited.length)))
-            composer.send()
-            composer.send()
+            composer.sendAndDraw()
+            composer.sendAndDraw()
             assertEquals("the second tap didn't send the draft", "kept draft", composer.draft.text)
             until("the edit sent") { editCalls.get() == 1 }
             until("the row edited") { chat.state.value.messages.any { it.id == mine.id && it.edited && words(it) == edited } }
@@ -251,7 +275,7 @@ class ComposerModesFlowJvmTest {
             refuseEdits = true
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
             composer.onDraftChange(TextFieldValue("refused words", TextRange(13)))
-            composer.send()
+            composer.sendAndDraw()
             until("the refusal said") { chat.state.value.actionProblem == MessageActionText.COULDNT_EDIT }
             assertEquals(1, editFailures.get())
             until("the edit reopened") { mode() == ComposerMode.Editing(mine.id!!, false) && composer.draft.text == "refused words" }
@@ -259,6 +283,17 @@ class ComposerModesFlowJvmTest {
             composer.cancelMode()
             assertEquals(ComposerMode.Normal, mode())
             assertEquals("", composer.draft.text)
+
+            // A send that can't go (its file unreadable) puts the words back, and that ends the wait for
+            // the field: what is typed next counts, before any frame.
+            composer.attach(listOf(PickedFile("gone.txt", 3, "text/plain") { throw UnreadableFile("gone.txt") }))
+            composer.onDraftChange(TextFieldValue("lost words", TextRange(10)))
+            composer.send()
+            until("the words back") { composer.draft.text == "lost words" }
+            composer.onDraftChange(TextFieldValue("lost words!", TextRange(11)))
+            assertEquals("lost words!", composer.draft.text)
+            composer.removeFile(0)
+            composer.onDraftChange(TextFieldValue())
 
             // An edit can't start on a message core doesn't have.
             assertFalse(composer.startEdit("not-a-message", hasAttachments = false))

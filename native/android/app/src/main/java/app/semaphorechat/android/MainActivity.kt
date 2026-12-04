@@ -843,6 +843,7 @@ private fun ConversationChat(
             onOpenLink = { links.open(it) },
             onOpenChannel = model::openMentionedChannel,
             onDraftChange = composer::onDraftChange,
+            onDraftShown = composer::fieldShows,
             onSend = composer::send,
             onPickMention = composer::pick,
             onRetrySend = chat::retrySend,

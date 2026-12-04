@@ -391,6 +391,16 @@ class ComposerStore(
     private var stash: Stash? = null
     /** Send ignores taps until then, just after an edit was saved. */
     private var quietUntilMs = 0L
+    /**
+     * Send (or Save) just took the words out of the field, and the field hasn't shown what replaced
+     * them yet ([fieldShows]; a restored draft ends it too). Compose's text field takes in a value set
+     * from here only when it next recomposes, and until then every change it reports is computed from
+     * its buffer of the text from before: the keyboard catching up with the last keystroke (a
+     * composing region, an autocorrection committed, several commands in one frame) would put the
+     * sent words back. Every change from the field is dropped meanwhile. It lasts one frame, too
+     * short for real typing to land in it. Under [lock].
+     */
+    private var fieldStale = false
 
     private class Stash(
         val draft: TextFieldValue,
@@ -420,7 +430,15 @@ class ComposerStore(
     }
 
     /** The field changed: the text (a typing signal), the caret (the mention typed at it), or both. */
-    fun onDraftChange(value: TextFieldValue) = setField(value, signal = true)
+    fun onDraftChange(value: TextFieldValue) {
+        if (synchronized(lock) { fieldStale }) return
+        setField(value, signal = true)
+    }
+
+    /** The field has drawn [value]: once that is the draft, what the keyboard sends is made to it. */
+    fun fieldShows(value: TextFieldValue) {
+        if (value == draft) synchronized(lock) { fieldStale = false }
+    }
 
     /**
      * Sets the field. [signal]: a change typed by the reader (an edit's text never signals typing).
@@ -541,7 +559,8 @@ class ComposerStore(
             (picked.toList().also { picked.clear() }) to files.toList().also { files.clear() }
         }
         stopTyping()
-        onDraftChange(TextFieldValue())
+        synchronized(lock) { fieldStale = true }
+        setField(TextFieldValue(), signal = true)
         scope.launch {
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
@@ -621,6 +640,7 @@ class ComposerStore(
         // Snapshot state may be written from any thread; the field picks it up next frame.
         val now = draft.text
         val back = if (now.isEmpty()) text else "$text\n$now"
+        synchronized(lock) { fieldStale = false }
         draft = TextFieldValue(back, TextRange(back.length))
     }
 
@@ -708,7 +728,10 @@ class ComposerStore(
             quietUntilMs = nowMs() + SAVE_QUIET_MS
             taken
         }
-        val back = synchronized(lock) { endEdit() }
+        val back = synchronized(lock) {
+            fieldStale = true
+            endEdit()
+        }
         setField(back, signal = false)
         if (text == wellFormed(original).trim()) return
         scope.launch {
