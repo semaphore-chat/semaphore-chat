@@ -14,7 +14,8 @@ so that a theme change on the web can reach native by one command.
 ## Owned paths
 
 `tools/web-export/theme.test.ts`, `tools/web-export/icons.test.tsx`, `tools/gen-design/`,
-`crates/semaphore-design/`, `scripts/gen-design.sh`.
+`crates/semaphore-design/`, `scripts/gen-design.sh`. (`icons.test.tsx` was removed in #848 B19,
+#1067: desktop icons come from `design/icons/` via `LoungeIcon`.)
 
 ## How exporters run
 
@@ -39,6 +40,8 @@ For each theme, write the JSON-serializable part of `theme.palette`, all of it, 
 the 22 MUI `components` overrides: those go by hand in another unit.
 
 ## Icon export
+
+> Removed in #848 B19 (#1067): desktop icons come from `design/icons/` via `LoungeIcon`.
 
 `icons.test.tsx` finds every MUI icon that `frontend/src` imports, in both forms:
 `import X from '@mui/icons-material/X'` and `import { X, Y as Z } from '@mui/icons-material'`.
@@ -74,7 +77,7 @@ Colour parsing must handle every form MUI emits: `#rgb`, `#rrggbb`, `#rrggbbaa`,
 Anything else fails the generator with the offending value: it never guesses. An alpha such as `0.08`
 rounds to the nearest of 256 steps; colour channels are kept exactly.
 
-Include `assets/icons/LICENSE` with the MIT text from `@mui/icons-material`.
+Include `assets/icons/LICENSE` with the MIT text from `@mui/icons-material`. (Removed in #848 B19, #1067: desktop icons come from `design/icons/` via `LoungeIcon`.)
 
 ## `scripts/gen-design.sh`
 

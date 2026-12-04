@@ -459,7 +459,7 @@ fn table_narrow(cx: &App) -> AnyElement {
 fn message_options() -> Vec<MenuEntry> {
     vec![
         MenuItem::new("reply", "Reply", noop)
-            .icon(LoungeIcon::RotateCcw)
+            .icon(LoungeIcon::Reply)
             .shortcut(["R"])
             .into(),
         MenuItem::new("thread", "Start thread", noop)

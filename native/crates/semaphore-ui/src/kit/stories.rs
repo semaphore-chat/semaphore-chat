@@ -164,7 +164,11 @@ impl Render for Gallery {
                             .child(IconButton::new("i2", LoungeIcon::Settings, "Settings").small())
                             .child(IconButton::new("i3", LoungeIcon::Pin, "Pin").selected(true))
                             .child(IconButton::new("i4", LoungeIcon::Trash2, "Delete").disabled(true))
-                            .child(Icon::new(LoungeIcon::Megaphone).color(sem.role.accent))
+                            .child(
+                                Icon::new(LoungeIcon::Megaphone)
+                                    .size(semaphore_design::lounge::ICON_XL)
+                                    .color(sem.role.accent),
+                            )
                             .child(Icon::new(LoungeIcon::MicOff).size(18.).color(sem.role.danger)),
                     ),
             ))
