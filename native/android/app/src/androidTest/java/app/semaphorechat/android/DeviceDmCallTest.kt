@@ -110,14 +110,14 @@ class DeviceDmCallTest {
         try {
             compose.waitUntil(timeoutMs) { condition() }
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
-            throw IllegalStateException("timed out waiting for $what", timeout)
+            throw DeviceUi.timedOut(compose, "timed out waiting for $what", timeout)
         }
     }
 
     private fun until(what: String, timeout: Long = timeoutMs, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeout * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(50)
         }
     }
@@ -273,23 +273,23 @@ class DeviceDmCallTest {
 
             // 1. The DM, and a socket ring while it is on screen: the prompt, then Decline.
             instrumentation.runOnMainSync { session().model.openDm(dm) }
-            compose.waitUntilAtLeastOneExists(hasContentDescription(DmCallText.VOICE), timeoutMs)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription(DmCallText.VOICE), timeoutMs)
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
-            compose.waitUntilAtLeastOneExists(hasText(IncomingCallText.DECLINE) and hasClickAction(), timeoutMs)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(IncomingCallText.DECLINE) and hasClickAction(), timeoutMs)
             assertTrue("in the app: no call notification", posted(IncomingCallNotification.tag(dm)) == null)
-            compose.onNode(hasText(IncomingCallText.DECLINE) and hasClickAction()).performClick()
+            compose.onNode(hasText(IncomingCallText.DECLINE) and hasClickAction()).whenStill(compose).performClick()
             compose.waitForIdle()
             until("the server heard the decline") { (dm to me) in declines(server, "declines") }
             until("the ring stopped") { session().incoming.ring.value == null }
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
 
             // 2. The header's call button: the DM's call in LiveKit, on its own screen.
-            compose.onNode(hasContentDescription(DmCallText.VOICE)).performClick()
+            compose.onNode(hasContentDescription(DmCallText.VOICE)).whenStill(compose).performClick()
             untilShown("connected to the DM call") {
                 session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
             }
             untilShown("the call screen") { session().model.navigator.top == Route.DmCall(dm) }
-            compose.waitUntilAtLeastOneExists(hasText("Calling", substring = true), timeoutMs)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Calling", substring = true), timeoutMs)
             leaveCall(server, dm, me)
 
             // 3. In the background, a ring push is the call notification; Answer joins.

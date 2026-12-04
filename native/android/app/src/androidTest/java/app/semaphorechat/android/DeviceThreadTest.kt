@@ -84,18 +84,18 @@ class DeviceThreadTest {
 
         // Couch Co-op opens first; its #general.
         waitFor(hasText("general") and hasClickAction())
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasTestTag(ChatText.LIST_TAG))
 
         // The showcase's parent is a few rows above the live edge.
         val parent = hasText("are we doing friday or not")
         var swipes = 0
         while (compose.onAllNodes(parent).fetchSemanticsNodes().isEmpty()) {
-            compose.onNode(hasTestTag(ChatText.LIST_TAG)).performTouchInput { swipeDown() }
+            compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput { swipeDown() }
             compose.waitForIdle()
             check(++swipes < 40) { "never reached the parent message" }
         }
-        compose.onNode(hasTestTag(ChatKitText.REPLIES_TAG)).performClick()
+        compose.onNode(hasTestTag(ChatKitText.REPLIES_TAG)).whenStill(compose).performClick()
 
         // The thread: its heading, the parent at the top, the replies under it.
         waitFor(hasText(ThreadText.TITLE))
@@ -106,19 +106,19 @@ class DeviceThreadTest {
         // toggles both ways. (Before replying: the fake server's clock stands still, and a reply
         // and a choice made in the same millisecond would tie.)
         waitFor(hasContentDescription(ThreadText.UNFOLLOW))
-        compose.onNode(hasContentDescription(ThreadText.UNFOLLOW)).performClick()
+        compose.onNode(hasContentDescription(ThreadText.UNFOLLOW)).whenStill(compose).performClick()
         waitFor(hasContentDescription(ThreadText.FOLLOW))
-        compose.onNode(hasContentDescription(ThreadText.FOLLOW)).performClick()
+        compose.onNode(hasContentDescription(ThreadText.FOLLOW)).whenStill(compose).performClick()
         waitFor(hasContentDescription(ThreadText.UNFOLLOW))
 
         // A reply from the thread's composer.
         compose.onNodeWithTag(ComposerText.FIELD_TAG).performTextInput("a device thread reply")
-        compose.onNode(hasContentDescription(ComposerText.SEND) and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription(ComposerText.SEND) and hasClickAction()).whenStill(compose).performClick()
         // The thread reads top-down: the reply lands at the bottom.
         val sent = hasText("a device thread reply")
         var down = 0
         while (compose.onAllNodes(sent).fetchSemanticsNodes().isEmpty()) {
-            compose.onNode(hasTestTag(ThreadText.LIST_TAG)).performTouchInput { swipeUp() }
+            compose.onNode(hasTestTag(ThreadText.LIST_TAG)).whenStill(compose).performTouchInput { swipeUp() }
             compose.waitForIdle()
             check(++down < 12) { "the sent reply never appeared" }
         }

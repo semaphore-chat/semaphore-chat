@@ -131,12 +131,12 @@ class DeviceVoiceTest {
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
             assertEquals(VoiceStatus.CONNECTED, core.voice().status)
 
             // The second participant is in the room, and the app sees them (the engine subscribed
             // the room's participants: the demo publishes a microphone track).
-            compose.waitUntil(DeviceSignIn.timeoutMs) {
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 core.voice().participants.any { it.identity == demo }
             }
             assertNotNull("LiveKit has our participant", waitForServerParticipant(identity))
@@ -144,7 +144,7 @@ class DeviceVoiceTest {
 
             // The subscribe side: the engine holds the demo participant's audio track, subscribed.
             val session = checkNotNull(SemaphoreHost.current())
-            compose.waitUntil(DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
             // It stays subscribed: the room auto-subscribes and nothing in the engine unsubscribes,
@@ -174,8 +174,8 @@ class DeviceVoiceTest {
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
-            compose.waitUntil(DeviceSignIn.timeoutMs) {
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 core.voice().participants.any { it.identity == demo }
             }
 
@@ -183,10 +183,10 @@ class DeviceVoiceTest {
             // makes the engine subscribe it. No camera device is needed for this.
             awaitDemoCameraOnServer()
             val session = checkNotNull(SemaphoreHost.current())
-            compose.waitUntil(DeviceSignIn.timeoutMs) {
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
             }
-            compose.waitUntil(DeviceSignIn.timeoutMs) {
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 session.subscribedVideoTracks(demo) >= 1
             }
             assertTrue(
@@ -196,8 +196,8 @@ class DeviceVoiceTest {
 
             // The publish side: our camera, as the server sees it. The emulator may have no
             // camera device, which is this assertion's only skip.
-            compose.waitUntilAtLeastOneExists(hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Turn on camera")).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
             val camera = awaitPublishedCamera()
             if (camera == null) {
                 assumeTrue(
@@ -210,9 +210,9 @@ class DeviceVoiceTest {
 
             // Off: the SDK mutes the publication, it does not unpublish it. The server must say so
             // (or have no camera track), or other people would see our last frame.
-            compose.waitUntilAtLeastOneExists(hasContentDescription("Turn off camera"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Turn off camera")).performClick()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().local.camera != LocalShare.On }
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn off camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn off camera")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.camera != LocalShare.On }
             val offDeadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
             var off = false
             while (System.currentTimeMillis() < offDeadline && !off) {
@@ -253,17 +253,17 @@ class DeviceVoiceTest {
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
 
             // The app-op lets a consent through without its dialog on some builds. Its buttons are
             // not pressed: if the dialog shows anyway, the share never starts and the assertions
             // below fail with the dialog named in the message.
             Log.i(TAG, "appops: " + shell("appops set $packageName PROJECT_MEDIA allow").trim())
-            compose.waitUntilAtLeastOneExists(hasContentDescription("Share your screen"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Share your screen")).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Share your screen"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Share your screen")).whenStill(compose).performClick()
             val dialog = awaitConsent { core.voice().local.screen != LocalShare.Off }
             Log.i(TAG, "consent: $dialog")
-            compose.waitUntil(SHARE_WAIT_MS) {
+            DeviceUi.waitUntil(compose, SHARE_WAIT_MS) {
                 core.voice().local.screen.let { it == LocalShare.On || it is LocalShare.Failed }
             }
             assertEquals(
@@ -283,7 +283,7 @@ class DeviceVoiceTest {
             shell("settings put system accelerometer_rotation 0")
             shell("settings put system user_rotation 1")
             try {
-                compose.waitUntil(DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_90 }
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_90 }
                 // Held for a while after the turn: a capture that breaks on the resize stops then.
                 val held = shareHeld(core, SHARE_HELD_MS)
                 assertTrue(
@@ -297,11 +297,11 @@ class DeviceVoiceTest {
                 shell("settings put system user_rotation 0")
                 shell("settings put system accelerometer_rotation 1")
             }
-            compose.waitUntil(DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_0 }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_0 }
 
-            compose.waitUntilAtLeastOneExists(hasContentDescription("Stop sharing your screen"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Stop sharing your screen")).performClick()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().local.screen == LocalShare.Off }
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Stop sharing your screen"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Stop sharing your screen")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.screen == LocalShare.Off }
             assertNull("LiveKit no longer lists our SCREEN_SHARE track", awaitScreenTrack(present = false))
             assertNull("core's share tracks are gone", core.voice().local.screenTracks)
         } finally {
@@ -373,13 +373,13 @@ class DeviceVoiceTest {
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
             awaitPublishedMic()
 
-            compose.onNode(hasContentDescription("Mute")).performClick()
+            compose.onNode(hasContentDescription("Mute")).whenStill(compose).performClick()
             // The control says "Muted" as its state and offers "Unmute" once core holds the mute.
-            compose.waitUntilAtLeastOneExists(mutedControl, DeviceSignIn.timeoutMs)
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().muted }
+            DeviceUi.waitUntilAtLeastOneExists(compose, mutedControl, DeviceSignIn.timeoutMs)
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().muted }
             compose.onNode(hasContentDescription("Unmute")).assertExists()
 
             // The publication is muted at the server, not only in the app's state.
@@ -399,23 +399,23 @@ class DeviceVoiceTest {
     private fun joinSquadUp(server: String): ActivityScenario<MainActivity> {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
-        compose.waitUntilAtLeastOneExists(hasText(LoungeText.VOICE), DeviceSignIn.timeoutMs)
-        compose.waitUntilAtLeastOneExists(hasText("Squad Up"), DeviceSignIn.timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasText(LoungeText.VOICE), DeviceSignIn.timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Squad Up"), DeviceSignIn.timeoutMs)
         // The first voice room's Join button (Squad Up is above AFK).
-        compose.onAllNodes(hasText("Join") and hasClickAction())[0].performClick()
-        compose.waitUntilAtLeastOneExists(hasText("Join voice"), DeviceSignIn.timeoutMs)
-        compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].performClick()
-        compose.waitUntilAtLeastOneExists(hasText("Connected"), DeviceSignIn.timeoutMs)
+        compose.onAllNodes(hasText("Join") and hasClickAction())[0].whenStill(compose).performClick()
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Join voice"), DeviceSignIn.timeoutMs)
+        compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].whenStill(compose).performClick()
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Connected"), DeviceSignIn.timeoutMs)
         return scenario
     }
 
     /** Leaves through the call screen, checks the service stopped, then closes the activity. */
     private fun leaveAndClose(scenario: ActivityScenario<MainActivity>) {
-        compose.onNode(hasContentDescription("Leave call")).performClick()
-        compose.waitUntil(DeviceSignIn.timeoutMs) { !CallService.running }
+        compose.onNode(hasContentDescription("Leave call")).whenStill(compose).performClick()
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { !CallService.running }
         val core = SemaphoreHost.current()?.host?.core()
         if (core != null) {
-            compose.waitUntil(DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.DISCONNECTED }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.DISCONNECTED }
         }
         closeAndAwaitDetach(scenario)
     }

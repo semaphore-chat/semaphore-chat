@@ -76,13 +76,13 @@ class DeviceDmTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = DeviceSignIn.timeoutMs) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun until(what: String, timeoutMs: Long = DeviceSignIn.timeoutMs, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(50)
         }
     }
@@ -161,7 +161,7 @@ class DeviceDmTest {
             until("the inbox count") { model.store.inbox.counts.value.total > 0 }
             val inboxButton = hasContentDescription(InboxText.TITLE, substring = true) and hasClickAction()
             waitFor(inboxButton)
-            compose.onNode(inboxButton).performClick()
+            compose.onNode(inboxButton).whenStill(compose).performClick()
             waitFor(hasText("Launch crew 🚀", substring = true))
             assertEquals(Route.Inbox, model.navigator.top)
 
@@ -174,12 +174,12 @@ class DeviceDmTest {
             waitFor(hasText("a DM from the device test"))
 
             // Its row opens the conversation, with the message in it; a reply goes from its composer.
-            compose.onNode(hasText("kwam3") and hasClickAction()).performClick()
+            compose.onNode(hasText("kwam3") and hasClickAction()).whenStill(compose).performClick()
             until("the conversation on top") { model.navigator.top == Route.Dm(kwame.id) }
             waitFor(hasText("a DM from the device test"))
             waitFor(hasSetTextAction())
             compose.onNode(hasSetTextAction()).performTextInput("a reply from the device")
-            compose.onNode(hasContentDescription(ComposerText.SEND) and hasClickAction()).performClick()
+            compose.onNode(hasContentDescription(ComposerText.SEND) and hasClickAction()).whenStill(compose).performClick()
             until("the reply sent") {
                 model.dmChat(kwame.id).state.value.messages.lastOrNull()
                     ?.let { it.state == MessageState.Sent && it.pieces.joinToString("") { p -> p.text } == "a reply from the device" } == true
@@ -227,12 +227,12 @@ class DeviceDmTest {
             until("the inbox count") { model.store.inbox.counts.value.total > 0 }
             val inboxButton = hasContentDescription(InboxText.TITLE, substring = true) and hasClickAction()
             waitFor(inboxButton)
-            compose.onNode(inboxButton).performClick()
+            compose.onNode(inboxButton).whenStill(compose).performClick()
             waitFor(hasText("Launch crew 🚀", substring = true))
             until("the inbox's DMs") { (model.store.inbox.state.value.dms as? Load.Ready)?.value?.size == 5 }
 
             // The header's button opens the picker: a name that finds no one says so.
-            compose.onNode(hasContentDescription(PeopleText.NEW_MESSAGE) and hasClickAction()).performClick()
+            compose.onNode(hasContentDescription(PeopleText.NEW_MESSAGE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(PeopleText.idle(PickerMode.NewMessage)))
             waitFor(hasSetTextAction())
             compose.onNode(hasSetTextAction()).performTextInput("zzzz")
@@ -241,9 +241,9 @@ class DeviceDmTest {
             // A name that finds someone: the row picks them, the button makes the conversation.
             compose.onNode(hasSetTextAction()).performTextReplacement("noah")
             waitFor(hasText("noahbody") and hasClickAction())
-            compose.onNode(hasText("noahbody") and hasClickAction()).performClick()
+            compose.onNode(hasText("noahbody") and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasContentDescription(PeopleText.removeChip("noahbody")))
-            compose.onNode(hasText("Message") and hasClickAction()).performClick()
+            compose.onNode(hasText("Message") and hasClickAction()).whenStill(compose).performClick()
 
             // It opens over the inbox, with its (empty) composer.
             until("the new conversation over the inbox") {
@@ -253,7 +253,7 @@ class DeviceDmTest {
             waitFor(hasSetTextAction())
 
             // Its details: the person; Back closes the sheet, then leaves the conversation.
-            compose.onNode(hasContentDescription(PeopleText.DETAILS) and hasClickAction()).performClick()
+            compose.onNode(hasContentDescription(PeopleText.DETAILS) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText("@noahbody"))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             until("the sheet closed") { compose.onAllNodes(hasText("@noahbody")).fetchSemanticsNodes().isEmpty() }

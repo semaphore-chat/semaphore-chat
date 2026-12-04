@@ -61,7 +61,7 @@ class DeviceFlowTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = 30_000) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun back(scenario: ActivityScenario<MainActivity>) {
@@ -104,20 +104,20 @@ class DeviceFlowTest {
 
         // The Lounge, on the first community; then Lumen Studio from the dock, with its mention.
         waitFor(hasText(LoungeText.CHANNELS), DeviceSignIn.timeoutMs)
-        compose.onNode(hasContentDescription("Lumen Studio", substring = true) and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Lumen Studio", substring = true) and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasText("design") and hasContentDescription("1 mention", substring = true), DeviceSignIn.timeoutMs)
 
-        compose.onNode(hasText("design") and hasClickAction()).performClick()
+        compose.onNode(hasText("design") and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasContentDescription(LoungeText.BACK))
         // Its messages on screen, the newest at the bottom: that is what marks it read.
         waitFor(hasText("Palette exploration", substring = true), DeviceSignIn.timeoutMs)
         back(scenario)
         waitFor(hasText("design") and hasClickAction())
 
-        compose.onNode(hasContentDescription(LoungeText.ALL) and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription(LoungeText.ALL) and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasText(LoungeText.FIND))
         back(scenario)
-        compose.waitUntilDoesNotExist(hasText(LoungeText.FIND), 10_000)
+        DeviceUi.waitUntilDoesNotExist(compose, hasText(LoungeText.FIND), 10_000)
         waitFor(hasText("Lumen Studio"), DeviceSignIn.timeoutMs)
 
         // The process ends; the next start restores the session into Lumen Studio.
