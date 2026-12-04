@@ -12,6 +12,7 @@ import { diskSeverity, getAttentionItems, type AttentionItem } from '../../../..
 import {
   formatCount,
   formatUptime,
+  storageKindLabel,
   useInstanceDashboard,
   type AdminDashboardRights,
   type InstanceAdminSectionId,
@@ -167,7 +168,6 @@ function AttentionAlert({
 
 function StoragePanel({ storage }: { storage: InstanceStorageStatsDto }): JSX.Element {
   const { server } = storage;
-  const byType = storage.storageByType.map((item) => item.type.replace(/_/g, ' ').toLowerCase());
   return (
     <Stack gap="md">
       <Stack gap="sm">
@@ -207,8 +207,8 @@ function StoragePanel({ storage }: { storage: InstanceStorageStatsDto }): JSX.El
             <Text variant="name" as="h4">
               By type
             </Text>
-            {storage.storageByType.map((item, index) => (
-              <ValueRow key={item.type} label={byType[index]}>
+            {storage.storageByType.map((item) => (
+              <ValueRow key={item.type} label={storageKindLabel(item.type)}>
                 {`${formatFileSize(item.bytes)} · ${item.count.toLocaleString()} files`}
               </ValueRow>
             ))}
