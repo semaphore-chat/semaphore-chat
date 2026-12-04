@@ -160,7 +160,7 @@ impl VideoFrames {
         let cover = fit_cover(bounds, frame_size.0, frame_size.1);
         match fit {
             // The same shape, or close enough that nobody could tell.
-            Fit::Cover { .. } | Fit::Contain if overflow_is_negligible(bounds, cover) => {
+            Fit::Contain if overflow_is_negligible(bounds, cover) => {
                 draw(bounds, Corners::all(radius), window)
             }
             Fit::Contain => draw(
@@ -172,9 +172,13 @@ impl VideoFrames {
                 // The texture always maps to the whole rect it's painted in, and a surface's rounded
                 // corners are that rect's. So: paint it oversized, clip to the tile, and draw the
                 // tile's corners back on top. A UV rect in the patch would make this one draw.
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    draw(cover, Corners::default(), window);
-                });
+                if overflow_is_negligible(bounds, cover) {
+                    draw(bounds, Corners::default(), window);
+                } else {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        draw(cover, Corners::default(), window);
+                    });
+                }
                 icons::paint_corners(bounds, radius, corners, window, cx);
             }
         }
