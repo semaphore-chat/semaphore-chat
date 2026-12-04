@@ -86,7 +86,11 @@ fn skeleton(id: &'static str, label: &'static str) -> AnyElement {
                     (id, index * 2),
                     crate::kit::AvatarSize::Md,
                 ))
-                .child(Skeleton::text((id, index * 2 + 1), 1))
+                .child(
+                    Skeleton::text((id, index * 2 + 1), 1)
+                        .width(relative(0.6))
+                        .line(crate::kit::SkeletonLine::Meta),
+                )
         }))
         .into_any_element()
 }

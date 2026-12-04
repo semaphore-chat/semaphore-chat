@@ -353,8 +353,8 @@ impl Render for Gallery {
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
-                                    .child(Skeleton::text("sk2", 1))
-                                    .child(Skeleton::text("sk3", 1)),
+                                    .child(Skeleton::text("sk2", 1).width(relative(0.6)).line(crate::kit::SkeletonLine::Meta))
+                                    .child(Skeleton::text("sk3", 1).width(relative(0.4)).line(crate::kit::SkeletonLine::Small)),
                             ),
                     ),
             ))

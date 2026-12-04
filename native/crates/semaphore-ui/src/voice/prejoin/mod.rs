@@ -221,7 +221,11 @@ impl PreJoinPanel {
             .gap(spacing(1.));
         match count_label(&self.view) {
             None => line
-                .child(Skeleton::text("voice-prejoin-count-loading", 1))
+                .child(
+                    Skeleton::text("voice-prejoin-count-loading", 1)
+                        .width(px(140.))
+                        .line(crate::kit::SkeletonLine::Body),
+                )
                 .into_any_element(),
             Some(label) => line
                 .child(text(Variant::Body1, label).text_color(sem.role.text_secondary))

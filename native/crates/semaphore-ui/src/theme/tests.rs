@@ -298,17 +298,25 @@ fn font_name(bytes: &[u8], name_id: u16) -> Option<String> {
 #[test]
 fn the_bundled_fonts_are_truetype_named_as_the_tokens() {
     // The test platform's text system registers nothing, so this reads the files GPUI is handed:
-    // the shared variable TrueType faces from `design/fonts`, with the family GPUI looks up
-    // (`font.body`, `font.heading`) in typographic name ID 16 and the default instance in 2/17.
+    // TrueType, with the family GPUI looks up (`font.body`, `font.heading`) in name IDs 1 and 16,
+    // exactly, and the style in 2 and 17.
     assert_eq!(FONT_FAMILY, "Figtree");
     assert_eq!(HEADING_FONT_FAMILY, "Bricolage Grotesque");
     let faces = [
-        (FONT_FAMILY, "Regular", "Light"),
-        (FONT_FAMILY, "Italic", "Light Italic"),
-        (HEADING_FONT_FAMILY, "Regular", "96pt ExtraBold"),
+        (FONT_FAMILY, "Regular", "Regular"),
+        (FONT_FAMILY, "Italic", "Italic"),
+        (FONT_FAMILY, "Regular", "Medium"),
+        (FONT_FAMILY, "Regular", "SemiBold"),
+        (HEADING_FONT_FAMILY, "Regular", "SemiBold"),
+        (HEADING_FONT_FAMILY, "Bold", "Bold"),
     ];
     for (index, (bytes, (family, subfamily, style))) in FONTS.iter().zip(faces).enumerate() {
         assert_eq!(bytes[..4], [0, 1, 0, 0], "font {index} is not TrueType");
+        assert_eq!(
+            font_name(bytes, 1).as_deref(),
+            Some(family),
+            "font {index}: name ID 1"
+        );
         assert_eq!(
             font_name(bytes, 16).as_deref(),
             Some(family),

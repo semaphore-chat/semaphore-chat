@@ -1519,8 +1519,38 @@ impl ControlHeight {
 /// Most text lines a skeleton draws.
 pub const MAX_SKELETON_LINES: usize = 20;
 
+/// The text size a skeleton's lines are drawn at (`text.*` in `design/tokens.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkeletonLine {
+    /// `text.title`.
+    Title,
+    /// `text.body`.
+    #[default]
+    Body,
+    /// `text.meta`.
+    Meta,
+    /// `text.small`.
+    Small,
+}
+
+impl SkeletonLine {
+    /// The height of one line, and the space above and below its bar.
+    fn metrics(self) -> (f32, f32) {
+        match self {
+            SkeletonLine::Title => (tokens::TEXT_TITLE.line_height, SPACE_XS),
+            SkeletonLine::Body => (tokens::TEXT_BODY.line_height, SPACE_XS),
+            SkeletonLine::Meta => (tokens::TEXT_META.line_height, 2.),
+            SkeletonLine::Small => (tokens::TEXT_SMALL.line_height, 2.),
+        }
+    }
+}
+
 enum SkeletonShape {
-    Lines(usize),
+    Lines {
+        count: usize,
+        width: Length,
+        line: SkeletonLine,
+    },
     Block {
         width: Length,
         height: f32,
@@ -1542,9 +1572,29 @@ impl Skeleton {
     pub fn text(key: impl Into<ElementId>, lines: usize) -> Self {
         Self {
             key: key.into(),
-            shape: SkeletonShape::Lines(lines.clamp(1, MAX_SKELETON_LINES)),
+            shape: SkeletonShape::Lines {
+                count: lines.clamp(1, MAX_SKELETON_LINES),
+                width: relative(1.).into(),
+                line: SkeletonLine::Body,
+            },
             on: None,
         }
+    }
+
+    /// How wide the lines are: a fraction of the parent (`relative(0.6)`) or px. Text lines only.
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        if let SkeletonShape::Lines { width: own, .. } = &mut self.shape {
+            *own = width.into();
+        }
+        self
+    }
+
+    /// The text size the lines stand for (body by default). Text lines only.
+    pub fn line(mut self, size: SkeletonLine) -> Self {
+        if let SkeletonShape::Lines { line, .. } = &mut self.shape {
+            *line = size;
+        }
+        self
     }
 
     /// An avatar-sized circle.
@@ -1584,22 +1634,21 @@ impl RenderOnce for Skeleton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colour = stand_out_fill(cx.sem(), Surface::or_current(self.on, cx));
         let shape = match self.shape {
-            SkeletonShape::Lines(lines) => div().w_full().flex().flex_col().children(
-                // One line of body text each, the bar inset in it.
-                (0..lines).map(|_| {
-                    div()
-                        .h(px(tokens::TEXT_BODY.line_height))
-                        .flex()
-                        .items_center()
-                        .child(
+            SkeletonShape::Lines { count, width, line } => {
+                let (line_height, inset) = line.metrics();
+                div().w(width).flex().flex_col().children(
+                    // One line of text each, the bar inset in it.
+                    (0..count).map(move |_| {
+                        div().h(px(line_height)).flex().items_center().child(
                             div()
                                 .w_full()
-                                .h(px(tokens::TEXT_BODY.line_height - 2. * SPACE_XS))
+                                .h(px(line_height - 2. * inset))
                                 .rounded(px(RADIUS_SM))
                                 .bg(colour),
                         )
-                }),
-            ),
+                    }),
+                )
+            }
             SkeletonShape::Block {
                 width,
                 height,

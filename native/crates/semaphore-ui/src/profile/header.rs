@@ -227,8 +227,16 @@ pub(crate) fn profile_skeleton(size: HeaderSize, cx: &App) -> impl IntoElement +
                             size.avatar_size(),
                         )),
                 )
-                .child(Skeleton::text("profile-loading-name", 1))
-                .child(Skeleton::text("profile-loading-handle", 1)),
+                .child(
+                    Skeleton::text("profile-loading-name", 1)
+                        .width(relative(0.6))
+                        .line(crate::kit::SkeletonLine::Title),
+                )
+                .child(
+                    Skeleton::text("profile-loading-handle", 1)
+                        .width(relative(0.4))
+                        .line(crate::kit::SkeletonLine::Body),
+                ),
         )
 }
 

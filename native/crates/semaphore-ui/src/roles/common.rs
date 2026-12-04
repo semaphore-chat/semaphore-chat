@@ -219,12 +219,11 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                 .py(spacing(1.))
                 .child(Skeleton::circle((id, index * 2), AvatarSize::Sm))
                 .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(Skeleton::text((id, index * 2 + 1), 1)),
+                    div().flex_1().flex().flex_col().gap(px(6.)).child(
+                        Skeleton::text((id, index * 2 + 1), 1)
+                            .width(relative(0.4))
+                            .line(crate::kit::SkeletonLine::Body),
+                    ),
                 )
         }))
         .into_any_element()

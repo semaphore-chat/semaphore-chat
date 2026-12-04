@@ -498,7 +498,11 @@ impl Render for FriendsPanel {
                                 ("friend-loading-face", index),
                                 AvatarSize::Lg,
                             ))
-                            .child(Skeleton::text(("friend-loading-name", index), 1))
+                            .child(
+                                Skeleton::text(("friend-loading-name", index), 1)
+                                    .width(relative(0.6))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            )
                     }))
                     .into_any_element(),
             ],

@@ -373,8 +373,16 @@ impl NotificationsPage {
                                 .flex()
                                 .flex_col()
                                 .gap(spacing(0.75))
-                                .child(Skeleton::text(("notification-loading-name", index), 1))
-                                .child(Skeleton::text(("notification-loading-text", index), 1)),
+                                .child(
+                                    Skeleton::text(("notification-loading-name", index), 1)
+                                        .width(relative(0.6))
+                                        .line(crate::kit::SkeletonLine::Meta),
+                                )
+                                .child(
+                                    Skeleton::text(("notification-loading-text", index), 1)
+                                        .width(relative(0.9))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                ),
                         )
                 }))
                 .into_any_element(),

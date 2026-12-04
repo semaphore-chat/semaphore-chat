@@ -35,9 +35,9 @@ screenshot steps keep working.
 
 ## Fonts and icons
 
-The fonts are the design system's, from `design/fonts`: the Figtree and Figtree Italic variable
-faces, and Bricolage Grotesque's. GPUI picks the weights the text styles use (400, 500, 600, 700)
-from the weight axis, and text in scripts the files do not cover falls back to the system's fonts.
+The fonts are the web kit's: Figtree 400, 400 italic, 500 and 600, and Bricolage Grotesque 600 and
+700. Each is bundled with the Unicode subsets the web bundles, and text in other scripts falls back
+to the system's fonts (`crates/semaphore-ui/assets/fonts/README`).
 
 `UiAssets` serves two sets: the design system's Lucide set (`semaphore_design::LoungeIcon`, under
 `lounge/`, from `design/icons/icons.json`), which converted screens use, and the old MUI set

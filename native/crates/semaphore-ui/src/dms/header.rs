@@ -132,7 +132,11 @@ impl Render for DmHeader {
                 .aria_label("Loading conversation")
                 .w(px(160.))
                 .max_w_full()
-                .child(Skeleton::text("dm-header-skeleton", 1))
+                .child(
+                    Skeleton::text("dm-header-skeleton", 1)
+                        .width(relative(1.))
+                        .line(crate::kit::SkeletonLine::Body),
+                )
                 .into_any_element(),
             DmHeaderState::Unavailable => text(Variant::H6, "Conversation unavailable")
                 .font_weight(FontWeight(600.))

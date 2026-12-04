@@ -154,8 +154,16 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(Skeleton::text((id, index * 3 + 1), 1))
-                        .child(Skeleton::text((id, index * 3 + 2), 1)),
+                        .child(
+                            Skeleton::text((id, index * 3 + 1), 1)
+                                .width(relative(0.5))
+                                .line(crate::kit::SkeletonLine::Body),
+                        )
+                        .child(
+                            Skeleton::text((id, index * 3 + 2), 1)
+                                .width(relative(0.3))
+                                .line(crate::kit::SkeletonLine::Small),
+                        ),
                 )
         }))
         .into_any_element()

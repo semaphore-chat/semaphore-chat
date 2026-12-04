@@ -166,8 +166,16 @@ impl SessionsSettings {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::text(("session-skeleton-a", index), 1))
-                                .child(Skeleton::text(("session-skeleton-b", index), 1)),
+                                .child(
+                                    Skeleton::text(("session-skeleton-a", index), 1)
+                                        .width(relative(0.6))
+                                        .line(crate::kit::SkeletonLine::Body),
+                                )
+                                .child(
+                                    Skeleton::text(("session-skeleton-b", index), 1)
+                                        .width(relative(0.4))
+                                        .line(crate::kit::SkeletonLine::Meta),
+                                ),
                         )
                 }))
                 .into_any_element(),

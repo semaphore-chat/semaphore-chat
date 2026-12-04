@@ -247,9 +247,21 @@ impl ThreadPane {
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(Skeleton::text("thread-parent-name", 1))
-                            .child(Skeleton::text("thread-parent-line", 1))
-                            .child(Skeleton::text("thread-parent-line-2", 1)),
+                            .child(
+                                Skeleton::text("thread-parent-name", 1)
+                                    .width(relative(0.4))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            )
+                            .child(
+                                Skeleton::text("thread-parent-line", 1)
+                                    .width(relative(0.9))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            )
+                            .child(
+                                Skeleton::text("thread-parent-line-2", 1)
+                                    .width(relative(0.7))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            ),
                     )
                     .children(
                         (0..3usize).map(|index| Skeleton::text(("thread-reply-loading", index), 3)),

@@ -814,8 +814,16 @@ fn tile_skeleton(index: usize, _cx: &App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(Skeleton::text(("admin-tile-skeleton", index * 3 + 1), 1))
-                        .child(Skeleton::text(("admin-tile-skeleton", index * 3 + 2), 1)),
+                        .child(
+                            Skeleton::text(("admin-tile-skeleton", index * 3 + 1), 1)
+                                .width(relative(0.5))
+                                .line(crate::kit::SkeletonLine::Title),
+                        )
+                        .child(
+                            Skeleton::text(("admin-tile-skeleton", index * 3 + 2), 1)
+                                .width(relative(0.7))
+                                .line(crate::kit::SkeletonLine::Body),
+                        ),
                 ),
         )
         .into_any_element()

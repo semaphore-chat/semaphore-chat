@@ -1880,8 +1880,16 @@ pub(crate) fn render_skeleton(ix: usize) -> impl IntoElement {
                 .flex_col()
                 .gap(px(6.))
                 .pt(px(2.))
-                .child(Skeleton::text(key("name"), 1))
-                .child(Skeleton::text(key("line"), 1)),
+                .child(
+                    Skeleton::text(key("name"), 1)
+                        .width(relative(0.3))
+                        .line(crate::kit::SkeletonLine::Meta),
+                )
+                .child(
+                    Skeleton::text(key("line"), 1)
+                        .width(relative(0.8))
+                        .line(crate::kit::SkeletonLine::Small),
+                ),
         )
 }
 

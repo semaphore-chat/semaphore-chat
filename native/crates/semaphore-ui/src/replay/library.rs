@@ -481,7 +481,13 @@ impl Render for ClipLibrary {
                         .text_color(sem.role.text)
                         .mb(px(8.)),
                     )
-                    .child(div().mb(px(24.)).child(Skeleton::text("clips-sub", 1)))
+                    .child(
+                        div().mb(px(24.)).child(
+                            Skeleton::text("clips-sub", 1)
+                                .width(px(200.))
+                                .line(crate::kit::SkeletonLine::Body),
+                        ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -497,14 +503,22 @@ impl Render for ClipLibrary {
                                         SharedString::from(format!("clip-sk-{i}")),
                                         7,
                                     ))
-                                    .child(Skeleton::text(
-                                        SharedString::from(format!("clip-sk-t-{i}")),
-                                        1,
-                                    ))
-                                    .child(Skeleton::text(
-                                        SharedString::from(format!("clip-sk-m-{i}")),
-                                        1,
-                                    ))
+                                    .child(
+                                        Skeleton::text(
+                                            SharedString::from(format!("clip-sk-t-{i}")),
+                                            1,
+                                        )
+                                        .width(px(160.))
+                                        .line(crate::kit::SkeletonLine::Body),
+                                    )
+                                    .child(
+                                        Skeleton::text(
+                                            SharedString::from(format!("clip-sk-m-{i}")),
+                                            1,
+                                        )
+                                        .width(px(100.))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                    )
                             })),
                     )
                     .into_any_element()

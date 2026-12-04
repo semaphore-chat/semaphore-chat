@@ -25,11 +25,14 @@ pub const FONT_FAMILY: &str = semaphore_design::lounge::FONT_BODY;
 /// The heading font (`font.heading`), for titles and names in converted screens.
 pub const HEADING_FONT_FAMILY: &str = semaphore_design::lounge::FONT_HEADING;
 
-/// The design system's fonts (`design/fonts`), shared with Android and the web kit.
-const FONTS: [&[u8]; 3] = [
-    include_bytes!("../../../../../design/fonts/figtree_wght.ttf"),
-    include_bytes!("../../../../../design/fonts/figtree_italic_wght.ttf"),
-    include_bytes!("../../../../../design/fonts/bricolage_grotesque_wght.ttf"),
+/// The faces the web kit bundles (`frontend/src/kit/fonts.ts`); see `assets/fonts/README`.
+const FONTS: [&[u8]; 6] = [
+    include_bytes!("../../assets/fonts/Figtree-400.ttf"),
+    include_bytes!("../../assets/fonts/Figtree-400-italic.ttf"),
+    include_bytes!("../../assets/fonts/Figtree-500.ttf"),
+    include_bytes!("../../assets/fonts/Figtree-600.ttf"),
+    include_bytes!("../../assets/fonts/BricolageGrotesque-600.ttf"),
+    include_bytes!("../../assets/fonts/BricolageGrotesque-700.ttf"),
 ];
 
 /// The design system's default base colour, `#8e75ff` (the server's default `baseColor`).

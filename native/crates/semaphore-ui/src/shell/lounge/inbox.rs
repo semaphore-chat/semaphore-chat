@@ -604,8 +604,16 @@ impl InboxLeft {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::text(("inbox-name", index), 1))
-                                .child(Skeleton::text(("inbox-text", index), 1)),
+                                .child(
+                                    Skeleton::text(("inbox-name", index), 1)
+                                        .width(relative(0.6))
+                                        .line(crate::kit::SkeletonLine::Meta),
+                                )
+                                .child(
+                                    Skeleton::text(("inbox-text", index), 1)
+                                        .width(relative(0.9))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                ),
                         )
                 }))
                 .into_any_element(),
@@ -992,8 +1000,16 @@ impl Render for DmAside {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(Skeleton::text(("dm-aside-name", index), 1))
-                                .child(Skeleton::text(("dm-aside-line", index), 1)),
+                                .child(
+                                    Skeleton::text(("dm-aside-name", index), 1)
+                                        .width(relative(0.6))
+                                        .line(crate::kit::SkeletonLine::Meta),
+                                )
+                                .child(
+                                    Skeleton::text(("dm-aside-line", index), 1)
+                                        .width(relative(0.9))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                ),
                         )
                 }))
                 .into_any_element(),
