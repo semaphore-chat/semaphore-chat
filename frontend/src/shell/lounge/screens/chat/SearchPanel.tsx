@@ -1,6 +1,6 @@
 /**
  * Message search in the new shell's chat at compact and wide (design §3 PR 10e, B9): the screen's right panel, in the
- * members' place at wide and the filling right Sheet at compact (a phone keeps the old search screen). On the shared
+ * members' place at wide and the filling right Sheet at compact (a phone opens the search route full screen). On the shared
  * `useMessageSearch` (the old popover's and the phone screen's query): this channel or all of the community's, the
  * text debounced as the old search does. Choosing a result jumps to it (`?highlight=`). At wide the panel stays open, as
  * the old docked panel, so several results can be stepped through; a result in another channel opens that channel with
