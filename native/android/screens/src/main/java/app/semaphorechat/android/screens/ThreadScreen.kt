@@ -57,6 +57,7 @@ object ThreadText {
     const val GONE_TITLE = "This thread is gone"
     const val GONE_LINE = "The message it was on may have been deleted, or the link is wrong."
     const val BACK = "Back to the channel"
+    const val BACK_TO_CONVERSATION = "Back to the conversation"
     fun backTo(channel: String) = "Back to #$channel"
     const val PARENT_MISSING = "The message this thread is on isn't here yet."
     const val NO_REPLIES = "No replies yet"
@@ -117,16 +118,9 @@ fun ThreadScreen(
     LaunchedEffect(reactStale) { if (reactStale) reactId = null }
 
     // The replies as one list with the parent, so a first reply on the parent's day gets no
-    // second day divider under the count. The parent itself is drawn above the count.
-    val entries = remember(parent, chat.messages, format) {
-        val all = chatEntries(listOfNotNull(parent) + chat.messages, format)
-        val firstReply = all.indexOfFirst { it is ChatEntry.Message && it.message.id != null && it.message.id != parent?.id }
-        when {
-            parent == null -> all
-            firstReply < 0 -> emptyList()
-            else -> all.drop(firstReply)
-        }
-    }
+    // second day divider under the count; one on a later day keeps its divider. The parent
+    // itself is drawn above the count.
+    val entries = remember(parent, chat.messages, format) { threadEntries(parent, chat.messages, format) }
     val gone = thread.failed != null && chat.messages.isEmpty() && parent == null
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {

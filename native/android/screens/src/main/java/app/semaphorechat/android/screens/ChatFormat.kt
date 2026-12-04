@@ -123,6 +123,18 @@ fun chatEntries(messages: List<ChatMessage>, format: ChatFormat): List<ChatEntry
 }
 
 /**
+ * A thread's entries under its parent: [chatEntries] of the parent and its replies with the
+ * parent's own row dropped, since the thread draws it above its reply count. A first reply on
+ * another day than the parent keeps its day divider.
+ */
+fun threadEntries(parent: ChatMessage?, replies: List<ChatMessage>, format: ChatFormat): List<ChatEntry> {
+    val all = chatEntries(listOfNotNull(parent) + replies, format)
+    if (parent == null) return all
+    val parentRow = all.indexOfFirst { it is ChatEntry.Message }
+    return if (parentRow < 0) emptyList() else all.drop(parentRow + 1)
+}
+
+/**
  * A file's size as the web's `formatFileSize` and desktop's `file_size` write it: "0 Bytes",
  * "1023 Bytes", "1 KB", "2.13 MB", "10 MB" (1024 steps, at most two decimals, no trailing zeros).
  */

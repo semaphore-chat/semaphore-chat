@@ -87,7 +87,7 @@ class AppModel(
     /** The DM call ringing in the app ([IncomingCallController.ring]), for the in-app prompt. */
     val ringing: StateFlow<Ring?> = MutableStateFlow(null),
 ) {
-    val navigator = Navigator(Route.Start)
+    val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(ConnectState(url = lastServer.orEmpty()))
@@ -503,6 +503,28 @@ class AppModel(
 
     private val people: PeopleDirectory = CorePeople(core)
 
+    /**
+     * A thread left by any route (Back, the dock, another screen): the channel (or DM) it opened
+     * around its parent is closed in core, unless that is the screen now shown (it opens itself).
+     * Otherwise core would keep it on screen, skip its notifications and mark it read unseen.
+     */
+    private fun leftThread(thread: Route.Thread) {
+        // Locals: the route lives in the screens module, so its properties don't smart cast here.
+        val channelId = thread.channelId
+        val dmId = thread.dmId
+        val conversation = when {
+            channelId != null -> Conversation.Channel(channelId)
+            dmId != null -> Conversation.DirectMessage(dmId)
+            else -> return
+        }
+        val shown = when (val top = navigator.top) {
+            is Route.Channel -> top.channelId == channelId
+            is Route.Dm -> top.id == dmId
+            else -> false
+        }
+        if (!shown) store.closeConversation(conversation)
+    }
+
     /** The New message picker, fresh: its search and picks last until [PeoplePickerStore.close]. */
     fun newMessagePicker(): PeoplePickerStore = PeoplePickerStore(people, scope, PickerMode.NewMessage)
 
@@ -533,7 +555,8 @@ class AppModel(
     /**
      * A mention row: marked read, then its message over the inbox, so Back returns to the list (as
      * Discord's inbox): the channel, scrolled to the message, or its thread when the mention was a
-     * reply in one. A mention that names no channel stays on the inbox.
+     * reply in one. A mention with no message to show still opens its channel, at its newest row.
+     * A mention that names no channel stays on the inbox.
      */
     fun openMention(id: String) {
         val row = store.inbox.openMention(id) ?: return
@@ -542,16 +565,16 @@ class AppModel(
         when (val conversation = link.conversation) {
             is Conversation.Channel -> {
                 val community = link.communityId ?: return
-                chat(conversation.id, community).focus(parent ?: link.messageId ?: return)
+                (parent ?: link.messageId)?.let { chat(conversation.id, community).focus(it) }
                 navigator.push(Route.Channel(community, conversation.id))
                 if (parent != null) {
-                    threadChat(parent).focus(link.messageId ?: parent)
+                    threadChat(parent, community, conversation.id).focus(link.messageId ?: parent)
                     navigator.push(Route.Thread(parent, community, conversation.id))
                 }
             }
             is Conversation.DirectMessage -> {
                 store.watchInbox()
-                dmChat(conversation.id).focus(parent ?: link.messageId ?: return)
+                (parent ?: link.messageId)?.let { dmChat(conversation.id).focus(it) }
                 openDm(conversation.id)
                 if (parent != null) {
                     threadChat(parent).focus(link.messageId ?: parent)
@@ -559,17 +582,19 @@ class AppModel(
                 }
             }
             is Conversation.Thread -> {
-                threadChat(conversation.parentMessageId).focus(link.messageId ?: conversation.parentMessageId)
+                threadChat(conversation.parentMessageId, link.communityId).focus(link.messageId ?: conversation.parentMessageId)
                 navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
             }
         }
     }
 
-    /** A thread's list, kept as a conversation's is. */
-    fun threadChat(parentMessageId: String): ConversationStore = store.conversation(Conversation.Thread(parentMessageId))
+    /** A thread's list, kept as a conversation's is; [communityId] and [channelId] give it the channel's rights. */
+    fun threadChat(parentMessageId: String, communityId: String? = null, channelId: String? = null): ConversationStore =
+        store.conversation(Conversation.Thread(parentMessageId), communityId, channelId)
 
-    /** A thread's composer, with its unsent draft; [communityId] gives its mention suggestions. */
-    fun threadComposer(parentMessageId: String, communityId: String?): ComposerStore = store.threadComposer(parentMessageId, communityId)
+    /** A thread's composer, with its unsent draft; [communityId] gives its mention suggestions, [channelId] its posting gate. */
+    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?): ComposerStore =
+        store.threadComposer(parentMessageId, communityId, channelId)
 
     /**
      * A message's thread, over its channel: the channel shows the parent (opened at it when the
@@ -584,7 +609,7 @@ class AppModel(
             server?.let { lastCommunity.set(it, communityId) }
             navigator.push(Route.Channel(communityId, channelId))
         }
-        if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId).focus(messageId)
+        if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId, communityId, channelId).focus(messageId)
         navigator.push(Route.Thread(parentMessageId, communityId, channelId))
     }
 

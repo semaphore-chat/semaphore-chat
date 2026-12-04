@@ -333,6 +333,11 @@ val CHAT_STORIES: List<Story> = listOf(
             composer = ComposerModel(mode = ComposerMode.Replying("m42", "Noor", "Agreed. The headings are calmer now.")),
         )
     },
+    Story("screen-thread-later-day") {
+        // The parent yesterday, its first reply today: the divider under the count.
+        val parent = message(60, "Priya Raman", "u-priya", DAY / MINUTE + 30, text("Let's pick this up tomorrow.")).copy(replyCount = 4)
+        ThreadChat(ready(THREAD_REPLIES), ThreadHeaderModel(following = true, loading = false, replyCount = 4), parent)
+    },
     Story("screen-thread-long") {
         val parent = message(50, "A member whose display name is far too long for one phone line", "u-long", 300, text("A parent message with a long first line that wraps across a phone screen, twice over, so the thread header and the count below it stay in view.")).copy(replyCount = 30)
         val replies = (1L..30L).map { n ->

@@ -278,6 +278,8 @@ class ConversationStore(
     private val rules: ChatRules = ChatRules.Native,
     /** The channel's community, to read whether the reader may react there; null for a DM. */
     private val communityId: String? = null,
+    /** A thread's channel, for its moderation rights; null in a DM (or a DM thread). */
+    private val channelId: String? = null,
     /**
      * Runs a command's result after the list changes core sent before the command returned
      * (CoreStore's collector): otherwise "loaded", and core's flags read with it, could be
@@ -323,6 +325,8 @@ class ConversationStore(
     private val reacting = HashSet<String>()
     /** The message whose "who reacted" is open, and the reaction whose group comes first. */
     private var peopleFor: Pair<String, String?>? = null
+    /** A thread's parent row, drawn by its channel's list, for "who reacted" on it. Under [lock]. */
+    private var parentMessage: ChatMessage? = null
     private var actionProblem: String? = null
     /**
      * What the reader may do here, read from core when the views it comes from change (and first
@@ -393,11 +397,15 @@ class ConversationStore(
     /** Whether [views] changed what [readRights] reads: the community's channels or this channel's moderation. */
     private fun rightsViewsChanged(views: Set<ViewKey>): Boolean {
         if (views.isEmpty()) return false
-        val channel = conversation as? Conversation.Channel ?: return false
+        val channel = when (val here = conversation) {
+            is Conversation.Channel -> here.id
+            is Conversation.Thread -> channelId
+            else -> null
+        } ?: return false
         val community = communityId
         return views.any { view ->
             (view is ViewKey.Channels && (community == null || view.communityId == community)) ||
-                (view is ViewKey.ChannelModeration && view.channelId == channel.id)
+                (view is ViewKey.ChannelModeration && view.channelId == channel)
         }
     }
 
@@ -747,30 +755,47 @@ class ConversationStore(
         )
     }
 
+    /** What the reader may do in a channel: its moderation rights and whether they may react. Under [lock]. */
+    private fun channelRights(channel: String): MessageRights {
+        val allowed = core.channelModeration(channel).allowed
+        val react = communityId?.let { id -> core.channels(id).firstOrNull { it.id == channel }?.permissions?.react } ?: true
+        return MessageRights(canReact = react, pin = allowed.pin, unpin = allowed.unpin, removeAny = allowed.removeAny)
+    }
+
     /** What the reader may do to others' messages here, read from core. Under [lock]. */
     private fun readRights(): MessageRights = when (conversation) {
         is Conversation.DirectMessage -> MessageRights(inDm = true)
-        is Conversation.Channel -> {
-            val allowed = core.channelModeration(conversation.id).allowed
-            val react = communityId?.let { id -> core.channels(id).firstOrNull { it.id == conversation.id }?.permissions?.react } ?: true
-            MessageRights(canReact = react, pin = allowed.pin, unpin = allowed.unpin, removeAny = allowed.removeAny)
-        }
-        is Conversation.Thread -> MessageRights()
+        is Conversation.Channel -> channelRights(conversation.id)
+        // A thread's replies are its channel's messages; in a DM thread they are the DM's.
+        is Conversation.Thread -> channelId?.let(::channelRights) ?: MessageRights(inDm = true)
+    }
+
+    /**
+     * A thread's parent row, which its channel's list draws and this store's does not: kept for
+     * "who reacted" on the parent (its reactions are not in [rows]).
+     */
+    fun setParentMessage(message: ChatMessage?) = synchronized(lock) {
+        if (parentMessage == message) return
+        parentMessage = message
+        if (peopleFor?.first == message?.id) publish()
     }
 
     /** The open "who reacted": each reaction's first people by name, the asked one first. Under [lock]. */
     private fun readPeople(): ReactionPeopleModel? {
         val (messageId, first) = peopleFor ?: return null
-        val row = rows.firstOrNull { it.id == messageId } ?: return null
-        val reactions = row.reactions.filter { it.count > 0u }
-        val ordered = reactions.sortedByDescending { it.emoji == first }
+        // A thread's parent is not in its rows: the channel's copy of it is.
+        val reactions = rows.firstOrNull { it.id == messageId }
+            ?.reactions?.filter { it.count > 0u }
+            ?.map { reactionModel(it, reactionName(it.emoji), ::customEmoji) }
+            ?: parentMessage?.takeIf { it.id == messageId }?.reactions?.filter { it.count > 0 }
+            ?: return null
+        val ordered = reactions.sortedByDescending { it.key == first }
         return ReactionPeopleModel(
             messageId,
-            ordered.map { reaction ->
-                val users = core.reactionUsers(messageId, reaction.emoji)
-                val shown = reactionModel(reaction, reactionName(reaction.emoji), ::customEmoji)
+            ordered.map { shown ->
+                val users = core.reactionUsers(messageId, shown.key)
                 ReactionPeopleGroup(
-                    key = reaction.emoji,
+                    key = shown.key,
                     emoji = shown.emoji,
                     label = shown.label,
                     count = shown.count,

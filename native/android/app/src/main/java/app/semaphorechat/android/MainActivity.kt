@@ -511,7 +511,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     ""
                 }
                 // Back returns to what the thread is in: its channel, or its conversation.
-                val backLabel = if (channelName.isNotBlank()) ThreadText.backTo(channelName) else ThreadText.BACK
+                val backLabel = when {
+                    dmId != null -> ThreadText.BACK_TO_CONVERSATION
+                    channelName.isNotBlank() -> ThreadText.backTo(channelName)
+                    else -> ThreadText.BACK
+                }
                 val contextChat = when {
                     dmId != null -> remember(dmId) { model.dmChat(dmId) }
                     communityId != null && channelId != null -> remember(communityId, channelId) { model.chat(channelId, communityId) }
@@ -523,8 +527,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     ConversationChat(
                         model,
                         links,
-                        remember(route.parentMessageId) { model.threadChat(route.parentMessageId) },
-                        remember(route.parentMessageId, communityId) { model.threadComposer(route.parentMessageId, communityId) },
+                        remember(route.parentMessageId, communityId, channelId) { model.threadChat(route.parentMessageId, communityId, channelId) },
+                        remember(route.parentMessageId, communityId, channelId) { model.threadComposer(route.parentMessageId, communityId, channelId) },
                         ChatHeaderModel(channelName),
                         thread = ThreadScreenConfig(parent, channelName, backLabel),
                     )
@@ -801,6 +805,9 @@ private fun ConversationChat(
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     LaunchedEffect(chat) { chat.open() }
+    // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
+    // its reactions ("who reacted" on the parent).
+    LaunchedEffect(chat, thread?.parent) { if (thread != null) chat.setParentMessage(thread.parent) }
     val state by chat.state.collectOnMain()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val resumed = lifecycle.currentStateFlow.collectOnMain().value.isAtLeast(Lifecycle.State.RESUMED)

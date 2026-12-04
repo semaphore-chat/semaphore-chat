@@ -9,15 +9,21 @@ package app.semaphorechat.android
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
+import app.semaphorechat.android.screens.ComposerAccess
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MessageRights
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.messageActions
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,13 +34,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.semaphore.ChannelRow
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
+import uniffi.semaphore.NotificationList
+import uniffi.semaphore.NotificationRow
 import uniffi.semaphore.NotifySound
 import uniffi.semaphore.OsNotification
 import uniffi.semaphore.SearchScope
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.SecretStore
@@ -51,6 +62,7 @@ import uniffi.semaphore_mobile.start
  */
 class ThreadFlowJvmTest {
     private val server: String? = System.getProperty("semaphore.fakeServer")
+    private val authorId: String? = System.getProperty("semaphore.authorId")
 
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
@@ -73,6 +85,16 @@ class ThreadFlowJvmTest {
 
     private object Clock : WallClock {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
+    }
+
+    /** What CoreStore handed on. */
+    private class FakeNotifier : Notifier {
+        val shown = CopyOnWriteArrayList<OsNotification>()
+        override fun show(notification: OsNotification) {
+            shown += notification
+        }
+        override fun withdraw(tag: String) = Unit
+        override fun clearAll() = Unit
     }
 
     private val timeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 15_000
@@ -149,7 +171,7 @@ class ThreadFlowJvmTest {
                 listOf(Route.Community(community.id), Route.Channel(community.id, general.id), Route.Thread(parentId, community.id, general.id)),
                 model.navigator.stack.value,
             )
-            val thread = model.threadChat(parentId)
+            val thread = model.threadChat(parentId, community.id, general.id)
             thread.open()
             until("the thread's replies") { thread.state.value.face == ChatFace.Ready && thread.state.value.messages.size == 5 }
             val replies = thread.state.value.messages
@@ -169,18 +191,21 @@ class ThreadFlowJvmTest {
             until("followed again") { thread.state.value.thread?.following == true }
 
             // A reply from the thread's composer.
-            val composer = model.threadComposer(parentId, community.id)
+            val composer = model.threadComposer(parentId, community.id, general.id)
             composer.onDraftChange(TextFieldValue("On it, thread reply", TextRange(19)))
             composer.send()
             until("the reply sent") {
                 thread.state.value.messages.lastOrNull()?.let { words(it) == "On it, thread reply" && it.state == MessageState.Sent } == true
             }
+            assertEquals("the reply added one row, not a duplicate", 6, thread.state.value.messages.size)
 
             // Another member replies live: it joins the thread, and the parent's count follows in
             // the channel behind it.
             control("advance_clock", """{"ms":1}""")
             control("post_thread_reply_as", """{"parentMessageId":"${parentId}","authorId":"${parent.authorId}","text":"9:15 works for me"}""")
             until("the live reply") { thread.state.value.messages.lastOrNull()?.let { words(it) == "9:15 works for me" } == true }
+            assertEquals("the live reply added one row, not a duplicate", 7, thread.state.value.messages.size)
+            val liveReply = thread.state.value.messages.last { words(it) == "9:15 works for me" }
             until("the parent's count in the channel") {
                 channelChat.state.value.messages.firstOrNull { it.id == parentId }?.replyCount == 7
             }
@@ -192,7 +217,7 @@ class ThreadFlowJvmTest {
                 kind = NotificationKind.THREAD_REPLY,
                 title = "Priya replied in a thread in #general",
                 body = "9:15 works for me",
-                link = MessageLink(community.id, Conversation.Channel(general.id), null),
+                link = MessageLink(community.id, Conversation.Channel(general.id), liveReply.id),
                 parentMessageId = parentId,
                 sound = NotifySound.MENTION,
             )
@@ -207,6 +232,21 @@ class ThreadFlowJvmTest {
                 listOf(Route.Community(community.id), Route.Channel(community.id, general.id), Route.Thread(parentId, community.id, general.id)),
                 model.navigator.stack.value,
             )
+            // The notification named the reply: the thread is scrolled to that row, not the parent.
+            until("the reply the notification named") {
+                val state = thread.state.value
+                state.focusKey != null && state.messages.any { it.key == state.focusKey && it.id == liveReply.id }
+            }
+            thread.clearFocus()
+
+            // A moderator removes another member's reply: the thread's rights are the channel's.
+            until("the thread's moderation rights") { thread.state.value.rights.removeAny }
+            val offered = messageActions(liveReply, thread.state.value.rights, inThread = true)
+            assertTrue("a moderator may remove another member's reply: ${thread.state.value.rights}", offered!!.canDelete)
+            thread.delete(liveReply.id!!)
+            until("the removed reply") {
+                thread.state.value.messages.firstOrNull { it.id == liveReply.id }?.let { it.removed } ?: true
+            }
 
             // A mention row that was a thread reply opens the thread, scrolled to the reply, over
             // the channel; Back returns to the inbox.
@@ -216,7 +256,7 @@ class ThreadFlowJvmTest {
             val threadMention = mentions.first { it.title.contains("replied in #general") }
             model.openMention(threadMention.id)
             assertEquals(listOf(Route.Inbox, Route.Channel(community.id, general.id), Route.Thread(parentId, community.id, general.id)), model.navigator.stack.value)
-            val mentionThread = model.threadChat(parentId)
+            val mentionThread = model.threadChat(parentId, community.id, general.id)
             until("the mentioned reply") {
                 val state = mentionThread.state.value
                 state.face == ChatFace.Ready && state.focusKey != null
@@ -227,6 +267,191 @@ class ThreadFlowJvmTest {
             )
             mentionThread.clearFocus()
             assertFalse(mentionThread.state.value.focusKey != null)
+        } finally {
+            assertTrue(host.flush(2_000u))
+            pipe.close()
+            scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun aThreadComposerFollowsItsChannelsTimeoutAndReadOnlyRights() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(Files.createTempDirectory("semaphore-thread-rights").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM thread rights test", "0.0.0"),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val core = host.core()
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("the signed-in session") { core.session() is SessionState.SignedIn }
+            until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.name == "general" } } }
+            val community = core.communities().first { c -> core.channels(c.id).any { it.name == "general" } }
+            val general = core.channels(community.id).first { it.name == "general" }
+            val me = (core.session() as SessionState.SignedIn).me.id
+            var readOnly = false
+            val gated = object : SemaphoreCoreInterface by core {
+                override fun channels(communityId: String): List<ChannelRow> = core.channels(communityId).map { row ->
+                    if (readOnly && row.id == general.id) {
+                        row.copy(permissions = row.permissions?.copy(post = false, postingRoleNames = listOf("Moderator")))
+                    } else {
+                        row
+                    }
+                }
+            }
+            val store = CoreStore(gated, scope, pipe.events)
+            val composer = store.threadComposer("thread-parent", community.id, general.id)
+            until("the thread's composer open") { composer.state.value.access == ComposerAccess.Open }
+
+            // A timeout in the channel gates the thread's composer as the channel's own is gated.
+            // The scenario's clock starts in September 2026, so a long timeout still runs on the
+            // composer's wall clock.
+            control("time_out", """{"communityId":"${community.id}","userId":"$me","seconds":315360000}""")
+            until("the timeout in core") { core.channels(community.id).first { it.id == general.id }.permissions?.timedOutUntilMs != null }
+            composer.refresh()
+            assertEquals(BlockedKind.TimedOut, (composer.state.value.access as? ComposerAccess.Blocked)?.kind)
+            val own = ChatMessage(1, "m1", me, "You", System.currentTimeMillis(), listOf(ChatPiece("hi")), mine = true, copyText = "hi")
+            val blocked = messageActions(own, MessageRights(), canPost = composer.state.value.access == ComposerAccess.Open, inThread = true)!!
+            assertFalse("no Reply while timed out", blocked.canReply)
+            assertFalse("no Edit while timed out", blocked.canEdit)
+
+            control("time_out", """{"communityId":"${community.id}","userId":"$me","seconds":0}""")
+            until("the timeout over") { core.channels(community.id).first { it.id == general.id }.permissions?.timedOutUntilMs == null }
+            composer.refresh()
+            assertEquals("the composer is back", ComposerAccess.Open, composer.state.value.access)
+
+            // A channel the reader may read but not post in gates it too.
+            readOnly = true
+            composer.refresh()
+            val readOnlyAccess = composer.state.value.access as? ComposerAccess.Blocked
+            assertEquals(BlockedKind.ReadOnly, readOnlyAccess?.kind)
+            assertTrue(readOnlyAccess!!.text, "read-only" in readOnlyAccess.text && "Moderator" in readOnlyAccess.text)
+            readOnly = false
+            composer.refresh()
+            assertEquals(ComposerAccess.Open, composer.state.value.access)
+            composer.close()
+        } finally {
+            assertTrue(host.flush(2_000u))
+            pipe.close()
+            scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun aThreadLeftByTheDockClosesItsChannelAndItNotifiesAgain() {
+        assumeTrue("android.sh passes the fake server", server != null && authorId != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(Files.createTempDirectory("semaphore-thread-leave").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM thread leave test", "0.0.0"),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val notifier = FakeNotifier()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val core = host.core()
+            val store = CoreStore(core, scope, pipe.events, notifier = notifier)
+            val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
+            model.openCommunity(community.id)
+            val channels = store.watch(community.id)
+            until("the community's channels") { channels.value is Load.Ready }
+            val general = (channels.value as Load.Ready).value.text.first { it.name == "general" }
+            val me = (core.session() as SessionState.SignedIn).me.id
+            val hits = runBlocking {
+                core.searchMessages(SearchScope.Channel(general.id), "are we doing friday or not", 5u)
+            }
+            val parentId = checkNotNull(hits.firstOrNull()?.row?.id) { "the showcase's thread parent is not found" }
+            val channelChat = model.chat(general.id, community.id)
+            model.openThread(community.id, general.id, parentId)
+            until("the channel's parent") { channelChat.state.value.messages.any { it.id == parentId } }
+            val thread = model.threadChat(parentId, community.id, general.id)
+            thread.open()
+            until("the thread's replies") { thread.state.value.face == ChatFace.Ready }
+            thread.setShown(true)
+
+            fun mention(text: String) {
+                control("advance_clock", """{"ms":1}""")
+                control("post_as", """{"channelId":"${general.id}","authorId":"$authorId","text":"$text","broadcast":true,"mentionUserId":"$me"}""")
+            }
+            mention("while the thread is open")
+
+            // The dock replaces the thread. The channel the thread opened around must be closed in
+            // core (not left on screen, which would skip its notifications), so the next mention
+            // there notifies.
+            model.openCommunity(community.id)
+            thread.leave()
+            mention("after the thread")
+            until("the channel's notification after the thread") {
+                notifier.shown.any { it.tag == "channel:${general.id}" && it.body.startsWith("after the thread") }
+            }
+        } finally {
+            assertTrue(host.flush(2_000u))
+            pipe.close()
+            scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun aMentionWithNoMessageIdStillOpensItsChannel() {
+        assumeTrue("android.sh passes the fake server", server != null && authorId != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(Files.createTempDirectory("semaphore-thread-mention").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM thread mention test", "0.0.0"),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val core = host.core()
+            var synthetic: NotificationRow? = null
+            val gated = object : SemaphoreCoreInterface by core {
+                override fun notifications(): NotificationList {
+                    val list = core.notifications()
+                    return synthetic?.let { list.copy(rows = listOf(it) + list.rows) } ?: list
+                }
+            }
+            val store = CoreStore(gated, scope, pipe.events)
+            // The lists and the inbox read the gated core; the model's own calls don't.
+            val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
+            val channels = store.watch(community.id)
+            until("the community's channels") { channels.value is Load.Ready }
+            val general = (channels.value as Load.Ready).value.text.first { it.name == "general" }
+            val me = (core.session() as SessionState.SignedIn).me.id
+            control("advance_clock", """{"ms":1}""")
+            control("post_as", """{"channelId":"${general.id}","authorId":"$authorId","text":"a mention with nothing to show","broadcast":true,"mentionUserId":"$me"}""")
+            until("the mention") { core.notifications().rows.any { it.link.conversation == Conversation.Channel(general.id) } }
+            val template = core.notifications().rows.first { it.link.conversation == Conversation.Channel(general.id) }
+            synthetic = template.copy(
+                id = "mention-without-message",
+                link = MessageLink(community.id, Conversation.Channel(general.id), null),
+                parentMessageId = null,
+            )
+            model.openMention("mention-without-message")
+            assertEquals(Route.Channel(community.id, general.id), model.navigator.top)
         } finally {
             assertTrue(host.flush(2_000u))
             pipe.close()

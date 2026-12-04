@@ -74,6 +74,27 @@ class ChatFormatTest {
     }
 
     @Test
+    fun aThreadKeepsTheFirstReplysDayDividerWhenItIsAnotherDay() {
+        val yesterday = at(2026, 9, 17, 9, 0)
+        val today = at(2026, 9, 18, 9, 0)
+        val parent = row(1, "a", yesterday)
+        assertEquals(
+            "on the parent's day the parent's divider is not repeated",
+            listOf("m-2"),
+            threadEntries(parent, listOf(row(2, "b", yesterday + 1000)), format).map { it.key },
+        )
+        val later = threadEntries(parent, listOf(row(3, "b", today)), format)
+        assertEquals(listOf("day-3", "m-3"), later.map { it.key })
+        assertEquals("Today", (later.first() as ChatEntry.Day).label)
+        assertTrue("no replies, nothing under the count", threadEntries(parent, emptyList(), format).isEmpty())
+        assertEquals(
+            "a parent not loaded yet keeps the replies' first divider",
+            listOf("day-3", "m-3"),
+            threadEntries(null, listOf(row(3, "b", today)), format).map { it.key },
+        )
+    }
+
+    @Test
     fun aDayThatComesBackGetsASeparatorWithAKeyOfItsOwn() {
         // Days D, D+1, D: out of day order, as a pending row stamped by a phone clock a day off.
         val d = at(2026, 9, 16, 12, 0)
