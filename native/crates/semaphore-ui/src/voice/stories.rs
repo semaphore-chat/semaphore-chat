@@ -166,6 +166,32 @@ fn cameras(count: usize) -> Vec<ParticipantView> {
         .collect()
 }
 
+/// A short, wide stage: a call in a window squeezed to a few hundred pixels of height. Four tiles
+/// shrink to fit it side by side; nothing scrolls.
+struct ShortStage {
+    stage: AnyView,
+}
+
+impl Render for ShortStage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(div().w_full().h(px(260.)).child(self.stage.clone()))
+    }
+}
+
+fn grid_short(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage(model(cameras(4)), window, cx);
+    cx.new(|_| ShortStage { stage }).into()
+}
+
+fn server_muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut people = cameras(4);
+    // One self-muted (the fourth) and one muted by a moderator: the red mark.
+    people[2].server_muted = true;
+    stage(model(people), window, cx)
+}
+
 fn empty(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(Vec::new());
     m.voice.status = VoiceStatus::Connecting;
@@ -674,6 +700,8 @@ fn long_names(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("voice-empty", empty),
+        Story::new("voice-grid-short", grid_short),
+        Story::new("voice-server-muted", server_muted),
         Story::new("voice-one", one),
         Story::new("voice-two", two),
         Story::new("voice-two-light", two_light),
