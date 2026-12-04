@@ -415,10 +415,13 @@ fn down_moves_focus_to_the_next_row_and_the_list_is_one_tab_stop(cx: &mut TestAp
         row_focused(&rig, cx, "mention-row-n-1"),
         "a mention row takes arrows too"
     );
-    // Tab leaves the list at once: every row but the stop is out of the Tab order.
+    // Tab from the first row leaves the list at once: the other rows are out of the Tab order, so
+    // it lands on none of them.
+    rig.with(cx, |_, window, cx| window.click("dm-row-dm-1", cx));
+    assert!(row_focused(&rig, cx, "dm-row-dm-1"));
     rig.with(cx, |_, window, cx| window.focus_next(cx));
     for id in ["dm-row-dm-1", "dm-row-dm-2", "mention-row-n-1"] {
-        assert!(!row_focused(&rig, cx, id), "{id} kept focus after Tab");
+        assert!(!row_focused(&rig, cx, id), "{id} took the Tab");
     }
 }
 

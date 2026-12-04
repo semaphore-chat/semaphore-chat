@@ -1082,6 +1082,35 @@ fn role_dates_are_written_in_the_panels_zone(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn the_group_checkbox_is_hidden_while_a_search_narrows_the_rows(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, roles_view(vec![]));
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| panel.open_edit("a", window, cx))
+    });
+    assert!(
+        rig.has(cx, "role-group-voice"),
+        "no search: the group's box is there"
+    );
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| {
+            panel.search_permissions("speak", window, cx)
+        })
+    });
+    assert!(rig.has(cx, "role-action-SPEAK"), "the matching row stays");
+    assert!(
+        !rig.has(cx, "role-group-voice"),
+        "a narrowed group has no All-of box"
+    );
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| panel.search_permissions("", window, cx))
+    });
+    assert!(
+        rig.has(cx, "role-group-voice"),
+        "and it comes back with the full list"
+    );
+}
+
 #[test]
 fn a_search_keeps_the_whole_group_behind_the_narrowed_rows() {
     let all = |id: &str, actions: &[&str]| PermissionGroup {
