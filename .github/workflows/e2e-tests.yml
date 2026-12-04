@@ -125,6 +125,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # ffprobe measures soundboard clips on upload (FileUploadService); the
+      # backend runs on the runner here, not in its image, so install it. A
+      # bounded retry, as apt-get can stall on the runner.
+      - name: Install ffmpeg
+        timeout-minutes: 8
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 150 sh -c 'sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg'; then
+              ffprobe -version | head -1; exit 0
+            fi
+            echo "ffmpeg install attempt $attempt failed or stalled; retrying"; sleep 5
+          done
+          echo "ffmpeg install failed after 3 attempts"; exit 1
+
       # Started early so the Nest compile overlaps the next few steps. The
       # order matches the compose flow: the backend boots against the empty
       # database and is healthy before migrations and the seed run.
