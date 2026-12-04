@@ -135,6 +135,13 @@ interface RoomGateway {
     suspend fun setCameraEnabled(on: Boolean)
 
     /**
+     * Settings > Voice & video, for this call and the next: the mic's processing (live, on the
+     * track there is), its volume and gate (live), its encoding (the next publish), and the
+     * camera's size (the next time it turns on). The output volume is the engine's.
+     */
+    suspend fun applySettings(settings: MediaSettings)
+
+    /**
      * Why the camera cannot be used on this device, or null: no CAMERA permission, or no camera
      * at all. The engine turns this into `MediaError.Unavailable`.
      */

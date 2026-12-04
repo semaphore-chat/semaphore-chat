@@ -115,6 +115,9 @@ class LiveKitMediaEngine(
     private var appliedVideo: Pair<List<VideoDemand>, Set<String>>? = null
 
     private val volumes = mutableMapOf<String, UInt>()
+
+    /** Settings > Voice & video: the gateway applies most of it; the output volume is ours. */
+    private var settings = MediaSettings()
     private val screenShareVolumes = mutableMapOf<String, UInt>()
 
     private var lastReport: MediaReport? = null
@@ -325,6 +328,18 @@ class LiveKitMediaEngine(
         shareGeneration++
     }
 
+    /**
+     * Settings > Voice & video changed (or was read at start). Applied to the room now, and again
+     * on every join; the output volume scales every remote voice at once.
+     */
+    fun setMediaSettings(settings: MediaSettings) {
+        launchEngine("the voice settings could not be applied") {
+            this@LiveKitMediaEngine.settings = settings.clamped()
+            gateway.applySettings(this@LiveKitMediaEngine.settings)
+            applyAudio()
+        }
+    }
+
     override fun setParticipantVolume(identity: String, percent: UInt) {
         launchEngine("the volume of $identity could not be set") {
             volumes[identity] = percent.coerceAtMost(200u)
@@ -466,9 +481,10 @@ class LiveKitMediaEngine(
      * track that arrives late gets them too.
      */
     private fun applyAudio() {
+        val output = settings.outputVolume.toDouble() / 100.0
         for (participant in gateway.snapshot().participants) {
-            val micVolume = volume(volumes[participant.identity])
-            val shareVolume = volume(screenShareVolumes[participant.identity])
+            val micVolume = volume(volumes[participant.identity]) * output
+            val shareVolume = volume(screenShareVolumes[participant.identity]) * output
             for (track in participant.audioTracks) {
                 track.setEnabled(!deafened)
                 track.setVolume(if (track.screenShareAudio) shareVolume else micVolume)
@@ -480,6 +496,7 @@ class LiveKitMediaEngine(
 
     /** Puts the mic, the deafen and the volumes back after a join or a rejoin. */
     private suspend fun restore() {
+        gateway.applySettings(settings)
         syncMic()
         applyAudio()
         appliedVideo = null

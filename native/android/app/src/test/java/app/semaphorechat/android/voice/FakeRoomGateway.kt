@@ -26,6 +26,9 @@ class FakeRoomGateway : RoomGateway {
     /** Every [setCameraEnabled] call, in order. */
     val cameras = mutableListOf<Boolean>()
 
+    /** Every [applySettings] call, in order. */
+    val settings = mutableListOf<MediaSettings>()
+
     /** Why the camera cannot be used, as [cameraUnavailable] answers; null when it can. */
     var cameraUnavailable: String? = null
 
@@ -227,6 +230,10 @@ class FakeRoomGateway : RoomGateway {
         val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
         camera.muted = !on
         emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
+    }
+
+    override suspend fun applySettings(settings: MediaSettings) {
+        this.settings += settings
     }
 
     override fun cameraUnavailable(): String? = cameraUnavailable

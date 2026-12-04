@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
+import android.net.ConnectivityManager
+import android.util.Log
 import android.util.DisplayMetrics
 import android.view.Display
 import app.semaphorechat.android.kit.voice.VideoSurface
@@ -15,6 +17,7 @@ import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
@@ -23,7 +26,11 @@ import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalAudioTrack
+import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalScreencastVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.TrackPublication
@@ -59,10 +66,20 @@ class LiveKitRoomGateway(
     private val shareNotification: () -> Pair<Int, Notification>? = { null },
 ) : RoomGateway {
     private val appContext = context.applicationContext
+
+    /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
+    private val mic = MicProcessor()
+
+    /** Settings > Voice & video, as last applied. */
+    @Volatile private var settings = MediaSettings()
+
     private val room = LiveKit.create(
         appContext,
         overrides = LiveKitOverrides(
-            audioOptions = AudioOptions(audioOutputType = AudioType.CallAudioType()),
+            audioOptions = AudioOptions(
+                audioOutputType = AudioType.CallAudioType(),
+                audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
+            ),
         ),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
@@ -116,9 +133,62 @@ class LiveKitRoomGateway(
         room.localParticipant.setMicrophoneEnabled(on)
     }
 
+    /**
+     * With data saver on and the phone on mobile data, the camera goes out at 360p and 15 fps in
+     * one layer; otherwise at the SDK's default. Turning the camera off keeps its track (muted),
+     * so a track captured at the other size is unpublished first and the SDK makes a new one.
+     */
     override suspend fun setCameraEnabled(on: Boolean) {
-        room.localParticipant.setCameraEnabled(on)
+        val local = room.localParticipant
+        if (on) {
+            val profile = CameraProfile.of(settings, metered())
+            val defaults = LocalVideoTrackOptions()
+            val capture = profile?.let { VideoCaptureParameter(it.width, it.height, it.fps) } ?: defaults.captureParams
+            local.videoTrackCaptureDefaults = defaults.copy(captureParams = capture)
+            local.videoTrackPublishDefaults = profile
+                ?.let { VideoTrackPublishDefaults(videoEncoding = VideoEncoding(it.bitrate, it.fps), simulcast = false) }
+                ?: VideoTrackPublishDefaults()
+            val existing = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+            if (existing != null && existing.options.captureParams != capture) {
+                local.unpublishTrack(existing)
+                runCatching { existing.dispose() }
+            }
+        }
+        local.setCameraEnabled(on)
     }
+
+    private fun metered(): Boolean =
+        appContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
+
+    /**
+     * The mic's processing switches go on the track there is through the SDK's `applyOptions`
+     * (WebRTC's `setAudioProcessingOptions`), live; if that fails, the mic is published again
+     * with them. Its encoding is the next publish's, as on the web and desktop.
+     */
+    override suspend fun applySettings(settings: MediaSettings) {
+        val wanted = settings.clamped()
+        this.settings = wanted
+        mic.update(wanted.inputVolume, wanted.sensitivity)
+        val local = room.localParticipant
+        val options = audioOptions(wanted)
+        local.audioTrackCaptureDefaults = options
+        local.audioTrackPublishDefaults = AudioTrackPublishDefaults(
+            audioBitrate = wanted.micPreset.bitrate,
+            dtx = wanted.micPreset.dtx,
+        )
+        val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return
+        val track = publication.track as? LocalAudioTrack ?: return
+        if (track.options == options) return
+        val applied = track.applyOptions(options)
+        if (applied.isSuccess) return
+        Log.w(TAG, "the mic's processing did not apply live; publishing it again", applied.exceptionOrNull())
+        val muted = publication.muted
+        local.unpublishTrack(track)
+        if (!muted) local.setMicrophoneEnabled(true)
+    }
+
+    /** The mic's voice level now, 0..100, or null when no audio is being captured. */
+    fun micLevel(): Float? = mic.level()
 
     override fun cameraUnavailable(): String? {
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -422,6 +492,15 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
         track.getAndSet(null)?.let(disposeTrack)
     }
 }
+
+/** The SDK's capture options for these settings; the high-pass filter and typing detection stay on. */
+internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(
+    noiseSuppression = settings.noiseSuppression,
+    echoCancellation = settings.echoCancellation,
+    autoGainControl = settings.autoGain,
+)
+
+private const val TAG = "LiveKitRoomGateway"
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT

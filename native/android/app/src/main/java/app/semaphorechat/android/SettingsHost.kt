@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,14 @@ import app.semaphorechat.android.screens.SettingsAccount
 import app.semaphorechat.android.screens.SettingsListScreen
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignOutDialog
+import app.semaphorechat.android.screens.MicQualityChoice
+import app.semaphorechat.android.screens.VoiceSettingsActions
+import app.semaphorechat.android.screens.VoiceSettingsModel
+import app.semaphorechat.android.screens.VoiceSettingsScreen
+import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.MicPreset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,8 +117,58 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
             SessionsScreen(sessions, actions, onBack = model::back)
         }
         SettingsSection.Profile -> ProfileHost(model)
+        SettingsSection.Voice -> VoiceSettingsHost(model)
     }
 }
+
+/**
+ * Settings > Voice & video, over the phone's own [VoiceSettingsStore]. The mic's level is read
+ * ten times a second while the section is shown, for the meter.
+ */
+@Composable
+private fun VoiceSettingsHost(model: AppModel) {
+    val store = model.voiceSettings
+    if (store == null) {
+        VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(), onBack = model::back)
+        return
+    }
+    val settings by store.settings.collectOnMain()
+    var level by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(store) {
+        while (isActive) {
+            level = store.level()
+            delay(METER_REFRESH_MS)
+        }
+    }
+    val actions = remember(store) {
+        VoiceSettingsActions(
+            onNoiseSuppression = store::setNoiseSuppression,
+            onEchoCancellation = store::setEchoCancellation,
+            onAutoGain = store::setAutoGain,
+            onSensitivity = store::setSensitivity,
+            onInputVolume = store::setInputVolume,
+            onOutputVolume = store::setOutputVolume,
+            onMicQuality = { store.setMicPreset(MicPreset.valueOf(it.name)) },
+            onDataSaver = store::setDataSaver,
+        )
+    }
+    VoiceSettingsScreen(voiceSettingsModel(settings, level), actions, onBack = model::back)
+}
+
+/** The stored settings and the mic's level, as the section shows them. */
+fun voiceSettingsModel(settings: MediaSettings, level: Float?) = VoiceSettingsModel(
+    noiseSuppression = settings.noiseSuppression,
+    echoCancellation = settings.echoCancellation,
+    autoGain = settings.autoGain,
+    sensitivity = settings.sensitivity,
+    inputVolume = settings.inputVolume,
+    outputVolume = settings.outputVolume,
+    micQuality = MicQualityChoice.valueOf(settings.micPreset.name),
+    dataSaver = settings.dataSaver,
+    level = level,
+)
+
+private const val METER_REFRESH_MS = 100L
 
 /** The profile section, with the system's image picker behind Change avatar and Change banner. */
 @Composable

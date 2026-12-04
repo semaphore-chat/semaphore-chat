@@ -163,6 +163,56 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun outputVolumeScalesEveryVoiceOnTopOfItsOwn() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setParticipantVolume("bob", 200u)
+        runCurrent()
+        val mic = gateway.subscribe("bob")
+        val share = gateway.subscribe("bob", screenShareAudio = true)
+        val carol = gateway.subscribe("carol")
+        runCurrent()
+
+        engine.setMediaSettings(MediaSettings(outputVolume = 50))
+        runCurrent()
+        assertEquals("live, on the tracks there are", 1.0, mic.volume, 0.0001)
+        assertEquals(0.5, share.volume, 0.0001)
+        assertEquals(0.5, carol.volume, 0.0001)
+
+        val late = gateway.subscribe("dave")
+        runCurrent()
+        assertEquals("and on a track that comes later", 0.5, late.volume, 0.0001)
+
+        engine.setMediaSettings(MediaSettings(outputVolume = 400))
+        runCurrent()
+        assertEquals("clamped to 200%", 4.0, mic.volume, 0.0001)
+    }
+
+    @Test
+    fun settingsReachTheRoomAtOnceAndOnEveryJoin() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        val chosen = MediaSettings(noiseSuppression = false, sensitivity = 20, micPreset = MicPreset.Music)
+        engine.setMediaSettings(chosen)
+        runCurrent()
+        assertEquals("before any call", listOf(chosen), gateway.settings)
+
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+        assertEquals("again at the join, before the mic is published", listOf(chosen, chosen), gateway.settings)
+
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("and at a rejoin", chosen, gateway.settings.last())
+        assertTrue(gateway.settings.size >= 3)
+    }
+
+    @Test
     fun reportsCarryCallNumberAndSelfFirst() = runTest {
         val gateway = FakeRoomGateway()
         gateway.addParticipant("bob", "Bob")

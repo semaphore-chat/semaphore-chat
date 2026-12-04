@@ -121,6 +121,70 @@ class DeviceVoiceTest {
         listOf("core", "secrets", "last-community").forEach {
             File(context.noBackupFilesDir, it).deleteRecursively()
         }
+        // Settings > Voice & video is a device preference that outlives sessions: every test
+        // starts from the defaults.
+        context.getSharedPreferences(PrefsVoiceSettingsStorage.FILE, Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    /**
+     * Settings > Voice & video reaches the published mic while the call runs: turning noise
+     * suppression and auto gain off changes the features LiveKit lists for our MICROPHONE track,
+     * without leaving the call. Whether that happened on the same track (the SDK's live
+     * `applyOptions`) or a republished one (the fallback) is logged under [TAG].
+     */
+    @Test
+    fun processingSwitchesReachTheMicLive() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            val before = awaitPublishedMic()
+            val features = audioFeatures(before)
+            Log.i(TAG, "mic before: sid=${before.optString("sid")} features=$features")
+            assertTrue("the default mic has noise suppression on: $features", "TF_NOISE_SUPPRESSION" in features)
+            assertTrue("and auto gain on: $features", "TF_AUTO_GAIN_CONTROL" in features)
+
+            val settings = checkNotNull(session.model.voiceSettings)
+            settings.setNoiseSuppression(false)
+            settings.setAutoGain(false)
+
+            val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var after: JSONObject? = null
+            while (System.currentTimeMillis() < deadline) {
+                val track = LiveKitAdmin.micTrack(waitForServerParticipant(identity))
+                if (track != null && audioFeatures(track).let { "TF_NOISE_SUPPRESSION" !in it && "TF_AUTO_GAIN_CONTROL" !in it }) {
+                    after = track
+                    break
+                }
+                Thread.sleep(250)
+            }
+            assertNotNull(
+                "LiveKit lists our mic without noise suppression and auto gain. Room: ${liveKit.describe(room)}; " +
+                    "features now: ${LiveKitAdmin.micTrack(waitForServerParticipant(identity))?.let(::audioFeatures)}; " +
+                    "engine errors: ${engineErrors()}",
+                after,
+            )
+            val live = after!!.optString("sid") == before.optString("sid")
+            Log.i(TAG, "mic after: sid=${after.optString("sid")} features=${audioFeatures(after)} live=$live")
+            assertTrue("echo cancellation stays on", "TF_ECHO_CANCELLATION" in audioFeatures(after))
+            assertEquals("still in the call", VoiceStatus.CONNECTED, core.voice().status)
+        } finally {
+            SemaphoreHost.current()?.model?.voiceSettings?.let {
+                it.setNoiseSuppression(true)
+                it.setAutoGain(true)
+            }
+            leaveAndClose(scenario)
+        }
+    }
+
+    /** The audio features LiveKit lists for a track (proto or JSON names). */
+    private fun audioFeatures(track: JSONObject): Set<String> {
+        val array = track.optJSONArray("audioFeatures") ?: track.optJSONArray("audio_features") ?: return emptySet()
+        return (0 until array.length()).map { array.get(it).toString() }.toSet()
     }
 
     @Test

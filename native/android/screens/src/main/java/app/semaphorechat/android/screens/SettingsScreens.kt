@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -65,6 +66,7 @@ import app.semaphorechat.android.kit.RadioGroup
 import app.semaphorechat.android.kit.RadioOption
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
+import app.semaphorechat.android.kit.Slider
 import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Text
@@ -196,6 +198,7 @@ fun SettingsListScreen(
 private fun SettingsSection.icon() = when (this) {
     SettingsSection.Profile -> Icons.User
     SettingsSection.Notifications -> Icons.Bell
+    SettingsSection.Voice -> Icons.Mic
     SettingsSection.Appearance -> Icons.Eye
     SettingsSection.Sessions -> Icons.Shield
 }
@@ -339,6 +342,145 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
 }
 
 private const val TIME_LENGTH = 5
+
+// ----- voice & video -------------------------------------------------------------------------------
+
+/** Test tags of the voice section, for the tests. */
+object VoiceSettingsTags {
+    const val METER = "voice-mic-meter"
+    const val ECHO_WARNING = "voice-echo-warning"
+}
+
+/**
+ * Settings > Voice & video on a phone, each change applied as you go (Discord's mobile voice
+ * settings): processing, input sensitivity with the mic's level, the two volumes, the mic's
+ * quality and the camera's data saver.
+ */
+@Composable
+fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Voice.title, onBack) {
+        SettingsGroup(VoiceSettingsText.PROCESSING) {
+            Switch(
+                checked = model.noiseSuppression,
+                onCheckedChange = actions.onNoiseSuppression,
+                label = VoiceSettingsText.NOISE,
+                description = VoiceSettingsText.NOISE_DESCRIPTION,
+            )
+            Switch(
+                checked = model.echoCancellation,
+                onCheckedChange = actions.onEchoCancellation,
+                label = VoiceSettingsText.ECHO,
+                description = VoiceSettingsText.ECHO_DESCRIPTION,
+            )
+            if (!model.echoCancellation) {
+                Alert(
+                    AlertSeverity.Warning,
+                    VoiceSettingsText.ECHO_OFF_WARNING,
+                    modifier = Modifier.testTag(VoiceSettingsTags.ECHO_WARNING),
+                    announce = false,
+                )
+            }
+            Switch(
+                checked = model.autoGain,
+                onCheckedChange = actions.onAutoGain,
+                label = VoiceSettingsText.AUTO_GAIN,
+                description = VoiceSettingsText.AUTO_GAIN_DESCRIPTION,
+            )
+        }
+        SettingsGroup(VoiceSettingsText.SENSITIVITY) {
+            Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            Slider(
+                label = VoiceSettingsText.THRESHOLD,
+                value = model.sensitivity.toFloat(),
+                onValueChange = { actions.onSensitivity(Math.round(it)) },
+                formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
+            )
+            MicMeter(model)
+        }
+        SettingsGroup(VoiceSettingsText.VOLUME) {
+            Slider(
+                label = VoiceSettingsText.INPUT_VOLUME,
+                value = model.inputVolume.toFloat(),
+                onValueChange = { actions.onInputVolume(Math.round(it)) },
+                max = 200f,
+                formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+            )
+            Slider(
+                label = VoiceSettingsText.OUTPUT_VOLUME,
+                value = model.outputVolume.toFloat(),
+                onValueChange = { actions.onOutputVolume(Math.round(it)) },
+                max = 200f,
+                formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+            )
+        }
+        SettingsGroup(VoiceSettingsText.QUALITY) {
+            RadioGroup(
+                label = VoiceSettingsText.QUALITY,
+                labelHidden = true,
+                value = model.micQuality.name,
+                onValueChange = { actions.onMicQuality(MicQualityChoice.valueOf(it)) },
+                options = MicQualityChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+            )
+            Text(VoiceSettingsText.QUALITY_NOTE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        SettingsGroup(VoiceSettingsText.VIDEO) {
+            Switch(
+                checked = model.dataSaver,
+                onCheckedChange = actions.onDataSaver,
+                label = VoiceSettingsText.DATA_SAVER,
+                description = VoiceSettingsText.DATA_SAVER_DESCRIPTION,
+            )
+        }
+    }
+}
+
+/**
+ * The mic's level against the sensitivity, as the web's meter: the bar fills with the level, a
+ * mark stands at the threshold, and the bar is green while the mic would send. Outside a call
+ * there is no level, and a line says so.
+ */
+@Composable
+private fun MicMeter(model: VoiceSettingsModel) {
+    val level = model.level
+    if (level == null) {
+        Text(VoiceSettingsText.NO_LEVEL, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.testTag(VoiceSettingsTags.METER))
+        return
+    }
+    val palette = Kit.palette
+    val shown = Math.round(level.coerceIn(0f, 100f))
+    val sending = model.transmitting
+    Column(
+        modifier = Modifier.testTag(VoiceSettingsTags.METER).clearAndSetSemantics {
+            contentDescription = VoiceSettingsText.level(shown) + ", " + if (sending) VoiceSettingsText.SENDING else VoiceSettingsText.GATED
+        },
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+    ) {
+        Box(Modifier.fillMaxWidth().height(METER_HEIGHT).clip(CircleShape).background(palette.hairline)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(shown / 100f)
+                    .height(METER_HEIGHT)
+                    .clip(CircleShape)
+                    .background(if (sending) palette.positive else palette.textDim),
+            )
+            if (model.sensitivity > 0) {
+                Row(Modifier.fillMaxWidth()) {
+                    if (model.sensitivity < 100) Box(Modifier.weight(model.sensitivity.toFloat()))
+                    Box(Modifier.size(width = METER_MARK, height = METER_HEIGHT).background(palette.text))
+                    if (model.sensitivity < 100) Box(Modifier.weight((100 - model.sensitivity).toFloat()))
+                }
+            }
+        }
+        Text(
+            if (sending) VoiceSettingsText.SENDING else VoiceSettingsText.GATED,
+            variant = TextVariant.Meta,
+            tone = TextTone.Secondary,
+        )
+    }
+}
+
+private val METER_HEIGHT = Tokens.Space.Sm
+private val METER_MARK = Tokens.Space.TwoXs
 
 // ----- appearance ----------------------------------------------------------------------------------
 

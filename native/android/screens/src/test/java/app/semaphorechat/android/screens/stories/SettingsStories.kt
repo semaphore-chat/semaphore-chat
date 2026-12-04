@@ -35,6 +35,10 @@ import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SignOutDialog
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.SoundChoice
+import app.semaphorechat.android.screens.MicQualityChoice
+import app.semaphorechat.android.screens.VoiceSettingsActions
+import app.semaphorechat.android.screens.VoiceSettingsModel
+import app.semaphorechat.android.screens.VoiceSettingsScreen
 
 private val none: () -> Unit = {}
 private val ACCOUNT = SettingsAccount("u-me", "Alex Rivera", "alex")
@@ -58,6 +62,9 @@ private val DIRTY = NotificationsForm(
 
 @Composable
 private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, AppearanceActions(), none)
+
+@Composable
+private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
 
 private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
     SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
@@ -133,6 +140,26 @@ val SETTINGS_STORIES: List<Story> = listOf(
                 NotificationsForm(
                     NotificationValues(enabled = false, dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
                 ),
+            ),
+        )
+    },
+
+    Story("settings-voice") { Voice(VoiceSettingsModel()) },
+    Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f)) },
+    Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
+    Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f)) },
+    Story("settings-voice-changed") {
+        Voice(
+            VoiceSettingsModel(
+                noiseSuppression = false,
+                echoCancellation = false,
+                autoGain = false,
+                sensitivity = 100,
+                inputVolume = 200,
+                outputVolume = 0,
+                micQuality = MicQualityChoice.Music,
+                dataSaver = true,
+                level = 100f,
             ),
         )
     },
