@@ -229,6 +229,19 @@ class CoreStore(
         }
     }
 
+    /**
+     * A thread's composer, with the draft left in it. Its community gives mention suggestions;
+     * there is no channel of its own to gate posting (the thread is its channel's).
+     */
+    fun threadComposer(parentMessageId: String, communityId: String?): ComposerStore {
+        val conversation = Conversation.Thread(parentMessageId)
+        return synchronized(composers) {
+            composers.getOrPut(conversation) {
+                ComposerStore(conversation, communityId, null, core, scope, onEditFailed = editFailed(conversation))
+            }
+        }
+    }
+
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
     fun watchInbox() {
         if (inbox.watch()) refresh()

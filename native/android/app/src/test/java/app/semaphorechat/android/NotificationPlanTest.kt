@@ -21,7 +21,7 @@ import uniffi.semaphore.OsNotification
 
 /** [NotificationPlan] and [TapExtras]: plain functions over core's [OsNotification]. */
 class NotificationPlanTest {
-    // Core's ids are UUIDs, and [TapExtras.linkOf] accepts only that shape.
+    // Core's ids are UUIDs, and [TapExtras.tapOf] accepts only that shape.
     private val community = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d01"
     private val channel = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d02"
     private val dm = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d03"
@@ -111,14 +111,18 @@ class NotificationPlanTest {
         )
         links.forEach { link ->
             val extras = TapExtras.of(link, parentMessageId = null)
-            assertEquals(link, TapExtras.linkOf { extras[it] })
+            assertEquals(NotificationTap(link, null), TapExtras.tapOf { extras[it] })
         }
         val reply = NotificationPlan.of(channelNotification(parentId = parent)).extras
         assertEquals(parent, reply[TapExtras.PARENT])
-        assertEquals(MessageLink(community, Conversation.Channel(channel), message), TapExtras.linkOf { reply[it] })
+        // A thread reply's tap carries the thread, which the link alone (its channel's) cannot.
+        assertEquals(
+            NotificationTap(MessageLink(community, Conversation.Channel(channel), message), parent),
+            TapExtras.tapOf { reply[it] },
+        )
         // Not a tap's extras: no link.
-        assertNull(TapExtras.linkOf { null })
-        assertNull(TapExtras.linkOf { mapOf(TapExtras.ID to "x", TapExtras.KIND to "other")[it] })
+        assertNull(TapExtras.tapOf { null })
+        assertNull(TapExtras.tapOf { mapOf(TapExtras.ID to "x", TapExtras.KIND to "other")[it] })
     }
 
     @Test
@@ -127,15 +131,15 @@ class NotificationPlanTest {
         // The activity is exported: another app may start it with extras of its own shape.
         listOf(TapExtras.COMMUNITY, TapExtras.ID, TapExtras.MESSAGE).forEach { key ->
             val tampered = extras + (key to "../../etc/passwd")
-            assertNull("$key", TapExtras.linkOf { tampered[it] })
+            assertNull("$key", TapExtras.tapOf { tampered[it] })
         }
         val reply = NotificationPlan.of(channelNotification(parentId = parent)).extras
-        assertNull(TapExtras.linkOf { (reply + (TapExtras.PARENT to "p9"))[it] })
+        assertNull(TapExtras.tapOf { (reply + (TapExtras.PARENT to "p9"))[it] })
         // A missing optional id stays a tap.
         val minimal = extras - TapExtras.MESSAGE - TapExtras.COMMUNITY
         assertEquals(
-            MessageLink(null, Conversation.Channel(channel), null),
-            TapExtras.linkOf { minimal[it] },
+            NotificationTap(MessageLink(null, Conversation.Channel(channel), null), null),
+            TapExtras.tapOf { minimal[it] },
         )
     }
 }

@@ -56,6 +56,7 @@ class MessageActionsSheetTest {
         val deleted = mutableListOf<String>()
         val pinned = mutableListOf<String>()
         val people = mutableListOf<Pair<String, String?>>()
+        val threads = mutableListOf<String?>()
         var cannotReact = 0
     }
 
@@ -73,6 +74,7 @@ class MessageActionsSheetTest {
                             onDelete = { calls.deleted += it },
                             onPin = { calls.pinned += it },
                             onShowPeople = { id, first -> calls.people += id to first },
+                            onOpenThread = { calls.threads += it.id },
                             onCannotReact = { calls.cannotReact++ },
                         ),
                         emoji = if (more) storyEmojiData() else null,
@@ -107,6 +109,16 @@ class MessageActionsSheetTest {
         rule.runOnUiThread { open.action() }
         rule.waitForIdle()
         rule.onNodeWithText("Message from Ann").assertExists()
+    }
+
+    @Test
+    fun replyInThreadOpensTheMessagesThread() {
+        val calls = Calls()
+        show(ready(message(1, "hello there", mine = false)), calls)
+        rule.onNodeWithText("hello there").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.REPLY_IN_THREAD).performClick()
+        assertEquals(listOf("m1"), calls.threads)
+        rule.onNodeWithText(MessageActionText.REPLY_IN_THREAD).assertDoesNotExist()
     }
 
     @Test

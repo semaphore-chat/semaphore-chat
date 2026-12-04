@@ -230,6 +230,12 @@ class ChatActions(
     val onCancelMode: () -> Unit = {},
     /** An edit ended because its message is no longer in the list: the chat says so. */
     val onEditEnded: () -> Unit = {},
+    /** A message's thread: "N replies" and "Reply in thread" open it. */
+    val onOpenThread: (ChatMessage) -> Unit = {},
+    /** The thread header's Follow/Unfollow. */
+    val onFollowThread: () -> Unit = {},
+    /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
+    val onFocusShown: () -> Unit = {},
 )
 
 /**
@@ -332,7 +338,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it }
+                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it.key }
                     }
                 }
             }
@@ -371,6 +377,7 @@ fun ChatScreen(
         },
         actions,
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
+        onReplyInThread = { message -> actions.onOpenThread(message) },
     )
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
@@ -383,7 +390,7 @@ fun ChatScreen(
  * already has is taken back) and closes the sheet, as Discord does.
  */
 @Composable
-private fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClose: () -> Unit, actions: ChatActions) {
+internal fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClose: () -> Unit, actions: ChatActions) {
     Sheet(open = emoji != null && message?.id != null, onClose = onClose, title = EmojiPickerText.ADD_REACTION) {
         val id = message?.id
         if (emoji == null || id == null) return@Sheet
@@ -401,7 +408,7 @@ private fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClos
 
 /** What to attach: photos and videos through the photo picker, or any file. */
 @Composable
-private fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatActions) {
+internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatActions) {
     Sheet(open = open, onClose = onClose, title = ChatText.ATTACH_TITLE) {
         ListRow(ChatText.ATTACH_MEDIA, leading = { Icon(Icons.Image, size = IconSize.Md) }, onClick = {
             onClose()
@@ -415,7 +422,7 @@ private fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatActions
 }
 
 @Composable
-private fun ComposerArea(
+internal fun ComposerArea(
     channel: String,
     draft: TextFieldValue,
     composer: ComposerModel,
@@ -425,6 +432,8 @@ private fun ComposerArea(
     emoji: EmojiData?,
     emojiOpen: Boolean,
     onEmojiOpenChange: (Boolean) -> Unit,
+    /** The field's placeholder, when it isn't the channel's. */
+    placeholder: String? = null,
     onSend: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -557,7 +566,11 @@ private fun ComposerArea(
                 ComposerField(
                     value = draft,
                     onValueChange = actions.onDraftChange,
-                    placeholder = if (mode is ComposerMode.Editing) ComposerText.EDIT_PLACEHOLDER else ComposerText.placeholder(channel),
+                    placeholder = when {
+                        mode is ComposerMode.Editing -> ComposerText.EDIT_PLACEHOLDER
+                        placeholder != null -> placeholder
+                        else -> ComposerText.placeholder(channel)
+                    },
                     // The keyboard is up when it takes room at the bottom (`isImeVisible` reads true
                     // where no insets are dispatched at all, as under Robolectric).
                     maxLines = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) ComposerCaps.KEYBOARD_ROWS else ComposerCaps.PHONE_ROWS,
@@ -658,7 +671,7 @@ private fun DmCallButtons(call: DmCallModel, actions: ChatActions) {
 }
 
 @Composable
-private fun ConnectionLine(connection: ChatConnection) {
+internal fun ConnectionLine(connection: ChatConnection) {
     val text = when (connection) {
         ChatConnection.Live -> return
         ChatConnection.Reconnecting -> ChatText.RECONNECTING
@@ -676,7 +689,7 @@ private fun ConnectionLine(connection: ChatConnection) {
 }
 
 @Composable
-private fun LoadingRows() {
+internal fun LoadingRows() {
     Column(
         Modifier.fillMaxSize().padding(Tokens.Space.Md),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
@@ -692,7 +705,7 @@ private fun LoadingRows() {
 }
 
 @Composable
-private fun StateMessage(title: String, line: String?, action: (@Composable () -> Unit)? = null) {
+internal fun StateMessage(title: String, line: String?, action: (@Composable () -> Unit)? = null) {
     Column(
         Modifier.fillMaxSize().padding(Tokens.Space.Lg),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.Bottom),
@@ -710,7 +723,7 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
-    onMessageActions: (Long) -> Unit,
+    onMessageActions: (ChatMessage) -> Unit,
 ) {
     val entries = remember(chat.messages, format) { chatEntries(chat.messages, format).asReversed() }
     val scope = rememberCoroutineScope()
@@ -721,6 +734,15 @@ private fun ChatList(
     LaunchedEffect(newest) {
         // A new row below one the reader was at: follow it. Scrolled up, the row they read stays put.
         if (pinned && chat.atLiveEdge) listState.scrollToItem(0)
+    }
+    // A mention's or a thread parent's message: shown where it is.
+    LaunchedEffect(chat.focusKey, entries) {
+        val focus = chat.focusKey ?: return@LaunchedEffect
+        val index = entries.indexOfFirst { it.key == "m-$focus" }
+        if (index >= 0) {
+            listState.scrollToItem(index)
+            actions.onFocusShown()
+        }
     }
 
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
@@ -777,7 +799,15 @@ private fun ChatList(
 }
 
 @Composable
-private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: ChatActions, rights: MessageRights, onMessageActions: (Long) -> Unit) {
+internal fun MessageItem(
+    entry: ChatEntry.Message,
+    format: ChatFormat,
+    actions: ChatActions,
+    rights: MessageRights,
+    onMessageActions: (ChatMessage) -> Unit,
+    /** Inside a thread: no "N replies" link (the thread's own count is the divider) and no nested thread. */
+    inThread: Boolean = false,
+) {
     val message = entry.message
     MessageRow(
         author = message.author,
@@ -794,7 +824,7 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
             is MessageState.Failed -> RowState.Failed(state.reason, state.retrying)
         },
         quote = message.replyTo?.let { MessageQuoteItem(it.author, it.text, it.deleted) },
-        replyCount = message.replyCount,
+        replyCount = if (inThread) 0 else message.replyCount,
         extras = message.extras,
         attachments = if (message.attachments.isEmpty() && message.uploads.isEmpty()) null else {
             { Attachments(message, actions) }
@@ -825,13 +855,14 @@ private fun MessageItem(entry: ChatEntry.Message, format: ChatFormat, actions: C
         },
         // Only a message with something to offer long-presses to actions; TalkBack gets no custom
         // action for one without.
-        onLongPress = messageActions(message, rights)?.let { { onMessageActions(message.key) } },
+        onLongPress = messageActions(message, rights)?.let { { onMessageActions(message) } },
+        onOpenThread = message.id?.takeIf { !inThread && message.replyCount > 0 && !message.removed }?.let { { actions.onOpenThread(message) } },
     )
 }
 
 /** Why the last reaction, delete or pin failed: a polite line above the composer, with Dismiss. */
 @Composable
-private fun ActionProblem(text: String, onDismiss: () -> Unit) {
+internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md).semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,

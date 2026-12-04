@@ -31,6 +31,7 @@ import app.semaphorechat.android.screens.ReactionModel
 import app.semaphorechat.android.screens.ReactionPeopleGroup
 import app.semaphorechat.android.screens.ReactionPeopleModel
 import app.semaphorechat.android.screens.ReactionPerson
+import app.semaphorechat.android.screens.ThreadHeaderModel
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,7 @@ import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.EmojiHit
 import uniffi.semaphore.ListOp
+import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.ReactionView
@@ -313,6 +315,10 @@ class ConversationStore(
     private var typingCheck: Job? = null
     /** Failed sends whose Retry is running: drawn busy. */
     private val retrying = HashSet<String>()
+    /** The message the list should show and scroll to (a mention's, a thread reply's), by id. */
+    private var wanted: String? = null
+    /** A thread's Follow/Unfollow is on its way to the server. */
+    private var followingBusy = false
     /** Reactions whose toggle is on its way ("messageId|key"): drawn busy, taps ignored. */
     private val reacting = HashSet<String>()
     /** The message whose "who reacted" is open, and the reaction whose group comes first. */
@@ -397,15 +403,16 @@ class ConversationStore(
 
     /** Opens the conversation (core sends its rows as a reset), or opens it again on return. */
     fun open() {
-        synchronized(lock) {
+        val target = synchronized(lock) {
             if (opening) return
             opening = true
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
+            wanted?.takeIf { id -> rows.none { it.id == id } }
         }
         scope.launch {
             val failure = try {
-                core.openConversation(conversation)
+                if (target != null) core.openConversationAt(conversation, target) else core.openConversation(conversation)
                 null
             } catch (error: CoreException) {
                 errorText("", error.message.orEmpty())
@@ -417,6 +424,87 @@ class ConversationStore(
                         failure == null || rows.isNotEmpty() -> ChatFace.Ready
                         else -> ChatFace.Failed(failure)
                     }
+                    publish()
+                }
+            }
+        }
+    }
+
+    /**
+     * The list should show [messageId]: a mention's message, or the reply a thread notification
+     * named. Rows that are already loaded scroll there; one outside them is read around it (a
+     * channel's window), and a thread reads its replies whole.
+     */
+    fun focus(messageId: String) {
+        val fetch = synchronized(lock) {
+            wanted = messageId
+            val held = rows.any { it.id == messageId }
+            publish()
+            !held && !opening
+        }
+        if (fetch) openAround(messageId)
+    }
+
+    /** The list scrolled to [wanted]: it need not be scrolled to again. */
+    fun clearFocus() = synchronized(lock) {
+        wanted = null
+        publish()
+    }
+
+    /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
+    private fun openAround(messageId: String) {
+        synchronized(lock) {
+            if (opening) return
+            opening = true
+            if (face is ChatFace.Failed) face = ChatFace.Loading
+            publish()
+        }
+        scope.launch {
+            val failure = try {
+                core.openConversationAt(conversation, messageId)
+                null
+            } catch (error: CoreException) {
+                errorText("", error.message.orEmpty())
+            }
+            onCollector {
+                synchronized(lock) {
+                    opening = false
+                    face = when {
+                        failure == null || rows.isNotEmpty() -> ChatFace.Ready
+                        else -> ChatFace.Failed(failure)
+                    }
+                    publish()
+                }
+            }
+        }
+    }
+
+    /**
+     * A thread's Follow/Unfollow. Core shows it at once and puts it back if the server refuses;
+     * either way the header reads core's `thread_info` again afterwards.
+     */
+    fun toggleFollow() {
+        val parent = (conversation as? Conversation.Thread)?.parentMessageId ?: return
+        val following = synchronized(lock) {
+            if (followingBusy) return
+            followingBusy = true
+            publish()
+            stateFlow.value.thread?.following ?: false
+        }
+        scope.launch {
+            var failed = false
+            try {
+                core.setThreadSubscribed(parent, !following)
+            } catch (_: CoreException) {
+                failed = true
+            } catch (_: Exception) {
+                // A UniFFI internal failure is not a CoreException: the toggle must not stay busy.
+                failed = true
+            }
+            onCollector {
+                synchronized(lock) {
+                    followingBusy = false
+                    if (failed) actionProblem = MessageActionText.COULDNT_FOLLOW
                     publish()
                 }
             }
@@ -644,6 +732,21 @@ class ConversationStore(
         return label
     }
 
+    /** A thread's header, read from core; null outside a thread. Under [lock]. */
+    private fun readThread(): ThreadHeaderModel? {
+        val parent = (conversation as? Conversation.Thread)?.parentMessageId ?: return null
+        val info = runCatching { core.threadInfo(parent) }.getOrNull()
+            ?: return ThreadHeaderModel(loading = false, failed = SERVER_ERROR_FALLBACK)
+        val failed = (info.state as? LoadState.Failed)?.let { errorText(it.error.code, it.error.message) }
+        return ThreadHeaderModel(
+            following = info.subscribed,
+            replyCount = info.replyCount.toInt(),
+            loading = info.state == LoadState.Loading,
+            failed = failed,
+            toggling = followingBusy,
+        )
+    }
+
     /** What the reader may do to others' messages here, read from core. Under [lock]. */
     private fun readRights(): MessageRights = when (conversation) {
         is Conversation.DirectMessage -> MessageRights(inDm = true)
@@ -713,6 +816,8 @@ class ConversationStore(
             rights = cachedRights ?: readRights().also { cachedRights = it },
             people = readPeople(),
             actionProblem = actionProblem,
+            thread = readThread(),
+            focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.
         if (typingNames.isNotEmpty() && typingCheck?.isActive != true) {

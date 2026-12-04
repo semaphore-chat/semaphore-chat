@@ -126,7 +126,10 @@ class AppModel(
     private val linkLock = Any()
 
     /** A notification tapped before the session was signed in: opened once it is. */
-    private var pendingLink: MessageLink? = null
+    private var pendingLink: PendingTap? = null
+
+    /** A tap's link, and the thread's parent when it was a thread reply. */
+    private data class PendingTap(val link: MessageLink, val parentMessageId: String?)
 
     /** A ring's notification (or its Answer) tapped before the session was signed in. */
     private var pendingCall: CallTap? = null
@@ -366,7 +369,7 @@ class AppModel(
                     pendingCall = null
                     pendingLink.also { pendingLink = null }
                 }
-                tapped?.let(::go)
+                tapped?.let { go(it.link, it.parentMessageId) }
                 call?.let(::goCall)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
                 // still going.
@@ -528,14 +531,70 @@ class AppModel(
     }
 
     /**
-     * A mention row: marked read, then its channel over the inbox, so Back returns to the list (as
-     * Discord's inbox). A mention that names no channel stays on the inbox.
+     * A mention row: marked read, then its message over the inbox, so Back returns to the list (as
+     * Discord's inbox): the channel, scrolled to the message, or its thread when the mention was a
+     * reply in one. A mention that names no channel stays on the inbox.
      */
     fun openMention(id: String) {
-        val link = store.inbox.openMention(id) ?: return
-        val channel = link.conversation as? Conversation.Channel ?: return
-        val community = link.communityId ?: return
-        navigator.push(Route.Channel(community, channel.id))
+        val row = store.inbox.openMention(id) ?: return
+        val link = row.link
+        val parent = row.parentMessageId ?: (link.conversation as? Conversation.Thread)?.parentMessageId
+        when (val conversation = link.conversation) {
+            is Conversation.Channel -> {
+                val community = link.communityId ?: return
+                chat(conversation.id, community).focus(parent ?: link.messageId ?: return)
+                navigator.push(Route.Channel(community, conversation.id))
+                if (parent != null) {
+                    threadChat(parent).focus(link.messageId ?: parent)
+                    navigator.push(Route.Thread(parent, community, conversation.id))
+                }
+            }
+            is Conversation.DirectMessage -> {
+                store.watchInbox()
+                dmChat(conversation.id).focus(parent ?: link.messageId ?: return)
+                openDm(conversation.id)
+                if (parent != null) {
+                    threadChat(parent).focus(link.messageId ?: parent)
+                    navigator.push(Route.Thread(parent, dmId = conversation.id))
+                }
+            }
+            is Conversation.Thread -> {
+                threadChat(conversation.parentMessageId).focus(link.messageId ?: conversation.parentMessageId)
+                navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
+            }
+        }
+    }
+
+    /** A thread's list, kept as a conversation's is. */
+    fun threadChat(parentMessageId: String): ConversationStore = store.conversation(Conversation.Thread(parentMessageId))
+
+    /** A thread's composer, with its unsent draft; [communityId] gives its mention suggestions. */
+    fun threadComposer(parentMessageId: String, communityId: String?): ComposerStore = store.threadComposer(parentMessageId, communityId)
+
+    /**
+     * A message's thread, over its channel: the channel shows the parent (opened at it when the
+     * list doesn't have it), and Back returns there. [messageId] is the tapped reply, for a
+     * mention's jump; null opens at the parent.
+     */
+    fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
+        chat(channelId, communityId).focus(parentMessageId)
+        val top = navigator.top
+        if (top !is Route.Channel || top.communityId != communityId || top.channelId != channelId) {
+            navigator.reset(Route.Community(communityId))
+            server?.let { lastCommunity.set(it, communityId) }
+            navigator.push(Route.Channel(communityId, channelId))
+        }
+        if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId).focus(messageId)
+        navigator.push(Route.Thread(parentMessageId, communityId, channelId))
+    }
+
+    /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */
+    fun openThreadInDm(dmId: String, parentMessageId: String, messageId: String? = null) {
+        store.watchInbox()
+        dmChat(dmId).focus(parentMessageId)
+        openDm(dmId)
+        if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId).focus(messageId)
+        navigator.push(Route.Thread(parentMessageId, dmId = dmId))
     }
 
     /** A conversation's chat: its list, kept as a channel's is. */
@@ -577,16 +636,16 @@ class AppModel(
 
     /**
      * A tapped notification: its channel, over its community's home (Back goes there). A DM opens
-     * its conversation over the inbox; a thread reply's link is its channel. A tap that
-     * started the app waits for the restore it started — and only that one: signed out, or on the
-     * sign-in screen, there is no session for it (it is a notification of an ended one).
+     * its conversation over the inbox; a thread reply opens its thread ([parentMessageId]). A tap
+     * that started the app waits for the restore it started — and only that one: signed out, or on
+     * the sign-in screen, there is no session for it (it is a notification of an ended one).
      */
-    fun openLink(link: MessageLink) {
+    fun openLink(link: MessageLink, parentMessageId: String? = null) {
         val now = synchronized(linkLock) {
-            if (!wasSignedIn && startState.value is StartState.Restoring) pendingLink = link
+            if (!wasSignedIn && startState.value is StartState.Restoring) pendingLink = PendingTap(link, parentMessageId)
             wasSignedIn
         }
-        if (now) go(link)
+        if (now) go(link, parentMessageId)
     }
 
     private fun dropPendingLink() = synchronized(linkLock) {
@@ -594,15 +653,32 @@ class AppModel(
         pendingCall = null
     }
 
-    private fun go(link: MessageLink) {
-        (link.conversation as? Conversation.DirectMessage)?.let { dm ->
+    private fun go(link: MessageLink, parentMessageId: String? = null) {
+        val conversation = link.conversation
+        if (parentMessageId != null) {
+            when (conversation) {
+                is Conversation.Channel -> link.communityId?.let { openThread(it, conversation.id, parentMessageId, link.messageId) }
+                is Conversation.DirectMessage -> openThreadInDm(conversation.id, parentMessageId, link.messageId)
+                is Conversation.Thread -> {
+                    navigator.reset(Route.Community(link.communityId))
+                    navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
+                }
+            }
+            return
+        }
+        if (conversation is Conversation.Thread) {
+            navigator.reset(Route.Community(link.communityId))
+            navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
+            return
+        }
+        (conversation as? Conversation.DirectMessage)?.let { dm ->
             // A conversation the loaded inbox no longer lists was left elsewhere: the tap goes to
             // the inbox, not a chat that cannot load. Before the list has loaded, open it as asked.
             val listed = (store.inbox.state.value.dms as? Load.Ready)?.value
             if (listed != null && listed.none { it.id == dm.id }) openInbox() else openDm(dm.id)
             return
         }
-        val channel = link.conversation as? Conversation.Channel
+        val channel = conversation as? Conversation.Channel
         val community = link.communityId
         if (channel == null || community == null) {
             if (navigator.top !is Route.Community) navigator.reset(Route.Community(navigator.community))

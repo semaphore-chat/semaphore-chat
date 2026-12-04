@@ -80,6 +80,9 @@ object NotifyText {
         "Install a UnifiedPush distributor such as ntfy to receive notifications without this connection."
 }
 
+/** A notification tap: what it opens, and the thread when the notification was a thread reply. */
+data class NotificationTap(val link: MessageLink, val parentMessageId: String?)
+
 /**
  * A notification tap's extras: the [MessageLink] (and the thread, for a reply) as plain strings,
  * so the immutable `PendingIntent` carries no parcelable of ours.
@@ -110,11 +113,11 @@ object TapExtras {
     }
 
     /**
-     * The link back out of [of]'s extras, or null when they aren't a tap's. Every id present must
+     * The tap back out of [of]'s extras, or null when they aren't a tap's. Every id present must
      * be a UUID: the app's activity is exported, so an intent another app starts it with could
      * carry any extras, and an id goes on into a route, the last-community file and a request.
      */
-    fun linkOf(get: (String) -> String?): MessageLink? {
+    fun tapOf(get: (String) -> String?): NotificationTap? {
         val community = get(COMMUNITY)
         val message = get(MESSAGE)
         val parent = get(PARENT)
@@ -126,12 +129,12 @@ object TapExtras {
             THREAD -> Conversation.Thread(id)
             else -> return null
         }
-        return MessageLink(communityId = community, conversation = conversation, messageId = message)
+        return NotificationTap(MessageLink(communityId = community, conversation = conversation, messageId = message), parent)
     }
 
     fun put(intent: Intent, extras: Map<String, String>): Intent = intent.apply { extras.forEach { (k, v) -> putExtra(k, v) } }
 
-    fun linkOf(extras: Bundle?): MessageLink? = extras?.let { bundle -> linkOf { bundle.getString(it) } }
+    fun tapOf(extras: Bundle?): NotificationTap? = extras?.let { bundle -> tapOf { bundle.getString(it) } }
 }
 
 /**

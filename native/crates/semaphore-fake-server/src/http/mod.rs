@@ -389,7 +389,39 @@ async fn control(
                 mention,
                 ..Default::default()
             };
-            let message = crate::messages::post_as(&inner, target, author, text, broadcast, extras);
+            let message =
+                match crate::messages::post_as(&inner, target, author, text, broadcast, extras) {
+                    Ok(message) => message,
+                    Err(failure) => return failure_response(&failure),
+                };
+            return json_response(StatusCode::OK, json!({ "id": message.id }));
+        }
+        // A reply in a parent's thread from another user, as their socket send would make it.
+        "post_thread_reply_as" => {
+            let field = |name: &str| request.get(name).and_then(Value::as_str);
+            let (Some(parent), Some(author), Some(text)) =
+                (field("parentMessageId"), field("authorId"), field("text"))
+            else {
+                return invalid("parentMessageId, authorId and text are required");
+            };
+            if inner.scenario.user(author).is_none() {
+                return invalid("authorId is not a user of the scenario");
+            }
+            let broadcast = request
+                .get("broadcast")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let message = match crate::messages::post_as(
+                &inner,
+                crate::messages::PostTarget::Thread(parent),
+                author,
+                text,
+                broadcast,
+                Default::default(),
+            ) {
+                Ok(message) => message,
+                Err(failure) => return failure_response(&failure),
+            };
             return json_response(StatusCode::OK, json!({ "id": message.id }));
         }
         // W9: another user joins or leaves a voice channel's presence, as their own client's

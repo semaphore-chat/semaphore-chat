@@ -26,6 +26,16 @@ sealed interface Route {
     data object Inbox : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
+    /**
+     * A thread: the parent message and its replies, over the channel [channelId] of the community
+     * [communityId], or over the DM [dmId]. Back returns to what it is in.
+     */
+    data class Thread(
+        val parentMessageId: String,
+        val communityId: String? = null,
+        val channelId: String? = null,
+        val dmId: String? = null,
+    ) : Route
     /** A DM's call, while you are in it (or joining it): full screen on a phone, as the web opens it. Back returns to the DM. */
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
@@ -122,6 +132,8 @@ class Navigator(initial: Route = Route.Start) {
             is Route.Community -> route.id
             is Route.Channel -> route.communityId
             is Route.Voice -> route.communityId
+            // A thread in a channel is that community's screen; one in a DM is no community's.
+            is Route.Thread -> route.communityId
             else -> null
         }
 }

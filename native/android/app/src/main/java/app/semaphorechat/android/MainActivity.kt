@@ -72,6 +72,12 @@ import app.semaphorechat.android.screens.dmCallMode
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.ChatHeaderModel
+import app.semaphorechat.android.screens.ChatMessage
+import app.semaphorechat.android.screens.ChatModel
+import app.semaphorechat.android.screens.ThreadHeaderModel
+import app.semaphorechat.android.screens.ThreadScreen
+import app.semaphorechat.android.screens.ThreadText
+import kotlinx.coroutines.flow.MutableStateFlow
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CameraSettingsSheet
@@ -128,7 +134,7 @@ class MainActivity : ComponentActivity() {
         // From the recents list Android replays the intent that launched the app, whatever the user
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        TapExtras.linkOf(intent.extras)?.let(SemaphoreHost::openTapped)
+        TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
     }
 
     override fun onStart() {
@@ -459,6 +465,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         header,
                         onOpenDetails = { dmSheet = DmSheet.Details },
                         call = callActions,
+                        onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
                     )
                 }
             }
@@ -489,6 +496,37 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
                         ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName),
+                        onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
+                    )
+                }
+            }
+            is Route.Thread -> {
+                val communityId = route.communityId
+                val channelId = route.channelId
+                val dmId = route.dmId
+                val channelName = if (communityId != null && channelId != null) {
+                    val channels by remember(communityId) { model.store.watch(communityId) }.collectOnMain()
+                    (channels as? Load.Ready)?.value?.text?.firstOrNull { it.id == channelId }?.name.orEmpty()
+                } else {
+                    ""
+                }
+                // Back returns to what the thread is in: its channel, or its conversation.
+                val backLabel = if (channelName.isNotBlank()) ThreadText.backTo(channelName) else ThreadText.BACK
+                val contextChat = when {
+                    dmId != null -> remember(dmId) { model.dmChat(dmId) }
+                    communityId != null && channelId != null -> remember(communityId, channelId) { model.chat(channelId, communityId) }
+                    else -> null
+                }
+                val contextState = chatStateOrEmpty(contextChat)
+                val parent = contextState.messages.firstOrNull { it.id == route.parentMessageId }
+                key(route.parentMessageId) {
+                    ConversationChat(
+                        model,
+                        links,
+                        remember(route.parentMessageId) { model.threadChat(route.parentMessageId) },
+                        remember(route.parentMessageId, communityId) { model.threadComposer(route.parentMessageId, communityId) },
+                        ChatHeaderModel(channelName),
+                        thread = ThreadScreenConfig(parent, channelName, backLabel),
                     )
                 }
             }
@@ -706,7 +744,21 @@ private class DmCallActions(val onCall: (Boolean) -> Unit, val onOpenCall: () ->
 fun incomingBannerVisible(route: Route, dmGroupId: String): Boolean =
     route != Route.Dm(dmGroupId) && route !is Route.DmCall && route !is Route.Voice
 
-/** A conversation's chat (a channel's or a DM's): its list, composer, pickers and lifecycle. */
+/** A thread's screen: the channel's (or conversation's) parent row, and where Back goes. */
+private class ThreadScreenConfig(val parent: ChatMessage?, val channelName: String, val backLabel: String)
+
+/** The state of [chat], or an empty one while there is none (a thread whose context has none). */
+@Composable
+private fun chatStateOrEmpty(chat: ConversationStore?): ChatModel {
+    val empty = remember { MutableStateFlow(ChatModel()) }
+    val state by (chat?.state ?: empty).collectOnMain()
+    return state
+}
+
+/**
+ * A conversation's chat (a channel's or a DM's), or a thread's, over its [ConversationStore]: its
+ * list, composer, pickers and lifecycle. A [thread] draws [ThreadScreen] in place of [ChatScreen].
+ */
 @Composable
 private fun ConversationChat(
     model: AppModel,
@@ -716,6 +768,8 @@ private fun ConversationChat(
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
     call: DmCallActions? = null,
+    onOpenThread: ((ChatMessage) -> Unit)? = null,
+    thread: ThreadScreenConfig? = null,
 ) {
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
@@ -822,10 +876,31 @@ private fun ConversationChat(
             },
             onCancelMode = composer::cancelMode,
             onEditEnded = { chat.showProblem(MessageActionText.EDIT_GONE) },
+            onOpenThread = { message -> onOpenThread?.invoke(message) },
+            onFollowThread = chat::toggleFollow,
+            onFocusShown = chat::clearFocus,
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalAttachmentImages provides session.images) {
-        ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
+        if (thread != null) {
+            ThreadScreen(
+                thread = state.thread ?: ThreadHeaderModel(),
+                channelName = thread.channelName,
+                backLabel = thread.backLabel,
+                parent = thread.parent,
+                chat = state,
+                format = format,
+                actions = actions,
+                listState = chat.listState,
+                draft = composer.draft,
+                composer = composerState,
+                attaching = attaching,
+                onAttachingChange = { attaching = it },
+                emoji = chat.emoji,
+            )
+        } else {
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
+        }
     }
 }
