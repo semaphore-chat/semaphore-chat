@@ -13,6 +13,7 @@ use crate::theme::SemTheme;
 use crate::theme::color::{blend, hsla_of};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{
     BoxSize, IMAGE_MAX, IMAGE_MIN_SIDE, image_box, late_image_box, remove_name, retry_name,
     uploading_name,
@@ -21,7 +22,6 @@ use semaphore_design::lounge::{
     AVATAR_MD, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_2XS,
     SPACE_MD, SPACE_SM, SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_SMALL,
 };
-use semaphore_design::{Icon as I, LoungeIcon};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -325,8 +325,7 @@ impl RenderOnce for AttachmentTile {
                     .min_w_0()
                     .child(div().flex_1().min_w_0().child(tile))
                     .children(on_remove.map(|on_remove| {
-                        IconButton::new(child_id(&id, "remove"), I::Close, remove_name(&name))
-                            .lounge_icon(LoungeIcon::X)
+                        IconButton::new(child_id(&id, "remove"), LoungeIcon::X, remove_name(&name))
                             .small()
                             .variant(IconButtonVariant::Ghost)
                             .on_click(move |_, window, cx| on_remove(window, cx))
@@ -376,7 +375,7 @@ impl AttachmentTile {
                 .rounded(px(RADIUS_SM))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None => Icon::lounge(icon).color(secondary).into_any_element(),
+            None => Icon::new(icon).color(secondary).into_any_element(),
         };
 
         // A queued file: its thumbnail or the paperclip, its name and size; nothing to press.
@@ -429,7 +428,7 @@ impl AttachmentTile {
                                 .items_center()
                                 .gap(px(SPACE_MD))
                                 .min_w_0()
-                                .child(Icon::lounge(LoungeIcon::Music).color(secondary))
+                                .child(Icon::new(LoungeIcon::Music).color(secondary))
                                 .child(file_text(self.name, self.detail)),
                         )
                         .child(div().min_h(px(CONTROL_MD)).child(build(slot)))
@@ -501,7 +500,7 @@ impl AttachmentTile {
                                     .p(px(SPACE_SM))
                                     .text_color(secondary)
                                     .child(
-                                        Icon::lounge(LoungeIcon::Image)
+                                        Icon::new(LoungeIcon::Image)
                                             .size(IconSize::Sm.px())
                                             .color(secondary),
                                     )
@@ -545,7 +544,7 @@ impl AttachmentTile {
                                         .color(sem.role.on_accent)
                                         .into_any_element()
                                 } else {
-                                    Icon::lounge(LoungeIcon::Play)
+                                    Icon::new(LoungeIcon::Play)
                                         .size(ICON_LG)
                                         .color(sem.role.on_accent)
                                         .into_any_element()
@@ -601,7 +600,7 @@ impl AttachmentTile {
                     Some(spinner(IconSize::Sm).into_any_element())
                 } else if audio {
                     Some(
-                        Icon::lounge(LoungeIcon::Play)
+                        Icon::new(LoungeIcon::Play)
                             .color(secondary)
                             .into_any_element(),
                     )

@@ -13,7 +13,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     CaptureRequest, ClipDestination, ReplayMinutes, ReplaySessionView, ReplayState,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 
 pub struct CaptureReplayDialog {
     state: ReplayState,
@@ -379,7 +379,7 @@ impl Render for CaptureReplayDialog {
             },
         )
         .text()
-        .start_icon(IconName::ContentCut)
+        .start_icon(LoungeIcon::Scissors)
         .full_width()
         .disabled(self.busy)
         .on_click(cx.listener(|dialog, _, _, cx| {
@@ -519,7 +519,7 @@ impl Render for CaptureReplayDialog {
                 div().when(!phone, |end| end.mr(px(16.))).child(
                     Button::new("capture-go", label)
                         .primary()
-                        .start_icon(IconName::VideocamOutlined)
+                        .start_icon(LoungeIcon::Video)
                         .disabled(!can_capture)
                         .loading(self.busy)
                         .on_click(move |_, _, cx| {

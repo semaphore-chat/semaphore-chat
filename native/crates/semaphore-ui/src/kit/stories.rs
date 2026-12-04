@@ -14,7 +14,7 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::{Icon as I, LoungeIcon};
+use semaphore_design::LoungeIcon;
 
 struct Gallery {
     username: Entity<InputState>,
@@ -110,7 +110,7 @@ impl Render for Gallery {
                             .child(
                                 Button::new("b4", "Open")
                                     .primary()
-                                    .start_icon(I::OpenInBrowser)
+                                    .start_icon(LoungeIcon::ExternalLink)
                                     .size(ButtonSize::Lg),
                             )
                             .child(Button::new("b5", "Disabled").primary().disabled(true))
@@ -160,12 +160,12 @@ impl Render for Gallery {
                     )
                     .child(
                         row()
-                            .child(IconButton::new("i1", I::Search, "Search"))
-                            .child(IconButton::new("i2", I::Settings, "Settings").small())
-                            .child(IconButton::new("i3", I::PushPin, "Pin").selected(true))
-                            .child(IconButton::new("i4", I::Delete, "Delete").disabled(true))
-                            .child(Icon::new(I::Campaign).color(sem.role.accent))
-                            .child(Icon::new(I::MicOff).size(18.).color(sem.role.danger)),
+                            .child(IconButton::new("i1", LoungeIcon::Search, "Search"))
+                            .child(IconButton::new("i2", LoungeIcon::Settings, "Settings").small())
+                            .child(IconButton::new("i3", LoungeIcon::Pin, "Pin").selected(true))
+                            .child(IconButton::new("i4", LoungeIcon::Trash2, "Delete").disabled(true))
+                            .child(Icon::new(LoungeIcon::Megaphone).color(sem.role.accent))
+                            .child(Icon::new(LoungeIcon::MicOff).size(18.).color(sem.role.danger)),
                     ),
             ))
             .child(section(
@@ -308,7 +308,7 @@ impl Render for Gallery {
                     .child(
                         ListRow::new("l1", "Selected row")
                             .selected(true)
-                            .leading(Icon::new(I::Tag).size(18.).color(sem.role.accent)),
+                            .leading(Icon::new(LoungeIcon::Hash).size(18.).color(sem.role.accent)),
                     )
                     .child(
                         ListRow::new("l2", "A row with a very long name that has to stop before the badge at its end")
@@ -404,18 +404,18 @@ impl Render for Gallery {
                         KitMenuItem::new("m1", "Edit", |_, _| {}),
                         KitMenuItem::new("m2", "Disabled", |_, _| {}).disabled(true),
                         KitMenuItem::new("m3", "Delete", |_, _| {}).destructive(),
-                        KitMenuItem::new("m4", "Kick", |_, _| {}).icon(I::PersonRemove),
+                        KitMenuItem::new("m4", "Kick", |_, _| {}).icon(LoungeIcon::UserMinus),
                         KitMenuItem::new("m5", "Timeout", |_, _| {})
-                            .icon(I::Timer)
+                            .icon(LoungeIcon::Timer)
                             .secondary("Last try failed: the call timed out")
                             .secondary_tone(SecondaryTone::Error),
                         KitMenuItem::new("m6", "Ban", |_, _| {})
-                            .icon(I::Block)
+                            .icon(LoungeIcon::Ban)
                             .destructive()
                             .secondary("You don't have permission")
                             .disabled(true),
                         KitMenuItem::new("m7", "Pin message", |_, _| {})
-                            .icon(I::PushPin)
+                            .icon(LoungeIcon::Pin)
                             .secondary("In progress\u{2026}")
                             .min_height(48.),
                     ],
@@ -532,7 +532,6 @@ struct LoungeIcons;
 
 impl Render for LoungeIcons {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use semaphore_design::LoungeIcon;
         use semaphore_design::lounge::{ICON_LG, ICON_MD, ICON_SM, ICON_XS};
         let sem = cx.sem().clone();
         div()
@@ -552,12 +551,9 @@ impl Render for LoungeIcons {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div().flex().items_end().gap(px(6.)).children(
-                            [ICON_XS, ICON_SM, ICON_MD, ICON_LG]
-                                .map(|size| Icon::lounge(icon).size(size)),
-                        ),
-                    )
+                    .child(div().flex().items_end().gap(px(6.)).children(
+                        [ICON_XS, ICON_SM, ICON_MD, ICON_LG].map(|size| Icon::new(icon).size(size)),
+                    ))
                     .child(text(Variant::Xs, icon.name()).text_color(sem.role.text_secondary))
             }))
     }

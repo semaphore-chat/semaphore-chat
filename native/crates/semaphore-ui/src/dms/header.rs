@@ -10,7 +10,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 impl DmHeader {
     /// The conversation's name, when it is a group that has one.
@@ -45,12 +45,12 @@ impl DmHeader {
             MenuItem::new("dm-add-people", "Add people", move |_, cx| {
                 add.update(cx, |header, cx| header.add_people(cx)).ok();
             })
-            .icon(DesignIcon::PersonAdd)
+            .icon(LoungeIcon::UserPlus)
             .min_height(height),
             MenuItem::new("dm-leave", "Leave group", move |_, cx| {
                 leave.update(cx, |header, cx| header.confirm_leave(cx)).ok();
             })
-            .icon(DesignIcon::Logout)
+            .icon(LoungeIcon::LogOut)
             .destructive()
             .min_height(height),
         ];
@@ -60,7 +60,7 @@ impl DmHeader {
             .child(
                 icon_button(
                     "dm-header-more",
-                    DesignIcon::MoreVert,
+                    LoungeIcon::EllipsisVertical,
                     "Conversation actions",
                     touch,
                     cx.sem().role.text_secondary,
@@ -116,7 +116,7 @@ impl Render for DmHeader {
         let back = self.back.then(|| {
             icon_button(
                 "dm-header-back",
-                DesignIcon::ArrowBack,
+                LoungeIcon::ArrowLeft,
                 "Back to conversations",
                 touch,
                 sem.role.text_secondary,
@@ -198,7 +198,7 @@ impl Render for DmHeader {
         let search = (ready && self.search).then(|| {
             icon_button(
                 "dm-header-search",
-                DesignIcon::Search,
+                LoungeIcon::Search,
                 "Search messages",
                 touch,
                 sem.role.text_secondary,
@@ -210,9 +210,9 @@ impl Render for DmHeader {
             icon_button(
                 "dm-header-members",
                 if self.group {
-                    DesignIcon::People
+                    LoungeIcon::Users
                 } else {
-                    DesignIcon::Person
+                    LoungeIcon::User
                 },
                 if self.group { "Members" } else { "Profile" },
                 touch,

@@ -11,8 +11,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, Profile, ProfileView};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{ICON_XL, RADIUS_CARD, RADIUS_MD};
-use semaphore_design::{Icon as IconName, LoungeIcon};
 
 /// What a profile view shows, from its `ProfileView`.
 pub(crate) enum Shown<'a> {
@@ -107,8 +107,7 @@ impl Render for ProfileModal {
         } else {
             444.
         };
-        let close = IconButton::new("profile-close", IconName::Close, "Close")
-            .lounge_icon(LoungeIcon::X)
+        let close = IconButton::new("profile-close", LoungeIcon::X, "Close")
             .size(crate::kit::ControlSize::Md)
             .color(hsla(0., 0., 1., 1.))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::Close)));
@@ -322,7 +321,7 @@ impl Render for ProfilePage {
                 .py(spacing(4.))
                 .gap(spacing(1.))
                 .child(
-                    Icon::lounge(LoungeIcon::User)
+                    Icon::new(LoungeIcon::User)
                         .size(ICON_XL)
                         .color(sem.role.text_dim),
                 )

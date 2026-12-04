@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::DmRow;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// `HOME_TWO_COLUMN_PX`: from this width Mentions and Unread messages sit side by side.
 const TWO_COLUMN: f32 = 900.;
@@ -163,7 +163,7 @@ fn row(
         .child(end)
 }
 
-fn icon_face(icon: DesignIcon, bg: Hsla, fg: Hsla) -> AnyElement {
+fn icon_face(icon: LoungeIcon, bg: Hsla, fg: Hsla) -> AnyElement {
     div()
         .size(px(32.))
         .flex_shrink_0()
@@ -195,7 +195,7 @@ pub(crate) fn next_step<V: EventEmitter<HomeEvent>>(
             "Communities hold your channels and voice rooms. Create one and invite people to it.",
             Button::new("home-create-community", "Create a community")
                 .primary()
-                .start_icon(DesignIcon::Add)
+                .start_icon(LoungeIcon::Plus)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::CreateCommunity))),
         )
     } else {
@@ -203,7 +203,7 @@ pub(crate) fn next_step<V: EventEmitter<HomeEvent>>(
             "Ask an admin of this server to add you to a community. You can still send direct messages in the meantime.",
             Button::new("home-message-someone", "Message someone")
                 .soft()
-                .start_icon(DesignIcon::Chat)
+                .start_icon(LoungeIcon::MessageSquare)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::OpenDms))),
         )
     };
@@ -222,7 +222,7 @@ pub(crate) fn next_step<V: EventEmitter<HomeEvent>>(
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(design_icon(DesignIcon::Groups, 48., sem.role.accent).mb(spacing(1.)))
+                .child(design_icon(LoungeIcon::LayoutGrid, 48., sem.role.accent).mb(spacing(1.)))
                 .child(
                     text(Variant::H6, "You're not in any communities yet")
                         .font_weight(FontWeight(700.))
@@ -279,7 +279,7 @@ impl HomeScreen {
                 mention_count_label(mention.mention_count)
             ),
             icon_face(
-                DesignIcon::AlternateEmail,
+                LoungeIcon::AtSign,
                 sem.role
                     .text
                     .opacity(semaphore_design::lounge::STATE_PRESSED),
@@ -429,7 +429,7 @@ impl HomeScreen {
                 channel.users.len()
             ),
             icon_face(
-                DesignIcon::VolumeUp,
+                LoungeIcon::Volume2,
                 sem.role.positive,
                 if sem.is_dark {
                     sem.role.ground
@@ -466,7 +466,7 @@ impl HomeScreen {
                     .flex_col()
                     .items_center()
                     .child(
-                        design_icon(DesignIcon::CheckCircleOutline, 48., sem.role.positive)
+                        design_icon(LoungeIcon::CircleCheck, 48., sem.role.positive)
                             .mb(spacing(1.)),
                     )
                     .child(

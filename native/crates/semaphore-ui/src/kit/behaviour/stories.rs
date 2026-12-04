@@ -19,7 +19,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{self as t, SPACE_LG, SPACE_MD, SPACE_SM};
-use semaphore_design::{Icon as I, Mode};
+use semaphore_design::{LoungeIcon, Mode};
 use std::rc::Rc;
 
 /// What the nested-overlays story has open, and what the stack asked of it.
@@ -66,9 +66,10 @@ fn nested(window: &mut Window, cx: &mut App) -> AnyElement {
                     Menu::new(
                         "Channel actions",
                         [
-                            MenuItem::new("nested-rename", "Rename", |_, _| {}).icon(I::Edit),
+                            MenuItem::new("nested-rename", "Rename", |_, _| {})
+                                .icon(LoungeIcon::Pencil),
                             MenuItem::new("nested-mute", "Mute", |_, _| {})
-                                .icon(I::NotificationsOff),
+                                .icon(LoungeIcon::BellOff),
                         ],
                     )
                     .id("nested-menu")

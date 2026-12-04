@@ -18,7 +18,6 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminAction, InstanceActionGroup};
-use semaphore_design::Icon as DesignIcon;
 use semaphore_design::LoungeIcon;
 use std::collections::{BTreeSet, HashSet};
 
@@ -235,9 +234,9 @@ impl InstanceRolesPage {
                 IconButton::new(
                     SharedString::from(format!("admin-role-group-toggle-{group_id}")),
                     if collapsed {
-                        DesignIcon::ExpandMore
+                        LoungeIcon::ChevronDown
                     } else {
-                        DesignIcon::ExpandLess
+                        LoungeIcon::ChevronUp
                     },
                     if collapsed {
                         format!("Show {label}")
@@ -383,7 +382,7 @@ impl InstanceRolesPage {
                         save_label,
                     )
                     .primary()
-                    .start_icon(DesignIcon::Save)
+                    .start_icon(LoungeIcon::Save)
                     .loading(busy)
                     .disabled(!can_save)
                     .on_click(cx.listener(|page, _, _, cx| page.save(cx))),

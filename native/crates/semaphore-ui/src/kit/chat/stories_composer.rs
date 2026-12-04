@@ -12,8 +12,8 @@ use crate::stories::Story;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{SPACE_LG, SPACE_SM};
-use semaphore_design::{Icon as I, LoungeIcon};
 
 /// A field the story keeps across frames under `key`, starting with `initial`.
 pub(super) fn field(
@@ -45,8 +45,7 @@ pub(super) fn live(
 }
 
 fn emoji(id: &'static str) -> IconButton {
-    IconButton::new(id, I::EmojiEmotionsOutlined, "Emoji")
-        .lounge_icon(LoungeIcon::Smile)
+    IconButton::new(id, LoungeIcon::Smile, "Emoji")
         .variant(IconButtonVariant::Soft)
         .on_click(|_, _, _| {})
 }

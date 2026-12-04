@@ -9,7 +9,7 @@ use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_design::Icon as I;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::LAYOUT_MESSAGE_GUTTER;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -305,7 +305,7 @@ fn toolbar(log: &Log, prefix: &str) -> Vec<AnyElement> {
             let log = log.clone();
             IconButton::new(
                 SharedString::from(format!("{prefix}-{label}")),
-                I::MoreHoriz,
+                LoungeIcon::Ellipsis,
                 label,
             )
             .small()
@@ -673,11 +673,13 @@ fn outside_a_row_every_control_is_a_tab_stop(cx: &mut TestAppContext) {
             .child(Button::new("a", "A"))
             .child(RowTabScope::new(
                 false,
-                div()
-                    .child(Button::new("b", "B"))
-                    .child(IconButton::new("c", I::MoreHoriz, "C")),
+                div().child(Button::new("b", "B")).child(IconButton::new(
+                    "c",
+                    LoungeIcon::Ellipsis,
+                    "C",
+                )),
             ))
-            .child(IconButton::new("d", I::MoreHoriz, "D"))
+            .child(IconButton::new("d", LoungeIcon::Ellipsis, "D"))
             .into_any_element()
     });
     let mut walked = Vec::new();

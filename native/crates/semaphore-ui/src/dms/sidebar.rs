@@ -11,7 +11,7 @@ use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 impl DmSidebar {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -63,7 +63,7 @@ impl DmSidebar {
     fn tab_button(
         &self,
         tab: DmTab,
-        icon: DesignIcon,
+        icon: LoungeIcon,
         label: &'static str,
         badge: usize,
         cx: &mut Context<Self>,
@@ -136,7 +136,7 @@ impl Render for DmSidebar {
         let add = messages.then(|| {
             icon_button(
                 "dm-new",
-                DesignIcon::Add,
+                LoungeIcon::Plus,
                 "New conversation",
                 touch,
                 sem.role.text_secondary,
@@ -199,10 +199,16 @@ impl Render for DmSidebar {
                     .flex()
                     .border_b_1()
                     .border_color(sem.role.hairline)
-                    .child(self.tab_button(DmTab::Messages, DesignIcon::Chat, "Messages", 0, cx))
+                    .child(self.tab_button(
+                        DmTab::Messages,
+                        LoungeIcon::MessageSquare,
+                        "Messages",
+                        0,
+                        cx,
+                    ))
                     .child(self.tab_button(
                         DmTab::Friends,
-                        DesignIcon::People,
+                        LoungeIcon::Users,
                         "Friends",
                         incoming,
                         cx,

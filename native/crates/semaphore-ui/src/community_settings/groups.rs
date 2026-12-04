@@ -22,7 +22,7 @@ use semaphore_core::model::{
     AdminActionKind, AdminOp, AliasGroupRow, AliasGroupView, AliasGroupsView, CommunityCaps,
     LoadState, MemberList, UserView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::collections::BTreeSet;
 
 /// What the group list's op reports: making and deleting groups.
@@ -356,7 +356,7 @@ impl MentionGroupsTab {
                             )
                             .child(action_icon(
                                 format!("group-edit-{}", group.id),
-                                DesignIcon::Edit,
+                                LoungeIcon::Pencil,
                                 format!("Edit @{}", group.name),
                                 edit_locked.clone(),
                                 false,
@@ -365,7 +365,7 @@ impl MentionGroupsTab {
                             ))
                             .child(action_icon(
                                 format!("group-delete-{}", group.id),
-                                DesignIcon::Delete,
+                                LoungeIcon::Trash2,
                                 format!("Delete @{}", group.name),
                                 delete_locked.clone(),
                                 busy,
@@ -574,7 +574,7 @@ impl MentionGroupsTab {
         let save = locked_button(
             Button::new("group-save", save_label)
                 .primary()
-                .start_icon(DesignIcon::Save)
+                .start_icon(LoungeIcon::Save)
                 .disabled(busy || waiting_group || name_text.trim().is_empty())
                 .on_click(cx.listener(|tab, _, _, cx| tab.save(cx))),
             "group-save-locked",
@@ -589,7 +589,7 @@ impl MentionGroupsTab {
             .child(
                 Button::new("group-cancel", "Cancel")
                     .soft()
-                    .start_icon(DesignIcon::Cancel)
+                    .start_icon(LoungeIcon::CircleX)
                     .disabled(busy)
                     .on_click(cx.listener(|tab, _, _, cx| {
                         tab.editor = None;
@@ -636,11 +636,7 @@ impl MentionGroupsTab {
 }
 
 fn design_icon_at(cx: &App) -> Svg {
-    crate::panel::common::design_icon(
-        DesignIcon::AlternateEmail,
-        20.,
-        cx.sem().role.text_secondary,
-    )
+    crate::panel::common::design_icon(LoungeIcon::AtSign, 20., cx.sem().role.text_secondary)
 }
 
 impl Render for MentionGroupsTab {
@@ -653,7 +649,7 @@ impl Render for MentionGroupsTab {
             vec![locked_button(
                 Button::new("group-create", "Create Group")
                     .primary()
-                    .start_icon(DesignIcon::Add)
+                    .start_icon(LoungeIcon::Plus)
                     .on_click(cx.listener(|tab, _, window, cx| tab.create(window, cx))),
                 "group-create-locked",
                 create_locked,

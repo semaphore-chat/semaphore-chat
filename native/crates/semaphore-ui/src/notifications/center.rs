@@ -15,7 +15,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotificationKind, NotificationRow};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 const KIND_BADGE: f32 = 18.;
 
@@ -30,13 +30,13 @@ pub fn kind_label(kind: NotificationKind) -> &'static str {
     }
 }
 
-fn kind_icon(kind: NotificationKind) -> DesignIcon {
+fn kind_icon(kind: NotificationKind) -> LoungeIcon {
     match kind {
-        NotificationKind::Mention => DesignIcon::AlternateEmail,
-        NotificationKind::DirectMessage => DesignIcon::Chat,
-        NotificationKind::ChannelMessage => DesignIcon::Tag,
-        NotificationKind::ThreadReply => DesignIcon::Forum,
-        NotificationKind::IncomingCall => DesignIcon::Phone,
+        NotificationKind::Mention => LoungeIcon::AtSign,
+        NotificationKind::DirectMessage => LoungeIcon::MessageSquare,
+        NotificationKind::ChannelMessage => LoungeIcon::Hash,
+        NotificationKind::ThreadReply => LoungeIcon::MessagesSquare,
+        NotificationKind::IncomingCall => LoungeIcon::Phone,
     }
 }
 
@@ -132,7 +132,7 @@ impl NotificationCenter {
             let id = id.clone();
             icon_button(
                 ElementId::Name(format!("notification-read-{id}").into()),
-                DesignIcon::CheckCircle,
+                LoungeIcon::CircleCheck,
                 "Mark as read",
                 touch,
                 sem.role.text_secondary,
@@ -145,7 +145,7 @@ impl NotificationCenter {
         });
         let dismiss = icon_button(
             ElementId::Name(format!("notification-dismiss-{id}").into()),
-            DesignIcon::Close,
+            LoungeIcon::X,
             "Dismiss",
             touch,
             sem.role.text_secondary,
@@ -286,7 +286,7 @@ impl Render for NotificationCenter {
         let sem = cx.sem().clone();
         let close = icon_button(
             "notifications-close",
-            DesignIcon::Close,
+            LoungeIcon::X,
             "Close notifications",
             touch,
             sem.role.text_secondary,
@@ -299,7 +299,7 @@ impl Render for NotificationCenter {
         let subtitle =
             (ready && unread > 0).then(|| SharedString::from(format!("{unread} unread")));
         let header = panel_header(
-            DesignIcon::Notifications,
+            LoungeIcon::Bell,
             "Notifications",
             subtitle,
             vec![close],
@@ -319,7 +319,7 @@ impl Render for NotificationCenter {
                     Button::new("notifications-mark-all", "Mark all as read")
                         .text()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::CheckCircle)
+                        .start_icon(LoungeIcon::CircleCheck)
                         .on_click(
                             cx.listener(|_, _, _, cx| cx.emit(NotificationEvent::MarkAllRead)),
                         ),
@@ -378,7 +378,7 @@ impl Render for NotificationCenter {
                     .flex_col()
                     .items_center()
                     .child(empty_block(
-                        DesignIcon::NotificationsNone,
+                        LoungeIcon::Bell,
                         "No notifications",
                         "You'll see mentions, replies, and direct messages here.",
                         cx,

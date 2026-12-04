@@ -184,7 +184,7 @@ impl RenderOnce for VoiceRoomCard {
             .flex()
             .items_center()
             .gap(px(SPACE_SM))
-            .child(Icon::lounge(LoungeIcon::Volume2).color(sem.role.text_secondary))
+            .child(Icon::new(LoungeIcon::Volume2).color(sem.role.text_secondary))
             .child(
                 column()
                     .flex_1()

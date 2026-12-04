@@ -17,7 +17,7 @@ use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, ReplaySessionView, ReplayTrim};
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -462,7 +462,7 @@ impl TrimTimeline {
         );
         let refresh = with_tip(
             div().id("trim-refresh-tip").child(
-                IconButton::new("trim-refresh", IconName::Refresh, "Refresh segments")
+                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh segments")
                     .small()
                     .selected(self.has_more())
                     .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),

@@ -15,7 +15,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, SessionRow};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// The row's name: the device the server recorded, or "Unknown device".
 pub fn session_device_name(row: &SessionRow) -> String {
@@ -50,20 +50,20 @@ pub fn session_details(row: &SessionRow, time: &TimeFormat, now_ms: i64) -> Vec<
 }
 
 /// The web's `getDeviceIcon`.
-fn device_icon(name: &str) -> DesignIcon {
+fn device_icon(name: &str) -> LoungeIcon {
     let name = name.to_lowercase();
     if ["android", "iphone", "ipad"]
         .iter()
         .any(|n| name.contains(n))
     {
-        DesignIcon::Smartphone
+        LoungeIcon::Smartphone
     } else if ["desktop", "electron", "native"]
         .iter()
         .any(|n| name.contains(n))
     {
-        DesignIcon::Computer
+        LoungeIcon::Monitor
     } else {
-        DesignIcon::Laptop
+        LoungeIcon::Laptop
     }
 }
 
@@ -108,7 +108,7 @@ impl SessionsSettings {
             Some(
                 IconButton::new(
                     SharedString::from(format!("session-revoke-{}", row.id)),
-                    DesignIcon::Logout,
+                    LoungeIcon::LogOut,
                     format!("Sign out {name}"),
                 )
                 .small()
@@ -243,7 +243,7 @@ impl Render for SessionsSettings {
             div().flex().child(
                 Button::new("sessions-revoke-others", "Sign out all other devices")
                     .quiet_danger()
-                    .start_icon(DesignIcon::Logout)
+                    .start_icon(LoungeIcon::LogOut)
                     .loading(revoking)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirming = true;

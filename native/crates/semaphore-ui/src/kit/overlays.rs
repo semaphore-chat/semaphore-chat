@@ -21,7 +21,6 @@ use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
 use semaphore_design::LoungeIcon;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
@@ -190,8 +189,7 @@ pub struct MenuItem {
     label: SharedString,
     secondary: Option<SharedString>,
     secondary_tone: SecondaryTone,
-    icon: Option<IconName>,
-    lounge_icon: Option<LoungeIcon>,
+    icon: Option<LoungeIcon>,
     shortcut: Vec<SharedString>,
     tone: MenuTone,
     disabled: bool,
@@ -214,7 +212,6 @@ impl MenuItem {
             secondary: None,
             secondary_tone: SecondaryTone::Muted,
             icon: None,
-            lounge_icon: None,
             shortcut: Vec::new(),
             tone: MenuTone::Default,
             disabled: false,
@@ -236,14 +233,8 @@ impl MenuItem {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
+    pub fn icon(mut self, icon: LoungeIcon) -> Self {
         self.icon = Some(icon);
-        self
-    }
-
-    /// An icon from the design system's own set, for the screens converted off MUI's.
-    pub fn lounge_icon(mut self, icon: LoungeIcon) -> Self {
-        self.lounge_icon = Some(icon);
         self
     }
 
@@ -325,21 +316,12 @@ impl RenderOnce for MenuItem {
         };
         let handler = self.on_select.clone();
         let after = self.after_select.clone();
-        let icon = match (self.icon, self.lounge_icon) {
-            (_, Some(lounge)) => Some(
-                Icon::lounge(lounge)
-                    .size(ICON_MD)
-                    .color(icon_color)
-                    .into_any_element(),
-            ),
-            (Some(mui), None) => Some(
-                Icon::new(mui)
-                    .size(ICON_MD)
-                    .color(icon_color)
-                    .into_any_element(),
-            ),
-            (None, None) => None,
-        };
+        let icon = self.icon.map(|icon| {
+            Icon::new(icon)
+                .size(ICON_MD)
+                .color(icon_color)
+                .into_any_element()
+        });
         let keys = (!self.shortcut.is_empty()).then(|| {
             div()
                 .flex()

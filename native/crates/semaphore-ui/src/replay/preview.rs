@@ -28,7 +28,7 @@ use gpui_kit::*;
 use semaphore_core::player::{
     PlaybackSource, SELECTION_END_SLACK, SelectionAction, selection_step,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -258,7 +258,7 @@ impl TrimPreview {
                 "trim-jump-start-tip",
                 IconButton::new(
                     "trim-jump-start",
-                    IconName::SkipPrevious,
+                    LoungeIcon::SkipBack,
                     "Jump to start of selection",
                 )
                 .small()
@@ -268,9 +268,9 @@ impl TrimPreview {
             .child(tip(
                 "trim-play-tip",
                 if playing {
-                    IconButton::new("trim-play", IconName::Pause, "Pause playback")
+                    IconButton::new("trim-play", LoungeIcon::Pause, "Pause playback")
                 } else {
-                    IconButton::new("trim-play", IconName::PlayArrow, "Play video")
+                    IconButton::new("trim-play", LoungeIcon::Play, "Play video")
                 }
                 .small()
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(cx))),
@@ -280,7 +280,7 @@ impl TrimPreview {
                 "trim-play-selection-tip",
                 IconButton::new(
                     "trim-play-selection",
-                    IconName::Replay,
+                    LoungeIcon::RotateCcw,
                     "Play selection from start",
                 )
                 .variant(IconButtonVariant::Soft)
@@ -291,7 +291,7 @@ impl TrimPreview {
                 "trim-jump-end-tip",
                 IconButton::new(
                     "trim-jump-end",
-                    IconName::SkipNext,
+                    LoungeIcon::SkipForward,
                     "Jump to end of selection",
                 )
                 .small()
@@ -319,7 +319,7 @@ impl TrimPreview {
             })
             .child(with_tip(
                 div().id("trim-refresh-tip").child(
-                    IconButton::new("trim-refresh", IconName::Refresh, "Refresh segments")
+                    IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh segments")
                         .small()
                         .selected(self.has_more)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Refresh))),
@@ -407,7 +407,7 @@ impl TrimPreview {
                             Button::new("trim-preview-retry", "Retry")
                                 .primary()
                                 .size(ButtonSize::Sm)
-                                .start_icon(IconName::Refresh)
+                                .start_icon(LoungeIcon::RefreshCw)
                                 .on_click(cx.listener(|view, _, _, cx| view.retry(cx))),
                         ),
                 )

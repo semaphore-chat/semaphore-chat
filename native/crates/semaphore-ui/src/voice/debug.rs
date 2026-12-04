@@ -15,7 +15,7 @@ use semaphore_core::model::{
     ConnectionQuality, JoinFailureClass, ParticipantView, VoiceDiagnosticsView, VoiceStatus,
     VoiceView,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::rc::Rc;
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -229,7 +229,7 @@ pub fn voice_debug_panel(
         .items_center()
         .gap(px(8.))
         .child(
-            Icon::new(IconName::BugReport)
+            Icon::new(LoungeIcon::Bug)
                 .size(20.)
                 .color(sem.role.text_secondary),
         )
@@ -241,13 +241,17 @@ pub fn voice_debug_panel(
                 .text_color(sem.role.text),
         )
         .child(
-            IconButton::new("voice-debug-refresh", IconName::Refresh, "Refresh numbers")
-                .small()
-                .on_click(move |_, window, cx| refresh(window, cx)),
+            IconButton::new(
+                "voice-debug-refresh",
+                LoungeIcon::RefreshCw,
+                "Refresh numbers",
+            )
+            .small()
+            .on_click(move |_, window, cx| refresh(window, cx)),
         )
         .child(if narrow {
             // No room for the label beside the title on a phone.
-            IconButton::new("voice-debug-copy", IconName::ContentCopy, "Copy report")
+            IconButton::new("voice-debug-copy", LoungeIcon::Copy, "Copy report")
                 .small()
                 .on_click(move |_, window, cx| copy(window, cx))
                 .into_any_element()
@@ -255,12 +259,12 @@ pub fn voice_debug_panel(
             Button::new("voice-debug-copy", "Copy report")
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(IconName::ContentCopy)
+                .start_icon(LoungeIcon::Copy)
                 .on_click(move |_, window, cx| copy(window, cx))
                 .into_any_element()
         })
         .child(
-            IconButton::new("voice-debug-close", IconName::Close, "Close debug panel")
+            IconButton::new("voice-debug-close", LoungeIcon::X, "Close debug panel")
                 .small()
                 .on_click(move |_, window, cx| close(window, cx)),
         );

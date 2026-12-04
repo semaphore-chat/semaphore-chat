@@ -20,7 +20,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminNotAllowed, AdminOp, AdminUserRow, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// What a menu item does once picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,7 +281,7 @@ impl UsersPage {
             self.panel == Some(Panel::Menu) && self.open_id.as_deref() == Some(user_id.as_str());
         let menu_button = IconButton::new(
             SharedString::from(format!("admin-user-menu-{user_id}")),
-            DesignIcon::MoreVert,
+            LoungeIcon::EllipsisVertical,
             format!("Actions for {name}"),
         )
         .small()
@@ -326,7 +326,7 @@ impl UsersPage {
             items.push(self.menu_item(
                 "admin-user-unban",
                 "Unban User",
-                DesignIcon::CheckCircle,
+                LoungeIcon::CircleCheck,
                 person.actions.unban,
                 Some(AdminActionKind::UnbanUser),
                 false,
@@ -340,7 +340,7 @@ impl UsersPage {
             items.push(self.menu_item(
                 "admin-user-ban",
                 "Ban User",
-                DesignIcon::Block,
+                LoungeIcon::Ban,
                 person.actions.ban,
                 Some(AdminActionKind::BanUser),
                 true,
@@ -355,7 +355,7 @@ impl UsersPage {
             items.push(self.menu_item(
                 "admin-user-remove-owner",
                 "Demote to User",
-                DesignIcon::Person,
+                LoungeIcon::User,
                 person.actions.set_owner,
                 Some(AdminActionKind::SetOwner),
                 false,
@@ -369,7 +369,7 @@ impl UsersPage {
             items.push(self.menu_item(
                 "admin-user-make-owner",
                 "Promote to Owner",
-                DesignIcon::Star,
+                LoungeIcon::Crown,
                 person.actions.set_owner,
                 Some(AdminActionKind::SetOwner),
                 false,
@@ -383,7 +383,7 @@ impl UsersPage {
         items.push(self.menu_item(
             "admin-user-roles",
             "Manage Instance Roles",
-            DesignIcon::Security,
+            LoungeIcon::Shield,
             person.actions.edit_roles,
             None,
             false,
@@ -396,7 +396,7 @@ impl UsersPage {
         items.push(self.menu_item(
             "admin-user-reset-password",
             "Reset Password",
-            DesignIcon::LockReset,
+            LoungeIcon::RotateCcwKey,
             person.actions.reset_password,
             Some(AdminActionKind::SetUserPassword),
             false,
@@ -409,7 +409,7 @@ impl UsersPage {
         items.push(self.menu_item(
             "admin-user-quota",
             "Set Storage Quota",
-            DesignIcon::Storage,
+            LoungeIcon::HardDrive,
             person.actions.set_quota,
             None,
             false,
@@ -422,7 +422,7 @@ impl UsersPage {
         items.push(self.menu_item(
             "admin-user-delete",
             "Delete User",
-            DesignIcon::Delete,
+            LoungeIcon::Trash2,
             person.actions.delete,
             Some(AdminActionKind::DeleteUser),
             true,
@@ -471,7 +471,7 @@ impl UsersPage {
         &self,
         id: &'static str,
         label: &'static str,
-        icon: DesignIcon,
+        icon: LoungeIcon,
         reason: Option<AdminNotAllowed>,
         kind: Option<AdminActionKind>,
         destructive: bool,

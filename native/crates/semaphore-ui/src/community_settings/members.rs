@@ -21,7 +21,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     AdminActionKind, AdminOp, CommunityCaps, MemberList, MemberView, UserView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::collections::HashSet;
 
 /// From this window width the rows have room for "Joined …" (the web's 800 px card, beside the
@@ -283,7 +283,7 @@ impl MembersTab {
                 .items_center()
                 .child(action_icon(
                     format!("member-roles-{user_id}"),
-                    DesignIcon::Settings,
+                    LoungeIcon::Settings,
                     format!("Manage roles for {name}"),
                     roles_locked,
                     false,
@@ -296,7 +296,7 @@ impl MembersTab {
                 ))
                 .child(action_icon(
                     format!("member-moderate-{user_id}"),
-                    DesignIcon::MoreVert,
+                    LoungeIcon::EllipsisVertical,
                     format!("Moderate {name}"),
                     moderate_locked,
                     false,
@@ -371,7 +371,7 @@ impl MembersTab {
             Button::new(SharedString::from(format!("member-add-{user_id}")), "Add")
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(DesignIcon::PersonAdd)
+                .start_icon(LoungeIcon::UserPlus)
                 .loading(this_adding)
                 .on_click(cx.listener(move |tab, _, _, cx| tab.add(id.clone(), cx)))
         };

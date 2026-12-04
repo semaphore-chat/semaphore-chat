@@ -9,7 +9,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotifyLevel};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// How the web names a level.
 pub fn level_label(level: NotifyLevel) -> &'static str {
@@ -28,11 +28,11 @@ pub fn level_tooltip(own: Option<NotifyLevel>, default: NotifyLevel) -> String {
     }
 }
 
-fn level_icon(level: NotifyLevel) -> DesignIcon {
+fn level_icon(level: NotifyLevel) -> LoungeIcon {
     match level {
-        NotifyLevel::All => DesignIcon::NotificationsActive,
-        NotifyLevel::Mentions => DesignIcon::AlternateEmail,
-        NotifyLevel::Muted => DesignIcon::NotificationsOff,
+        NotifyLevel::All => LoungeIcon::BellRing,
+        NotifyLevel::Mentions => LoungeIcon::AtSign,
+        NotifyLevel::Muted => LoungeIcon::BellOff,
     }
 }
 
@@ -54,7 +54,7 @@ impl ChannelNotifyMenu {
         &self,
         id: &'static str,
         level: Option<NotifyLevel>,
-        icon: DesignIcon,
+        icon: LoungeIcon,
         primary: String,
         secondary: String,
         cx: &mut Context<Self>,
@@ -67,7 +67,7 @@ impl ChannelNotifyMenu {
                 .text
                 .opacity(semaphore_design::lounge::STATE_PRESSED),
         );
-        let icon = if selected { DesignIcon::Check } else { icon };
+        let icon = if selected { LoungeIcon::Check } else { icon };
         base::Button::new(id)
             .role(Role::MenuItemRadio)
             .accessibility_label(format!("{primary}: {secondary}"))
@@ -110,7 +110,7 @@ impl ChannelNotifyMenu {
                 .child(self.item(
                     "notify-level-default",
                     None,
-                    DesignIcon::NotificationsPaused,
+                    LoungeIcon::Bell,
                     "Use Default".to_owned(),
                     format!("Currently: {}", level_label(self.default_level)),
                     cx,
@@ -145,7 +145,7 @@ impl ChannelNotifyMenu {
             .child(self.item(
                 "notify-level-all",
                 Some(NotifyLevel::All),
-                DesignIcon::NotificationsActive,
+                LoungeIcon::BellRing,
                 "All Messages".to_owned(),
                 "Every message in this channel".to_owned(),
                 cx,
@@ -153,7 +153,7 @@ impl ChannelNotifyMenu {
             .child(self.item(
                 "notify-level-mentions",
                 Some(NotifyLevel::Mentions),
-                DesignIcon::AlternateEmail,
+                LoungeIcon::AtSign,
                 "Only @mentions".to_owned(),
                 "When someone mentions you".to_owned(),
                 cx,
@@ -161,7 +161,7 @@ impl ChannelNotifyMenu {
             .child(self.item(
                 "notify-level-muted",
                 Some(NotifyLevel::Muted),
-                DesignIcon::NotificationsOff,
+                LoungeIcon::BellOff,
                 "Nothing".to_owned(),
                 "No notifications from this channel".to_owned(),
                 cx,

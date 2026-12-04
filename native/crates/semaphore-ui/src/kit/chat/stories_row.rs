@@ -15,9 +15,9 @@ use crate::stories::Story;
 use crate::theme::{self, SemTheme};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::chat::TYPING_LINE_HEIGHT;
 use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_MD, SPACE_SM, SPACE_XL};
-use semaphore_design::{Icon as I, LoungeIcon};
 
 fn text(id: &'static str, words: &'static str) -> MessageText {
     MessageText::new(id, vec![S::text(words)]).on_link(log_link)
@@ -27,7 +27,7 @@ fn replies(id: &'static str, count: u32) -> Button {
     Button::new(id, format!("{count} replies"))
         .text()
         .size(ControlSize::Sm)
-        .start_icon(I::Forum)
+        .start_icon(LoungeIcon::MessagesSquare)
         .on_click(|_, _, _| {})
 }
 
@@ -225,15 +225,10 @@ fn toolbar(prefix: &str) -> Vec<AnyElement> {
     ]
     .into_iter()
     .map(|(icon, label)| {
-        IconButton::new(
-            SharedString::from(format!("{prefix}-{label}")),
-            I::MoreHoriz,
-            label,
-        )
-        .lounge_icon(icon)
-        .small()
-        .on_click(|_, _, _| {})
-        .into_any_element()
+        IconButton::new(SharedString::from(format!("{prefix}-{label}")), icon, label)
+            .small()
+            .on_click(|_, _, _| {})
+            .into_any_element()
     })
     .collect()
 }
@@ -407,11 +402,7 @@ fn header(id: &'static str, back: &'static str, title: &'static str) -> AnyEleme
         .flex()
         .items_center()
         .gap(px(SPACE_SM))
-        .child(
-            IconButton::new(id, I::ArrowBack, back)
-                .lounge_icon(LoungeIcon::ArrowLeft)
-                .on_click(|_, _, _| {}),
-        )
+        .child(IconButton::new(id, LoungeIcon::ArrowLeft, back).on_click(|_, _, _| {}))
         .child(
             type_text(t::TEXT_TITLE, title)
                 .min_w_0()

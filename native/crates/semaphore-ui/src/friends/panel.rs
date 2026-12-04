@@ -15,8 +15,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{FriendRequestRow, FriendRow, LoadState};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{DENSITY_TOUCH_LIST_ROW_MD, ICON_LG, ICON_XL, RADIUS_MD};
-use semaphore_design::{Icon as IconName, LoungeIcon};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -50,7 +50,7 @@ fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &
         .gap(spacing(0.5))
         .py(spacing(4.))
         .px(spacing(2.))
-        .child(Icon::lounge(icon).size(ICON_XL).color(sem.role.text_dim))
+        .child(Icon::new(icon).size(ICON_XL).color(sem.role.text_dim))
         .child(text(Variant::Body2, title).text_color(sem.role.text_secondary))
         .child(text(Variant::Caption, hint).text_color(sem.role.text_secondary))
 }
@@ -67,10 +67,9 @@ impl FriendsPanel {
         let status = if row.online { "Online" } else { "Offline" };
         let more = IconButton::new(
             ElementId::Name(format!("friend-more-{id}").into()),
-            IconName::MoreVert,
+            LoungeIcon::Ellipsis,
             format!("More for {name}"),
         )
-        .lounge_icon(LoungeIcon::Ellipsis)
         .size(if touch {
             crate::kit::ControlSize::Lg
         } else {
@@ -103,7 +102,7 @@ impl FriendsPanel {
                     .hover(move |style| style.bg(hover))
                     .focus_visible(move |style| style.bg(hover))
                     .text_color(color)
-                    .child(Icon::lounge(icon).size(ICON_LG).color(color))
+                    .child(Icon::new(icon).size(ICON_LG).color(color))
                     .child(text(Variant::Body1, label.to_owned()))
             };
             let message = item(
@@ -261,10 +260,9 @@ impl FriendsPanel {
                       cx: &mut Context<Self>| {
             IconButton::new(
                 ElementId::Name(format!("request-{key}-{id}").into()),
-                IconName::Check,
+                icon,
                 label,
             )
-            .lounge_icon(icon)
             .size(if touch {
                 crate::kit::ControlSize::Lg
             } else {

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::colour_params::PEOPLE;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_SMALL};
-use semaphore_design::{Icon as IconName, Intensity, LoungeIcon, Mode, Rgba as Token};
+use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba as Token};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -480,7 +480,7 @@ fn badge_body(cx: &App) -> Vec<AnyElement> {
             .tone(BadgeTone::Accent)
             .on(IconButton::new(
                 "bell",
-                IconName::NotificationsNone,
+                LoungeIcon::Bell,
                 "Notifications",
             )))],
     ));

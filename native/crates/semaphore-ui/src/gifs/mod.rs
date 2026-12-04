@@ -32,7 +32,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use nav::{COLUMNS, NavKey};
 use semaphore_core::model::{GifResultsView, GifView, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::time::Duration;
 
 /// `SEARCH_DEBOUNCE_MS`: `useDebounce(query, 300)` on the web.
@@ -359,7 +359,7 @@ impl GifPicker {
             } else {
                 transparent_black()
             })
-            .child(design_icon(DesignIcon::Search, 20., disabled))
+            .child(design_icon(LoungeIcon::Search, 20., disabled))
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.field)
@@ -373,7 +373,7 @@ impl GifPicker {
                 frame.child(
                     icon_button(
                         "gif-search-clear",
-                        DesignIcon::Clear,
+                        LoungeIcon::X,
                         "Clear search",
                         false,
                         secondary,
@@ -429,7 +429,7 @@ impl GifPicker {
             .child(
                 icon_button(
                     "gif-close",
-                    DesignIcon::Close,
+                    LoungeIcon::X,
                     "Close GIFs",
                     touch,
                     secondary,
@@ -476,7 +476,7 @@ impl GifPicker {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(design_icon(DesignIcon::GifBoxOutlined, 20., disabled))
+                .child(design_icon(LoungeIcon::ImagePlay, 20., disabled))
                 .into_any_element(),
         };
         let label = if gif.title.is_empty() {
@@ -521,7 +521,7 @@ impl GifPicker {
             .gap(spacing(1.5))
             .px(spacing(1.5))
             .py(spacing(3.))
-            .child(design_icon(DesignIcon::GifBoxOutlined, 40., disabled))
+            .child(design_icon(LoungeIcon::ImagePlay, 40., disabled))
             .child(
                 text(Variant::Body2, NOTICE)
                     .text_color(primary)

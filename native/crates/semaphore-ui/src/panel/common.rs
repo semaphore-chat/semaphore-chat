@@ -1,5 +1,5 @@
 //! What the side panels share: the heading, the empty and error blocks, relative times and icon
-//! buttons with the web's MUI icons. The thread pane uses these too.
+//! buttons with the design system's icons. The thread pane uses these too.
 
 use crate::kit::{Button, Icon, IconButton, LiveElement, Variant, icon_path, spacing, text};
 use crate::shell::PHONE;
@@ -10,7 +10,6 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::MessageRow;
-use semaphore_design::Icon as DesignIcon;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{SPACE_SM, TEXT_TITLE};
 use std::ops::Range;
@@ -24,7 +23,7 @@ pub(crate) fn is_phone(window: &Window) -> bool {
 }
 
 /// One of the web's icons at a fixed size.
-pub(crate) fn design_icon(icon: DesignIcon, size: f32, color: Hsla) -> Svg {
+pub(crate) fn design_icon(icon: LoungeIcon, size: f32, color: Hsla) -> Svg {
     svg()
         .path(icon_path(icon))
         .size(px(size))
@@ -35,7 +34,7 @@ pub(crate) fn design_icon(icon: DesignIcon, size: f32, color: Hsla) -> Svg {
 /// MuiIconButton `size="small"` with a web icon, or a 44px target on touch.
 pub(crate) fn icon_button(
     id: impl Into<ElementId>,
-    icon: DesignIcon,
+    icon: LoungeIcon,
     label: impl Into<SharedString>,
     touch: bool,
     color: Hsla,
@@ -90,17 +89,13 @@ pub(crate) fn panel_heading(
                 .min_w_0()
                 .truncate(),
         )
-        .child(
-            IconButton::new(close_id, DesignIcon::Close, close_label)
-                .lounge_icon(LoungeIcon::X)
-                .on_click(on_close),
-        )
+        .child(IconButton::new(close_id, LoungeIcon::X, close_label).on_click(on_close))
 }
 
 /// The old panels' header: a primary-coloured icon, the title, then `actions` at the end. Only
 /// the notification centre still draws it (B14).
 pub(crate) fn panel_header(
-    icon: DesignIcon,
+    icon: LoungeIcon,
     title: impl Into<SharedString>,
     subtitle: Option<SharedString>,
     actions: Vec<AnyElement>,
@@ -152,7 +147,7 @@ pub(crate) fn panel_header(
 
 /// A centred icon, line and hint: the empty states of the pins and thread panels.
 pub(crate) fn empty_block(
-    icon: DesignIcon,
+    icon: LoungeIcon,
     title: impl Into<SharedString>,
     hint: impl Into<SharedString>,
     cx: &App,
@@ -218,7 +213,7 @@ pub(crate) fn error_block(
                 .justify_center()
                 .rounded_full()
                 .bg(tint)
-                .child(design_icon(DesignIcon::ErrorOutline, 32., sem.role.danger)),
+                .child(design_icon(LoungeIcon::CircleAlert, 32., sem.role.danger)),
         )
         .child(
             text(Variant::Subtitle2, title.clone())
@@ -277,7 +272,7 @@ pub(crate) fn error_block_lounge(
                 .rounded_full()
                 .bg(tint)
                 .child(
-                    Icon::lounge(LoungeIcon::CircleAlert)
+                    Icon::new(LoungeIcon::CircleAlert)
                         .size(32.)
                         .color(sem.role.danger),
                 ),

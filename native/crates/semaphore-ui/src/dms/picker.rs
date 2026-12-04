@@ -16,7 +16,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -319,7 +319,7 @@ impl UserPicker {
         let id = user.id.clone();
         let remove = icon_button(
             ElementId::Name(format!("{}-unpick-{}", self.id, user.id).into()),
-            DesignIcon::Cancel,
+            LoungeIcon::CircleX,
             format!("Remove {name}"),
             false,
             sem.role.text_secondary,
@@ -463,7 +463,7 @@ impl Render for UserPicker {
                 .gap(spacing(1.))
                 .px(spacing(2.))
                 .py(spacing(1.5))
-                .child(design_icon(DesignIcon::ErrorOutline, 18., sem.role.danger))
+                .child(design_icon(LoungeIcon::CircleAlert, 18., sem.role.danger))
                 .child(
                     text(Variant::Body2, format!("Couldn't search users: {message}"))
                         .min_w_0()

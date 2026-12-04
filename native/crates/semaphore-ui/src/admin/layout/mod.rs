@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminPage, InstanceAdminCaps};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 #[cfg(feature = "stories")]
 mod stories;
@@ -77,15 +77,15 @@ fn key(page: AdminPage) -> &'static str {
     }
 }
 
-fn icon(page: AdminPage) -> DesignIcon {
+fn icon(page: AdminPage) -> LoungeIcon {
     match page {
-        AdminPage::Dashboard => DesignIcon::Dashboard,
-        AdminPage::Users => DesignIcon::People,
-        AdminPage::Communities => DesignIcon::Groups,
-        AdminPage::Invites => DesignIcon::Link,
-        AdminPage::Roles => DesignIcon::Security,
-        AdminPage::Storage => DesignIcon::Storage,
-        AdminPage::Settings => DesignIcon::Settings,
+        AdminPage::Dashboard => LoungeIcon::LayoutDashboard,
+        AdminPage::Users => LoungeIcon::Users,
+        AdminPage::Communities => LoungeIcon::LayoutGrid,
+        AdminPage::Invites => LoungeIcon::Link,
+        AdminPage::Roles => LoungeIcon::Shield,
+        AdminPage::Storage => LoungeIcon::HardDrive,
+        AdminPage::Settings => LoungeIcon::Settings,
     }
 }
 
@@ -179,11 +179,7 @@ impl AdminShell {
             .gap(spacing(1.))
             .px(spacing(2.))
             .min_h(px(if phone { 56. } else { 64. }))
-            .child(design_icon(
-                DesignIcon::AdminPanelSettingsOutlined,
-                24.,
-                sem.role.accent,
-            ))
+            .child(design_icon(LoungeIcon::ShieldUser, 24., sem.role.accent))
             .child(
                 text(Variant::H6, "Admin")
                     .flex_1()
@@ -217,7 +213,7 @@ impl AdminShell {
                     });
                     if phone {
                         row = row.trailing(design_icon(
-                            DesignIcon::ChevronRight,
+                            LoungeIcon::ChevronRight,
                             22.,
                             sem.role.text_secondary,
                         ));
@@ -245,7 +241,7 @@ impl AdminShell {
         let exit_view = cx.weak_entity();
         let exit = ListRow::new("admin-exit", "Back to the app")
             .leading(design_icon(
-                DesignIcon::ExitToApp,
+                LoungeIcon::LogOut,
                 22.,
                 sem.role.text_secondary,
             ))
@@ -376,7 +372,7 @@ impl Render for AdminShell {
             .child(
                 icon_button(
                     "admin-back",
-                    DesignIcon::ArrowBack,
+                    LoungeIcon::ArrowLeft,
                     "Back to admin pages",
                     true,
                     sem.role.text_secondary,

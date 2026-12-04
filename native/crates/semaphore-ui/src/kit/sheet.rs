@@ -9,7 +9,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, BORDER_HAIRLINE, LAYOUT_DIALOG_MD, LAYOUT_DIALOG_SM, LAYOUT_DOCK, RADIUS_ISLAND,
     SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
@@ -167,7 +167,7 @@ impl RenderOnce for Sheet {
             window,
             cx,
             move |first| {
-                let close = IconButton::new("sheet-close", IconName::Close, "Close").on_click({
+                let close = IconButton::new("sheet-close", LoungeIcon::X, "Close").on_click({
                     let on_close = on_close.clone();
                     move |_, window, cx| {
                         if let Some(close) = &on_close {

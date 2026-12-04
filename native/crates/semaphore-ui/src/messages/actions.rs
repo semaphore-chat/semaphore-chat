@@ -15,8 +15,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{MessageRow, ReactionUsers, SendState};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_LG, TEXT_BODY_STRONG, TEXT_SMALL};
-use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::rc::Rc;
 
 /// What the signed-in user may do in the conversation a list shows. The owner fills it from the
@@ -255,10 +255,9 @@ fn tool_button(
     let event_shared = shared.clone();
     let button = IconButton::new(
         SharedString::from(format!("message-action-{}", action.id())),
-        IconName::MoreHoriz,
+        action.icon(),
         label,
     )
-    .lounge_icon(action.icon())
     .small()
     // Red only under the pointer or focus: at rest it is one quiet tool among the others.
     .when(action == MessageAction::Delete, |button| {
@@ -320,10 +319,9 @@ pub(crate) fn toolbar_buttons(
                 .into_any_element(),
             IconButton::new(
                 "message-action-confirm-delete",
-                IconName::Check,
+                LoungeIcon::Check,
                 "Confirm delete",
             )
-            .lounge_icon(LoungeIcon::Check)
             .small()
             .variant(IconButtonVariant::Danger)
             .on_click(move |_, window, cx| {
@@ -335,10 +333,9 @@ pub(crate) fn toolbar_buttons(
             .into_any_element(),
             IconButton::new(
                 "message-action-cancel-delete",
-                IconName::Close,
+                LoungeIcon::X,
                 "Cancel delete",
             )
-            .lounge_icon(LoungeIcon::X)
             .small()
             .on_click(move |_, window, cx| {
                 focus_after_press(&cancel, seq, window, cx);
@@ -351,8 +348,7 @@ pub(crate) fn toolbar_buttons(
     if phone {
         let open = shared.clone();
         return vec![
-            IconButton::new("message-action-more", IconName::MoreVert, "More actions")
-                .lounge_icon(LoungeIcon::Ellipsis)
+            IconButton::new("message-action-more", LoungeIcon::Ellipsis, "More actions")
                 .small()
                 .on_click(move |_, window, cx| {
                     focus_after_press(&open, seq, window, cx);
@@ -391,7 +387,7 @@ fn menu_entries(shared: &Rc<Shared>, row: &MessageRow, touch: bool) -> Vec<MenuE
             label,
             move |window, cx| act(&event_shared, seq, action, window, cx),
         )
-        .lounge_icon(action.icon());
+        .icon(action.icon());
         if touch {
             item = item.min_height(CONTROL_LG);
         }

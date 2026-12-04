@@ -20,10 +20,10 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotificationKind, NotificationList, NotificationRow};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_SELECTED, DENSITY_TOUCH_LIST_ROW_MD, ICON_MD, ICON_XL, ICON_XS, SPACE_SM, SPACE_XS,
 };
-use semaphore_design::{Icon as IconName, LoungeIcon};
 
 /// `PAGE_FEED_MAX_WIDTH`: the web's list pages cap their column here.
 const PAGE_WIDTH: f32 = 960.;
@@ -131,7 +131,7 @@ impl NotificationsPage {
                     .border(px(BORDER_SELECTED))
                     .border_color(sem.role.surface)
                     .bg(tint)
-                    .child(Icon::lounge(icon).size(ICON_XS).color(ink)),
+                    .child(Icon::new(icon).size(ICON_XS).color(ink)),
             )
     }
 
@@ -190,10 +190,9 @@ impl NotificationsPage {
             let id = id.clone();
             IconButton::new(
                 ElementId::Name(format!("notification-read-{id}").into()),
-                IconName::CheckCircle,
+                LoungeIcon::Check,
                 "Mark as read",
             )
-            .lounge_icon(LoungeIcon::Check)
             .size(action_size)
             .color(sem.role.text_secondary)
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -205,10 +204,9 @@ impl NotificationsPage {
         });
         let dismiss = IconButton::new(
             ElementId::Name(format!("notification-dismiss-{id}").into()),
-            IconName::Close,
+            LoungeIcon::X,
             "Dismiss",
         )
-        .lounge_icon(LoungeIcon::X)
         .size(action_size)
         .color(sem.role.text_secondary)
         .on_click(cx.listener({
@@ -488,7 +486,7 @@ fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &
         .gap(spacing(0.5))
         .py(spacing(4.))
         .px(spacing(2.))
-        .child(Icon::lounge(icon).size(ICON_XL).color(sem.role.text_dim))
+        .child(Icon::new(icon).size(ICON_XL).color(sem.role.text_dim))
         .child(text(Variant::Body2, title).text_color(sem.role.text_secondary))
         .child(text(Variant::Caption, hint).text_color(sem.role.text_secondary))
 }

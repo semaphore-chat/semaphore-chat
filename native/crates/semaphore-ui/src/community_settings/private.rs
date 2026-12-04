@@ -21,7 +21,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, ChannelRow, CommunityCaps, LoadState, MemberList,
     PrivateMembersView, UserView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivateChannelsEvent {
@@ -171,7 +171,7 @@ impl PrivateChannelsTab {
                         )
                         .text()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::LockOutlined)
+                        .start_icon(LoungeIcon::Lock)
                         .on_click(cx.listener(move |tab, _, _, cx| tab.select(id.clone(), cx)));
                         if self.selected.as_deref() == Some(channel.id.as_str()) {
                             button.primary()
@@ -233,7 +233,7 @@ impl PrivateChannelsTab {
                         })
                         .child(super::common::action_icon(
                             format!("private-remove-{}", user.id),
-                            DesignIcon::PersonRemove,
+                            LoungeIcon::UserMinus,
                             format!("Remove {} from #{}", who(&user), channel.name),
                             locked.clone(),
                             busy,
@@ -313,7 +313,7 @@ impl PrivateChannelsTab {
                             Button::new(SharedString::from(format!("private-add-{id}")), "Add")
                                 .soft()
                                 .size(ButtonSize::Sm)
-                                .start_icon(DesignIcon::PersonAdd)
+                                .start_icon(LoungeIcon::UserPlus)
                                 .loading(busy)
                                 .on_click(cx.listener(move |tab, _, _, cx| {
                                     tab.send(

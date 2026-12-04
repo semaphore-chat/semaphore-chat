@@ -1,10 +1,8 @@
 //! The design system's tokens, palette derivation and icons, for the native UI.
 //!
-//! `generated` (the MUI icon set) and `type_scale` come from the web client at the commit in
-//! `native/contract/PIN`, through `tools/web-export/{theme.test.ts,icons.test.tsx}` and
-//! `tools/gen-design`; the old screens use them until they are converted. Regenerate them with
-//! `native/scripts/gen-design.sh`; never edit `src/generated.rs`, `src/type_scale.rs` or
-//! `assets/icons/` by hand.
+//! `type_scale` comes from the web client at the commit in `native/contract/PIN`, through
+//! `tools/web-export/theme.test.ts` and `tools/gen-design`. Regenerate it with
+//! `native/scripts/gen-design.sh`; never edit `src/type_scale.rs` by hand.
 //!
 //! `lounge` is generated from `design/tokens.json`, not from the web client at the pin.
 //! `colour_params` and the test-only `colour_vectors` are generated from `design/` by
@@ -18,7 +16,7 @@
 //! colour (ports of `frontend/src/kit/theme/{personColour,readable}.ts`).
 //!
 //! `lounge_icons` is the shared Lucide set from `design/icons/icons.json`, with one SVG asset per
-//! icon below `assets/lucide/`.
+//! icon below `assets/lucide/`. It is the only icon set the desktop draws.
 //!
 //! `chat` holds the chat pieces' pure rules (ports of `frontend/src/kit/chat/*.ts`).
 //!
@@ -37,7 +35,6 @@ mod colour_vectors;
 pub mod derive;
 #[cfg(test)]
 mod derive_tests;
-mod generated;
 pub mod lounge;
 pub mod lounge_icons;
 #[cfg(test)]
@@ -47,12 +44,9 @@ mod lounge_tests;
 pub mod people;
 #[cfg(test)]
 mod people_tests;
-#[cfg(test)]
-mod tests;
 pub mod type_scale;
 
 pub use derive::{Intensity, Mode, Palette, derive_palette, parse_base};
-pub use generated::Icon;
 pub use lounge_icons::LoungeIcon;
 pub use people::{Readable, person_colour, readable_background};
 

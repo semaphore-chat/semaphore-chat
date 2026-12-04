@@ -22,7 +22,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminAction, AdminActionKind, ChannelOverwritesView, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_MD, RADIUS_FULL, RADIUS_MD};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,11 +197,11 @@ impl ChannelOverrides {
         let selected = choice.card == card;
         let disabled = locked.is_some() && !selected;
         let icon = match card {
-            Card::Normal => DesignIcon::Tag,
-            Card::ReadOnly => DesignIcon::Visibility,
-            Card::Announcement => DesignIcon::Campaign,
-            Card::ModsOnly => DesignIcon::ShieldOutlined,
-            Card::Custom => DesignIcon::Tune,
+            Card::Normal => LoungeIcon::Hash,
+            Card::ReadOnly => LoungeIcon::Eye,
+            Card::Announcement => LoungeIcon::Megaphone,
+            Card::ModsOnly => LoungeIcon::Shield,
+            Card::Custom => LoungeIcon::SlidersHorizontal,
         };
         let border = if selected {
             sem.role.accent
@@ -318,7 +318,7 @@ impl ChannelOverrides {
                         })
                         .when(on, |c| {
                             c.bg(sem.role.accent.opacity(0.12)).child(design_icon(
-                                DesignIcon::Check,
+                                LoungeIcon::Check,
                                 16.,
                                 sem.role.accent,
                             ))
@@ -349,7 +349,7 @@ impl ChannelOverrides {
                             .aria_label(format!("{} (kept automatically)", role.name))
                             .border_color(sem.role.hairline)
                             .bg(sem.role.fill)
-                            .child(design_icon(DesignIcon::Lock, 14., sem.role.text_secondary))
+                            .child(design_icon(LoungeIcon::Lock, 14., sem.role.text_secondary))
                             .child(
                                 text(Variant::Body2, role.name.clone())
                                     .truncate()

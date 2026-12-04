@@ -24,7 +24,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, ThreadInfo};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::TEXT_TITLE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,9 +149,9 @@ impl ThreadPane {
             icon_button(
                 "thread-subscribe",
                 if subscribed {
-                    DesignIcon::Notifications
+                    LoungeIcon::Bell
                 } else {
-                    DesignIcon::NotificationsOff
+                    LoungeIcon::BellOff
                 },
                 "Follow thread",
                 touch,
@@ -166,7 +166,7 @@ impl ThreadPane {
         // A phone's cover has no Close: Back leaves the thread, as it leaves a screen.
         let back = icon_button(
             "thread-close",
-            DesignIcon::ArrowBack,
+            LoungeIcon::ArrowLeft,
             self.back_label(),
             touch,
             secondary,
@@ -175,7 +175,7 @@ impl ThreadPane {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Close)));
         let close = icon_button(
             "thread-close",
-            DesignIcon::Close,
+            LoungeIcon::X,
             "Close thread",
             touch,
             secondary,
@@ -206,7 +206,7 @@ impl ThreadPane {
                 if missing {
                     Some(
                         empty_block(
-                            DesignIcon::ErrorOutline,
+                            LoungeIcon::CircleAlert,
                             "This thread is no longer available.",
                             "The original message was deleted.",
                             cx,

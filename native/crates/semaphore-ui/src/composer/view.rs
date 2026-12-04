@@ -33,8 +33,8 @@ use gpui_kit::*;
 use semaphore_core::model::{
     AttachmentView, Conversation, MentionCandidate, MentionKind, MessageDraft,
 };
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{SPACE_MD, SPACE_SM, TEXT_SMALL};
-use semaphore_design::{Icon as DesignIcon, LoungeIcon};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -1089,24 +1089,18 @@ impl Composer {
         let this = cx.entity().downgrade();
         let gif = self.gifs_enabled.then(|| {
             let this = this.clone();
-            IconButton::new("composer-gif", DesignIcon::GifBoxOutlined, "Send a GIF")
-                .lounge_icon(LoungeIcon::ImagePlay)
+            IconButton::new("composer-gif", LoungeIcon::ImagePlay, "Send a GIF")
                 .variant(IconButtonVariant::Soft)
                 .on_click(move |_, _, cx| {
                     this.update(cx, |this, cx| this.open_gifs(cx)).ok();
                 })
         });
-        let emoji = IconButton::new(
-            "composer-emoji",
-            DesignIcon::EmojiEmotionsOutlined,
-            "Add emoji",
-        )
-        .lounge_icon(LoungeIcon::Smile)
-        .variant(IconButtonVariant::Soft)
-        .selected(self.emoji_open)
-        .on_click(move |_, _, cx| {
-            this.update(cx, |this, cx| this.open_emoji(cx)).ok();
-        });
+        let emoji = IconButton::new("composer-emoji", LoungeIcon::Smile, "Add emoji")
+            .variant(IconButtonVariant::Soft)
+            .selected(self.emoji_open)
+            .on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| this.open_emoji(cx)).ok();
+            });
         gif.into_iter().chain([emoji]).collect()
     }
 
@@ -1127,7 +1121,7 @@ impl Composer {
                 .pt(px(SPACE_SM))
                 .text_color(secondary)
                 .child(
-                    Icon::lounge(LoungeIcon::Info)
+                    Icon::new(LoungeIcon::Info)
                         .size(IconSize::Sm.px())
                         .color(secondary)
                         .into_any_element(),

@@ -128,13 +128,13 @@ impl RenderOnce for LinkCard {
                 .rounded(px(SPACE_XS))
                 .object_fit(ObjectFit::Contain)
                 .with_fallback(move || {
-                    Icon::lounge(LoungeIcon::Link)
+                    Icon::new(LoungeIcon::Link)
                         .size(ICON_SM)
                         .color(secondary)
                         .into_any_element()
                 })
                 .into_any_element(),
-            None => Icon::lounge(LoungeIcon::Link)
+            None => Icon::new(LoungeIcon::Link)
                 .size(ICON_SM)
                 .color(secondary)
                 .into_any_element(),

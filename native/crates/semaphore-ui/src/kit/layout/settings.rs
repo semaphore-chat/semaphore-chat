@@ -12,7 +12,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as I;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_HAIRLINE, CONTROL_MD, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, SPACE_LG, SPACE_MD, SPACE_SM,
     SPACE_XL, SPACE_XS, TEXT_TITLE,
@@ -138,7 +138,7 @@ impl RenderOnce for SettingsLayout {
                 .min_h(px(CONTROL_MD + 2. * SPACE_LG))
                 .px(px(SPACE_LG))
                 .child(
-                    IconButton::new("settings-layout-back", I::ArrowBack, "Back")
+                    IconButton::new("settings-layout-back", LoungeIcon::ArrowLeft, "Back")
                         .variant(IconButtonVariant::Soft)
                         .on_click(move |_, window, cx| on_back(window, cx)),
                 )

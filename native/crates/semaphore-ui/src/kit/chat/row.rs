@@ -404,7 +404,7 @@ impl RenderOnce for MessageRow {
                     .role(Role::Image)
                     .aria_label("Pinned")
                     .flex_shrink_0()
-                    .child(Icon::lounge(LoungeIcon::Pin).size(ICON_XS).color(secondary))
+                    .child(Icon::new(LoungeIcon::Pin).size(ICON_XS).color(secondary))
                     .into_any_element(),
             );
         }
@@ -531,7 +531,7 @@ impl RenderOnce for MessageRow {
                                 .flex_none()
                                 .pt(px((TEXT_SMALL.line_height - ICON_XS) / 2.))
                                 .child(
-                                    Icon::lounge(LoungeIcon::CircleAlert)
+                                    Icon::new(LoungeIcon::CircleAlert)
                                         .size(ICON_XS)
                                         .color(sem.role.danger),
                                 ),

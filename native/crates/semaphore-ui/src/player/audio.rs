@@ -12,7 +12,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::player::AttachmentSource;
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::rc::Rc;
 
 /// Narrower windows drop the volume slider.
@@ -152,9 +152,9 @@ impl AudioPlayer {
                 .into_any_element();
         }
         let (icon, label) = match button {
-            MainButton::Pause => (IconName::Pause, "Pause"),
-            MainButton::Replay => (IconName::Replay, "Replay"),
-            _ => (IconName::PlayArrow, "Play"),
+            MainButton::Pause => (LoungeIcon::Pause, "Pause"),
+            MainButton::Replay => (LoungeIcon::RotateCcw, "Replay"),
+            _ => (LoungeIcon::Play, "Play"),
         };
         IconButton::new("player-play", icon, label)
             .color(ink.played)
@@ -182,13 +182,13 @@ impl AudioPlayer {
         let action = match failure {
             Failure::Unsupported => Button::new("player-open-external", "Open externally")
                 .text()
-                .start_icon(IconName::OpenInNew)
+                .start_icon(LoungeIcon::ExternalLink)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally { file_id })
                 })),
             Failure::Retryable => Button::new("player-retry", "Retry")
                 .text()
-                .start_icon(IconName::Refresh)
+                .start_icon(LoungeIcon::RefreshCw)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.playback.retry();
                     view.commanded(cx);
@@ -209,7 +209,7 @@ impl AudioPlayer {
                     .items_center()
                     .gap(px(6.))
                     .text_color(error)
-                    .child(Icon::new(IconName::ErrorOutline).size(18.).color(error))
+                    .child(Icon::new(LoungeIcon::CircleAlert).size(18.).color(error))
                     .child(text(Variant::Body2, message)),
             )
             .child(action)
@@ -332,7 +332,7 @@ impl Render for AudioPlayer {
                     .child(lower),
             )
             .child(
-                IconButton::new("player-download", IconName::Download, "Download")
+                IconButton::new("player-download", LoungeIcon::Download, "Download")
                     .small()
                     .color(primary)
                     .on_click(cx.listener(|view, _, _, cx| {

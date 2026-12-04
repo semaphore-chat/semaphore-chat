@@ -8,16 +8,16 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
-fn tab_icon(tab: SettingsTab) -> DesignIcon {
+fn tab_icon(tab: SettingsTab) -> LoungeIcon {
     match tab {
-        SettingsTab::Notifications => DesignIcon::Notifications,
-        SettingsTab::VoiceVideo => DesignIcon::VolumeUp,
-        SettingsTab::Appearance => DesignIcon::Palette,
-        SettingsTab::Privacy => DesignIcon::ShieldOutlined,
-        SettingsTab::Sessions => DesignIcon::Devices,
-        SettingsTab::DesktopApp => DesignIcon::DesktopWindows,
+        SettingsTab::Notifications => LoungeIcon::Bell,
+        SettingsTab::VoiceVideo => LoungeIcon::Volume2,
+        SettingsTab::Appearance => LoungeIcon::SwatchBook,
+        SettingsTab::Privacy => LoungeIcon::Shield,
+        SettingsTab::Sessions => LoungeIcon::MonitorSmartphone,
+        SettingsTab::DesktopApp => LoungeIcon::Monitor,
     }
 }
 
@@ -54,13 +54,13 @@ impl SettingsScreen {
                     .flex()
                     .items_center()
                     .gap(spacing(1.))
-                    .child(design_icon(DesignIcon::Settings, 24., sem.role.accent))
+                    .child(design_icon(LoungeIcon::Settings, 24., sem.role.accent))
                     .child(text(Variant::H6, "Settings").text_color(sem.role.text)),
             )
             .child(
                 icon_button(
                     "settings-close",
-                    DesignIcon::Close,
+                    LoungeIcon::X,
                     "Close settings",
                     phone,
                     sem.role.text_secondary,
@@ -90,7 +90,7 @@ impl SettingsScreen {
             });
             if phone {
                 row = row.trailing(design_icon(
-                    DesignIcon::ChevronRight,
+                    LoungeIcon::ChevronRight,
                     22.,
                     sem.role.text_secondary,
                 ));
@@ -201,7 +201,7 @@ impl Render for SettingsScreen {
             .child(
                 icon_button(
                     "settings-back",
-                    DesignIcon::ArrowBack,
+                    LoungeIcon::ArrowLeft,
                     "Back to settings",
                     true,
                     sem.role.text_secondary,

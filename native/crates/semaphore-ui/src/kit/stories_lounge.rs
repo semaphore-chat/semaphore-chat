@@ -13,7 +13,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{self as t, SPACE_LG, SPACE_MD, SPACE_SM};
-use semaphore_design::{Icon as I, Mode, Rgba};
+use semaphore_design::{LoungeIcon, Mode, Rgba};
 
 fn secondary(text: &'static str, cx: &App) -> Div {
     type_text(t::TEXT_BODY, text).text_color(cx.sem().role.text_secondary)
@@ -30,7 +30,7 @@ fn sample(id: &str) -> Div {
         .child(Button::new(SharedString::from(format!("{id}-ghost")), "Ghost").ghost())
         .child(IconButton::new(
             SharedString::from(format!("{id}-icon")),
-            I::Settings,
+            LoungeIcon::Settings,
             "Settings",
         ))
         .child(Pill::new("Neutral"))
@@ -272,14 +272,14 @@ fn community(index: usize) -> DockItem {
 fn inbox() -> DockEntry {
     DockEntry::button(
         "inbox",
-        IconButton::new("dock-inbox", I::Notifications, "Inbox"),
+        IconButton::new("dock-inbox", LoungeIcon::Bell, "Inbox"),
     )
 }
 
 fn all_communities() -> DockEntry {
     DockEntry::button(
         "all",
-        IconButton::new("dock-all", I::GridView, "All communities"),
+        IconButton::new("dock-all", LoungeIcon::LayoutGrid, "All communities"),
     )
 }
 

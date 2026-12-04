@@ -11,7 +11,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{DmRow, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 impl DmListView {
     fn row(
@@ -116,7 +116,7 @@ impl DmListView {
                                 )
                             })
                             .when(in_call, |line| {
-                                line.child(design_icon(DesignIcon::Phone, 16., success))
+                                line.child(design_icon(LoungeIcon::Phone, 16., success))
                             })
                             .children(time.map(|time| {
                                 text(Variant::Caption, time)
@@ -210,8 +210,7 @@ impl Render for DmListView {
                 .px(spacing(3.))
                 .py(spacing(6.))
                 .child(
-                    design_icon(DesignIcon::ChatBubbleOutline, 48., sem.role.text_dim)
-                        .mb(spacing(1.)),
+                    design_icon(LoungeIcon::MessageSquare, 48., sem.role.text_dim).mb(spacing(1.)),
                 )
                 .child(
                     text(Variant::Subtitle1, "No conversations yet")

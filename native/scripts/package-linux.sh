@@ -322,7 +322,6 @@ Bundled assets
 --------------
 Figtree and Bricolage Grotesque (native/crates/semaphore-ui/assets/fonts) — SIL Open Font License 1.1.
 Lucide icons (native/crates/semaphore-design/assets/lucide) — ISC.
-Material Icons (native/crates/semaphore-design/assets/icons) — MIT.
 Lucide icons, through gpui-kit-assets — ISC.
 The emoji names and categories in native/crates/semaphore-core/assets/emoji are part of the
 Semaphore Chat web client and covered by the project licence above.
@@ -362,10 +361,6 @@ EOF
     echo "Font licence (SIL Open Font License 1.1)"
     echo "---------------------------------------"
     cat "$NATIVE_DIR/crates/semaphore-ui/assets/fonts/LICENSE"
-    echo
-    echo "Material Icons licence (MIT)"
-    echo "----------------------------"
-    cat "$NATIVE_DIR/crates/semaphore-design/assets/icons/LICENSE"
     echo
     echo "Lucide licence (ISC)"
     echo "--------------------"

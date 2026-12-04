@@ -21,7 +21,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, CommunityCaps, CustomEmojiRow, CustomEmojiView, DraftFile,
     LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{AVATAR_SM, CONTROL_MD, ICON_XL};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +195,7 @@ impl EmojiTab {
                         Button::new("emoji-choose", "Choose image")
                             .soft()
                             .size(ButtonSize::Sm)
-                            .start_icon(DesignIcon::UploadFile)
+                            .start_icon(LoungeIcon::FileUp)
                             .disabled(busy)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EmojiEvent::PickImage))),
                     )
@@ -224,7 +224,7 @@ impl EmojiTab {
                         div().pt(px(10.)).child(
                             Button::new("emoji-upload", "Upload")
                                 .primary()
-                                .start_icon(DesignIcon::Upload)
+                                .start_icon(LoungeIcon::Upload)
                                 .loading(busy)
                                 .disabled(busy)
                                 .on_click(cx.listener(|tab, _, _, cx| tab.submit(cx))),
@@ -269,12 +269,8 @@ impl EmojiTab {
                                     .into_any_element()
                             })
                             .unwrap_or_else(|| {
-                                design_icon(
-                                    DesignIcon::EmojiEmotionsOutlined,
-                                    ICON_XL,
-                                    sem.role.text_secondary,
-                                )
-                                .into_any_element()
+                                design_icon(LoungeIcon::Smile, ICON_XL, sem.role.text_secondary)
+                                    .into_any_element()
                             });
                         let row_emoji = emoji.clone();
                         let busy = running(
@@ -313,7 +309,7 @@ impl EmojiTab {
                         )
                         .child(action_icon(
                             format!("emoji-delete-{}", emoji.id),
-                            DesignIcon::Delete,
+                            LoungeIcon::Trash2,
                             format!("Delete :{}:", emoji.name),
                             locked.clone(),
                             busy,

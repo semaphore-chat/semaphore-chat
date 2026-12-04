@@ -120,7 +120,7 @@ impl RenderOnce for JumpToLatest {
                     .color(ink)
                     .into_any_element()
             } else {
-                Icon::lounge(LoungeIcon::ChevronDown)
+                Icon::new(LoungeIcon::ChevronDown)
                     .color(ink)
                     .into_any_element()
             })

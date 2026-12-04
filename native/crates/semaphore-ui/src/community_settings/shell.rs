@@ -12,20 +12,20 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::LoadState;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
-fn tab_icon(tab: CommunityTab) -> DesignIcon {
+fn tab_icon(tab: CommunityTab) -> LoungeIcon {
     match tab {
-        CommunityTab::Overview => DesignIcon::Settings,
-        CommunityTab::Members => DesignIcon::People,
-        CommunityTab::Channels => DesignIcon::Tag,
-        CommunityTab::PrivateChannels => DesignIcon::LockOutlined,
-        CommunityTab::Roles => DesignIcon::AdminPanelSettingsOutlined,
-        CommunityTab::MentionGroups => DesignIcon::AlternateEmail,
-        CommunityTab::Emoji => DesignIcon::EmojiEmotionsOutlined,
-        CommunityTab::Moderation => DesignIcon::ShieldOutlined,
-        CommunityTab::Soundboard => DesignIcon::LibraryMusic,
-        CommunityTab::Invites => DesignIcon::Link,
+        CommunityTab::Overview => LoungeIcon::Settings,
+        CommunityTab::Members => LoungeIcon::Users,
+        CommunityTab::Channels => LoungeIcon::Hash,
+        CommunityTab::PrivateChannels => LoungeIcon::Lock,
+        CommunityTab::Roles => LoungeIcon::ShieldUser,
+        CommunityTab::MentionGroups => LoungeIcon::AtSign,
+        CommunityTab::Emoji => LoungeIcon::Smile,
+        CommunityTab::Moderation => LoungeIcon::Shield,
+        CommunityTab::Soundboard => LoungeIcon::ListMusic,
+        CommunityTab::Invites => LoungeIcon::Link,
     }
 }
 
@@ -153,7 +153,7 @@ impl CommunitySettingsScreen {
             .child(
                 icon_button(
                     "community-settings-close",
-                    DesignIcon::Close,
+                    LoungeIcon::X,
                     "Close community settings",
                     phone,
                     sem.role.text_secondary,
@@ -196,7 +196,7 @@ impl CommunitySettingsScreen {
                     });
                     if phone {
                         row = row.trailing(design_icon(
-                            DesignIcon::ChevronRight,
+                            LoungeIcon::ChevronRight,
                             22.,
                             sem.role.text_secondary,
                         ));
@@ -212,7 +212,7 @@ impl CommunitySettingsScreen {
         let delete_view = cx.weak_entity();
         let delete = Button::new("community-delete", "Delete community")
             .quiet_danger()
-            .start_icon(DesignIcon::DeleteOutline)
+            .start_icon(LoungeIcon::Trash2)
             .disabled(delete_locked.is_some() || !delete_ready)
             .on_click(move |_, window, cx| {
                 delete_view
@@ -358,7 +358,7 @@ impl Render for CommunitySettingsScreen {
             .child(
                 icon_button(
                     "community-settings-back",
-                    DesignIcon::ArrowBack,
+                    LoungeIcon::ArrowLeft,
                     "Back to community settings",
                     true,
                     sem.role.text_secondary,

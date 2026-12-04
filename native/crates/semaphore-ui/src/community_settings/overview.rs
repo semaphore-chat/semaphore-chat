@@ -23,7 +23,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, CommunityCaps, CommunityPatch, CommunitySettingsView, DraftFile,
     ImageChange, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_MD;
 
 /// Which of the community's pictures.
@@ -402,7 +402,7 @@ impl OverviewTab {
                 )
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(DesignIcon::Upload)
+                .start_icon(LoungeIcon::Upload)
                 .disabled(!editable)
                 .on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(OverviewEvent::PickImage { slot })),
@@ -416,7 +416,7 @@ impl OverviewTab {
                     )
                     .quiet_danger()
                     .size(ButtonSize::Sm)
-                    .start_icon(DesignIcon::Delete)
+                    .start_icon(LoungeIcon::Trash2)
                     .disabled(!editable)
                     .on_click(cx.listener(move |tab, _, _, cx| tab.remove(slot, cx))),
                 )
@@ -477,7 +477,7 @@ impl OverviewTab {
                         .justify_center()
                         .gap(spacing(0.5))
                         .text_color(sem.role.on_accent)
-                        .child(design_icon(DesignIcon::Upload, 28., sem.role.on_accent))
+                        .child(design_icon(LoungeIcon::Upload, 28., sem.role.on_accent))
                         .child(text(Variant::Body2, "Upload a banner image"))
                         .child(
                             text(Variant::Caption, "Recommended: 1200x400px")

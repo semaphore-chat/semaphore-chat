@@ -8,7 +8,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// The web's online green, as the members list draws it, and a solid grey for offline.
 const ONLINE: u32 = 0x43b581;
@@ -41,7 +41,7 @@ pub(crate) fn user_face(user: &UserView, size: AvatarSize, online: Option<bool>,
         })
 }
 
-/// A group's avatar: MUI's `Avatar` on the secondary colour with `GroupIcon`.
+/// A group's avatar: the secondary colour with the Users icon.
 pub(crate) fn group_face(size: AvatarSize, cx: &App) -> Div {
     let sem = cx.sem();
     div()
@@ -53,7 +53,7 @@ pub(crate) fn group_face(size: AvatarSize, cx: &App) -> Div {
         .rounded_full()
         .bg(sem.role.accent)
         .child(design_icon(
-            DesignIcon::Group,
+            LoungeIcon::Users,
             size.px() * 0.6,
             sem.role.on_accent,
         ))

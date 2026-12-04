@@ -35,7 +35,7 @@ use semaphore_core::model::{
     AdminActionKind, BanListView, BanRow, CommunityCaps, LoadState, ModerationActionKind,
     ModerationLogRow, ModerationLogView, TimeoutListView, TimeoutRow, UserView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::AVATAR_MD;
 use std::time::Duration;
 
@@ -361,16 +361,16 @@ impl ModerationTab {
         let sem = cx.sem().clone();
         let color = tone_color(action_tone(entry.action), &sem);
         let icon = match entry.action {
-            ModerationActionKind::Ban => DesignIcon::Block,
-            ModerationActionKind::Unban => DesignIcon::LockOpen,
-            ModerationActionKind::Kick => DesignIcon::PersonRemove,
-            ModerationActionKind::Timeout => DesignIcon::Timer,
-            ModerationActionKind::RemoveTimeout => DesignIcon::TimerOff,
-            ModerationActionKind::DeleteMessage => DesignIcon::Delete,
+            ModerationActionKind::Ban => LoungeIcon::Ban,
+            ModerationActionKind::Unban => LoungeIcon::LockOpen,
+            ModerationActionKind::Kick => LoungeIcon::UserMinus,
+            ModerationActionKind::Timeout => LoungeIcon::Timer,
+            ModerationActionKind::RemoveTimeout => LoungeIcon::TimerOff,
+            ModerationActionKind::DeleteMessage => LoungeIcon::Trash2,
             ModerationActionKind::PinMessage | ModerationActionKind::UnpinMessage => {
-                DesignIcon::PushPin
+                LoungeIcon::Pin
             }
-            ModerationActionKind::Unknown => DesignIcon::History,
+            ModerationActionKind::Unknown => LoungeIcon::History,
         };
         let label = action_label(entry.action);
         let detail = log_detail(entry);

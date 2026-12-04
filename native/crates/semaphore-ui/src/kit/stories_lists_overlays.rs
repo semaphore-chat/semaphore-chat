@@ -16,7 +16,7 @@ use semaphore_design::lounge::{
     self as t, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, RADIUS_ISLAND, SPACE_3XL, SPACE_LG, SPACE_MD,
     SPACE_SM, SPACE_XL,
 };
-use semaphore_design::{Icon as I, Intensity, Mode};
+use semaphore_design::{Intensity, LoungeIcon, Mode};
 
 type Body = Box<dyn Fn(&mut Window, &mut Context<StoryView>) -> AnyElement>;
 
@@ -82,7 +82,7 @@ fn page_behind(cx: &App) -> Div {
 }
 
 fn hash(cx: &App) -> Icon {
-    Icon::new(I::Tag)
+    Icon::new(LoungeIcon::Hash)
         .size(t::ICON_MD)
         .color(cx.sem().role.text_secondary)
 }
@@ -136,7 +136,7 @@ fn list_row_states(cx: &App) -> AnyElement {
         )
         .child(
             ListRow::new("staff", "staff")
-                .leading(Icon::new(I::Lock).size(t::ICON_MD))
+                .leading(Icon::new(LoungeIcon::Lock).size(t::ICON_MD))
                 .disabled(true)
                 .on_click(noop),
         )
@@ -207,12 +207,12 @@ fn list_row_channels(cx: &App) -> AnyElement {
         )
         .child(
             ListRow::new("voice", "Game night")
-                .leading(Icon::new(I::VolumeUp).size(t::ICON_MD))
+                .leading(Icon::new(LoungeIcon::Volume2).size(t::ICON_MD))
                 .on_click(noop),
         )
         .child(
             ListRow::new("afk", "afk")
-                .leading(Icon::new(I::VolumeUp).size(t::ICON_MD))
+                .leading(Icon::new(LoungeIcon::Volume2).size(t::ICON_MD))
                 .muted(true)
                 .on_click(noop),
         )
@@ -222,7 +222,7 @@ fn list_row_channels(cx: &App) -> AnyElement {
 fn more(id: &str, label: &str) -> IconButton {
     IconButton::new(
         SharedString::from(id.to_owned()),
-        I::MoreHoriz,
+        LoungeIcon::Ellipsis,
         label.to_owned(),
     )
     .small()
@@ -331,7 +331,7 @@ fn list_row_labelled(cx: &App) -> AnyElement {
                 .chevron(true)
                 .on_click(noop)
                 .trailing(
-                    IconButton::new("leave-call", I::CallEnd, "Leave call")
+                    IconButton::new("leave-call", LoungeIcon::PhoneOff, "Leave call")
                         .color(cx.sem().role.danger),
                 ),
         )
@@ -369,14 +369,14 @@ fn list_row_busy(cx: &App) -> AnyElement {
         )
         .child(
             ListRow::new("settings", "Settings")
-                .leading(Icon::new(I::Settings).size(t::ICON_MD))
+                .leading(Icon::new(LoungeIcon::Settings).size(t::ICON_MD))
                 .chevron(true)
                 .busy(true)
                 .on_click(noop),
         )
         .child(
             ListRow::new("profile", "Profile")
-                .leading(Icon::new(I::Person).size(t::ICON_MD))
+                .leading(Icon::new(LoungeIcon::User).size(t::ICON_MD))
                 .chevron(true)
                 .on_click(noop),
         )
@@ -459,23 +459,23 @@ fn table_narrow(cx: &App) -> AnyElement {
 fn message_options() -> Vec<MenuEntry> {
     vec![
         MenuItem::new("reply", "Reply", noop)
-            .icon(I::Replay)
+            .icon(LoungeIcon::RotateCcw)
             .shortcut(["R"])
             .into(),
         MenuItem::new("thread", "Start thread", noop)
-            .icon(I::ChatBubbleOutline)
+            .icon(LoungeIcon::MessageSquare)
             .shortcut(["T"])
             .into(),
         MenuItem::new("pin", "Pin message", noop)
-            .icon(I::PushPin)
+            .icon(LoungeIcon::Pin)
             .disabled(true)
             .into(),
         MenuItem::new("copy", "Copy link", noop)
-            .icon(I::Link)
+            .icon(LoungeIcon::Link)
             .into(),
         MenuEntry::divider("d1"),
         MenuItem::new("delete", "Delete message", noop)
-            .icon(I::Delete)
+            .icon(LoungeIcon::Trash2)
             .tone(MenuTone::Danger)
             .shortcut(["Shift", "D"])
             .into(),
@@ -626,7 +626,7 @@ fn popover_inside_dialog(cx: &App) -> AnyElement {
 /// A control with its tooltip drawn beside it: a story has no pointer to hover with.
 fn shown_tip(
     id: &'static str,
-    icon: I,
+    icon: LoungeIcon,
     label: &'static str,
     below: bool,
     window: &Window,
@@ -652,7 +652,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
         .py(px(SPACE_3XL))
         .child(shown_tip(
             "top",
-            I::Mic,
+            LoungeIcon::Mic,
             "Mute microphone",
             false,
             window,
@@ -660,7 +660,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .child(shown_tip(
             "bottom",
-            I::Notifications,
+            LoungeIcon::Bell,
             "Notification settings",
             true,
             window,
@@ -668,7 +668,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .child(shown_tip(
             "left",
-            I::Settings,
+            LoungeIcon::Settings,
             "Settings",
             false,
             window,
@@ -676,7 +676,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .child(shown_tip(
             "right",
-            I::PushPin,
+            LoungeIcon::Pin,
             "Pinned messages",
             true,
             window,
@@ -692,7 +692,7 @@ fn tooltip_long_label(window: &mut Window, cx: &mut App) -> AnyElement {
         .pt(px(SPACE_3XL))
         .child(shown_tip(
             "mute",
-            I::MicOff,
+            LoungeIcon::MicOff,
             "Mute your microphone for everyone in this voice room until you unmute it again",
             true,
             window,

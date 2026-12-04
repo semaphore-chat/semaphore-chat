@@ -16,7 +16,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{self as t, ICON_XS, SPACE_SM, SPACE_XS};
-use semaphore_design::{Icon as I, LoungeIcon, person_colour};
+use semaphore_design::{LoungeIcon, person_colour};
 use std::rc::Rc;
 
 /// The account button's name.
@@ -81,8 +81,7 @@ impl RenderOnce for UserCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
         let account = self.on_account.clone();
-        let menu = IconButton::new("user-card-menu", I::MoreHoriz, ACCOUNT_MENU_LABEL)
-            .lounge_icon(LoungeIcon::Ellipsis)
+        let menu = IconButton::new("user-card-menu", LoungeIcon::Ellipsis, ACCOUNT_MENU_LABEL)
             .size(ControlSize::Sm)
             .on_click(move |_, window, cx| {
                 if let Some(open) = &account {
@@ -139,7 +138,7 @@ impl RenderOnce for UserCard {
                                     .flex()
                                     .items_center()
                                     .gap(px(SPACE_XS))
-                                    .child(Icon::lounge(icon).size(ICON_XS).color(if live {
+                                    .child(Icon::new(icon).size(ICON_XS).color(if live {
                                         sem.role.positive
                                     } else {
                                         sem.role.text_secondary

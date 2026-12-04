@@ -18,7 +18,7 @@ use semaphore_core::model::{
     ThemeMode,
 };
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
-use semaphore_design::{Icon as DesignIcon, Intensity, Mode, Rgba};
+use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba};
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
 /// picked on an older client shows as picked here.
@@ -214,7 +214,7 @@ impl AppearanceSettings {
             .border_color(if selected { ring } else { transparent_black() })
             .when(selected, |swatch| {
                 swatch.child(design_icon(
-                    DesignIcon::CheckCircle,
+                    LoungeIcon::CircleCheck,
                     28.,
                     tile.role.on_accent,
                 ))

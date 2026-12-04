@@ -34,7 +34,6 @@ use semaphore_core::model::{
     ChannelKind, ChannelRow, CommunityRow, SessionState, ViewKey, VoiceRoom, VoiceView,
 };
 use semaphore_core::{ConnectionState, CoreEvent};
-use semaphore_design::Icon as IconName;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM, SPACE_XS, TEXT_TITLE};
 use std::cell::Cell;
@@ -584,8 +583,7 @@ impl Shell {
         let title = header_title(channel.kind, &channel.name);
         let members = {
             let view = cx.entity().downgrade();
-            IconButton::new("members-toggle", IconName::People, "Members")
-                .lounge_icon(LoungeIcon::Users)
+            IconButton::new("members-toggle", LoungeIcon::Users, "Members")
                 .selected(right_shown)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |shell, cx| {
@@ -606,7 +604,7 @@ impl Shell {
             // button for the default level, so which arrives first never shows.
             None => IconButton::new(
                 "header-notifications",
-                IconName::AlternateEmail,
+                LoungeIcon::AtSign,
                 "Channel notifications",
             )
             .small()
@@ -635,7 +633,7 @@ impl Shell {
                         .when(voice, |row| {
                             // A voice channel's header, as the web's pre-join: the voice
                             // icon, not the text channel's hash.
-                            row.child(Icon::new(IconName::VolumeUp).size(18.).color(secondary))
+                            row.child(Icon::new(LoungeIcon::Volume2).size(18.).color(secondary))
                         })
                         .child(
                             crate::kit::type_text(TEXT_TITLE, title.clone())
@@ -647,7 +645,7 @@ impl Shell {
                                 .truncate(),
                         )
                         .when(channel.is_private, |row| {
-                            row.child(Icon::new(IconName::Lock).size(18.).color(secondary))
+                            row.child(Icon::new(LoungeIcon::Lock).size(18.).color(secondary))
                         }),
                 )
                 .child(
@@ -668,8 +666,7 @@ impl Shell {
     fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let pinned = self.pinned_count;
         let toggle = cx.entity().downgrade();
-        let button = IconButton::new("header-more", IconName::MoreHoriz, "More")
-            .lounge_icon(LoungeIcon::Ellipsis)
+        let button = IconButton::new("header-more", LoungeIcon::Ellipsis, "More")
             .selected(self.more_open)
             .track_focus(&self.more_focus)
             .on_click(move |_, _, cx| {
@@ -690,7 +687,7 @@ impl Shell {
                 MenuItem::new("header-more-search", "Search messages", move |_, cx| {
                     open_from_menu(&search, ShellEvent::OpenSearch, cx);
                 })
-                .icon(IconName::Search),
+                .icon(LoungeIcon::Search),
                 MenuItem::new(
                     "header-more-pins",
                     if pinned > 0 {
@@ -702,7 +699,7 @@ impl Shell {
                         open_from_menu(&pins, ShellEvent::OpenPins, cx);
                     },
                 )
-                .icon(IconName::PushPin),
+                .icon(LoungeIcon::Pin),
             ];
             let menu = Menu::new("Channel menu", items)
                 .id("header-more-menu")

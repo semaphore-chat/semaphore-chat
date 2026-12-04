@@ -20,7 +20,7 @@ use semaphore_core::model::{
     LoadState, NotificationSettings, NotificationSettingsPatch, NotificationSettingsView,
     NotifyLevel, NotifySound,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// The sounds offered, as the web's `SOUND_OPTIONS`.
 const SOUNDS: [(NotifySound, &str); 3] = [
@@ -451,7 +451,7 @@ impl NotificationSettingsSection {
         let preview = Button::new("notification-sound-preview", "Play")
             .soft()
             .size(ButtonSize::Sm)
-            .start_icon(DesignIcon::PlayArrow)
+            .start_icon(LoungeIcon::Play)
             .disabled(!draft.play_sound)
             .on_click(cx.listener(move |section, _, _, cx| {
                 cx.emit(SettingsEvent::PreviewSound(section.form.draft.sound));
@@ -599,7 +599,7 @@ impl NotificationSettingsSection {
             Button::new("notification-send-test", "Send a test notification")
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(DesignIcon::Send)
+                .start_icon(LoungeIcon::Send)
                 .disabled(!self.form.saved.desktop_enabled)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SendTest))),
         );

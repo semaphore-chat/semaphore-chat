@@ -21,7 +21,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminOp, CommunityCaps, DraftFile, LoadState, SoundDraft,
     SoundboardSound, SoundboardView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_MD, ICON_LG};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +253,7 @@ impl SoundboardTab {
                                         Button::new("sound-choose", "Choose file")
                                             .soft()
                                             .size(ButtonSize::Sm)
-                                            .start_icon(DesignIcon::AudioFile)
+                                            .start_icon(LoungeIcon::FileMusic)
                                             .disabled(busy)
                                             .on_click(cx.listener(|_, _, _, cx| {
                                                 cx.emit(SoundboardEvent::PickAudio)
@@ -338,17 +338,16 @@ impl SoundboardTab {
                             &self.op,
                             &act(AdminActionKind::DeleteSound, Some(&sound.id)),
                         );
-                        let face: AnyElement = match sound
-                            .emoji
-                            .as_deref()
-                            .filter(|e| !e.is_empty())
-                        {
-                            Some(emoji) => text(Variant::H6, emoji.to_owned()).into_any_element(),
-                            None => {
-                                design_icon(DesignIcon::MusicNote, ICON_LG, sem.role.text_secondary)
-                                    .into_any_element()
-                            }
-                        };
+                        let face: AnyElement =
+                            match sound.emoji.as_deref().filter(|e| !e.is_empty()) {
+                                Some(emoji) => {
+                                    text(Variant::H6, emoji.to_owned()).into_any_element()
+                                }
+                                None => {
+                                    design_icon(LoungeIcon::Music, ICON_LG, sem.role.text_secondary)
+                                        .into_any_element()
+                                }
+                            };
                         settings_row(
                             SharedString::from(format!("sound-{}", sound.id)),
                             sound.name.clone(),
@@ -372,7 +371,7 @@ impl SoundboardTab {
                         )
                         .child(action_icon(
                             format!("sound-preview-{}", sound.id),
-                            DesignIcon::PlayArrow,
+                            LoungeIcon::Play,
                             format!("Preview {}", sound.name),
                             None,
                             false,
@@ -385,7 +384,7 @@ impl SoundboardTab {
                         ))
                         .child(action_icon(
                             format!("sound-delete-{}", sound.id),
-                            DesignIcon::Delete,
+                            LoungeIcon::Trash2,
                             format!("Delete {}", sound.name),
                             locked.clone(),
                             busy,
@@ -411,7 +410,7 @@ impl Render for SoundboardTab {
         let add = locked_button(
             Button::new("sound-add", "Add Sound")
                 .primary()
-                .start_icon(DesignIcon::Add)
+                .start_icon(LoungeIcon::Plus)
                 .on_click(cx.listener(|tab, _, window, cx| {
                     tab.adding = true;
                     tab.tried = false;

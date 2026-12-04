@@ -384,7 +384,7 @@ impl ProfileEditForm {
                         .gap(spacing(0.5))
                         .text_color(sem.role.on_accent)
                         .child(
-                            Icon::lounge(LoungeIcon::Image)
+                            Icon::new(LoungeIcon::Image)
                                 .size(32.)
                                 .color(sem.role.on_accent),
                         )

@@ -284,7 +284,7 @@ impl RenderOnce for MediaTile {
                 .bg(sem.role.surface)
                 .text_color(sem.role.text)
                 .children(self.status.iter().map(|mark| {
-                    let icon = Icon::lounge(mark.icon()).size(ICON_SM);
+                    let icon = Icon::new(mark.icon()).size(ICON_SM);
                     if mark.danger() {
                         icon.color(sem.role.danger)
                     } else {

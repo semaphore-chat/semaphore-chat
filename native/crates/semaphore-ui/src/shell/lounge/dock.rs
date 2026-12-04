@@ -11,7 +11,7 @@ use crate::kit::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::{Icon as I, LoungeIcon};
+use semaphore_design::LoungeIcon;
 
 /// A community on the dock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,8 +108,7 @@ impl RenderOnce for ShellDock {
         };
         let has_items = !shown.is_empty() || self.status == DockStatus::Loading;
         let on_inbox = self.on_inbox.clone();
-        let inbox = IconButton::new("dock-inbox", I::Notifications, "Inbox")
-            .lounge_icon(LoungeIcon::Inbox)
+        let inbox = IconButton::new("dock-inbox", LoungeIcon::Inbox, "Inbox")
             .variant(IconButtonVariant::Primary)
             .badge(
                 self.inbox_count,
@@ -122,8 +121,7 @@ impl RenderOnce for ShellDock {
                 }
             });
         let on_all = self.on_all.clone();
-        let all = IconButton::new("dock-all", I::GridView, ALL_LABEL)
-            .lounge_icon(LoungeIcon::LayoutGrid)
+        let all = IconButton::new("dock-all", LoungeIcon::LayoutGrid, ALL_LABEL)
             .variant(IconButtonVariant::Soft)
             .on_click(move |_, window, cx| {
                 if let Some(open) = &on_all {
