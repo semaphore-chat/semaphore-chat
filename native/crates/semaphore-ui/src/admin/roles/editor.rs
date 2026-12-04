@@ -8,8 +8,8 @@ use super::InstanceRolesPage;
 use super::rules::{Draft, Tri, check_name, groups, name_length};
 use crate::community_settings::rules::needs;
 use crate::kit::{
-    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, TextField, Variant, spacing,
-    text, with_tip,
+    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, Switch, TextField, Variant,
+    spacing, text, text_state, with_tip,
 };
 use crate::roles::rules::{label_of, permissions_count};
 use crate::theme::SemTheme;
@@ -19,16 +19,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminAction, InstanceActionGroup};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::collections::{BTreeSet, HashSet};
 
 pub(super) struct EditorState {
     pub(super) role_id: Option<String>,
     pub(super) is_default: bool,
     pub(super) draft: Draft,
+    /// Filters the permission groups by label or action name.
+    pub(super) search: Entity<InputState>,
     pub(super) field: Entity<InputState>,
     /// The name was typed in, or Save pressed: its error may show.
     pub(super) touched: bool,
     pub(super) collapsed: HashSet<String>,
+    _search_subscription: Subscription,
     _subscription: Subscription,
 }
 
@@ -36,13 +40,17 @@ impl EditorState {
     pub(super) fn create(window: &mut Window, cx: &mut Context<InstanceRolesPage>) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx));
         let subscription = subscribe(window, cx, &field);
+        let search = text_state(window, cx, false);
+        let search_subscription = cx.observe(&search, |_, _, cx| cx.notify());
         Self {
             role_id: None,
             is_default: false,
             draft: Draft::create(),
+            search,
             field,
             touched: false,
             collapsed: HashSet::new(),
+            _search_subscription: search_subscription,
             _subscription: subscription,
         }
     }
@@ -56,13 +64,17 @@ impl EditorState {
         let name = role.name.clone();
         field.update(cx, |field, cx| field.set_value(name, window, cx));
         let subscription = subscribe(window, cx, &field);
+        let search = text_state(window, cx, false);
+        let search_subscription = cx.observe(&search, |_, _, cx| cx.notify());
         Self {
             role_id: Some(role.id.clone()),
             is_default: role.is_default,
             draft: Draft::edit(role),
+            search,
             field,
             touched: false,
             collapsed: HashSet::new(),
+            _search_subscription: search_subscription,
             _subscription: subscription,
         }
     }
@@ -184,8 +196,6 @@ impl InstanceRolesPage {
             .flex()
             .items_center()
             .gap(spacing(1.))
-            .px(spacing(1.))
-            .when(state == Tri::Some, |header| header.bg(sem.action_hover))
             .child(
                 Checkbox::new(
                     SharedString::from(format!("admin-role-group-{group_id}")),
@@ -242,27 +252,26 @@ impl InstanceRolesPage {
             div()
                 .flex()
                 .flex_col()
-                .pl(spacing(2.))
-                .pb(spacing(1.))
                 .children(group.actions.iter().map(|action| {
                     let checked = draft.actions.contains(action);
                     let reason = (!grantable.contains(action)).then(|| needs(&label_of(action)));
                     let disabled = reason.is_some() || busy;
                     let target = action.clone();
                     let page = cx.weak_entity();
-                    let checkbox = Checkbox::new(
+                    let switch = Switch::new(
                         SharedString::from(format!("admin-role-action-{action}")),
                         label_of(action),
                         checked,
                     )
+                    .description(action.clone())
                     .disabled(disabled)
-                    .on_toggle(move |_, _, cx| {
+                    .on_change(move |_, _, cx| {
                         if !disabled {
                             page.update(cx, |page, cx| page.toggle_action(&target, cx))
                                 .ok();
                         }
                     });
-                    let checkbox: AnyElement = match reason {
+                    let switch: AnyElement = match reason {
                         Some(reason) => with_tip(
                             div()
                                 .id(SharedString::from(format!(
@@ -272,27 +281,20 @@ impl InstanceRolesPage {
                             reason,
                         )
                         .test_support()
-                        .child(checkbox)
+                        .child(switch)
                         .into_any_element(),
-                        None => checkbox.into_any_element(),
+                        None => switch.into_any_element(),
                     };
-                    div().flex().flex_col().child(checkbox).into_any_element()
+                    switch
                 }))
         });
-        div()
-            .id(SharedString::from(format!(
-                "admin-role-group-box-{}",
-                group.label
-            )))
-            .test_support()
+        let body = div()
             .flex()
             .flex_col()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(sem.divider)
+            .gap(spacing(1.))
             .child(header)
-            .children(rows)
-            .into_any_element()
+            .children(rows);
+        body.into_any_element()
     }
 
     pub(super) fn editor_view(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -330,6 +332,31 @@ impl InstanceRolesPage {
             .iter()
             .flat_map(|group| group.actions.iter())
             .any(|action| !grantable.contains(action));
+        let query = editor.search.read(cx).value().trim().to_lowercase();
+        let permission_groups: Vec<InstanceActionGroup> = if query.is_empty() {
+            permission_groups
+        } else {
+            permission_groups
+                .into_iter()
+                .filter_map(|group| {
+                    let label = group.label.to_lowercase();
+                    let actions: Vec<String> = group
+                        .actions
+                        .iter()
+                        .filter(|action| {
+                            label.contains(&query)
+                                || label_of(action).to_lowercase().contains(&query)
+                                || action.to_lowercase().contains(&query)
+                        })
+                        .cloned()
+                        .collect();
+                    (!actions.is_empty()).then_some(InstanceActionGroup {
+                        label: group.label,
+                        actions,
+                    })
+                })
+                .collect()
+        };
         let problem = draft.problem();
         let can_save = problem.is_none() && draft.is_dirty() && !busy;
         let save_label = if draft.is_new() {
@@ -381,6 +408,13 @@ impl InstanceRolesPage {
             .map(|group| self.group_view(group, &grantable, busy, cx))
             .collect();
         let count = draft.actions.len();
+        let search = TextField::new(
+            "admin-role-permission-search",
+            &editor.search,
+            "Search permissions",
+        )
+        .placeholder("Messages, SPEAK, roles\u{2026}")
+        .start_icon(LoungeIcon::Search);
         let body = div()
             .flex()
             .flex_col()
@@ -395,6 +429,7 @@ impl InstanceRolesPage {
             })
             .child(name)
             .child(text(Variant::H6, "Permissions").text_color(sem.text_primary))
+            .child(search)
             .when(count == 0, |body| {
                 body.child(
                     div()
@@ -437,7 +472,13 @@ impl InstanceRolesPage {
                     .test_support()
                     .flex()
                     .flex_col()
-                    .gap(spacing(1.))
+                    .gap(spacing(2.))
+                    .when(permission_groups.is_empty(), |matrix| {
+                        matrix.child(
+                            text(Variant::Body2, "No permission matches that search.")
+                                .text_color(sem.text_secondary),
+                        )
+                    })
                     .children(group_views),
             )
             .child(div().h(px(1.)).bg(sem.divider))
@@ -466,11 +507,6 @@ impl InstanceRolesPage {
         div()
             .id("admin-roles-editor")
             .test_support()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
-            .p(spacing(if narrow { 2. } else { 3. }))
             .flex()
             .flex_col()
             .child(body)

@@ -9,6 +9,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::RemovalCause;
+use semaphore_design::lounge::RADIUS_SM;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemovedNoticeEvent {
@@ -106,7 +107,7 @@ impl Render for RemovedNotice {
                             .flex_col()
                             .gap(px(2.))
                             .p(spacing(1.5))
-                            .rounded(px(4.))
+                            .rounded(px(RADIUS_SM))
                             .bg(sem.action_hover)
                             .child(text(Variant::Caption, "Reason").text_color(sem.text_secondary))
                             .child(text(Variant::Body2, reason).text_color(sem.text_primary))

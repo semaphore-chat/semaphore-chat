@@ -23,6 +23,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminAction, AdminActionKind, ChannelOverwritesView, LoadState};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{CONTROL_MD, RADIUS_FULL, RADIUS_MD};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelOverridesEvent {
@@ -212,7 +213,7 @@ impl ChannelOverrides {
             .items_start()
             .gap(spacing(1.5))
             .p(spacing(1.5))
-            .rounded(px(8.))
+            .rounded(px(RADIUS_MD))
             .border_2()
             .border_color(border)
             .when(selected, |c| c.bg(sem.primary.opacity(0.08)))
@@ -294,11 +295,11 @@ impl ChannelOverrides {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .h(px(32.))
+                    .h(px(CONTROL_MD))
                     .max_w_full()
                     .min_w_0()
                     .px(spacing(1.5))
-                    .rounded(px(16.))
+                    .rounded(px(RADIUS_FULL))
                     .border_1();
                 if role.below_me || !self.view.editable {
                     let id = role.id.clone();
@@ -389,10 +390,6 @@ impl ChannelOverrides {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .p(spacing(1.5))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
             .child(
                 text(Variant::Subtitle2, "This channel has custom permissions")
                     .text_color(sem.text_primary),
@@ -465,25 +462,15 @@ impl Render for ChannelOverrides {
         let dirty = preset_dirty(&choice, &stored);
         let entity = cx.weak_entity();
         let attach = (choice.card == Card::Normal).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(spacing(1.))
-                .child(
-                    Switch::new(
-                        "overrides-attach",
-                        "Members can attach files",
-                        choice.members_can_attach,
-                    )
-                    .label_hidden()
-                    .disabled(!self.view.editable || busy)
-                    .on_change(move |on, _, cx| {
-                        entity.update(cx, |view, cx| view.set_attach(on, cx)).ok();
-                    }),
-                )
-                .child(
-                    text(Variant::Body2, "Members can attach files").text_color(sem.text_primary),
-                )
+            Switch::new(
+                "overrides-attach",
+                "Members can attach files",
+                choice.members_can_attach,
+            )
+            .disabled(!self.view.editable || busy)
+            .on_change(move |on, _, cx| {
+                entity.update(cx, |view, cx| view.set_attach(on, cx)).ok();
+            })
         });
         let posters = choice.card.has_posters().then(|| self.posters(&choice, cx));
         let custom = (choice.card == Card::Custom).then(|| self.custom_section(cx));

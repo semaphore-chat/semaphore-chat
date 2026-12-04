@@ -20,6 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, LoadState, ModerationTargetView, UserView};
 use semaphore_design::Icon as IconName;
+use semaphore_design::lounge::{AVATAR_MD, RADIUS_MD, RADIUS_SM};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModerationMenuEvent {
@@ -225,7 +226,7 @@ impl ModerationMenu {
             .flex()
             .items_center()
             .gap(spacing(1.5))
-            .child(user_face(&self.user, 32., None, cx))
+            .child(user_face(&self.user, AVATAR_MD, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -268,9 +269,9 @@ impl ModerationMenu {
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(ModerationMenuEvent::Close)))
             .child(self.header(cx));
         list = if phone {
-            list.w_full().rounded_t(px(12.))
+            list.w_full().rounded_t(px(RADIUS_MD))
         } else {
-            list.w(px(280.)).rounded(px(4.))
+            list.w(px(280.)).rounded(px(RADIUS_SM))
         };
         if self.can_view_profile {
             let user_id = self.user.id.clone();

@@ -258,7 +258,7 @@ impl MembersTab {
                 .flex_col()
                 .gap(px(4.))
                 .child(user_line(&member.user, cx))
-                .child(chips.pl(px(48.)))
+                .child(chips.pl(px(44.)))
         } else {
             div()
                 .flex_1()

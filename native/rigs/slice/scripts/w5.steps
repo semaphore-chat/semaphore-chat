@@ -149,17 +149,9 @@ click community-tab-roles
 wait core element role-edit-$ID(role-moderator-c-couch)
 click role-edit-$ID(role-moderator-c-couch)
 wait core element role-matrix
-# The groups above Moderation folded away, so its rows are on screen.
-click role-group-toggle-messages
-click role-group-toggle-channels
-click role-group-toggle-voice
-click role-group-toggle-community
-click role-group-toggle-members
-click role-group-toggle-roles
-click role-group-toggle-users
-click role-group-toggle-invites
-click role-group-toggle-content
-click role-group-toggle-alias_groups
+# Search narrows the matrix, so the permission's switch row is on screen.
+click role-permission-search
+type "BAN_USER"
 wait core element role-action-BAN_USER
 click role-action-BAN_USER
 wait idle
