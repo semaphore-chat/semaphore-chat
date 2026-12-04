@@ -174,6 +174,8 @@ internal val DEFAULT_APPEARANCE = Appearance(
     matchSystem = false,
     newDesign = false,
     baseColourSettings = true,
+    loadRemoteContent = true,
+    remoteContentSetting = true,
 )
 
 /** Opens a server page in the browser: setup, registration and password reset live there. */

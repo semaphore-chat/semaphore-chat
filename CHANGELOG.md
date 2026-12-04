@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Upgrade notes
 
 - **Replay buffers and clips get larger.** At 1080p expect about 945 MB per 12-minute buffer and 790 MB per 10-minute clip; at 1440p about 1.67 GB and 1.39 GB. Check the free space on the egress volume, and the per-user storage quota. (#868)
+- **Desktop app: the old "third-party media" switch is replaced by the synced Privacy setting.** The native desktop app's local switch for pictures from other sites (Settings > Desktop app, off by default) is gone. The app now follows Settings > Privacy, "Load pictures and previews from other sites", which is stored on the server, synced with the web, and on by default, so pictures from other sites start loading for desktop users who had left the old switch off. The old local value is not copied to the server: anyone who wants them off turns the Privacy setting off once. Until the app has the server's answer it loads nothing from other sites. Against a server older than this setting (before v0.11.0), the Privacy switch is kept on the device only and starts from the old local value. (#1041)
 
 ## [0.11.0] - 2026-11-18
 

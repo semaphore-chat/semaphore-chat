@@ -17,7 +17,7 @@ use super::text;
 use crate::kit::{Button as KitButton, Dialog, JumpToLatest, TextField, live_node, text_state};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
-use gpui_kit::base::AutoScroll;
+use gpui_kit::base::{AutoScroll, TestSupportExt as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
@@ -108,9 +108,6 @@ pub fn with_list_frame_policy(options: WindowOptions) -> WindowOptions {
 /// What the list asks of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageListEvent {
-    /// U-freeze (UM): a "GIF from <host>: Load" or "Image from <host>: Load" card's Enable:
-    /// `Core::set_third_party_media(true)` (the app also saves it and opens the fetcher).
-    EnableThirdPartyMedia,
     /// U-freeze (UM): the pointer is over this message's "Seen by" (or left it: `None`); the
     /// owner feeds `set_seen_by` from `Core::seen_by(conversation, message_id)`.
     SeenByHovered {
@@ -1830,6 +1827,7 @@ impl Render for MessageList {
 
         let root = div()
             .id("message-list")
+            .test_support()
             .role(Role::List)
             .aria_label("Messages")
             .key_context(KEY_CONTEXT)

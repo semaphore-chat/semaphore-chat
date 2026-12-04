@@ -141,6 +141,8 @@ class SettingsStoreTest {
             matchSystem = match,
             newDesign = false,
             baseColourSettings = colours,
+            loadRemoteContent = true,
+            remoteContentSetting = true,
         )
 
         fun aProfile(name: String? = "Alex Rivera", status: String? = null, bio: String? = null, avatar: String? = null, banner: String? = null) = Profile(

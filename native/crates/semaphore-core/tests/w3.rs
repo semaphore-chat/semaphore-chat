@@ -1118,6 +1118,254 @@ async fn an_appearance_patch_sends_a_base_with_its_nearest_accent() {
 }
 
 #[tokio::test]
+async fn the_remote_content_switch_is_read_saved_and_rolled_back() {
+    // Read: the server's answer is the Privacy switch's value.
+    let rig = Rig::new();
+    let mut served = appearance_json("dark", "teal", "minimal");
+    served["loadRemoteContent"] = json!(false);
+    rig.backend.w3.answer("appearance", served);
+    let rig = rig.signed_in().await;
+    let view = rig.core.privacy();
+    assert_eq!(view.state, LoadState::Ready);
+    assert!(!view.load_remote_content);
+    assert!(!view.saving && !view.save_failed);
+
+    fn sent(rig: &Rig) -> Value {
+        let call = rig
+            .backend
+            .w3
+            .calls()
+            .into_iter()
+            .rev()
+            .find(|call| call.starts_with("update_appearance "))
+            .expect("a PATCH was sent");
+        serde_json::from_str(call.trim_start_matches("update_appearance "))
+            .expect("the body is JSON")
+    }
+
+    // Saved with nothing else, and shown at once while the answer is on its way.
+    let hold = rig.backend.w3.hold("update_appearance");
+    let pending = rig.core.update_appearance(AppearancePatch {
+        load_remote_content: Some(true),
+        ..AppearancePatch::default()
+    });
+    let (result, ()) = tokio::join!(pending, async {
+        tokio::task::yield_now().await;
+        let shown = rig.core.privacy();
+        assert!(shown.load_remote_content, "the switch moves at once");
+        assert!(shown.saving, "and says it is saving");
+        assert_eq!(sent(&rig), json!({ "loadRemoteContent": true }));
+        let mut answer = appearance_json("dark", "teal", "minimal");
+        answer["loadRemoteContent"] = json!(true);
+        rig.backend.w3.answer("update_appearance", answer);
+        hold.send(()).unwrap();
+    });
+    result.expect("the server accepts it");
+    let view = rig.core.privacy();
+    assert!(view.load_remote_content);
+    assert!(!view.saving && !view.save_failed);
+
+    // A refused "off" fails closed: the switch stays off, held for the session though the
+    // server still says on, and the failure is shown until the next try.
+    let hold = rig.backend.w3.hold("update_appearance");
+    let pending = rig.core.update_appearance(AppearancePatch {
+        load_remote_content: Some(false),
+        ..AppearancePatch::default()
+    });
+    let (result, ()) = tokio::join!(pending, async {
+        tokio::task::yield_now().await;
+        assert!(!rig.core.privacy().load_remote_content);
+        rig.backend
+            .w3
+            .fail_next("update_appearance", error(400, "VALIDATION"));
+        hold.send(()).unwrap();
+    });
+    assert!(result.is_err());
+    let view = rig.core.privacy();
+    assert!(!view.load_remote_content, "a refused off stays off");
+    assert!(view.held_off);
+    assert!(!view.saving);
+    assert!(view.save_failed);
+    assert!(
+        !rig.core.appearance().appearance.load_remote_content,
+        "the appearance the host gates on says off too"
+    );
+
+    // A refused "on" while held keeps it off.
+    rig.backend
+        .w3
+        .fail_next("update_appearance", error(400, "VALIDATION"));
+    let refused_on = rig
+        .core
+        .update_appearance(AppearancePatch {
+            load_remote_content: Some(true),
+            ..AppearancePatch::default()
+        })
+        .await;
+    assert!(refused_on.is_err());
+    assert!(!rig.core.privacy().load_remote_content);
+    assert!(rig.core.privacy().held_off);
+
+    // The next try clears the failure and the hold once it saves.
+    rig.backend.w3.answer(
+        "update_appearance",
+        appearance_json("dark", "teal", "minimal"),
+    );
+    rig.core
+        .update_appearance(AppearancePatch {
+            load_remote_content: Some(false),
+            ..AppearancePatch::default()
+        })
+        .await
+        .expect("the server accepts it");
+    assert!(!rig.core.privacy().save_failed);
+    assert!(!rig.core.privacy().held_off);
+}
+
+#[tokio::test]
+async fn a_theme_answer_never_undoes_a_privacy_save_sent_before_it() {
+    // The privacy "off" goes out first, then a theme change. The server handles the theme first
+    // (answering with the old "on") and the privacy save after it. The theme's answer arrives
+    // first and the privacy answer last: "off" is what stays.
+    let mut on = appearance_json("dark", "teal", "minimal");
+    on["loadRemoteContent"] = json!(true);
+    let rig = Rig::new();
+    rig.backend.w3.answer("appearance", on.clone());
+    let rig = rig.signed_in().await;
+    let hold = rig.backend.w3.hold("update_appearance");
+    let privacy = rig.core.update_appearance(AppearancePatch {
+        load_remote_content: Some(false),
+        ..AppearancePatch::default()
+    });
+    let (privacy_result, ()) = tokio::join!(privacy, async {
+        tokio::task::yield_now().await;
+        let mut light = on.clone();
+        light["themeMode"] = json!("light");
+        rig.backend.w3.answer("update_appearance", light);
+        rig.core
+            .update_appearance(AppearancePatch {
+                mode: Some(ThemeMode::Light),
+                ..AppearancePatch::default()
+            })
+            .await
+            .expect("the theme saves");
+        assert!(
+            !rig.core.privacy().load_remote_content,
+            "the theme's answer doesn't undo the privacy save on its way"
+        );
+        let mut off = appearance_json("light", "teal", "minimal");
+        off["loadRemoteContent"] = json!(false);
+        rig.backend.w3.answer("update_appearance", off);
+        hold.send(()).unwrap();
+    });
+    privacy_result.expect("the privacy save lands");
+    assert!(!rig.core.privacy().load_remote_content, "off stays");
+    assert!(!rig.core.appearance().appearance.load_remote_content);
+    assert_eq!(rig.core.appearance().appearance.mode, ThemeMode::Light);
+
+    // And the reverse: a privacy answer first, then a theme answer that still carries the old
+    // value. The theme's answer leaves the privacy field alone.
+    let mut stale = appearance_json("dark", "teal", "minimal");
+    stale["loadRemoteContent"] = json!(true);
+    rig.backend.w3.answer("update_appearance", stale);
+    rig.core
+        .update_appearance(AppearancePatch {
+            mode: Some(ThemeMode::Dark),
+            ..AppearancePatch::default()
+        })
+        .await
+        .expect("the theme saves");
+    assert!(!rig.core.privacy().load_remote_content);
+    assert_eq!(rig.core.appearance().appearance.mode, ThemeMode::Dark);
+}
+
+#[tokio::test]
+async fn a_refused_on_goes_back_to_off() {
+    let rig = Rig::new();
+    let mut served = appearance_json("dark", "teal", "minimal");
+    served["loadRemoteContent"] = json!(false);
+    rig.backend.w3.answer("appearance", served);
+    let rig = rig.signed_in().await;
+    rig.backend
+        .w3
+        .fail_next("update_appearance", error(400, "VALIDATION"));
+    let result = rig
+        .core
+        .update_appearance(AppearancePatch {
+            load_remote_content: Some(true),
+            ..AppearancePatch::default()
+        })
+        .await;
+    assert!(result.is_err());
+    let view = rig.core.privacy();
+    assert!(!view.load_remote_content, "back to the server's off");
+    assert!(view.save_failed && !view.held_off);
+}
+
+#[tokio::test]
+async fn a_server_without_the_remote_content_setting_is_never_sent_it() {
+    // The field came with the switch (v0.11.0); an older server sends none and drops it from an
+    // update. Core says so, so the host keeps the switch on the device, and never sends it.
+    let rig = Rig::new();
+    rig.backend
+        .w3
+        .answer("appearance", appearance_json("dark", "teal", "minimal"));
+    let rig = rig.signed_in().await;
+    assert!(!rig.core.appearance().appearance.remote_content_setting);
+    assert!(!rig.core.privacy().synced);
+    let updates = |rig: &Rig| {
+        rig.backend
+            .w3
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("update_appearance "))
+            .collect::<Vec<_>>()
+    };
+    rig.core
+        .update_appearance(AppearancePatch {
+            load_remote_content: Some(false),
+            ..AppearancePatch::default()
+        })
+        .await
+        .expect("nothing to send");
+    assert!(updates(&rig).is_empty(), "the switch alone sends nothing");
+
+    // Beside another change, that change goes and the switch doesn't.
+    rig.backend.w3.answer(
+        "update_appearance",
+        appearance_json("light", "teal", "minimal"),
+    );
+    rig.core
+        .update_appearance(AppearancePatch {
+            mode: Some(ThemeMode::Light),
+            load_remote_content: Some(false),
+            ..AppearancePatch::default()
+        })
+        .await
+        .expect("the server accepts it");
+    let sent = updates(&rig);
+    assert_eq!(sent.len(), 1);
+    let body: Value =
+        serde_json::from_str(sent[0].trim_start_matches("update_appearance ")).unwrap();
+    assert_eq!(body, json!({ "themeMode": "light" }));
+    assert!(!rig.core.privacy().held_off);
+}
+
+#[tokio::test]
+async fn the_remote_content_switch_is_off_until_the_settings_are_read() {
+    // Before the server's answer (and after a failed read) the switch reads off, whatever the
+    // server's default: nothing from another site loads on a guess.
+    let rig = Rig::new();
+    rig.backend
+        .w3
+        .fail_next("appearance", error(403, "FORBIDDEN"));
+    let rig = rig.signed_in().await;
+    let view = rig.core.privacy();
+    assert!(!view.load_remote_content);
+    assert!(view.state != LoadState::Ready);
+}
+
+#[tokio::test]
 async fn an_appearance_change_shows_its_colour_pair_before_the_server_answers() {
     // The server keeps the pair in step; while its answer is on its way the overlay does the same,
     // so the theme never shows an accent beside a base colour that does not belong to it.

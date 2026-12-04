@@ -26,8 +26,6 @@ pub(crate) const GIF_TALL: &str = "https://media.giphy.com/media/tall/giphy.gif"
 /// No picture for it: a failed load.
 pub(crate) const GIF_BROKEN: &str = "https://media.tenor.com/broken/tenor.gif";
 const COVER: &str = "https://blog.example.com/cover.png";
-const LONG_HOST: &str =
-    "images.a-very-long-subdomain-of-a-content-delivery-network.static-assets.example.org";
 
 /// An animated picture: a diagonal band that moves a little each frame, BGRA as GPUI wants it.
 pub(crate) fn animated(width: u32, height: u32, frames: u32, tint: [u8; 3]) -> Arc<RenderImage> {
@@ -338,9 +336,14 @@ pub fn stories() -> Vec<Story> {
         Story::new("um-gif-blocked", |_, _, cx| {
             MediaList::new(gif_rows(GIF_CAT)).view(cx)
         }),
-        Story::new("um-gif-blocked-long-host", |_, _, cx| {
-            let url = format!("https://{LONG_HOST}/media/giphy.gif");
-            MediaList::new(gif_rows(&url)).view(cx)
+        // Off: a GIF message and a link preview keep their words; neither site is asked.
+        Story::new("um-remote-off", |_, _, cx| {
+            MediaList::new(vec![
+                preview_message(1, 6, "blog.example.com", COVER),
+                gif_message(2, sam(), 5, GIF_CAT),
+                text_message(3, ava(), 4, "Ha, exactly."),
+            ])
+            .view(cx)
         }),
         Story::new("um-gif-failed", |_, _, cx| {
             MediaList::new(gif_rows(GIF_BROKEN)).allowed().view(cx)
@@ -358,10 +361,6 @@ pub fn stories() -> Vec<Story> {
             MediaList::new(vec![preview_message(1, 3, "blog.example.com", COVER)])
                 .allowed()
                 .view(cx)
-        }),
-        Story::new("um-preview-long-host", |_, _, cx| {
-            let image = format!("https://{LONG_HOST}/cover.png");
-            MediaList::new(vec![preview_message(1, 3, LONG_HOST, &image)]).view(cx)
         }),
         Story::new("um-seen-dm-one", |_, _, cx| {
             MediaList::new(dm_rows())

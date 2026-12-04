@@ -84,6 +84,9 @@ pub(crate) struct Faults {
     pub refuse_connections: bool,
     pub delay_acks: Option<Duration>,
     pub drop_acks: bool,
+    /// `legacy_appearance`: appearance settings answer as a server before v0.11.0, without
+    /// `loadRemoteContent`, and an update drops it.
+    pub legacy_appearance: bool,
     pub fail_next_send: Option<SendFault>,
     pub fail_routes: HashMap<String, RouteFault>,
     /// How long a named operation's handler waits after its request arrives.

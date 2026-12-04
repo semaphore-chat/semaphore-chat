@@ -1,6 +1,6 @@
 //! UG: the GIF picker (featured and search, a grid of previews, the one-click "Allow" notice while
-//! "Load images from other sites" is off), after `components/Message/GifPicker.tsx`. The
-//! composer's GIF button is this lane's too.
+//! "Load pictures and previews from other sites" is off), after `components/Message/GifPicker.tsx`.
+//! The composer's GIF button is this lane's too.
 //!
 //! Frozen by the UI freeze: the public API below (`new`, the setters and `GifPickerEvent`) is what the app
 //! wiring lane builds against while UG draws the screen; change it only with the coordinator.
@@ -51,7 +51,8 @@ pub enum GifPickerEvent {
     Query(String),
     /// `Core::load_more_gifs(query)`.
     LoadMore,
-    /// The notice's "Allow": `Core::set_third_party_media(true)` (the app also saves it).
+    /// The notice's "Allow": `Core::update_appearance` with `load_remote_content` (the app shows it
+    /// at once and saves it with the user's settings).
     Allow,
     /// A GIF was picked: the owner sends `gif.url` as the whole message.
     Pick(GifView),
@@ -60,11 +61,47 @@ pub enum GifPickerEvent {
     Retry,
 }
 
+/// Whether the notice's "Allow" can save the remote-content switch, from `Core::privacy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AllowState {
+    #[default]
+    Ready,
+    /// A save of the switch is on its way: a second can't race it.
+    Saving,
+    /// The settings aren't read yet, so it isn't known where the switch is saved.
+    Waiting,
+    /// The settings couldn't be read.
+    ReadFailed,
+}
+
+impl AllowState {
+    pub fn from_privacy(view: &semaphore_core::model::PrivacyView) -> Self {
+        match view.state {
+            semaphore_core::model::LoadState::Loading => Self::Waiting,
+            semaphore_core::model::LoadState::Failed { .. } => Self::ReadFailed,
+            semaphore_core::model::LoadState::Ready if view.saving => Self::Saving,
+            semaphore_core::model::LoadState::Ready => Self::Ready,
+        }
+    }
+
+    /// The line under a disabled "Allow".
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Ready | Self::Saving => None,
+            Self::Waiting => Some(ALLOW_WAITING),
+            Self::ReadFailed => Some(ALLOW_READ_FAILED),
+        }
+    }
+}
+
+pub const ALLOW_WAITING: &str = "Waiting for your settings";
+pub const ALLOW_READ_FAILED: &str = "Couldn't load your settings";
+
 /// The sentence while third-party pictures are off.
 const NOTICE: &str = "GIFs load from Giphy, which sees your address.";
 /// The lines under the notice's button: two sentences, so neither width breaks the path.
 const NOTICE_HINT: &str = "This also loads link-preview images.";
-const NOTICE_HINT_2: &str = "You can turn it off in Settings > Desktop app.";
+const NOTICE_HINT_2: &str = "You can turn it off in Settings > Privacy.";
 
 pub struct GifPicker {
     view: GifResultsView,
@@ -83,6 +120,8 @@ pub struct GifPicker {
     focus: FocusHandle,
     /// `focus_search` came while the notice hid the field: the caret goes there once it shows.
     field_wanted: bool,
+    /// Whether "Allow" can save the remote-content switch now.
+    allow: AllowState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,6 +145,7 @@ impl GifPicker {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             field_wanted: false,
+            allow: AllowState::Ready,
             _subscriptions: subscriptions,
         }
     }
@@ -119,6 +159,14 @@ impl GifPicker {
     ) {
         self.images = Some(Media::new(media, cx));
         cx.notify();
+    }
+
+    /// Whether "Allow" can save the remote-content switch now (`allow_state`).
+    pub fn set_allow(&mut self, allow: AllowState, cx: &mut Context<Self>) {
+        if self.allow != allow {
+            self.allow = allow;
+            cx.notify();
+        }
     }
 
     /// `Core::gifs(query)`.
@@ -479,11 +527,19 @@ impl GifPicker {
                 Button::new("gif-allow", "Allow")
                     .primary()
                     .size(ButtonSize::Sm)
+                    .disabled(self.allow != AllowState::Ready)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.focus_search(window, cx);
                         cx.emit(GifPickerEvent::Allow)
                     })),
             )
+            .children(self.allow.reason().map(|reason| {
+                div()
+                    .id("gif-allow-reason")
+                    .test_support()
+                    .text_color(secondary)
+                    .child(text(Variant::Caption, reason).text_center())
+            }))
             .child(
                 // Two lines, so neither width breaks the Settings path in the middle.
                 div()

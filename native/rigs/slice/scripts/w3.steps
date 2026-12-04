@@ -121,7 +121,7 @@ click desktop-sign-in-review
 wait core route settings/sessions
 expect core desktop-sign-in gone
 
-# 6. The desktop tab: the link handler (the rig's fake) and the link preview images switch.
+# 6. The desktop tab: the link handler (the rig's fake). Then Privacy's remote-content switch.
 click settings-tab-desktop
 wait core route settings/desktop
 wait core element desktop-links-note
@@ -135,14 +135,22 @@ expect link-registrations 1
 click desktop-open-links
 wait core label "Opens semaphore:// links: Not registered"
 expect link-unregistrations 1
-click desktop-link-preview-images
-expect settings /third_party_media true
-click desktop-link-preview-images
+# The server's default is on; the Privacy switch saves off, then on again.
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
+wait core w7 third-party off
+expect settings /third_party_media false
+click privacy-remote-content
+wait core w7 third-party on
+# Saved on the server: the device's own switch (for servers without the setting) is untouched.
 expect settings /third_party_media false
 
 # "Open log folder" goes through the app's open seam; the rig records the path instead of opening
 # a file manager. The design-system controls make the page taller than the window: scroll down to it.
-scroll desktop-link-preview-images 0 -600
+click settings-tab-desktop
+wait core route settings/desktop
+scroll desktop-settings-scroll 0 -600
 click desktop-open-logs
 expect opened-url "app-data/logs"
 

@@ -676,6 +676,12 @@ async fn control(
                 .map(std::time::Duration::from_millis);
             lock(&inner.faults).delay_acks = delay;
         }
+        // `{ "on": bool }`: appearance settings as a server before v0.11.0 (no
+        // `loadRemoteContent`).
+        "legacy_appearance" => {
+            lock(&inner.faults).legacy_appearance =
+                request.get("on").and_then(Value::as_bool).unwrap_or(true);
+        }
         "drop_acks" => {
             lock(&inner.faults).drop_acks =
                 request.get("drop").and_then(Value::as_bool).unwrap_or(true);

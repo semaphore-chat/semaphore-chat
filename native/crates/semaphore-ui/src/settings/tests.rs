@@ -10,12 +10,13 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{SliderEvent, SliderValue};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Context, EventEmitter, Point, Render, Window, WindowBounds,
     WindowOptions, px, size,
 };
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, SessionRow,
+    AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, PrivacyView, SessionRow,
     ThemeIntensity, ThemeMode,
 };
 use semaphore_design::{Intensity, Mode, Rgba};
@@ -935,6 +936,110 @@ fn failed_appearance_offers_a_retry(cx: &mut TestAppContext) {
     assert_eq!(rig.events(), [AppearanceEvent::Retry]);
 }
 
+// ---- Privacy in a window. ----
+
+fn privacy(cx: &mut TestAppContext, view: PrivacyView) -> Rig<PrivacySettings, PrivacyEvent> {
+    rig(cx, 900., move |_, cx| {
+        let mut settings = PrivacySettings::new(cx);
+        settings.set_view(view, cx);
+        settings
+    })
+}
+
+fn ready_privacy(load_remote_content: bool) -> PrivacyView {
+    PrivacyView {
+        state: LoadState::Ready,
+        load_remote_content,
+        synced: true,
+        saving: false,
+        save_failed: false,
+        held_off: false,
+    }
+}
+
+#[gpui_kit::test]
+fn the_privacy_switch_shows_the_setting_and_saves_the_new_value(cx: &mut TestAppContext) {
+    let rig = privacy(cx, ready_privacy(true));
+    assert!(rig.has(cx, "privacy-remote-content"));
+    rig.click(cx, "privacy-remote-content");
+    assert_eq!(rig.events(), [PrivacyEvent::SetLoadRemoteContent(false)]);
+}
+
+#[gpui_kit::test]
+fn a_privacy_save_in_flight_is_disabled_and_a_failure_is_shown(cx: &mut TestAppContext) {
+    let saving = PrivacyView {
+        saving: true,
+        ..ready_privacy(false)
+    };
+    let rig = privacy(cx, saving);
+    rig.click(cx, "privacy-remote-content");
+    assert_eq!(rig.events(), [], "the switch waits for the save");
+
+    let failed_save = PrivacyView {
+        save_failed: true,
+        ..ready_privacy(false)
+    };
+    let rig = privacy(cx, failed_save);
+    assert!(rig.has(cx, "privacy-save-failed"));
+    assert!(
+        !rig.has(cx, "privacy-save-failed-action"),
+        "a refused on: flip it again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_off_stays_off_and_offers_to_save_it_again(cx: &mut TestAppContext) {
+    let held = PrivacyView {
+        save_failed: true,
+        held_off: true,
+        ..ready_privacy(false)
+    };
+    let rig = privacy(cx, held);
+    assert!(rig.has(cx, "privacy-save-failed"));
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find("privacy-remote-content").checked(),
+            Some(false),
+            "the switch shows off"
+        );
+    });
+    rig.click(cx, "privacy-save-failed-action");
+    assert_eq!(rig.events(), [PrivacyEvent::RetrySave]);
+}
+
+#[gpui_kit::test]
+fn a_server_without_the_setting_says_the_switch_is_kept_here(cx: &mut TestAppContext) {
+    let rig = privacy(cx, ready_privacy(true));
+    assert!(!rig.has(cx, "privacy-local-only"));
+    let rig = privacy(
+        cx,
+        PrivacyView {
+            synced: false,
+            ..ready_privacy(false)
+        },
+    );
+    assert!(rig.has(cx, "privacy-local-only"));
+    rig.click(cx, "privacy-remote-content");
+    assert_eq!(rig.events(), [PrivacyEvent::SetLoadRemoteContent(true)]);
+}
+
+#[gpui_kit::test]
+fn loading_privacy_draws_a_skeleton_and_a_failed_load_offers_a_retry(cx: &mut TestAppContext) {
+    let rig = privacy(cx, PrivacyView::default());
+    assert!(rig.has(cx, "privacy-loading"));
+    assert!(!rig.has(cx, "privacy-remote-content"));
+
+    let rig = privacy(
+        cx,
+        PrivacyView {
+            state: failed(),
+            ..PrivacyView::default()
+        },
+    );
+    rig.click(cx, "privacy-retry");
+    assert_eq!(rig.events(), [PrivacyEvent::Retry]);
+}
+
 // ---- Sessions in a window. ----
 
 fn sessions(cx: &mut TestAppContext, view: SessionsView) -> Rig<SessionsSettings, SessionsEvent> {
@@ -1038,7 +1143,6 @@ fn desktop_state(links: LinkHandler, open_links: bool) -> DesktopAppState {
         close_to_tray: true,
         open_links,
         links,
-        link_preview_images: false,
         server_url: "https://chat.example.org".into(),
         server_name: None,
         app_version: "0.9.0".into(),
@@ -1075,7 +1179,6 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
     let rig = desktop(cx, LinkHandler::NotRegistered);
     rig.click(cx, "desktop-close-to-tray");
     rig.click(cx, "desktop-open-links");
-    rig.click(cx, "desktop-link-preview-images");
     rig.click(cx, "desktop-change-server");
     rig.click(cx, "desktop-check-updates");
     rig.click(cx, "desktop-open-logs");
@@ -1084,7 +1187,6 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
         [
             DesktopAppEvent::SetCloseToTray(false),
             DesktopAppEvent::SetOpenLinks(false),
-            DesktopAppEvent::SetLinkPreviewImages(true),
             DesktopAppEvent::ChangeServer,
             DesktopAppEvent::CheckForUpdates,
             DesktopAppEvent::OpenLogFolder,
@@ -1140,6 +1242,8 @@ fn the_nav_switches_tabs(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "notification-settings"));
     rig.click(cx, "settings-tab-appearance");
     assert!(rig.has(cx, "appearance-settings"));
+    rig.click(cx, "settings-tab-privacy");
+    assert!(rig.has(cx, "privacy-settings"));
     rig.click(cx, "settings-tab-sessions");
     assert!(rig.has(cx, "sessions-settings"));
     rig.click(cx, "settings-tab-desktop");
@@ -1150,6 +1254,7 @@ fn the_nav_switches_tabs(cx: &mut TestAppContext) {
         [
             SettingsShellEvent::TabChanged(SettingsTab::VoiceVideo),
             SettingsShellEvent::TabChanged(SettingsTab::Appearance),
+            SettingsShellEvent::TabChanged(SettingsTab::Privacy),
             SettingsShellEvent::TabChanged(SettingsTab::Sessions),
             SettingsShellEvent::TabChanged(SettingsTab::DesktopApp),
             SettingsShellEvent::Close,

@@ -98,6 +98,8 @@ class PaletteJvmTest {
             matchSystem = true,
             newDesign = false,
             baseColourSettings = true,
+            loadRemoteContent = true,
+            remoteContentSetting = true,
         )
         assertEquals(ThemeMode.LIGHT, appearance.resolvedMode(systemDark = false))
         assertEquals(ThemeMode.DARK, appearance.resolvedMode(systemDark = true))

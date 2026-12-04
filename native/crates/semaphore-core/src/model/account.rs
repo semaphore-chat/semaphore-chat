@@ -235,6 +235,14 @@ pub struct Appearance {
     pub match_system: bool,
     /// `newDesign`: the new design, stored here for the UI that will use it.
     pub new_design: bool,
+    /// `loadRemoteContent`: pictures, site icons, GIFs and webhook avatars from other sites may
+    /// load. The server's default is on. Read with `remote_content_setting`: a server older than
+    /// the setting sends none (read as on here), and the host gates on its own stored switch there.
+    pub load_remote_content: bool,
+    /// The server stores `loadRemoteContent` (v0.11.0 on). An older one (down to v0.8.0) sends
+    /// none and drops it from an update, so the switch is kept on the device instead and never
+    /// sent (`Core::update_appearance` leaves it out).
+    pub remote_content_setting: bool,
     /// The server stores `baseColor` and `matchSystem` (v0.11.0 on). An older one (down to the
     /// contract's floor, v0.8.0) sends neither and drops both from an update: it keeps only the
     /// named accent, so the UI offers the accents' colours there and no "Match system".
@@ -250,6 +258,8 @@ impl Default for Appearance {
             base: DEFAULT_BASE,
             match_system: false,
             new_design: false,
+            load_remote_content: true,
+            remote_content_setting: true,
             base_colour_settings: true,
         }
     }
@@ -271,6 +281,8 @@ pub struct AppearancePatch {
     /// Sent as `baseColor`, and never together with `accent`: the server derives the accent.
     pub base: Option<Rgb>,
     pub match_system: Option<bool>,
+    /// `loadRemoteContent`: the Privacy switch.
+    pub load_remote_content: Option<bool>,
 }
 
 /// `Core::appearance`: read at sign-in, so the theme can apply before anything opens settings.
@@ -279,6 +291,26 @@ pub struct AppearancePatch {
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+}
+
+/// `Core::privacy`: the settings page's Privacy section. `ViewKey::Appearance` says when to read
+/// again, since the setting is stored with the appearance settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrivacyView {
+    pub state: LoadState,
+    /// `loadRemoteContent`; false while loading or after a failed read, and while `held_off`.
+    pub load_remote_content: bool,
+    /// The server stores the setting (`Appearance::remote_content_setting`). When it doesn't, the
+    /// host shows and gates on its own stored switch, saved on the device only.
+    pub synced: bool,
+    /// The switch's save is on its way.
+    pub saving: bool,
+    /// The last save failed. A failed "on" went back to the server's answer; a failed "off" stays
+    /// off (`held_off`).
+    pub save_failed: bool,
+    /// A save of "off" failed: pictures from other sites stay blocked for this session, whatever
+    /// the server says, until a later save of the switch succeeds. The UI offers to try again.
+    pub held_off: bool,
 }
 
 #[cfg(test)]
@@ -315,7 +347,8 @@ mod tests {
     /// The server's schema, read as text, for the defaults a new account gets.
     const SCHEMA: &str = include_str!("../../../../../backend/prisma/schema.prisma");
 
-    /// `<field> String @default("<value>")` in `UserAppearanceSettings`.
+    /// `<field> String @default("<value>")` or `Boolean @default(true)` in
+    /// `UserAppearanceSettings`.
     fn schema_default(field: &str) -> &'static str {
         let model = SCHEMA
             .split_once("model UserAppearanceSettings {")
@@ -325,10 +358,14 @@ mod tests {
             .lines()
             .find(|line| line.split_whitespace().next() == Some(field))
             .unwrap_or_else(|| panic!("UserAppearanceSettings has no {field}"));
-        line.split_once("@default(\"")
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .unwrap_or_else(|| panic!("{field} has no string default"))
-            .0
+        let rest = line
+            .split_once("@default(")
+            .unwrap_or_else(|| panic!("{field} has no default"))
+            .1;
+        let quoted = rest.starts_with('"');
+        rest.split(['"', ')'])
+            .nth(usize::from(quoted))
+            .unwrap_or_else(|| panic!("{field} has no default"))
     }
 
     #[test]
@@ -342,6 +379,8 @@ mod tests {
         assert_eq!(appearance.mode, ThemeMode::Dark);
         assert_eq!(schema_default("intensity"), "minimal");
         assert_eq!(appearance.intensity, ThemeIntensity::Minimal);
+        assert_eq!(schema_default("loadRemoteContent"), "true");
+        assert!(appearance.load_remote_content);
         assert!(!appearance.match_system);
     }
 

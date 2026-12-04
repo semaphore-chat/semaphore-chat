@@ -1,7 +1,7 @@
 //! The picker in a window: the search's wait, the permission notice, picking, the keyboard, closing
 //! and "Load more"; then the composer's GIF button.
 
-use super::{GifPicker, GifPickerEvent};
+use super::{ALLOW_READ_FAILED, ALLOW_WAITING, AllowState, GifPicker, GifPickerEvent};
 use crate::composer::{
     Composer, ComposerConfig, ComposerEvent, ComposerMode, DraftStore, MentionSource,
 };
@@ -82,6 +82,65 @@ fn allow_emits_allow_and_no_grid_while_needed(cx: &mut TestAppContext) {
     assert!(rig.has(cx, "gif-permission"));
     rig.click(cx, "gif-allow");
     assert_eq!(rig.events(), [GifPickerEvent::Allow]);
+}
+
+#[gpui_kit::test]
+fn allow_waits_while_the_switch_saves_or_the_settings_are_not_read(cx: &mut TestAppContext) {
+    // A save of the switch is on its way (from Settings > Privacy, or an earlier Allow): a second
+    // save can't race it.
+    let off = GifResultsView {
+        state: LoadState::Ready,
+        enabled: true,
+        needs_permission: true,
+        ..GifResultsView::default()
+    };
+    for (allow, reason) in [
+        (AllowState::Saving, None),
+        (AllowState::Waiting, Some(ALLOW_WAITING)),
+        (AllowState::ReadFailed, Some(ALLOW_READ_FAILED)),
+    ] {
+        let view = off.clone();
+        let rig = rig::<GifPicker, GifPickerEvent>(cx, 400., move |window, cx| {
+            let mut picker = GifPicker::new(window, cx);
+            picker.set_view(view, cx);
+            picker.set_allow(allow, cx);
+            picker
+        });
+        rig.click(cx, "gif-allow");
+        assert_eq!(rig.events(), [], "{allow:?}: Allow waits");
+        assert_eq!(
+            rig.has(cx, "gif-allow-reason"),
+            reason.is_some(),
+            "{allow:?}"
+        );
+    }
+}
+
+#[test]
+fn allow_follows_the_settings_read_and_the_save() {
+    use semaphore_core::model::PrivacyView;
+    let ready = PrivacyView {
+        state: LoadState::Ready,
+        ..PrivacyView::default()
+    };
+    assert_eq!(AllowState::from_privacy(&ready), AllowState::Ready);
+    let saving = PrivacyView {
+        saving: true,
+        ..ready.clone()
+    };
+    assert_eq!(AllowState::from_privacy(&saving), AllowState::Saving);
+    assert_eq!(
+        AllowState::from_privacy(&PrivacyView::default()),
+        AllowState::Waiting
+    );
+    assert_eq!(
+        AllowState::Waiting.reason(),
+        Some("Waiting for your settings")
+    );
+    assert_eq!(
+        AllowState::ReadFailed.reason(),
+        Some("Couldn't load your settings")
+    );
 }
 
 #[gpui_kit::test]
