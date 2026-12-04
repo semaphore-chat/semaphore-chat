@@ -385,6 +385,21 @@ fn a_danger_toast_interrupts_and_the_others_wait(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_quiet_toast_with_a_close_handler_keeps_its_dismiss_id(cx: &mut TestAppContext) {
+    // The conversation pane's notice: an assertive wrapper announces it, so the toast doesn't.
+    let rig = host(cx, || {
+        Toast::new("pane-notice", "Refused")
+            .announce(false)
+            .on_close(press("close"))
+            .into_any_element()
+    });
+    assert_eq!(labels(&rig, cx, Role::Note), ["Refused"]);
+    assert!(labels(&rig, cx, Role::Alert).is_empty());
+    assert!(labels(&rig, cx, Role::Status).is_empty());
+    assert!(rig.has(cx, "pane-notice-dismiss"));
+}
+
+#[gpui_kit::test]
 fn same_name_siblings_each_keep_their_node_and_their_buttons(cx: &mut TestAppContext) {
     PRESSED.with(|pressed| pressed.borrow_mut().clear());
     let rig = host(cx, || {

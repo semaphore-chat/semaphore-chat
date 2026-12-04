@@ -135,14 +135,18 @@ impl ConversationPane {
                 .px(px(16.))
                 .pb(px(8.))
                 .child(
-                    Toast::new("pane-notice", notice).action("Dismiss", move |_, cx| {
-                        dismiss
-                            .update(cx, |pane, cx| {
-                                pane.notice = None;
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
+                    // The wrapper above announces it, so the toast stays quiet; its dismiss button
+                    // is `pane-notice-dismiss`.
+                    Toast::new("pane-notice", notice)
+                        .announce(false)
+                        .on_close(move |_, cx| {
+                            dismiss
+                                .update(cx, |pane, cx| {
+                                    pane.notice = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
                 )
                 .into_any_element(),
         )

@@ -194,10 +194,6 @@ fn each_piece_hands_its_children_the_right_layer(cx: &mut TestAppContext) {
                     .child(Toast::new("toast", "Saved").probe(probe("toast", log))),
             )
             .child(
-                Card::new("toast-card-2")
-                    .child(Toast::new("toast-2", "Saved").probe(probe("toast-2", log))),
-            )
-            .child(
                 Card::new("menu-card")
                     .child(Menu::new("Options", Vec::<MenuEntry>::new()).probe(probe("menu", log))),
             )
@@ -222,7 +218,6 @@ fn each_piece_hands_its_children_the_right_layer(cx: &mut TestAppContext) {
         ("ground-card", "Fill"),
         ("popover", "Surface"),
         ("toast", "Surface"),
-        ("toast-2", "Surface"),
         ("menu", "Surface"),
         ("dock", "Surface"),
     ] {

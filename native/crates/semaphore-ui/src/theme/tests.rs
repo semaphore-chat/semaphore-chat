@@ -209,7 +209,7 @@ fn text_on_the_roles_stays_readable_for_every_base() {
                 4.5,
             );
             check(
-                "text on overlay_heavy",
+                "text on a hovered fill",
                 t(sem.role.text),
                 over(
                     sem.role
@@ -347,7 +347,7 @@ fn a_window_appearance_maps_to_a_mode() {
 
 #[test]
 fn every_preset_draws_its_on_colours_readably() {
-    // Each pairing a kit piece or an old screen draws on a role, for every colour the Appearance
+    // Each pairing a kit piece draws on a role, for every colour the Appearance
     // tab offers, in both modes and all intensities: 4.5:1 for text, 3:1 for icons.
     for (base, name) in crate::settings::base_presets() {
         let packed = Token(
@@ -419,4 +419,23 @@ fn every_preset_draws_its_on_colours_readably() {
             }
         }
     }
+}
+
+#[gpui_kit::test]
+fn warning_and_success_text_sit_on_the_ground_in_dark_and_the_surface_in_light(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for input in every_input() {
+        let sem = Sem::new(input);
+        let mut theme = Theme::default();
+        map_onto_kit(&sem, &mut theme);
+        let want = if input.mode == Mode::Dark {
+            sem.role.ground
+        } else {
+            sem.role.surface
+        };
+        assert_eq!(theme.colors.warning_foreground, want, "{}", input.name());
+        assert_eq!(theme.colors.success_foreground, want, "{}", input.name());
+    }
+    let _ = cx;
 }
