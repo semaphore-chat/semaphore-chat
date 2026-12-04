@@ -11,6 +11,9 @@
  * from Channels; a private channel's member is added and removed; a preset is applied; an admin whose role lacks
  * DELETE_CHANNEL sees no Delete.
  *
+ * Part 3 (#848 C4, U3b): a role is created with a permission picked from the searched list, renamed, and deleted; a
+ * member is found by search, given a role, and removed.
+ *
  * Run: scripts/run-e2e.sh lounge-community
  */
 import type { APIRequestContext, Page } from '@playwright/test';
@@ -192,10 +195,10 @@ test.describe('The Lounge community settings', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings`);
     try {
-      await nav(page).getByRole('button', { name: 'Roles, opens the classic settings page' }).click();
-      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/edit\\?tab=roles$`), EVENTUAL);
+      await nav(page).getByRole('button', { name: 'Mention groups, opens the classic settings page' }).click();
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/edit\\?tab=mention-groups$`), EVENTUAL);
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-      await expect(page.getByRole('tab', { name: 'Roles', exact: true })).toHaveAttribute('aria-selected', 'true', EVENTUAL);
+      await expect(page.getByRole('tab', { name: 'Mention Groups', exact: true })).toHaveAttribute('aria-selected', 'true', EVENTUAL);
     } finally {
       await context.close();
     }
@@ -428,6 +431,115 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       await page.goto(`/#/community/${world.c1.id}?design=lounge`);
       await expect(leftIsland(page).getByRole('button', { name: 'Create channel', exact: true })).toBeVisible(EVENTUAL);
       await expect(leftIsland(page).getByRole('button', { name: 'Edit #lobby' })).toBeAttached();
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 3: Roles and Members (U3b)
+
+interface ApiRole {
+  id: string;
+  name: string;
+  actions: string[];
+  isDefault: boolean;
+}
+
+async function rolesOf(request: APIRequestContext, token: string, communityId: string): Promise<ApiRole[]> {
+  const res = await request.get(`${API_BASE}/roles/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /roles/community: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { roles: ApiRole[] }).roles;
+}
+
+async function userRoleIds(request: APIRequestContext, token: string, communityId: string, userId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/roles/user/${userId}/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /roles/user: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { roles: ApiRole[] }).roles.map((role) => role.id);
+}
+
+async function memberIdsOf(request: APIRequestContext, token: string, communityId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/membership/community/${communityId}?limit=100`, { headers: auth(token) });
+  expect(res.ok(), `GET /membership/community: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { members: { userId: string }[] }).members.map((member) => member.userId);
+}
+
+test.describe('The Lounge community settings: Roles and Members (U3b)', () => {
+  test('the owner creates a role with a searched permission, renames it, and deletes it', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/roles`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Roles', level: 2 })).toBeVisible(EVENTUAL);
+      await expect(nav(page).getByRole('button', { name: /^Roles/ })).toHaveAttribute('aria-current');
+
+      await page.getByRole('button', { name: 'Create role' }).click();
+      const editor = page.getByRole('dialog', { name: 'Create role' });
+      await editor.getByRole('textbox', { name: /Role name/ }).fill('Event night');
+      await editor.getByRole('searchbox', { name: 'Search permissions' }).fill('ban');
+      await editor.getByRole('switch', { name: 'Ban users', exact: true }).click();
+      await shot(page, testInfo, 'role-create');
+      await editor.getByRole('button', { name: 'Create role' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+
+      let created: ApiRole | undefined;
+      await expect
+        .poll(async () => {
+          created = (await rolesOf(request, world.owner.token, world.c1.id)).find((role) => role.name === 'Event night');
+          return created?.actions ?? null;
+        }, EVENTUAL)
+        .toEqual(['BAN_USER']);
+      const rolesList = page.getByRole('list', { name: 'Roles' });
+      await expect(rolesList.getByText('Event night', { exact: true })).toBeVisible(EVENTUAL);
+
+      await page.getByRole('button', { name: 'Edit Event night' }).click();
+      const edit = page.getByRole('dialog', { name: 'Edit Event night' });
+      await edit.getByRole('textbox', { name: /Role name/ }).fill('Game night');
+      await edit.getByRole('switch', { name: 'Kick users', exact: true }).click();
+      await edit.getByRole('button', { name: 'Save changes' }).click();
+      await expect(edit).toBeHidden(EVENTUAL);
+      await expect
+        .poll(async () => {
+          const role = (await rolesOf(request, world.owner.token, world.c1.id)).find((entry) => entry.name === 'Game night');
+          return role?.actions ?? null;
+        }, EVENTUAL)
+        .toEqual(expect.arrayContaining(['BAN_USER', 'KICK_USER']));
+
+      await page.getByRole('button', { name: 'Delete Game night' }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete Game night?' });
+      await confirm.getByRole('button', { name: 'Delete role' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
+      await expect.poll(async () => (await rolesOf(request, world.owner.token, world.c1.id)).some((role) => role.name === 'Game night'), EVENTUAL).toBe(false);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a member is found by search, given a role, and removed', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/members`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Members', level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('searchbox', { name: 'Search members' }).fill(world.member.username);
+      await expect(page.getByText('1 of 2 members')).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: `More for ${world.member.username}` }).click();
+      await page.getByRole('menuitem', { name: 'Change roles' }).click();
+      const roles = page.getByRole('dialog', { name: `Change roles for ${world.member.username}` });
+      const moderator = roles.getByRole('switch', { name: 'Moderator', exact: true });
+      await expect(moderator).toBeVisible(EVENTUAL);
+      await moderator.click();
+      await shot(page, testInfo, 'member-roles');
+      await roles.getByRole('button', { name: 'Save changes' }).click();
+      await expect(roles).toBeHidden(EVENTUAL);
+      const moderatorId = (await rolesOf(request, world.owner.token, world.c1.id)).find((role) => role.name === 'Moderator')!.id;
+      await expect.poll(() => userRoleIds(request, world.owner.token, world.c1.id, world.member.id), EVENTUAL).toContain(moderatorId);
+
+      await page.getByRole('button', { name: `More for ${world.member.username}` }).click();
+      await page.getByRole('menuitem', { name: 'Remove from community' }).click();
+      const confirm = page.getByRole('dialog', { name: `Remove ${world.member.username}?` });
+      await confirm.getByRole('button', { name: 'Remove member' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
+      await expect.poll(async () => memberIdsOf(request, world.owner.token, world.c1.id), EVENTUAL).not.toContain(world.member.id);
     } finally {
       await context.close();
     }

@@ -1,8 +1,8 @@
 /**
  * A community's settings (`/community/:communityId/settings` and `.../settings/:section`) on the `settings` template
- * (#848 C4, U3a): Overview, Channels, Private channels and Invites in the new shell, the sections it has not converted
- * yet as rows that open the classic page on that tab, and "Delete community" at the foot of the nav, as Discord's
- * server settings.
+ * (#848 C4, U3a): Overview, Channels, Private channels, Roles, Members and Invites in the new shell, the sections it
+ * has not converted yet as rows that open the classic page on that tab, and "Delete community" at the foot of the nav,
+ * as Discord's server settings.
  *
  * Each section shows only to someone who may manage it (`useCommunitySettingsAccess`: the classic page's and the
  * server's gates); the community menu offers "Community settings" when any section shows. The list path shows the list
@@ -23,6 +23,8 @@ import { OverviewSection } from './communitySettings/OverviewSection';
 import { InvitesSection } from './communitySettings/InvitesSection';
 import { ChannelsSection } from './communitySettings/ChannelsSection';
 import { PrivateChannelsSection } from './communitySettings/PrivateChannelsSection';
+import { RolesSection } from './communitySettings/RolesSection';
+import { MembersSection } from './communitySettings/MembersSection';
 import { DeleteCommunityDialog } from './communitySettings/DeleteCommunityDialog';
 import { classicSectionPath, convertedSectionFor, visibleSections } from './communitySettings/sections';
 
@@ -158,6 +160,10 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
       return <ChannelsSection communityId={communityId} rights={access.channels} />;
     case 'private-channels':
       return <PrivateChannelsSection communityId={communityId} rights={access.channels} />;
+    case 'roles':
+      return <RolesSection communityId={communityId} rights={access.roles} />;
+    case 'members':
+      return <MembersSection communityId={communityId} rights={access.members} />;
     case 'invites':
       return <InvitesSection communityId={communityId} deleteInvite={access.deleteInvite} deleteAnyInvite={access.deleteAnyInvite} />;
     default:

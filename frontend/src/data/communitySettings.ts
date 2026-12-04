@@ -23,6 +23,7 @@ import { RBAC_ACTIONS } from '../constants/rbacActions';
 import { invalidateCommunityQueries } from '../utils/queryInvalidation';
 import type { QueryStatus } from './channels';
 import { channelAdminRights, type ChannelAdminRights } from './channelAdmin';
+import { memberAdminRights, roleAdminRights, type MemberAdminRights, type RoleAdminRights } from './communityPeople';
 
 /** Every section of a community's settings, converted to the new shell or not yet. */
 export type CommunitySectionId =
@@ -53,6 +54,10 @@ export interface CommunitySettingsAccess {
   deleteAnyInvite: boolean;
   /** What the user may do to the channels: the Channels and Private channels sections, and the channel list. */
   channels: ChannelAdminRights;
+  /** What the user may do to the roles: the Roles section. */
+  roles: RoleAdminRights;
+  /** What the user may do to the members: the Members section. */
+  members: MemberAdminRights;
 }
 
 const holds = (held: HeldActions, action: string) => held === 'all' || held.has(action);
@@ -87,6 +92,8 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
     deleteInvite: holds(community, A.DELETE_INVITE),
     deleteAnyInvite: holds(instance, A.DELETE_INSTANCE_INVITE),
     channels: channelAdminRights(community),
+    roles: roleAdminRights(community),
+    members: memberAdminRights(community),
   };
 }
 
