@@ -14,10 +14,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.INSECURE_WARNING
@@ -50,12 +48,12 @@ object DeviceSignIn {
         password: String = "pw",
         target: SemanticsMatcher = hasText(FIRST_COMMUNITY),
     ) {
-        compose.waitUntilAtLeastOneExists(hasSetTextAction(), timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
         compose.onNode(hasSetTextAction()).performTextInput(server)
         // The field shows what was typed before Connect is pressed: Connect is disabled while it
         // is blank, and a press on a disabled button does nothing (and says nothing).
         waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(server))
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performClick()
+        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
 
         val warning = hasText(INSECURE_WARNING)
         val form = hasText(SignInText.USERNAME)
@@ -70,14 +68,14 @@ object DeviceSignIn {
         if (compose.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty() &&
             compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
         ) {
-            compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).performClick()
+            compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(compose, "the sign-in form after Continue", form)
         }
 
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performTextInput(user)
         fields[1].performTextInput(password)
-        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).performClick()
+        compose.onNode(hasText(SignInText.SIGN_IN) and hasClickAction()).whenStill(compose).performClick()
 
         waitFor(compose, "the target screen after signing in", target)
     }
@@ -90,9 +88,7 @@ object DeviceSignIn {
         try {
             compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
         } catch (timeout: ComposeTimeoutException) {
-            val tree = runCatching { compose.onRoot().printToString(maxDepth = Int.MAX_VALUE) }
-                .getOrElse { "(no semantics tree: ${it.message})" }
-            throw AssertionError("Sign-in: waited ${timeoutMs / 1000}s for $what. On screen:\n$tree", timeout)
+            throw DeviceUi.timedOut(compose, "Sign-in: waited ${timeoutMs / 1000}s for $what", timeout)
         }
     }
 }

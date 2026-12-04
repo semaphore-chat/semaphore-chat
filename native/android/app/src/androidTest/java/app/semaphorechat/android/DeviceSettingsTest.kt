@@ -70,13 +70,13 @@ class DeviceSettingsTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = DeviceSignIn.timeoutMs) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun until(what: String, timeoutMs: Long = DeviceSignIn.timeoutMs, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(50)
         }
     }
@@ -125,28 +125,28 @@ class DeviceSettingsTest {
         runApp(server) { scenario, model ->
             // The sheet's foot: Settings.
             waitFor(hasContentDescription(LoungeText.ALL) and hasClickAction())
-            compose.onNode(hasContentDescription(LoungeText.ALL) and hasClickAction()).performClick()
+            compose.onNode(hasContentDescription(LoungeText.ALL) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasTestTag(LoungeTags.SETTINGS))
-            compose.onNode(hasTestTag(LoungeTags.SETTINGS)).performClick()
+            compose.onNode(hasTestTag(LoungeTags.SETTINGS)).whenStill(compose).performClick()
             until("the settings list on top") { model.navigator.top == Route.Settings() }
             waitFor(hasTestTag(SettingsTags.LIST))
 
             // Appearance: the other mode is chosen and the app's theme follows at once.
-            compose.onNode(hasTestTag("settings-row-Appearance")).performClick()
+            compose.onNode(hasTestTag("settings-row-Appearance")).whenStill(compose).performClick()
             until("the appearance section") { model.navigator.top == Route.Settings(SettingsSection.Appearance) }
             val wasDark = model.store.appearance.value.mode == uniffi.semaphore.ThemeMode.DARK
             val other = if (wasDark) "Light" else "Dark"
             waitFor(hasText(other) and hasClickAction())
-            compose.onNode(hasText(other) and hasClickAction()).performClick()
+            compose.onNode(hasText(other) and hasClickAction()).whenStill(compose).performClick()
             until("the theme switched") { (model.store.appearance.value.mode == uniffi.semaphore.ThemeMode.DARK) != wasDark }
 
             // Back to the list, then Sign out: the question first, nothing signed out yet.
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             until("the list again") { model.navigator.top == Route.Settings() }
-            compose.onNode(hasTestTag(SettingsTags.SIGN_OUT_ROW)).performClick()
+            compose.onNode(hasTestTag(SettingsTags.SIGN_OUT_ROW)).whenStill(compose).performClick()
             waitFor(hasText(SettingsText.SIGN_OUT_TITLE))
             assertTrue(model.store.session.value is uniffi.semaphore.SessionState.SignedIn)
-            compose.onNode(hasText(SettingsText.SIGN_OUT) and hasClickAction()).performClick()
+            compose.onNode(hasText(SettingsText.SIGN_OUT) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(SignInText.SIGN_IN) and hasClickAction())
             until("signed out") { model.store.session.value !is uniffi.semaphore.SessionState.SignedIn }
         }

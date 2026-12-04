@@ -70,13 +70,13 @@ class DeviceNotifyTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = 30_000) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun until(what: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(50)
         }
     }

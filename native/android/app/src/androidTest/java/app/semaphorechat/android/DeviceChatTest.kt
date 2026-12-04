@@ -106,13 +106,13 @@ class DeviceChatTest {
     }
 
     private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = 30_000) {
-        compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
     }
 
     private fun until(what: String, timeoutMs: Long = DeviceSignIn.timeoutMs, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
             Thread.sleep(20)
         }
     }
@@ -168,7 +168,7 @@ class DeviceChatTest {
 
         // Couch Co-op opens first; its #general.
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasText("device filler 29"), DeviceSignIn.timeoutMs)
 
         postAs(server, channel, author, "a live one from the device test")
@@ -181,7 +181,7 @@ class DeviceChatTest {
         val start = hasText(ChatText.start("general"))
         var swipes = 0
         while (compose.onAllNodes(start).fetchSemanticsNodes().isEmpty()) {
-            compose.onNode(hasTestTag(ChatText.LIST_TAG)).performTouchInput { swipeDown() }
+            compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput { swipeDown() }
             compose.waitForIdle()
             check(++swipes < 80) { "never reached the channel's start" }
         }
@@ -201,14 +201,14 @@ class DeviceChatTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         postAs(server, channel, author, "react to this one")
         waitFor(hasText("react to this one"), DeviceSignIn.timeoutMs)
 
         // Long press: the actions sheet, with the quick reactions on top.
-        compose.onNode(hasText("react to this one")).performTouchInput { longClick() }
+        compose.onNode(hasText("react to this one")).whenStill(compose).performTouchInput { longClick() }
         waitFor(hasContentDescription("React with thumbs up"), DeviceSignIn.timeoutMs)
-        compose.onNode(hasContentDescription("React with thumbs up")).performClick()
+        compose.onNode(hasContentDescription("React with thumbs up")).whenStill(compose).performClick()
 
         // The chip under the message, the reader's own, and the sheet closed.
         val chip = hasContentDescription("thumbs up reaction, 1")
@@ -217,8 +217,8 @@ class DeviceChatTest {
         compose.onNode(chip).assertIsOn()
 
         // A tap on the chip takes it back: no reaction left, so no chip.
-        compose.onNode(chip).performClick()
-        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(chip).fetchSemanticsNodes().isEmpty() }
+        compose.onNode(chip).whenStill(compose).performClick()
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(chip).fetchSemanticsNodes().isEmpty() }
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
@@ -234,19 +234,19 @@ class DeviceChatTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         postAs(server, channel, author, "pick a reaction for this")
         waitFor(hasText("pick a reaction for this"), DeviceSignIn.timeoutMs)
 
         // Long press, then "More reactions": the picker sheet, with the search field on top.
-        compose.onNode(hasText("pick a reaction for this")).performTouchInput { longClick() }
+        compose.onNode(hasText("pick a reaction for this")).whenStill(compose).performTouchInput { longClick() }
         waitFor(hasContentDescription("More reactions"), DeviceSignIn.timeoutMs)
-        compose.onNode(hasContentDescription("More reactions")).performClick()
+        compose.onNode(hasContentDescription("More reactions")).whenStill(compose).performClick()
         waitFor(hasContentDescription("Search emoji"), DeviceSignIn.timeoutMs)
         compose.onNode(hasContentDescription("Search emoji")).performTextInput("thumbs up")
         // "thumbs up" is in more than one category: any of them reacts.
-        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction())[0].performClick()
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasContentDescription("thumbs up") and hasClickAction())[0].whenStill(compose).performClick()
 
         // The picker closed, and the chip is the reader's own.
         val chip = hasContentDescription("thumbs up reaction, 1")
@@ -268,37 +268,37 @@ class DeviceChatTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         postAs(server, channel, author, "reply to this one")
         waitFor(hasText("reply to this one"), DeviceSignIn.timeoutMs)
         val field = hasTestTag(ComposerText.FIELD_TAG)
         val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
 
         // Reply: the bar names the message's author; the sent row quotes the message.
-        compose.onNode(hasText("reply to this one")).performTouchInput { longClick() }
+        compose.onNode(hasText("reply to this one")).whenStill(compose).performTouchInput { longClick() }
         waitFor(hasText(MessageActionText.REPLY) and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).performClick()
+        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasText("Replying to ", substring = true))
         compose.onNode(field).performTextInput("replied from the device")
         waitFor(send and isEnabled())
-        compose.onNode(send).performClick()
-        compose.waitUntilDoesNotExist(hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
+        compose.onNode(send).whenStill(compose).performClick()
+        DeviceUi.waitUntilDoesNotExist(compose, hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
         // The quote is a second "reply to this one", under the reply.
-        compose.waitUntil(DeviceSignIn.timeoutMs) {
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
             compose.onAllNodes(hasText("reply to this one"), useUnmergedTree = true).fetchSemanticsNodes().size >= 2 &&
                 compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty()
         }
 
         // Edit my reply: its words fill the field, Save stands in for Send, the row says "(edited)".
-        compose.onNode(hasText("replied from the device") and !field).performTouchInput { longClick() }
+        compose.onNode(hasText("replied from the device") and !field).whenStill(compose).performTouchInput { longClick() }
         waitFor(hasText(MessageActionText.EDIT) and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText(MessageActionText.EDIT) and hasClickAction()).performClick()
+        compose.onNode(hasText(MessageActionText.EDIT) and hasClickAction()).whenStill(compose).performClick()
         waitFor(field and hasText("replied from the device"))
         compose.onNode(field).performTextClearance()
         compose.onNode(field).performTextInput("edited on the device")
         val save = hasContentDescription(ComposerText.SAVE) and hasClickAction()
         waitFor(save and isEnabled())
-        compose.onNode(save).performClick()
+        compose.onNode(save).whenStill(compose).performClick()
         waitFor(hasText("edited on the device") and !field, DeviceSignIn.timeoutMs)
         waitFor(hasText(ChatKitText.EDITED, substring = true), DeviceSignIn.timeoutMs)
         compose.onAllNodes(save).assertCountEquals(0)
@@ -306,12 +306,12 @@ class DeviceChatTest {
         // Back ends a reply before it leaves the channel.
         postAs(server, channel, author, "and reply to this")
         waitFor(hasText("and reply to this"), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("and reply to this")).performTouchInput { longClick() }
+        compose.onNode(hasText("and reply to this")).whenStill(compose).performTouchInput { longClick() }
         waitFor(hasText(MessageActionText.REPLY) and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).performClick()
+        compose.onNode(hasText(MessageActionText.REPLY) and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasText("Replying to ", substring = true))
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntilDoesNotExist(hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
+        DeviceUi.waitUntilDoesNotExist(compose, hasText("Replying to ", substring = true), DeviceSignIn.timeoutMs)
         compose.onAllNodes(field).assertCountEquals(1)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
@@ -333,7 +333,7 @@ class DeviceChatTest {
         // field is typed into while the list still loads, as on a slow device, every run.
         control(server, "delay_route", """{"operationId":"MessagesController_findAllForChannel","ms":2000}""")
         try {
-            compose.onNode(hasText("general") and hasClickAction()).performClick()
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
             waitFor(field)
             compose.onNode(field).performTextInput("sent from the device")
             waitFor(send and isEnabled(), DeviceSignIn.timeoutMs)
@@ -342,9 +342,9 @@ class DeviceChatTest {
         }
 
         // Sent: the field clears at once, and the row is confirmed (no longer "Sending…").
-        compose.onNode(send).performClick()
+        compose.onNode(send).whenStill(compose).performClick()
         waitFor(hasText("sent from the device") and !field)
-        compose.waitUntil(DeviceSignIn.timeoutMs) {
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
             compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() &&
                 compose.onAllNodes(field and hasText("sent from the device")).fetchSemanticsNodes().isEmpty()
         }
@@ -353,12 +353,12 @@ class DeviceChatTest {
         control(server, "fail_next_send", """{"code":"UNKNOWN"}""")
         compose.onNode(field).performTextInput("retried from the device")
         waitFor(send and isEnabled())
-        compose.onNode(send).performClick()
+        compose.onNode(send).whenStill(compose).performClick()
         waitFor(hasText(ChatKitText.NOT_SENT), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText(ChatKitText.RETRY) and hasClickAction()).performClick()
-        compose.waitUntilDoesNotExist(hasText(ChatKitText.NOT_SENT), DeviceSignIn.timeoutMs)
-        compose.waitUntil(DeviceSignIn.timeoutMs) { compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() }
-        compose.waitUntilExactlyOneExists(hasText("retried from the device"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText(ChatKitText.RETRY) and hasClickAction()).whenStill(compose).performClick()
+        DeviceUi.waitUntilDoesNotExist(compose, hasText(ChatKitText.NOT_SENT), DeviceSignIn.timeoutMs)
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasText(ChatKitText.SENDING)).fetchSemanticsNodes().isEmpty() }
+        DeviceUi.waitUntilExactlyOneExists(compose, hasText("retried from the device"), DeviceSignIn.timeoutMs)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
@@ -373,7 +373,7 @@ class DeviceChatTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
-        compose.onNode(hasText("general") and hasClickAction()).performClick()
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasContentDescription(AttachmentText.ATTACH) and hasClickAction(), DeviceSignIn.timeoutMs)
 
         val session = checkNotNull(SemaphoreHost.current())
@@ -395,7 +395,7 @@ class DeviceChatTest {
         waitFor(hasContentDescription(AttachmentText.remove("red square.png")))
         val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
         waitFor(send and isEnabled())
-        compose.onNode(send).performClick()
+        compose.onNode(send).whenStill(compose).performClick()
 
         val chat = session.model.chat(channel)
         until("the image confirmed") {
