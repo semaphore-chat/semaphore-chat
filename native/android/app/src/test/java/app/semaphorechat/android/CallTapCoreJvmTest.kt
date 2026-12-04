@@ -129,8 +129,10 @@ class CallTapCoreJvmTest {
             LastPushedRing.put(ring(-1_000))
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("signed in") { model.server != null }
-            assertNull(core.incomingCall())
-            assertNull("an old ring is dropped", LastPushedRing.take())
+            // The session takes the held ring at the end of its sign-in handling, on its own
+            // coroutine, after `server` is set: wait for that, then it must not have rung.
+            until("the held ring handled") { LastPushedRing.held == null }
+            assertNull("an old ring is dropped", core.incomingCall())
         }
     }
 }

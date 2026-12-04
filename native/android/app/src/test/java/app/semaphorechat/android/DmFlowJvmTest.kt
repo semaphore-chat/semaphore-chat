@@ -27,6 +27,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -270,7 +273,19 @@ class DmFlowJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val core = host.core()
         val counted = CountingCore(core)
-        val store = CoreStore(counted, scope, pipe.events)
+        // The store reads core's events through a channel the test can cut off: the inbox is
+        // Ready when the DM list arrives, but the unread counts and presence the list shows are
+        // fetched beside it and may land later, each a real DM-list change (and a re-read).
+        val storeEvents = Channel<CoreEvent>(Channel.UNLIMITED)
+        val forward = scope.launch { for (event in pipe.events) storeEvents.send(event) }
+        val store = CoreStore(counted, scope, storeEvents)
+        val typing = CoreEvent.ViewChanged(ViewKey.Typing(Conversation.Channel("c-not-shown")))
+        /** Sends [typing] and waits until the collector has applied the burst it is in. */
+        fun applyTyping() {
+            val sessionsBefore = counted.sessions.get()
+            storeEvents.trySend(typing)
+            until("the collector applied the burst") { counted.sessions.get() > sessionsBefore }
+        }
         try {
             runBlocking { core.signIn(url, "me", "pw") }
             store.watchInbox()
@@ -278,16 +293,19 @@ class DmFlowJvmTest {
                 val state = store.inbox.state.value
                 (state.dms as? Load.Ready)?.value?.size == 5 && state.mentions is Load.Ready
             }
+            // From here on only the test's events reach the store. The first burst also applies
+            // whatever was already passed on, and the inbox's own refresh request.
+            runBlocking { forward.cancelAndJoin() }
+            applyTyping()
             val dmsBefore = counted.dmLists.get()
             val notificationsBefore = counted.notificationLists.get()
-            val sessionsBefore = counted.sessions.get()
-            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Typing(Conversation.Channel("c-not-shown"))))
-            until("the collector applied the burst") { counted.sessions.get() > sessionsBefore }
+            applyTyping()
             assertEquals("a Typing change re-reads no DM list", dmsBefore, counted.dmLists.get())
             assertEquals("a Typing change re-reads no notification list", notificationsBefore, counted.notificationLists.get())
         } finally {
             assertTrue(host.flush(2_000u))
             pipe.close()
+            storeEvents.close()
             scope.cancel()
             host.shutdown()
         }

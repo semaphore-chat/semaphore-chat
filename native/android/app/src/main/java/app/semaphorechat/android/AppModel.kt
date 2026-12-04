@@ -35,7 +35,7 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.ProbeOutcome
 import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.RestoreOutcome
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ServerInfo
 import uniffi.semaphore.SessionState
 
@@ -70,7 +70,7 @@ const val NETWORK_RETRY_DEBOUNCE_MS = 750L
  * test drives it against the fake server without Android.
  */
 class AppModel(
-    private val core: SemaphoreCore,
+    private val core: SemaphoreCoreInterface,
     val store: CoreStore,
     private val scope: CoroutineScope,
     private val lastCommunity: LastCommunity,
