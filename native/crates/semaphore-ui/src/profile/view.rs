@@ -3,15 +3,16 @@
 use super::header::{HeaderSize, banner, profile_skeleton, profile_text, ringed_avatar};
 use super::{FriendAction, ProfileActions, ProfileEvent, ProfileModal, ProfilePage};
 use crate::dms::names::user_name;
-use crate::kit::{Button, ButtonSize, Chip, Paper, Variant, spacing, text};
-use crate::panel::common::{design_icon, error_block, icon_button, is_phone};
+use crate::kit::{Button, ButtonSize, Chip, Icon, IconButton, Paper, Variant, spacing, text};
+use crate::panel::common::{error_block_lounge, is_phone};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, Profile, ProfileView};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{ICON_XL, RADIUS_CARD, RADIUS_MD};
+use semaphore_design::{Icon as IconName, LoungeIcon};
 
 /// What a profile view shows, from its `ProfileView`.
 pub(crate) enum Shown<'a> {
@@ -50,7 +51,6 @@ fn other_actions<V: EventEmitter<ProfileEvent>>(
             Button::new("profile-message", "Message")
                 .primary()
                 .size(size)
-                .start_icon(DesignIcon::Chat)
                 .full_width()
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(ProfileEvent::Message {
@@ -68,7 +68,6 @@ fn other_actions<V: EventEmitter<ProfileEvent>>(
                 Button::new("profile-add-friend", "Add Friend")
                     .soft()
                     .size(size)
-                    .start_icon(DesignIcon::PersonAdd)
                     .full_width()
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ProfileEvent::AddFriend {
@@ -108,15 +107,11 @@ impl Render for ProfileModal {
         } else {
             444.
         };
-        let close = icon_button(
-            "profile-close",
-            DesignIcon::Close,
-            "Close",
-            false,
-            hsla(0., 0., 1., 1.),
-            cx,
-        )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::Close)));
+        let close = IconButton::new("profile-close", IconName::Close, "Close")
+            .lounge_icon(LoungeIcon::X)
+            .size(crate::kit::ControlSize::Md)
+            .color(hsla(0., 0., 1., 1.))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::Close)));
         let close = div()
             .absolute()
             .top(spacing(1.))
@@ -128,7 +123,7 @@ impl Render for ProfileModal {
             Shown::Loading => profile_skeleton(size, cx).into_any_element(),
             Shown::Failed => div()
                 .pt(px(size.banner_height()))
-                .child(error_block(
+                .child(error_block_lounge(
                     "profile-retry",
                     "Couldn't load this profile",
                     "Check your connection and try again.",
@@ -170,7 +165,6 @@ impl Render for ProfileModal {
                     Button::new("profile-view-page", "View Profile")
                         .soft()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::Person)
                         .full_width()
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(ProfileEvent::OpenPage {
@@ -200,7 +194,7 @@ impl Render for ProfileModal {
                             .child(
                                 div()
                                     .absolute()
-                                    .top(px(-avatar * 0.5 - 4.))
+                                    .top(px(-avatar * 0.5 - f32::from(crate::kit::spacing(0.5))))
                                     .left(spacing(3.))
                                     .child(ringed_avatar(
                                         &name,
@@ -227,7 +221,7 @@ impl Render for ProfileModal {
         };
         let card = Paper::new()
             .elevated()
-            .radius(8.)
+            .radius(RADIUS_CARD)
             .w(px(width))
             .max_w_full()
             .max_h_full()
@@ -255,7 +249,7 @@ impl Render for ProfileModal {
             .flex()
             .items_center()
             .justify_center()
-            .p(px(16.))
+            .p(spacing(2.))
             .font_family(FONT_FAMILY)
             .text_color(sem.text_primary)
             .child(card);
@@ -301,20 +295,18 @@ impl Render for ProfilePage {
             .child(
                 Button::new("profile-back", "Back")
                     .ghost()
-                    .start_icon(DesignIcon::ArrowBack)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::Back))),
             )
             .when(is_me, |top| {
                 top.child(
                     Button::new("profile-edit", "Edit Profile")
                         .primary()
-                        .start_icon(DesignIcon::Edit)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::Edit))),
                 )
             });
         let body: AnyElement = match shown(&self.view) {
             Shown::Loading => profile_skeleton(size, cx).into_any_element(),
-            Shown::Failed => error_block(
+            Shown::Failed => error_block_lounge(
                 "profile-retry",
                 "Couldn't load this profile",
                 "Check your connection and try again.",
@@ -329,7 +321,11 @@ impl Render for ProfilePage {
                 .items_center()
                 .py(spacing(4.))
                 .gap(spacing(1.))
-                .child(design_icon(DesignIcon::Person, 48., sem.text_disabled))
+                .child(
+                    Icon::lounge(LoungeIcon::User)
+                        .size(ICON_XL)
+                        .color(sem.text_disabled),
+                )
                 .child(text(Variant::H6, "User not found").text_color(sem.text_primary))
                 .child(
                     text(
@@ -357,7 +353,7 @@ impl Render for ProfilePage {
                         .child(
                             div()
                                 .absolute()
-                                .top(px(-avatar * 0.5 - 4.))
+                                .top(px(-avatar * 0.5 - f32::from(crate::kit::spacing(0.5))))
                                 .left(spacing(2.))
                                 .child(ringed_avatar(
                                     &name,
@@ -383,7 +379,12 @@ impl Render for ProfilePage {
                                 cx,
                             ),
                         ))
-                        .child(div().ml(px(136.)).min_h(px(72.)).child(text_block))
+                        .child(
+                            div()
+                                .ml(px(avatar + 24.))
+                                .min_h(px(avatar))
+                                .child(text_block),
+                        )
                 };
                 div()
                     .w_full()
@@ -394,7 +395,7 @@ impl Render for ProfilePage {
                         profile.banner_file_id.as_deref(),
                         self.images.1.clone(),
                         size.banner_height(),
-                        None,
+                        Some(RADIUS_MD),
                         cx,
                     ))
                     .child(content.when(!actions.is_empty(), |content| {
@@ -404,7 +405,7 @@ impl Render for ProfilePage {
                                 .flex()
                                 .flex_wrap()
                                 .gap(spacing(1.))
-                                .when(!phone, |row| row.ml(px(136.)))
+                                .when(!phone, |row| row.ml(px(avatar + 24.)))
                                 .max_w(px(420.))
                                 .children(actions.into_iter().map(|button| {
                                     div().flex_1().min_w(px(140.)).flex().child(button)
@@ -421,8 +422,7 @@ impl Render for ProfilePage {
             .aria_label("Profile")
             .size_full()
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
             .overflow_y_scroll()
             .child(
                 div()
@@ -431,21 +431,8 @@ impl Render for ProfilePage {
                     .mx_auto()
                     .p(spacing(if phone { 2. } else { 3. }))
                     .child(top)
-                    .child(
-                        Paper::new()
-                            .radius(8.)
-                            .overflow_hidden()
-                            .w_full()
-                            .child(body),
-                    )
-                    .children(clips.map(|clips| {
-                        Paper::new()
-                            .radius(8.)
-                            .w_full()
-                            .mt(spacing(3.))
-                            .p(spacing(if phone { 2. } else { 3. }))
-                            .child(clips)
-                    })),
+                    .child(body)
+                    .children(clips.map(|clips| div().w_full().mt(spacing(3.)).child(clips))),
             )
     }
 }

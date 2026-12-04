@@ -2,15 +2,14 @@
 //! of 2 to 32 letters, numbers, `_` and `-`, a password of 8 to 128 characters, an optional email,
 //! and the invite code, which today's backend always takes.
 
-use super::{card, event_link, page};
-use crate::kit::{Alert, Button, Icon, Severity, TextField, Variant, spacing, text, text_state};
+use super::{brand, card, event_link, page, title};
+use crate::kit::{Alert, Button, Severity, TextField, Variant, spacing, text, text_state};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{RegisterForm, RegistrationMode};
-use semaphore_design::Icon as IconName;
 
 pub const USERNAME_MIN: usize = 2;
 pub const USERNAME_MAX: usize = 32;
@@ -274,12 +273,8 @@ impl RegisterScreen {
             .flex()
             .flex_col()
             .items_center()
-            .child(
-                div()
-                    .mb(spacing(2.))
-                    .child(Icon::new(IconName::Block).size(40.).color(sem.text_secondary)),
-            )
-            .child(text(Variant::H5, "Registration is closed").mb(spacing(1.)))
+            .child(brand(&sem).mb(spacing(1.)))
+            .child(title(&sem, "Registration is closed").mb(spacing(2.)))
             .child(self.server_line(cx))
             .child(
                 div()
@@ -287,9 +282,10 @@ impl RegisterScreen {
                     .test_support()
                     .w_full()
                     .mb(spacing(2.))
-                    .child(Alert::new("auth-register-alert-1", 
+                    .child(Alert::new(
+                        "auth-register-alert-1",
                         Severity::Info,
-                        "This server isn't taking new accounts. Ask one of its admins to make one for you.",
+                        "Registration is closed on this server. Ask an administrator for an account.",
                     )),
             )
             .child(
@@ -340,12 +336,8 @@ impl RegisterScreen {
             .flex()
             .flex_col()
             .items_center()
-            .child(
-                div()
-                    .mb(spacing(2.))
-                    .child(Icon::new(IconName::PersonAdd).size(40.).color(sem.primary)),
-            )
-            .child(text(Variant::H5, "Register").mb(spacing(2.)))
+            .child(brand(&sem).mb(spacing(1.)))
+            .child(title(&sem, "Create an account").mb(spacing(2.)))
             .child(self.server_line(cx))
             .children(self.error.clone().map(|message| {
                 div()
@@ -418,7 +410,7 @@ impl RegisterScreen {
                     .child(text(Variant::Body2, "Already have an account?"))
                     .child(event_link(
                         "register-sign-in",
-                        "Login here",
+                        "Sign in",
                         RegisterEvent::SignIn,
                         cx,
                     )),
@@ -439,7 +431,7 @@ impl Render for RegisterScreen {
         } else {
             self.form_body(cx)
         };
-        page("register-screen", &sem, card(sem.background_default, body))
+        page("register-screen", &sem, card(sem.role.surface, body))
     }
 }
 
@@ -465,6 +457,10 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
 
     vec![
         Story::new("auth-register-open", |_, window, cx| {
+            screen(RegistrationMode::Open, window, cx, |_, _, _| {})
+        }),
+        Story::new("auth-register-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
             screen(RegistrationMode::Open, window, cx, |_, _, _| {})
         }),
         Story::new("auth-register-invite-only", |_, window, cx| {

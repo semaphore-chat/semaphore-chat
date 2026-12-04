@@ -8,6 +8,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ErrorView, FriendsView};
+use semaphore_design::lounge::LAYOUT_DIALOG_MD;
 use std::collections::HashMap;
 
 /// Where the last "Send Friend Request" got to.
@@ -231,7 +232,7 @@ impl Render for AddFriendDialog {
         let width = if is_phone(window) {
             f32::from(window.viewport_size().width)
         } else {
-            600.
+            LAYOUT_DIALOG_MD
         };
         let fields = self.form.read(cx).fields();
         let send = self.form.update(cx, |form, cx| form.send_button(false, cx));
@@ -244,7 +245,7 @@ impl Render for AddFriendDialog {
                     view.update(cx, |dialog, cx| dialog.close(window, cx)).ok();
                 }
             })
-            .body(div().id("add-friend").pt(px(8.)).child(fields))
+            .body(div().id("add-friend").pt(spacing(1.)).child(fields))
             .action(Button::new("add-friend-cancel", "Cancel").ghost().on_click(
                 move |_, window, cx| {
                     view.update(cx, |dialog, cx| dialog.close(window, cx)).ok();

@@ -8,6 +8,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::Profile;
+use semaphore_design::lounge::{AVATAR_XL, CONTROL_SM, RADIUS_FULL, SPACE_SM, SPACE_XS};
 
 /// `(displayName || username).slice(0, 2).toUpperCase()`.
 pub fn profile_initials(name: &str) -> String {
@@ -17,9 +18,9 @@ pub fn profile_initials(name: &str) -> String {
 /// The two sizes the web draws a profile at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderSize {
-    /// `UserProfileModal`: a 120 px banner and an 80 px avatar.
+    /// `UserProfileModal`: a 120 px banner and the avatar token's profile size.
     Modal,
-    /// `ProfileHeader`: a 200 px banner and a 120 px avatar.
+    /// `ProfileHeader`: a 200 px banner and the avatar token's profile size.
     Page,
 }
 
@@ -32,10 +33,7 @@ impl HeaderSize {
     }
 
     pub fn avatar(self) -> f32 {
-        match self {
-            Self::Modal => 80.,
-            Self::Page => 120.,
-        }
+        AVATAR_XL
     }
 }
 
@@ -117,7 +115,7 @@ pub(crate) fn ringed_avatar(
     };
     div()
         .flex_shrink_0()
-        .p(px(4.))
+        .p(px(SPACE_XS))
         .rounded_full()
         .bg(sem.paper)
         .child(face)
@@ -216,7 +214,7 @@ pub(crate) fn profile_skeleton(size: HeaderSize, cx: &App) -> impl IntoElement +
                         .absolute()
                         .top(px(-avatar * 0.5))
                         .left(spacing(3.))
-                        .p(px(4.))
+                        .p(px(SPACE_XS))
                         .rounded_full()
                         .bg(sem.paper)
                         .child(Skeleton::circle("profile-loading-avatar", avatar)),
@@ -235,13 +233,13 @@ fn status_chip(status: String, cx: &App) -> Div {
     let sem = cx.sem();
     div().mt(spacing(1.)).flex().max_w_full().child(
         div()
-            .h(px(24.))
+            .h(px(CONTROL_SM - SPACE_SM))
             .max_w_full()
             .min_w_0()
-            .px(px(8.))
+            .px(px(SPACE_SM))
             .flex()
             .items_center()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_FULL))
             .bg(sem.chip_bg)
             .text_color(sem.chip_text)
             .child(text(Variant::Caption, status).text_size(px(13.)).truncate()),
