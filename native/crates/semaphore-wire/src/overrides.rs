@@ -4,19 +4,13 @@
 
 use crate::types::CreateMessageSpanDto;
 
-/// The default when an older server sends no `loadRemoteContent`: on, as the web's
-/// `useLoadRemoteContent` reads an absent field.
-fn yes() -> bool {
-    true
-}
-
 /// `AppearanceSettingsResponseDto`, `GET` and `PATCH /api/appearance-settings`.
 ///
 /// `baseColor`, `matchSystem` and `newDesign` came with the base-colour settings, and
 /// `loadRemoteContent` came with the third-party content switch; a server older than any of them
 /// sends none (wire-contract rule 4). The generated shape makes them required, which would lose
 /// the whole read on such a server; defaults here let core fall back to the accent's primary
-/// colour, to "off", and, as the web does, to pictures loading.
+/// colour, to "off", and to "this server doesn't store the setting" (`None`).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct AppearanceSettingsResponseDto {
     #[serde(rename = "accentColor")]
@@ -28,8 +22,14 @@ pub struct AppearanceSettingsResponseDto {
     pub id: ::std::string::String,
     pub intensity: ::std::string::String,
     /// Load pictures, site icons, GIFs and webhook avatars from other sites automatically.
-    #[serde(rename = "loadRemoteContent", default = "yes")]
-    pub load_remote_content: bool,
+    /// `None`: a server older than the setting (v0.11.0), which sends none and drops it from an
+    /// update. Never sent as `null`.
+    #[serde(
+        rename = "loadRemoteContent",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub load_remote_content: ::std::option::Option<bool>,
     #[serde(rename = "matchSystem", default)]
     pub match_system: bool,
     #[serde(rename = "newDesign", default)]
@@ -157,7 +157,7 @@ mod tests {
             created_at: at,
             id: "id".to_owned(),
             intensity: "minimal".to_owned(),
-            load_remote_content: true,
+            load_remote_content: Some(true),
             match_system: true,
             new_design: true,
             theme_mode: "dark".to_owned(),

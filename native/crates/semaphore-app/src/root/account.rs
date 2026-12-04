@@ -80,6 +80,8 @@ pub(super) struct Account {
     /// W15: the settings page's camera test while it runs, and the task feeding its preview.
     /// Dropping it closes the camera.
     camera_test: Option<(semaphore_media_livekit::CameraTest, Task<()>)>,
+    /// The appearance settings couldn't be read this session, and that was logged.
+    appearance_read_failed: bool,
     subscriptions: Vec<Subscription>,
 }
 
@@ -847,18 +849,29 @@ impl AppRoot {
             tab.update(cx, |tab, cx| tab.set_view(view, cx));
         }
         self.refresh_privacy(cx);
-        if view.state != LoadState::Ready {
-            return;
-        }
         // The one switch for pictures from other sites: the server's, so every client gates the
-        // same content. Off drops what was kept and stops every fetch (`media_apply_third_party`).
-        let remote = view.appearance.load_remote_content;
+        // same content; off until it has answered for this account, and off if it can't be read.
+        // Off drops what was kept and stops every fetch (`media_apply_third_party`).
+        let remote =
+            super::media::remote_content_allowed(&view, self.settings.get().third_party_media);
+        if let LoadState::Failed { error } = &view.state
+            && !self.account.appearance_read_failed
+        {
+            self.account.appearance_read_failed = true;
+            log::warn!(
+                "reading the appearance settings failed; pictures from other sites stay off: {}",
+                error.message
+            );
+        }
         if self
             .media
             .as_ref()
             .is_some_and(|media| media.previews.allowed() != remote)
         {
             self.media_apply_third_party(remote, cx);
+        }
+        if view.state != LoadState::Ready {
+            return;
         }
         let system = semaphore_ui::theme::system_mode(cx);
         let choice = semaphore_ui::settings::theme_input(view.appearance, system);
@@ -898,7 +911,11 @@ impl AppRoot {
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
             return;
         }
-        let view = core.privacy();
+        let mut view = core.privacy();
+        if view.state == LoadState::Ready && !view.synced {
+            // A server older than the setting: the switch is this device's own.
+            view.load_remote_content = self.settings.get().third_party_media;
+        }
         tab.update(cx, |tab, cx| tab.set_view(view, cx));
     }
 
@@ -914,6 +931,8 @@ impl AppRoot {
     ) {
         match *event {
             PrivacyEvent::SetLoadRemoteContent(on) => self.media_set_third_party(on, cx),
+            // A refused "off": try it again (pictures stay off meanwhile).
+            PrivacyEvent::RetrySave => self.media_set_third_party(false, cx),
             PrivacyEvent::Retry => {
                 if let Some(core) = self.core() {
                     core.retry_failed();

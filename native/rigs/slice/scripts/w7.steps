@@ -9,6 +9,7 @@
 #   and after a restart (read again from the server) it still does.
 # - The switch off in Settings > Privacy: the same message is its link and nothing is fetched; the
 #   switch turns it on again. A link preview's picture: off, then on, without a restart.
+# - A refused "off" keeps pictures off (fail closed), and its retry saves it.
 
 app 1280 800
 window activate
@@ -58,7 +59,8 @@ expect core w7 new-requests GifsController_featured == 0
 # previews are fetched.
 click gif-allow
 wait core w7 third-party on
-expect settings /third_party_media true
+# Saved on the server: the device's own switch (for servers without the setting) is untouched.
+expect settings /third_party_media false
 wait core w7 picker results >= 20 within 10
 wait core w7 new-requests Fixture_image >= 1 within 10
 wait idle
@@ -142,7 +144,8 @@ expect core w7 new-requests Fixture_image == 0
 # 11. On again for everything: the GIF is fetched and drawn.
 w7 set-third-party on
 wait core w7 third-party on
-expect settings /third_party_media true
+# Saved on the server: the device's own switch (for servers without the setting) is untouched.
+expect settings /third_party_media false
 wait core w7 gif shown within 10
 wait idle
 shot 11-loaded
@@ -179,6 +182,42 @@ wait core channel $ID(cc-general)
 wait core w7 new-requests Fixture_image >= 2 within 10
 wait idle
 shot 13-preview-on
+
+# 13. A refused "off" fails closed: the switch stays off with a retry, nothing from other sites is
+# fetched though the server still says on, and the retry saves it.
+server fail_route "{\"operationId\": \"AppearanceSettingsController_updateSettings\", \"status\": 500, \"code\": \"INTERNAL\"}"
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/notifications
+click settings-tab-privacy
+wait core route settings/privacy
+click privacy-remote-content
+wait core element privacy-save-failed within 5
+wait core w7 third-party off
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+w7 mark
+server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"refused but private \", \"linkPreview\": {\"url\": \"https://example.invalid/w7-refused\", \"title\": \"A refused switch\", \"description\": \"Its picture is on another site.\", \"siteName\": \"Example\", \"imageUrl\": \"http://127.0.0.1:3999/__fixtures/w7-refused.png\"}}"
+wait core text "refused but private"
+wait idle
+expect core w7 third-party off
+expect core w7 new-requests Fixture_image == 0
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/notifications
+click settings-tab-privacy
+wait core route settings/privacy
+wait core element privacy-save-failed
+click privacy-save-failed-action
+wait core no-element privacy-save-failed within 5
+wait core requests AppearanceSettingsController_updateSettings >= 1
+expect core w7 third-party off
+w7 set-third-party on
+wait core w7 third-party on
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
 
 # 14. At phone width the GIF button sits in the composer's field, as wide, and the picker is a
 # bottom sheet.

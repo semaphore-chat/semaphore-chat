@@ -508,11 +508,26 @@ fn nothing_third_party_is_asked_for_while_off(cx: &mut TestAppContext) {
     assert!(!has(cx, "message-gif-57") && !has(cx, "message-gif-59"));
 }
 
+/// The preview card of row `seq`'s first link: drawn, with its words as its name.
+fn preview_card_drawn(cx: &mut VisualTestContext) -> bool {
+    // `LinkCard`'s name is "title, site": the preview's title and its address's host.
+    cx.update(|window, _| !window.find_all_by_label("A post, example.com").is_empty())
+}
+
+/// The card's picture (`LinkCard`'s banner) is drawn.
+fn preview_picture_drawn(cx: &mut VisualTestContext, seq: i64) -> bool {
+    let card = ElementId::from(("preview", super::row::part_key(seq, 0)));
+    let picture = ElementId::NamedChild(std::sync::Arc::new(card), "image".into());
+    cx.update(move |window, _| window.try_find(picture).is_some())
+}
+
 #[gpui_kit::test]
 fn an_allowed_preview_draws_its_picture(cx: &mut TestAppContext) {
     let (media, _, links) = CountingMedia::new();
-    let (_, _cx, _) = open(cx, vec![preview_row(1)], Rc::new(media), true);
+    let (_, cx, _) = open(cx, vec![preview_row(1)], Rc::new(media), true);
     assert!(links.get() > 0, "the card asked for its picture");
+    assert!(preview_card_drawn(cx));
+    assert!(preview_picture_drawn(cx, 1), "and draws it");
 }
 
 #[gpui_kit::test]
@@ -521,8 +536,8 @@ fn a_blocked_preview_keeps_its_words_and_draws_no_picture(cx: &mut TestAppContex
     let (_, cx, _) = open(cx, vec![preview_row(1)], Rc::new(media), false);
     // The card is there with its title and site; no picture and no request for one.
     assert_eq!(links.get(), 0);
-    assert!(!has(cx, "message-preview-blocked-1-0"));
-    assert!(!has(cx, "message-preview-load-1-0"));
+    assert!(preview_card_drawn(cx), "the card's words are drawn");
+    assert!(!preview_picture_drawn(cx, 1), "with no picture");
 }
 
 #[gpui_kit::test]

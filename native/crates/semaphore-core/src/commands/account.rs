@@ -42,9 +42,12 @@ pub struct W3State {
     pub(crate) revoking_others: u32,
     pub(crate) appearance_overlays: Vec<(u64, AppearancePatch)>,
     pub(crate) appearance_applied: u64,
-    /// Privacy saves on their way, and whether the last one failed (its switch went back).
+    /// Privacy saves on their way, and whether the last one failed.
     pub(crate) privacy_saving: u32,
     pub(crate) privacy_failed: bool,
+    /// A save of "off" failed: pictures from other sites stay off for this session (fail closed),
+    /// until a later save of the switch succeeds. Gone with the session, like the rest of W3.
+    pub(crate) remote_off_held: bool,
 }
 
 fn mode(raw: &str) -> ThemeMode {
@@ -118,7 +121,10 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
         base: Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
         match_system: dto.match_system,
         new_design: dto.new_design,
-        load_remote_content: dto.load_remote_content,
+        // A server older than the setting sends none: read as on, as the web does, and
+        // `remote_content_setting` tells the host to gate on its own switch instead.
+        load_remote_content: dto.load_remote_content.unwrap_or(true),
+        remote_content_setting: dto.load_remote_content.is_some(),
         // A server with the base-colour settings always sends a valid `baseColor`; an older one
         // none.
         base_colour_settings: Rgb::parse(&dto.base_color).is_some(),
@@ -158,6 +164,9 @@ impl State {
             if let Some(load_remote_content) = patch.load_remote_content {
                 appearance.load_remote_content = load_remote_content;
             }
+        }
+        if self.w3.remote_off_held {
+            appearance.load_remote_content = false;
         }
         appearance
     }
@@ -347,17 +356,34 @@ impl Core {
         self.write(|state, _| {
             let key = keys::op(keys::APPEARANCE);
             state.ensure_query(key.clone());
+            let load = state.query_load_state(&key);
+            let appearance = state.effective_appearance();
             PrivacyView {
-                state: state.query_load_state(&key),
-                load_remote_content: state.effective_appearance().load_remote_content,
+                // Off until the server has answered: nothing from another site loads meanwhile.
+                load_remote_content: load == LoadState::Ready && appearance.load_remote_content,
+                synced: appearance.remote_content_setting,
+                state: load,
                 saving: state.w3.privacy_saving > 0,
                 save_failed: state.w3.privacy_failed,
+                held_off: state.w3.remote_off_held,
             }
         })
     }
 
-    /// Changes the fields the patch sets. Shown at once; back if the server refuses.
-    pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
+    /// Changes the fields the patch sets. Shown at once; back if the server refuses, except a
+    /// refused "off" for `load_remote_content`, which stays off for the session (`held_off`).
+    ///
+    /// A server without the remote-content setting (`Appearance::remote_content_setting`) is never
+    /// sent `loadRemoteContent`: the host keeps that switch on the device.
+    pub async fn update_appearance(&self, mut patch: AppearancePatch) -> Result<(), CoreError> {
+        if patch.load_remote_content.is_some()
+            && !self.read(|state| state.effective_appearance().remote_content_setting)
+        {
+            patch.load_remote_content = None;
+            if patch == AppearancePatch::default() {
+                return Ok(());
+            }
+        }
         let (services, epoch) = self.begin("appearance settings")?;
         // A base goes out with its nearest accent: a server with the base colour derives the
         // accent from the base and ignores the one beside it, and an older server (below
@@ -379,10 +405,10 @@ impl Core {
             new_design: None,
             theme_mode: patch.mode.map(wire_mode),
         };
-        let privacy = patch.load_remote_content.is_some();
+        let privacy = patch.load_remote_content;
         let change = self.write(|state, _| {
             let change = state.next_change();
-            if privacy {
+            if privacy.is_some() {
                 state.w3.privacy_saving += 1;
                 state.w3.privacy_failed = false;
             }
@@ -403,10 +429,17 @@ impl Core {
                 .w3
                 .appearance_overlays
                 .retain(|(overlay, _)| *overlay != change);
-            if privacy {
+            if let Some(on) = privacy {
                 state.w3.privacy_saving = state.w3.privacy_saving.saturating_sub(1);
-                if result.is_err() {
-                    state.w3.privacy_failed = true;
+                match &result {
+                    Err(_) => {
+                        state.w3.privacy_failed = true;
+                        // Fail closed: a refused "off" keeps pictures from other sites off here.
+                        if !on {
+                            state.w3.remote_off_held = true;
+                        }
+                    }
+                    Ok(_) => state.w3.remote_off_held = false,
                 }
             }
             if let Ok(dto) = &result

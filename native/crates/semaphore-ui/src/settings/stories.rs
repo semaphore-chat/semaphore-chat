@@ -144,6 +144,7 @@ fn appearance_view(
             match_system: false,
             new_design: false,
             load_remote_content: true,
+            remote_content_setting: true,
             base_colour_settings: true,
         },
     }
@@ -153,8 +154,10 @@ fn sample_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
+        synced: true,
         saving: false,
         save_failed: false,
+        held_off: false,
     }
 }
 
@@ -589,6 +592,7 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        // A refused "on": back to off, with the notice.
         Story::new("settings-privacy-save-failed", |_, _, cx| {
             privacy_story(
                 PrivacyView {
@@ -596,6 +600,50 @@ pub fn stories() -> Vec<Story> {
                     ..sample_privacy(false)
                 },
                 Mode::Dark,
+                cx,
+            )
+        }),
+        // A refused "off": held off on this device, with a retry.
+        Story::new("settings-privacy-off-save-failed", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    save_failed: true,
+                    held_off: true,
+                    ..sample_privacy(false)
+                },
+                Mode::Dark,
+                cx,
+            )
+        }),
+        Story::new("settings-privacy-off-save-failed-light", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    save_failed: true,
+                    held_off: true,
+                    ..sample_privacy(false)
+                },
+                Mode::Light,
+                cx,
+            )
+        }),
+        // A server older than the synced setting: kept on this device.
+        Story::new("settings-privacy-device-only", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    synced: false,
+                    ..sample_privacy(false)
+                },
+                Mode::Dark,
+                cx,
+            )
+        }),
+        Story::new("settings-privacy-device-only-light", |_, _, cx| {
+            privacy_story(
+                PrivacyView {
+                    synced: false,
+                    ..sample_privacy(true)
+                },
+                Mode::Light,
                 cx,
             )
         }),

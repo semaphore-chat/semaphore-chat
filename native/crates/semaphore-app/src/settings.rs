@@ -199,10 +199,10 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub window: Option<WindowState>,
     pub last_channel: Option<String>,
-    /// The last known "Load pictures and previews from other sites" answer (`loadRemoteContent`
-    /// from the user's appearance settings), kept so a start gates pictures before the settings
-    /// arrive. Off until the server first answers. v2's `link_preview_images`, widened to GIFs,
-    /// then moved to the server's Privacy switch (B16).
+    /// "Load pictures and previews from other sites" on a server older than its synced setting
+    /// (`loadRemoteContent`, v0.11.0), which keeps it on this device only; off by default. A
+    /// server with the setting decides on its own, and this is neither read nor written there
+    /// (`root/media.rs`). v2's `link_preview_images`, widened to GIFs (B16).
     pub third_party_media: bool,
     /// The last appearance this app showed (`ThemeInput::name`; an older `dark-teal-minimal` reads as
     /// that accent's primary), so a start draws in it before

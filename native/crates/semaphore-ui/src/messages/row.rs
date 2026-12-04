@@ -542,7 +542,7 @@ fn own_presses(shared: &Rc<Shared>) -> Div {
 }
 
 /// The key of a row's part that comes once per attachment, reaction or preview.
-fn part_key(seq: i64, index: usize) -> u64 {
+pub(super) fn part_key(seq: i64, index: usize) -> u64 {
     (seq as u64) << 8 | index as u64
 }
 

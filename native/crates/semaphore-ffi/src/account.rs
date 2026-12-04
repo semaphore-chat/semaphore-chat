@@ -81,6 +81,7 @@ pub struct Appearance {
     pub new_design: bool,
     pub base_colour_settings: bool,
     pub load_remote_content: bool,
+    pub remote_content_setting: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -103,8 +104,10 @@ pub struct AppearanceView {
 pub struct PrivacyView {
     pub state: LoadState,
     pub load_remote_content: bool,
+    pub synced: bool,
     pub saving: bool,
     pub save_failed: bool,
+    pub held_off: bool,
 }
 
 /// `semaphore_core::commands::account::SESSIONS_STALE_MS`.

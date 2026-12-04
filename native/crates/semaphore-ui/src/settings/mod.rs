@@ -392,6 +392,8 @@ pub enum PrivacyEvent {
     SetLoadRemoteContent(bool),
     /// The settings failed to load and the user asked again: `Core::retry_failed`.
     Retry,
+    /// A save of "off" was refused (`PrivacyView::held_off`) and the user asked again: save off.
+    RetrySave,
 }
 
 pub struct PrivacySettings {

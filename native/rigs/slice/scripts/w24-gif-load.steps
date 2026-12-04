@@ -54,7 +54,8 @@ shot 01-scrolled-blocked
 w7 mark
 w7 set-third-party on
 wait core w7 third-party on
-expect settings /third_party_media true
+# Saved on the server: the device's own switch (for servers without the setting) is untouched.
+expect settings /third_party_media false
 wait core element message-gif-15728640 within 10
 wait idle
 expect core w7 new-requests Fixture_image >= 1

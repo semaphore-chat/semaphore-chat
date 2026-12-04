@@ -48,7 +48,9 @@ pub(crate) fn target(
 
 /// Whether a `ViewChanged` is the open picker's results.
 pub(crate) fn feeds_picker(view: &ViewKey, query: &str) -> bool {
-    matches!(view, ViewKey::Gifs { query: changed } if changed == query.trim())
+    // The appearance settings carry the remote-content switch's save, which "Allow" waits on.
+    matches!(view, ViewKey::Appearance)
+        || matches!(view, ViewKey::Gifs { query: changed } if changed == query.trim())
 }
 
 /// A pick is the GIF's URL as the whole message, as the web sends it: the medium rendition when
@@ -181,8 +183,11 @@ impl ConversationPane {
             return;
         };
         host.view = view.clone();
-        host.picker
-            .update(cx, |picker, cx| picker.set_view(view, cx));
+        let saving = self.core.privacy().saving;
+        host.picker.update(cx, |picker, cx| {
+            picker.set_allow_saving(saving, cx);
+            picker.set_view(view, cx);
+        });
     }
 
     /// A core event, from the root: the open picker's results changed.
@@ -351,6 +356,10 @@ mod tests {
         assert!(!feeds_picker(&gifs("cats"), ""));
         assert!(!feeds_picker(&gifs(""), "cats"));
         assert!(!feeds_picker(&ViewKey::Session, ""));
+        assert!(
+            feeds_picker(&ViewKey::Appearance, "cats"),
+            "the switch's save disables Allow"
+        );
     }
 
     fn picked(url: &str, medium_url: Option<&str>) -> GifView {

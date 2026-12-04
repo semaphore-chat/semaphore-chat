@@ -5,7 +5,7 @@
 //! wait core w7 picker notice               # it shows the "Allow" notice (the setting is off)
 //! wait core w7 picker results >= 20        # results it was given
 //! wait core w7 picker query "fixture 1"    # the query its results are for
-//! wait core w7 third-party on              # on|off: core's setting and the settings store's
+//! wait core w7 third-party on              # on|off: core's setting, as the app applied it
 //! wait core w7 gif shown                   # shown|blocked: the newest GIF message's picture, or text
 //! wait core w7 sent-gif "gif-3.gif"        # the newest row is a GIF message whose URL contains this
 //! expect core w7 new-requests Fixture_image == 0   # since `w7 mark`; also `>= N`

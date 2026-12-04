@@ -27,8 +27,9 @@ wait core connection connected
 expect label "Couch Co-op"
 expect label "Members"
 wait idle
-# Third-party pictures are off (the server's Privacy switch): kwam3's GIF is its link, and
-# nothing was fetched for it.
+# Third-party pictures off (the server's Privacy switch): kwam3's GIF shows as its link. Its host
+# (media.gifs.example) isn't the fake server, so the rig can't count requests to it; w7.steps
+# counts them for GIFs served from the fake server's /__fixtures/.
 w7 set-third-party off
 wait core w7 third-party off
 wait core text "https://media.gifs.example/deep-rift-pit-fall.gif"

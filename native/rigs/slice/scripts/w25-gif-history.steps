@@ -74,7 +74,8 @@ shot 01-history-blocked
 w7 mark
 w7 set-third-party on
 wait core w7 third-party on
-expect settings /third_party_media true
+# Saved on the server: the device's own switch (for servers without the setting) is untouched.
+expect settings /third_party_media false
 wait core element message-gif-46137344 within 10
 wait core element message-gif-42991616 within 10
 wait core element message-gif-39845888 within 5

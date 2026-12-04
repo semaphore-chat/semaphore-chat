@@ -236,9 +236,13 @@ pub struct Appearance {
     /// `newDesign`: the new design, stored here for the UI that will use it.
     pub new_design: bool,
     /// `loadRemoteContent`: pictures, site icons, GIFs and webhook avatars from other sites may
-    /// load. The server's default is on; a server older than the setting sends none, and the web
-    /// treats that as on too.
+    /// load. The server's default is on. Read with `remote_content_setting`: a server older than
+    /// the setting sends none (read as on here), and the host gates on its own stored switch there.
     pub load_remote_content: bool,
+    /// The server stores `loadRemoteContent` (v0.11.0 on). An older one (down to v0.8.0) sends
+    /// none and drops it from an update, so the switch is kept on the device instead and never
+    /// sent (`Core::update_appearance` leaves it out).
+    pub remote_content_setting: bool,
     /// The server stores `baseColor` and `matchSystem` (v0.11.0 on). An older one (down to the
     /// contract's floor, v0.8.0) sends neither and drops both from an update: it keeps only the
     /// named accent, so the UI offers the accents' colours there and no "Match system".
@@ -255,6 +259,7 @@ impl Default for Appearance {
             match_system: false,
             new_design: false,
             load_remote_content: true,
+            remote_content_setting: true,
             base_colour_settings: true,
         }
     }
@@ -293,12 +298,19 @@ pub struct AppearanceView {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PrivacyView {
     pub state: LoadState,
-    /// `loadRemoteContent`; false while loading or after a failed read.
+    /// `loadRemoteContent`; false while loading or after a failed read, and while `held_off`.
     pub load_remote_content: bool,
+    /// The server stores the setting (`Appearance::remote_content_setting`). When it doesn't, the
+    /// host shows and gates on its own stored switch, saved on the device only.
+    pub synced: bool,
     /// The switch's save is on its way.
     pub saving: bool,
-    /// The last save failed, and the switch went back.
+    /// The last save failed. A failed "on" went back to the server's answer; a failed "off" stays
+    /// off (`held_off`).
     pub save_failed: bool,
+    /// A save of "off" failed: pictures from other sites stay blocked for this session, whatever
+    /// the server says, until a later save of the switch succeeds. The UI offers to try again.
+    pub held_off: bool,
 }
 
 #[cfg(test)]

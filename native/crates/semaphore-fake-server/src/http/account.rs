@@ -283,7 +283,7 @@ async fn update_appearance(
         row.new_design = new_design;
     }
     if let Some(load_remote_content) = dto.load_remote_content {
-        row.load_remote_content = load_remote_content;
+        row.load_remote_content = Some(load_remote_content);
     }
     // `updateUserSettings` keeps the two colours in step once, here: a `baseColor` wins and
     // derives `accentColor` (an `accentColor` beside it is ignored), while a *changed*

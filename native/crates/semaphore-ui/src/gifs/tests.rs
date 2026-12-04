@@ -85,6 +85,26 @@ fn allow_emits_allow_and_no_grid_while_needed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn allow_waits_while_the_switch_is_saving(cx: &mut TestAppContext) {
+    // A save of the switch is on its way (from Settings > Privacy, or an earlier Allow): a second
+    // save can't race it.
+    let off = GifResultsView {
+        state: LoadState::Ready,
+        enabled: true,
+        needs_permission: true,
+        ..GifResultsView::default()
+    };
+    let rig = rig::<GifPicker, GifPickerEvent>(cx, 400., move |window, cx| {
+        let mut picker = GifPicker::new(window, cx);
+        picker.set_view(off, cx);
+        picker.set_allow_saving(true, cx);
+        picker
+    });
+    rig.click(cx, "gif-allow");
+    assert_eq!(rig.events(), []);
+}
+
+#[gpui_kit::test]
 fn pick_emits_the_gif(cx: &mut TestAppContext) {
     let rig = gif_rig(cx, ready(3, false, false));
     rig.click(cx, "gif-g1");

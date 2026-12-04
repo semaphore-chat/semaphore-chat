@@ -949,8 +949,10 @@ fn ready_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
+        synced: true,
         saving: false,
         save_failed: false,
+        held_off: false,
     }
 }
 
@@ -978,6 +980,39 @@ fn a_privacy_save_in_flight_is_disabled_and_a_failure_is_shown(cx: &mut TestAppC
     };
     let rig = privacy(cx, failed_save);
     assert!(rig.has(cx, "privacy-save-failed"));
+    assert!(
+        !rig.has(cx, "privacy-save-failed-action"),
+        "a refused on: flip it again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_off_stays_off_and_offers_to_save_it_again(cx: &mut TestAppContext) {
+    let held = PrivacyView {
+        save_failed: true,
+        held_off: true,
+        ..ready_privacy(false)
+    };
+    let rig = privacy(cx, held);
+    assert!(rig.has(cx, "privacy-save-failed"));
+    rig.click(cx, "privacy-save-failed-action");
+    assert_eq!(rig.events(), [PrivacyEvent::RetrySave]);
+}
+
+#[gpui_kit::test]
+fn a_server_without_the_setting_says_the_switch_is_kept_here(cx: &mut TestAppContext) {
+    let rig = privacy(cx, ready_privacy(true));
+    assert!(!rig.has(cx, "privacy-local-only"));
+    let rig = privacy(
+        cx,
+        PrivacyView {
+            synced: false,
+            ..ready_privacy(false)
+        },
+    );
+    assert!(rig.has(cx, "privacy-local-only"));
+    rig.click(cx, "privacy-remote-content");
+    assert_eq!(rig.events(), [PrivacyEvent::SetLoadRemoteContent(true)]);
 }
 
 #[gpui_kit::test]

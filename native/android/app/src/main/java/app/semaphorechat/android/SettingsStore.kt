@@ -821,7 +821,7 @@ class AppearanceSettings(private val backend: SettingsBackend, private val scope
         intensity: uniffi.semaphore.ThemeIntensity? = null,
         base: Rgb? = null,
         matchSystem: Boolean? = null,
-    ) = AppearancePatch(mode = mode, accent = null, intensity = intensity, base = base, matchSystem = matchSystem)
+    ) = AppearancePatch(mode = mode, accent = null, intensity = intensity, base = base, matchSystem = matchSystem, loadRemoteContent = null)
 
     fun setMode(mode: ModeChoice) = send(
         patch(mode = if (mode == ModeChoice.Dark) uniffi.semaphore.ThemeMode.DARK else uniffi.semaphore.ThemeMode.LIGHT),

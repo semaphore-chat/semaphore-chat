@@ -84,6 +84,9 @@ pub struct GifPicker {
     focus: FocusHandle,
     /// `focus_search` came while the notice hid the field: the caret goes there once it shows.
     field_wanted: bool,
+    /// The remote-content switch's save is on its way (`PrivacyView::saving`): "Allow" waits, so
+    /// two saves never race.
+    allow_saving: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +110,7 @@ impl GifPicker {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             field_wanted: false,
+            allow_saving: false,
             _subscriptions: subscriptions,
         }
     }
@@ -120,6 +124,14 @@ impl GifPicker {
     ) {
         self.images = Some(Media::new(media, cx));
         cx.notify();
+    }
+
+    /// The remote-content switch's save is on its way: "Allow" is disabled until it lands.
+    pub fn set_allow_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
+        if self.allow_saving != saving {
+            self.allow_saving = saving;
+            cx.notify();
+        }
     }
 
     /// `Core::gifs(query)`.
@@ -480,6 +492,7 @@ impl GifPicker {
                 Button::new("gif-allow", "Allow")
                     .primary()
                     .size(ButtonSize::Sm)
+                    .disabled(self.allow_saving)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.focus_search(window, cx);
                         cx.emit(GifPickerEvent::Allow)
