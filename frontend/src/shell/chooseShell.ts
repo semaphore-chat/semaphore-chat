@@ -1,9 +1,11 @@
 import { matchRoutes, type RouteObject } from 'react-router-dom';
 import type { WidthRange } from '../kit/layout/breakpoints';
+import { isAppRoutePath } from '../data/appRoutes';
 import {
   CLASSIC_STATIC_PATHS,
   LOUNGE_FIXTURE_PREFIX,
   LOUNGE_ROUTES,
+  NOT_FOUND_PATH,
   type LoungeParams,
   type LoungeRoute,
 } from './loungeRoutes';
@@ -35,7 +37,8 @@ type RankedRoute = RouteObject & { readonly lounge: LoungeRoute | null };
 /** Built per call: a handful of entries, and the registry is read as it is now (tests change it in place). */
 function rankedTable(routes: readonly LoungeRoute[]): RankedRoute[] {
   return [
-    ...routes.map((route) => ({ path: route.path, lounge: route })),
+    // The wildcard never joins the ranking: it would outrank nothing but would catch every known old-shell path.
+    ...routes.filter((route) => route.path !== NOT_FOUND_PATH).map((route) => ({ path: route.path, lounge: route })),
     ...CLASSIC_STATIC_PATHS.map((path) => ({ path, lounge: null })),
   ];
 }
@@ -49,10 +52,12 @@ function rankedTable(routes: readonly LoungeRoute[]): RankedRoute[] {
  * table (a static segment beats a param; equal ranks keep their order), and the
  * best whole-path match decides: the old shell for a static sibling, the new
  * shell for a registered route converted at this width, the old shell if not.
- * A path nothing matches is the old shell's. In the desktop app only a fixture
- * can be the new shell. A channel route is the new shell's whatever the
- * channel's type: the screen picks the chat or the room. A conversation is the
- * new shell's whether or not its call runs: the call shows inline, at its top.
+ * A path nothing matches is the old shell's, unless it is one neither shell
+ * serves: then the new shell's not-found route (`NOT_FOUND_PATH`), never the
+ * old shell's, and never a fixture's. In the desktop app only a fixture can be
+ * the new shell. A channel route is the new shell's whatever the channel's
+ * type: the screen picks the chat or the room. A conversation is the new
+ * shell's whether or not its call runs: the call shows inline, at its top.
  */
 export function chooseShell({
   pathname,
@@ -68,7 +73,18 @@ export function chooseShell({
   const match = matches?.[matches.length - 1];
   const route = match ? (match.route as RankedRoute).lounge : null;
   if (!match || route === null) {
-    return CLASSIC;
+    const fallback = routes.find((candidate) => candidate.path === NOT_FOUND_PATH) ?? null;
+    // A known old-shell route keeps its page; the fixture prefix is the old shell's 404; Electron has no real screen.
+    if (
+      fallback === null ||
+      !fallback.widths.includes(width) ||
+      electron ||
+      pathname.startsWith(LOUNGE_FIXTURE_PREFIX) ||
+      isAppRoutePath(pathname)
+    ) {
+      return CLASSIC;
+    }
+    return { kind: 'lounge', route: fallback, params: {} };
   }
   if (!route.widths.includes(width)) {
     return CLASSIC;

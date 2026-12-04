@@ -23,7 +23,11 @@ import {
 
 export interface ListRowProps {
   primary: string;
-  secondary?: string;
+  /**
+   * The second line: plain words, or kit content for a body that needs marks (a search result's match). It is one
+   * line, cut with an ellipsis.
+   */
+  secondary?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
   /**

@@ -98,7 +98,7 @@ export const AppRoutes: React.FC = () => (
           <Route path="settings" element={<EditCommunityPage />} />
           <Route path="settings/:section" element={<EditCommunityPage />} />
           <Route path="channel/:channelId" element={<CommunityPage />} />
-          {/* Phone full-screen message search; wider layouts just show the channel. */}
+          {/* The Lounge has its own search screen; the classic page shows the channel. */}
           <Route path="channel/:channelId/search" element={<CommunityPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />

@@ -27,7 +27,6 @@ import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
 import uniffi.semaphore.MediaReport
-import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.WallClock
@@ -103,7 +102,7 @@ object SemaphoreHost {
     fun current(): Session? = session
 
     /** A notification tapped before the core had started: opened once it has. */
-    private var pendingTap: MessageLink? = null
+    private var pendingTap: NotificationTap? = null
 
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
@@ -123,12 +122,12 @@ object SemaphoreHost {
     }
 
     /** A notification was tapped (MainActivity's intent): opens its conversation, now or once started. */
-    fun openTapped(link: MessageLink) {
+    fun openTapped(tap: NotificationTap) {
         val started = synchronized(lifecycle) {
-            if (session == null) pendingTap = link
+            if (session == null) pendingTap = tap
             session
         } ?: return
-        started.model.openLink(link)
+        started.model.openLink(tap.link, tap.parentMessageId)
     }
 
     /**
@@ -336,7 +335,7 @@ object SemaphoreHost {
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)
-        var tapped: MessageLink? = null
+        var tapped: NotificationTap? = null
         var call: CallTap? = null
         val suspend = synchronized(lifecycle) {
             session = startedSession
@@ -347,7 +346,7 @@ object SemaphoreHost {
             state.started() == HostLifecycle.Action.Suspend
         }
         if (suspend) core.suspend()
-        tapped?.let(model::openLink)
+        tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
