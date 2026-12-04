@@ -4,7 +4,7 @@
  * chat fixture's descriptor without `links`: Back, a channel mention, the dock and the "All communities" sheet lead to
  * the app's routes). A voice channel is its room (`stage`), the same template as the stage fixture, with the community's
  * frame (dock, left island, call slot) kept mounted between this screen and the community home, and between a chat and
- * a room. The channel's search (`.../search`) stays the old shell's.
+ * a room. The channel's search (`.../search`) is its own screen (`ChannelSearchScreen`).
  *
  * A phone shows the centre (the chat) with Back to the community's home; the right content is the channel's members
  * (a private channel's own members), a Sheet. At compact and wide the community's list is beside the chat (no Back);

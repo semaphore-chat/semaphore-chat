@@ -16,6 +16,12 @@ export interface PasswordFieldProps {
   required?: boolean;
   disabled?: boolean;
   id?: string;
+  /**
+   * Whether the password is shown as text. Controlled: pass it to reveal a value the dialog generated, and
+   * `onVisibilityChange` to hear about the toggle. Omit both for the field's own state.
+   */
+  visible?: boolean;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 /**
@@ -35,10 +41,17 @@ export function PasswordField({
   required = false,
   disabled = false,
   id,
+  visible: visibleProp,
+  onVisibilityChange,
 }: PasswordFieldProps): JSX.Element {
   const uid = useId();
   const inputId = id ?? `${uid}-input`;
-  const [visible, setVisible] = useState(false);
+  const [ownVisible, setOwnVisible] = useState(false);
+  const visible = visibleProp ?? ownVisible;
+  const setVisible = (next: boolean) => {
+    if (visibleProp === undefined) setOwnVisible(next);
+    onVisibilityChange?.(next);
+  };
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
   // Hide on submit, wherever the form is submitted from. The effect runs once: a field keeps its
@@ -46,10 +59,13 @@ export function PasswordField({
   useEffect(() => {
     const form = inputRef.current?.form;
     if (!form) return undefined;
-    const hide = () => setVisible(false);
+    const hide = () => {
+      if (visibleProp === undefined) setOwnVisible(false);
+      onVisibilityChange?.(false);
+    };
     form.addEventListener('submit', hide);
     return () => form.removeEventListener('submit', hide);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- one listener for the field's lifetime
 
   return (
     <TextField
@@ -73,7 +89,7 @@ export function PasswordField({
           selected={visible}
           disabled={disabled}
           aria-controls={inputId}
-          onClick={() => setVisible((shown) => !shown)}
+          onClick={() => setVisible(!visible)}
           // Safari and Firefox on macOS do not focus a clicked <button>: without this, focus leaves
           // the input, PasswordBlurGuard sees no relatedTarget and checks the field mid-edit. Keeping
           // focus in the input also lets the user carry on typing with the password revealed.

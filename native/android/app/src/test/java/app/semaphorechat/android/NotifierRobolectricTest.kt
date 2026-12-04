@@ -65,7 +65,7 @@ class NotifierRobolectricTest {
     private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }
 
     private fun tapOf(tag: String) =
-        TapExtras.linkOf(shadowOf(checkNotNull(posted(tag)) { "not posted: $tag" }.notification.contentIntent).savedIntent.extras)
+        TapExtras.tapOf(shadowOf(checkNotNull(posted(tag)) { "not posted: $tag" }.notification.contentIntent).savedIntent.extras)
 
     @Test
     fun theChannelsAreCreated() {
@@ -118,7 +118,7 @@ class NotifierRobolectricTest {
         // The tap opens MainActivity with the link.
         val tap = shadowOf(notification.contentIntent).savedIntent
         assertEquals(MainActivity::class.java.name, tap.component?.className)
-        assertEquals(MessageLink(id(90), Conversation.Channel(id(1)), id(91)), TapExtras.linkOf(tap.extras))
+        assertEquals(NotificationTap(MessageLink(id(90), Conversation.Channel(id(1)), id(91)), null), TapExtras.tapOf(tap.extras))
         // One summary for the group.
         assertTrue(posted(AndroidNotifier.SUMMARY_TAG)!!.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0)
 
@@ -139,8 +139,8 @@ class NotifierRobolectricTest {
             posted("channel:${id(1)}")!!.notification.contentIntent,
             posted("channel:${id(2)}")!!.notification.contentIntent,
         )
-        assertEquals(Conversation.Channel(id(1)), tapOf("channel:${id(1)}")?.conversation)
-        assertEquals(Conversation.Channel(id(2)), tapOf("channel:${id(2)}")?.conversation)
+        assertEquals(Conversation.Channel(id(1)), tapOf("channel:${id(1)}")?.link?.conversation)
+        assertEquals(Conversation.Channel(id(2)), tapOf("channel:${id(2)}")?.link?.conversation)
     }
 
     @Test

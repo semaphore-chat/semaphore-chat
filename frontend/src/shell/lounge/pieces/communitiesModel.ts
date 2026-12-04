@@ -11,6 +11,7 @@ export const SHEET_TITLE = 'All communities';
 export const FILTER_THRESHOLD = 8;
 /** The sheet's foot rows (list focus ids). */
 export const FOOT_ROWS = {
+  browse: 'browse-communities',
   create: 'create-community',
   notifications: 'notifications',
   settings: 'settings',

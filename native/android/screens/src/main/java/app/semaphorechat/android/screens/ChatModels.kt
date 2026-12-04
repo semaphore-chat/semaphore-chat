@@ -149,6 +149,19 @@ sealed interface ChatFace {
 /** The connection line under the header, when the socket is not up. */
 enum class ChatConnection { Live, Reconnecting, Offline }
 
+/**
+ * A thread's header (core's `thread_info`): whether the reader follows it, how many replies it
+ * has, and why it can't be read (a parent that is gone reads as [failed]).
+ */
+data class ThreadHeaderModel(
+    val following: Boolean = false,
+    val replyCount: Int = 0,
+    val loading: Boolean = true,
+    val failed: String? = null,
+    /** The Follow/Unfollow tap is on its way to the server. */
+    val toggling: Boolean = false,
+)
+
 data class ChatModel(
     val face: ChatFace = ChatFace.Loading,
     /** Oldest first. */
@@ -170,6 +183,13 @@ data class ChatModel(
     val people: ReactionPeopleModel? = null,
     /** Why the last reaction, delete or pin failed, until dismissed or the next action. */
     val actionProblem: String? = null,
+    /** A thread's header; null outside a thread. */
+    val thread: ThreadHeaderModel? = null,
+    /**
+     * A message the list should show (a mention's, a thread reply's), by its row key: the screen
+     * scrolls to it and then clears it ([focusShown]).
+     */
+    val focusKey: Long? = null,
 )
 
 /**

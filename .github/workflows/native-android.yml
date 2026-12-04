@@ -150,15 +150,22 @@ jobs:
         run: |
           echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
           echo "NATIVE_GRADLE_CACHE=$RUNNER_TEMP/native-cache/gradle" >> "$GITHUB_ENV"
-      # Restore only: debug-apk saves both, and the instrumented test needs few dependencies more.
+      # Its own Gradle cache, under its own key: the instrumented test's classpath and the test
+      # platform Gradle runs it with are downloaded by this job only, so debug-apk's cache never
+      # holds them, and each run fetched them from Maven Central again (one 429 there ended a run
+      # before any test started, #1040). Until main has saved one, debug-apk's is the fallback.
+      # The cargo registry is restored only: debug-apk saves it.
       - name: Restore the Gradle dependency cache
+        id: gradle-cache
         uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
             ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: native-gradle-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
-          restore-keys: native-gradle-
+          key: native-gradle-device-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
+          restore-keys: |
+            native-gradle-device-
+            native-gradle-
       - name: Restore the cargo registry
         uses: actions/cache/restore@v6
         with:
@@ -178,7 +185,23 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
       - name: Run the instrumented test
+        id: device-test
         run: scripts/android-device-test.sh
+      # Saved only after a run that passed, so the cache holds everything a run downloads. Gradle's
+      # lock and GC bookkeeping files are rewritten every run and are not worth caching.
+      - name: Tidy the Gradle cache for saving
+        if: ${{ steps.device-test.outcome == 'success' && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
+        run: |
+          find "$NATIVE_GRADLE_CACHE/caches/modules-2" -name '*.lock' -delete 2>/dev/null || true
+          rm -f "$NATIVE_GRADLE_CACHE/caches/modules-2/gc.properties"
+      - name: Save the Gradle dependency cache
+        if: ${{ steps.device-test.outcome == 'success' && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
+            ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       # The per-test results and the device's logcat, when something fails.
       - uses: actions/upload-artifact@v7
         if: always()

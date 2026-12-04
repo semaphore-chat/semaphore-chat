@@ -47,6 +47,7 @@ vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => mocks.callBar }
 vi.mock('../../../data/voiceNotice', () => ({ useVoiceNotice: () => mocks.notice }));
 vi.mock('../../../features/roles/useUserPermissions', () => ({
   useCanPerformAction: (_type: string, _id: string | undefined, action: string) => mocks.permissions.has(action),
+  useMyInstanceRoles: () => ({ data: { roles: [] }, isLoading: false }),
 }));
 // The settings menu's gate, from the same permission set (its own logic is tested in data/communitySettings.test).
 vi.mock('../../../data/communitySettings', async (importOriginal) => {

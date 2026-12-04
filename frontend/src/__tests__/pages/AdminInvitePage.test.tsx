@@ -18,6 +18,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 }));
 vi.mock('../../features/roles/useUserPermissions', () => ({
   useUserPermissions: () => ({ hasPermissions: true, isLoading: false }),
+  useMyInstanceRoles: () => ({ data: { roles: [] }, isLoading: false }),
 }));
 
 const community = (id: string, name: string) => ({

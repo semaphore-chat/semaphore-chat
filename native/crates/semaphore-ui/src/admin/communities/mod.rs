@@ -18,7 +18,8 @@ mod stories;
 mod tests;
 
 use crate::community_settings::common::{
-    card, empty_line, field_error, list, loading_rows, locked_button, locked_note, page, row,
+    empty_line, field_error, list, loading_rows, locked_button, locked_note, settings_group,
+    settings_page, settings_row,
 };
 use crate::community_settings::rules::{
     Outcome, Pending, act, confirms_name, date_label, failure, grouped, needs, running,
@@ -38,6 +39,7 @@ use semaphore_core::model::{
     InstanceAdminCaps, LoadState,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_LG, AVATAR_MD};
 
 /// From this window width a row has room for its counts and the creation date beside the name.
 const WIDE_MIN_WINDOW: f32 = 1060.;
@@ -288,7 +290,7 @@ impl CommunitiesPage {
                     .text_color(sem.text_secondary),
             );
         }
-        let entry = row(
+        let entry = settings_row(
             SharedString::from(format!("admin-community-{id}")),
             community.name.clone(),
             cx,
@@ -300,7 +302,7 @@ impl CommunitiesPage {
             &id,
             &community.name,
             community.avatar_file_id.as_deref(),
-            40.,
+            AVATAR_MD,
         ))
         .child(words)
         .when(wide, |entry| {
@@ -383,7 +385,7 @@ impl CommunitiesPage {
             LoadState::Ready => format!("Communities ({})", self.view.rows.len()),
             _ => "Communities".to_owned(),
         };
-        card(
+        settings_group(
             title,
             div()
                 .flex()
@@ -429,7 +431,7 @@ impl CommunitiesPage {
                         &community.id,
                         &community.name,
                         community.avatar_file_id.as_deref(),
-                        48.,
+                        AVATAR_LG,
                     ))
                     .child(
                         div()
@@ -510,7 +512,7 @@ impl CommunitiesPage {
                 None => empty_line("This community is no longer there", cx).into_any_element(),
             },
         };
-        Some(card("Community", body, cx).into_any_element())
+        Some(settings_group("Community", body, cx).into_any_element())
     }
 
     fn delete_dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
@@ -656,7 +658,7 @@ impl Render for CommunitiesPage {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "admin-communities",
                 "Communities",
                 Some("View and manage all communities on this instance".into()),

@@ -468,7 +468,7 @@ impl UsersPage {
             .loading(busy)
             .on_click(cx.listener(move |page, _, _, cx| page.toggle_role(id.clone(), false, cx)))
         };
-        crate::community_settings::common::row(
+        crate::community_settings::common::settings_row(
             SharedString::from(format!("admin-role-{}", role.id)),
             role.name.clone(),
             cx,

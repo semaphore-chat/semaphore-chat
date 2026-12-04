@@ -10,7 +10,9 @@ import { AppRoutes } from '../../routes';
 import { chooseShell } from '../../shell/chooseShell';
 import {
   CHANNEL_CHAT_PATH,
+  CHANNEL_SEARCH_PATH,
   CLASSIC_STATIC_PATHS,
+  COMMUNITIES_PATH,
   COMMUNITY_HOME_PATH,
   COMMUNITY_SETTINGS_PATH,
   COMMUNITY_SETTINGS_SECTION_PATH,
@@ -26,8 +28,16 @@ import {
   LOUNGE_FIXTURE_PREFIX,
   LOUNGE_MARKER_PATH,
   LOUNGE_ROUTES,
+  NOT_FOUND_PATH,
   USER_SETTINGS_PATH,
   USER_SETTINGS_SECTION_PATH,
+  INSTANCE_ADMIN_PATH,
+  INSTANCE_ADMIN_USERS_PATH,
+  INSTANCE_ADMIN_COMMUNITIES_PATH,
+  INSTANCE_ADMIN_INVITES_PATH,
+  INSTANCE_ADMIN_ROLES_PATH,
+  INSTANCE_ADMIN_STORAGE_PATH,
+  INSTANCE_ADMIN_SETTINGS_PATH,
   loungeChatFixturePath,
   loungeCommunityFixturePath,
   type LoungeRoute,
@@ -75,6 +85,9 @@ describe('chooseShell', () => {
   const REAL_SCREENS = [
     '/community/x-communityId',
     '/community/x-communityId/channel/x-channelId',
+    '/community/x-communityId/channel/x-channelId/search',
+    '/some/unknown/page',
+    COMMUNITIES_PATH,
     INBOX_PATH,
     MENTIONS_PATH,
     '/direct-messages/x-dmGroupId',
@@ -83,6 +96,13 @@ describe('chooseShell', () => {
     '/community/create',
     '/community/x-communityId/settings',
     '/community/x-communityId/settings/x-section',
+    '/admin',
+    '/admin/users',
+    '/admin/communities',
+    '/admin/invites',
+    '/admin/roles',
+    '/admin/storage',
+    '/admin/settings',
   ];
 
   it('with the new design on, a route that is not registered is the old shell', () => {
@@ -108,14 +128,23 @@ describe('chooseShell', () => {
     expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
   });
 
+  it.each(WIDTHS)('with the new design on, every admin page is the new shell at %s width', (width) => {
+    for (const pathname of ['/admin', '/admin/users', '/admin/communities', '/admin/invites', '/admin/roles', '/admin/storage', '/admin/settings']) {
+      expect(chooseShell({ pathname, enabled: true, width }), pathname).toMatchObject({ kind: 'lounge' });
+    }
+    // The debug page was not converted: it stays the old shell's.
+    expect(chooseShell({ pathname: '/admin/debug', enabled: true, width })).toEqual({ kind: 'classic' });
+  });
+
   it.each(WIDTHS)('with the new design on, /community/:id is the new shell at %s width, with its community', (width) => {
     const choice = chooseShell({ pathname: '/community/c-1', enabled: true, width });
     expect(choice.kind === 'lounge' && choice.route.path).toBe(COMMUNITY_HOME_PATH);
     expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1' });
-    // A channel's search and the community's settings stay the old shell's.
-    for (const pathname of ['/community/c-1/channel/ch-2/search', '/community/c-1/edit']) {
-      expect(chooseShell({ pathname, enabled: true, width }), pathname).toEqual({ kind: 'classic' });
-    }
+    // A channel's search is the new shell's (with its own route); the community's edit page stays the old shell's.
+    const search = chooseShell({ pathname: '/community/c-1/channel/ch-2/search', enabled: true, width });
+    expect(search.kind === 'lounge' && search.route.path).toBe(CHANNEL_SEARCH_PATH);
+    expect(search.kind === 'lounge' && search.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
+    expect(chooseShell({ pathname: '/community/c-1/edit', enabled: true, width })).toEqual({ kind: 'classic' });
   });
 
   it('/community/:id/edit stays classic at every width (the sections not converted yet open there)', () => {
@@ -171,7 +200,7 @@ describe('chooseShell', () => {
       (matchRoutes(table, pathname) ?? [])
         .map((match) => match.route.path)
         .filter((path): path is string => path !== undefined)
-        .reduce((joined, path) => (path.startsWith('/') ? path : `${joined.replace(/\/$/, '')}/${path}`), '');
+        .reduce((joined, path) => (path === '*' ? '*' : path.startsWith('/') ? path : `${joined.replace(/\/$/, '')}/${path}`), '');
     const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/settings', '/community/x/settings/invites', '/community/x/channel/y', '/community/x'];
     let claimed = 0;
     for (const pathname of samples) {
@@ -256,16 +285,15 @@ describe('chooseShell', () => {
       expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, width: 'phone', electron: true }).kind).toBe('lounge');
     });
 
-    it('matches the whole path: the channel search and anything longer under it stay the old shell\'s', () => {
-      for (const deeper of [
-        `${pathname}/search`,
-        `${pathname}/search/more`,
-        `${pathname}/x`,
-        '/community/c-1/channel',
-        '/community/c-1/channels/ch-2',
-      ]) {
+    it('matches the whole path: the channel search has its own route, and anything deeper is not found in the Lounge', () => {
+      for (const width of WIDTHS) {
+        const search = chooseShell({ pathname: `${pathname}/search`, enabled: true, width });
+        expect(search.kind === 'lounge' && search.route.path, `${pathname}/search at ${width}`).toBe(CHANNEL_SEARCH_PATH);
+      }
+      for (const deeper of [`${pathname}/search/more`, `${pathname}/x`, '/community/c-1/channel', '/community/c-1/channels/ch-2']) {
         for (const width of WIDTHS) {
-          expect(chooseShell({ pathname: deeper, enabled: true, width }), `${deeper} at ${width}`).toEqual({ kind: 'classic' });
+          const choice = chooseShell({ pathname: deeper, enabled: true, width });
+          expect(choice.kind === 'lounge' && choice.route.path, `${deeper} at ${width}`).toBe(NOT_FOUND_PATH);
         }
       }
       // A trailing slash is the same route (as the old router has it).
@@ -329,7 +357,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it("registers the fixtures, the community home, the channel chat, the user settings, the inbox, a community's settings and create at every width", () => {
+  it('registers the fixtures, the community home, the channel chat and search, the user settings, the inbox, a community\'s settings, create, every admin page, the communities list and the not-found fallback', () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -339,6 +367,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       LOUNGE_STAGE_FIXTURE_PATH,
       COMMUNITY_HOME_PATH,
       CHANNEL_CHAT_PATH,
+      CHANNEL_SEARCH_PATH,
       USER_SETTINGS_PATH,
       USER_SETTINGS_SECTION_PATH,
       INBOX_PATH,
@@ -347,11 +376,38 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       COMMUNITY_SETTINGS_PATH,
       COMMUNITY_SETTINGS_SECTION_PATH,
       CREATE_COMMUNITY_PATH,
+      INSTANCE_ADMIN_PATH,
+      INSTANCE_ADMIN_USERS_PATH,
+      INSTANCE_ADMIN_COMMUNITIES_PATH,
+      INSTANCE_ADMIN_INVITES_PATH,
+      INSTANCE_ADMIN_ROLES_PATH,
+      INSTANCE_ADMIN_STORAGE_PATH,
+      INSTANCE_ADMIN_SETTINGS_PATH,
+      COMMUNITIES_PATH,
+      NOT_FOUND_PATH,
     ]);
-    for (const path of [COMMUNITY_SETTINGS_PATH, COMMUNITY_SETTINGS_SECTION_PATH, CREATE_COMMUNITY_PATH]) {
+    for (const path of [
+      COMMUNITY_SETTINGS_PATH,
+      COMMUNITY_SETTINGS_SECTION_PATH,
+      CREATE_COMMUNITY_PATH,
+      CHANNEL_SEARCH_PATH,
+      COMMUNITIES_PATH,
+      NOT_FOUND_PATH,
+    ]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
     for (const path of [INBOX_PATH, MENTIONS_PATH, DM_CONVERSATION_PATH]) {
+      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
+    }
+    for (const path of [
+      INSTANCE_ADMIN_PATH,
+      INSTANCE_ADMIN_USERS_PATH,
+      INSTANCE_ADMIN_COMMUNITIES_PATH,
+      INSTANCE_ADMIN_INVITES_PATH,
+      INSTANCE_ADMIN_ROLES_PATH,
+      INSTANCE_ADMIN_STORAGE_PATH,
+      INSTANCE_ADMIN_SETTINGS_PATH,
+    ]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
     expect(LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
@@ -418,17 +474,57 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     expect(screen.template === 'threeIslands' && screen.links).toBeUndefined();
   });
 
-  it("every registered real path is an old screen in routes.tsx, and the fixtures are the old shell's not-found page", () => {
+  it("every registered real path is an old screen in routes.tsx (or is new-only), and the fixtures are the old shell's not-found page", () => {
+    // Added in the Lounge; the classic shell has no page at these paths (it shows its own not-found page).
+    const newOnly = new Set([COMMUNITIES_PATH, NOT_FOUND_PATH]);
     for (const route of LOUNGE_ROUTES) {
+      if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) {
+        const sample = route.path.replace(/:(\w+)/g, 'x-$1');
+        const matches = matchRoutes(table, sample) ?? [];
+        expect(matches[matches.length - 1]?.route.path, `the fixture ${route.path} falls through to *`).toBe('*');
+        continue;
+      }
+      if (newOnly.has(route.path)) continue;
       const sample = route.path.replace(/:(\w+)/g, 'x-$1');
       const matches = matchRoutes(table, sample) ?? [];
       const leaf = matches[matches.length - 1]?.route;
-      if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) {
-        expect(leaf?.path, `the fixture ${route.path} falls through to *`).toBe('*');
-      } else {
-        expect(leaf?.path, `${route.path} must exist in routes.tsx`).not.toBe('*');
-        expect(leaf, `${route.path} must exist in routes.tsx`).toBeDefined();
+      expect(leaf?.path, `${route.path} must exist in routes.tsx`).not.toBe('*');
+      expect(leaf, `${route.path} must exist in routes.tsx`).toBeDefined();
+    }
+  });
+
+  it('the channel search: threeIslands on the community, the centre at every width, no right island', async () => {
+    const route = LOUNGE_ROUTES.find((candidate) => candidate.path === CHANNEL_SEARCH_PATH)!;
+    const { default: screen } = await route.load();
+    expect(screen).toMatchObject({ template: 'threeIslands', place: 'community', phonePane: 'centre', right: null });
+    if (screen.template !== 'threeIslands') return;
+    expect(screen.links).toBeUndefined();
+    expect(typeof screen.useTitle).toBe('function');
+  });
+
+  it('the communities list and the not-found page: one centred column (bare), no links', async () => {
+    for (const path of [COMMUNITIES_PATH, NOT_FOUND_PATH]) {
+      const { default: screen } = await LOUNGE_ROUTES.find((candidate) => candidate.path === path)!.load();
+      expect(screen.template, path).toBe('bare');
+      if (screen.template !== 'bare') continue;
+      expect(typeof screen.useTitle, path).toBe('function');
+    }
+  });
+
+  it('the not-found fallback never takes a known old-shell route, a fixture, or a path in Electron', () => {
+    for (const width of WIDTHS) {
+      for (const pathname of ['/friends', '/login', '/community/x-1/edit']) {
+        expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
+      const admin = chooseShell({ pathname: '/admin/users', enabled: true, width });
+      expect(admin.kind === 'lounge' && admin.route.path, width).toBe(INSTANCE_ADMIN_USERS_PATH);
+      expect(chooseShell({ pathname: '/__lounge/more', enabled: true, width }), width).toEqual({ kind: 'classic' });
+      expect(chooseShell({ pathname: '/no/such/page', enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
+      const choice = chooseShell({ pathname: '/no/such/page', enabled: true, width });
+      expect(choice.kind === 'lounge' && choice.route.path, width).toBe(NOT_FOUND_PATH);
+      const communities = chooseShell({ pathname: COMMUNITIES_PATH, enabled: true, width });
+      expect(communities.kind === 'lounge' && communities.route.path, width).toBe(COMMUNITIES_PATH);
+      expect(chooseShell({ pathname: COMMUNITIES_PATH, enabled: false, width }), width).toEqual({ kind: 'classic' });
     }
   });
 

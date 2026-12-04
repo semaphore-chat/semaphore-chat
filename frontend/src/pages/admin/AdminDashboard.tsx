@@ -39,7 +39,7 @@ import { formatFileSize } from "../../utils/format";
 import PageError from "../../components/Common/PageError";
 import { ADMIN_ERROR_COPY } from "../../utils/pageError";
 import { TOUCH_TARGETS } from "../../utils/breakpoints";
-import { diskSeverity, getAttentionItems, type AttentionItem } from "./adminAttention";
+import { diskSeverity, getAttentionItems, type AttentionItem } from "../../data/adminAttention";
 
 // Helper to format uptime
 const formatUptime = (seconds: number): string => {

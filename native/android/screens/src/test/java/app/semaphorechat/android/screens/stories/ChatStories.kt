@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
 import app.semaphorechat.android.screens.ComposerModel
+import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.MentionSuggestion
 import app.semaphorechat.android.screens.SuggestionKind
 import app.semaphorechat.android.kit.chat.ChatPiece
@@ -32,6 +33,8 @@ import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.JumpLabel
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.QuoteItem
+import app.semaphorechat.android.screens.ThreadHeaderModel
+import app.semaphorechat.android.screens.ThreadScreen
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.PickedFileModel
@@ -146,6 +149,39 @@ private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: 
 
 private fun ready(messages: List<ChatMessage>, atStart: Boolean = false) =
     ChatModel(face = ChatFace.Ready, messages = messages, atStart = atStart)
+
+private val THREAD_PARENT = message(40, "Priya Raman", "u-priya", 60, text("Has anyone tried the new type scale?")).copy(replyCount = 4)
+
+private val THREAD_REPLIES: List<ChatMessage> = listOf(
+    message(41, "Sam", "u-sam", 55, text("Just did, it reads much better.")),
+    message(42, "Noor", "u-noor", 50, text("Agreed. The headings are calmer now.")).copy(mentionsMe = true),
+    message(43, "Ivan", "u-ivan", 45, text("One nit: the small text is a touch tight.")),
+    message(44, "You", "u-me", 40, text("I'll tighten the meta line.")),
+)
+
+@Composable
+private fun ThreadChat(
+    chat: ChatModel,
+    thread: ThreadHeaderModel = ThreadHeaderModel(following = true, loading = false, replyCount = 4),
+    parent: ChatMessage? = THREAD_PARENT,
+    channelName: String = "design",
+    draft: TextFieldValue = TextFieldValue(),
+    composer: ComposerModel = ComposerModel(),
+) {
+    WithImages {
+        ThreadScreen(
+            thread = thread,
+            channelName = channelName,
+            backLabel = "Back to #$channelName",
+            parent = parent,
+            chat = chat,
+            format = FORMAT,
+            actions = ChatActions(),
+            draft = draft,
+            composer = composer,
+        )
+    }
+}
 
 val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-loading") { Chat(ChatModel()) },
@@ -263,5 +299,50 @@ val CHAT_STORIES: List<Story> = listOf(
                 ),
             )
         }
+    },
+    Story("screen-thread") { ThreadChat(ready(THREAD_REPLIES)) },
+    Story("screen-thread-not-following") {
+        ThreadChat(ready(THREAD_REPLIES), thread = ThreadHeaderModel(following = false, loading = false, replyCount = 4))
+    },
+    Story("screen-thread-loading") { ThreadChat(ChatModel(), ThreadHeaderModel(loading = true)) },
+    Story("screen-thread-failed") {
+        ThreadChat(
+            ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again.")),
+            ThreadHeaderModel(loading = false),
+        )
+    },
+    Story("screen-thread-gone") {
+        ThreadChat(
+            ChatModel(face = ChatFace.Failed("Thread not found")),
+            ThreadHeaderModel(loading = false, failed = "Thread not found"),
+            parent = null,
+        )
+    },
+    Story("screen-thread-parent-missing") {
+        ThreadChat(ready(THREAD_REPLIES), parent = null)
+    },
+    Story("screen-thread-empty") {
+        ThreadChat(ready(emptyList()), ThreadHeaderModel(following = true, loading = false, replyCount = 0), THREAD_PARENT.copy(replyCount = 0))
+    },
+    Story("screen-thread-draft") {
+        ThreadChat(ready(THREAD_REPLIES), draft = TextFieldValue("I'll take the small text too", TextRange(28)))
+    },
+    Story("screen-thread-replying") {
+        ThreadChat(
+            ready(THREAD_REPLIES),
+            composer = ComposerModel(mode = ComposerMode.Replying("m42", "Noor", "Agreed. The headings are calmer now.")),
+        )
+    },
+    Story("screen-thread-later-day") {
+        // The parent yesterday, its first reply today: the divider under the count.
+        val parent = message(60, "Priya Raman", "u-priya", DAY / MINUTE + 30, text("Let's pick this up tomorrow.")).copy(replyCount = 4)
+        ThreadChat(ready(THREAD_REPLIES), ThreadHeaderModel(following = true, loading = false, replyCount = 4), parent)
+    },
+    Story("screen-thread-long") {
+        val parent = message(50, "A member whose display name is far too long for one phone line", "u-long", 300, text("A parent message with a long first line that wraps across a phone screen, twice over, so the thread header and the count below it stay in view.")).copy(replyCount = 30)
+        val replies = (1L..30L).map { n ->
+            message(50 + n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 300 - n * 5, text("Reply number $n in a long thread"))
+        }
+        ThreadChat(ready(replies), ThreadHeaderModel(following = true, loading = false, replyCount = 30), parent)
     },
 ) + ACTION_STORIES

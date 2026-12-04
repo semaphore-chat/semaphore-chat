@@ -931,7 +931,8 @@ fn post_clip_message(
         &format!("Replay clip - {}s ({size_mb}MB)", clip.duration_seconds),
         true,
         extras,
-    );
+    )
+    .ok()?;
     Some(message.id)
 }
 
