@@ -1,133 +1,32 @@
 //! The bar along the bottom of a call: where you are, how the connection is, and the controls.
+//! The bar is one rounded kit Card; its controls are kit IconButtons with the shared icon set.
 
-use super::icons::{self, VoiceIcon, icon};
 use super::model::{
     ShareLook, VoiceController, VoiceStageModel, bar_subtitle, camera_label, mic_blocked_reason,
     screen_label,
 };
 use super::soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
 use super::stage::quality_bars;
-use super::theme::{self, alpha};
-use crate::kit::{Icon, LiveElement, with_tip};
+use crate::kit::{
+    Card, Icon, IconButton, IconButtonVariant, LiveElement, Padding, Politeness, announce,
+    type_text,
+};
+use crate::theme::Sem;
+use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ReplayState, VoiceStatus};
-use semaphore_design::Icon as IconName;
+use semaphore_design::lounge::{
+    self as t, ICON_MD, ICON_XL, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS,
+};
+use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::rc::Rc;
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
-struct ButtonStyle {
-    icon: Hsla,
-    fill: Option<Hsla>,
-    hover: Hsla,
-    disabled: bool,
-}
-
-fn plain() -> ButtonStyle {
-    ButtonStyle {
-        icon: theme::white(),
-        fill: None,
-        hover: theme::action_hover(),
-        disabled: false,
-    }
-}
-
-fn round_button(
-    id: &'static str,
-    glyph: VoiceIcon,
-    style: ButtonStyle,
-    glow: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let mut button = div()
-        .id(id)
-        .size(px(40.))
-        .flex_shrink_0()
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(
-            glyph,
-            px(24.),
-            // A filled button that can't be pressed is busy, not unavailable: it keeps its glyph.
-            if style.disabled && style.fill.is_none() {
-                theme::text_disabled()
-            } else {
-                style.icon
-            },
-        ));
-    if let Some(fill) = style.fill {
-        button = button.bg(fill);
-    }
-    if glow {
-        button = button.shadow(vec![BoxShadow {
-            color: theme::positive(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(8.),
-            spread_radius: px(0.),
-            inset: false,
-        }]);
-    }
-    if style.disabled {
-        button
-    } else {
-        button
-            .cursor_pointer()
-            .hover(move |s| s.bg(style.hover))
-            .on_click(on_click)
-    }
-}
-
-/// A camera or screen button in one of `ShareLook`'s states.
-fn share_button(
-    id: &'static str,
-    glyph: VoiceIcon,
-    look: ShareLook,
-    label: &'static str,
-    toggle: impl Fn() + 'static,
-) -> impl IntoElement {
-    let style = match look {
-        ShareLook::Off => plain(),
-        ShareLook::Starting => ButtonStyle {
-            icon: theme::white(),
-            fill: Some(alpha(theme::primary(), 0.5)),
-            hover: alpha(theme::primary(), 0.5),
-            disabled: true,
-        },
-        ShareLook::On => ButtonStyle {
-            icon: theme::white(),
-            fill: Some(theme::primary()),
-            hover: alpha(theme::primary(), 0.8),
-            disabled: false,
-        },
-        ShareLook::Failed => ButtonStyle {
-            icon: theme::error_main(),
-            fill: None,
-            hover: alpha(theme::error_main(), 0.2),
-            disabled: false,
-        },
-        ShareLook::NotAllowed => ButtonStyle {
-            disabled: true,
-            ..plain()
-        },
-    };
-    let mut button = round_button(id, glyph, style, false, move |_, _, _| toggle());
-    if look == ShareLook::Starting {
-        // Dimmed, but still the white glyph: it's on its way, not unavailable.
-        button = button.opacity(0.7);
-    }
-    if look == ShareLook::Failed {
-        button = button.border_2().border_color(theme::error_main());
-    }
-    button.role(Role::Button).aria_label(label).test_support()
-}
-
 /// W4: the replay buffer's recording dot over a button's top-right corner (the web's pulsing
 /// `FiberManualRecord` badge, held still here).
-fn with_recording_dot(button: impl IntoElement, recording: bool) -> impl IntoElement {
+fn with_recording_dot(button: impl IntoElement, recording: bool, color: Hsla) -> impl IntoElement {
     div()
         .relative()
         .flex_shrink_0()
@@ -142,36 +41,44 @@ fn with_recording_dot(button: impl IntoElement, recording: bool) -> impl IntoEle
                     .right(px(4.))
                     .size(px(8.))
                     .rounded_full()
-                    .bg(theme::positive()),
+                    .bg(color),
             )
         })
 }
 
 /// W4: Capture, while the replay buffer records (the web's success-coloured `MovieCreation`).
-fn capture_button(controller: Arc<dyn VoiceController>) -> impl IntoElement {
-    let label = "Capture Replay";
-    with_tip(
-        round_button(
-            "voice-capture",
-            icons::MOVIE_CREATION,
-            ButtonStyle {
-                icon: theme::positive(),
-                fill: None,
-                hover: alpha(theme::positive(), 0.25),
-                disabled: false,
-            },
-            false,
-            move |_, _, _| controller.open_capture(),
-        )
-        .role(Role::Button)
-        .aria_label(label)
-        .test_support(),
-        label,
-    )
+fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoElement {
+    IconButton::new("voice-capture", IconName::MovieCreation, "Capture Replay")
+        .lounge_icon(LoungeIcon::ImagePlay)
+        .color(sem.role.positive)
+        .on_click(move |_, _, _| controller.open_capture())
 }
 
-fn vertical_divider() -> impl IntoElement {
-    div().w(px(1.)).h(px(32.)).mx(px(8.)).bg(theme::divider())
+/// A camera or screen button in one of `ShareLook`'s states.
+fn share_button(
+    id: &'static str,
+    fallback: IconName,
+    glyph: LoungeIcon,
+    look: ShareLook,
+    label: &'static str,
+    sem: &Sem,
+    toggle: impl Fn() + 'static,
+) -> IconButton {
+    let button = IconButton::new(id, fallback, label)
+        .lounge_icon(glyph)
+        // On is the kit's toggle; off is quiet.
+        .selected(look == ShareLook::On)
+        .disabled(!look.clickable())
+        .color(if look == ShareLook::Failed {
+            sem.role.danger
+        } else {
+            sem.role.text
+        });
+    if look.clickable() {
+        button.on_click(move |_, _, _| toggle())
+    } else {
+        button
+    }
 }
 
 /// The soundboard's button, with its popover above it while open. A press while open does nothing:
@@ -184,30 +91,18 @@ fn soundboard_button(
     let view = soundboard.view.as_ref()?;
     let open = soundboard.open;
     let toggle = controller.clone();
-    let button = div()
-        .id("voice-soundboard")
-        .size(px(40.))
-        .flex_shrink_0()
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::action_hover()))
-        .when(open, |button| button.bg(theme::action_hover()))
-        .role(Role::Button)
-        .aria_label("Open soundboard")
-        .test_support()
-        .on_click(move |_, _, _| {
-            if !open {
-                toggle.toggle_soundboard(true);
-            }
-        })
-        .child(
-            Icon::new(IconName::LibraryMusic)
-                .size(24.)
-                .color(theme::white()),
-        );
+    let button = IconButton::new(
+        "voice-soundboard",
+        IconName::LibraryMusic,
+        "Open soundboard",
+    )
+    .lounge_icon(LoungeIcon::Music)
+    .selected(open)
+    .on_click(move |_, _, _| {
+        if !open {
+            toggle.toggle_soundboard(true);
+        }
+    });
     let popover = open.then(|| {
         let play = controller.clone();
         let retry = controller.clone();
@@ -232,7 +127,7 @@ fn soundboard_button(
         div()
             .relative()
             .flex_shrink_0()
-            .child(with_tip(button, "Soundboard"))
+            .child(button)
             .children(popover.map(|popover| {
                 // Its bottom-right corner at the button's top-right.
                 div().absolute().top_0().right_0().child(popover)
@@ -248,6 +143,7 @@ pub(super) fn voice_bar(
     controller: Arc<dyn VoiceController>,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let sem = cx.sem().clone();
     let voice = &model.voice;
     let name: SharedString = if model.channel_name.is_empty() {
         if model.is_dm {
@@ -263,10 +159,6 @@ pub(super) fn voice_bar(
     let reconnecting = model
         .reconnect_attempt
         .or((voice.status == VoiceStatus::Reconnecting).then_some(1));
-    let me_speaking = voice
-        .participants
-        .iter()
-        .any(|participant| participant.is_self && participant.speaking);
     let ptt_held = model.ptt.as_ref().is_some_and(|ptt| ptt.held);
     // Push to talk's resting state is a closed microphone, as the web's participant has it.
     let ptt_idle = model.ptt.as_ref().is_some_and(|ptt| !ptt.held);
@@ -281,7 +173,7 @@ pub(super) fn voice_bar(
             .aria_live(Live::Polite)
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(SPACE_XS))
             .min_w_0()
             .child(
                 div()
@@ -289,25 +181,25 @@ pub(super) fn voice_bar(
                     .flex_shrink_0()
                     .rounded_full()
                     .border_2()
-                    .border_color(theme::warning()),
+                    .border_color(sem.role.warning),
             )
             .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::warning())
-                    .truncate()
-                    .child(format!("Reconnecting voice ({attempt})\u{2026}")),
+                type_text(
+                    t::TEXT_META,
+                    format!("Reconnecting voice ({attempt})\u{2026}"),
+                )
+                .text_color(sem.role.warning)
+                .truncate(),
             )
             .child(
                 div()
                     .id("voice-cancel-reconnect")
-                    .text_xs()
-                    .px(px(4.))
+                    .text_color(sem.role.accent_text)
+                    .px(px(SPACE_2XS))
                     .flex_shrink_0()
-                    .rounded(px(4.))
-                    .text_color(theme::primary())
+                    .rounded(px(t::RADIUS_SM))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::action_hover()))
+                    .hover(move |s| s.bg(sem.action_hover))
                     .on_click(move |_, _, _| leave.leave())
                     .child("Cancel"),
             )
@@ -316,167 +208,145 @@ pub(super) fn voice_bar(
     let info = div()
         .flex()
         .items_center()
-        .gap(px(if narrow { 4. } else { 16. }))
+        .gap(px(if narrow { SPACE_XS } else { SPACE_MD }))
         .flex_1()
         .min_w_0()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(if narrow { 4. } else { 8. }))
+                .gap(px(if narrow { SPACE_XS } else { SPACE_SM }))
                 .min_w_0()
-                .pl(px(if narrow { 8. } else { 0. }))
-                .child(icon(
-                    icons::VOLUME_UP,
-                    px(if narrow { 20. } else { 24. }),
-                    theme::primary(),
-                ))
+                .child(
+                    Icon::lounge(LoungeIcon::Volume2)
+                        .size(if narrow { ICON_MD } else { ICON_XL })
+                        .color(sem.role.accent_text),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .min_w_0()
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::white())
-                                .truncate()
-                                .child(name),
+                            type_text(t::TEXT_NAME, name)
+                                .text_color(sem.role.text)
+                                .truncate(),
                         )
                         .children(if narrow {
                             // No room for the subtitle on a phone, but a server mute must say why
                             // the mic is greyed: there's no hover to show a tooltip.
                             voice.server_muted.then(|| {
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::error_main())
+                                type_text(t::TEXT_META, "Muted by a moderator")
+                                    .text_color(sem.role.danger)
                                     .truncate()
-                                    .child("Muted by a moderator")
                                     .into_any_element()
                             })
                         } else {
                             Some(match status {
                                 Some(status) => status.into_any_element(),
-                                None => div()
-                                    .text_xs()
-                                    .text_color(theme::text_secondary())
+                                None => type_text(t::TEXT_META, subtitle)
+                                    .text_color(sem.role.text_secondary)
                                     .truncate()
-                                    .child(subtitle)
                                     .into_any_element(),
                             })
                         }),
                 ),
         )
         .children((!narrow).then(|| {
-            quality_bars(if reconnecting.is_some() {
-                super::model::QualityLevel::Poor
-            } else {
-                model.local_quality
-            })
+            quality_bars(
+                if reconnecting.is_some() {
+                    super::model::QualityLevel::Poor
+                } else {
+                    model.local_quality
+                },
+                &sem,
+            )
         }));
 
     let blocked = mic_blocked_reason(voice);
-    // Muted reads as red-filled, deafened too; PTT held turns the mic green. A server mute can't be
-    // undone here: greyed, and it says why.
-    let mic_style = if blocked.is_some() {
-        ButtonStyle {
-            disabled: true,
-            ..plain()
-        }
-    } else if ptt_held {
-        ButtonStyle {
-            icon: theme::white(),
-            fill: Some(theme::positive()),
-            hover: theme::positive(),
-            disabled: false,
-        }
-    } else if voice.muted || ptt_idle {
-        ButtonStyle {
-            icon: theme::white(),
-            fill: Some(theme::error_main()),
-            hover: alpha(theme::error_main(), 0.8),
-            disabled: false,
-        }
+    let live = blocked.is_none() && (!(voice.muted || ptt_idle) || ptt_held);
+    let mic_icon = if live {
+        LoungeIcon::Mic
     } else {
-        plain()
+        LoungeIcon::MicOff
+    };
+    let mic_fallback = if live {
+        IconName::Mic
+    } else {
+        IconName::MicOff
     };
     let muted = voice.muted;
     let mic_controller = controller.clone();
     let push_to_talk = model.ptt.is_some();
-    let mut mic = round_button(
+    let said = blocked;
+    let mut mic = IconButton::new(
         "voice-mic",
-        if blocked.is_some() || ((voice.muted || ptt_idle) && !ptt_held) {
-            icons::MIC_OFF
-        } else {
-            icons::MIC
-        },
-        mic_style,
-        me_speaking && !voice.muted,
-        // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
-        move |_, _, _| {
-            if !push_to_talk {
-                mic_controller.set_muted(!muted);
-            }
-        },
-    );
-    // Hold-to-talk with no keyboard to hold: the web gives touch screens this, and here it's free.
-    if push_to_talk && blocked.is_none() {
-        let press = controller.clone();
-        let release = controller.clone();
-        mic = mic
-            .on_mouse_down(MouseButton::Left, move |_, _, _| press.ptt_pressed(true))
-            .on_mouse_up(MouseButton::Left, move |_, _, _| release.ptt_pressed(false));
+        mic_fallback,
+        // A server mute keeps the reason as the button's name, so it is always discoverable.
+        said.unwrap_or("Mute"),
+    )
+    .lounge_icon(mic_icon)
+    .selected(blocked.is_none() && (voice.muted || ptt_idle))
+    .variant(if ptt_held {
+        IconButtonVariant::Primary
+    } else {
+        IconButtonVariant::Ghost
+    })
+    .unavailable(blocked.is_some())
+    .on_unavailable_press(move |_, window, cx| {
+        if let Some(said) = said {
+            announce(said, Politeness::Polite, window, cx);
+        }
+    });
+    // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
+    if !push_to_talk {
+        mic = mic.on_click(move |_, _, _| mic_controller.set_muted(!muted));
     }
 
     let deafened = voice.deafened;
     let deafen_controller = controller.clone();
-    let deafen = round_button(
+    let deafen = IconButton::new(
         "voice-deafen",
         if deafened {
-            icons::HEADSET_OFF
+            IconName::HeadsetOff
         } else {
-            icons::HEADSET
+            IconName::Headphones
         },
-        if deafened {
-            ButtonStyle {
-                icon: theme::white(),
-                fill: Some(theme::error_main()),
-                hover: alpha(theme::error_main(), 0.8),
-                disabled: false,
-            }
-        } else {
-            plain()
-        },
-        false,
-        move |_, _, _| deafen_controller.set_deafened(!deafened),
-    );
+        "Deafen",
+    )
+    .lounge_icon(if deafened {
+        LoungeIcon::HeadphoneOff
+    } else {
+        LoungeIcon::Headphones
+    })
+    .selected(deafened)
+    .on_click(move |_, _, _| deafen_controller.set_deafened(!deafened));
 
     let local = &voice.local;
     let camera_look = ShareLook::of(&local.camera, local.may_camera);
     let camera_controller = controller.clone();
     let camera = share_button(
         "voice-camera",
+        IconName::Videocam,
         if camera_look == ShareLook::On {
-            icons::VIDEOCAM
+            LoungeIcon::Video
         } else {
-            icons::VIDEOCAM_OFF
+            LoungeIcon::VideoOff
         },
         camera_look,
         camera_label(camera_look),
+        &sem,
         move || camera_controller.set_camera(camera_look != ShareLook::On),
     );
     let screen_look = ShareLook::of(&local.screen, local.may_share);
     let screen_controller = controller.clone();
     let screen = share_button(
         "voice-share",
-        if screen_look == ShareLook::On {
-            icons::STOP_SCREEN_SHARE
-        } else {
-            icons::SCREEN_SHARE
-        },
+        IconName::ScreenShare,
+        LoungeIcon::ScreenShare,
         screen_look,
         screen_label(screen_look),
+        &sem,
         move || screen_controller.toggle_screen_share(),
     );
 
@@ -484,44 +354,31 @@ pub(super) fn voice_bar(
     let sharing = screen_look == ShareLook::On;
 
     let leave_controller = controller.clone();
-    let leave = round_button(
-        "voice-leave",
-        icons::CALL_END,
-        if narrow {
-            ButtonStyle {
-                icon: theme::white(),
-                fill: Some(theme::error_main()),
-                hover: alpha(theme::error_main(), 0.8),
-                disabled: false,
-            }
-        } else {
-            ButtonStyle {
-                icon: theme::error_main(),
-                fill: None,
-                hover: alpha(theme::error_main(), 0.2),
-                disabled: false,
-            }
-        },
-        false,
-        move |_, _, _| leave_controller.leave(),
-    );
+    let leave = IconButton::new("voice-leave", IconName::CallEnd, "Leave call")
+        .lounge_icon(LoungeIcon::PhoneOff)
+        .variant(IconButtonVariant::Danger)
+        .on_click(move |_, _, _| leave_controller.leave());
 
     let settings_controller = controller.clone();
     let mut controls = div()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .gap(px(if narrow { 2. } else { 8. }))
-        .child(match blocked {
-            Some(reason) => with_tip(mic.role(Role::Button).aria_label(reason), reason)
-                .test_support()
-                .into_any_element(),
-            None => mic.test_support().into_any_element(),
+        .gap(px(if narrow { SPACE_2XS } else { SPACE_XS }))
+        .child(if push_to_talk && blocked.is_none() {
+            // Hold-to-talk with no keyboard to hold: the web gives touch screens this, and here
+            // it's free. The events bubble from the kit button.
+            let press = controller.clone();
+            let release = controller.clone();
+            div()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| press.ptt_pressed(true))
+                .on_mouse_up(MouseButton::Left, move |_, _, _| release.ptt_pressed(false))
+                .child(mic)
+                .into_any_element()
+        } else {
+            mic.into_any_element()
         })
-        .child(deafen.test_support());
-    if !narrow {
-        controls = controls.child(vertical_divider());
-    }
+        .child(deafen);
     controls = controls.child(camera);
     let soundboard = soundboard_button(soundboard, controller.clone(), cx);
     if narrow {
@@ -530,52 +387,32 @@ pub(super) fn voice_bar(
         let more_controller = controller.clone();
         // The dot says the share (and its replay) is in "more", as the web's badge does.
         controls = controls.child(with_recording_dot(
-            round_button(
-                "voice-more",
-                icons::MORE_HORIZ,
-                plain(),
-                false,
-                move |_, _, _| more_controller.open_more(),
-            )
-            .role(Role::Button)
-            .aria_label("More call options")
-            .test_support(),
+            IconButton::new("voice-more", IconName::MoreHoriz, "More call options")
+                .lounge_icon(LoungeIcon::Ellipsis)
+                .on_click(move |_, _, _| more_controller.open_more()),
             sharing || recording,
+            sem.role.positive,
         ));
     } else {
         controls = controls
-            .child(with_recording_dot(screen, recording))
+            .child(with_recording_dot(screen, recording, sem.role.positive))
             .when(recording, |controls| {
-                controls
-                    .child(vertical_divider())
-                    .child(capture_button(controller.clone()))
+                controls.child(capture_button(controller.clone(), &sem))
             })
             .children(soundboard)
-            .child(vertical_divider())
             .child(
-                round_button(
-                    "voice-settings",
-                    icons::SETTINGS,
-                    plain(),
-                    false,
-                    move |_, _, _| settings_controller.open_settings(),
-                )
-                .role(Role::Button)
-                .aria_label("Voice settings")
-                .test_support(),
-            )
-            .child(vertical_divider());
+                IconButton::new("voice-settings", IconName::Settings, "Voice settings")
+                    .lounge_icon(LoungeIcon::Settings)
+                    .on_click(move |_, _, _| settings_controller.open_settings()),
+            );
     }
-    controls = controls.child(leave.test_support());
+    controls = controls.child(leave);
 
     let row = div()
         .flex()
         .items_center()
         .justify_between()
-        .px(px(if narrow { 4. } else { 24. }))
-        .py(px(if narrow { 8. } else { 12. }))
-        .min_h(px(if narrow { 72. } else { 64. }))
-        .gap(px(if narrow { 0. } else { 8. }))
+        .gap(px(SPACE_SM))
         .child(info)
         .child(controls);
 
@@ -590,27 +427,25 @@ pub(super) fn voice_bar(
                 .aria_live(Live::Polite)
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .px(px(12.))
+                .gap(px(SPACE_XS))
                 .min_h(px(44.))
-                .border_b_1()
-                .border_color(theme::divider())
                 .child(
                     div()
                         .size(px(10.))
                         .flex_shrink_0()
                         .rounded_full()
                         .border_2()
-                        .border_color(theme::warning()),
+                        .border_color(sem.role.warning),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(theme::warning())
-                        .truncate()
-                        .child(format!("Reconnecting voice ({attempt})\u{2026}")),
+                    div().flex_1().min_w_0().child(
+                        type_text(
+                            t::TEXT_META,
+                            format!("Reconnecting voice ({attempt})\u{2026}"),
+                        )
+                        .text_color(sem.role.warning)
+                        .truncate(),
+                    ),
                 )
                 .child(
                     div()
@@ -618,9 +453,8 @@ pub(super) fn voice_bar(
                         .flex()
                         .items_center()
                         .min_h(px(44.))
-                        .px(px(8.))
-                        .text_xs()
-                        .text_color(theme::primary())
+                        .px(px(SPACE_SM))
+                        .text_color(sem.role.accent_text)
                         .cursor_pointer()
                         .on_click(move |_, _, _| leave.leave())
                         .child("Cancel"),
@@ -633,9 +467,12 @@ pub(super) fn voice_bar(
     div()
         .flex_shrink_0()
         .w_full()
-        .bg(theme::paper())
-        .border_t_1()
-        .border_color(theme::divider())
-        .children(touch_row)
-        .child(row)
+        .px(px(SPACE_SM))
+        .pb(px(SPACE_SM))
+        .child(
+            Card::new("voice-bar")
+                .padding(Padding::Md)
+                .children(touch_row)
+                .child(row),
+        )
 }

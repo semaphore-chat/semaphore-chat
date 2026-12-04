@@ -176,9 +176,9 @@ fn video_tile(
                     let fit = if screen {
                         Fit::Contain
                     } else {
-                        // The tile masks its own corners.
+                        // The tile paints the layer's colour back over the frame's square corners.
                         Fit::Cover {
-                            corners: transparent_black(),
+                            corners: slot.corners,
                         }
                     };
                     frames.paint(&paint_sid, bounds, slot.radius, fit, window, cx);

@@ -11,14 +11,16 @@
 //! are laid out once per step and only the step that fits the tile's laid-out width is drawn
 //! ([`ByWidth`]), in the same frame: nothing flickers on a resize.
 
-use super::display::{Avatar, AvatarSize, outset, shown_name, styled, weighted};
+use super::display::{Avatar, AvatarSize, Icon, outset, shown_name, styled, weighted};
 use super::surface::{Surface, SurfaceScope, stand_out_fill, tint_base};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
-    BORDER_SELECTED, RADIUS_CARD, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_BODY_STRONG, TEXT_META,
+    BORDER_SELECTED, ICON_SM, RADIUS_CARD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
+    TEXT_BODY_STRONG, TEXT_META,
 };
 
 /// What a tile shows.
@@ -30,6 +32,42 @@ pub enum MediaKind {
     Camera,
     /// Someone with no video: their avatar. Never draws a video.
     Avatar,
+}
+
+/// A mark in the tile's top corner (`MediaTileStatus` on the web): what the person is, beyond
+/// their picture. `Deafened` is the headphone-off mark; `Muted` covers a self-mute and a
+/// moderator's mute, the same mark the web uses for the server's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaStatus {
+    Deafened,
+    Muted,
+}
+
+impl MediaStatus {
+    /// The mark's name, as the tile says it after the person's.
+    pub fn label(self) -> &'static str {
+        match self {
+            MediaStatus::Deafened => "Deafened",
+            // A self-mute and a moderator's mute wear the same mark here, so the name is the
+            // general one (the web's tile only ever draws the server's).
+            MediaStatus::Muted => "Muted",
+        }
+    }
+
+    /// The mark's name in the tile's accessible name, lower-case as the web's.
+    pub fn spoken(self) -> &'static str {
+        match self {
+            MediaStatus::Deafened => "deafened",
+            MediaStatus::Muted => "muted",
+        }
+    }
+
+    pub fn icon(self) -> LoungeIcon {
+        match self {
+            MediaStatus::Deafened => LoungeIcon::HeadphoneOff,
+            MediaStatus::Muted => LoungeIcon::MicOff,
+        }
+    }
 }
 
 impl MediaKind {
@@ -60,6 +98,9 @@ pub struct VideoSlot {
     /// The tile's corner radius. The tile clips the element to its box and masks the corners
     /// itself, so a frame painted square or oversized (cropped to cover) still comes out rounded.
     pub radius: Pixels,
+    /// What shows outside the tile's rounded corners: the layer's colour, which a `Cover` paints
+    /// back over the frame's square corners (GPUI's surface path clips to a rectangle only).
+    pub corners: Hsla,
 }
 
 type VideoBuilder = Box<dyn FnOnce(VideoSlot) -> AnyElement>;
@@ -118,7 +159,7 @@ pub fn media_step(width: f32) -> MediaStep {
     }
 }
 
-/// The accessible name of a tile: the label (or "Unknown user"), and ", speaking".
+/// The accessible name of a tile: the label (or "Unknown user"), ", speaking", then each mark.
 pub fn media_tile_label(label: &str, speaking: bool) -> String {
     let name = shown_name(label);
     if speaking {
@@ -126,6 +167,16 @@ pub fn media_tile_label(label: &str, speaking: bool) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// The tile's name with its marks after it, as the web kit does: "pri, speaking, deafened".
+pub fn media_tile_status_label(label: &str, speaking: bool, status: &[MediaStatus]) -> String {
+    let mut name = media_tile_label(label, speaking);
+    for mark in status {
+        name.push_str(", ");
+        name.push_str(mark.spoken());
+    }
+    name
 }
 
 /// A 16:9 rounded box for one participant's video, shared screen or avatar. One group named by
@@ -138,6 +189,7 @@ pub struct MediaTile {
     label: SharedString,
     kind: MediaKind,
     speaking: bool,
+    status: Vec<MediaStatus>,
     on: Option<Surface>,
     fit: Option<VideoFit>,
     video: Option<VideoBuilder>,
@@ -150,6 +202,7 @@ impl MediaTile {
             label: label.into(),
             kind,
             speaking: false,
+            status: Vec::new(),
             on: None,
             fit: None,
             video: None,
@@ -159,6 +212,12 @@ impl MediaTile {
     /// Someone is talking: the speaking ring, and ", speaking" in the name.
     pub fn speaking(mut self, speaking: bool) -> Self {
         self.speaking = speaking;
+        self
+    }
+
+    /// The marks in the top corner (deafened, muted), also said in the tile's name.
+    pub fn status(mut self, status: impl IntoIterator<Item = MediaStatus>) -> Self {
+        self.status = status.into_iter().collect();
         self
     }
 
@@ -198,18 +257,39 @@ impl RenderOnce for MediaTile {
         let sem = cx.sem().clone();
         let on = Surface::or_current(self.on, cx);
         let behind = tint_base(&sem, on);
-        let name = media_tile_label(&self.label, self.speaking);
+        let name = media_tile_status_label(&self.label, self.speaking, &self.status);
         let initials_from: SharedString = shown_name(&self.label).to_owned().into();
         let video = self.video.filter(|_| self.kind != MediaKind::Avatar);
         // A blank label is named "Unknown user" but draws no line or chip: an empty one would only
         // push the avatar off centre, or put an empty pill on the picture.
         let has_label = !self.label.trim().is_empty();
+        let status = (!self.status.is_empty()).then(|| {
+            div()
+                .id("media-status")
+                .test_support()
+                .absolute()
+                .top(px(SPACE_SM))
+                .right(px(SPACE_SM))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .p(px(SPACE_XS))
+                .rounded(px(RADIUS_SM))
+                .bg(sem.role.surface)
+                .text_color(sem.role.text)
+                .children(
+                    self.status
+                        .iter()
+                        .map(|mark| Icon::lounge(mark.icon()).size(ICON_SM)),
+                )
+        });
 
         let body: AnyElement = match video {
             Some(build) => {
                 let slot = VideoSlot {
                     fit: self.fit.unwrap_or(self.kind.fit()),
                     radius: px(RADIUS_CARD),
+                    corners: behind,
                 };
                 div()
                     .absolute()
@@ -309,6 +389,8 @@ impl RenderOnce for MediaTile {
                     // avatar) sits one layer over.
                     .child(SurfaceScope::new(on.inside_fill(), body)),
             )
+            // After the frame, so it reads over any picture; before the ring, which is outside.
+            .children(status)
             // Last, so nothing in the tile (the corner masks) is ever painted over it.
             .when(self.speaking, |root| {
                 root.children(ring(sem.role.positive, behind))

@@ -176,7 +176,30 @@ fn one(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage(model(vec![person(0)]), window, cx)
 }
 
+fn two(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(model(cameras(2)), window, cx)
+}
+
+fn two_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    stage(model(cameras(2)), window, cx)
+}
+
+fn four(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(model(cameras(4)), window, cx)
+}
+
+fn four_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    stage(model(cameras(4)), window, cx)
+}
+
 fn nine(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(model(cameras(9)), window, cx)
+}
+
+fn nine_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
     stage(model(cameras(9)), window, cx)
 }
 
@@ -185,6 +208,15 @@ fn ten(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 fn avatars(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    avatars_stage(window, cx)
+}
+
+fn avatars_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    avatars_stage(window, cx)
+}
+
+fn avatars_stage(window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..4).map(person).collect();
     people[1].speaking = true;
     people[2].muted = true;
@@ -193,7 +225,42 @@ fn avatars(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage(model(people), window, cx)
 }
 
+/// Three people with no video, one talking: the speaking ring and the name pills alone.
+fn speaking(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    speaking_stage(window, cx)
+}
+
+fn speaking_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    speaking_stage(window, cx)
+}
+
+fn speaking_stage(window: &mut Window, cx: &mut App) -> AnyView {
+    let mut people: Vec<_> = (0..3).map(person).collect();
+    people[1].speaking = true;
+    stage(model(people), window, cx)
+}
+
+/// Our camera is off while the others are on: the self tile is an avatar.
+fn camera_off(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(camera_model(4, LocalShare::Off), window, cx)
+}
+
+fn camera_off_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    stage(camera_model(4, LocalShare::Off), window, cx)
+}
+
 fn muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    muted_stage(window, cx)
+}
+
+fn muted_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    muted_stage(window, cx)
+}
+
+fn muted_stage(window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(cameras(4));
     m.voice.muted = true;
     m.voice.participants[0].muted = true;
@@ -544,6 +611,15 @@ fn reconnecting(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 fn screen_share(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    screen_share_stage(window, cx)
+}
+
+fn screen_share_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    screen_share_stage(window, cx)
+}
+
+fn screen_share_stage(window: &mut Window, cx: &mut App) -> AnyView {
     let mut people = cameras(9);
     people[2].screen_share = Some(VideoTrackView {
         track_sid: "TR_screen".into(),
@@ -599,10 +675,21 @@ pub fn stories() -> Vec<Story> {
     vec![
         Story::new("voice-empty", empty),
         Story::new("voice-one", one),
+        Story::new("voice-two", two),
+        Story::new("voice-two-light", two_light),
+        Story::new("voice-four", four),
+        Story::new("voice-four-light", four_light),
         Story::new("voice-nine", nine),
+        Story::new("voice-nine-light", nine_light),
         Story::new("voice-ten", ten),
         Story::new("voice-avatars", avatars),
+        Story::new("voice-avatars-light", avatars_light),
+        Story::new("voice-speaking", speaking),
+        Story::new("voice-speaking-light", speaking_light),
+        Story::new("voice-camera-off", camera_off),
+        Story::new("voice-camera-off-light", camera_off_light),
         Story::new("voice-muted", muted),
+        Story::new("voice-muted-light", muted_light),
         Story::new("voice-deafened", deafened),
         Story::new("voice-camera-starting", camera_starting),
         Story::new("voice-camera-on", camera_on),
@@ -635,6 +722,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-self-preview-light", self_preview_light),
         Story::new("voice-reconnecting", reconnecting),
         Story::new("voice-screen-share", screen_share),
+        Story::new("voice-screen-share-light", screen_share_light),
         Story::new("voice-ptt-held", ptt_held),
         Story::new("voice-ptt-idle", ptt_idle),
         Story::new("voice-crowd", crowd),

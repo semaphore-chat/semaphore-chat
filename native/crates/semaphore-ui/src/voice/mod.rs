@@ -22,7 +22,6 @@ pub(crate) use stories::test_card;
 mod stories_w4;
 #[cfg(feature = "stories")]
 pub(crate) use stories_w4::recording_stage;
-mod theme;
 
 pub use debug::{DebugActions, voice_debug_panel};
 pub(crate) use frames::Fit;

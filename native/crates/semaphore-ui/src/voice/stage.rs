@@ -1,18 +1,27 @@
-//! The call view: a grid of tiles, or one large tile with a strip when someone shares a screen.
+//! The call view, on the design system: a grid of rounded tiles with gaps, or one large tile
+//! with a strip when someone shares a screen.
 
 use super::bar::voice_bar;
 use super::frames::{Fit, VideoFrames};
-use super::icons::{self, icon};
 use super::model::{
     QualityLevel, StageLayout, Tile, TileContent, TileDemand, VoiceController, VoiceStageModel,
     build_tiles, choose_layout, display_name, grid_columns, initial, tile_hue,
 };
 use super::soundboard::SoundboardBar;
-use super::theme::{self, alpha};
-use crate::kit::{Button, ControlSize, MediaKind, MediaTile, ToastAnchor};
+use crate::kit::{
+    Button, ControlSize, Icon, MediaKind, MediaStatus, MediaTile, Surface, SurfaceScope,
+    ToastAnchor, VideoFit, type_text,
+};
+use crate::theme::Sem;
+use crate::theme::SemTheme;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::*;
 use semaphore_core::model::{LocalShare, ParticipantView, VoiceStatus};
-use semaphore_design::lounge::{RADIUS_CARD, SPACE_SM, SPACE_XS};
+use semaphore_design::LoungeIcon;
+use semaphore_design::lounge::{
+    BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META,
+    TEXT_TITLE,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,10 +29,9 @@ use std::time::Duration;
 
 /// `isMobile` on the web.
 const NARROW_WIDTH: f32 = 768.;
-/// `GRID_TILE_MAX_WIDTH`, `GRID_TILE_MAX_HEIGHT`: a tile needn't grow past what a person needs.
-const GRID_TILE_MAX: (f32, f32) = (640., 480.);
+/// `GRID_TILE_MAX_WIDTH`: a tile needn't grow past what a person needs.
+const GRID_TILE_MAX_WIDTH: f32 = 640.;
 const STRIP_WIDTH: f32 = 200.;
-const STRIP_TILE_HEIGHT: f32 = 150.;
 const PHONE_ROW_HEIGHT: f32 = 120.;
 /// `PHONE_COMPACT_TILE_THRESHOLD` and friends: past this many on a phone, tiles stop shrinking.
 const PHONE_COMPACT_THRESHOLD: usize = 6;
@@ -31,6 +39,8 @@ const COMPACT_TILE_MIN_WIDTH: f32 = 96.;
 const COMPACT_TILE_HEIGHT: f32 = 104.;
 const COMPACT_AVATAR: f32 = 52.;
 const COMPACT_GAP: f32 = 6.;
+/// The picture's shape, as the kit's [`MediaTile`] draws it.
+const TILE_RATIO: f32 = 16. / 9.;
 /// How often the view looks for new frames. Half a vsync, so a frame waits at most that long, and
 /// it costs next to nothing when none arrived.
 const FRAME_POLL: Duration = Duration::from_millis(8);
@@ -135,220 +145,111 @@ impl VoiceStage {
         }
     }
 
+    /// One rounded kit tile: the name pill, the marks and the speaking ring are the kit's. The
+    /// wrapper keeps the click that focuses it and the right-click menu, and the rig's tile id.
     fn tile(
         &self,
         tile: &Tile,
         focused: bool,
-        narrow: bool,
+        _narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let speaking = tile.participant.speaking && !tile.is_screen();
-        let positive = theme::positive();
+        let sem = cx.sem().clone();
         let key = tile.key.clone();
-        let mut card = div()
-            .id(SharedString::from(format!("tile-{key}")))
-            .group(SharedString::from(format!("tile-{key}")))
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .rounded(theme::TILE_RADIUS)
-            .bg(theme::grey_900())
-            // Always 2px, transparent when quiet, so speaking never moves anything.
-            .border_2()
-            .border_color(if speaking {
-                positive
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let next = (this.pinned.as_deref() != Some(key.as_str())).then(|| key.clone());
-                this.set_pinned(next, cx);
-            }))
-            .on_mouse_down(MouseButton::Right, {
-                let controller = self.controller.clone();
-                let identity = tile.participant.identity.clone();
-                move |event, _, cx| {
-                    cx.stop_propagation();
-                    controller.open_participant_menu(identity.clone(), event.position);
-                }
-            });
-        if speaking {
-            card = card.shadow(vec![BoxShadow {
-                color: alpha(positive, 0.45),
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(18.),
-                spread_radius: px(0.),
-                inset: false,
-            }]);
-        }
-        match tile.track_sid() {
-            Some(sid) => {
-                let sid = sid.to_owned();
-                // Faces fill their tile. A screen keeps every pixel, and so does anyone focused.
-                let fit = if tile.is_screen() || focused {
-                    Fit::Contain
-                } else {
-                    Fit::Cover {
-                        corners: if speaking {
-                            positive
-                        } else {
-                            gpui_kit::black()
-                        },
-                    }
-                };
-                card = card
-                    .bg(gpui_kit::black())
-                    // A share on stage gets its top layer, the only one with the full frame rate.
-                    // A big camera is big enough to ask for that by size alone.
-                    .child(self.video_surface(sid, focused && tile.is_screen(), fit))
-                    .child(self.overlay(tile, narrow));
+        let kind = match tile.content {
+            TileContent::Avatar => MediaKind::Avatar,
+            TileContent::Camera(_) => MediaKind::Camera,
+            TileContent::Screen(_) => MediaKind::Screen,
+        };
+        let mut media = MediaTile::new(
+            SharedString::from(format!("tile-{key}-media")),
+            tile_label(tile),
+            kind,
+        )
+        .speaking(speaking)
+        .status(tile_marks(tile));
+        if let Some(sid) = tile.track_sid() {
+            let sid = sid.to_owned();
+            let frames = self.frames.clone();
+            let visible = self.visible.clone();
+            if focused {
+                // The tile on stage has the room: show the whole picture, not a crop.
+                media = media.fit(VideoFit::Contain);
             }
-            None => card = card.child(self.avatar_body(tile, narrow)),
+            media = media.video(move |slot| {
+                let demand_sid = sid.clone();
+                let paint_sid = sid.clone();
+                let frames = frames.clone();
+                let visible = visible.clone();
+                canvas(
+                    move |bounds, window, _| {
+                        let on_screen = window.content_mask().bounds.intersect(&bounds);
+                        if f32::from(on_screen.size.width) > 0.0
+                            && f32::from(on_screen.size.height) > 0.0
+                        {
+                            let scale = window.scale_factor();
+                            visible.borrow_mut().push(TileDemand {
+                                track_sid: demand_sid,
+                                width_px: (f32::from(bounds.size.width) * scale) as u32,
+                                height_px: (f32::from(bounds.size.height) * scale) as u32,
+                                focused,
+                            });
+                        }
+                    },
+                    move |bounds, _, window, cx| {
+                        let fit = match slot.fit {
+                            VideoFit::Contain => Fit::Contain,
+                            VideoFit::Cover => Fit::Cover {
+                                corners: slot.corners,
+                            },
+                        };
+                        frames.paint(&paint_sid, bounds, slot.radius, fit, window, cx);
+                    },
+                )
+                .absolute()
+                .size_full()
+                .into_any_element()
+            });
         }
         let quality = self.quality_of(tile);
+        let controller = self.controller.clone();
+        let identity = tile.participant.identity.clone();
+        let click_key = key.clone();
+        let mut card = div()
+            .id(SharedString::from(format!("tile-{key}")))
+            .test_support()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let next =
+                    (this.pinned.as_deref() != Some(click_key.as_str())).then(|| click_key.clone());
+                this.set_pinned(next, cx);
+            }))
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                controller.open_participant_menu(identity.clone(), event.position);
+            })
+            .child(media);
         if quality.is_trouble() {
             card = card.child(
                 div()
                     .absolute()
-                    .top(px(8.))
-                    .right(px(8.))
-                    .p(px(4.))
-                    .rounded(px(4.))
-                    .bg(alpha(gpui_kit::black(), 0.6))
-                    .child(quality_bars(quality)),
+                    .top(px(SPACE_SM))
+                    .left(px(SPACE_SM))
+                    .p(px(SPACE_XS))
+                    .rounded(px(RADIUS_SM))
+                    .bg(sem.role.surface)
+                    .child(quality_bars(quality, &sem)),
             );
         }
-        // Found by id in rigs (`right-click tile-…`).
-        card.test_support()
-    }
-
-    /// Draws frames, and reports whether this tile is really on screen and how big.
-    fn video_surface(&self, track_sid: String, top_layer: bool, fit: Fit) -> impl IntoElement {
-        let frames = self.frames.clone();
-        let visible = self.visible.clone();
-        let sid = track_sid.clone();
-        canvas(
-            move |bounds, window, _| {
-                let on_screen = window.content_mask().bounds.intersect(&bounds);
-                if f32::from(on_screen.size.width) > 0.0 && f32::from(on_screen.size.height) > 0.0 {
-                    let scale = window.scale_factor();
-                    visible.borrow_mut().push(TileDemand {
-                        track_sid: sid,
-                        width_px: (f32::from(bounds.size.width) * scale) as u32,
-                        height_px: (f32::from(bounds.size.height) * scale) as u32,
-                        focused: top_layer,
-                    });
-                }
-            },
-            move |bounds, _, window, cx| {
-                frames.paint(
-                    &track_sid,
-                    bounds,
-                    theme::TILE_RADIUS - px(2.),
-                    fit,
-                    window,
-                    cx,
-                );
-            },
-        )
-        .absolute()
-        .size_full()
-    }
-
-    /// Name and the unusual states. Hover only, unless on touch where nothing ever hovers.
-    fn overlay(&self, tile: &Tile, narrow: bool) -> impl IntoElement {
-        let always = narrow || self.model.always_show_overlays;
-        let name = tile_label(tile);
-        let group = SharedString::from(format!("tile-{}", tile.key));
-        let mut strip = div()
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .p(px(8.))
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(alpha(gpui_kit::black(), 0.), 0.),
-                linear_color_stop(alpha(gpui_kit::black(), 0.7), 1.),
-            ))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::white())
-                    .min_w_0()
-                    .truncate()
-                    .child(name),
-            )
-            .children(status_badges(tile, 16.));
-        if !always {
-            strip = strip
-                .invisible()
-                .group_hover(group, |style| style.visible());
-        }
-        strip
-    }
-
-    fn avatar_body(&self, tile: &Tile, narrow: bool) -> impl IntoElement {
-        let hue = tile_hue(&tile.participant.identity) / 360.;
-        let tint = hsla(hue, 0.65, 0.45, 1.0);
-        let name = tile_label(tile);
-        let speaking = tile.participant.speaking;
-        let size = if narrow { 64. } else { 96. };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(if narrow { 6. } else { 12. }))
-            .px(px(8.))
-            // The web's radial tint, at its mean. GPUI only has linear gradients.
-            .bg(alpha(tint, 0.2))
-            .child(
-                div()
-                    .size(px(size))
-                    .min_w(px(28.))
-                    .min_h(px(28.))
-                    .flex_shrink(1.)
-                    .rounded_full()
-                    .bg(tint)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_3()
-                    .border_color(if speaking {
-                        theme::positive()
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .text_color(theme::white())
-                    .text_size(px(size * 0.42))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(initial(display_name(&tile.participant))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .max_w_full()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::grey_100())
-                            .min_w_0()
-                            .truncate()
-                            .child(name),
-                    )
-                    .children(status_badges(tile, 16.)),
-            )
+        card
     }
 
     fn grid(
@@ -359,19 +260,28 @@ impl VoiceStage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let columns = grid_columns(tiles.len(), narrow, portrait);
-        let rows = tiles.len().div_ceil(columns);
         let capped = !narrow && !tiles.iter().any(Tile::is_screen);
-        let mut grid = div().size_full().flex().flex_wrap().overflow_hidden();
+        let mut grid = div()
+            .id("voice-grid")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            // Room for the speaking ring at the grid's edge, which a scroll box would clip.
+            .p(px(SPACE_XS));
         if capped {
             grid = grid.justify_center().content_center();
         }
         for tile in tiles {
             let mut slot = div()
                 .w(relative(1. / columns as f32))
-                .h(relative(1. / rows as f32))
-                .p(px(4.));
+                .aspect_ratio(TILE_RATIO)
+                .p(px(SPACE_XS))
+                .flex()
+                .items_center()
+                .justify_center();
             if capped {
-                slot = slot.max_w(px(GRID_TILE_MAX.0)).max_h(px(GRID_TILE_MAX.1));
+                slot = slot.max_w(px(GRID_TILE_MAX_WIDTH));
             }
             grid = grid.child(slot.child(self.tile(tile, false, narrow, cx)));
         }
@@ -383,6 +293,7 @@ impl VoiceStage {
     fn compact_grid(&self, tiles: &[Tile], width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let columns =
             (((width + COMPACT_GAP) / (COMPACT_TILE_MIN_WIDTH + COMPACT_GAP)) as usize).max(1);
+        let sem = cx.sem().clone();
         let mut grid = div()
             .id("voice-compact")
             .size_full()
@@ -394,7 +305,7 @@ impl VoiceStage {
             grid = grid.child(if tile.track_sid().is_some() {
                 div()
                     .w_full()
-                    .h(px(width * 9. / 16.))
+                    .aspect_ratio(TILE_RATIO)
                     .flex_shrink_0()
                     .p(px(COMPACT_GAP / 2.))
                     .child(self.tile(tile, false, true, cx))
@@ -405,7 +316,7 @@ impl VoiceStage {
                     .h(px(COMPACT_TILE_HEIGHT + COMPACT_GAP))
                     .flex_shrink_0()
                     .p(px(COMPACT_GAP / 2.))
-                    .child(compact_avatar(tile))
+                    .child(compact_avatar(tile, &sem))
                     .into_any_element()
             });
         }
@@ -434,15 +345,17 @@ impl VoiceStage {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .gap_y(px(8.))
+                .gap_y(px(SPACE_SM))
+                .px(px(SPACE_XS))
         } else {
             strip
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .gap(px(8.))
+                .gap(px(SPACE_SM))
                 .w(px(STRIP_WIDTH))
                 .h_full()
+                .px(px(SPACE_XS))
         };
         for tile in &others {
             let slot = if stacked {
@@ -451,25 +364,58 @@ impl VoiceStage {
                     .w(relative(0.5))
                     .h(px(PHONE_ROW_HEIGHT))
                     .flex_shrink_0()
-                    .px(px(4.))
+                    .px(px(SPACE_XS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
             } else {
-                div().w_full().h(px(STRIP_TILE_HEIGHT)).flex_shrink_0()
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
             };
             strip = strip.child(slot.child(self.tile(tile, false, narrow, cx)));
         }
         let main_tile = focused
             .first()
-            .map(|tile| self.tile(tile, true, narrow, cx));
-        let mut stage = div().size_full().flex().gap(px(8.)).overflow_hidden();
+            .map(|tile| self.tile(tile, true, narrow, cx).into_any_element());
+        // The web's stage is a size container: the focused picture takes the biggest 16:9 box
+        // that fits either way. GPUI has no container queries, so the wrapper measures it.
+        let main = container_query(move |room, _, _| {
+            let width = (f32::from(room.width) - 2. * SPACE_XS)
+                .min(((f32::from(room.height) - 2. * SPACE_XS) * TILE_RATIO).max(0.))
+                .max(0.);
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(width))
+                        .h(px(width / TILE_RATIO))
+                        .children(main_tile),
+                )
+        });
+        let mut stage = div()
+            .size_full()
+            .flex()
+            .gap(px(SPACE_SM))
+            .overflow_hidden()
+            .p(px(SPACE_XS));
         if stacked {
             stage = stage.flex_col();
         }
         let main_box = if stacked {
-            div().w_full().h(relative(0.4)).flex_shrink_0()
+            // The share's own shape, so the strip gets the rest instead of leaving a gap under
+            // the picture.
+            div().w_full().aspect_ratio(TILE_RATIO).flex_shrink_0()
         } else {
             div().flex_1().min_w_0().h_full()
         };
-        stage = stage.children(main_tile.map(|tile| main_box.child(tile)));
+        stage = stage.child(main_box.child(main));
         if !others.is_empty() {
             stage = stage.child(strip);
         }
@@ -477,15 +423,16 @@ impl VoiceStage {
     }
 
     fn solo(&self, tile: Option<&Tile>, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let sem = cx.sem().clone();
         let title = if self.model.is_dm {
             "Waiting for others to join\u{2026}"
         } else {
             "You're the only one here"
         };
-        let (w, h, inset) = if narrow {
-            (128., 96., 8.)
+        let (w, inset) = if narrow {
+            (128., SPACE_SM)
         } else {
-            (240., 150., 16.)
+            (240., SPACE_MD)
         };
         div()
             .relative()
@@ -498,28 +445,27 @@ impl VoiceStage {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(if narrow { 8. } else { 12. }))
-                    .px(px(16.))
+                    .gap(px(if narrow { SPACE_SM } else { SPACE_MD }))
+                    .px(px(SPACE_MD))
                     .child(
-                        div()
+                        type_text(TEXT_TITLE, title)
                             .text_size(px(if narrow { 20. } else { 24. }))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::grey_100())
                             .text_center()
-                            .child(title),
+                            .text_color(sem.role.text),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .text_color(theme::grey_400())
-                            .child(icon(icons::VOLUME_UP, px(20.), theme::grey_400()))
+                            .gap(px(SPACE_XS))
+                            .text_color(sem.role.text_secondary)
                             .child(
-                                div()
-                                    .text_sm()
-                                    .truncate()
-                                    .child(self.model.channel_name.clone()),
+                                Icon::lounge(LoungeIcon::Volume2)
+                                    .size(ICON_MD)
+                                    .color(sem.role.text_secondary),
+                            )
+                            .child(
+                                type_text(TEXT_META, self.model.channel_name.clone()).truncate(),
                             ),
                     ),
             )
@@ -529,8 +475,6 @@ impl VoiceStage {
                     .right(px(inset))
                     .bottom(px(inset))
                     .w(px(w))
-                    .h(px(h))
-                    .rounded(px(4.))
                     .child(self.tile(tile, false, true, cx))
             }))
     }
@@ -559,7 +503,7 @@ impl VoiceStage {
             .gap(px(SPACE_XS))
             .child(
                 MediaTile::new("voice-self-share-tile", "Your screen", MediaKind::Screen).video(
-                    move |_slot| {
+                    move |slot| {
                         let frames = frames.clone();
                         let visible = visible.clone();
                         let demand_sid = sid.clone();
@@ -579,14 +523,7 @@ impl VoiceStage {
                                 }
                             },
                             move |bounds, _, window, cx| {
-                                frames.paint(
-                                    &sid,
-                                    bounds,
-                                    px(RADIUS_CARD) - px(2.),
-                                    Fit::Contain,
-                                    window,
-                                    cx,
-                                );
+                                frames.paint(&sid, bounds, slot.radius, Fit::Contain, window, cx);
                             },
                         )
                         .absolute()
@@ -605,7 +542,7 @@ impl VoiceStage {
             .into_any_element()
     }
 
-    fn empty(&self) -> impl IntoElement {
+    fn empty(&self, sem: &Sem) -> impl IntoElement {
         let text = match self.model.voice.status {
             VoiceStatus::Connecting => "Connecting\u{2026}",
             VoiceStatus::Reconnecting => "Reconnecting\u{2026}",
@@ -617,12 +554,12 @@ impl VoiceStage {
             .flex()
             .items_center()
             .justify_center()
-            .text_color(theme::text_secondary())
+            .text_color(sem.role.text_secondary)
             .child(text)
     }
 }
 
-fn compact_avatar(tile: &Tile) -> impl IntoElement {
+fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
     let tint = hsla(tile_hue(&tile.participant.identity) / 360., 0.65, 0.45, 1.0);
     let speaking = tile.participant.speaking;
     // Room for one: server-muted (red) over deafened over muted, as the web's `pickCompactBadge`.
@@ -639,14 +576,14 @@ fn compact_avatar(tile: &Tile) -> impl IntoElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(6.))
-        .px(px(6.))
+        .gap(px(SPACE_XS))
+        .px(px(SPACE_XS))
         .overflow_hidden()
-        .rounded(theme::TILE_RADIUS)
-        .bg(theme::grey_900())
+        .rounded(px(RADIUS_CARD))
+        .bg(sem.role.fill)
         .border_2()
         .border_color(if speaking {
-            theme::positive()
+            sem.role.positive
         } else {
             gpui_kit::transparent_black()
         })
@@ -660,28 +597,32 @@ fn compact_avatar(tile: &Tile) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(theme::white())
+                .text_color(sem.role.text)
                 .text_size(px(COMPACT_AVATAR * 0.42))
                 .font_weight(FontWeight::MEDIUM)
                 .child(initial(display_name(&tile.participant)))
                 .children(badge.map(|badge| {
                     div()
                         .absolute()
-                        .right(px(-4.))
-                        .bottom(px(-4.))
+                        .right(px(-SPACE_XS))
+                        .bottom(px(-SPACE_XS))
                         .size(px(20.))
                         .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
                         .bg(if badge.danger {
-                            theme::error_main()
+                            sem.role.danger
                         } else {
-                            rgb(0x616161).into()
+                            sem.role.surface
                         })
-                        .border_2()
-                        .border_color(theme::grey_900())
-                        .child(icon(badge.icon(), px(12.), theme::white()))
+                        .border(px(BORDER_HAIRLINE))
+                        .border_color(sem.role.hairline)
+                        .child(Icon::lounge(badge.icon()).size(12.).color(if badge.danger {
+                            sem.role.on_danger
+                        } else {
+                            sem.role.text
+                        }))
                 })),
         )
         .child(
@@ -690,13 +631,16 @@ fn compact_avatar(tile: &Tile) -> impl IntoElement {
                 .text_xs()
                 .text_center()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::grey_100())
+                .text_color(sem.role.text)
                 .truncate()
                 .child(tile_label(tile)),
         );
     if speaking {
         card = card.shadow(vec![BoxShadow {
-            color: alpha(theme::positive(), 0.45),
+            color: Hsla {
+                a: 0.45,
+                ..sem.role.positive
+            },
             offset: point(px(0.), px(0.)),
             blur_radius: px(12.),
             spread_radius: px(0.),
@@ -736,10 +680,10 @@ pub struct VoiceBadge {
 }
 
 impl VoiceBadge {
-    pub(super) fn icon(self) -> icons::VoiceIcon {
+    pub(super) fn icon(self) -> LoungeIcon {
         match self.kind {
-            VoiceBadgeKind::Deafened => icons::HEADSET_OFF,
-            VoiceBadgeKind::Muted | VoiceBadgeKind::ServerMuted => icons::MIC_OFF,
+            VoiceBadgeKind::Deafened => LoungeIcon::HeadphoneOff,
+            VoiceBadgeKind::Muted | VoiceBadgeKind::ServerMuted => LoungeIcon::MicOff,
         }
     }
 }
@@ -769,33 +713,23 @@ pub fn voice_badges(participant: &ParticipantView) -> Vec<VoiceBadge> {
     badges
 }
 
-/// Only the out-of-the-ordinary: muted (grey), server-muted (red), deafened.
-fn status_badges(tile: &Tile, size: f32) -> Vec<AnyElement> {
+/// The marks a tile draws in its corner: the badges it carries, as the kit's tile names them.
+fn tile_marks(tile: &Tile) -> Vec<MediaStatus> {
     voice_badges(&tile.participant)
         .into_iter()
-        .map(|badge| {
-            div()
-                .flex_shrink_0()
-                .child(icon(
-                    badge.icon(),
-                    px(size),
-                    if badge.danger {
-                        theme::error_main()
-                    } else {
-                        theme::grey_400()
-                    },
-                ))
-                .into_any_element()
+        .map(|badge| match badge.kind {
+            VoiceBadgeKind::Deafened => MediaStatus::Deafened,
+            VoiceBadgeKind::Muted | VoiceBadgeKind::ServerMuted => MediaStatus::Muted,
         })
         .collect()
 }
 
-pub(super) fn quality_bars(quality: QualityLevel) -> impl IntoElement {
+pub(super) fn quality_bars(quality: QualityLevel, sem: &Sem) -> impl IntoElement {
     let lit = match quality {
-        QualityLevel::Excellent | QualityLevel::Good => theme::positive(),
-        QualityLevel::Poor => theme::warning(),
-        QualityLevel::Lost => theme::error_main(),
-        QualityLevel::Unknown => theme::text_disabled(),
+        QualityLevel::Excellent | QualityLevel::Good => sem.role.positive,
+        QualityLevel::Poor => sem.role.warning,
+        QualityLevel::Lost => sem.role.danger,
+        QualityLevel::Unknown => sem.role.text_dim,
     };
     div()
         .flex()
@@ -810,7 +744,7 @@ pub(super) fn quality_bars(quality: QualityLevel) -> impl IntoElement {
                 .bg(if index < quality.bars() {
                     lit
                 } else {
-                    theme::disabled_background()
+                    sem.role.hairline
                 })
         }))
 }
@@ -818,6 +752,7 @@ pub(super) fn quality_bars(quality: QualityLevel) -> impl IntoElement {
 impl Render for VoiceStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.visible.borrow_mut().clear();
+        let sem = cx.sem().clone();
         let viewport = window.viewport_size();
         let narrow = f32::from(viewport.width) < NARROW_WIDTH;
         let portrait = viewport.height > viewport.width;
@@ -833,7 +768,7 @@ impl Render for VoiceStage {
         }
         let layout = choose_layout(&tiles, self.pinned.as_deref());
         let body = match layout {
-            StageLayout::Empty => self.empty().into_any_element(),
+            StageLayout::Empty => self.empty(&sem).into_any_element(),
             StageLayout::Solo => self.solo(tiles.first(), narrow, cx).into_any_element(),
             StageLayout::Grid if narrow && tiles.len() > PHONE_COMPACT_THRESHOLD => self
                 .compact_grid(&tiles, f32::from(viewport.width) - 8., cx)
@@ -854,18 +789,18 @@ impl Render for VoiceStage {
             self.model.voice.status,
             VoiceStatus::Connected | VoiceStatus::Reconnecting
         );
-        div()
+        let content = div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::page())
+            .bg(sem.role.surface)
             .child(
                 // Toasts sit at the foot of the tiles, above the bar (its Capture and Leave).
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .p(px(if narrow { 4. } else { 8. }))
+                    .p(px(if narrow { SPACE_XS } else { SPACE_SM }))
                     .child(body)
                     .children(preview)
                     .child(ToastAnchor::new()),
@@ -895,7 +830,8 @@ impl Render for VoiceStage {
                 )
                 .absolute()
                 .size_0(),
-            )
+            );
+        SurfaceScope::new(Surface::Surface, content)
     }
 }
 
@@ -927,5 +863,27 @@ mod badge_tests {
         assert!(badges[0].danger);
         assert_eq!(badges[0].label, "Muted by a moderator");
         assert!(voice_badges(&ParticipantView::default()).is_empty());
+    }
+
+    #[test]
+    fn a_tile_shows_the_marks_its_person_carries() {
+        let tile = Tile {
+            key: "a-avatar".into(),
+            participant: ParticipantView {
+                muted: true,
+                deafened: true,
+                ..ParticipantView::default()
+            },
+            content: TileContent::Avatar,
+        };
+        assert_eq!(
+            tile_marks(&tile),
+            vec![MediaStatus::Muted, MediaStatus::Deafened]
+        );
+        let quiet = Tile {
+            participant: ParticipantView::default(),
+            ..tile
+        };
+        assert!(tile_marks(&quiet).is_empty());
     }
 }
