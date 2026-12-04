@@ -21,7 +21,7 @@ use semaphore_design::lounge::{
     STATE_HOVER, STATE_HOVER_ON_FILL, STATE_PRESSED, STATE_PRESSED_ON_FILL, TEXT_BODY,
     TEXT_BODY_STRONG, TEXT_META, TEXT_TAG,
 };
-use semaphore_design::{Icon as IconName, LoungeIcon, Palette};
+use semaphore_design::{LoungeIcon, Palette};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -92,7 +92,7 @@ pub struct Button {
     label: SharedString,
     variant: ButtonVariant,
     size: ControlSize,
-    start_icon: Option<IconName>,
+    start_icon: Option<LoungeIcon>,
     full_width: bool,
     disabled: bool,
     loading: bool,
@@ -168,7 +168,7 @@ impl Button {
         self
     }
 
-    pub fn start_icon(mut self, icon: IconName) -> Self {
+    pub fn start_icon(mut self, icon: LoungeIcon) -> Self {
         self.start_icon = Some(icon);
         self
     }
@@ -407,7 +407,7 @@ pub fn icon_size(size: ControlSize) -> f32 {
 pub struct IconButton {
     id: ElementId,
     focus: Option<FocusHandle>,
-    icon: IconName,
+    icon: LoungeIcon,
     label: SharedString,
     size: ControlSize,
     variant: IconButtonVariant,
@@ -420,14 +420,13 @@ pub struct IconButton {
     tab_stop: Option<bool>,
     on_click: Option<ClickHandler>,
     on_unavailable_press: Option<ClickHandler>,
-    lounge: Option<LoungeIcon>,
     badge: Option<(u32, SharedString)>,
     current: bool,
     danger_when_hot: bool,
 }
 
 impl IconButton {
-    pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, icon: LoungeIcon, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             focus: None,
@@ -444,7 +443,6 @@ impl IconButton {
             tab_stop: None,
             on_click: None,
             on_unavailable_press: None,
-            lounge: None,
             badge: None,
             current: false,
             danger_when_hot: false,
@@ -455,12 +453,6 @@ impl IconButton {
     /// rest, the danger colour only while hovered or focused, as the web's quiet danger.
     pub fn danger_when_hot(mut self) -> Self {
         self.danger_when_hot = true;
-        self
-    }
-
-    /// Draws a Lounge glyph in place of `icon` (the web kit's lucide names: Inbox, LayoutGrid).
-    pub fn lounge_icon(mut self, icon: LoungeIcon) -> Self {
-        self.lounge = Some(icon);
         self
     }
 
@@ -475,10 +467,10 @@ impl IconButton {
         self.current
     }
 
-    /// The Lounge glyph drawn in place of the icon, if any.
+    /// The glyph the button draws.
     #[cfg(test)]
-    pub(crate) fn lounge_glyph(&self) -> Option<LoungeIcon> {
-        self.lounge
+    pub(crate) fn glyph(&self) -> LoungeIcon {
+        self.icon
     }
 
     /// The visible-less label, the button's name before its state.
@@ -668,10 +660,7 @@ impl RenderOnce for IconButton {
                     ),
             );
         }
-        let glyph = match self.lounge {
-            Some(lounge) => Icon::lounge(lounge),
-            None => Icon::new(self.icon),
-        };
+        let glyph = Icon::new(self.icon);
         if state.busy {
             button.child(
                 Spinner::new("icon-button-spinner")
@@ -1160,7 +1149,7 @@ impl RenderOnce for Checkbox {
             .when(!self.disabled, |mark| {
                 mark.group_hover(group.clone(), move |style| style.bg(hover))
             })
-            .children(tick.map(|tick| Icon::lounge(tick).size(ICON_XS).color(c(paint.ink))));
+            .children(tick.map(|tick| Icon::new(tick).size(ICON_XS).color(c(paint.ink))));
         element
             .child(mark_slot(mark, ring, RADIUS_SM, &p))
             .when(!self.label_hidden, |row| {

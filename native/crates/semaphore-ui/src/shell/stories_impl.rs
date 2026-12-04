@@ -140,7 +140,7 @@ fn home_card(props: &ContentProps, sem: &crate::theme::Sem) -> impl IntoElement 
                             .gap(spacing(1.))
                             .px(spacing(3.))
                             .py(spacing(4.))
-                            .child(Icon::new(IconName::Groups).size(32.).color(primary))
+                            .child(Icon::new(LoungeIcon::LayoutGrid).size(32.).color(primary))
                             .child(
                                 text(Variant::Body1, "You're not in any communities yet")
                                     .text_size(px(20.))
@@ -159,7 +159,7 @@ fn home_card(props: &ContentProps, sem: &crate::theme::Sem) -> impl IntoElement 
                                     KitButton::new("home-message-someone", "Message someone")
                                         .soft()
                                         .size(ButtonSize::Lg)
-                                        .start_icon(IconName::ChatBubbleOutline),
+                                        .start_icon(LoungeIcon::MessageSquare),
                                 ),
                             ),
                     ),

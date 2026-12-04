@@ -264,7 +264,7 @@ impl RenderOnce for CallSurface {
                     }
                 };
                 ListRow::new(SharedString::from(format!("call-offer-{}", tile.id)), words)
-                    .leading(Icon::lounge(icon).color(sem.role.text_secondary))
+                    .leading(Icon::new(icon).color(sem.role.text_secondary))
                     .trailing(
                         Button::new(SharedString::from(format!("call-watch-{index}")), "Watch")
                             .accessibility_label(format!("Watch {}", tile_label(tile)))
@@ -284,7 +284,7 @@ impl RenderOnce for CallSurface {
         let own = self.sharing_screen.then(|| {
             let stop = self.actions.stop_sharing.clone();
             ListRow::new("call-own-share", "You're sharing your screen")
-                .leading(Icon::lounge(LoungeIcon::ScreenShare).color(sem.role.accent))
+                .leading(Icon::new(LoungeIcon::ScreenShare).color(sem.role.accent))
                 .trailing(
                     Button::new("call-stop-sharing", "Stop sharing")
                         .danger()

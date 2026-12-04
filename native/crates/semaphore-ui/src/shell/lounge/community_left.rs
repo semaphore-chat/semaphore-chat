@@ -12,8 +12,8 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
-use semaphore_design::{Icon as I, LoungeIcon};
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------------------------
@@ -161,10 +161,9 @@ impl RenderOnce for CommunityHeader {
             let toggle = self.on_menu.clone();
             let button = IconButton::new(
                 "community-menu",
-                I::ExpandMore,
+                LoungeIcon::ChevronDown,
                 format!("{name}, community menu"),
             )
-            .lounge_icon(LoungeIcon::ChevronDown)
             .variant(IconButtonVariant::Soft)
             .size(ControlSize::Sm)
             .selected(self.menu_open)
@@ -189,7 +188,7 @@ impl RenderOnce for CommunityHeader {
                                 }
                             },
                         )
-                        .icon(I::Settings),
+                        .icon(LoungeIcon::Settings),
                     );
                 }
                 if self.can_create_channel {
@@ -199,7 +198,7 @@ impl RenderOnce for CommunityHeader {
                                 create(window, cx);
                             }
                         })
-                        .icon(I::Add),
+                        .icon(LoungeIcon::Plus),
                     );
                 }
                 let menu = Menu::new(format!("{name} menu"), items)
@@ -369,7 +368,7 @@ impl RenderOnce for ChannelSection {
                 .size(RowSize::Sm)
                 .selected(selected)
                 .unread(!selected && channel.unread)
-                .leading(Icon::lounge(icon))
+                .leading(Icon::new(icon))
                 .busy(self.busy.as_deref() == Some(channel.id.as_str()))
                 .on_click(move |window, cx| {
                     if let Some(open) = &open {

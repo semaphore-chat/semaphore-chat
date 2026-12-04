@@ -24,7 +24,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{CAMERA_TEST_TRACK_SID, LoadState, ShareResolution};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use std::sync::Arc;
 
@@ -448,7 +448,7 @@ impl Render for VoiceVideoSettings {
         let sem = cx.sem().clone();
         let refresh = icon_button(
             "voice-refresh-devices",
-            DesignIcon::Refresh,
+            LoungeIcon::RefreshCw,
             "Refresh devices",
             false,
             sem.role.text_secondary,
@@ -544,7 +544,7 @@ impl VoiceVideoSettings {
             .border_color(sem.role.hairline)
             .bg(ground)
             .text_color(ink)
-            .child(design_icon(DesignIcon::Keyboard, 20., ink))
+            .child(design_icon(LoungeIcon::Keyboard, 20., ink))
             .child(text(Variant::Body2, shown).font_weight(FontWeight(500.)));
         let change = Button::new(
             "voice-ptt-change",
@@ -684,7 +684,7 @@ impl VoiceVideoSettings {
         let test_sound = Button::new("voice-test-sound", "Play test sound")
             .soft()
             .size(ButtonSize::Sm)
-            .start_icon(DesignIcon::PlayArrow)
+            .start_icon(LoungeIcon::Play)
             .disabled(ready && self.devices.outputs.is_empty())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(VoiceSettingsEvent::PlayTestSound)));
         div()
@@ -736,9 +736,9 @@ impl VoiceVideoSettings {
         .soft()
         .size(ButtonSize::Sm)
         .start_icon(if active {
-            DesignIcon::VideocamOff
+            LoungeIcon::VideoOff
         } else {
-            DesignIcon::Videocam
+            LoungeIcon::Video
         })
         .disabled(!active && (loading || no_camera || blocked))
         .on_click(cx.listener(move |_, _, _, cx| {
@@ -751,7 +751,7 @@ impl VoiceVideoSettings {
         let surface = if blocked {
             self.camera_test_note(
                 "voice-camera-test-blocked",
-                DesignIcon::VideocamOff,
+                LoungeIcon::VideoOff,
                 "The call is using your camera.",
                 Some("Turn your camera off in the call to test it here."),
                 cx,
@@ -773,7 +773,7 @@ impl VoiceVideoSettings {
         } else if no_camera {
             self.camera_test_note(
                 "voice-camera-test-no-camera",
-                DesignIcon::VideocamOff,
+                LoungeIcon::VideoOff,
                 "No camera found.",
                 Some("Connect a camera, then refresh the list."),
                 cx,
@@ -782,7 +782,7 @@ impl VoiceVideoSettings {
             match &self.camera_test {
                 CameraTestState::Idle => self.camera_test_note(
                     "voice-camera-test-idle",
-                    DesignIcon::Videocam,
+                    LoungeIcon::Video,
                     "Click \"Test camera\" to preview your camera",
                     None,
                     cx,
@@ -835,7 +835,7 @@ impl VoiceVideoSettings {
     fn camera_test_note(
         &self,
         id: &'static str,
-        icon: DesignIcon,
+        icon: LoungeIcon,
         title: impl Into<SharedString>,
         hint: Option<&'static str>,
         cx: &mut Context<Self>,
@@ -876,7 +876,7 @@ impl VoiceVideoSettings {
         let Some(frames) = self.frames.clone() else {
             return self.camera_test_note(
                 "voice-camera-test-no-surface",
-                DesignIcon::VideocamOff,
+                LoungeIcon::VideoOff,
                 "This window can't show the camera preview.",
                 None,
                 cx,
@@ -918,9 +918,9 @@ impl VoiceVideoSettings {
             .soft()
             .size(ButtonSize::Sm)
             .start_icon(if testing {
-                DesignIcon::MicOff
+                LoungeIcon::MicOff
             } else {
-                DesignIcon::Mic
+                LoungeIcon::Mic
             })
             .disabled(no_mic && !testing)
             .on_click(cx.listener(move |_, _, _, cx| {

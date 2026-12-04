@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{IncomingCallView, VoiceRoom, VoiceStatus, VoiceView};
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::time::Duration;
 
 /// What the banner shows besides the call itself.
@@ -48,7 +48,7 @@ pub fn incoming_subtitle(call: &IncomingCallView, is_group: bool) -> String {
 
 fn round_action(
     id: &'static str,
-    glyph: IconName,
+    glyph: LoungeIcon,
     label: &'static str,
     fill: Hsla,
     size: f32,
@@ -157,7 +157,7 @@ pub fn incoming_call_banner(
                 .gap(px(8.))
                 .child(round_action(
                     "incoming-accept",
-                    IconName::Phone,
+                    LoungeIcon::Phone,
                     "Accept call",
                     success,
                     size,
@@ -166,7 +166,7 @@ pub fn incoming_call_banner(
                 ))
                 .child(round_action(
                     "incoming-decline",
-                    IconName::CallEnd,
+                    LoungeIcon::PhoneOff,
                     "Decline call",
                     sem.role.danger,
                     size,
@@ -236,7 +236,7 @@ pub struct DmCallActions {
 
 fn call_button(
     id: &'static str,
-    glyph: IconName,
+    glyph: LoungeIcon,
     label: &'static str,
     state: DmCallState,
     on_click: Action,
@@ -315,7 +315,7 @@ pub fn dm_call_controls(
             .rounded_full()
             .bg(success)
             .text_color(ink)
-            .child(Icon::new(IconName::Phone).size(16.).color(ink))
+            .child(Icon::new(LoungeIcon::Phone).size(16.).color(ink))
             .child(text(Variant::Body2, "In Call").font_weight(FontWeight::MEDIUM))
             .into_any_element();
     }
@@ -325,7 +325,7 @@ pub fn dm_call_controls(
         .gap(px(4.))
         .child(call_button(
             "dm-call-voice",
-            IconName::Phone,
+            LoungeIcon::Phone,
             "Start voice call",
             state,
             actions.on_voice,
@@ -333,7 +333,7 @@ pub fn dm_call_controls(
         ))
         .child(call_button(
             "dm-call-video",
-            IconName::Videocam,
+            LoungeIcon::Video,
             "Start video call",
             state,
             actions.on_video,

@@ -912,7 +912,7 @@ fn fake_player(id: &'static str, rgb: u32) -> impl FnOnce(PlayerSlot) -> AnyElem
                     .bg(hsla(0., 0., 0., 0.45))
                     .rounded(px(RADIUS_FULL))
                     .m(px(SPACE_XS))
-                    .child(Icon::lounge(LoungeIcon::Play).size(t::ICON_SM).color(ink))
+                    .child(Icon::new(LoungeIcon::Play).size(t::ICON_SM).color(ink))
                     .child(
                         div()
                             .flex_1()

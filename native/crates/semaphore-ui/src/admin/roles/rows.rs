@@ -17,7 +17,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{InstanceRoleRow, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// Why the edit action is off, or `None` when it can be pressed.
 fn edit_block(page: &InstanceRolesPage, role: &InstanceRoleRow) -> Option<String> {
@@ -171,7 +171,7 @@ impl InstanceRolesPage {
         } else {
             crate::community_settings::common::action_icon(
                 format!("admin-role-delete-{id}"),
-                DesignIcon::DeleteOutline,
+                LoungeIcon::Trash2,
                 format!("Delete {}", role.name),
                 delete_block(self, role),
                 false,
@@ -185,7 +185,7 @@ impl InstanceRolesPage {
             .items_center()
             .child(crate::community_settings::common::action_icon(
                 format!("admin-role-users-{id}"),
-                DesignIcon::People,
+                LoungeIcon::Users,
                 format!("View users of {}", role.name),
                 None,
                 false,
@@ -194,7 +194,7 @@ impl InstanceRolesPage {
             ))
             .child(crate::community_settings::common::action_icon(
                 format!("admin-role-edit-{id}"),
-                DesignIcon::Edit,
+                LoungeIcon::Pencil,
                 format!("Edit {}", role.name),
                 edit_block(self, role),
                 false,

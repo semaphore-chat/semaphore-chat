@@ -34,12 +34,12 @@ use semaphore_core::links::check_link;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, GifEmbed, LinkPreviewView, MessageRow, ReactionUsers, SendState,
 };
+use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
 use semaphore_design::lounge::{
     CONTROL_SM, ICON_XS, RADIUS_MD, RADIUS_SM, SPACE_2XS, SPACE_SM, SPACE_XS, STATE_HOVER,
     TEXT_BODY, TEXT_BODY_STRONG, TEXT_SMALL,
 };
-use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -944,7 +944,7 @@ fn render_seen(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Option<AnyEle
             .text_color(sem.role.text_secondary)
             .on_hover(move |hovered, _, cx| hover_shared.hover_seen(*hovered, cx))
             .child(
-                Icon::lounge(LoungeIcon::Eye)
+                Icon::new(LoungeIcon::Eye)
                     .size(ICON_XS)
                     .color(sem.role.text_secondary),
             )
@@ -1236,7 +1236,7 @@ fn render_thread_footer(shared: &Rc<Shared>, row: &MessageRow, cx: &mut App) -> 
         KitButton::new(("thread", row.seq as u64), label.clone())
             .text()
             .size(ControlSize::Sm)
-            .start_icon(IconName::Forum)
+            .start_icon(LoungeIcon::MessagesSquare)
             .accessibility_label(format!("{label}, open the thread"))
             .track_focus(&focus)
             .on_click(move |_, _, cx| {

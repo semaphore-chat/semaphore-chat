@@ -651,4 +651,420 @@ object Icons {
             ),
         )
     }
+    val ArrowUp: ImageVector by lazy {
+        strokeIcon(
+            name = "ArrowUp",
+            paths = listOf(
+                "m 5 12 7 -7 7 7",
+                "M 12 19 V 5",
+            ),
+        )
+    }
+    val ArrowDown: ImageVector by lazy {
+        strokeIcon(
+            name = "ArrowDown",
+            paths = listOf(
+                "M 12 5 v 14",
+                "m 19 12 -7 7 -7 -7",
+            ),
+        )
+    }
+    val Ban: ImageVector by lazy {
+        strokeIcon(
+            name = "Ban",
+            paths = listOf(
+                "M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 Z",
+                "M 4.929 4.929 19.07 19.071",
+            ),
+        )
+    }
+    val CircleX: ImageVector by lazy {
+        strokeIcon(
+            name = "CircleX",
+            paths = listOf(
+                "M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 Z",
+                "m 15 9 -6 6",
+                "m 9 9 6 6",
+            ),
+        )
+    }
+    val MessagesSquare: ImageVector by lazy {
+        strokeIcon(
+            name = "MessagesSquare",
+            paths = listOf(
+                "M 16 10 a 2 2 0 0 1 -2 2 H 6.828 a 2 2 0 0 0 -1.414 0.586 l -2.202 2.202 A 0.71 0.71 0 0 1 2 14.286 V 4 a 2 2 0 0 1 2 -2 h 10 a 2 2 0 0 1 2 2 z",
+                "M 20 9 a 2 2 0 0 1 2 2 v 10.286 a 0.71 0.71 0 0 1 -1.212 0.502 l -2.202 -2.202 A 2 2 0 0 0 17.172 19 H 10 a 2 2 0 0 1 -2 -2 v -1",
+            ),
+        )
+    }
+    val Monitor: ImageVector by lazy {
+        strokeIcon(
+            name = "Monitor",
+            paths = listOf(
+                "M4 3 H20 A2 2 0 0 1 22 5 V15 A2 2 0 0 1 20 17 H4 A2 2 0 0 1 2 15 V5 A2 2 0 0 1 4 3 Z",
+                "M8 21 L16 21",
+                "M12 17 L12 21",
+            ),
+        )
+    }
+    val MonitorSmartphone: ImageVector by lazy {
+        strokeIcon(
+            name = "MonitorSmartphone",
+            paths = listOf(
+                "M 18 8 V 6 a 2 2 0 0 0 -2 -2 H 4 a 2 2 0 0 0 -2 2 v 7 a 2 2 0 0 0 2 2 h 8",
+                "M 10 19 v -3.96 3.15",
+                "M 7 19 h 5",
+                "M18 12 H20 A2 2 0 0 1 22 14 V20 A2 2 0 0 1 20 22 H18 A2 2 0 0 1 16 20 V14 A2 2 0 0 1 18 12 Z",
+            ),
+        )
+    }
+    val Scissors: ImageVector by lazy {
+        strokeIcon(
+            name = "Scissors",
+            paths = listOf(
+                "M3 6 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "M 8.12 8.12 12 12",
+                "M 20 4 8.12 15.88",
+                "M3 18 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "M 14.8 14.8 20 20",
+            ),
+        )
+    }
+    val LayoutDashboard: ImageVector by lazy {
+        strokeIcon(
+            name = "LayoutDashboard",
+            paths = listOf(
+                "M4 3 H9 A1 1 0 0 1 10 4 V11 A1 1 0 0 1 9 12 H4 A1 1 0 0 1 3 11 V4 A1 1 0 0 1 4 3 Z",
+                "M15 3 H20 A1 1 0 0 1 21 4 V7 A1 1 0 0 1 20 8 H15 A1 1 0 0 1 14 7 V4 A1 1 0 0 1 15 3 Z",
+                "M15 12 H20 A1 1 0 0 1 21 13 V20 A1 1 0 0 1 20 21 H15 A1 1 0 0 1 14 20 V13 A1 1 0 0 1 15 12 Z",
+                "M4 16 H9 A1 1 0 0 1 10 17 V20 A1 1 0 0 1 9 21 H4 A1 1 0 0 1 3 20 V17 A1 1 0 0 1 4 16 Z",
+            ),
+        )
+    }
+    val History: ImageVector by lazy {
+        strokeIcon(
+            name = "History",
+            paths = listOf(
+                "M 3 12 a 9 9 0 1 0 9 -9 9.75 9.75 0 0 0 -6.74 2.74 L 3 8",
+                "M 3 3 v 5 h 5",
+                "M 12 7 v 5 l 4 2",
+            ),
+        )
+    }
+    val Keyboard: ImageVector by lazy {
+        strokeIcon(
+            name = "Keyboard",
+            paths = listOf(
+                "M 10 8 h 0.01",
+                "M 12 12 h 0.01",
+                "M 14 8 h 0.01",
+                "M 16 12 h 0.01",
+                "M 18 8 h 0.01",
+                "M 6 8 h 0.01",
+                "M 7 16 h 10",
+                "M 8 12 h 0.01",
+                "M4 4 H20 A2 2 0 0 1 22 6 V18 A2 2 0 0 1 20 20 H4 A2 2 0 0 1 2 18 V6 A2 2 0 0 1 4 4 Z",
+            ),
+        )
+    }
+    val Laptop: ImageVector by lazy {
+        strokeIcon(
+            name = "Laptop",
+            paths = listOf(
+                "M 18 5 a 2 2 0 0 1 2 2 v 8.526 a 2 2 0 0 0 0.212 0.897 l 1.068 2.127 a 1 1 0 0 1 -0.9 1.45 H 3.62 a 1 1 0 0 1 -0.9 -1.45 l 1.068 -2.127 A 2 2 0 0 0 4 15.526 V 7 a 2 2 0 0 1 2 -2 z",
+                "M 20.054 15.987 H 3.946",
+            ),
+        )
+    }
+    val Smartphone: ImageVector by lazy {
+        strokeIcon(
+            name = "Smartphone",
+            paths = listOf(
+                "M7 2 H17 A2 2 0 0 1 19 4 V20 A2 2 0 0 1 17 22 H7 A2 2 0 0 1 5 20 V4 A2 2 0 0 1 7 2 Z",
+                "M 12 18 h 0.01",
+            ),
+        )
+    }
+    val ListMusic: ImageVector by lazy {
+        strokeIcon(
+            name = "ListMusic",
+            paths = listOf(
+                "M 16 5 H 3",
+                "M 11 12 H 3",
+                "M 11 19 H 3",
+                "M 21 16 V 5",
+                "M15 16 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+            ),
+        )
+    }
+    val LockOpen: ImageVector by lazy {
+        strokeIcon(
+            name = "LockOpen",
+            paths = listOf(
+                "M5 11 H19 A2 2 0 0 1 21 13 V20 A2 2 0 0 1 19 22 H5 A2 2 0 0 1 3 20 V13 A2 2 0 0 1 5 11 Z",
+                "M 7 11 V 7 a 5 5 0 0 1 9.9 -1",
+            ),
+        )
+    }
+    val RotateCcwKey: ImageVector by lazy {
+        strokeIcon(
+            name = "RotateCcwKey",
+            paths = listOf(
+                "M 12 7 v 6",
+                "M 12 9 h 2",
+                "M 3 12 a 9 9 0 1 0 9 -9 9.74 9.74 0 0 0 -6.74 2.74 L 3 8",
+                "M 3 3 v 5 h 5",
+                "M10 15 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z",
+            ),
+        )
+    }
+    val EllipsisVertical: ImageVector by lazy {
+        strokeIcon(
+            name = "EllipsisVertical",
+            paths = listOf(
+                "M11 12 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 Z",
+                "M11 5 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 Z",
+                "M11 19 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 Z",
+            ),
+        )
+    }
+    val Clapperboard: ImageVector by lazy {
+        strokeIcon(
+            name = "Clapperboard",
+            paths = listOf(
+                "m 12.296 3.464 3.02 3.956",
+                "M 20.2 6 3 11 l -0.9 -2.4 c -0.3 -1.1 0.3 -2.2 1.3 -2.5 l 13.5 -4 c 1.1 -0.3 2.2 0.3 2.5 1.3 z",
+                "M 3 11 h 18 v 8 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 z",
+                "m 6.18 5.276 3.1 3.899",
+            ),
+        )
+    }
+    val Film: ImageVector by lazy {
+        strokeIcon(
+            name = "Film",
+            paths = listOf(
+                "M5 3 H19 A2 2 0 0 1 21 5 V19 A2 2 0 0 1 19 21 H5 A2 2 0 0 1 3 19 V5 A2 2 0 0 1 5 3 Z",
+                "M 7 3 v 18",
+                "M 3 7.5 h 4",
+                "M 3 12 h 18",
+                "M 3 16.5 h 4",
+                "M 17 3 v 18",
+                "M 17 7.5 h 4",
+                "M 17 16.5 h 4",
+            ),
+        )
+    }
+    val BellRing: ImageVector by lazy {
+        strokeIcon(
+            name = "BellRing",
+            paths = listOf(
+                "M 10.268 21 a 2 2 0 0 0 3.464 0",
+                "M 22 8 c 0 -2.3 -0.8 -4.3 -2 -6",
+                "M 3.262 15.326 A 1 1 0 0 0 4 17 h 16 a 1 1 0 0 0 0.74 -1.673 C 19.41 13.956 18 12.499 18 8 A 6 6 0 0 0 6 8 c 0 4.499 -1.411 5.956 -2.738 7.326",
+                "M 4 2 C 2.8 3.7 2 5.7 2 8",
+            ),
+        )
+    }
+    val SwatchBook: ImageVector by lazy {
+        strokeIcon(
+            name = "SwatchBook",
+            paths = listOf(
+                "M 11 17 a 4 4 0 0 1 -8 0 V 5 a 2 2 0 0 1 2 -2 h 4 a 2 2 0 0 1 2 2 Z",
+                "M 16.7 13 H 19 a 2 2 0 0 1 2 2 v 4 a 2 2 0 0 1 -2 2 H 7",
+                "M 7 17 h 0.01",
+                "m 11 8 2.3 -2.3 a 2.4 2.4 0 0 1 3.404 0.004 L 18.6 7.6 a 2.4 2.4 0 0 1 0.026 3.434 L 9.9 19.8",
+            ),
+        )
+    }
+    val Pause: ImageVector by lazy {
+        strokeIcon(
+            name = "Pause",
+            paths = listOf(
+                "M15 3 H18 A1 1 0 0 1 19 4 V20 A1 1 0 0 1 18 21 H15 A1 1 0 0 1 14 20 V4 A1 1 0 0 1 15 3 Z",
+                "M6 3 H9 A1 1 0 0 1 10 4 V20 A1 1 0 0 1 9 21 H6 A1 1 0 0 1 5 20 V4 A1 1 0 0 1 6 3 Z",
+            ),
+        )
+    }
+    val UserMinus: ImageVector by lazy {
+        strokeIcon(
+            name = "UserMinus",
+            paths = listOf(
+                "M 16 21 v -2 a 4 4 0 0 0 -4 -4 H 6 a 4 4 0 0 0 -4 4 v 2",
+                "M5 7 a4 4 0 1 0 8 0 a4 4 0 1 0 -8 0 Z",
+                "M22 11 L16 11",
+            ),
+        )
+    }
+    val Globe: ImageVector by lazy {
+        strokeIcon(
+            name = "Globe",
+            paths = listOf(
+                "M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 Z",
+                "M 12 2 a 14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0 -20",
+                "M 2 12 h 20",
+            ),
+        )
+    }
+    val GlobeLock: ImageVector by lazy {
+        strokeIcon(
+            name = "GlobeLock",
+            paths = listOf(
+                "M 15.686 15 A 14.5 14.5 0 0 1 12 22 a 14.5 14.5 0 0 1 0 -20 10 10 0 1 0 9.542 13",
+                "M 2 12 h 8.5",
+                "M 20 6 V 4 a 2 2 0 1 0 -4 0 v 2",
+                "M15 6 H21 A1 1 0 0 1 22 7 V10 A1 1 0 0 1 21 11 H15 A1 1 0 0 1 14 10 V7 A1 1 0 0 1 15 6 Z",
+            ),
+        )
+    }
+    val RefreshCw: ImageVector by lazy {
+        strokeIcon(
+            name = "RefreshCw",
+            paths = listOf(
+                "M 3 12 a 9 9 0 0 1 9 -9 9.75 9.75 0 0 1 6.74 2.74 L 21 8",
+                "M 21 3 v 5 h -5",
+                "M 21 12 a 9 9 0 0 1 -9 9 9.75 9.75 0 0 1 -6.74 -2.74 L 3 16",
+                "M 8 16 H 3 v 5",
+            ),
+        )
+    }
+    val RotateCcw: ImageVector by lazy {
+        strokeIcon(
+            name = "RotateCcw",
+            paths = listOf(
+                "M 3 12 a 9 9 0 1 0 9 -9 9.75 9.75 0 0 0 -6.74 2.74 L 3 8",
+                "M 3 3 v 5 h 5",
+            ),
+        )
+    }
+    val Save: ImageVector by lazy {
+        strokeIcon(
+            name = "Save",
+            paths = listOf(
+                "M 15.2 3 a 2 2 0 0 1 1.4 0.6 l 3.8 3.8 a 2 2 0 0 1 0.6 1.4 V 19 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 z",
+                "M 17 21 v -7 a 1 1 0 0 0 -1 -1 H 8 a 1 1 0 0 0 -1 1 v 7",
+                "M 7 3 v 4 a 1 1 0 0 0 1 1 h 7",
+            ),
+        )
+    }
+    val Share2: ImageVector by lazy {
+        strokeIcon(
+            name = "Share2",
+            paths = listOf(
+                "M15 5 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "M3 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "M15 19 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "M8.59 13.51 L15.42 17.49",
+                "M15.41 6.51 L8.59 10.49",
+            ),
+        )
+    }
+    val SkipForward: ImageVector by lazy {
+        strokeIcon(
+            name = "SkipForward",
+            paths = listOf(
+                "M 21 4 v 16",
+                "M 6.029 4.285 A 2 2 0 0 0 3 6 v 12 a 2 2 0 0 0 3.029 1.715 l 9.997 -5.998 a 2 2 0 0 0 0.003 -3.432 z",
+            ),
+        )
+    }
+    val SkipBack: ImageVector by lazy {
+        strokeIcon(
+            name = "SkipBack",
+            paths = listOf(
+                "M 17.971 4.285 A 2 2 0 0 1 21 6 v 12 a 2 2 0 0 1 -3.029 1.715 l -9.997 -5.998 a 2 2 0 0 1 -0.003 -3.432 z",
+                "M 3 20 V 4",
+            ),
+        )
+    }
+    val HardDrive: ImageVector by lazy {
+        strokeIcon(
+            name = "HardDrive",
+            paths = listOf(
+                "M 10 16 h 0.01",
+                "M 2.212 11.577 a 2 2 0 0 0 -0.212 0.896 V 18 a 2 2 0 0 0 2 2 h 16 a 2 2 0 0 0 2 -2 v -5.527 a 2 2 0 0 0 -0.212 -0.896 L 18.55 5.11 A 2 2 0 0 0 16.76 4 H 7.24 a 2 2 0 0 0 -1.79 1.11 z",
+                "M 21.946 12.013 H 2.054",
+                "M 6 16 h 0.01",
+            ),
+        )
+    }
+    val Timer: ImageVector by lazy {
+        strokeIcon(
+            name = "Timer",
+            paths = listOf(
+                "M10 2 L14 2",
+                "M12 14 L15 11",
+                "M4 14 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0 Z",
+            ),
+        )
+    }
+    val TimerOff: ImageVector by lazy {
+        strokeIcon(
+            name = "TimerOff",
+            paths = listOf(
+                "M 10 2 h 4",
+                "M 4.6 11 a 8 8 0 0 0 1.7 8.7 8 8 0 0 0 8.7 1.7",
+                "M 7.4 7.4 a 8 8 0 0 1 10.3 1 8 8 0 0 1 0.9 10.2",
+                "m 2 2 20 20",
+                "M 12 12 v -2",
+            ),
+        )
+    }
+    val SlidersHorizontal: ImageVector by lazy {
+        strokeIcon(
+            name = "SlidersHorizontal",
+            paths = listOf(
+                "M 10 5 H 3",
+                "M 12 19 H 3",
+                "M 14 3 v 4",
+                "M 16 17 v 4",
+                "M 21 12 h -9",
+                "M 21 19 h -5",
+                "M 21 5 h -7",
+                "M 8 10 v 4",
+                "M 8 12 H 3",
+            ),
+        )
+    }
+    val Upload: ImageVector by lazy {
+        strokeIcon(
+            name = "Upload",
+            paths = listOf(
+                "M 12 3 v 12",
+                "m 17 8 -5 -5 -5 5",
+                "M 21 15 v 4 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 v -4",
+            ),
+        )
+    }
+    val FileUp: ImageVector by lazy {
+        strokeIcon(
+            name = "FileUp",
+            paths = listOf(
+                "M 6 22 a 2 2 0 0 1 -2 -2 V 4 a 2 2 0 0 1 2 -2 h 8 a 2.4 2.4 0 0 1 1.704 0.706 l 3.588 3.588 A 2.4 2.4 0 0 1 20 8 v 12 a 2 2 0 0 1 -2 2 z",
+                "M 14 2 v 5 a 1 1 0 0 0 1 1 h 5",
+                "M 12 12 v 6",
+                "m 15 15 -3 -3 -3 3",
+            ),
+        )
+    }
+    val FileMusic: ImageVector by lazy {
+        strokeIcon(
+            name = "FileMusic",
+            paths = listOf(
+                "M 11.65 22 H 18 a 2 2 0 0 0 2 -2 V 8 a 2.4 2.4 0 0 0 -0.706 -1.706 l -3.588 -3.588 A 2.4 2.4 0 0 0 14 2 H 6 a 2 2 0 0 0 -2 2 v 10.35",
+                "M 14 2 v 5 a 1 1 0 0 0 1 1 h 5",
+                "M 8 20 v -7 l 3 1.474",
+                "M4 20 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z",
+            ),
+        )
+    }
+    val ShieldUser: ImageVector by lazy {
+        strokeIcon(
+            name = "ShieldUser",
+            paths = listOf(
+                "M 20 13 c 0 5 -3.5 7.5 -7.66 8.95 a 1 1 0 0 1 -0.67 -0.01 C 7.5 20.5 4 18 4 13 V 6 a 1 1 0 0 1 1 -1 c 2 0 4.5 -1.2 6.24 -2.72 a 1.17 1.17 0 0 1 1.52 0 C 14.51 3.81 17 5 19 5 a 1 1 0 0 1 1 1 z",
+                "M 6.376 18.91 a 6 6 0 0 1 11.249 0.003",
+                "M8 11 a4 4 0 1 0 8 0 a4 4 0 1 0 -8 0 Z",
+            ),
+        )
+    }
 }

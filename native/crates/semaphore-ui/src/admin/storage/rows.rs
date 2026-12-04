@@ -18,7 +18,7 @@ use gpui_kit::component::progress::Progress as KitProgress;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, StorageRow};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_FULL;
 
 /// The percentage's text and bar colour: the accent to 75, the warning to 90, then the error.
@@ -349,7 +349,7 @@ impl StoragePage {
             (
                 IconButton::new(
                     SharedString::from(format!("admin-storage-quota-{}", row.user_id)),
-                    DesignIcon::Storage,
+                    LoungeIcon::HardDrive,
                     format!("Storage quota for {row_label}"),
                 )
                 .small()
@@ -362,7 +362,7 @@ impl StoragePage {
                 .into_any_element(),
                 IconButton::new(
                     SharedString::from(format!("admin-storage-recalc-{}", row.user_id)),
-                    DesignIcon::Refresh,
+                    LoungeIcon::RefreshCw,
                     format!("Recalculate storage for {row_label}"),
                 )
                 .small()
@@ -383,7 +383,7 @@ impl StoragePage {
                 )
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(DesignIcon::Storage)
+                .start_icon(LoungeIcon::HardDrive)
                 .disabled(quota_busy)
                 .on_click(cx.listener({
                     let id = id.clone();
@@ -396,7 +396,7 @@ impl StoragePage {
                 )
                 .soft()
                 .size(ButtonSize::Sm)
-                .start_icon(DesignIcon::Refresh)
+                .start_icon(LoungeIcon::RefreshCw)
                 .loading(recalc_busy)
                 .disabled(recalc_busy)
                 .on_click(cx.listener({

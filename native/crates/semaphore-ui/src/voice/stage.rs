@@ -506,7 +506,7 @@ impl VoiceStage {
                             .gap(px(SPACE_XS))
                             .text_color(sem.role.text_secondary)
                             .child(
-                                Icon::lounge(LoungeIcon::Volume2)
+                                Icon::new(LoungeIcon::Volume2)
                                     .size(ICON_MD)
                                     .color(sem.role.text_secondary),
                             )
@@ -664,7 +664,7 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
                         })
                         .border(px(BORDER_HAIRLINE))
                         .border_color(sem.role.hairline)
-                        .child(Icon::lounge(badge.icon()).size(12.).color(if badge.danger {
+                        .child(Icon::new(badge.icon()).size(12.).color(if badge.danger {
                             sem.role.on_danger
                         } else {
                             sem.role.text

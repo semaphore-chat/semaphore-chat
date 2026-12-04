@@ -39,7 +39,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminInvitesView, CommunityRow, InstanceAdminCaps,
     InstanceInviteDraft, InstanceInviteRow, InviteRow, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// How many of an invite's communities a row names before it says "+N".
 const CHIPS_SHOWN: usize = 3;
@@ -401,15 +401,15 @@ impl InstanceInvitesPage {
         let action = Self::delete_action(&code);
         let deleting = running(&self.view.op, &action);
         let error = failure(&self.view.op, &action);
-        let link = design_icon(DesignIcon::Link, 20., sem.role.text_secondary);
+        let link = design_icon(LoungeIcon::Link, 20., sem.role.text_secondary);
         let chips = self.community_chips(invite, cx);
         let error = error.map(|error| field_error(error.message.clone(), cx));
         let copy = action_icon(
             format!("admin-invites-copy-{code}"),
             if copied {
-                DesignIcon::Check
+                LoungeIcon::Check
             } else {
-                DesignIcon::ContentCopy
+                LoungeIcon::Copy
             },
             if copied {
                 "Copied!".to_owned()
@@ -423,7 +423,7 @@ impl InstanceInvitesPage {
         );
         let delete = action_icon(
             format!("admin-invites-delete-{code}"),
-            DesignIcon::Delete,
+            LoungeIcon::Trash2,
             format!("Delete invite {code}"),
             (!self.caps.invites_delete).then(|| needs("Delete instance invites")),
             deleting,
@@ -699,7 +699,7 @@ impl Render for InstanceInvitesPage {
         let create = locked_button(
             Button::new("admin-invites-create", "Create Invite")
                 .primary()
-                .start_icon(DesignIcon::Add)
+                .start_icon(LoungeIcon::Plus)
                 .on_click(cx.listener(|page, _, window, cx| page.open_form(window, cx))),
             "admin-invites-create-locked",
             (!self.caps.invites_create).then(|| needs("Create instance invites")),

@@ -28,7 +28,7 @@ use semaphore_core::model::{
     Conversation, DmList, DmRow, LoadState, MessageLink, NotificationKind, NotificationList,
     NotificationRow, ProfileView, UserView,
 };
-use semaphore_design::{Icon as I, person_colour};
+use semaphore_design::{LoungeIcon, person_colour};
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------------------------
@@ -586,7 +586,7 @@ impl InboxLeft {
                     .whitespace_nowrap(),
             );
             if !mention.read && mention.is_mention {
-                line = line.child(design_icon(I::AlternateEmail, 16., sem.role.accent));
+                line = line.child(design_icon(LoungeIcon::AtSign, 16., sem.role.accent));
             }
             line.into_any_element()
         };
@@ -739,7 +739,7 @@ impl InboxLeft {
         let requests = self.friend_requests;
         let mut row = ListRow::new("inbox-friends", "Friends")
             .size(RowSize::Md)
-            .leading(design_icon(I::People, 24., sem.role.text_secondary))
+            .leading(design_icon(LoungeIcon::Users, 24., sem.role.text_secondary))
             .label(friends_label(requests))
             .on_click({
                 let view = cx.weak_entity();
@@ -858,7 +858,7 @@ impl Render for InboxLeft {
                     )
                     .child({
                         let view = cx.weak_entity();
-                        IconButton::new("dm-new", I::Edit, "New message")
+                        IconButton::new("dm-new", LoungeIcon::Pencil, "New message")
                             .variant(IconButtonVariant::Soft)
                             .on_click(move |_, _, cx| {
                                 view.update(cx, |inbox, cx| {
@@ -935,7 +935,7 @@ impl RenderOnce for InboxHome {
         let button = self.on_new_message.map(|handler| {
             Button::new("inbox-home-new", "New message")
                 .soft()
-                .start_icon(I::Edit)
+                .start_icon(LoungeIcon::Pencil)
                 .on_click(move |_, window, cx| handler(window, cx))
         });
         ChatPane::new("inbox-home").state(

@@ -20,7 +20,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ParticipantView, UserView, VoiceModerationCaps};
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 
 pub const MAX_VOLUME: u32 = 200;
 
@@ -216,7 +216,7 @@ impl ParticipantMenu {
     fn item(
         &self,
         id: &'static str,
-        glyph: IconName,
+        glyph: LoungeIcon,
         (icon_color, color): (Hsla, Hsla),
         label: impl Into<SharedString>,
         cx: &mut Context<Self>,
@@ -302,7 +302,7 @@ impl ParticipantMenu {
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(ParticipantMenuEvent::Close)))
             .child(self.item(
                 "participant-profile",
-                IconName::Person,
+                LoungeIcon::User,
                 (sem.role.text_secondary, sem.role.text),
                 "View Profile",
                 cx,
@@ -323,9 +323,9 @@ impl ParticipantMenu {
             .child(self.item(
                 "participant-local-mute",
                 if silenced {
-                    IconName::VolumeUp
+                    LoungeIcon::Volume2
                 } else {
-                    IconName::VolumeOff
+                    LoungeIcon::VolumeX
                 },
                 (sem.role.text_secondary, sem.role.text),
                 if silenced {
@@ -369,7 +369,7 @@ impl ParticipantMenu {
             let mute_identity = identity.clone();
             list = list.child(Self::divider(cx)).child(self.item(
                 "participant-server-mute",
-                IconName::MicOff,
+                LoungeIcon::MicOff,
                 (sem.role.warning, sem.role.text),
                 if mute { "Server Mute" } else { "Server Unmute" },
                 cx,
@@ -385,7 +385,7 @@ impl ParticipantMenu {
         if model.shows_kick() {
             list = list.child(Self::divider(cx)).child(self.item(
                 "participant-kick",
-                IconName::PersonRemove,
+                LoungeIcon::UserMinus,
                 (sem.role.danger, sem.role.danger),
                 "Kick",
                 cx,

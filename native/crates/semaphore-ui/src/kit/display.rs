@@ -6,9 +6,9 @@
 //! Nothing here is an old-screen shim: every piece is the design system's own.
 
 use super::controls::{Button, ButtonSize, IconButton};
+use super::icon_path;
 use super::live::LiveElement as _;
 use super::surface::{Surface, SurfaceScope, rail_fill, stand_out_fill, tint_base};
-use super::{icon_path, lounge_icon_path};
 use crate::theme::color::{alpha, hsla_of};
 use crate::theme::{FONT_FAMILY, Sem, SemTheme};
 use gpui_kit::accesskit::Live;
@@ -21,7 +21,7 @@ use semaphore_design::lounge::{
     ICON_XS, MOTION_SLOW_MS, RADIUS_CARD, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_3XL, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, TextStyle,
 };
-use semaphore_design::{Icon as IconName, LoungeIcon, Rgba as Token, readable_background};
+use semaphore_design::{LoungeIcon, Rgba as Token, readable_background};
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::Duration;
@@ -80,8 +80,8 @@ impl IconSize {
     }
 }
 
-/// An icon, tinted: one of the design system's ([`Icon::lounge`]), or one of the old screens' MUI
-/// set ([`Icon::new`]). It inherits the text colour unless given one.
+/// One of the design system's icons (`design/icons/icons.json`), tinted. It is the medium icon
+/// size (`icon.md`) unless sized, and inherits the text colour unless given one.
 #[derive(IntoElement)]
 pub struct Icon {
     path: SharedString,
@@ -90,18 +90,9 @@ pub struct Icon {
 }
 
 impl Icon {
-    pub fn new(icon: IconName) -> Self {
+    pub fn new(icon: LoungeIcon) -> Self {
         Self {
             path: icon_path(icon),
-            size: 24.,
-            color: None,
-        }
-    }
-
-    /// One of the design system's icons, at the medium icon size (`icon.md`).
-    pub fn lounge(icon: LoungeIcon) -> Self {
-        Self {
-            path: lounge_icon_path(icon),
             size: ICON_MD,
             color: None,
         }
@@ -510,7 +501,7 @@ impl RenderOnce for Avatar {
                 .justify_center()
                 .map(|centre| {
                     if initials.is_empty() {
-                        centre.child(Icon::lounge(LoungeIcon::User).size(icon))
+                        centre.child(Icon::new(LoungeIcon::User).size(icon))
                     } else {
                         centre.child(styled(style, initials.clone()))
                     }
@@ -1173,7 +1164,7 @@ impl RenderOnce for Pill {
                         .bg(color),
                 )
             })
-            .children(self.icon.map(|name| Icon::lounge(name).size(icon)))
+            .children(self.icon.map(|name| Icon::new(name).size(icon)))
             .child(
                 styled(style, self.label)
                     .min_w_0()
@@ -1476,7 +1467,7 @@ impl RenderOnce for EmptyState {
                     .rounded(px(RADIUS_FULL))
                     .bg(circle)
                     .child(
-                        Icon::lounge(self.icon)
+                        Icon::new(self.icon)
                             .size(64.)
                             .color(hsla_of(alpha(sem.roles.accent_text, 0.7))),
                     ),
@@ -1752,7 +1743,7 @@ fn action_button(id: SharedString, label: SharedString, handler: Handler) -> But
 }
 
 fn dismiss_button(id: SharedString, handler: Handler) -> IconButton {
-    IconButton::new(ElementId::Name(id), IconName::Close, "Dismiss")
+    IconButton::new(ElementId::Name(id), LoungeIcon::X, "Dismiss")
         .small()
         .on_click(move |_, window, cx| handler(window, cx))
 }
@@ -1930,7 +1921,7 @@ impl RenderOnce for Alert {
                     .flex_shrink_0()
                     .items_center()
                     .h(px(tokens::TEXT_BODY.line_height))
-                    .child(Icon::lounge(icon).size(ICON_LG).color(tone)),
+                    .child(Icon::new(icon).size(ICON_LG).color(tone)),
             )
             .child(body)
             .children(close)
@@ -2060,7 +2051,7 @@ impl RenderOnce for Toast {
             .role(role)
             .aria_label(self.message.clone())
             .when_some(live_of(role), |toast, live| toast.aria_live(live))
-            .children(mark.map(|(icon, tone)| Icon::lounge(icon).size(ICON_LG).color(tone)))
+            .children(mark.map(|(icon, tone)| Icon::new(icon).size(ICON_LG).color(tone)))
             .child(div().flex_1().min_w_0().child(self.message))
             .map(|toast| {
                 #[cfg(test)]

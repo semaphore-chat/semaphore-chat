@@ -10,7 +10,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// The line under the links switch: what the owner means for this app, when there is more to say
 /// than who it is.
@@ -138,10 +138,10 @@ impl Render for DesktopAppSettings {
             );
         let (severity, summary) = state.update.summary();
         let (icon, tone) = match severity {
-            Severity::Danger => (DesignIcon::ErrorOutline, sem.role.danger),
-            Severity::Warning => (DesignIcon::WarningAmber, sem.role.warning),
-            Severity::Info => (DesignIcon::InfoOutlined, sem.role.accent),
-            Severity::Success => (DesignIcon::CheckCircleOutline, sem.role.positive),
+            Severity::Danger => (LoungeIcon::CircleAlert, sem.role.danger),
+            Severity::Warning => (LoungeIcon::TriangleAlert, sem.role.warning),
+            Severity::Info => (LoungeIcon::Info, sem.role.accent),
+            Severity::Success => (LoungeIcon::CircleCheck, sem.role.positive),
         };
         let updates = section("Updates", cx)
             .child(
@@ -166,7 +166,7 @@ impl Render for DesktopAppSettings {
                     Button::new("desktop-check-updates", "Check for updates")
                         .soft()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::Refresh)
+                        .start_icon(LoungeIcon::RefreshCw)
                         .disabled(!state.update_enabled || state.update.busy())
                         .on_click(
                             cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::CheckForUpdates)),

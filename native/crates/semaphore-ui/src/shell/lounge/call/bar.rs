@@ -24,8 +24,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LocalShare, VoiceStatus};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{self as t, SPACE_XS};
-use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::sync::Arc;
 
 /// Where the call is.
@@ -247,17 +247,12 @@ impl RenderOnce for CallBar {
             let mic = IconButton::new(
                 "call-bar-mic",
                 if live {
-                    IconName::Mic
+                    LoungeIcon::Mic
                 } else {
-                    IconName::MicOff
+                    LoungeIcon::MicOff
                 },
                 "Mute",
             )
-            .lounge_icon(if live {
-                LoungeIcon::Mic
-            } else {
-                LoungeIcon::MicOff
-            })
             // The name stays "Mute"; pressed means muted.
             .selected(toggle && !live)
             .variant(if model.transmitting {
@@ -281,23 +276,17 @@ impl RenderOnce for CallBar {
                     IconButton::new(
                         "call-bar-deafen",
                         if deafened {
-                            IconName::HeadsetOff
+                            LoungeIcon::HeadphoneOff
                         } else {
-                            IconName::Headphones
+                            LoungeIcon::Headphones
                         },
                         "Deafen",
                     )
-                    .lounge_icon(if deafened {
-                        LoungeIcon::HeadphoneOff
-                    } else {
-                        LoungeIcon::Headphones
-                    })
                     .selected(deafened)
                     .on_click(move |_, _, _| deafen.set_deafened(!deafened)),
                 )
                 .child(
-                    IconButton::new("call-bar-leave", IconName::CallEnd, "Leave call")
-                        .lounge_icon(LoungeIcon::PhoneOff)
+                    IconButton::new("call-bar-leave", LoungeIcon::PhoneOff, "Leave call")
                         .variant(IconButtonVariant::Danger)
                         .on_click(move |_, _, _| leave.leave()),
                 )

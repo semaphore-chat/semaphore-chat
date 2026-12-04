@@ -17,10 +17,10 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ReplayState, VoiceStatus};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, ICON_MD, ICON_XL, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS,
 };
-use semaphore_design::{Icon as IconName, LoungeIcon};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -48,8 +48,7 @@ fn with_recording_dot(button: impl IntoElement, recording: bool, color: Hsla) ->
 
 /// W4: Capture, while the replay buffer records (the web's success-coloured `MovieCreation`).
 fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoElement {
-    IconButton::new("voice-capture", IconName::MovieCreation, "Capture Replay")
-        .lounge_icon(LoungeIcon::ImagePlay)
+    IconButton::new("voice-capture", LoungeIcon::ImagePlay, "Capture Replay")
         .color(sem.role.positive)
         .on_click(move |_, _, _| controller.open_capture())
 }
@@ -57,15 +56,13 @@ fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoE
 /// A camera or screen button in one of `ShareLook`'s states.
 fn share_button(
     id: &'static str,
-    fallback: IconName,
     glyph: LoungeIcon,
     look: ShareLook,
     label: &'static str,
     sem: &Sem,
     toggle: impl Fn() + 'static,
 ) -> IconButton {
-    let button = IconButton::new(id, fallback, label)
-        .lounge_icon(glyph)
+    let button = IconButton::new(id, glyph, label)
         // On is the kit's toggle; off is quiet.
         .selected(look == ShareLook::On)
         .disabled(!look.clickable())
@@ -91,18 +88,13 @@ fn soundboard_button(
     let view = soundboard.view.as_ref()?;
     let open = soundboard.open;
     let toggle = controller.clone();
-    let button = IconButton::new(
-        "voice-soundboard",
-        IconName::LibraryMusic,
-        "Open soundboard",
-    )
-    .lounge_icon(LoungeIcon::Music)
-    .selected(open)
-    .on_click(move |_, _, _| {
-        if !open {
-            toggle.toggle_soundboard(true);
-        }
-    });
+    let button = IconButton::new("voice-soundboard", LoungeIcon::Music, "Open soundboard")
+        .selected(open)
+        .on_click(move |_, _, _| {
+            if !open {
+                toggle.toggle_soundboard(true);
+            }
+        });
     let popover = open.then(|| {
         let play = controller.clone();
         let retry = controller.clone();
@@ -220,7 +212,7 @@ pub(super) fn voice_bar(
                 .gap(px(if narrow { SPACE_XS } else { SPACE_SM }))
                 .min_w_0()
                 .child(
-                    Icon::lounge(LoungeIcon::Volume2)
+                    Icon::new(LoungeIcon::Volume2)
                         .size(if narrow { ICON_MD } else { ICON_XL })
                         .color(sem.role.accent_text),
                 )
@@ -272,22 +264,16 @@ pub(super) fn voice_bar(
     } else {
         LoungeIcon::MicOff
     };
-    let mic_fallback = if live {
-        IconName::Mic
-    } else {
-        IconName::MicOff
-    };
     let muted = voice.muted;
     let mic_controller = controller.clone();
     let push_to_talk = model.ptt.is_some();
     let said = blocked;
     let mut mic = IconButton::new(
         "voice-mic",
-        mic_fallback,
+        mic_icon,
         // A server mute keeps the reason as the button's name, so it is always discoverable.
         said.unwrap_or(mic_name(muted)),
     )
-    .lounge_icon(mic_icon)
     .selected(blocked.is_none() && (voice.muted || ptt_idle))
     .variant(if ptt_held {
         IconButtonVariant::Primary
@@ -310,17 +296,12 @@ pub(super) fn voice_bar(
     let deafen = IconButton::new(
         "voice-deafen",
         if deafened {
-            IconName::HeadsetOff
+            LoungeIcon::HeadphoneOff
         } else {
-            IconName::Headphones
+            LoungeIcon::Headphones
         },
         deafen_name(deafened),
     )
-    .lounge_icon(if deafened {
-        LoungeIcon::HeadphoneOff
-    } else {
-        LoungeIcon::Headphones
-    })
     .selected(deafened)
     .on_click(move |_, _, _| deafen_controller.set_deafened(!deafened));
 
@@ -329,7 +310,6 @@ pub(super) fn voice_bar(
     let camera_controller = controller.clone();
     let camera = share_button(
         "voice-camera",
-        IconName::Videocam,
         if camera_look == ShareLook::On {
             LoungeIcon::Video
         } else {
@@ -344,7 +324,6 @@ pub(super) fn voice_bar(
     let screen_controller = controller.clone();
     let screen = share_button(
         "voice-share",
-        IconName::ScreenShare,
         LoungeIcon::ScreenShare,
         screen_look,
         screen_label(screen_look),
@@ -356,8 +335,7 @@ pub(super) fn voice_bar(
     let sharing = screen_look == ShareLook::On;
 
     let leave_controller = controller.clone();
-    let leave = IconButton::new("voice-leave", IconName::CallEnd, "Leave call")
-        .lounge_icon(LoungeIcon::PhoneOff)
+    let leave = IconButton::new("voice-leave", LoungeIcon::PhoneOff, "Leave call")
         .variant(IconButtonVariant::Danger)
         .on_click(move |_, _, _| leave_controller.leave());
 
@@ -389,8 +367,7 @@ pub(super) fn voice_bar(
         let more_controller = controller.clone();
         // The dot says the share (and its replay) is in "more", as the web's badge does.
         controls = controls.child(with_recording_dot(
-            IconButton::new("voice-more", IconName::MoreHoriz, "More call options")
-                .lounge_icon(LoungeIcon::Ellipsis)
+            IconButton::new("voice-more", LoungeIcon::Ellipsis, "More call options")
                 .on_click(move |_, _, _| more_controller.open_more()),
             sharing || recording,
             sem.role.positive,
@@ -403,8 +380,7 @@ pub(super) fn voice_bar(
             })
             .children(soundboard)
             .child(
-                IconButton::new("voice-settings", IconName::Settings, "Voice settings")
-                    .lounge_icon(LoungeIcon::Settings)
+                IconButton::new("voice-settings", LoungeIcon::Settings, "Voice settings")
                     .on_click(move |_, _, _| settings_controller.open_settings()),
             );
     }

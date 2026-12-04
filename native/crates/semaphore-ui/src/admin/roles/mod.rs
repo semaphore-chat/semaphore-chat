@@ -30,7 +30,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, InstanceAdminCaps, InstanceRoleDraft, InstanceRoleUsersView,
     InstanceRolesView, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstanceRolesEvent {
@@ -245,7 +245,7 @@ impl InstanceRolesPage {
     fn header_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let create = Button::new("admin-roles-new", "New role")
             .primary()
-            .start_icon(DesignIcon::PersonAdd)
+            .start_icon(LoungeIcon::UserPlus)
             .on_click(cx.listener(|page, _, window, cx| page.open_create(window, cx)));
         vec![crate::community_settings::common::locked_button(
             create,

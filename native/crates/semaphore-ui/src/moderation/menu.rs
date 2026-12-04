@@ -19,7 +19,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, LoadState, ModerationTargetView, UserView};
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_MD, RADIUS_SM};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,19 +153,19 @@ impl ModerationMenu {
         let (id, glyph, label, danger) = match action {
             MemberAction::ChangeRoles => (
                 "moderate-roles",
-                IconName::AdminPanelSettings,
+                LoungeIcon::ShieldUser,
                 "Change Roles",
                 false,
             ),
-            MemberAction::Kick => ("moderate-kick", IconName::PersonRemove, "Kick", false),
-            MemberAction::Timeout => ("moderate-timeout", IconName::Timer, "Timeout", false),
+            MemberAction::Kick => ("moderate-kick", LoungeIcon::UserMinus, "Kick", false),
+            MemberAction::Timeout => ("moderate-timeout", LoungeIcon::Timer, "Timeout", false),
             MemberAction::RemoveTimeout => (
                 "moderate-remove-timeout",
-                IconName::TimerOff,
+                LoungeIcon::TimerOff,
                 "Remove Timeout",
                 false,
             ),
-            MemberAction::Ban => ("moderate-ban", IconName::Block, "Ban", true),
+            MemberAction::Ban => ("moderate-ban", LoungeIcon::Ban, "Ban", true),
         };
         let ready = self.target.state == LoadState::Ready;
         let reason = if ready {
@@ -286,7 +286,7 @@ impl ModerationMenu {
                     })
                     .ok();
                 })
-                .icon(IconName::Person)
+                .icon(LoungeIcon::User)
                 .min_height(if phone { 48. } else { 36. }),
             );
         }

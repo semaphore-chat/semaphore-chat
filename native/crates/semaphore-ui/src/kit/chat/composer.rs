@@ -18,13 +18,13 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 pub use semaphore_design::chat::{ComposerCap, ComposerMode};
 use semaphore_design::chat::{cap_rows, has_text_to_send, submit_label};
 use semaphore_design::lounge::{
     BORDER_SELECTED, CONTROL_LG, CONTROL_MD, ICON_MD, RADIUS_CARD, RADIUS_ISLAND, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_BODY_STRONG, TEXT_META, TEXT_SMALL,
 };
-use semaphore_design::{Icon as I, LoungeIcon};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -501,7 +501,7 @@ impl RenderOnce for Composer {
                     .bg(fill)
                     .text_color(secondary)
                     .child(
-                        Icon::lounge(notice.icon)
+                        Icon::new(notice.icon)
                             .size(ICON_MD)
                             .color(secondary)
                             .into_any_element(),
@@ -660,19 +660,22 @@ impl RenderOnce for Composer {
         let attach = self.on_attach.map(|on_attach| {
             let unavailable = self.attach_unavailable;
             let why = self.on_attach_unavailable_press.clone();
-            IconButton::new(child_id(&self.id, "attach"), I::AttachFile, "Attach a file")
-                .lounge_icon(LoungeIcon::Paperclip)
-                .variant(IconButtonVariant::Soft)
-                .unavailable(unavailable)
-                .on_surface(inside)
-                .on_click(move |_, window, cx| {
-                    if !unavailable {
-                        on_attach(window, cx);
-                    }
-                })
-                .when_some(why, |button, why| {
-                    button.on_unavailable_press(move |_, window, cx| why(window, cx))
-                })
+            IconButton::new(
+                child_id(&self.id, "attach"),
+                LoungeIcon::Paperclip,
+                "Attach a file",
+            )
+            .variant(IconButtonVariant::Soft)
+            .unavailable(unavailable)
+            .on_surface(inside)
+            .on_click(move |_, window, cx| {
+                if !unavailable {
+                    on_attach(window, cx);
+                }
+            })
+            .when_some(why, |button, why| {
+                button.on_unavailable_press(move |_, window, cx| why(window, cx))
+            })
         });
         let field_box = div()
             .id(child_id(&self.id, "field"))
@@ -708,12 +711,11 @@ impl RenderOnce for Composer {
 
         let send = (!hinted).then(|| {
             let submit = submit.clone();
-            let (icon, lounge) = match self.mode {
-                ComposerMode::Send => (I::Send, LoungeIcon::Send),
-                ComposerMode::Save => (I::Check, LoungeIcon::Check),
+            let icon = match self.mode {
+                ComposerMode::Send => LoungeIcon::Send,
+                ComposerMode::Save => LoungeIcon::Check,
             };
             IconButton::new(child_id(&self.id, "submit"), icon, submit_label(self.mode))
-                .lounge_icon(lounge)
                 .variant(IconButtonVariant::Primary)
                 .size(ControlSize::Lg)
                 .unavailable(!sendable)
@@ -777,7 +779,7 @@ impl RenderOnce for Composer {
                 .bg(fill)
                 .text_color(secondary)
                 .child(
-                    Icon::lounge(match banner.kind {
+                    Icon::new(match banner.kind {
                         BannerKind::Reply => LoungeIcon::Reply,
                         BannerKind::Editing => LoungeIcon::Pencil,
                     })
@@ -801,10 +803,9 @@ impl RenderOnce for Composer {
                 .child(
                     IconButton::new(
                         child_id(&self.id, "banner-cancel"),
-                        I::Close,
+                        LoungeIcon::X,
                         banner.cancel_label,
                     )
-                    .lounge_icon(LoungeIcon::X)
                     .small()
                     .on_surface(inside)
                     .on_click(move |_, window, cx| on_cancel(window, cx)),
@@ -849,7 +850,7 @@ impl RenderOnce for Composer {
                 .bg(sem.role.surface)
                 .text_color(sem.role.text)
                 .child(
-                    Icon::lounge(LoungeIcon::Paperclip)
+                    Icon::new(LoungeIcon::Paperclip)
                         .size(ICON_MD)
                         .color(secondary)
                         .into_any_element(),

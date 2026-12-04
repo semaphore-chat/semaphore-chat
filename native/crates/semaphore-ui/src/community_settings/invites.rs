@@ -22,7 +22,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, CommunityCaps, InviteDraft, InviteRow, InvitesView, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InvitesEvent {
@@ -199,7 +199,7 @@ impl InvitesTab {
             format!("Invite {code}"),
             cx,
         )
-        .child(design_icon(DesignIcon::Link, 20., sem.role.text_secondary))
+        .child(design_icon(LoungeIcon::Link, 20., sem.role.text_secondary))
         .child(
             div()
                 .flex_1()
@@ -224,9 +224,9 @@ impl InvitesTab {
         .child(action_icon(
             format!("invite-copy-{code}"),
             if copied {
-                DesignIcon::Check
+                LoungeIcon::Check
             } else {
-                DesignIcon::ContentCopy
+                LoungeIcon::Copy
             },
             if copied {
                 "Copied!".to_owned()
@@ -240,7 +240,7 @@ impl InvitesTab {
         ))
         .child(action_icon(
             format!("invite-delete-{code}"),
-            DesignIcon::Delete,
+            LoungeIcon::Trash2,
             format!("Delete invite {code}"),
             (!self.caps.delete_invite).then(|| needs("Delete invites")),
             deleting,
@@ -372,7 +372,7 @@ impl Render for InvitesTab {
         let create = locked_button(
             Button::new("invite-create", "Create Invite")
                 .primary()
-                .start_icon(DesignIcon::Add)
+                .start_icon(LoungeIcon::Plus)
                 .on_click(cx.listener(|tab, _, window, cx| {
                     tab.creating = true;
                     tab.tried = false;

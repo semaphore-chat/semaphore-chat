@@ -309,7 +309,7 @@ impl RenderOnce for AllCommunitiesSheet {
                     SharedString::from(format!("sheet-{}", foot_row.id())),
                     foot_row.label(),
                 )
-                .leading(Icon::lounge(foot_row.icon()))
+                .leading(Icon::new(foot_row.icon()))
                 .on_click(move |window, cx| {
                     if let Some(act) = &act {
                         act(foot_row, window, cx);

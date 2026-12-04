@@ -13,7 +13,7 @@ use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_design::Icon as I;
+use semaphore_design::LoungeIcon;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -203,7 +203,7 @@ fn each_piece_hands_its_children_the_right_layer(cx: &mut TestAppContext) {
                     .item(DockEntry::Element(probe("dock", log).into_any_element()))
                     .end(DockEntry::button(
                         "all",
-                        IconButton::new("all", I::Settings, "All"),
+                        IconButton::new("all", LoungeIcon::Settings, "All"),
                     )),
             )
             .into_any_element()
@@ -492,7 +492,7 @@ fn dock_with(setup: &DockSetup, log: &Log) -> AnyElement {
                 Dock::new("dock", "Communities")
                     .start(DockEntry::button(
                         "inbox",
-                        IconButton::new("inbox", I::Notifications, "Inbox")
+                        IconButton::new("inbox", LoungeIcon::Bell, "Inbox")
                             .disabled(setup.inbox_disabled)
                             .on_click(recorded(log, "inbox")),
                     ))
@@ -500,7 +500,8 @@ fn dock_with(setup: &DockSetup, log: &Log) -> AnyElement {
                     .items((0..30).map(item))
                     .end(DockEntry::button(
                         "all",
-                        IconButton::new("all", I::GridView, "All").on_click(recorded(log, "all")),
+                        IconButton::new("all", LoungeIcon::LayoutGrid, "All")
+                            .on_click(recorded(log, "all")),
                     )),
             ),
         )
@@ -789,10 +790,10 @@ fn an_icon_buttons_name_puts_current_before_the_count() {
 fn a_badge_names_its_count_and_a_zero_count_adds_nothing(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, |_| {
         div()
-            .child(IconButton::new("counted", I::Notifications, "Inbox").badge(4, "4 unread"))
-            .child(IconButton::new("zero", I::Notifications, "Inbox").badge(0, "0 unread"))
+            .child(IconButton::new("counted", LoungeIcon::Bell, "Inbox").badge(4, "4 unread"))
+            .child(IconButton::new("zero", LoungeIcon::Bell, "Inbox").badge(0, "0 unread"))
             .child(
-                IconButton::new("here", I::Notifications, "Inbox")
+                IconButton::new("here", LoungeIcon::Bell, "Inbox")
                     .current(true)
                     .badge(9, "9 unread"),
             )
@@ -812,15 +813,10 @@ fn a_badge_names_its_count_and_a_zero_count_adds_nothing(cx: &mut TestAppContext
 }
 
 #[test]
-fn a_lounge_glyph_takes_the_icons_place_and_current_is_not_selected() {
-    use semaphore_design::LoungeIcon;
-    let plain = IconButton::new("all", I::GridView, "All communities");
-    assert_eq!(plain.lounge_glyph(), None);
-    let lounge = IconButton::new("all", I::GridView, "All communities")
-        .lounge_icon(LoungeIcon::LayoutGrid)
-        .current(true);
-    assert_eq!(lounge.lounge_glyph(), Some(LoungeIcon::LayoutGrid));
-    assert!(lounge.is_current());
+fn an_icon_button_draws_its_glyph_and_current_is_not_selected() {
+    let button = IconButton::new("all", LoungeIcon::LayoutGrid, "All communities").current(true);
+    assert_eq!(button.glyph(), LoungeIcon::LayoutGrid);
+    assert!(button.is_current());
 }
 
 #[gpui_kit::test]
@@ -830,13 +826,13 @@ fn an_unavailable_icon_button_says_why_instead_of_running_its_action(cx: &mut Te
         let (why_on, act_on) = (log.clone(), log.clone());
         div()
             .child(
-                IconButton::new("unavailable", I::Mic, "Mute")
+                IconButton::new("unavailable", LoungeIcon::Mic, "Mute")
                     .unavailable(true)
                     .on_unavailable_press(move |_, _, _| why_off.borrow_mut().push("why".into()))
                     .on_click(move |_, _, _| act_off.borrow_mut().push("act".into())),
             )
             .child(
-                IconButton::new("ready", I::Mic, "Mute")
+                IconButton::new("ready", LoungeIcon::Mic, "Mute")
                     .on_unavailable_press(move |_, _, _| why_on.borrow_mut().push("why".into()))
                     .on_click(move |_, _, _| act_on.borrow_mut().push("act".into())),
             )
@@ -861,7 +857,7 @@ fn the_dock_tab_stop_rests_on_a_current_button(cx: &mut TestAppContext) {
                 Dock::new("dock", "Communities")
                     .start(DockEntry::button(
                         "inbox",
-                        IconButton::new("inbox", I::Notifications, "Inbox")
+                        IconButton::new("inbox", LoungeIcon::Bell, "Inbox")
                             .current(true)
                             .on_click(move |_, _, _| inbox.borrow_mut().push("inbox".into())),
                     ))

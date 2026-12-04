@@ -26,7 +26,7 @@ use semaphore_core::ConnectionState;
 use semaphore_core::model::{
     ChannelKind, ChannelPreset, ChannelRow, CommunityRow, SessionState, VoiceRoom, VoiceStatus,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::collections::HashSet;
 
 /// Which pane a phone shows for a route: a place's list (a community without a channel, the DM
@@ -63,7 +63,7 @@ impl Shell {
     /// Back to the left pane, on a phone.
     pub(crate) fn phone_back(&self, cx: &mut Context<Self>) -> IconButton {
         let view = cx.entity().downgrade();
-        IconButton::new("phone-back", IconName::ArrowBack, "Back").on_click(move |_, _, cx| {
+        IconButton::new("phone-back", LoungeIcon::ArrowLeft, "Back").on_click(move |_, _, cx| {
             view.update(cx, |shell, cx| {
                 shell.phone_pane = PhonePane::Left;
                 cx.notify();

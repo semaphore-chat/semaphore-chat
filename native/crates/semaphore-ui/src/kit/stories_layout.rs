@@ -21,7 +21,7 @@ use gpui_kit::*;
 use semaphore_design::lounge::{
     self as t, LAYOUT_DIALOG_MD, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
 };
-use semaphore_design::{Icon as I, Intensity, LoungeIcon, Mode, Rgba};
+use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba};
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------------------------
@@ -48,7 +48,7 @@ fn dock() -> Dock {
             "inbox",
             IconButton::new(
                 "layout-inbox",
-                I::Notifications,
+                LoungeIcon::Bell,
                 "Inbox, 9 unread across all instances",
             )
             .variant(IconButtonVariant::Primary),
@@ -59,13 +59,13 @@ fn dock() -> Dock {
         .item(item("Friday LAN", 0xe0c060ff).reconnecting(true))
         .end(DockEntry::button(
             "all",
-            IconButton::new("layout-all", I::GridView, "All communities")
+            IconButton::new("layout-all", LoungeIcon::LayoutGrid, "All communities")
                 .variant(IconButtonVariant::Soft),
         ))
 }
 
 fn hash() -> Icon {
-    Icon::lounge(LoungeIcon::Hash)
+    Icon::new(LoungeIcon::Hash)
 }
 
 fn channels(on_pick: impl Fn(&mut Window, &mut App) + Clone + 'static, cx: &App) -> Div {
@@ -105,7 +105,7 @@ fn channels(on_pick: impl Fn(&mut Window, &mut App) + Clone + 'static, cx: &App)
                 )
                 .child(IconButton::new(
                     "layout-community-settings",
-                    I::Settings,
+                    LoungeIcon::Settings,
                     "Community settings",
                 )),
         )
@@ -203,7 +203,7 @@ const MESSAGES: [(&str, u32, &str, &str); 5] = [
         "kwam3",
         0x6fb1f5ff,
         "8:52",
-        "in, but I need ten minutes to find a headset that works",
+        "in, but LoungeIcon need ten minutes to find a headset that works",
     ),
     (
         "alexk",
@@ -233,17 +233,17 @@ fn conversation(
                 .pl(px(SPACE_XL))
                 .when_some(on_back, |header, back| {
                     header.child(
-                        IconButton::new("layout-back", I::ArrowBack, "Back to channels")
+                        IconButton::new("layout-back", LoungeIcon::ArrowLeft, "Back to channels")
                             .on_click(move |_, window, cx| back(window, cx)),
                     )
                 })
                 .child(type_text(t::TEXT_TITLE, "general").flex_1().truncate())
                 .child(
-                    IconButton::new("layout-search", I::Search, "Search")
+                    IconButton::new("layout-search", LoungeIcon::Search, "Search")
                         .variant(IconButtonVariant::Soft),
                 )
                 .child(
-                    IconButton::new("layout-members", I::People, "Members")
+                    IconButton::new("layout-members", LoungeIcon::Users, "Members")
                         .variant(IconButtonVariant::Soft)
                         .on_click(move |_, window, cx| on_members(window, cx)),
                 ),
@@ -342,7 +342,11 @@ fn call_bar() -> Card {
                     .child(type_text(t::TEXT_BODY_STRONG, "Squad Up").truncate())
                     .child(type_text(t::TEXT_META, "Connected, 42:10").truncate()),
             )
-            .child(IconButton::new("layout-unmute", I::MicOff, "Unmute"))
+            .child(IconButton::new(
+                "layout-unmute",
+                LoungeIcon::MicOff,
+                "Unmute",
+            ))
             .child(
                 Button::new("layout-leave", "Leave")
                     .danger()
@@ -579,7 +583,7 @@ impl Demo {
             .child(type_text(t::TEXT_TITLE, "Squad Up").truncate())
             .child(meta("3 here · 42:10", cx).flex_1())
             .child(
-                IconButton::new("stage-people", I::People, "People")
+                IconButton::new("stage-people", LoungeIcon::Users, "People")
                     .variant(IconButtonVariant::Soft)
                     .on_click(toggle),
             );
@@ -643,27 +647,27 @@ impl Demo {
             .justify_center()
             .gap(px(SPACE_MD))
             .child(
-                IconButton::new("stage-mute", I::Mic, "Mute")
+                IconButton::new("stage-mute", LoungeIcon::Mic, "Mute")
                     .variant(IconButtonVariant::Soft)
                     .size(super::ControlSize::Lg),
             )
             .child(
-                IconButton::new("stage-deafen", I::Headset, "Deafen")
+                IconButton::new("stage-deafen", LoungeIcon::Headphones, "Deafen")
                     .variant(IconButtonVariant::Soft)
                     .size(super::ControlSize::Lg),
             )
             .child(
-                IconButton::new("stage-camera", I::Videocam, "Camera")
+                IconButton::new("stage-camera", LoungeIcon::Video, "Camera")
                     .variant(IconButtonVariant::Soft)
                     .size(super::ControlSize::Lg),
             )
             .child(
-                IconButton::new("stage-share", I::ScreenShare, "Share your screen")
+                IconButton::new("stage-share", LoungeIcon::ScreenShare, "Share your screen")
                     .variant(IconButtonVariant::Soft)
                     .size(super::ControlSize::Lg),
             )
             .child(
-                IconButton::new("stage-leave", I::CallEnd, "Leave")
+                IconButton::new("stage-leave", LoungeIcon::PhoneOff, "Leave")
                     .variant(IconButtonVariant::Danger)
                     .size(super::ControlSize::Lg),
             );
@@ -692,7 +696,7 @@ impl Demo {
                 .strong(true)
                 .secondary("Never shrunk or clipped")
                 .trailing(
-                    IconButton::new("stack-leave", I::CallEnd, "Leave call")
+                    IconButton::new("stack-leave", LoungeIcon::PhoneOff, "Leave call")
                         .variant(IconButtonVariant::Danger),
                 ),
         );
@@ -948,7 +952,7 @@ impl Render for PanelPaneDemo {
                     .min_w_0()
                     .truncate(),
             )
-            .child(IconButton::new("demo-close", I::Close, "Close").lounge_icon(LoungeIcon::X));
+            .child(IconButton::new("demo-close", LoungeIcon::X, "Close"));
         let top = TextField::new("demo-field", &self.field, "Search messages")
             .label_hidden()
             .shape(FieldShape::Round)

@@ -21,7 +21,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     LoadState, UserView, VoiceJoinMode, VoiceJoinOptions, VoicePreJoinView,
 };
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -159,7 +159,7 @@ impl PreJoinPanel {
                 .gap(spacing(1.))
                 .text_color(sem.role.text_secondary)
                 .child(
-                    Icon::new(IconName::Block)
+                    Icon::new(LoungeIcon::Ban)
                         .size(20.)
                         .color(sem.role.text_secondary),
                 )
@@ -174,7 +174,7 @@ impl PreJoinPanel {
                     Button::new("voice-prejoin-listen", "Join to listen")
                         .primary()
                         .size(ButtonSize::Lg)
-                        .start_icon(IconName::Headphones)
+                        .start_icon(LoungeIcon::Headphones)
                         .on_click(self.emit_join(true, cx)),
                 )
                 .child(
@@ -194,14 +194,14 @@ impl PreJoinPanel {
                     Button::new("voice-prejoin-join", "Join voice")
                         .primary()
                         .size(ButtonSize::Lg)
-                        .start_icon(IconName::Mic)
+                        .start_icon(LoungeIcon::Mic)
                         .on_click(self.emit_join(false, cx)),
                 )
                 .child(
                     Button::new("voice-prejoin-join-muted", "Join muted")
                         .soft()
                         .size(ButtonSize::Lg)
-                        .start_icon(IconName::MicOff)
+                        .start_icon(LoungeIcon::MicOff)
                         .on_click(self.emit_join(true, cx)),
                 )
                 .into_any_element(),
@@ -236,7 +236,7 @@ impl PreJoinPanel {
                             Button::new("voice-prejoin-retry", "Try again")
                                 .soft()
                                 .size(ButtonSize::Sm)
-                                .start_icon(IconName::Refresh)
+                                .start_icon(LoungeIcon::RefreshCw)
                                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                                     cx.emit(PreJoinEvent::Retry)
                                 })),
@@ -340,7 +340,7 @@ impl Render for PreJoinPanel {
             .min_w_0()
             .max_w_full()
             .child(
-                Icon::new(IconName::VolumeUp)
+                Icon::new(LoungeIcon::Volume2)
                     .size(if phone { 32. } else { 40. })
                     .color(sem.role.accent),
             )
@@ -364,7 +364,7 @@ impl Render for PreJoinPanel {
                 .gap(spacing(0.75))
                 .text_color(sem.role.text_secondary)
                 .child(
-                    Icon::new(IconName::HeadsetOff)
+                    Icon::new(LoungeIcon::HeadphoneOff)
                         .size(18.)
                         .color(sem.role.text_secondary),
                 )

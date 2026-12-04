@@ -51,7 +51,7 @@ mod tests_lists_overlays;
 mod tests_lounge;
 mod typography;
 
-pub use assets::{UiAssets, icon_path, lounge_icon_path};
+pub use assets::{UiAssets, icon_path};
 pub(crate) use behaviour::list_focus;
 pub use behaviour::{
     Announcer, BehaviourHost, BehaviourRoot, CloseReason, ConfirmDestructive, ConfirmDialog,

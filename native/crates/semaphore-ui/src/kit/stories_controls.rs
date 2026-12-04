@@ -15,7 +15,6 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as I;
 use semaphore_design::lounge::{
     LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_META,
 };
@@ -226,8 +225,8 @@ impl Render for Controls {
                 }))
                 .child(
                     row()
-                        .child(Button::new("icon-primary", "Open").primary().start_icon(I::OpenInBrowser))
-                        .child(Button::new("icon-soft", "Add").start_icon(I::Add)),
+                        .child(Button::new("icon-primary", "Open").primary().start_icon(LoungeIcon::ExternalLink))
+                        .child(Button::new("icon-soft", "Add").start_icon(LoungeIcon::Plus)),
                 )
                 .child(caption("On a card", cx))
                 .child(card(cx, variant_buttons("card", ControlSize::Md, Surface::Fill)))
@@ -242,7 +241,7 @@ impl Render for Controls {
                         .child(
                             Button::new(id("loading-icon"), "Sending")
                                 .variant(variant)
-                                .start_icon(I::Send)
+                                .start_icon(LoungeIcon::Send)
                                 .loading(true),
                         )
                         .child(Button::new(id("unavailable"), "Unavailable").variant(variant).unavailable(true))
@@ -273,7 +272,7 @@ impl Render for Controls {
                     row().children(ControlSize::ALL.into_iter().map(move |size| {
                         IconButton::new(
                             ElementId::named_usize(format!("ib-{variant:?}"), size as usize),
-                            I::Settings,
+                            LoungeIcon::Settings,
                             "Settings",
                         )
                         .variant(variant)
@@ -282,7 +281,7 @@ impl Render for Controls {
                 }))
                 .child(caption("Selected", cx))
                 .child(row().children(ControlSize::ALL.into_iter().map(|size| {
-                    IconButton::new(ElementId::named_usize("ib-selected", size as usize), I::PushPin, "Pin")
+                    IconButton::new(ElementId::named_usize("ib-selected", size as usize), LoungeIcon::Pin, "Pin")
                         .size(size)
                         .selected(true)
                 })))
@@ -290,11 +289,11 @@ impl Render for Controls {
                 .child(card(
                     cx,
                     row().children(IconButtonVariant::ALL.into_iter().map(|variant| {
-                        IconButton::new(ElementId::Name(format!("ib-card-{variant:?}").into()), I::Settings, "Settings")
+                        IconButton::new(ElementId::Name(format!("ib-card-{variant:?}").into()), LoungeIcon::Settings, "Settings")
                             .variant(variant)
                             .on_surface(Surface::Fill)
                     })).child(
-                        IconButton::new("ib-card-selected", I::PushPin, "Pin").selected(true).on_surface(Surface::Fill),
+                        IconButton::new("ib-card-selected", LoungeIcon::Pin, "Pin").selected(true).on_surface(Surface::Fill),
                     ),
                 ))
                 .into_any_element(),
@@ -302,16 +301,16 @@ impl Render for Controls {
                 .children(IconButtonVariant::ALL.into_iter().map(|variant| {
                     let id = |state: &str| ElementId::Name(format!("ib-{variant:?}-{state}").into());
                     row()
-                        .child(IconButton::new(id("rest"), I::Mic, "Mute").variant(variant))
-                        .child(IconButton::new(id("disabled"), I::Mic, "Mute").variant(variant).disabled(true))
-                        .child(IconButton::new(id("loading"), I::Mic, "Mute").variant(variant).loading(true))
-                        .child(IconButton::new(id("unavailable"), I::Mic, "Mute").variant(variant).unavailable(true))
-                        .child(IconButton::new(id("selected"), I::Mic, "Mute").variant(variant).selected(true))
+                        .child(IconButton::new(id("rest"), LoungeIcon::Mic, "Mute").variant(variant))
+                        .child(IconButton::new(id("disabled"), LoungeIcon::Mic, "Mute").variant(variant).disabled(true))
+                        .child(IconButton::new(id("loading"), LoungeIcon::Mic, "Mute").variant(variant).loading(true))
+                        .child(IconButton::new(id("unavailable"), LoungeIcon::Mic, "Mute").variant(variant).unavailable(true))
+                        .child(IconButton::new(id("selected"), LoungeIcon::Mic, "Mute").variant(variant).selected(true))
                 }))
                 .into_any_element(),
             Which::IconButtonFocused => row()
-                .child(IconButton::new("ib-focused", I::Settings, "Settings").track_focus(&self.focus))
-                .child(IconButton::new("ib-beside", I::PushPin, "Pin").variant(IconButtonVariant::Soft))
+                .child(IconButton::new("ib-focused", LoungeIcon::Settings, "Settings").track_focus(&self.focus))
+                .child(IconButton::new("ib-beside", LoungeIcon::Pin, "Pin").variant(IconButtonVariant::Soft))
                 .into_any_element(),
             Which::KeyCaps => column()
                 .child(row().children(["Ctrl", "K", "Esc", "Shift", "Enter", "\u{2191}"].map(KeyCap::new)))

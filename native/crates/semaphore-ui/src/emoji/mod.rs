@@ -37,7 +37,7 @@ use gpui_kit::*;
 use grid::{COLUMNS, NavKey, Pos};
 use semaphore_core::emoji::{Cell, Section, SectionKey, label, sections};
 use semaphore_core::model::EmojiView;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::rc::Rc;
 
 pub use semaphore_core::emoji::QUICK_REACTIONS;
@@ -312,7 +312,7 @@ impl EmojiPicker {
             } else {
                 transparent_black()
             })
-            .child(design_icon(DesignIcon::Search, 20., disabled))
+            .child(design_icon(LoungeIcon::Search, 20., disabled))
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.field)
@@ -326,7 +326,7 @@ impl EmojiPicker {
                 frame.child(
                     icon_button(
                         "emoji-search-clear",
-                        DesignIcon::Clear,
+                        LoungeIcon::X,
                         "Clear search",
                         false,
                         secondary,

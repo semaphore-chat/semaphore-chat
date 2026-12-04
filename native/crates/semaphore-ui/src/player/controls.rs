@@ -10,7 +10,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -253,9 +253,9 @@ pub(crate) fn play_button<V: PlayerView>(
     cx: &mut Context<V>,
 ) -> impl IntoElement + use<V> {
     let (icon, label) = match phase {
-        Phase::Playing | Phase::Buffering => (IconName::Pause, "Pause"),
-        Phase::Ended => (IconName::Replay, "Replay"),
-        _ => (IconName::PlayArrow, "Play"),
+        Phase::Playing | Phase::Buffering => (LoungeIcon::Pause, "Pause"),
+        Phase::Ended => (LoungeIcon::RotateCcw, "Replay"),
+        _ => (LoungeIcon::Play, "Play"),
     };
     IconButton::new("player-play", icon, label)
         .small()
@@ -287,9 +287,9 @@ pub(crate) fn mute_button<V: PlayerView>(
 ) -> impl IntoElement + use<V> {
     let muted = playback.muted || playback.volume == 0.;
     let (icon, label) = if muted {
-        (IconName::VolumeOff, "Unmute")
+        (LoungeIcon::VolumeX, "Unmute")
     } else {
-        (IconName::VolumeUp, "Mute")
+        (LoungeIcon::Volume2, "Mute")
     };
     IconButton::new("player-mute", icon, label)
         .small()

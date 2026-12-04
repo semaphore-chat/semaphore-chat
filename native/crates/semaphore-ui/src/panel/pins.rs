@@ -17,7 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, PinnedRow};
 use semaphore_design::lounge::{SPACE_MD, SPACE_SM, SPACE_XS};
-use semaphore_design::{Icon as DesignIcon, LoungeIcon, person_colour};
+use semaphore_design::{LoungeIcon, person_colour};
 
 /// "1 file", "3 files".
 fn files_line(count: usize) -> String {
@@ -113,10 +113,9 @@ impl PinsPanel {
             list_row = list_row.trailing(
                 IconButton::new(
                     SharedString::from(format!("unpin-{message_id}")),
-                    DesignIcon::Close,
+                    LoungeIcon::PinOff,
                     format!("Unpin the message from {name}"),
                 )
-                .lounge_icon(LoungeIcon::PinOff)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let message_id = message_id.clone();

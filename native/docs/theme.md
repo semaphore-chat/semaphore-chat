@@ -39,11 +39,10 @@ The fonts are the web kit's: Figtree 400, 400 italic, 500 and 600, and Bricolage
 700. Each is bundled with the Unicode subsets the web bundles, and text in other scripts falls back
 to the system's fonts (`crates/semaphore-ui/assets/fonts/README`).
 
-`UiAssets` serves two sets: the design system's Lucide set (`semaphore_design::LoungeIcon`, under
-`lounge/`, from `design/icons/icons.json`), which converted screens use, and the old MUI set
-(`semaphore_design::Icon`, under `mui/`). The MUI set stays because the shared 65-icon Lucide set
-has no equivalent for controls the desktop still draws (pause, skip, timers, upload, save), so
-retiring it means extending `design/icons/icons.json` for both clients first.
+Every icon the desktop draws is the design system's Lucide set (`semaphore_design::LoungeIcon`,
+served by `UiAssets` under `lounge/`, from `design/icons/icons.json`). The old MUI set was removed
+in #848 B19, and a test in `kit/assets.rs` keeps it out. A screen that needs an icon the set lacks
+adds it to `design/icons/icons.json` for both clients (`design/icons/README.md`).
 
 ## Reviewing a theme change
 

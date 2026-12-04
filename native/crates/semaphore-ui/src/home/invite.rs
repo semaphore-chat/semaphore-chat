@@ -16,7 +16,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// The invite the card makes: 10 uses, seven days (the web's `handleQuickInvite`).
 pub const INVITE_USES: u32 = 10;
@@ -144,7 +144,7 @@ impl HomeScreen {
                         .child(
                             IconButton::new(
                                 "home-invite-copy",
-                                DesignIcon::ContentCopy,
+                                LoungeIcon::Copy,
                                 "Copy invite link",
                             )
                             .small()
@@ -169,22 +169,18 @@ impl HomeScreen {
                     Button::new("home-invite-manage", "Manage")
                         .soft()
                         .size(ButtonSize::Sm)
-                        .start_icon(DesignIcon::Settings)
+                        .start_icon(LoungeIcon::Settings)
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(HomeEvent::Invite(InviteEvent::Manage))
                         })),
                 )
             })
             .child(
-                IconButton::new(
-                    "home-invite-dismiss",
-                    DesignIcon::Close,
-                    "Dismiss invite card",
-                )
-                .small()
-                .on_click(
-                    cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Invite(InviteEvent::Dismiss))),
-                ),
+                IconButton::new("home-invite-dismiss", LoungeIcon::X, "Dismiss invite card")
+                    .small()
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Invite(InviteEvent::Dismiss))),
+                    ),
             );
         let empty = !model.loading && model.communities.is_empty();
         Some(
@@ -203,7 +199,7 @@ impl HomeScreen {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(2.))
-                        .child(design_icon(DesignIcon::PersonAdd, 28., sem.role.accent))
+                        .child(design_icon(LoungeIcon::UserPlus, 28., sem.role.accent))
                         .child(
                             div()
                                 .flex_1()

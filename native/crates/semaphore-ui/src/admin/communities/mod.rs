@@ -38,7 +38,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminCommunitiesView, AdminCommunityRow, AdminCommunityView,
     InstanceAdminCaps, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 /// From this window width a row has room for its counts and the creation date beside the name.
 const WIDE_MIN_WINDOW: f32 = 1060.;
@@ -315,7 +315,7 @@ impl CommunitiesPage {
                 ))
         })
         .child(design_icon(
-            DesignIcon::ChevronRight,
+            LoungeIcon::ChevronRight,
             20.,
             sem.role.text_secondary,
         ))

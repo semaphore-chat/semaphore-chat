@@ -11,7 +11,7 @@ use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, AVATAR_SM, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_MD, CONTROL_SM, ICON_SM,
     RADIUS_CARD, RADIUS_FULL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, STATE_HOVER,
@@ -304,7 +304,7 @@ impl RenderOnce for ListRow {
             )
         } else if self.chevron && interactive {
             Some(
-                Icon::new(IconName::ChevronRight)
+                Icon::new(LoungeIcon::ChevronRight)
                     .size(ICON_SM)
                     .color(paint.ink)
                     .into_any_element(),

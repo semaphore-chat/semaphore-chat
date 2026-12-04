@@ -15,7 +15,7 @@ use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{Clip, ClipsView, LoadState};
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use std::collections::HashMap;
 
 /// Cards are at least this wide (the web's `minmax(260px, 1fr)` grid).
@@ -145,7 +145,11 @@ impl ClipLibrary {
             .flex()
             .items_center()
             .justify_center()
-            .child(design_icon(IconName::MovieCreation, 40., sem.role.text_dim))
+            .child(design_icon(
+                LoungeIcon::Clapperboard,
+                40.,
+                sem.role.text_dim,
+            ))
             .into_any_element()
     }
 
@@ -176,7 +180,7 @@ impl ClipLibrary {
                 } else {
                     IconButton::new(
                         SharedString::from(format!("clip-download-{id}")),
-                        IconName::Download,
+                        LoungeIcon::Download,
                         format!("Download {}", clip.filename),
                     )
                     .small()
@@ -203,7 +207,7 @@ impl ClipLibrary {
                     .child(
                         IconButton::new(
                             SharedString::from(format!("clip-share-{id}")),
-                            IconName::Share,
+                            LoungeIcon::Share2,
                             format!("Share {}", clip.filename),
                         )
                         .small()
@@ -225,7 +229,7 @@ impl ClipLibrary {
                         .child(
                             IconButton::new(
                                 SharedString::from(format!("clip-delete-{id}")),
-                                IconName::Delete,
+                                LoungeIcon::Trash2,
                                 format!("Delete {}", clip.filename),
                             )
                             .small()
@@ -272,9 +276,9 @@ impl ClipLibrary {
                 )
                 .child(design_icon(
                     if public {
-                        IconName::Public
+                        LoungeIcon::Globe
                     } else {
-                        IconName::PublicOff
+                        LoungeIcon::GlobeLock
                     },
                     18.,
                     if public {
@@ -532,7 +536,7 @@ impl Render for ClipLibrary {
                 cx,
             ),
             _ if self.view.clips.is_empty() => empty_block(
-                IconName::VideoLibrary,
+                LoungeIcon::Film,
                 "No clips yet",
                 if self.own {
                     "Capture a replay while screen sharing to save your best moments."

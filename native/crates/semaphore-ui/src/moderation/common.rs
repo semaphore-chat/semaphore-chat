@@ -12,7 +12,7 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_SM;
 
 pub(super) type Observed = gpui_kit::base::ObservedElement<Stateful<Div>>;
@@ -202,11 +202,7 @@ pub(super) fn locked_note(
         .flex()
         .items_center()
         .gap(spacing(1.))
-        .child(design_icon(
-            DesignIcon::LockOutlined,
-            16.,
-            sem.role.text_secondary,
-        ))
+        .child(design_icon(LoungeIcon::Lock, 16., sem.role.text_secondary))
         .child(
             text(Variant::Caption, reason)
                 .flex_1()

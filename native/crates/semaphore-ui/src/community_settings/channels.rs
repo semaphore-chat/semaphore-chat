@@ -27,7 +27,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelRow,
     CommunityCaps, CreatedWebhook, LoadState, WebhooksView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_SM;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,9 +449,9 @@ impl ChannelsTab {
         let id = channel.id.clone();
         let (up, down, edit, delete) = (id.clone(), id.clone(), id.clone(), id.clone());
         let icon = if channel.kind == ChannelKind::Voice {
-            DesignIcon::VolumeUp
+            LoungeIcon::Volume2
         } else {
-            DesignIcon::Tag
+            LoungeIcon::Hash
         };
         let preset = preset_label(channel.preset)
             .map(|label| tone_chip(label, crate::kit::PillTone::Accent));
@@ -494,7 +494,7 @@ impl ChannelsTab {
                 })
                 .child(action_icon(
                     format!("channel-up-{id}"),
-                    DesignIcon::ArrowUpward,
+                    LoungeIcon::ArrowUp,
                     format!("Move {} up", channel.name),
                     update_locked.clone(),
                     first || moving,
@@ -512,7 +512,7 @@ impl ChannelsTab {
                 ))
                 .child(action_icon(
                     format!("channel-down-{id}"),
-                    DesignIcon::ArrowDownward,
+                    LoungeIcon::ArrowDown,
                     format!("Move {} down", channel.name),
                     update_locked.clone(),
                     last || moving,
@@ -530,7 +530,7 @@ impl ChannelsTab {
                 ))
                 .child(action_icon(
                     format!("channel-edit-{id}"),
-                    DesignIcon::Edit,
+                    LoungeIcon::Pencil,
                     format!("Edit {}", channel.name),
                     update_locked,
                     false,
@@ -539,7 +539,7 @@ impl ChannelsTab {
                 ))
                 .child(action_icon(
                     format!("channel-delete-{id}"),
-                    DesignIcon::Delete,
+                    LoungeIcon::Trash2,
                     format!("Delete {}", channel.name),
                     delete_locked,
                     deleting_this,
@@ -783,7 +783,7 @@ impl ChannelsTab {
                 div().flex().justify_end().child(
                     Button::new("webhook-create", "Create Webhook")
                         .primary()
-                        .start_icon(DesignIcon::Add)
+                        .start_icon(LoungeIcon::Plus)
                         .loading(creating)
                         .disabled(self.webhook_name.read(cx).value().trim().is_empty())
                         .on_click(cx.listener(|tab, _, _, cx| tab.submit_webhook(cx))),
@@ -817,7 +817,7 @@ impl ChannelsTab {
                             hook.name.clone(),
                             cx,
                         )
-                        .child(design_icon(DesignIcon::Link, 20., sem.role.text_secondary))
+                        .child(design_icon(LoungeIcon::Link, 20., sem.role.text_secondary))
                         .child(
                             div()
                                 .flex_1()
@@ -846,7 +846,7 @@ impl ChannelsTab {
                         )
                         .child(action_icon(
                             format!("webhook-delete-{id}"),
-                            DesignIcon::Delete,
+                            LoungeIcon::Trash2,
                             format!("Delete webhook {}", hook.name),
                             None,
                             busy,
@@ -1048,7 +1048,7 @@ impl ChannelsTab {
                                         .child(mono(url.clone(), cx)),
                                 )
                                 .child(
-                                    IconButton::new("webhook-copy", DesignIcon::ContentCopy, "Copy webhook URL")
+                                    IconButton::new("webhook-copy", LoungeIcon::Copy, "Copy webhook URL")
                                         .small()
                                         .on_click(move |_, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
@@ -1198,7 +1198,7 @@ impl Render for ChannelsTab {
         let create = locked_button(
             Button::new("channel-create", "Create Channel")
                 .primary()
-                .start_icon(DesignIcon::Add)
+                .start_icon(LoungeIcon::Plus)
                 .on_click(cx.listener(|tab, _, window, cx| {
                     tab.creating = true;
                     tab.create_tried = false;

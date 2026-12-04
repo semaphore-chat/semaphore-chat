@@ -25,7 +25,7 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, LoadState, PermissionGroup, RoleDraft, RoleMembersView,
     RolePatch, RoleRow, RolesView,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RolesEvent {
@@ -246,13 +246,13 @@ impl RolesPanel {
         let resetting = running(&self.view.op, &reset());
         let reset_button = Button::new("roles-reset", "Reset Defaults")
             .soft()
-            .start_icon(DesignIcon::RestartAlt)
+            .start_icon(LoungeIcon::RotateCcw)
             .loading(resetting)
             .disabled(resetting)
             .on_click(cx.listener(|panel, _, _, cx| panel.ask_reset(cx)));
         let create = Button::new("roles-create", "Create Role")
             .primary()
-            .start_icon(DesignIcon::PersonAdd)
+            .start_icon(LoungeIcon::UserPlus)
             .on_click(cx.listener(|panel, _, window, cx| panel.open_create(window, cx)));
         vec![
             locked_button(
@@ -302,7 +302,7 @@ impl RolesPanel {
                 .items_center()
                 .child(action_icon(
                     format!("role-up-{id}"),
-                    DesignIcon::ArrowUpward,
+                    LoungeIcon::ArrowUp,
                     format!("Move {} up", role.name),
                     move_block(&self.view, role, true, moving),
                     None,
@@ -310,7 +310,7 @@ impl RolesPanel {
                 ))
                 .child(action_icon(
                     format!("role-down-{id}"),
-                    DesignIcon::ArrowDownward,
+                    LoungeIcon::ArrowDown,
                     format!("Move {} down", role.name),
                     move_block(&self.view, role, false, moving),
                     None,
@@ -374,7 +374,7 @@ impl RolesPanel {
         } else {
             action_icon(
                 format!("role-delete-{id}"),
-                DesignIcon::DeleteOutline,
+                LoungeIcon::Trash2,
                 format!("Delete {}", role.name),
                 delete_block(role),
                 Some(IconButtonVariant::Danger),
@@ -387,7 +387,7 @@ impl RolesPanel {
             .items_center()
             .child(action_icon(
                 format!("role-members-{id}"),
-                DesignIcon::People,
+                LoungeIcon::Users,
                 format!("View members of {}", role.name),
                 None,
                 None,
@@ -396,9 +396,9 @@ impl RolesPanel {
             .child(action_icon(
                 format!("role-edit-{id}"),
                 if editable {
-                    DesignIcon::Edit
+                    LoungeIcon::Pencil
                 } else {
-                    DesignIcon::Visibility
+                    LoungeIcon::Eye
                 },
                 if editable {
                     format!("Edit {}", role.name)

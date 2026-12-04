@@ -16,7 +16,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::player::AttachmentSource;
-use semaphore_design::Icon as IconName;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_LG, ICON_LG, RADIUS_MD};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -287,7 +287,7 @@ impl VideoPlayer {
                     .p(px(12.))
                     .text_color(white().opacity(0.75))
                     .child(
-                        Icon::new(IconName::MovieCreation)
+                        Icon::new(LoungeIcon::Clapperboard)
                             .size(18.)
                             .color(white().opacity(0.75)),
                     )
@@ -315,7 +315,7 @@ impl VideoPlayer {
         } else {
             (black().opacity(0.6), white(), 40., 64.)
         };
-        let round = |id: &'static str, icon: IconName, label: &'static str| {
+        let round = |id: &'static str, icon: LoungeIcon, label: &'static str| {
             base::Button::new(id)
                 .when(!row_tab, |button| button.tab_stop(false))
                 .accessibility_label(label)
@@ -331,7 +331,7 @@ impl VideoPlayer {
         let dark = self.playback.phase != Phase::Idle;
         Some(match center {
             Center::Nothing => return None,
-            Center::BigPlay => round("player-big-play", IconName::PlayArrow, "Play")
+            Center::BigPlay => round("player-big-play", LoungeIcon::Play, "Play")
                 .when(dark, |button| {
                     button.hover(|style| style.bg(black().opacity(0.8)))
                 })
@@ -340,7 +340,7 @@ impl VideoPlayer {
                     view.toggle(cx);
                 }))
                 .into_any_element(),
-            Center::Replay => round("player-replay", IconName::Replay, "Replay")
+            Center::Replay => round("player-replay", LoungeIcon::RotateCcw, "Replay")
                 .when(dark, |button| {
                     button.hover(|style| style.bg(black().opacity(0.8)))
                 })
@@ -378,7 +378,7 @@ impl VideoPlayer {
         let download = Button::new("player-download", "Download")
             .text()
             .size(ButtonSize::Sm)
-            .start_icon(IconName::Download)
+            .start_icon(LoungeIcon::Download)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.emit_for_file(cx, |file_id| PlayerViewEvent::Download { file_id })
             }));
@@ -393,7 +393,7 @@ impl VideoPlayer {
                     Button::new("player-open-external", "Open externally")
                         .soft()
                         .size(ButtonSize::Sm)
-                        .start_icon(IconName::OpenInNew)
+                        .start_icon(LoungeIcon::ExternalLink)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally {
                                 file_id,
@@ -409,7 +409,7 @@ impl VideoPlayer {
                     Button::new("player-retry", "Retry")
                         .primary()
                         .size(ButtonSize::Sm)
-                        .start_icon(IconName::Refresh)
+                        .start_icon(LoungeIcon::RefreshCw)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.playback.retry();
                             view.commanded(cx);
@@ -434,7 +434,7 @@ impl VideoPlayer {
             .rounded(radius)
             .bg(black().opacity(0.72))
             .text_color(white())
-            .child(Icon::new(IconName::ErrorOutline).size(28.).color(white()))
+            .child(Icon::new(LoungeIcon::CircleAlert).size(28.).color(white()))
             .child(text(Variant::Subtitle2, title))
             .child(
                 div()
@@ -448,9 +448,9 @@ impl VideoPlayer {
     fn control_bar(&self, radius: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::on_video(cx);
         let (expand_icon, expand_label) = if self.expanded {
-            (IconName::Close, "Close expanded view")
+            (LoungeIcon::X, "Close expanded view")
         } else {
-            (IconName::OpenInFull, "Expand")
+            (LoungeIcon::Maximize, "Expand")
         };
         div()
             .id("player-controls")

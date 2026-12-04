@@ -23,7 +23,7 @@ use semaphore_core::model::{
     AdminDashboardView, AdminPage, AttentionId, AttentionItem, AttentionSeverity, AttentionTarget,
     InstanceAdminCaps, InstanceStats, InstanceStorage, LoadState,
 };
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -123,7 +123,7 @@ struct Tile {
     id: &'static str,
     label: &'static str,
     value: u64,
-    icon: DesignIcon,
+    icon: LoungeIcon,
     page: Option<AdminPage>,
 }
 
@@ -133,14 +133,14 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             id: "admin-tile-users",
             label: "Users",
             value: stats.total_users,
-            icon: DesignIcon::People,
+            icon: LoungeIcon::Users,
             page: Some(AdminPage::Users),
         },
         Tile {
             id: "admin-tile-communities",
             label: "Communities",
             value: stats.total_communities,
-            icon: DesignIcon::Groups,
+            icon: LoungeIcon::LayoutGrid,
             page: Some(AdminPage::Communities),
         },
         Tile {
@@ -148,28 +148,28 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             label: "Channels",
             value: stats.total_channels,
             // The web's Chat icon; in this icon set it draws the same as Message, so Forum tells them apart.
-            icon: DesignIcon::Forum,
+            icon: LoungeIcon::MessagesSquare,
             page: Some(AdminPage::Communities),
         },
         Tile {
             id: "admin-tile-messages",
             label: "Messages",
             value: stats.total_messages,
-            icon: DesignIcon::Message,
+            icon: LoungeIcon::MessageSquare,
             page: None,
         },
         Tile {
             id: "admin-tile-invites",
             label: "Active invites",
             value: stats.active_invites,
-            icon: DesignIcon::Link,
+            icon: LoungeIcon::Link,
             page: Some(AdminPage::Invites),
         },
         Tile {
             id: "admin-tile-banned",
             label: "Banned users",
             value: stats.banned_users,
-            icon: DesignIcon::Block,
+            icon: LoungeIcon::Ban,
             // Gap: the web opens Users filtered to banned users; the frozen `Open` event has no users filter.
             page: Some(AdminPage::Users),
         },
@@ -258,11 +258,7 @@ impl DashboardPage {
                 .flex()
                 .items_center()
                 .gap(spacing(1.))
-                .child(design_icon(
-                    DesignIcon::CheckCircleOutline,
-                    24.,
-                    sem.role.positive,
-                ))
+                .child(design_icon(LoungeIcon::CircleCheck, 24., sem.role.positive))
                 .child(
                     text(Variant::Body1, "All good: nothing needs attention.")
                         .text_color(sem.role.text_secondary),
@@ -302,8 +298,8 @@ impl DashboardPage {
         let color = severity_color(item.severity, cx);
         let (row_id, action_id, locked_id) = attention_ids(item.id);
         let icon = match item.severity {
-            AttentionSeverity::Error => DesignIcon::ErrorOutline,
-            AttentionSeverity::Warning => DesignIcon::WarningAmber,
+            AttentionSeverity::Error => LoungeIcon::CircleAlert,
+            AttentionSeverity::Warning => LoungeIcon::TriangleAlert,
         };
         let (event, locked) = match &item.target {
             AttentionTarget::Page {
@@ -321,7 +317,7 @@ impl DashboardPage {
         };
         let mut button = Button::new(action_id, item.action_label.clone()).ghost();
         if matches!(item.target, AttentionTarget::Url { .. }) {
-            button = button.start_icon(DesignIcon::OpenInNew);
+            button = button.start_icon(LoungeIcon::ExternalLink);
         }
         if locked.is_none() {
             button = button.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -472,7 +468,7 @@ impl DashboardPage {
         let sem = cx.sem().clone();
         let locked = tile.page.and_then(|page| page_locked(&self.caps, page));
         let opens = tile.page.filter(|_| locked.is_none());
-        let chevron = || design_icon(DesignIcon::ChevronRight, 24., sem.role.text_dim);
+        let chevron = || design_icon(LoungeIcon::ChevronRight, 24., sem.role.text_dim);
         let icon = design_icon(tile.icon, 24., sem.role.text_secondary);
         let words = div()
             .flex_1()

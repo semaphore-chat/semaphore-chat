@@ -95,7 +95,7 @@ fn message(helper: Option<SharedString>, error: bool, p: &Palette) -> Option<Div
                         .items_center()
                         .h(px(TEXT_META.line_height))
                         .child(
-                            Icon::lounge(LoungeIcon::TriangleAlert)
+                            Icon::new(LoungeIcon::TriangleAlert)
                                 .size(ICON_XS)
                                 .color(c(p.danger)),
                         ),
@@ -316,7 +316,7 @@ impl RenderOnce for TextField {
         )
         .children(
             self.start_icon
-                .map(|icon| Icon::lounge(icon).size(ICON_MD).color(c(p.text_secondary))),
+                .map(|icon| Icon::new(icon).size(ICON_MD).color(c(p.text_secondary))),
         )
         .child(
             div()

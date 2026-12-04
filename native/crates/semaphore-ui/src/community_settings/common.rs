@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{DraftFile, ErrorView, UploadView, UserView};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_SM;
 use std::sync::Arc;
 
@@ -173,11 +173,7 @@ pub(crate) fn locked_note(
         .flex()
         .items_center()
         .gap(spacing(1.))
-        .child(design_icon(
-            DesignIcon::LockOutlined,
-            16.,
-            sem.role.text_secondary,
-        ))
+        .child(design_icon(LoungeIcon::Lock, 16., sem.role.text_secondary))
         .child(
             text(Variant::Caption, reason)
                 .flex_1()
@@ -190,7 +186,7 @@ pub(crate) fn locked_note(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action_icon(
     id: impl Into<SharedString>,
-    icon: DesignIcon,
+    icon: LoungeIcon,
     label: impl Into<SharedString>,
     locked: Option<String>,
     busy: bool,

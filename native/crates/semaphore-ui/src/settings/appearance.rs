@@ -18,7 +18,7 @@ use semaphore_core::model::{
     ThemeMode,
 };
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
-use semaphore_design::{Icon as DesignIcon, Intensity, Mode, Rgba};
+use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba};
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
 /// picked on an older client shows as picked here.
@@ -213,11 +213,18 @@ impl AppearanceSettings {
             .border_3()
             .border_color(if selected { ring } else { transparent_black() })
             .when(selected, |swatch| {
-                swatch.child(design_icon(
-                    DesignIcon::CheckCircle,
-                    28.,
-                    tile.role.on_accent,
-                ))
+                // A filled disc behind the stroked check, so the choice reads as solidly as the
+                // old filled glyph did.
+                swatch.child(
+                    div()
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(RADIUS_FULL))
+                        .bg(tile.role.on_accent)
+                        .child(design_icon(LoungeIcon::Check, 18., tile.role.accent)),
+                )
             })
             .on_click(move |_, _, cx| {
                 send(

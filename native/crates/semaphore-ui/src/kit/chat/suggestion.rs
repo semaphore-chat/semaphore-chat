@@ -216,7 +216,7 @@ impl RenderOnce for SuggestionList {
                                 .colour(colour)
                                 .decorative(true)
                                 .into_any_element(),
-                            (None, icon) => Icon::lounge(icon.unwrap_or(LoungeIcon::AtSign))
+                            (None, icon) => Icon::new(icon.unwrap_or(LoungeIcon::AtSign))
                                 .size(IconSize::Sm.px())
                                 .color(secondary)
                                 .into_any_element(),

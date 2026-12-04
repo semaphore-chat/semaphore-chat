@@ -104,7 +104,8 @@ list on the left, the open tab on the right, and on a phone a list that drills i
 back arrow). Change: the entries are the seven admin pages, in this order and with these labels and
 icons from `semaphore_design::Icon` as the web's `components/admin/AdminLayout.tsx` lines 39-46 has
 them (Dashboard, Users, Communities, Invites, Roles, Storage, Settings; no Debug: the owner decided
-not to build it). Title "Admin".
+not to build it). Title "Admin". (`semaphore_design::Icon` was removed in #848 B19, #1067: desktop
+icons come from `design/icons/` via `LoungeIcon`.)
 
 | Field read | Use |
 |---|---|
