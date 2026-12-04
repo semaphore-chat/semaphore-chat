@@ -3,16 +3,19 @@
 use super::{FriendsEvent, FriendsPanel, FriendsTab, RequestsTab};
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
-use crate::kit::{Button, ButtonSize, Skeleton, Tabs, Variant, spacing, text};
+use crate::kit::{
+    Button, ButtonSize, Icon, IconButton, IconButtonVariant, Skeleton, Tabs, Variant, spacing, text,
+};
 use crate::messages::TimeFormat;
-use crate::panel::common::{design_icon, empty_block, error_block, icon_button, is_phone};
+use crate::panel::common::{error_block_lounge, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{FriendRequestRow, FriendRow, LoadState};
-use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_LG, DENSITY_TOUCH_LIST_ROW_MD, ICON_LG, ICON_XL, RADIUS_MD};
+use semaphore_design::{Icon as IconName, LoungeIcon};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -29,10 +32,26 @@ pub fn request_date(time: &TimeFormat, now_ms: i64, sent_at_ms: i64) -> String {
 }
 
 fn section_label(label: String, cx: &App) -> Div {
-    text(Variant::Caption, label.to_uppercase())
+    text(Variant::SectionLabel, label)
         .px(spacing(2.))
         .py(spacing(1.))
         .text_color(cx.sem().text_secondary)
+}
+
+/// A list's empty state with one of the design system's icons: a short title and a hint.
+fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &App) -> Div {
+    let sem = cx.sem();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(spacing(0.5))
+        .py(spacing(4.))
+        .px(spacing(2.))
+        .child(Icon::lounge(icon).size(ICON_XL).color(sem.text_disabled))
+        .child(text(Variant::Body2, title).text_color(sem.text_secondary))
+        .child(text(Variant::Caption, hint).text_color(sem.text_secondary))
 }
 
 impl FriendsPanel {
@@ -45,14 +64,17 @@ impl FriendsPanel {
         let menu_open = self.menu.as_deref() == Some(id.as_str());
         let hover = sem.list_hover;
         let status = if row.online { "Online" } else { "Offline" };
-        let more = icon_button(
+        let more = IconButton::new(
             ElementId::Name(format!("friend-more-{id}").into()),
-            DesignIcon::MoreVert,
+            IconName::MoreVert,
             format!("More for {name}"),
-            touch,
-            sem.action_active,
-            cx,
         )
+        .lounge_icon(LoungeIcon::Ellipsis)
+        .size(if touch {
+            crate::kit::ControlSize::Lg
+        } else {
+            crate::kit::ControlSize::Md
+        })
         .disabled(busy)
         .on_click(cx.listener({
             let id = id.clone();
@@ -67,12 +89,12 @@ impl FriendsPanel {
             }
         }));
         let menu = menu_open.then(|| {
-            let item = |item_id: String, icon: DesignIcon, label: &str, color: Hsla| {
+            let item = |item_id: String, icon: LoungeIcon, label: &str, color: Hsla| {
                 base::Button::new(ElementId::Name(item_id.into()))
                     .role(Role::MenuItem)
                     .accessibility_label(label.to_owned())
                     .min_h(px(36.))
-                    .px(px(16.))
+                    .px(spacing(2.))
                     .flex()
                     .items_center()
                     .gap(spacing(1.5))
@@ -80,12 +102,12 @@ impl FriendsPanel {
                     .hover(move |style| style.bg(hover))
                     .focus_visible(move |style| style.bg(hover))
                     .text_color(color)
-                    .child(design_icon(icon, 20., color))
+                    .child(Icon::lounge(icon).size(ICON_LG).color(color))
                     .child(text(Variant::Body1, label.to_owned()))
             };
             let message = item(
                 format!("friend-message-{id}"),
-                DesignIcon::Message,
+                LoungeIcon::MessageSquare,
                 "Message",
                 sem.text_primary,
             )
@@ -100,7 +122,7 @@ impl FriendsPanel {
             }));
             let profile = item(
                 format!("friend-profile-{id}"),
-                DesignIcon::Person,
+                LoungeIcon::User,
                 "View Profile",
                 sem.text_primary,
             )
@@ -115,7 +137,7 @@ impl FriendsPanel {
             }));
             let remove = item(
                 format!("friend-remove-{id}"),
-                DesignIcon::PersonRemove,
+                LoungeIcon::Trash2,
                 "Remove Friend",
                 sem.error,
             )
@@ -136,9 +158,9 @@ impl FriendsPanel {
                         .role(Role::Menu)
                         .aria_label(format!("Actions for {name}"))
                         .min_w(px(180.))
-                        .py(px(8.))
-                        .rounded(px(4.))
-                        .bg(sem.paper)
+                        .py(spacing(1.))
+                        .rounded(px(RADIUS_MD))
+                        .bg(sem.role.surface)
                         .border_1()
                         .border_color(sem.divider)
                         .shadow_lg()
@@ -167,7 +189,7 @@ impl FriendsPanel {
                     .disabled(busy)
                     .flex_1()
                     .min_w_0()
-                    .when(touch, |row| row.min_h(px(56.)))
+                    .when(touch, |row| row.min_h(px(DENSITY_TOUCH_LIST_ROW_MD)))
                     .px(spacing(2.))
                     .py(spacing(1.))
                     .flex()
@@ -178,7 +200,7 @@ impl FriendsPanel {
                             .hover(move |style| style.bg(hover))
                             .focus_visible(move |style| style.bg(hover))
                     })
-                    .child(user_face(&row.user, 40., Some(row.online), cx))
+                    .child(user_face(&row.user, AVATAR_LG, Some(row.online), cx))
                     .child(
                         div()
                             .flex_1()
@@ -230,19 +252,25 @@ impl FriendsPanel {
             format!("Pending since {when}")
         };
         let action = |key: &str,
-                      icon: DesignIcon,
+                      icon: LoungeIcon,
                       label: String,
                       color: Hsla,
+                      variant: IconButtonVariant,
                       event: FriendsEvent,
                       cx: &mut Context<Self>| {
-            icon_button(
+            IconButton::new(
                 ElementId::Name(format!("request-{key}-{id}").into()),
-                icon,
+                IconName::Check,
                 label,
-                touch,
-                color,
-                cx,
             )
+            .lounge_icon(icon)
+            .size(if touch {
+                crate::kit::ControlSize::Lg
+            } else {
+                crate::kit::ControlSize::Md
+            })
+            .color(color)
+            .variant(variant)
             .disabled(busy)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
             .into_any_element()
@@ -251,9 +279,10 @@ impl FriendsPanel {
             vec![
                 action(
                     "accept",
-                    DesignIcon::Check,
+                    LoungeIcon::Check,
                     format!("Accept {name}"),
                     sem.success,
+                    IconButtonVariant::Ghost,
                     FriendsEvent::Accept {
                         friendship_id: id.clone(),
                     },
@@ -261,9 +290,10 @@ impl FriendsPanel {
                 ),
                 action(
                     "decline",
-                    DesignIcon::Close,
+                    LoungeIcon::X,
                     format!("Decline {name}"),
                     sem.error,
+                    IconButtonVariant::Danger,
                     FriendsEvent::Decline {
                         friendship_id: id.clone(),
                     },
@@ -273,9 +303,10 @@ impl FriendsPanel {
         } else {
             vec![action(
                 "cancel",
-                DesignIcon::Cancel,
+                LoungeIcon::X,
                 format!("Cancel request to {name}"),
                 sem.error,
+                IconButtonVariant::Danger,
                 FriendsEvent::Cancel {
                     friendship_id: id.clone(),
                 },
@@ -288,14 +319,14 @@ impl FriendsPanel {
             .role(Role::ListItem)
             .aria_label(format!("{name}, {secondary}"))
             .w_full()
-            .when(touch, |row| row.min_h(px(56.)))
+            .when(touch, |row| row.min_h(px(DENSITY_TOUCH_LIST_ROW_MD)))
             .px(spacing(2.))
             .py(spacing(1.))
             .flex()
             .items_center()
             .gap(spacing(2.))
             .when(busy, |row| row.opacity(0.5))
-            .child(user_face(&row.user, 40., None, cx))
+            .child(user_face(&row.user, AVATAR_LG, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -327,8 +358,8 @@ impl FriendsPanel {
     fn friends_body(&self, touch: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.view.friends.is_empty() {
             return vec![
-                empty_block(
-                    DesignIcon::People,
+                empty_lounge(
+                    LoungeIcon::Users,
                     "No friends yet",
                     "Add friends to see them here",
                     cx,
@@ -379,7 +410,7 @@ impl FriendsPanel {
                     "Friend requests you send will appear here",
                 )
             };
-            body.push(empty_block(DesignIcon::PersonAdd, title, hint, cx).into_any_element());
+            body.push(empty_lounge(LoungeIcon::UserPlus, title, hint, cx).into_any_element());
         } else {
             let now = self.clock.now_ms();
             body.extend(
@@ -403,17 +434,20 @@ impl Render for FriendsPanel {
             .items_center()
             .when(self.show_title, |header| header.justify_between())
             .when(!self.show_title, |header| header.justify_end())
-            .p(spacing(2.))
-            .border_b_1()
-            .border_color(sem.divider)
+            .px(spacing(3.))
+            .pt(spacing(3.))
+            .pb(spacing(1.))
             .when(self.show_title, |header| {
-                header.child(text(Variant::H6, "Friends").text_color(sem.text_primary))
+                header.child(
+                    text(Variant::H5, "Friends")
+                        .font_weight(FontWeight(600.))
+                        .text_color(sem.text_primary),
+                )
             })
             .child(
                 Button::new("friends-add", "Add Friend")
                     .primary()
                     .size(ButtonSize::Sm)
-                    .start_icon(DesignIcon::PersonAdd)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FriendsEvent::AddFriend))),
             );
         let pending_label = if incoming > 0 {
@@ -459,7 +493,7 @@ impl Render for FriendsPanel {
                             .flex()
                             .items_center()
                             .gap(spacing(2.))
-                            .child(Skeleton::circle(("friend-loading-face", index), 40.))
+                            .child(Skeleton::circle(("friend-loading-face", index), AVATAR_LG))
                             .child(Skeleton::sized(
                                 ("friend-loading-name", index),
                                 relative(0.6),
@@ -468,7 +502,7 @@ impl Render for FriendsPanel {
                     }))
                     .into_any_element(),
             ],
-            LoadState::Failed { .. } => vec![error_block(
+            LoadState::Failed { .. } => vec![error_block_lounge(
                 "friends-retry",
                 "Couldn't load friends",
                 "Check your connection and try again.",
@@ -488,9 +522,8 @@ impl Render for FriendsPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.paper)
             .child(header)
-            .child(div().w_full().flex_shrink_0().child(tabs))
+            .child(div().w_full().flex_shrink_0().px(spacing(2.)).child(tabs))
             .child(
                 div()
                     .id("friends-scroll")

@@ -1,7 +1,7 @@
 //! What the side panels share: the heading, the empty and error blocks, relative times and icon
 //! buttons with the web's MUI icons. The thread pane uses these too.
 
-use crate::kit::{Button, IconButton, LiveElement, Variant, icon_path, spacing, text};
+use crate::kit::{Button, Icon, IconButton, LiveElement, Variant, icon_path, spacing, text};
 use crate::shell::PHONE;
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -222,6 +222,65 @@ pub(crate) fn error_block(
                 .text_color(sem.text_secondary)
                 .max_w(px(300.))
                 .mb(px(12.))
+                .text_center(),
+        )
+        .child(Button::new(id, "Try again").soft().on_click(on_retry))
+        .into_any_element()
+}
+
+/// The same error block with one of the design system's icons, for the screens that are on the
+/// kit: the title, the line and Try again, exactly as [`error_block`] lays them out.
+pub(crate) fn error_block_lounge(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let sem = cx.sem();
+    let tint = sem.error.opacity(if sem.is_dark { 0.16 } else { 0.1 });
+    let title: SharedString = title.into();
+    let description: SharedString = description.into();
+    let label = SharedString::from(format!("{title}. {description}"));
+    div()
+        .id(SharedString::from(format!("{id}-block")))
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(label)
+        .aria_live(Live::Assertive)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .px(spacing(2.))
+        .py(spacing(3.))
+        .child(
+            div()
+                .size(px(56.))
+                .mb(spacing(1.5))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(tint)
+                .child(
+                    Icon::lounge(LoungeIcon::CircleAlert)
+                        .size(32.)
+                        .color(sem.error),
+                ),
+        )
+        .child(
+            text(Variant::Subtitle2, title.clone())
+                .font_weight(FontWeight(600.))
+                .text_color(sem.text_primary)
+                .mb(spacing(0.5))
+                .text_center(),
+        )
+        .child(
+            text(Variant::Caption, description.clone())
+                .text_color(sem.text_secondary)
+                .max_w(px(300.))
+                .mb(spacing(1.5))
                 .text_center(),
         )
         .child(Button::new(id, "Try again").soft().on_click(on_retry))

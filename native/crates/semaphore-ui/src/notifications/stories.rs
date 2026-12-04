@@ -7,10 +7,12 @@ use crate::dms::stories::{DAY, HOUR, MINUTE, ava, ben, cleo, dev, emma, failed, 
 use crate::kit::{Variant, text};
 use crate::messages::TimeFormat;
 use crate::messages::fixture::NOW_MS;
+use crate::nav::Route;
 use crate::panel::PanelClock;
 use crate::panel::stories::framed;
 use crate::shell::PHONE;
 use crate::shell::stories_impl::{Options, shell_view};
+use crate::shell::{ContentProps, RouteSidebarProps};
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
@@ -20,6 +22,7 @@ use semaphore_core::model::{
     NotificationList, NotificationRow, NotificationSettings, NotificationSettingsView, NotifyLevel,
     UserView,
 };
+use std::rc::Rc;
 
 fn note(
     id: &str,
@@ -332,9 +335,12 @@ fn page_long() -> Vec<NotificationRow> {
         .collect()
 }
 
-fn page_story(
+/// The notifications page in the shell's centre island, with the dock and the inbox's left
+/// island, as the app draws `/notifications`.
+fn page_shell_story(
     list: NotificationList,
     unread_tab: bool,
+    env: &StoryEnv,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -346,36 +352,64 @@ fn page_story(
         page.show_tab(unread_tab, cx);
         page
     });
-    page.into()
+    let content = page.clone();
+    shell_view(
+        env,
+        Options {
+            route: Some(Route::Notifications),
+            content: Some(Rc::new(
+                move |_: &ContentProps, _: &mut Window, _: &mut App| {
+                    content.clone().into_any_element()
+                },
+            )),
+            phone_content: true,
+            route_sidebar: Some(Rc::new(
+                |_: &RouteSidebarProps, _: &mut Window, _cx: &mut App| {
+                    Some(
+                        crate::kit::text(Variant::H6, "Inbox")
+                            .p(crate::kit::spacing(2.))
+                            .into_any_element(),
+                    )
+                },
+            )),
+            ..Options::default()
+        },
+        window,
+        cx,
+    )
 }
 
-/// The notifications page's stories: the centre's states, drawn full width, plus its filters.
+/// The notifications page's stories: the centre's states, drawn in the island, plus its filters.
 pub(crate) fn page_stories() -> Vec<Story> {
     vec![
-        Story::new("notifications-page-loading", |_, window, cx| {
-            page_story(NotificationList::default(), false, window, cx)
+        Story::new("notifications-page-loading", |env, window, cx| {
+            page_shell_story(NotificationList::default(), false, env, window, cx)
         }),
-        Story::new("notifications-page-empty", |_, window, cx| {
-            page_story(ready(Vec::new(), false), false, window, cx)
+        Story::new("notifications-page-empty", |env, window, cx| {
+            page_shell_story(ready(Vec::new(), false), false, env, window, cx)
         }),
-        Story::new("notifications-page-failed", |_, window, cx| {
+        Story::new("notifications-page-failed", |env, window, cx| {
             let list = NotificationList {
                 state: failed(),
                 ..NotificationList::default()
             };
-            page_story(list, false, window, cx)
+            page_shell_story(list, false, env, window, cx)
         }),
-        Story::new("notifications-page-mixed", |_, window, cx| {
-            page_story(ready(mixed(), false), false, window, cx)
+        Story::new("notifications-page-mixed", |env, window, cx| {
+            page_shell_story(ready(mixed(), false), false, env, window, cx)
         }),
-        Story::new("notifications-page-unread-tab", |_, window, cx| {
-            page_story(ready(mixed(), false), true, window, cx)
+        Story::new("notifications-page-unread-tab", |env, window, cx| {
+            page_shell_story(ready(mixed(), false), true, env, window, cx)
         }),
-        Story::new("notifications-page-long", |_, window, cx| {
-            page_story(ready(page_long(), true), false, window, cx)
+        Story::new("notifications-page-long", |env, window, cx| {
+            page_shell_story(ready(page_long(), true), false, env, window, cx)
         }),
-        Story::new("notifications-page-phone", |_, window, cx| {
-            page_story(ready(mixed(), false), false, window, cx)
+        Story::new("notifications-page-phone", |env, window, cx| {
+            page_shell_story(ready(mixed(), false), false, env, window, cx)
+        }),
+        Story::new("notifications-page-mixed-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page_shell_story(ready(mixed(), false), false, env, window, cx)
         }),
     ]
 }
