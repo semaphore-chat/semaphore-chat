@@ -1,10 +1,11 @@
 /**
  * A community's settings in the new shell (`/community/:communityId/settings`, `.../settings/:section`;
  * shell/lounge/screens/CommunitySettingsScreen.tsx) in the real Lounge frame (#848 C4, U3a): Overview and Invites on the
- * `settings` template with their loading, error, empty and long states, the dialogs (create and delete an invite,
+ * template with their loading, error, empty and long states, the dialogs (create and delete an invite,
  * delete the community), the nav for each kind of manager, and create community (`/community/create`). Part 2: Channels
  * (the list, its row actions per permission, create, delete and the channel editor's General, Permissions and Webhooks
- * tabs) and Private channels (members, remove, the add-members sheet).
+ * tabs) and Private channels (members, remove, the add-members sheet). Part 3: Roles and Members. Part 4 (M2): Custom
+ * emoji, Soundboard, Mention groups and Moderation.
  */
 import { useRef, type JSX } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
@@ -782,3 +783,297 @@ MembersPhoneMenu.meta = { viewports: ['phone'] };
 
 /** Remove someone: the question. */
 export const MemberRemove = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Remove from community')] });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 4: Custom emoji, Soundboard, Mention groups and Moderation (M2)
+
+const EMOJI_URL = `/api/custom-emoji/community/${LOUNGE_COMMUNITY_ID}`;
+const SOUNDS_URL = `/api/soundboard/community/${LOUNGE_COMMUNITY_ID}`;
+const GROUPS_URL = `/api/alias-groups/community/${LOUNGE_COMMUNITY_ID}`;
+const BANS_URL = `/api/moderation/bans/${LOUNGE_COMMUNITY_ID}`;
+const TIMEOUTS_URL = `/api/moderation/timeouts/${LOUNGE_COMMUNITY_ID}`;
+const LOGS_URL = `/api/moderation/logs/${LOUNGE_COMMUNITY_ID}`;
+
+/** The community admin plus what the last four sections need beyond it. */
+const MODERATION = [...ADMIN, 'UNBAN_USER', 'VIEW_MODERATION_LOGS'];
+const SOUNDBOARD = [...ADMIN, 'READ_SOUNDBOARD_SOUND'];
+const MENTION_GROUPS = [...ADMIN, 'READ_ALIAS_GROUP'];
+const ONLY_INVITES = ['CREATE_INVITE'];
+
+const storyEmoji = (name: string, key: string) => ({
+  id: `e-${key}`,
+  communityId: LOUNGE_COMMUNITY_ID,
+  name,
+  fileId: avatarFileId(`emoji-${key}`, `:${name}:`),
+  createdBy: me.id,
+  createdAt: AT,
+});
+const STORY_EMOJI = [storyEmoji('party_blob', 'party'), storyEmoji('thumbsup', 'thumbs'), storyEmoji('couch', 'couch'), storyEmoji('gg', 'gg')];
+const MANY_EMOJI = [
+  storyEmoji('party_blob_extra_long_shortcode', 'long'),
+  ...Array.from({ length: 18 }, (_, i) => storyEmoji(`emoji_${i + 1}`, `e-${i}`)),
+  ...STORY_EMOJI,
+];
+const emojiHandler = (list: unknown[] = STORY_EMOJI) => http.get(EMOJI_URL, () => HttpResponse.json(list));
+
+const storySound = (name: string, key: string, emoji: string | null = null) => ({
+  id: `s-${key}`,
+  communityId: LOUNGE_COMMUNITY_ID,
+  name,
+  emoji,
+  fileId: avatarFileId(`sound-${key}`, key),
+  createdBy: me.id,
+  createdAt: AT,
+});
+const STORY_SOUNDS = [
+  storySound('Air horn', 'horn', '📯'),
+  storySound('Sad trombone', 'sad', '🎺'),
+  storySound('Couch victory', 'win', '🏆'),
+  storySound('Nice', 'nice', '👌'),
+];
+const MANY_SOUNDS = [
+  storySound('The extremely long sound name that fills the row before its buttons', 'long', '📢'),
+  ...Array.from({ length: 18 }, (_, i) => storySound(`Sound ${i + 1}`, `s-${i}`)),
+  ...STORY_SOUNDS,
+];
+const soundsHandler = (list: unknown[] = STORY_SOUNDS) => http.get(SOUNDS_URL, () => HttpResponse.json(list));
+
+const storyGroup = (id: string, name: string, memberCount: number) => ({ id, name, communityId: LOUNGE_COMMUNITY_ID, memberCount });
+const STORY_GROUPS = [storyGroup('g-designers', 'designers', 2), storyGroup('g-mods', 'mods', 3), storyGroup('g-speedrun-crew', 'speedrun-crew', 1)];
+const MANY_GROUPS = [
+  storyGroup('g-long', 'the-group-with-a-name-that-is-exactly-fifty-characters', 2),
+  ...Array.from({ length: 16 }, (_, i) => storyGroup(`g-${i}`, `team-${i + 1}`, i % 3)),
+];
+const groupsHandler = (list: unknown[] = STORY_GROUPS) => http.get(GROUPS_URL, () => HttpResponse.json(list));
+const groupPerson = (id: string, username: string, displayName: string | null = null) => ({ id, username, displayName, avatarUrl: null });
+const GROUP_PEOPLE: Record<string, ReturnType<typeof groupPerson>[]> = {
+  'g-designers': [groupPerson('u-samira', 'samira', 'Samira'), groupPerson('u-gracie', 'gracie', 'Gracie Abernathy')],
+  'g-mods': [groupPerson(me.id, me.username), groupPerson('u-samira', 'samira', 'Samira'), groupPerson('u-dropbear', 'dropbear')],
+  'g-speedrun-crew': [groupPerson('u-dropbear', 'dropbear')],
+};
+const groupDetailHandler = (people: Record<string, ReturnType<typeof groupPerson>[]> = GROUP_PEOPLE) =>
+  http.get('/api/alias-groups/:groupId', ({ params }) => {
+    const id = String(params.groupId);
+    const summary = STORY_GROUPS.find((entry) => entry.id === id) ?? storyGroup(id, id, 0);
+    return HttpResponse.json({ ...summary, createdAt: AT, members: people[id] ?? [] });
+  });
+
+const moderationUser = (id: string, username: string, displayName: string | null = null) => ({
+  ...person(id, username, displayName),
+  avatarUrl: null,
+  bannerUrl: null,
+  lastSeen: null,
+  bio: null,
+  status: null,
+  role: 'USER',
+});
+const MOD_PEOPLE = {
+  samira: moderationUser('u-samira', 'samira', 'Samira'),
+  dropbear: moderationUser('u-dropbear', 'dropbear'),
+  gracie: moderationUser('u-gracie', 'gracie', 'Gracie Abernathy'),
+  long: moderationUser('u-long', 'maximilian_the_extraordinarily_long_username', 'Maximilian Alexander von Extraordinarily-Long'),
+};
+const storyBan = (id: string, userKey: keyof typeof MOD_PEOPLE, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  userId: MOD_PEOPLE[userKey].id,
+  moderatorId: me.id,
+  reason: 'Spam',
+  createdAt: AT,
+  expiresAt: null,
+  active: true,
+  user: MOD_PEOPLE[userKey],
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  ...overrides,
+});
+const STORY_BANS = [
+  storyBan('b-1', 'samira'),
+  storyBan('b-2', 'dropbear', { reason: null, createdAt: hoursFromNow(-48) }),
+  storyBan('b-3', 'gracie', { reason: 'Ban evasion', expiresAt: hoursFromNow(72) }),
+];
+const storyTimeout = (id: string, userKey: keyof typeof MOD_PEOPLE, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  userId: MOD_PEOPLE[userKey].id,
+  moderatorId: me.id,
+  reason: 'Cooling off',
+  createdAt: AT,
+  expiresAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  user: MOD_PEOPLE[userKey],
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  ...overrides,
+});
+const STORY_TIMEOUTS = [storyTimeout('t-1', 'dropbear'), storyTimeout('t-2', 'long', { reason: 'Spoilers in general' })];
+const storyLog = (id: string, action: string, userKey: keyof typeof MOD_PEOPLE | null, overrides: Record<string, unknown> = {}) => ({
+  id,
+  communityId: LOUNGE_COMMUNITY_ID,
+  moderatorId: me.id,
+  targetUserId: userKey ? MOD_PEOPLE[userKey].id : null,
+  action,
+  reason: 'Raiding',
+  createdAt: AT,
+  moderator: moderationUser(me.id, me.username, me.displayName),
+  targetUser: userKey ? MOD_PEOPLE[userKey] : null,
+  ...overrides,
+});
+const STORY_LOGS = [
+  storyLog('l-1', 'BAN_USER', 'samira', { reason: 'Spam' }),
+  storyLog('l-2', 'TIMEOUT_USER', 'dropbear', { reason: 'Cooling off' }),
+  storyLog('l-3', 'KICK_USER', 'gracie', { reason: null }),
+  storyLog('l-4', 'DELETE_MESSAGE', null, { reason: 'Spoilers', targetMessageId: 'm-1' }),
+  storyLog('l-5', 'REMOVE_TIMEOUT', 'dropbear', { reason: 'Appeal accepted' }),
+];
+const moderationHandlers = (bans: unknown[] = STORY_BANS, timeouts: unknown[] = STORY_TIMEOUTS, logs: { action: string }[] = STORY_LOGS) => [
+  http.get(BANS_URL, () => HttpResponse.json(bans)),
+  http.get(TIMEOUTS_URL, () => HttpResponse.json(timeouts)),
+  http.get(LOGS_URL, ({ request }) => {
+    const action = new URL(request.url).searchParams.get('action');
+    const matching = action ? logs.filter((entry) => entry.action === action) : logs;
+    return HttpResponse.json({ logs: matching, total: matching.length });
+  }),
+];
+
+const emojiStory = (options: StoryOptions = {}) => settingsStory('custom-emoji', { ...options, handlers: [...(options.handlers ?? []), emojiHandler()] });
+const soundboardStory = (options: StoryOptions = {}) =>
+  settingsStory('soundboard', { ...options, actions: options.actions ?? SOUNDBOARD, handlers: [...(options.handlers ?? []), soundsHandler()] });
+const groupsStory = (options: StoryOptions = {}) =>
+  settingsStory('mention-groups', {
+    ...options,
+    actions: options.actions ?? MENTION_GROUPS,
+    handlers: [...(options.handlers ?? []), groupsHandler(), groupDetailHandler(), rolesMembersHandler()],
+  });
+const moderationStory = (options: StoryOptions = {}) =>
+  settingsStory('moderation', { ...options, actions: options.actions ?? MODERATION, handlers: [...(options.handlers ?? []), ...moderationHandlers()] });
+
+/** Custom emoji: the list with pictures and shortcodes and the upload form. */
+export const CustomEmoji = emojiStory();
+
+/** Custom emoji, light. */
+export const CustomEmojiLight = emojiStory({ mode: 'light' });
+
+/** Custom emoji: many, with a shortcode at the 32-character limit. */
+export const CustomEmojiManyLongNames = emojiStory({ handlers: [emojiHandler(MANY_EMOJI)] });
+
+/** Custom emoji with none. */
+export const CustomEmojiEmpty = emojiStory({ handlers: [emojiHandler([])] });
+
+/** Custom emoji while they load. */
+export const CustomEmojiLoading = emojiStory({ handlers: [pending(EMOJI_URL)] });
+
+/** Custom emoji that failed to load. */
+export const CustomEmojiError = emojiStory({ handlers: [failing(EMOJI_URL)] });
+
+/** Delete an emoji: the question. */
+export const CustomEmojiDelete = emojiStory({ clicks: () => [click('button', 'Delete :party_blob:')] });
+
+/** A member without MANAGE_EMOJIS does not see the section. */
+export const CustomEmojiNoAccess = emojiStory({ actions: ONLY_INVITES });
+
+/** Custom emoji on a phone: rows instead of the table. */
+export const CustomEmojiPhone = emojiStory();
+CustomEmojiPhone.meta = { viewports: ['phone'] };
+
+/** Soundboard: the clips with their emoji, preview and delete. */
+export const Soundboard = soundboardStory();
+
+/** Soundboard, light. */
+export const SoundboardLight = soundboardStory({ mode: 'light' });
+
+/** Soundboard: many, with a name at the 50-character limit. */
+export const SoundboardManyLongNames = soundboardStory({ handlers: [soundsHandler(MANY_SOUNDS)] });
+
+/** Soundboard with none. */
+export const SoundboardEmpty = soundboardStory({ handlers: [soundsHandler([])] });
+
+/** Soundboard while it loads. */
+export const SoundboardLoading = soundboardStory({ handlers: [pending(SOUNDS_URL)] });
+
+/** Soundboard that failed to load. */
+export const SoundboardError = soundboardStory({ handlers: [failing(SOUNDS_URL)] });
+
+/** Add sound: the name, optional emoji and clip. */
+export const SoundboardAdd = soundboardStory({ clicks: () => [click('button', 'Add sound')] });
+
+/** Delete a sound: the question. */
+export const SoundboardDelete = soundboardStory({ clicks: () => [click('button', 'Delete Air horn')] });
+
+/** A member without a soundboard action does not see the section. */
+export const SoundboardNoAccess = soundboardStory({ actions: ONLY_INVITES });
+
+/** Soundboard on a phone: rows instead of the table. */
+export const SoundboardPhone = soundboardStory();
+SoundboardPhone.meta = { viewports: ['phone'] };
+
+/** Mention groups: `@group` and its member count, with Edit and Delete. */
+export const MentionGroups = groupsStory();
+
+/** Mention groups, light. */
+export const MentionGroupsLight = groupsStory({ mode: 'light' });
+
+/** Mention groups: many, with a long name. */
+export const MentionGroupsManyLongNames = groupsStory({ handlers: [groupsHandler(MANY_GROUPS)] });
+
+/** Mention groups with none. */
+export const MentionGroupsEmpty = groupsStory({ handlers: [groupsHandler([])] });
+
+/** Mention groups while they load. */
+export const MentionGroupsLoading = groupsStory({ handlers: [pending(GROUPS_URL)] });
+
+/** Mention groups that failed to load. */
+export const MentionGroupsError = groupsStory({ handlers: [failing(GROUPS_URL)] });
+
+/** Create a group: its name and the searched member list. */
+export const MentionGroupCreate = groupsStory({ clicks: () => [click('button', 'Create group')] });
+
+/** Edit a group: its current members picked. */
+export const MentionGroupEdit = groupsStory({ clicks: () => [click('button', 'Edit @designers')] });
+
+/** Delete a group: the question. */
+export const MentionGroupDelete = groupsStory({ clicks: () => [click('button', 'Delete @mods')] });
+
+/** A member without a mention-group action does not see the section. */
+export const MentionGroupsNoAccess = groupsStory({ actions: ONLY_INVITES });
+
+/** Mention groups on a phone: rows instead of the table. */
+export const MentionGroupsPhone = groupsStory();
+MentionGroupsPhone.meta = { viewports: ['phone'] };
+
+/** Moderation: the ban list, the active timeouts and the log in plain words. */
+export const Moderation = moderationStory();
+
+/** Moderation, light. */
+export const ModerationLight = moderationStory({ mode: 'light' });
+
+/** Moderation with many entries and a long name. */
+export const ModerationManyLongNames = moderationStory({
+  handlers: [
+    ...moderationHandlers(
+      [...STORY_BANS, storyBan('b-4', 'long', { reason: 'An extremely long reason that keeps going past the row it is meant for' })],
+      [...STORY_TIMEOUTS, storyTimeout('t-3', 'gracie')],
+      [...STORY_LOGS, storyLog('l-6', 'UNBAN_USER', 'gracie', { reason: 'Appeal accepted' })],
+    ),
+  ],
+});
+
+/** Moderation with nothing to show: nobody banned or timed out, an empty log. */
+export const ModerationEmpty = moderationStory({ handlers: [...moderationHandlers([], [], [])] });
+
+/** Moderation while it loads. */
+export const ModerationLoading = moderationStory({ handlers: [pending(BANS_URL), pending(TIMEOUTS_URL), pending(LOGS_URL)] });
+
+/** Moderation that failed to load. */
+export const ModerationError = moderationStory({ handlers: [failing(BANS_URL), failing(TIMEOUTS_URL), failing(LOGS_URL)] });
+
+/** Unban someone: the question with its optional reason. */
+export const ModerationUnban = moderationStory({ clicks: () => [click('button', 'Unban')] });
+
+/** A ban-list viewer without UNBAN_USER or VIEW_MODERATION_LOGS: the list alone. */
+export const ModerationBansOnly = moderationStory({ actions: ['VIEW_BAN_LIST'] });
+
+/** A member without a moderation action does not see the section. */
+export const ModerationNoAccess = moderationStory({ actions: ONLY_INVITES });
+
+/** Moderation on a phone: the rows and the log stack. */
+export const ModerationPhone = moderationStory();
+ModerationPhone.meta = { viewports: ['phone'] };
+

@@ -63,6 +63,8 @@ internal fun MessageActionsSheet(
     actions: ChatActions,
     /** Opens the emoji picker for this message ("More reactions"); null: the button is not drawn. */
     onMoreReactions: ((messageKey: Long) -> Unit)? = null,
+    /** "Reply in thread"; null inside a thread, where nothing opens another. */
+    onReplyInThread: ((ChatMessage) -> Unit)? = null,
 ) {
     val open = message != null && model != null
     // Back in the question goes back to the actions, not out of the sheet.
@@ -101,6 +103,12 @@ internal fun MessageActionsSheet(
                     ActionRow(MessageActionText.REPLY, Icons.Reply) {
                         onClose()
                         actions.onReply(message)
+                    }
+                }
+                if (model.canReplyInThread && id != null && onReplyInThread != null) {
+                    ActionRow(MessageActionText.REPLY_IN_THREAD, Icons.MessageSquare) {
+                        onClose()
+                        onReplyInThread(message)
                     }
                 }
                 if (model.canEdit && id != null) {

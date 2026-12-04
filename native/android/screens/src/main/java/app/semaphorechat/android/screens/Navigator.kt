@@ -9,7 +9,6 @@ package app.semaphorechat.android.screens
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 
 /** Where the app is. The session decides the first entry; the rest are pushed by taps. */
 sealed interface Route {
@@ -26,6 +25,16 @@ sealed interface Route {
     data object Inbox : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
+    /**
+     * A thread: the parent message and its replies, over the channel [channelId] of the community
+     * [communityId], or over the DM [dmId]. Back returns to what it is in.
+     */
+    data class Thread(
+        val parentMessageId: String,
+        val communityId: String? = null,
+        val channelId: String? = null,
+        val dmId: String? = null,
+    ) : Route
     /** A DM's call, while you are in it (or joining it): full screen on a phone, as the web opens it. Back returns to the DM. */
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
@@ -40,7 +49,14 @@ sealed interface Route {
  *
  * Thread-safe: core's session changes arrive on a background coroutine.
  */
-class Navigator(initial: Route = Route.Start) {
+class Navigator(
+    initial: Route = Route.Start,
+    /**
+     * A thread stopped being the screen: its route is no longer on top, and nothing else of the
+     * thread's is either. The caller closes what the thread opened around it in core.
+     */
+    private val onLeftThread: ((Route.Thread) -> Unit)? = null,
+) {
     private val routes = MutableStateFlow(listOf(initial))
 
     val stack: StateFlow<List<Route>> = routes
@@ -50,28 +66,30 @@ class Navigator(initial: Route = Route.Start) {
     /** Back has somewhere to go inside the app. */
     val canPop: Boolean get() = routes.value.size > 1
 
+    /** The one place the stack changes: reports a thread left by any route. */
+    private fun setRoutes(next: List<Route>) {
+        val previous = routes.value.lastOrNull()
+        routes.value = next
+        val top = next.lastOrNull()
+        if (previous is Route.Thread && top != previous) onLeftThread?.invoke(previous)
+    }
+
     fun push(route: Route) {
-        routes.update { if (it.last() == route) it else it + route }
+        val stack = routes.value
+        setRoutes(if (stack.last() == route) stack else stack + route)
     }
 
     /** One step back: `false`, and nothing changes, at the root. */
     fun pop(): Boolean {
-        var popped = false
-        routes.update {
-            if (it.size > 1) {
-                popped = true
-                it.dropLast(1)
-            } else {
-                popped = false
-                it
-            }
-        }
-        return popped
+        val stack = routes.value
+        if (stack.size <= 1) return false
+        setRoutes(stack.dropLast(1))
+        return true
     }
 
     /** Replaces the stack: the session changed, or another community was picked. */
     fun reset(route: Route) {
-        routes.value = listOf(route)
+        setRoutes(listOf(route))
     }
 
     /**
@@ -90,10 +108,9 @@ class Navigator(initial: Route = Route.Start) {
 
     /** A conversation from the inbox (or a notification): over the inbox, so Back goes there. */
     fun openDm(id: String) {
-        routes.update { stack ->
-            val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
-            if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id)
-        }
+        val stack = routes.value
+        val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
+        setRoutes(if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id))
     }
 
     /**
@@ -101,7 +118,7 @@ class Navigator(initial: Route = Route.Start) {
      * place is what was under it (the inbox). A conversation not in the stack changes nothing.
      */
     fun closeDm(id: String) {
-        routes.update { stack -> stack.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) } }
+        setRoutes(routes.value.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) })
     }
 
     /**
@@ -122,6 +139,8 @@ class Navigator(initial: Route = Route.Start) {
             is Route.Community -> route.id
             is Route.Channel -> route.communityId
             is Route.Voice -> route.communityId
+            // A thread in a channel is that community's screen; one in a DM is no community's.
+            is Route.Thread -> route.communityId
             else -> null
         }
 }

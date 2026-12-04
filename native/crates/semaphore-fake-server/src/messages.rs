@@ -521,6 +521,8 @@ pub(crate) struct PostExtras {
 pub(crate) enum PostTarget<'a> {
     Channel(&'a str),
     DirectMessage(&'a str),
+    /// A reply in the thread of this parent message, as its author's socket send would make it.
+    Thread(&'a str),
 }
 
 pub(crate) fn post_as(
@@ -530,7 +532,7 @@ pub(crate) fn post_as(
     text: &str,
     broadcast: bool,
     extras: PostExtras,
-) -> MessageDto {
+) -> Result<MessageDto, SendFailure> {
     let mut spans = vec![span_from(&SendSpan {
         kind: "PLAINTEXT".into(),
         text: Some(text.to_owned()),
@@ -556,9 +558,20 @@ pub(crate) fn post_as(
         .link_preview
         .and_then(|preview| serde_json::from_value(preview).ok())
         .map(|preview| vec![preview]);
-    let (channel_id, dm_id) = match target {
-        PostTarget::Channel(id) => (Some(id.to_owned()), None),
-        PostTarget::DirectMessage(id) => (None, Some(id.to_owned())),
+    // A thread reply lives in its parent's context, as the socket's send makes it.
+    let (channel_id, dm_id, parent_id) = match target {
+        PostTarget::Channel(id) => (Some(id.to_owned()), None, None),
+        PostTarget::DirectMessage(id) => (None, Some(id.to_owned()), None),
+        PostTarget::Thread(parent) => {
+            let found = find_message(&lock(&inner.data), parent).ok_or_else(|| {
+                SendFailure::new(404, "NOT_FOUND", "The parent message does not exist")
+            })?;
+            (
+                found.channel_id,
+                found.direct_message_group_id,
+                Some(parent.to_owned()),
+            )
+        }
     };
     let message = MessageDto {
         attachments: extras.attachments,
@@ -573,7 +586,7 @@ pub(crate) fn post_as(
         id: inner.next_message_id(),
         last_reply_at: None,
         link_previews,
-        parent_message_id: None,
+        parent_message_id: parent_id.clone(),
         pending_attachments: Some(0),
         pinned: false,
         pinned_at: None,
@@ -586,15 +599,37 @@ pub(crate) fn post_as(
         spans,
         webhook: None,
     };
+    let mut count_update = None;
     let (notifications, dm_members) = {
         let mut data = lock(&inner.data);
-        let messages = match (&channel_id, &dm_id) {
-            (Some(channel), _) => data.channel_messages.entry(channel.clone()).or_default(),
-            (_, Some(group)) => data.dm_messages.entry(group.clone()).or_default(),
-            (None, None) => unreachable!("a post has a target"),
-        };
-        messages.push(message.clone());
-        sorted(messages);
+        match &parent_id {
+            Some(parent) => {
+                let replies = data.threads.entry(parent.clone()).or_default();
+                replies.push(message.clone());
+                sorted(replies);
+                if let Some(found) = find_message_mut(&mut data, parent) {
+                    found.reply_count += 1;
+                    found.last_reply_at = Some(message.sent_at);
+                    // The parent's badge, as the backend's `announceReply` sends it after the reply.
+                    count_update = Some(json!({
+                        "parentMessageId": parent,
+                        "replyCount": found.reply_count,
+                        "lastReplyAt": found.last_reply_at,
+                        "channelId": found.channel_id,
+                        "directMessageGroupId": found.direct_message_group_id,
+                    }));
+                }
+            }
+            None => {
+                let messages = match (&channel_id, &dm_id) {
+                    (Some(channel), _) => data.channel_messages.entry(channel.clone()).or_default(),
+                    (_, Some(group)) => data.dm_messages.entry(group.clone()).or_default(),
+                    (None, None) => unreachable!("a post has a target"),
+                };
+                messages.push(message.clone());
+                sorted(messages);
+            }
+        }
         let dm_members = dm_id
             .as_deref()
             .and_then(|group| crate::social::dm_member_ids(&data, group));
@@ -606,18 +641,30 @@ pub(crate) fn post_as(
         )
     };
     if broadcast {
-        let payload = serde_json::to_value(NewMessagePayloadDto {
-            message: message.clone(),
-        })
-        .expect("a payload serializes");
-        match (dm_id.is_some(), dm_members) {
-            (false, _) => inner.broadcast("newMessage", payload),
-            (true, Some(members)) => inner.emit_to_users(&members, "newDirectMessage", payload),
-            (true, None) => inner.broadcast("newDirectMessage", payload),
+        if let Some(parent) = &parent_id {
+            let payload = serde_json::to_value(NewThreadReplyPayloadDto {
+                parent_message_id: parent.clone(),
+                reply: message.clone(),
+            })
+            .expect("a payload serializes");
+            inner.broadcast("newThreadReply", payload);
+            if let Some(count) = count_update {
+                inner.broadcast("threadReplyCountUpdated", count);
+            }
+        } else {
+            let payload = serde_json::to_value(NewMessagePayloadDto {
+                message: message.clone(),
+            })
+            .expect("a payload serializes");
+            match (dm_id.is_some(), dm_members) {
+                (false, _) => inner.broadcast("newMessage", payload),
+                (true, Some(members)) => inner.emit_to_users(&members, "newDirectMessage", payload),
+                (true, None) => inner.broadcast("newDirectMessage", payload),
+            }
         }
         crate::social::flush(inner, notifications);
     }
-    message
+    Ok(message)
 }
 
 /// The backend's `FileUploadService::getFileTypeFromMimeType`, rule for rule.

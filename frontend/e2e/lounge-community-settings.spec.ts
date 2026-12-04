@@ -1,7 +1,7 @@
 /**
  * A community's settings in the new shell (#848 C4, U3a part 1) on the real routes, with the tab's new-design preview
  * (`?design=lounge`): the owner opens them from the community menu, renames the community, creates and deletes an
- * invite, follows a not-yet-converted section to the classic page, and deletes a community by typing its name; a plain
+ * invite, opens every section in the new shell, and deletes a community by typing its name; a plain
  * member has no menu and no access; a community is created from the dock's sheet.
  *
  * Each test builds its own world (`loungeWorld`: communities owned by the seeded `testuser`, an instance OWNER, with a
@@ -13,6 +13,9 @@
  *
  * Part 3 (#848 C4, U3b): a role is created with a permission picked from the searched list, renamed, and deleted; a
  * member is found by search, given a role, and removed.
+ *
+ * Part 4 (#848 C4, M2): a custom emoji and a soundboard clip are uploaded and deleted; a mention group is made with a
+ * member, renamed and deleted; a banned member is unbanned, a timeout removed, and the log records both.
  *
  * Run: scripts/run-e2e.sh lounge-community
  */
@@ -191,14 +194,27 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
-  test('a section the new shell has not converted opens the classic page on its tab', async ({ browser, request }) => {
+  test('every section renders in the new shell', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings`);
     try {
-      await nav(page).getByRole('button', { name: 'Mention groups, opens the classic settings page' }).click();
-      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/edit\\?tab=mention-groups$`), EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-      await expect(page.getByRole('tab', { name: 'Mention Groups', exact: true })).toHaveAttribute('aria-selected', 'true', EVENTUAL);
+      for (const [name, id] of [
+        ['Channels', 'channels'],
+        ['Private channels', 'private-channels'],
+        ['Roles', 'roles'],
+        ['Custom emoji', 'custom-emoji'],
+        ['Soundboard', 'soundboard'],
+        ['Mention groups', 'mention-groups'],
+        ['Members', 'members'],
+        ['Invites', 'invites'],
+        ['Moderation', 'moderation'],
+        ['Overview', 'overview'],
+      ] as const) {
+        await nav(page).getByRole('button', { name: new RegExp(`^${escapeRe(name)}$`) }).click();
+        await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/settings/${id}$`), EVENTUAL);
+        await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible(EVENTUAL);
+        await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
+      }
     } finally {
       await context.close();
     }
@@ -540,6 +556,194 @@ test.describe('The Lounge community settings: Roles and Members (U3b)', () => {
       await confirm.getByRole('button', { name: 'Remove member' }).click();
       await expect(confirm).toBeHidden(EVENTUAL);
       await expect.poll(async () => memberIdsOf(request, world.owner.token, world.c1.id), EVENTUAL).not.toContain(world.member.id);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part 4: Custom emoji, Soundboard, Mention groups and Moderation (M2)
+
+/** A real 1x1 PNG: the upload validator checks the bytes against the declared MIME type. */
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** One second of silence as a valid 8-bit mono WAV (the upload probes its length). */
+function silentWav(seconds = 1, rate = 8000): Buffer {
+  const samples = seconds * rate;
+  const bytes = Buffer.alloc(44 + samples);
+  bytes.write('RIFF', 0);
+  bytes.writeUInt32LE(36 + samples, 4);
+  bytes.write('WAVE', 8);
+  bytes.write('fmt ', 12);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(rate, 24);
+  bytes.writeUInt32LE(rate, 28);
+  bytes.writeUInt16LE(1, 32);
+  bytes.writeUInt16LE(8, 34);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(samples, 40);
+  Buffer.alloc(samples, 128).copy(bytes, 44);
+  return bytes;
+}
+
+async function emojiNames(request: APIRequestContext, token: string, communityId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/custom-emoji/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /custom-emoji/community: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { name: string }[]).map((entry) => entry.name);
+}
+
+async function soundNames(request: APIRequestContext, token: string, communityId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/soundboard/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /soundboard/community: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { name: string }[]).map((entry) => entry.name);
+}
+
+async function aliasGroupNames(request: APIRequestContext, token: string, communityId: string): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/alias-groups/community/${communityId}`, { headers: auth(token) });
+  expect(res.ok(), `GET /alias-groups/community: ${res.status()}`).toBe(true);
+  return ((await res.json()) as { name: string }[]).map((entry) => entry.name);
+}
+
+test.describe('The Lounge community settings: emoji, soundboard, mention groups and moderation (M2)', () => {
+  test('Custom emoji: the owner uploads one and deletes it', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/custom-emoji`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Custom emoji', level: 2 })).toBeVisible(EVENTUAL);
+      await page.locator('input[type="file"][aria-label="Emoji image"]').setInputFiles({ name: 'party.png', mimeType: 'image/png', buffer: PNG_1X1 });
+      await page.getByRole('textbox', { name: 'Shortcode' }).fill('party_ball');
+      await page.getByRole('button', { name: 'Add emoji' }).click();
+      const table = page.getByRole('table', { name: 'Custom emoji' });
+      await expect(table.getByText(':party_ball:', { exact: true })).toBeVisible(EVENTUAL);
+      await shot(page, testInfo, 'custom-emoji');
+      expect(await emojiNames(request, world.owner.token, world.c1.id)).toContain('party_ball');
+
+      await page.getByRole('button', { name: 'Delete :party_ball:' }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete :party_ball:?' });
+      await confirm.getByRole('button', { name: 'Delete emoji' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
+      await expect(page.getByRole('button', { name: 'Delete :party_ball:' })).toHaveCount(0, EVENTUAL);
+      await expect.poll(() => emojiNames(request, world.owner.token, world.c1.id), EVENTUAL).not.toContain('party_ball');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Soundboard: the owner adds a clip with an emoji and deletes it', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/soundboard`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Soundboard', level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: 'Add sound' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Add sound' });
+      await dialog.locator('input[type="file"]').setInputFiles({ name: 'horn.wav', mimeType: 'audio/wav', buffer: silentWav() });
+      await dialog.getByRole('textbox', { name: 'Name' }).fill('Air horn');
+      await dialog.getByRole('textbox', { name: 'Emoji (optional)' }).fill('📯');
+      await dialog.getByRole('button', { name: 'Add sound' }).click();
+      await expect(dialog).toBeHidden(EVENTUAL);
+      const table = page.getByRole('table', { name: 'Soundboard' });
+      await expect(table.getByText('Air horn', { exact: true })).toBeVisible(EVENTUAL);
+      await shot(page, testInfo, 'soundboard');
+      expect(await soundNames(request, world.owner.token, world.c1.id)).toContain('Air horn');
+
+      await page.getByRole('button', { name: 'Delete Air horn' }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete Air horn?' });
+      await confirm.getByRole('button', { name: 'Delete sound' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
+      await expect(page.getByRole('button', { name: 'Delete Air horn' })).toHaveCount(0, EVENTUAL);
+      await expect.poll(() => soundNames(request, world.owner.token, world.c1.id), EVENTUAL).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Mention groups: the owner creates one with a member, renames it and deletes it', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/mention-groups`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Mention groups', level: 2 })).toBeVisible(EVENTUAL);
+      await page.getByRole('button', { name: 'Create group' }).click();
+      let sheet = page.getByRole('dialog', { name: 'Create mention group' });
+      await sheet.getByRole('textbox', { name: 'Group name' }).fill('designers');
+      await sheet.getByRole('searchbox', { name: 'Search members' }).fill(world.member.username);
+      await sheet.getByRole('checkbox', { name: world.member.username, exact: true }).check();
+      await shot(page, testInfo, 'mention-group-create');
+      await sheet.getByRole('button', { name: 'Create group' }).click();
+      await expect(sheet).toBeHidden(EVENTUAL);
+      await expect(page.getByRole('list', { name: 'Mention groups' })).toContainText('@designers');
+      expect(await aliasGroupNames(request, world.owner.token, world.c1.id)).toContain('designers');
+
+      await page.getByRole('button', { name: 'Edit @designers' }).click();
+      sheet = page.getByRole('dialog', { name: 'Edit @designers' });
+      await expect(sheet.getByRole('checkbox', { name: world.member.username, exact: true })).toBeChecked(EVENTUAL);
+      await sheet.getByRole('textbox', { name: 'Group name' }).fill('artists');
+      await sheet.getByRole('button', { name: 'Save changes' }).click();
+      await expect(sheet).toBeHidden(EVENTUAL);
+      await expect(page.getByRole('list', { name: 'Mention groups' })).toContainText('@artists');
+      await expect.poll(() => aliasGroupNames(request, world.owner.token, world.c1.id), EVENTUAL).toEqual(['artists']);
+
+      await page.getByRole('button', { name: 'Delete @artists' }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete @artists?' });
+      await confirm.getByRole('button', { name: 'Delete group' }).click();
+      await expect(confirm).toBeHidden(EVENTUAL);
+      await expect.poll(() => aliasGroupNames(request, world.owner.token, world.c1.id), EVENTUAL).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Moderation: the owner unbans and removes a timeout, and the log names the actions', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const timedOut = await registerFreshUser(request);
+    await joinCommunity(request, world.owner.token, world.c1.id, timedOut.id);
+    const banned = await request.post(`${API_BASE}/moderation/ban/${world.c1.id}/${world.member.id}`, {
+      data: { reason: 'Spam' },
+      headers: auth(world.owner.token),
+    });
+    expect(banned.ok(), `POST /moderation/ban: ${banned.status()} ${await banned.text()}`).toBe(true);
+    const timeout = await request.post(`${API_BASE}/moderation/timeout/${world.c1.id}/${timedOut.id}`, {
+      data: { durationSeconds: 600, reason: 'Cooling off' },
+      headers: auth(world.owner.token),
+    });
+    expect(timeout.ok(), `POST /moderation/timeout: ${timeout.status()} ${await timeout.text()}`).toBe(true);
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/moderation`);
+    try {
+      await expect(page.getByRole('heading', { name: 'Moderation', level: 2 })).toBeVisible(EVENTUAL);
+      const bans = page.getByRole('list', { name: 'Banned people' });
+      await expect(bans).toContainText(world.member.username, EVENTUAL);
+      await expect(bans).toContainText('Reason: Spam');
+      const timeouts = page.getByRole('list', { name: 'Timed out people' });
+      await expect(timeouts).toContainText(timedOut.username, EVENTUAL);
+      const log = page.getByRole('list', { name: 'Moderation log' });
+      await expect(log).toContainText(`Ban: ${world.member.username}`, EVENTUAL);
+      await shot(page, testInfo, 'moderation');
+
+      await bans.getByRole('button', { name: 'Unban' }).click();
+      let dialog = page.getByRole('dialog', { name: `Unban ${world.member.username}?` });
+      await dialog.getByRole('textbox', { name: 'Reason (optional)' }).fill('appeal accepted');
+      await dialog.getByRole('button', { name: 'Unban' }).click();
+      await expect(dialog).toBeHidden(EVENTUAL);
+      await expect(page.getByText('No one is banned.')).toBeVisible(EVENTUAL);
+      // The log refreshes on screen after the action, not only through the API.
+      await expect(log).toContainText(`Unban: ${world.member.username}`, EVENTUAL);
+
+      await timeouts.getByRole('button', { name: 'Remove' }).click();
+      dialog = page.getByRole('dialog', { name: `Remove ${timedOut.username}'s timeout?` });
+      await dialog.getByRole('button', { name: 'Remove timeout' }).click();
+      await expect(dialog).toBeHidden(EVENTUAL);
+      await expect(page.getByText('No active timeouts.')).toBeVisible(EVENTUAL);
+      await expect(log).toContainText(`Timeout removed: ${timedOut.username}`, EVENTUAL);
+
+      const res = await request.get(`${API_BASE}/moderation/logs/${world.c1.id}?limit=100`, { headers: auth(world.owner.token) });
+      expect(res.ok(), `GET /moderation/logs: ${res.status()}`).toBe(true);
+      const { logs } = (await res.json()) as { logs: { action: string }[] };
+      expect(logs.map((entry) => entry.action)).toEqual(expect.arrayContaining(['BAN_USER', 'UNBAN_USER', 'TIMEOUT_USER', 'REMOVE_TIMEOUT']));
     } finally {
       await context.close();
     }
