@@ -137,12 +137,7 @@ impl gpui_kit::Render for Framed {
                     .h_full()
                     .child(self.nav.clone()),
             )
-            .child(
-                gpui_kit::div()
-                    .flex_1()
-                    .h_full()
-                    .child(self.shell.clone()),
-            )
+            .child(gpui_kit::div().flex_1().h_full().child(self.shell.clone()))
     }
 }
 
