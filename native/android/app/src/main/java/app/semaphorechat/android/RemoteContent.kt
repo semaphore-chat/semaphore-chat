@@ -56,8 +56,8 @@ class RemoteContent(
     private val switch: ThirdPartySwitch,
     private val prefs: RemoteContentPrefs,
     private val scope: CoroutineScope,
-    /** `"<server URL> <user id>"` while signed in, else null: the key of a refused "off". */
-    private val account: () -> String?,
+    /** Core's session: with the server ([serverChanged]), the key of a refused "off". */
+    private val session: () -> uniffi.semaphore.SessionState,
     /** Pictures went off: drop every picture decoded so far. */
     private val onOff: () -> Unit = {},
 ) {
@@ -67,6 +67,16 @@ class RemoteContent(
 
     /** A refused "off" kept on the device was saved again this session. */
     private var resent = false
+
+    /** Saves launched and not yet answered: a pending "off" isn't settled against core meanwhile. */
+    private val savesInFlight = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The server signed in to, as the app model knows it ([serverChanged]). */
+    @Volatile
+    private var server: String? = null
+
+    /** `"<server URL> <user id>"` while signed in to a known server, else null. */
+    private fun account(): String? = remoteContentAccount(session(), server)
 
     /** Whether pictures from other sites may be asked for now; the screens get the loader only while true. */
     val allowed: StateFlow<Boolean> = allowedState
@@ -79,8 +89,23 @@ class RemoteContent(
         switch.setThirdParty(false)
     }
 
+    /**
+     * The server signed in to changed (signed in, or out): part of the account's key, so the gate
+     * follows it at once rather than at core's next event.
+     */
+    fun serverChanged(server: String?) {
+        this.server = server
+        refresh()
+    }
+
     /** After every burst of core events (and at start): the switch in effect, and the section. */
-    fun refresh(): Unit = synchronized(lock) {
+    fun refresh() = refresh(settle = true)
+
+    /**
+     * [settle]: also settle a pending "off" against core's state. Not from [set], which has just
+     * marked one that core hasn't been asked to save yet.
+     */
+    private fun refresh(settle: Boolean): Unit = synchronized(lock) {
         val key = account()
         if (key == null) {
             apply(false)
@@ -88,10 +113,13 @@ class RemoteContent(
             return
         }
         val view = core.appearance()
+        // First, so the gate and the section below see a pending "off" it settled.
+        if (settle && view.state is LoadState.Ready) settlePendingOff(key)
         val pending = prefs.pendingOff(key)
         apply(remoteContentAllowed(view, prefs.deviceSwitch, pending))
-        privacyState.value = privacyModel(core.privacy(), prefs.deviceSwitch, pending)
-        if (view.state is LoadState.Ready) settlePendingOff(key)
+        // A save launched here and not answered yet is "saving", though core may not have it yet.
+        val privacy = core.privacy().let { if (savesInFlight.get() > 0) it.copy(saving = true) else it }
+        privacyState.value = privacyModel(privacy, prefs.deviceSwitch, pending)
     }
 
     /** The session ended: off, and the next session's pending "off" is saved again once. */
@@ -116,6 +144,8 @@ class RemoteContent(
         // A refused "off" must outlive this session: kept until a save succeeds or pictures go back on.
         prefs.setPendingOff(key, !on)
         save(key, on)
+        // "Off" closes the gate now, not at core's next event.
+        refresh(settle = false)
     }
 
     /** "Try again" on a refused "off". */
@@ -125,19 +155,24 @@ class RemoteContent(
     fun retryRead() = core.retryFailed()
 
     private fun save(key: String, on: Boolean) {
+        // Counted before it is launched: until core is asked, its view doesn't say "saving", and a
+        // refresh then (the gate closing sends one) would send the same "off" again.
+        savesInFlight.incrementAndGet()
         scope.launch {
             try {
                 core.updateAppearance(AppearancePatch(mode = null, accent = null, intensity = null, base = null, matchSystem = null, loadRemoteContent = on))
                 if (!on) prefs.setPendingOff(key, false)
             } catch (_: CoreException) {
                 // Core holds a refused "off" off, and puts a refused "on" back; the section says so.
+            } finally {
+                savesInFlight.decrementAndGet()
             }
             refresh()
         }
     }
 
     private fun settlePendingOff(key: String) {
-        if (!prefs.pendingOff(key)) return
+        if (!prefs.pendingOff(key) || savesInFlight.get() > 0) return
         when (pendingOffStep(core.privacy(), resent)) {
             PendingOff.WAIT -> Unit
             PendingOff.DONE -> prefs.setPendingOff(key, false)
@@ -300,7 +335,11 @@ class RemotePictureLoader(
             val flow = MutableStateFlow<RemotePicture>(RemotePicture.Loading)
             flows[key] = flow
             val started = generation
-            scope.launch(Dispatchers.IO) { flow.value = load(key, started) }
+            scope.launch(Dispatchers.IO) {
+                val result = load(key, started)
+                // Under the lock, against the generation: a picture that lands after [clear] stays Failed.
+                synchronized(lock) { flow.value = if (generation == started) result else RemotePicture.Failed }
+            }
             return flow
         }
     }

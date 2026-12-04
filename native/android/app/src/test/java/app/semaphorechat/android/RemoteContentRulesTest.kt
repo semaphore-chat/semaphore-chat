@@ -86,10 +86,13 @@ class RemoteContentRulesTest {
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
         val forbidden = listOf(
             "HttpURLConnection", "openConnection", "OkHttpClient", "okhttp3", "coil", "AsyncImage",
-            "java.net.URL", "URL(", "allowPrivateMediaForTests", "Glide",
+            "java.net.URL", "URL(", "allowPrivateMediaForTests", "allow_private_media_for_tests", "Glide",
+            "DownloadManager", "setDataSource", "HttpEngine", "Cronet", "cronet", "ktor", "Ktor",
+            "Picasso", "picasso", "Fresco", "fresco", "loadUrl",
         )
         val roots = listOf("src/main", "../kit/src/main", "../screens/src/main").map(::File)
-        val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" }.toList() }
+        roots.forEach { assertTrue("a scanned source folder is missing: ${it.absolutePath}", it.isDirectory) }
+        val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.toList() }
         assertTrue("found the sources: ${roots.map { it.absolutePath }}", sources.size > 20)
         val found = sources.flatMap { file ->
             val text = file.readText()

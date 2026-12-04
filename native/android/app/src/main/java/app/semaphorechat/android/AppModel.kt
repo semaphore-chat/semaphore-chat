@@ -362,6 +362,7 @@ class AppModel(
         when (session) {
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
+                remoteContent?.serverChanged(server)
                 signInState.value = null
                 startState.value = StartState.Starting
                 navigator.reset(Route.Community(null))
@@ -396,6 +397,7 @@ class AppModel(
                 answerState.value = null
                 val url = server
                 server = null
+                remoteContent?.serverChanged(null)
                 onSignedOut()
                 allOpenState.value = false
                 // Signing out on purpose is not "Your session ended".

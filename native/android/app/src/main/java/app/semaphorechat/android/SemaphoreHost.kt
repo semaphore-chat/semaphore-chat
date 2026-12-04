@@ -285,13 +285,12 @@ object SemaphoreHost {
         // Pictures from other sites: only ever through the library's gate, off until core's rule
         // says otherwise for the account signed in (RemoteContent).
         val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = imageSide(app))
-        var signedInServer: () -> String? = { null }
         val remoteContent = RemoteContent(
             core = CoreRemoteContent(core),
             switch = HostThirdPartySwitch(started, core),
             prefs = PrefsRemoteContent(app.getSharedPreferences(PrefsRemoteContent.FILE, Context.MODE_PRIVATE)),
             scope = modelScope,
-            account = { remoteContentAccount(core.session(), signedInServer()) },
+            session = { core.session() },
             onOff = pictures::clear,
         )
         val voice = VoiceStore(
@@ -351,7 +350,6 @@ object SemaphoreHost {
             remoteContent = remoteContent,
             pictures = pictures,
         )
-        signedInServer = { model.server }
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)

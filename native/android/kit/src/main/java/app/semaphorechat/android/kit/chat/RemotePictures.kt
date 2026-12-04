@@ -7,9 +7,12 @@
 
 package app.semaphorechat.android.kit.chat
 
+import android.database.ContentObserver
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,9 +31,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -245,15 +252,18 @@ fun gifBox(width: Float, height: Float): Pair<Float, Float> {
  */
 @Composable
 private fun AnimatedGif(picture: RemotePicture.Animated, modifier: Modifier) {
-    val context = LocalContext.current
-    val animate = remember(context) {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-    }
-    val drawable by produceState<Drawable?>(null, picture, animate) {
+    val animate = animationsOn() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+    // Decoded no bigger than the GIF box needs: a big GIF's frames at a quarter of the pixels.
+    val maxSide = with(LocalDensity.current) { GIF_MAX_WIDTH.roundToPx() }
+    val drawable by produceState<Drawable?>(null, picture, animate, maxSide) {
+        value = null
         if (animate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             value = withContext(Dispatchers.Default) {
-                runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(picture.bytes))) }.getOrNull()
+                runCatching {
+                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(picture.bytes))) { decoder, info, _ ->
+                        decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height, maxSide))
+                    }
+                }.getOrNull()
             }
         }
     }
@@ -263,4 +273,29 @@ private fun AnimatedGif(picture: RemotePicture.Animated, modifier: Modifier) {
     } else {
         Image(rememberDrawablePainter(playing), null, modifier, contentScale = ContentScale.Fit)
     }
+}
+
+/** Whether the system's animations are on (the animator duration scale isn't 0), following changes to it. */
+@Composable
+private fun animationsOn(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    val read = { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f }
+    var on by remember(resolver) { mutableStateOf(read()) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                on = read()
+            }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return on
+}
+
+/** The power-of-two step that brings a [width]×[height] picture within [maxSide] on its longer side. */
+fun sampleSize(width: Int, height: Int, maxSide: Int): Int {
+    var sample = 1
+    while (maxOf(width, height) / (sample * 2) >= maxSide) sample *= 2
+    return sample
 }

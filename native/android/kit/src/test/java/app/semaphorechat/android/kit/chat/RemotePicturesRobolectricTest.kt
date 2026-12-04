@@ -77,6 +77,19 @@ class RemotePicturesRobolectricTest {
         )
     }
 
+    /** The animated decoder's sample size: a GIF is decoded no bigger than its box needs. */
+    @Test
+    fun aGifIsDecodedNoBiggerThanItsBoxNeeds() {
+        // The box is 300 dp wide; at density 3 that is 900 px.
+        fun decoded(width: Int, height: Int, maxSide: Int): Pair<Int, Int> =
+            sampleSize(width, height, maxSide).let { width / it to height / it }
+        assertEquals(480 to 270, decoded(480, 270, 900))
+        assertEquals(1000 to 750, decoded(2000, 1500, 900))
+        assertEquals(1000 to 25, decoded(4000, 100, 600))
+        assertEquals(1, sampleSize(900, 900, 900))
+        assertEquals(4, sampleSize(3600, 10, 900))
+    }
+
     @Test
     fun aPictureThatFailsLeavesTheCardsWordsAndTheGifsLink() {
         show(Recording(RemotePicture.Failed))
