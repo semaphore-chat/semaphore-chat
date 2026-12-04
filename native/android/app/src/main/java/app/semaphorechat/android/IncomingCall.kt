@@ -231,6 +231,9 @@ object LastPushedRing {
         this.ring = ring
     }
 
+    /** The held ring, without taking it (for the tests: whether the session has handled it). */
+    val held: Ring? get() = ring
+
     /** The held ring, once: it is cleared as it is taken. */
     fun take(): Ring? = synchronized(this) { ring.also { ring = null } }
 
