@@ -903,6 +903,95 @@ fn pictures_from_other_sites_are_never_fetched_while_off() {
     app.host.shutdown();
 }
 
+/// A picture server on 127.0.0.1 that holds its one answer until released: says when the request
+/// arrived, then answers with a small PNG.
+fn held_picture() -> (
+    String,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/held.png", listener.local_addr().unwrap());
+    let (arrived_tx, arrived) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buffer = [0u8; 4096];
+        let _ = stream.read(&mut buffer);
+        let _ = arrived_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        let body = b"\x89PNG\r\n\x1a\nheld";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body);
+    });
+    (url, arrived, release)
+}
+
+/// What a fetch in flight gets when `between` runs while its request is held at the server.
+fn held_fetch(between: impl FnOnce(&MobileHost)) -> Result<Vec<u8>, ThirdPartyError> {
+    let app = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    app.host.allow_private_media_for_tests();
+    app.host.set_third_party(true);
+    let (url, arrived, release) = held_picture();
+    let landed = std::thread::scope(|scope| {
+        let host = app.host.clone();
+        let fetching =
+            scope.spawn(move || block_on(host.third_party_image(url, ThirdPartyKind::LinkImage)));
+        arrived
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the request reached the server");
+        between(&app.host);
+        release.send(()).unwrap();
+        fetching.join().unwrap()
+    });
+    app.host.shutdown();
+    landed
+}
+
+#[test]
+fn a_held_picture_arrives_while_the_setting_stays_on() {
+    let landed = held_fetch(|_| {});
+    assert!(landed.expect("fetched").starts_with(b"\x89PNG"));
+}
+
+/// Off while the fetch was on its way: the answer never reaches the host.
+#[test]
+fn an_answer_that_lands_after_off_is_refused() {
+    let landed = held_fetch(|host| host.set_third_party(false));
+    assert!(
+        matches!(landed, Err(ThirdPartyError::Refused { .. })),
+        "{landed:?}"
+    );
+}
+
+/// Off and on again while the fetch was on its way (an account switch): the answer asked for
+/// under the old setting is still refused, though the setting is on when it lands.
+#[test]
+fn an_answer_that_lands_after_off_and_on_again_is_refused() {
+    let landed = held_fetch(|host| {
+        host.set_third_party(false);
+        host.set_third_party(true);
+    });
+    assert!(
+        matches!(landed, Err(ThirdPartyError::Refused { .. })),
+        "{landed:?}"
+    );
+}
+
+/// Saying "on" again while on changes nothing: a fetch in flight still lands.
+#[test]
+fn saying_on_again_keeps_a_fetch_in_flight() {
+    let landed = held_fetch(|host| host.set_third_party(true));
+    assert!(landed.is_ok(), "{landed:?}");
+}
+
 /// Without the tests' own allowance, the fetcher reaches public addresses only: the fake server
 /// on 127.0.0.1 is never asked, even with the setting on.
 #[test]

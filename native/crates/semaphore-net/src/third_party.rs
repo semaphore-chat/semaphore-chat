@@ -9,8 +9,8 @@
 
 pub mod destinations;
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// A picture from another site: which cap it fetches under and where the store keeps it.
@@ -75,8 +75,9 @@ pub fn fetchable(url: &str) -> bool {
 /// http or https, a few redirects deep, with a byte cap and a deadline, and with nothing of the
 /// session (no cookies, no auth, a generic user agent).
 pub struct PreviewFetcher {
-    /// The settings' link preview images switch, as it is now.
-    allowed: std::sync::atomic::AtomicBool,
+    /// The settings' link preview images switch, as it is now. Shared with the client's redirect
+    /// policy, so a redirect that comes back after the switch went off is not followed.
+    allowed: Arc<std::sync::atomic::AtomicBool>,
     pub requests: AtomicUsize,
     client: OnceLock<Option<reqwest::Client>>,
     /// Where it may connect: public addresses only, but in the rig ([`destinations`]).
@@ -103,7 +104,7 @@ impl PreviewFetcher {
     /// (`AppConfig::media_allow_private`).
     pub fn with_destinations(allowed: bool, destinations: destinations::Destinations) -> Self {
         Self {
-            allowed: std::sync::atomic::AtomicBool::new(allowed),
+            allowed: Arc::new(std::sync::atomic::AtomicBool::new(allowed)),
             requests: AtomicUsize::new(0),
             client: OnceLock::new(),
             destinations,
@@ -124,6 +125,7 @@ impl PreviewFetcher {
             .get_or_init(|| {
                 let tls = crate::tls_client_config().ok()?;
                 let destinations = self.destinations.clone();
+                let allowed = self.allowed.clone();
                 reqwest::Client::builder()
                     .tls_backend_preconfigured(rustls::ClientConfig::clone(&tls))
                     .user_agent("Mozilla/5.0 (compatible; link preview)")
@@ -132,7 +134,9 @@ impl PreviewFetcher {
                     // names, so only IP literals are filtered (by the checks on each URL).
                     .dns_resolver(destinations::resolver(self.destinations.clone()))
                     .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                        if !fetchable_url(attempt.url()) {
+                        if !allowed.load(Ordering::Relaxed) {
+                            attempt.error("pictures from other sites went off")
+                        } else if !fetchable_url(attempt.url()) {
                             attempt.error("a redirect left http(s) or went nowhere")
                         } else if !destinations.allows_url(attempt.url()) {
                             attempt.error("a redirect went to a private address")
@@ -417,6 +421,58 @@ mod tests {
         let _ = release.send(());
         let landed = fetching.await.unwrap();
         assert!(landed.is_err(), "{landed:?}");
+    }
+
+    /// A server that answers its first request, once released, with a redirect to itself, and
+    /// counts every request it gets.
+    async fn held_redirect(
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        tokio::spawn(async move {
+            let mut release = Some(release);
+            while let Ok((mut stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer).await;
+                if let Some(release) = release.take() {
+                    let _ = release.await;
+                }
+                let head = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{address}/b.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+            }
+        });
+        (format!("http://{address}/a.png"), hits)
+    }
+
+    /// A redirect that comes back after the setting went off is not followed: no second request.
+    #[tokio::test]
+    async fn a_redirect_after_off_is_not_followed() {
+        crate::install_crypto_provider();
+        let (release, held) = tokio::sync::oneshot::channel();
+        let (url, hits) = held_redirect(held).await;
+        let fetcher = Arc::new(local_fetcher(true));
+        let fetching = {
+            let fetcher = fetcher.clone();
+            tokio::spawn(
+                async move { fetch_third_party(&fetcher, ThirdPartyKind::Gif, &url).await },
+            )
+        };
+        while hits.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        fetcher.set_allowed(false);
+        let _ = release.send(());
+        let landed = fetching.await.unwrap();
+        assert!(landed.is_err(), "{landed:?}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "the redirect was followed");
     }
 
     #[test]
