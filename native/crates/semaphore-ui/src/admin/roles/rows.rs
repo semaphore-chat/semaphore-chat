@@ -5,7 +5,9 @@
 //! rows.
 
 use super::{InstanceRolesEvent, InstanceRolesPage, delete_action, update_action};
-use crate::community_settings::common::{empty_line, list, loading_rows, row, tone_chip};
+use crate::community_settings::common::{
+    empty_line, list, loading_rows, row, settings_group, tone_chip,
+};
 use crate::community_settings::rules::{failure, needs, running};
 use crate::kit::IconButtonVariant;
 use crate::kit::{Alert, Button, Chip, Severity, Spinner, Variant, spacing, text};
@@ -92,7 +94,7 @@ impl InstanceRolesPage {
                     .into_any_element()
             }
         };
-        crate::community_settings::common::card(title, body, cx).into_any_element()
+        settings_group(title, body, cx).into_any_element()
     }
 
     /// One role: its name and kind, the first permissions, its count, and its actions.

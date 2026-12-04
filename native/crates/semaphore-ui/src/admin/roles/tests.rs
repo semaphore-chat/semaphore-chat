@@ -122,6 +122,14 @@ fn type_name(
     });
 }
 
+/// Narrows the matrix to one permission, so its row is on screen to press.
+fn search(rig: &Rig<InstanceRolesPage, InstanceRolesEvent>, cx: &mut TestAppContext, text: &str) {
+    let text = text.to_owned();
+    rig.with(cx, |page, window, cx| {
+        page.update(cx, |page, cx| page.search_permissions(&text, window, cx))
+    });
+}
+
 fn feed_users(rig: &Rig<InstanceRolesPage, InstanceRolesEvent>, cx: &mut TestAppContext) {
     rig.with(cx, |page, _, cx| {
         page.update(cx, |page, cx| {
@@ -150,6 +158,7 @@ fn roles_editor_sends_the_draft(cx: &mut TestAppContext) {
     let rig = ready_rig(cx);
     rig.click(cx, "admin-roles-new");
     type_name(&rig, cx, "  Support Team  ");
+    search(&rig, cx, "READ_USER");
     rig.click(cx, "admin-role-action-READ_USER");
     rig.click(cx, "admin-role-editor-save");
     assert_eq!(
@@ -174,6 +183,7 @@ fn roles_editor_checks_name_and_actions(cx: &mut TestAppContext) {
     assert!(rig.has(cx, "admin-role-editor-actions-error"));
 
     type_name(&rig, cx, &"x".repeat(51));
+    search(&rig, cx, "READ_USER");
     rig.click(cx, "admin-role-action-READ_USER");
     rig.click(cx, "admin-role-editor-save");
     assert!(rig.events().is_empty(), "a name past 50 characters");
@@ -195,7 +205,8 @@ fn a_default_role_keeps_its_name(cx: &mut TestAppContext) {
     rig.click(cx, "admin-role-edit-r-admin");
     // The field is locked, but even a value put into it must not reach the server.
     type_name(&rig, cx, "Renamed");
-    // The first permission: the kit's taller alert pushes the later ones below the rig's window.
+    // The switch rows are taller than the rig's window; search brings this one into view.
+    search(&rig, cx, "READ_INSTANCE_SETTINGS");
     rig.click(cx, "admin-role-action-READ_INSTANCE_SETTINGS");
     rig.click(cx, "admin-role-editor-save");
     let mut expected = action_order();
@@ -226,6 +237,7 @@ fn ungrantable_actions_stay_off(cx: &mut TestAppContext) {
     rig.with(cx, |page, _, cx| {
         page.update(cx, |page, cx| page.toggle_action("BAN_USER", cx))
     });
+    search(&rig, cx, "READ_USER");
     rig.click(cx, "admin-role-action-READ_USER");
     rig.click(cx, "admin-role-editor-save");
     assert_eq!(

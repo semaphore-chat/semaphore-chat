@@ -3,15 +3,16 @@
 //! user can't grant are off with the reason; actions this build doesn't know show in "Other",
 //! read-only, and are kept on save. A role the user can't edit opens read-only, with why.
 
-use super::common::locked_note;
+use super::common::{locked_note, phone};
 use super::list::{RolesEvent, RolesPanel};
 use super::rules::{
     NameError, OTHER_GROUP, RoleDraftState, Tri, check_role_name, clean_name, failure, group_label,
     label_of, matrix_groups, patch_is_empty, permissions_count, role_action, running,
 };
+use crate::community_settings::common::settings_page;
 use crate::kit::{
-    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, TextField, Variant, spacing,
-    text, with_tip,
+    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, Switch, TextField, Variant,
+    spacing, text, text_state, with_tip,
 };
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -20,6 +21,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminAction, AdminActionKind, PermissionGroup, RoleDraft, RoleRow};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::LoungeIcon;
 use std::collections::{BTreeSet, HashSet};
 
 pub(crate) struct EditorState {
@@ -27,11 +29,14 @@ pub(crate) struct EditorState {
     pub is_default: bool,
     /// Why the user can't edit it: then nothing can change.
     pub read_only: Option<String>,
+    /// Filters the permission groups by label or action name.
+    pub search: Entity<InputState>,
     pub draft: RoleDraftState,
     pub field: Entity<InputState>,
     /// The name was typed in, or Save pressed: its error may show.
     pub touched: bool,
     pub collapsed: HashSet<String>,
+    _search_subscription: Subscription,
     _subscription: Subscription,
 }
 
@@ -47,6 +52,8 @@ impl EditorState {
             let name = role.name.clone();
             field.update(cx, |field, cx| field.set_value(name, window, cx));
         }
+        let search = text_state(window, cx, false);
+        let _search_subscription = cx.observe(&search, |_, _, cx| cx.notify());
         let _subscription = cx.subscribe_in(&field, window, |panel, field, event, _, cx| {
             if let InputEvent::Change = event {
                 let typed = field.read(cx).value().to_string();
@@ -63,10 +70,12 @@ impl EditorState {
             role_id: role.map(|role| role.id.clone()),
             is_default: role.is_some_and(|role| role.is_default),
             read_only,
+            search,
             draft: role.map_or_else(RoleDraftState::create, RoleDraftState::edit),
             field,
             touched: false,
             collapsed: HashSet::new(),
+            _search_subscription,
             _subscription,
         }
     }
@@ -156,6 +165,23 @@ impl RolesPanel {
         cx.notify();
     }
 
+    /// For stories and tests: filters the permission matrix.
+    #[cfg(any(test, feature = "stories"))]
+    pub(crate) fn search_permissions(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_owned();
+        if let Some(editor) = self.editor.as_mut() {
+            editor
+                .search
+                .update(cx, |field, cx| field.set_value(query, window, cx));
+        }
+        cx.notify();
+    }
+
     /// Save pressed.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let others = self.other_names();
@@ -230,8 +256,6 @@ impl RolesPanel {
             .flex()
             .items_center()
             .gap(spacing(1.))
-            .px(spacing(1.))
-            .when(state == Tri::Some, |h| h.bg(sem.action_hover))
             .child(
                 Checkbox::new(
                     SharedString::from(format!("role-group-{group_id}")),
@@ -288,8 +312,6 @@ impl RolesPanel {
             div()
                 .flex()
                 .flex_col()
-                .pl(spacing(2.))
-                .pb(spacing(1.))
                 .children(group.actions.iter().map(|action| {
                     let checked = draft.actions.contains(action);
                     let reason = if other {
@@ -306,13 +328,13 @@ impl RolesPanel {
                     let disabled = reason.is_some() || busy;
                     let target = action.clone();
                     let entity = cx.weak_entity();
-                    let mut checkbox = Checkbox::new(
+                    let mut switch = Switch::new(
                         SharedString::from(format!("role-action-{action}")),
                         label_of(action),
                         checked,
                     )
                     .disabled(disabled)
-                    .on_toggle(move |_, _, cx| {
+                    .on_change(move |_, _, cx| {
                         if !disabled {
                             entity
                                 .update(cx, |panel, cx| panel.toggle_action(&target, cx))
@@ -320,9 +342,9 @@ impl RolesPanel {
                         }
                     });
                     if super::rules::action_label(action).is_some() {
-                        checkbox = checkbox.description(action.clone());
+                        switch = switch.description(action.clone());
                     }
-                    let checkbox: AnyElement = match &reason {
+                    let switch: AnyElement = match &reason {
                         Some(reason) if editor.read_only.is_none() => with_tip(
                             div()
                                 .id(SharedString::from(format!("role-action-{action}-locked")))
@@ -330,27 +352,23 @@ impl RolesPanel {
                             reason.clone(),
                         )
                         .test_support()
-                        .child(checkbox)
+                        .child(switch)
                         .into_any_element(),
-                        _ => checkbox.into_any_element(),
+                        _ => switch.into_any_element(),
                     };
-                    div().flex().flex_col().child(checkbox).into_any_element()
+                    switch
                 }))
         });
-        div()
-            .id(SharedString::from(format!("role-group-box-{}", group.id)))
-            .test_support()
+        let body = div()
             .flex()
             .flex_col()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(sem.divider)
+            .gap(spacing(1.))
             .child(header)
-            .children(rows)
-            .into_any_element()
+            .children(rows);
+        body.into_any_element()
     }
 
-    pub(super) fn editor_view(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn editor_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let editor = self.editor.as_ref().expect("editing");
         let others = self.other_names();
@@ -392,6 +410,31 @@ impl RolesPanel {
                 .filter(|g| g.id != OTHER_GROUP)
                 .flat_map(|g| g.actions.iter())
                 .any(|a| !grantable.contains(a));
+        let query = editor.search.read(cx).value().trim().to_lowercase();
+        let shown: Vec<PermissionGroup> = if query.is_empty() {
+            groups
+        } else {
+            groups
+                .into_iter()
+                .filter_map(|group| {
+                    let label = group_label(&group.id).to_lowercase();
+                    let actions: Vec<String> = group
+                        .actions
+                        .iter()
+                        .filter(|action| {
+                            label.contains(&query)
+                                || label_of(action).to_lowercase().contains(&query)
+                                || action.to_lowercase().contains(&query)
+                        })
+                        .cloned()
+                        .collect();
+                    (!actions.is_empty()).then_some(PermissionGroup {
+                        id: group.id,
+                        actions,
+                    })
+                })
+                .collect()
+        };
         let problem = draft.problem(others.iter().map(String::as_str));
         let can_save = read_only.is_none() && problem.is_none() && draft.is_dirty() && !busy;
         let save_label = if draft.is_new() {
@@ -399,6 +442,7 @@ impl RolesPanel {
         } else {
             "Update Role"
         };
+        let narrow = phone(window);
         let buttons = |suffix: &'static str, cx: &mut Context<Self>| {
             div()
                 .flex()
@@ -432,27 +476,22 @@ impl RolesPanel {
         };
         let top_buttons = buttons("", cx);
         let bottom_buttons = buttons("-bottom", cx);
-        let heading = div()
-            .flex()
-            .when(narrow, |h| h.flex_col().items_start())
-            .when(!narrow, |h| h.items_center().justify_between())
-            .gap(spacing(1.))
-            .child(
-                text(Variant::H6, title.clone())
-                    .text_color(sem.text_primary)
-                    .min_w_0(),
-            )
-            .when(!narrow, |h| h.child(top_buttons));
-        let group_views: Vec<AnyElement> = groups
+        let group_views: Vec<AnyElement> = shown
             .iter()
             .map(|group| self.group_view(group, &grantable, busy || read_only.is_some(), cx))
             .collect();
         let count = draft.actions.len();
+        let search = TextField::new(
+            "role-permission-search",
+            &editor.search,
+            "Search permissions",
+        )
+        .placeholder("Messages, SPEAK, roles\u{2026}")
+        .start_icon(LoungeIcon::Search);
         let body = div()
             .flex()
             .flex_col()
             .gap(spacing(2.))
-            .child(heading)
             .children(error.map(|error| Alert::new("roles-editor-alert-1", Severity::Danger, error.message)))
             .children(read_only.clone().map(|reason| {
                 Alert::new("roles-editor-alert-2", 
@@ -468,19 +507,7 @@ impl RolesPanel {
             })
             .child(name)
             .child(text(Variant::H6, "Permissions").text_color(sem.text_primary))
-            .when(count == 0 && read_only.is_none(), |body| {
-                body.child(Alert::new("roles-editor-alert-4", 
-                    Severity::Warning,
-                    "Role must have at least one permission",
-                ))
-            })
-            .when(ungrantable, |body| {
-                body.child(locked_note(
-                    "role-editor-ungrantable",
-                    "Permissions you don't have are off: you can only grant what you hold.",
-                    cx,
-                ))
-            })
+            .child(search)
             .child(
                 div()
                     .flex()
@@ -496,13 +523,32 @@ impl RolesPanel {
                         Chip::new("0 selected")
                     }),
             )
+            .when(count == 0 && read_only.is_none(), |body| {
+                body.child(Alert::new("roles-editor-alert-4", 
+                    Severity::Warning,
+                    "Role must have at least one permission",
+                ))
+            })
+            .when(ungrantable, |body| {
+                body.child(locked_note(
+                    "role-editor-ungrantable",
+                    "Permissions you don't have are off: you can only grant what you hold.",
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .id("role-matrix")
                     .test_support()
                     .flex()
                     .flex_col()
-                    .gap(spacing(1.))
+                    .gap(spacing(2.))
+                    .when(shown.is_empty(), |matrix| {
+                        matrix.child(
+                            text(Variant::Body2, "No permission matches that search.")
+                                .text_color(sem.text_secondary),
+                        )
+                    })
                     .children(group_views),
             )
             .child(div().h(px(1.)).bg(sem.divider))
@@ -527,15 +573,14 @@ impl RolesPanel {
                     )
                     .child(bottom_buttons),
             );
-        div()
-            .id("role-editor")
-            .test_support()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
-            .p(spacing(if narrow { 2. } else { 3. }))
-            .child(body)
-            .into_any_element()
+        settings_page(
+            "role-editor",
+            title,
+            None,
+            vec![top_buttons.into_any_element()],
+            body,
+            window,
+            cx,
+        )
     }
 }

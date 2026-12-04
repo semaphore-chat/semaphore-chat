@@ -1,19 +1,19 @@
-//! What the moderation views are drawn with: cards, rows, chips, and the reason field and its
+//! What the moderation views are drawn with: groups, rows, chips, and the reason field and its
 //! counter.
 
 use super::format::{Tone, reason_counter, reason_error};
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
-use crate::kit::{Chip, Skeleton, Variant, floating_label, notched, spacing, text};
+use crate::kit::{Chip, Skeleton, TextField, Variant, spacing, text};
 use crate::panel::common::design_icon;
 use crate::theme::{Sem, SemTheme};
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
 
 pub(super) type Observed = gpui_kit::base::ObservedElement<Stateful<Div>>;
 
@@ -32,7 +32,8 @@ pub(super) fn tone_chip(label: impl Into<SharedString>, color: Hsla) -> Chip {
     Chip::new(label).colors(color.opacity(0.12), color, color)
 }
 
-/// MUI's `Paper` section with a title (and what sits at its right).
+/// A titled group: its heading (and what sits at its right) over its body, with a heading's
+/// spacing rather than a box.
 pub(super) fn card(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
@@ -51,36 +52,22 @@ pub(super) fn card(
         .min_w_0()
         .flex()
         .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(sem.divider)
-        .bg(sem.paper)
+        .gap(spacing(1.))
         .child(
             div()
-                .px(spacing(2.))
-                .py(spacing(1.5))
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(spacing(1.))
-                .border_b_1()
-                .border_color(sem.divider)
                 .child(
-                    text(Variant::Subtitle1, title)
+                    text(Variant::Subtitle2, title)
                         .min_w_0()
                         .text_color(sem.text_primary),
                 )
                 .children(trailing),
         )
-        .child(
-            div()
-                .p(spacing(2.))
-                .flex()
-                .flex_col()
-                .gap(spacing(1.))
-                .child(body),
-        )
+        .child(div().flex().flex_col().gap(spacing(1.)).child(body))
 }
 
 /// A list's container, for its accessible name.
@@ -111,7 +98,7 @@ pub(super) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: 
         .gap(spacing(1.5))
         .px(spacing(1.5))
         .py(spacing(1.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS_SM))
         .border_1()
         .border_color(sem.divider)
 }
@@ -142,7 +129,7 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                 .gap(spacing(2.))
                 .px(spacing(1.5))
                 .py(spacing(1.))
-                .child(Skeleton::circle((id, index * 3), 32.))
+                .child(Skeleton::circle((id, index * 3), AVATAR_MD))
                 .child(
                     div()
                         .flex_1()
@@ -202,80 +189,27 @@ pub(super) fn locked_note(
         )
 }
 
-/// The reason field: an outlined text area with "Reason (optional)" and a counter that turns red
-/// past the cap.
+/// The reason field: the kit's multiline field with "Reason (optional)" and a counter that says
+/// why past the cap.
 pub(super) fn reason_field(
     id: &'static str,
     state: &Entity<TextareaState>,
     disabled: bool,
-    window: &Window,
+    _window: &Window,
     cx: &App,
 ) -> Div {
-    let sem = cx.sem();
     let value = state.read(cx).value().to_string();
     let error = reason_error(&value);
-    let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    let border = if error.is_some() {
-        sem.error
-    } else if disabled {
-        sem.action_disabled_bg
-    } else if focused {
-        sem.input_border_focused
-    } else {
-        sem.input_border
+    let counter = reason_counter(&value);
+    let helper = match &error {
+        Some(error) => format!("{error} \u{b7} {counter}"),
+        None => counter,
     };
-    let label_color = if error.is_some() {
-        sem.error
-    } else if focused {
-        sem.primary
-    } else {
-        sem.text_secondary
-    };
-    let helper_color = if error.is_some() {
-        sem.error
-    } else {
-        sem.text_secondary
-    };
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .child(notched(
-            div()
-                .w_full()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(border)
-                .px(px(10.))
-                .pt(px(14.))
-                .pb(px(10.))
-                .child(
-                    Textarea::new(state)
-                        .with_size(gpui_kit::component::Size::XSmall)
-                        .text_size(px(16.))
-                        .appearance(false)
-                        .bordered(false)
-                        .disabled(disabled)
-                        .aria_label("Reason (optional)")
-                        .accessibility_id(id),
-                ),
-            floating_label(
-                "Reason (optional)".into(),
-                false,
-                true,
-                label_color,
-                sem.paper,
-            ),
-        ))
-        .child(
-            div()
-                .px(px(14.))
-                .pt(px(3.))
-                .flex()
-                .justify_between()
-                .gap(spacing(1.))
-                .text_color(helper_color)
-                .child(text(Variant::Caption, error.unwrap_or_default()).min_w_0())
-                .child(text(Variant::Caption, reason_counter(&value)).flex_none()),
-        )
+    div().w_full().child(
+        TextField::multiline(id, state, "Reason (optional)")
+            .placeholder("Shown in the moderation log")
+            .helper(helper)
+            .error(error.is_some())
+            .disabled(disabled),
+    )
 }

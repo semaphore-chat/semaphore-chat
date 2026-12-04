@@ -18,6 +18,7 @@ use semaphore_core::model::{
     OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleMembersView,
     RoleRow, RolesView, UserView,
 };
+use semaphore_design::lounge::RADIUS_CARD;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -421,7 +422,7 @@ impl Render for Frame {
                     .flex()
                     .flex_col()
                     .gap(spacing(1.))
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_CARD))
                     .bg(sem.paper)
                     .p(spacing(3.))
                     .child(
@@ -905,6 +906,17 @@ pub(super) fn all() -> Vec<Story> {
                 w,
                 cx,
                 |_, _, _| {},
+            )
+        }),
+        ("role-editor-search", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, base_roles()),
+                Some("r-hosts"),
+                w,
+                cx,
+                |panel, window, cx| {
+                    panel.search_permissions("moder", window, cx);
+                },
             )
         }),
         ("role-editor-readonly", |_, w, cx| {

@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{DraftFile, ErrorView, UploadView, UserView};
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::RADIUS_SM;
+use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
 use std::sync::Arc;
 
 /// A div with an id, observable by the test rig.
@@ -370,7 +370,7 @@ pub(crate) fn user_line(user: &UserView, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(spacing(1.5))
-        .child(user_face(user, 36., None, cx))
+        .child(user_face(user, AVATAR_MD, None, cx))
         .child(
             div()
                 .flex_1()

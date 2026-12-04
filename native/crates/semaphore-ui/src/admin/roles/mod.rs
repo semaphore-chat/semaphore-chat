@@ -18,7 +18,7 @@ mod stories;
 mod tests;
 
 use self::editor::EditorState;
-use crate::community_settings::common::{Confirm, card, locked_note, page, phone};
+use crate::community_settings::common::{Confirm, locked_note, page, phone, settings_group};
 use crate::community_settings::rules::{Outcome, Pending, act, needs, running};
 use crate::kit::{Alert, Button, Dialog, Severity, Variant, spacing, text};
 use crate::theme::SemTheme;
@@ -255,7 +255,7 @@ impl InstanceRolesPage {
 
     fn body(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         if !self.caps.roles_read {
-            return card(
+            return settings_group(
                 "Roles",
                 locked_note("admin-roles-locked", needs("View instance settings"), cx),
                 cx,
@@ -440,5 +440,21 @@ impl InstanceRolesPage {
             editor.draft.name = name.to_owned();
             editor.touched = true;
         }
+    }
+
+    /// For stories and tests: filters the permission matrix.
+    pub(crate) fn search_permissions(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_owned();
+        if let Some(editor) = self.editor.as_mut() {
+            editor
+                .search
+                .update(cx, |field, cx| field.set_value(query, window, cx));
+        }
+        cx.notify();
     }
 }
