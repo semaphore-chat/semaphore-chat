@@ -128,15 +128,15 @@ wait core voice camera on within 15
 click voice-camera
 wait core voice camera off within 15
 
-# Screen share through our picker: two screens and a window, pick one, share. There's no PipeWire in
-# a container, so its audio fails and the screen is shared anyway, on our own stage.
+# Screen share through the dialog's picker: two screens and a window, pick one, share. There's no
+# PipeWire in a container, so its audio fails and the screen is shared anyway, as our own preview.
 click voice-share
 wait core label "Screen 2"
-wait core label "Windows (1)"
+wait core label "Windows, 1"
 tick 100
 snap 03-live-picker
-click picker-source-screen-2
-click picker-share
+click share-source-screen-2
+click share-confirm
 wait core voice screen on within 15
 wait core voice screen-audio failed within 15
 wait core voice own-frames screen within 15
@@ -151,7 +151,7 @@ wait core label "Share screen"
 # A picker cancelled shares nothing.
 click voice-share
 wait core label "Screen 1"
-click picker-cancel
+click share-cancel
 expect core voice screen off
 
 # Elsewhere in the app, the call bar (B11) stays in the frame's call slot, with demo-peer's camera

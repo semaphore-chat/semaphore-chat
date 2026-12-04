@@ -9,10 +9,10 @@ use super::model::{
 };
 use super::soundboard::SoundboardBar;
 use super::theme::{self, alpha};
-use crate::kit::ToastAnchor;
+use crate::kit::{Button, ControlSize, MediaKind, MediaTile, ToastAnchor};
 use gpui_kit::*;
-use semaphore_core::model::ParticipantView;
-use semaphore_core::model::VoiceStatus;
+use semaphore_core::model::{LocalShare, ParticipantView, VoiceStatus};
+use semaphore_design::lounge::{RADIUS_CARD, SPACE_SM, SPACE_XS};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -535,10 +535,81 @@ impl VoiceStage {
             }))
     }
 
+    /// Our own screen as a small live tile, with the way to stop it. The engine already sends
+    /// preview frames under the share's sid (the same path as our camera), so this only draws
+    /// them.
+    fn self_share_preview(&self, tile: &Tile, narrow: bool) -> AnyElement {
+        let Some(sid) = tile.track_sid().map(str::to_owned) else {
+            return div().into_any_element();
+        };
+        let frames = self.frames.clone();
+        let visible = self.visible.clone();
+        let controller = self.controller.clone();
+        let width = if narrow { 148. } else { 240. };
+        let inset = if narrow { SPACE_SM } else { 16. };
+        div()
+            .id("voice-self-share")
+            .test_support()
+            .absolute()
+            .right(px(inset))
+            .bottom(px(inset))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .child(
+                MediaTile::new("voice-self-share-tile", "Your screen", MediaKind::Screen).video(
+                    move |_slot| {
+                        let frames = frames.clone();
+                        let visible = visible.clone();
+                        let demand_sid = sid.clone();
+                        canvas(
+                            move |bounds, window, _| {
+                                let on_screen = window.content_mask().bounds.intersect(&bounds);
+                                if f32::from(on_screen.size.width) > 0.0
+                                    && f32::from(on_screen.size.height) > 0.0
+                                {
+                                    let scale = window.scale_factor();
+                                    visible.borrow_mut().push(TileDemand {
+                                        track_sid: demand_sid.clone(),
+                                        width_px: (f32::from(bounds.size.width) * scale) as u32,
+                                        height_px: (f32::from(bounds.size.height) * scale) as u32,
+                                        focused: false,
+                                    });
+                                }
+                            },
+                            move |bounds, _, window, cx| {
+                                frames.paint(
+                                    &sid,
+                                    bounds,
+                                    px(RADIUS_CARD) - px(2.),
+                                    Fit::Contain,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_full()
+                        .into_any_element()
+                    },
+                ),
+            )
+            .child(
+                Button::new("voice-stop-share", "Stop sharing")
+                    .soft()
+                    .size(ControlSize::Sm)
+                    .full_width()
+                    .on_click(move |_, _, _| controller.toggle_screen_share()),
+            )
+            .into_any_element()
+    }
+
     fn empty(&self) -> impl IntoElement {
         let text = match self.model.voice.status {
             VoiceStatus::Connecting => "Connecting\u{2026}",
             VoiceStatus::Reconnecting => "Reconnecting\u{2026}",
+            _ if matches!(self.model.voice.local.screen, LocalShare::On) => "Sharing your screen",
             _ => "Not in a voice channel",
         };
         div()
@@ -750,7 +821,16 @@ impl Render for VoiceStage {
         let viewport = window.viewport_size();
         let narrow = f32::from(viewport.width) < NARROW_WIDTH;
         let portrait = viewport.height > viewport.width;
-        let tiles = build_tiles(&self.model.voice);
+        let mut tiles = build_tiles(&self.model.voice);
+        // Our own screen is the small preview tile, not part of the grid or stage, as the web
+        // keeps the local share out of everyone else's stage.
+        let own_screen = tiles
+            .iter()
+            .find(|tile| tile.participant.is_self && tile.is_screen())
+            .cloned();
+        if own_screen.is_some() {
+            tiles.retain(|tile| !(tile.participant.is_self && tile.is_screen()));
+        }
         let layout = choose_layout(&tiles, self.pinned.as_deref());
         let body = match layout {
             StageLayout::Empty => self.empty().into_any_element(),
@@ -763,6 +843,9 @@ impl Render for VoiceStage {
                 .stage(&tiles, &main, narrow, portrait, cx)
                 .into_any_element(),
         };
+        let preview = own_screen
+            .as_ref()
+            .map(|tile| self.self_share_preview(tile, narrow));
         let visible = self.visible.clone();
         let last = self.last_demands.clone();
         let controller = self.controller.clone();
@@ -784,6 +867,7 @@ impl Render for VoiceStage {
                     .min_h_0()
                     .p(px(if narrow { 4. } else { 8. }))
                     .child(body)
+                    .children(preview)
                     .child(ToastAnchor::new()),
             )
             .children(in_call.then(|| {

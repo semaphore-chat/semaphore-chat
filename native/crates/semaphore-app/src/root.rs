@@ -7,7 +7,7 @@ use crate::conversation::{ConversationPane, PaneEvent};
 use crate::files::{self, AppMedia, PreviewFetcher};
 use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
-use crate::settings::SettingsStore;
+use crate::settings::{SettingsStore, ShareSettings, ShareSize};
 use crate::voice::{AppVoice, VoiceRequest};
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::WindowExt as _;
@@ -18,7 +18,7 @@ use semaphore_core::model::{
     ChannelKind, CommunityRow, ErrorView, LoadState, LocalShare, RestoreOutcome, SessionState,
     SignOutReason, ViewKey, VoiceRoom, VoiceStatus,
 };
-use semaphore_core::platform::CaptureKind;
+use semaphore_core::platform::{CaptureKind, PickerKind};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
@@ -33,13 +33,12 @@ use semaphore_ui::settings::ptt_key_label;
 use semaphore_ui::shell::{ContentProps, CoreSource, ShellEvent};
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
-    PickerActions, PickerModel, PickerSource, PttAction, PttContext, PttInput, PttState,
-    QualityLevel, VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide,
-    source_picker,
+    PickerModel, PickerSource, PickerState, PttAction, PttContext, PttInput, PttState,
+    QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareResolutionChoice,
+    VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide, share_dialog,
 };
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 pub mod about;
 pub mod account;
@@ -78,6 +77,19 @@ fn server_label(url: &str) -> String {
     host.split('/').next().unwrap_or(host).to_owned()
 }
 
+/// The dialog's choices as the settings file spells them.
+fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
+    ShareSettings {
+        resolution: match model.resolution {
+            ShareResolutionChoice::P720 => ShareSize::P720,
+            ShareResolutionChoice::P1080 => ShareSize::P1080,
+            ShareResolutionChoice::Source => ShareSize::Native,
+        },
+        fps: model.fps,
+        audio: model.audio,
+    }
+}
+
 pub struct AppRoot {
     config: Rc<AppConfig>,
     activity: Arc<Activity>,
@@ -109,8 +121,8 @@ pub struct AppRoot {
     voice_channel_name: String,
     /// The narrow bar's "more" sheet.
     more_open: bool,
-    /// Our screen picker, while it's open.
-    picker: Option<PickerModel>,
+    /// The share dialog, while it's open.
+    share: Option<ShareDialogModel>,
     /// The settings, as changed in this run; saved on each change.
     settings: SettingsStore,
     media: Option<Rc<AppMedia>>,
@@ -273,7 +285,7 @@ impl AppRoot {
         Self {
             settings,
             more_open: false,
-            picker: None,
+            share: None,
             config: Rc::new(config),
             activity,
             services: None,
@@ -439,7 +451,6 @@ impl AppRoot {
             engine: services.engine.clone(),
             exec: services.exec.clone(),
             screens: services.screens.clone(),
-            share_settings: Mutex::new(self.settings.get().voice.screen_share),
             requests,
             vad_applied: Default::default(),
         });
@@ -676,7 +687,7 @@ impl AppRoot {
         let model = self.stage_model();
         // The picker is for this call's share: a call that ended takes it away.
         if model.voice.room.is_none() {
-            self.picker = None;
+            self.share = None;
             self.more_open = false;
             self.call_ended();
         }
@@ -1604,11 +1615,31 @@ impl AppRoot {
             }
             VoiceRequest::OpenMore => self.more_open = true,
             VoiceRequest::OpenCallView => self.open_call_view(cx),
-            VoiceRequest::OpenPicker => self.picker = Some(PickerModel::loading()),
-            // Only into a picker still open and still loading: a cancelled one stays closed.
+            VoiceRequest::OpenShareDialog(kind) => {
+                let saved = self.settings.get().voice.screen_share;
+                let audio_supported = self
+                    .services
+                    .as_ref()
+                    .is_some_and(|services| services.engine.can_share_system_audio());
+                let mode = match kind {
+                    PickerKind::System => ShareMode::Portal,
+                    PickerKind::Listed => ShareMode::Listed(PickerModel::loading()),
+                };
+                self.share = Some(ShareDialogModel::new(
+                    saved.resolution.resolution(),
+                    saved.fps,
+                    saved.audio,
+                    audio_supported,
+                    mode,
+                ));
+            }
+            // Only into a grid still open and still loading: a cancelled one stays closed.
             VoiceRequest::PickerSources(listed) => {
-                if let Some(picker) = &mut self.picker
-                    && matches!(picker.state, semaphore_ui::voice::PickerState::Loading)
+                if let Some(ShareDialogModel {
+                    mode: ShareMode::Listed(picker),
+                    ..
+                }) = &mut self.share
+                    && matches!(picker.state, PickerState::Loading)
                 {
                     *picker = match listed {
                         Ok(sources) => PickerModel::ready(
@@ -1621,20 +1652,64 @@ impl AppRoot {
         }
     }
 
-    /// Our screen picker, over the window. Share starts the share and closes it.
-    fn picker_dialog(
+    /// The share dialog, over the window. Share starts the share and closes it.
+    fn share_dialog(
         &self,
-        picker: &PickerModel,
+        model: &ShareDialogModel,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
-        let (tab, select, share, cancel) = (this.clone(), this.clone(), this.clone(), this);
-        source_picker(
-            picker,
-            PickerActions {
+        let (resolution, fps, audio, tab, select) = (
+            this.clone(),
+            this.clone(),
+            this.clone(),
+            this.clone(),
+            this.clone(),
+        );
+        let (share, cancel) = (this.clone(), this);
+        share_dialog(
+            model,
+            ShareDialogActions {
+                on_resolution: Rc::new(move |choice: ShareResolutionChoice, _, cx| {
+                    resolution
+                        .update(cx, |root, cx| {
+                            if let Some(model) = &mut root.share {
+                                model.set_resolution(choice);
+                            }
+                            root.persist_share_settings();
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_fps: Rc::new(move |rate: u32, _, cx| {
+                    fps.update(cx, |root, cx| {
+                        if let Some(model) = &mut root.share {
+                            model.set_fps(rate);
+                        }
+                        root.persist_share_settings();
+                        cx.notify();
+                    })
+                    .ok();
+                }),
+                on_audio: Rc::new(move |on: bool, _, cx| {
+                    audio
+                        .update(cx, |root, cx| {
+                            if let Some(model) = &mut root.share {
+                                model.set_audio(on);
+                            }
+                            root.persist_share_settings();
+                            cx.notify();
+                        })
+                        .ok();
+                }),
                 on_tab: Rc::new(move |kind: CaptureKind, _, cx| {
                     tab.update(cx, |root, cx| {
-                        if let Some(picker) = &mut root.picker {
+                        if let Some(ShareDialogModel {
+                            mode: ShareMode::Listed(picker),
+                            ..
+                        }) = &mut root.share
+                        {
                             picker.set_tab(kind);
                         }
                         cx.notify();
@@ -1644,34 +1719,61 @@ impl AppRoot {
                 on_select: Rc::new(move |id: String, _, cx| {
                     select
                         .update(cx, |root, cx| {
-                            if let Some(picker) = &mut root.picker {
+                            if let Some(ShareDialogModel {
+                                mode: ShareMode::Listed(picker),
+                                ..
+                            }) = &mut root.share
+                            {
                                 picker.select(&id);
                             }
                             cx.notify();
                         })
                         .ok();
                 }),
-                on_share: Rc::new(move |id: String, _, cx| {
+                on_share: Rc::new(move |_, cx| {
                     share
                         .update(cx, |root, cx| {
-                            root.picker = None;
-                            if let Some(voice) = &root.voice {
-                                voice.start_share(Some(id));
-                            }
-                            cx.notify();
+                            root.start_share_from_dialog(cx);
                         })
                         .ok();
                 }),
                 on_cancel: Rc::new(move |_, cx| {
                     cancel
                         .update(cx, |root, cx| {
-                            root.picker = None;
+                            root.share = None;
                             cx.notify();
                         })
                         .ok();
                 }),
             },
+            window,
+            cx,
         )
+    }
+
+    /// Remembers the dialog's choices for the next share, in settings and for the engine.
+    fn persist_share_settings(&mut self) {
+        let Some(model) = &self.share else {
+            return;
+        };
+        let settings = share_settings_of(model);
+        self.update_settings(|s| s.voice.screen_share = settings);
+    }
+
+    /// Share: closes the dialog and starts the share the dialog describes.
+    fn start_share_from_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.share.as_ref().is_some_and(ShareDialogModel::can_share) {
+            return;
+        }
+        let Some(model) = self.share.take() else {
+            return;
+        };
+        let settings = share_settings_of(&model);
+        self.update_settings(|s| s.voice.screen_share = settings);
+        if let Some(voice) = &self.voice {
+            voice.start_share(model.request());
+        }
+        cx.notify();
     }
 
     /// The narrow bar's "more": the screen share, which has no room on the bar, and settings.
@@ -2057,6 +2159,10 @@ impl AppRoot {
             overlays.extend(self.admin_overlays(cx));
             overlays.extend(self.media_overlays(cx));
             overlays.extend(self.u9_overlays(cx));
+            let share_overlay = self
+                .share
+                .clone()
+                .map(|share| self.share_dialog(&share, window, cx).into_any_element());
             return root
                 .child(shell.clone())
                 .children(overlays)
@@ -2064,9 +2170,7 @@ impl AppRoot {
                     root.child(self.account_dialog(cx))
                 })
                 .when(self.more_open, |root| root.child(self.more_dialog(cx)))
-                .when_some(self.picker.clone(), |root, picker| {
-                    root.child(self.picker_dialog(&picker, cx))
-                })
+                .when_some(share_overlay, |root, share| root.child(share))
                 .children(self.viewer_overlay(cx))
                 .children(self.u9.announce.node("shortcut-announcer", Live::Polite))
                 .when_some(self.about.clone(), |root, about| root.child(about));
@@ -2134,5 +2238,30 @@ mod loader_tests {
             })
             .expect("window");
         assert_eq!(found, [("Loading".to_owned(), size(px(40.), px(40.)))]);
+    }
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+    use semaphore_core::model::ShareResolution;
+    use std::prelude::rust_2024::test;
+
+    #[test]
+    fn the_dialog_choices_are_the_saved_defaults_and_the_request() {
+        let mut model = ShareDialogModel::new(
+            semaphore_core::model::ShareResolution::P720,
+            60,
+            true,
+            true,
+            ShareMode::Portal,
+        );
+        model.set_resolution(ShareResolutionChoice::Source);
+        let saved = share_settings_of(&model);
+        assert_eq!(saved.resolution, ShareSize::Native);
+        assert_eq!(saved.fps, 60);
+        assert!(saved.audio);
+        assert_eq!(model.request(), saved.request(None));
+        assert_eq!(model.request().resolution, ShareResolution::Native);
     }
 }

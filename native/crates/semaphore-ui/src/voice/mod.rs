@@ -39,8 +39,8 @@ pub use model::{
     screen_label,
 };
 pub use picker::{
-    PickerActions, PickerModel, PickerSource, PickerState, THUMBNAIL_PX, source_picker,
-    thumbnail_image,
+    PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,
+    ShareMode, ShareResolutionChoice, THUMBNAIL_PX, share_dialog, thumbnail_image,
 };
 pub use ptt::{PttAction, PttContext, PttInput, decide as ptt_decide};
 pub use soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
