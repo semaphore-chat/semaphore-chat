@@ -28,6 +28,13 @@ import {
   LOUNGE_ROUTES,
   USER_SETTINGS_PATH,
   USER_SETTINGS_SECTION_PATH,
+  INSTANCE_ADMIN_PATH,
+  INSTANCE_ADMIN_USERS_PATH,
+  INSTANCE_ADMIN_COMMUNITIES_PATH,
+  INSTANCE_ADMIN_INVITES_PATH,
+  INSTANCE_ADMIN_ROLES_PATH,
+  INSTANCE_ADMIN_STORAGE_PATH,
+  INSTANCE_ADMIN_SETTINGS_PATH,
   loungeChatFixturePath,
   loungeCommunityFixturePath,
   type LoungeRoute,
@@ -83,6 +90,13 @@ describe('chooseShell', () => {
     '/community/create',
     '/community/x-communityId/settings',
     '/community/x-communityId/settings/x-section',
+    '/admin',
+    '/admin/users',
+    '/admin/communities',
+    '/admin/invites',
+    '/admin/roles',
+    '/admin/storage',
+    '/admin/settings',
   ];
 
   it('with the new design on, a route that is not registered is the old shell', () => {
@@ -106,6 +120,14 @@ describe('chooseShell', () => {
     expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
     expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
     expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
+  });
+
+  it.each(WIDTHS)('with the new design on, every admin page is the new shell at %s width', (width) => {
+    for (const pathname of ['/admin', '/admin/users', '/admin/communities', '/admin/invites', '/admin/roles', '/admin/storage', '/admin/settings']) {
+      expect(chooseShell({ pathname, enabled: true, width }), pathname).toMatchObject({ kind: 'lounge' });
+    }
+    // The debug page was not converted: it stays the old shell's.
+    expect(chooseShell({ pathname: '/admin/debug', enabled: true, width })).toEqual({ kind: 'classic' });
   });
 
   it.each(WIDTHS)('with the new design on, /community/:id is the new shell at %s width, with its community', (width) => {
@@ -329,7 +351,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it("registers the fixtures, the community home, the channel chat, the user settings, the inbox, a community's settings and create at every width", () => {
+  it("registers the fixtures, the community home, the channel chat, the user settings, the inbox, a community's settings, create and every admin page at every width", () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -347,11 +369,29 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       COMMUNITY_SETTINGS_PATH,
       COMMUNITY_SETTINGS_SECTION_PATH,
       CREATE_COMMUNITY_PATH,
+      INSTANCE_ADMIN_PATH,
+      INSTANCE_ADMIN_USERS_PATH,
+      INSTANCE_ADMIN_COMMUNITIES_PATH,
+      INSTANCE_ADMIN_INVITES_PATH,
+      INSTANCE_ADMIN_ROLES_PATH,
+      INSTANCE_ADMIN_STORAGE_PATH,
+      INSTANCE_ADMIN_SETTINGS_PATH,
     ]);
     for (const path of [COMMUNITY_SETTINGS_PATH, COMMUNITY_SETTINGS_SECTION_PATH, CREATE_COMMUNITY_PATH]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
     for (const path of [INBOX_PATH, MENTIONS_PATH, DM_CONVERSATION_PATH]) {
+      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
+    }
+    for (const path of [
+      INSTANCE_ADMIN_PATH,
+      INSTANCE_ADMIN_USERS_PATH,
+      INSTANCE_ADMIN_COMMUNITIES_PATH,
+      INSTANCE_ADMIN_INVITES_PATH,
+      INSTANCE_ADMIN_ROLES_PATH,
+      INSTANCE_ADMIN_STORAGE_PATH,
+      INSTANCE_ADMIN_SETTINGS_PATH,
+    ]) {
       expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
     }
     expect(LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
