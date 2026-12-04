@@ -1,7 +1,7 @@
 # WU/W9: the remaining routes and small flows in the real app, against the showcase scenario.
 # The server is asked for what it hasn't been set up as yet, what it says about registering, an
 # invite to a community alexk isn't in (joined with his account, and one he can't use), the
-# notifications page (all read), the friends, profile and create-community routes, a channel's
+# inbox's Mentions tab (all read), the friends, profile and create-community routes, a channel's
 # search route with a page of results and the next one, a group DM's "Add people" and "Leave
 # group", the web's shortcuts: Ctrl+/ for the sheet, Escape to close it, Alt+Down for the next
 # channel, and About from the account menu: the version this build reports, and Escape closes it.
@@ -83,17 +83,17 @@ wait core session signed-in
 wait core connection connected
 wait idle
 
-# 3. The notifications page: the showcase's unread ones, then every one read.
+# 3. The inbox's Mentions tab (`/notifications`): the showcase's unread ones, then every one read.
 navigate /notifications
 wait core route /notifications
-wait core element notifications-page
-# "Mark all as read" is offered exactly while something is unread.
-wait core element notifications-mark-all
+wait core element dm-tab-mentions
+wait core element dm-sidebar
+# "Mark all read" is disabled once every mention is read (B14: the inbox's Mentions tab).
+wait core element inbox-mark-all
 wait idle
 shot 05-notifications
-click notifications-mark-all
+click inbox-mark-all
 wait core w9 unread-notifications 0
-wait core no-element notifications-mark-all
 wait idle
 shot 06-notifications-read
 

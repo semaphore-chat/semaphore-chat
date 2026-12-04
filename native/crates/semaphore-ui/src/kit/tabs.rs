@@ -144,6 +144,8 @@ pub struct Tabs {
     selected: usize,
     variant: TabsVariant,
     full_width: bool,
+    /// Segmented tabs with smaller padding, for a narrow island's three tabs with counts.
+    compact: bool,
     on: Option<Surface>,
     on_select: Option<ValueAction<usize>>,
 }
@@ -161,6 +163,7 @@ impl Tabs {
             selected,
             variant: TabsVariant::default(),
             full_width: false,
+            compact: false,
             on: None,
             on_select: None,
         }
@@ -179,6 +182,12 @@ impl Tabs {
     /// Spreads the tabs across the width of their space.
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
+        self
+    }
+
+    /// Segmented tabs at a narrower padding, for three tabs with counts in the left island.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -223,6 +232,11 @@ impl RenderOnce for Tabs {
             self.variant,
             Surface::or_current(self.on, cx),
         );
+        let (tab_gap, tab_pad) = if self.compact {
+            (SPACE_2XS, SPACE_SM)
+        } else {
+            (SPACE_SM, SPACE_LG)
+        };
         let segmented = variant == TabsVariant::Segmented;
         let full_width = self.full_width;
         let on_select = self.on_select;
@@ -330,7 +344,7 @@ impl RenderOnce for Tabs {
                             .flex_shrink_0()
                             .items_center()
                             .justify_center()
-                            .gap(px(SPACE_SM))
+                            .gap(px(tab_gap))
                             .whitespace_nowrap()
                             .text_color(c(paint.text))
                             .when(full_width, |tab| tab.flex_1())
@@ -344,7 +358,7 @@ impl RenderOnce for Tabs {
                             .map(|tab| {
                                 if segmented {
                                     tab.h(px(CONTROL_SM))
-                                        .px(px(SPACE_LG))
+                                        .px(px(tab_pad))
                                         .rounded(px(RADIUS_FULL))
                                 } else {
                                     tab.h(px(CONTROL_MD))

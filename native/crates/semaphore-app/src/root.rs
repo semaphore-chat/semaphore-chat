@@ -30,7 +30,8 @@ use semaphore_ui::kit::{
 use semaphore_ui::messages::{LruImageCache, MediaRef};
 use semaphore_ui::nav::Route;
 use semaphore_ui::settings::ptt_key_label;
-use semaphore_ui::shell::{ContentProps, CoreSource, ShellEvent};
+use semaphore_ui::shell::lounge::InboxHome;
+use semaphore_ui::shell::{ContentProps, CoreSource, RouteAsideProps, RouteAsideSlot, ShellEvent};
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     PickerModel, PickerSource, PickerState, PttAction, PttContext, PttInput, PttState,
@@ -1323,6 +1324,12 @@ impl AppRoot {
         );
         let connection = core.connection();
         let route_sidebar = self.build_inbox(window, cx);
+        // B14: a conversation's own right island (the other person, or the group's members).
+        let aside_root = cx.entity().downgrade();
+        let route_aside: RouteAsideSlot = Rc::new(move |props: &RouteAsideProps, _, cx| {
+            let root = aside_root.upgrade()?;
+            root.read(cx).dm_aside(&props.route, cx)
+        });
         let root_update_banner = self.update_banner_slot();
         let bar_root = cx.entity().downgrade();
         let instance_label = self
@@ -1350,6 +1357,7 @@ impl AppRoot {
             .with_instance_label(instance_label)
             .with_voice_bar(bar)
             .with_route_sidebar(route_sidebar)
+            .with_route_aside(route_aside)
             .with_update_banner(root_update_banner)
         });
         self._subscriptions
@@ -1458,6 +1466,7 @@ impl AppRoot {
             ShellEvent::CreateCommunity => self.open_create_community(window, cx),
             ShellEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
+            ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room card's Join joins from where you are (design PA-2); its name opens
             // the room's pre-join or call view.
             ShellEvent::JoinVoice { channel_id } => {
@@ -2052,8 +2061,7 @@ fn content(
             element
         }
         (
-            route @ (Route::Notifications
-            | Route::Friends
+            route @ (Route::Friends
             | Route::OwnProfile
             | Route::CreateCommunity
             | Route::ChannelSearch { .. }),
@@ -2068,10 +2076,18 @@ fn content(
             .upgrade()
             .and_then(|root| root.read(cx).community_content(route, cx))
             .unwrap_or_else(|| placeholder("Loading".into(), "")),
-        (Route::DirectMessages, _) => placeholder(
-            "Your messages".into(),
-            "Pick a conversation, or start a new one.",
-        ),
+        // B14: the inbox's quiet centre ("Your inbox"), also for `/notifications` (its Mentions
+        // tab); a conversation has its own screen.
+        (Route::DirectMessages | Route::Notifications, _) => {
+            let open_root = root.clone();
+            InboxHome::new()
+                .on_new_message(move |window, cx| {
+                    open_root
+                        .update(cx, |root, cx| root.open_create_dm(window, cx))
+                        .ok();
+                })
+                .into_any_element()
+        }
         // A community with no channel chosen is the shell's community home (B12); another
         // community route waits here for its screen.
         (route, None) if route.community_id().is_some() => placeholder("Loading".into(), ""),

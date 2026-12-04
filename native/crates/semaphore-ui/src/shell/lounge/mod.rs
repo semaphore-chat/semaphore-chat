@@ -12,6 +12,7 @@ pub mod call;
 mod community_home;
 mod community_left;
 mod dock;
+pub mod inbox;
 pub mod lines;
 mod members_island;
 #[cfg(feature = "stories")]
@@ -27,6 +28,11 @@ pub use community_left::{
     ChannelItem, ChannelSection, CommunityHeader, CommunityLeft, CommunityLeftAccess,
 };
 pub use dock::{DockCommunity, DockCurrent, DockStatus, ShellDock};
+pub use inbox::{
+    DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
+    InboxLoad, InboxRow, InboxTab, MentionItem, badge_sum, inbox_counts, inbox_load, inbox_rows,
+    inbox_time, mention_item, tab_load,
+};
 pub use members_island::MembersIsland;
 pub use user_card::UserCard;
 pub use voice_room::VoiceRoomCard;

@@ -1,0 +1,324 @@
+//! The inbox model: tabs, ordering, the badge sum, mention rows and times.
+
+use super::*;
+use core::prelude::v1::test;
+use semaphore_core::model::{Conversation, DmPreview, NotificationKind};
+
+const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
+const DAY: i64 = 86_400_000;
+
+fn person(id: &str, name: &str) -> UserView {
+    UserView {
+        id: format!("u-{id}"),
+        username: id.to_owned(),
+        display_name: Some(name.to_owned()),
+        avatar_file_id: None,
+    }
+}
+
+fn dm(
+    id: &str,
+    group: bool,
+    members: Vec<UserView>,
+    last: Option<(&str, i64)>,
+    unread: u32,
+) -> DmRow {
+    let author = members
+        .first()
+        .map(|user| user.id.clone())
+        .unwrap_or_default();
+    DmRow {
+        id: id.to_owned(),
+        name: None,
+        is_group: group,
+        members,
+        last_message: last.map(|(text, at)| DmPreview {
+            author_id: author,
+            text: text.to_owned(),
+            sent_at_ms: at,
+        }),
+        unread,
+        mentions: 0,
+        online: false,
+    }
+}
+
+fn notification(
+    id: &str,
+    kind: NotificationKind,
+    channel: Option<&str>,
+    at: i64,
+    read: bool,
+) -> NotificationRow {
+    NotificationRow {
+        id: id.to_owned(),
+        kind,
+        author: person("aiko", "aiko"),
+        link: MessageLink {
+            community_id: Some("c-1".into()),
+            conversation: channel
+                .map(|channel| Conversation::Channel {
+                    id: channel.to_owned(),
+                })
+                .unwrap_or(Conversation::DirectMessage { id: "dm-1".into() }),
+            message_id: Some(format!("m-{id}")),
+        },
+        parent_message_id: None,
+        channel_name: channel.map(|channel| channel.trim_start_matches("ch-").to_owned()),
+        preview: "hello there".into(),
+        created_at_ms: at,
+        read,
+    }
+}
+
+#[test]
+fn the_tabs_read_all_messages_mentions_and_say_what_is_empty() {
+    assert_eq!(
+        INBOX_TABS.map(InboxTab::label),
+        ["All", "Messages", "Mentions"]
+    );
+    assert_eq!(InboxTab::All.empty().0, "Nothing here yet");
+    assert_eq!(InboxTab::Messages.empty().0, "No messages yet");
+    assert_eq!(InboxTab::Mentions.empty().0, "No mentions yet");
+    assert_eq!(InboxTab::default(), InboxTab::All);
+}
+
+#[test]
+fn all_merges_dms_and_mentions_newest_first() {
+    let dms = vec![
+        dm(
+            "dm-1",
+            false,
+            vec![person("ava", "Ava")],
+            Some(("first", NOW - 3_000)),
+            0,
+        ),
+        dm(
+            "dm-2",
+            false,
+            vec![person("ben", "Ben")],
+            Some(("newest", NOW - 1_000)),
+            2,
+        ),
+    ];
+    let mentions = vec![notification(
+        "n-1",
+        NotificationKind::Mention,
+        Some("ch-general"),
+        NOW - 2_000,
+        false,
+    )];
+    let rows = inbox_rows(InboxTab::All, &dms, &mentions);
+    let keys: Vec<&str> = rows.iter().map(InboxRow::key).collect();
+    assert_eq!(keys, ["dm:dm-2", "mention:n-1", "dm:dm-1"]);
+    // Messages and Mentions each show only their own kind.
+    assert_eq!(
+        inbox_rows(InboxTab::Messages, &dms, &mentions),
+        vec![
+            InboxRow::Dm {
+                key: "dm:dm-2".into(),
+                dm: dms[1].clone()
+            },
+            InboxRow::Dm {
+                key: "dm:dm-1".into(),
+                dm: dms[0].clone()
+            }
+        ]
+    );
+    assert_eq!(
+        inbox_rows(InboxTab::Mentions, &dms, &mentions)
+            .iter()
+            .map(InboxRow::key)
+            .collect::<Vec<_>>(),
+        ["mention:n-1"]
+    );
+}
+
+#[test]
+fn a_dm_notification_is_not_a_mention_row() {
+    let dms_only = notification("n-dm", NotificationKind::DirectMessage, None, NOW, false);
+    assert!(!is_mention_notification(&dms_only));
+    assert_eq!(mention_item(&dms_only), None);
+    assert!(inbox_rows(InboxTab::Mentions, &[], &[dms_only]).is_empty());
+}
+
+#[test]
+fn counts_are_unread_dms_plus_channel_mentions_once() {
+    let dms = vec![
+        dm("dm-1", false, vec![person("ava", "Ava")], None, 2),
+        dm("dm-2", true, vec![person("ben", "Ben")], None, 3),
+    ];
+    let counts = inbox_counts(&dms, 4);
+    assert_eq!(
+        counts,
+        InboxCounts {
+            direct_messages: 5,
+            mentions: 4,
+            total: 9
+        }
+    );
+    assert_eq!(badge_sum(&dms, 4), 9);
+    // A DM notification is outside the mention count: core's `inbox_mentions` names channel
+    // mentions only.
+    assert_eq!(badge_sum(&dms, 0), 5);
+}
+
+#[test]
+fn a_mention_reads_who_and_where() {
+    let in_channel = notification(
+        "n-1",
+        NotificationKind::Mention,
+        Some("ch-general"),
+        NOW,
+        false,
+    );
+    let item = mention_item(&in_channel).expect("a mention row");
+    assert_eq!(item.title, "aiko in #general");
+    assert_eq!(item.preview, "hello there");
+    assert!(item.is_mention);
+    assert!(!item.read);
+    assert_eq!(
+        item.author.as_ref().map(|author| author.id.as_str()),
+        Some("u-aiko")
+    );
+
+    let thread = notification(
+        "n-2",
+        NotificationKind::ThreadReply,
+        Some("ch-general"),
+        NOW,
+        true,
+    );
+    assert_eq!(
+        mention_item(&thread).expect("a thread row").title,
+        "aiko replied in #general"
+    );
+
+    let mut nowhere = notification("n-3", NotificationKind::Mention, None, NOW, false);
+    nowhere.link.conversation = Conversation::Channel {
+        id: "ch-general".into(),
+    };
+    let nowhere = mention_item(&nowhere).expect("a mention with no channel name");
+    assert_eq!(nowhere.title, "aiko mentioned you");
+    assert!(matches!(
+        nowhere.link.conversation,
+        Conversation::Channel { .. }
+    ));
+}
+
+#[test]
+fn a_notification_without_words_says_what_happened() {
+    let mut row = notification(
+        "n-1",
+        NotificationKind::ChannelMessage,
+        Some("ch-general"),
+        NOW,
+        true,
+    );
+    row.preview = "   ".into();
+    let item = mention_item(&row).expect("a row");
+    assert_eq!(item.preview, "New message");
+    assert!(!item.is_mention);
+}
+
+#[test]
+fn a_load_shows_an_error_first_then_loading_then_empty() {
+    use semaphore_core::model::ErrorView;
+    let failed = LoadState::Failed {
+        error: ErrorView {
+            code: "NETWORK".into(),
+            message: "network unreachable".into(),
+            retryable: true,
+            retry_after_ms: None,
+        },
+    };
+    assert_eq!(
+        inbox_load(&failed, &LoadState::Loading, false),
+        InboxLoad::Error("network unreachable".into())
+    );
+    assert_eq!(
+        inbox_load(&LoadState::Loading, &LoadState::Ready, true),
+        InboxLoad::Loading
+    );
+    assert_eq!(
+        inbox_load(&LoadState::Ready, &LoadState::Ready, false),
+        InboxLoad::Empty
+    );
+    assert_eq!(
+        inbox_load(&LoadState::Ready, &LoadState::Ready, true),
+        InboxLoad::Ready
+    );
+}
+
+#[test]
+fn a_tab_reads_only_its_own_load() {
+    use semaphore_core::model::ErrorView;
+    let failed = LoadState::Failed {
+        error: ErrorView {
+            code: "NETWORK".into(),
+            message: "network unreachable".into(),
+            retryable: true,
+            retry_after_ms: None,
+        },
+    };
+    // The Mentions tab has mentions even when the DM list failed, and the reverse.
+    assert_eq!(
+        tab_load(InboxTab::Mentions, &failed, &LoadState::Ready, true),
+        InboxLoad::Ready
+    );
+    assert_eq!(
+        tab_load(InboxTab::Messages, &LoadState::Ready, &failed, true),
+        InboxLoad::Ready
+    );
+    assert_eq!(
+        tab_load(InboxTab::All, &failed, &LoadState::Ready, true),
+        InboxLoad::Error("network unreachable".into())
+    );
+}
+
+#[test]
+fn times_read_the_clock_today_yesterday_the_date_and_the_year() {
+    let time = TimeFormat::fixed(NOW);
+    assert_eq!(inbox_time(&time, NOW), "4:12 PM");
+    assert_eq!(inbox_time(&time, NOW - DAY), "Yesterday");
+    assert_eq!(inbox_time(&time, NOW - 2 * DAY), "Nov 3");
+    assert_eq!(inbox_time(&time, NOW - 365 * DAY), "Nov 5, 2025");
+}
+
+#[test]
+fn a_group_preview_says_who_and_you() {
+    let mut row = dm(
+        "dm-1",
+        true,
+        vec![person("ava", "Ava"), person("ben", "Ben")],
+        Some(("ship it", NOW)),
+        0,
+    );
+    assert_eq!(dm_preview_line(&row, Some("u-me")), "Ava: ship it");
+    row.last_message = Some(DmPreview {
+        author_id: "u-me".into(),
+        text: "ship it".into(),
+        sent_at_ms: NOW,
+    });
+    assert_eq!(dm_preview_line(&row, Some("u-me")), "You: ship it");
+    row.last_message = None;
+    assert_eq!(dm_preview_line(&row, None), "No messages yet");
+}
+
+#[test]
+fn a_conversation_rows_name_carries_its_badge_and_presence() {
+    let mut row = dm(
+        "dm-1",
+        false,
+        vec![person("ava", "Ava")],
+        Some(("see you", NOW)),
+        2,
+    );
+    row.online = true;
+    assert_eq!(
+        dm_row_label(&row, None),
+        "Ava, 2 new messages, online, see you"
+    );
+    assert_eq!(new_messages(1), "1 new message");
+    assert_eq!(new_messages(3), "3 new messages");
+}
