@@ -55,3 +55,6 @@ data class CameraProfile(val width: Int, val height: Int, val fps: Int, val bitr
             if (settings.dataSaver && metered) DATA_SAVER else null
     }
 }
+
+/** The mic as the meter shows it: its level (0..100) and whether the gate is sending. */
+data class MicState(val level: Float, val sending: Boolean)

@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
+import app.semaphorechat.android.voice.MicState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -151,20 +152,22 @@ class VoiceSettingsStoreRobolectricTest {
     }
 
     @Test
-    fun theLevelComesFromTheEngine() {
-        var level: Float? = null
-        val store = VoiceSettingsStore(MemoryStorage(), {}, { level })
-        assertEquals(null, store.level())
-        level = 37f
-        assertEquals(37f, store.level())
+    fun theMicStateComesFromTheEngine() {
+        var mic: MicState? = null
+        val store = VoiceSettingsStore(MemoryStorage(), {}, { mic })
+        assertEquals(null, store.micState())
+        mic = MicState(37f, sending = true)
+        assertEquals(MicState(37f, true), store.micState())
     }
 
     @Test
     fun theSectionShowsTheStoredSettings() {
-        val model = voiceSettingsModel(MediaSettings(sensitivity = 9, micPreset = MicPreset.Music, dataSaver = true), 4f)
+        val model = voiceSettingsModel(MediaSettings(sensitivity = 9, micPreset = MicPreset.Music, dataSaver = true), MicState(4f, true))
         assertEquals(9, model.sensitivity)
         assertEquals(app.semaphorechat.android.screens.MicQualityChoice.Music, model.micQuality)
         assertEquals(true, model.dataSaver)
         assertEquals(4f, model.level)
+        assertEquals("the meter follows the gate, not the level", true, model.sending)
+        assertEquals(false, voiceSettingsModel(MediaSettings(), null).sending)
     }
 }

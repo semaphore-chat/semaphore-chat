@@ -5,6 +5,7 @@ package app.semaphorechat.android
 import android.content.Context
 import android.content.SharedPreferences
 import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.MicState
 import app.semaphorechat.android.voice.MicPreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,8 +89,8 @@ class VoiceSettingsStore(
     private val storage: VoiceSettingsStorage,
     /** Hands the settings to the engine (`LiveKitMediaEngine.setMediaSettings`). */
     private val apply: (MediaSettings) -> Unit,
-    /** The mic's level now, 0..100, or null with no audio captured (no call). */
-    private val micLevel: () -> Float? = { null },
+    /** The mic's level and gate now, or null with no audio captured (no call). */
+    private val micState: () -> MicState? = { null },
 ) {
     private val state = MutableStateFlow(storage.load())
 
@@ -99,7 +100,7 @@ class VoiceSettingsStore(
         apply(state.value)
     }
 
-    fun level(): Float? = micLevel()
+    fun micState(): MicState? = micState.invoke()
 
     fun setNoiseSuppression(on: Boolean) = update { it.copy(noiseSuppression = on) }
 

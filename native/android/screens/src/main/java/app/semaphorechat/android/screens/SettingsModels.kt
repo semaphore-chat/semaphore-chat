@@ -327,7 +327,7 @@ enum class MicQualityChoice(val label: String, val description: String) {
 /**
  * Settings > Voice & video as the section shows it: what applies on a phone (no push to talk, no
  * device pickers: Android routes audio, and the call's output button picks the speaker).
- * [level] is the mic's level now, 0..100, or null outside a call.
+ * [level] is the mic's level now, 0..100, or null outside a call; [sending] is its gate's state.
  */
 data class VoiceSettingsModel(
     val noiseSuppression: Boolean = true,
@@ -339,10 +339,9 @@ data class VoiceSettingsModel(
     val micQuality: MicQualityChoice = MicQualityChoice.High,
     val dataSaver: Boolean = false,
     val level: Float? = null,
-) {
-    /** Whether the mic would send at [level]: the gate's opening test, rounded as the meter shows it. */
-    val transmitting: Boolean get() = level != null && (sensitivity == 0 || Math.round(level) > sensitivity)
-}
+    /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
+    val sending: Boolean = false,
+)
 
 class VoiceSettingsActions(
     val onNoiseSuppression: (Boolean) -> Unit = {},
@@ -375,8 +374,8 @@ object VoiceSettingsText {
     const val QUALITY = "Microphone quality"
     const val QUALITY_NOTE = "Applies the next time you join a call."
     const val VIDEO = "Video"
-    const val DATA_SAVER = "Data saver on mobile data"
-    const val DATA_SAVER_DESCRIPTION = "Send your camera at 360p and 15 fps when you're not on Wi-Fi."
+    const val DATA_SAVER = "Data saver on metered connections"
+    const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"
 

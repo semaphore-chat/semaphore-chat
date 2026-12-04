@@ -241,14 +241,16 @@ class SettingsScreensTest {
     }
 
     @Test
-    fun theMeterSaysWhetherTheMicWouldSend() {
-        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 42.4f), VoiceSettingsActions(), onBack = {}) }
-        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 42, Sending")
+    fun theMeterFollowsTheGateNotTheLevel() {
+        // Threshold 30, level 27: under the threshold, but the gate is held open (27 > 30 - 5).
+        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 27, Sending")
+        rule.onNodeWithText(VoiceSettingsText.SENDING, useUnmergedTree = true).assertExists()
     }
 
     @Test
     fun theMeterSaysWhenTheMicIsTooQuiet() {
-        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 30.4f), VoiceSettingsActions(), onBack = {}) }
-        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 30, Too quiet to send")
+        themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 31f, sending = false), VoiceSettingsActions(), onBack = {}) }
+        rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 31, Too quiet to send")
     }
 }

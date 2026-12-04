@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import android.util.DisplayMetrics
 import android.view.Display
@@ -33,6 +35,7 @@ import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalScreencastVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.TrackException
 import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
@@ -116,9 +119,11 @@ class LiveKitRoomGateway(
         scope.launch {
             room.events.collect { onEvent(it) }
         }
+        watchMetered()
     }
 
     override suspend fun connect(url: String, token: String) {
+        mic.newCall()
         room.connect(url, token)
         // The permission event may have arrived during the connect handshake; read it again.
         val canPublish = room.localParticipant.permissions?.canPublish == true
@@ -165,7 +170,7 @@ class LiveKitRoomGateway(
      * (WebRTC's `setAudioProcessingOptions`), live; if that fails, the mic is published again
      * with them. Its encoding is the next publish's, as on the web and desktop.
      */
-    override suspend fun applySettings(settings: MediaSettings) {
+    override suspend fun applySettings(settings: MediaSettings): Boolean {
         val wanted = settings.clamped()
         this.settings = wanted
         mic.update(wanted.inputVolume, wanted.sensitivity)
@@ -176,19 +181,40 @@ class LiveKitRoomGateway(
             audioBitrate = wanted.micPreset.bitrate,
             dtx = wanted.micPreset.dtx,
         )
-        val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return
-        val track = publication.track as? LocalAudioTrack ?: return
-        if (track.options == options) return
-        val applied = track.applyOptions(options)
-        if (applied.isSuccess) return
-        Log.w(TAG, "the mic's processing did not apply live; publishing it again", applied.exceptionOrNull())
-        val muted = publication.muted
+        val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return false
+        val track = publication.track as? LocalAudioTrack ?: return false
+        if (track.options == options) return false
+        val failure = track.applyOptions(options).exceptionOrNull() ?: return false
+        if (!republishFor(failure)) {
+            Log.w(TAG, "the mic's processing did not apply live; it applies at the next join", failure)
+            return false
+        }
+        Log.w(TAG, "the mic's processing did not apply live; unpublishing it to publish it again", failure)
         local.unpublishTrack(track)
-        if (!muted) local.setMicrophoneEnabled(true)
+        return true
     }
 
-    /** The mic's voice level now, 0..100, or null when no audio is being captured. */
-    fun micLevel(): Float? = mic.level()
+    /** The mic's level and whether its gate is sending, or null when no audio is being captured. */
+    fun micState(): MicState? = mic.state()
+
+    /**
+     * Tells the engine when the network turns metered or unmetered (Wi-Fi to mobile data, a
+     * hotspot), so a camera under data saver can change its size mid-call. Registered for the
+     * gateway's life, which is the process's.
+     */
+    private fun watchMetered() {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val last = AtomicReference<Boolean?>(null)
+        runCatching {
+            connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    val before = last.getAndSet(metered)
+                    if (before != null && before != metered) send(RoomGateway.Event.MeteredChanged(metered))
+                }
+            })
+        }.onFailure { Log.w(TAG, "network changes are not watched; data saver applies when the camera turns on", it) }
+    }
 
     override fun cameraUnavailable(): String? {
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -492,6 +518,16 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
         track.getAndSet(null)?.let(disposeTrack)
     }
 }
+
+/**
+ * Whether a failed live change of the mic's processing is worth a republish: only a native
+ * failure (`MediaException`) that WebRTC did not reject as such. A `REJECTED_*` result (the
+ * platform can't switch it, or an invalid combination) would come back the same on a new track
+ * from the same audio device, and a disposed track (`InvalidTrackStateException`) belongs to a
+ * room that is gone.
+ */
+internal fun republishFor(failure: Throwable): Boolean =
+    failure is TrackException.MediaException && failure.message?.contains("REJECTED_") != true
 
 /** The SDK's capture options for these settings; the high-pass filter and typing detection stay on. */
 internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(

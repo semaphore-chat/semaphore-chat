@@ -44,6 +44,7 @@ import app.semaphorechat.android.screens.VoiceSettingsModel
 import app.semaphorechat.android.screens.VoiceSettingsScreen
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
+import app.semaphorechat.android.voice.MicState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
@@ -133,10 +134,10 @@ private fun VoiceSettingsHost(model: AppModel) {
         return
     }
     val settings by store.settings.collectOnMain()
-    var level by remember { mutableStateOf<Float?>(null) }
+    var mic by remember { mutableStateOf<MicState?>(null) }
     LaunchedEffect(store) {
         while (isActive) {
-            level = store.level()
+            mic = store.micState()
             delay(METER_REFRESH_MS)
         }
     }
@@ -152,11 +153,11 @@ private fun VoiceSettingsHost(model: AppModel) {
             onDataSaver = store::setDataSaver,
         )
     }
-    VoiceSettingsScreen(voiceSettingsModel(settings, level), actions, onBack = model::back)
+    VoiceSettingsScreen(voiceSettingsModel(settings, mic), actions, onBack = model::back)
 }
 
-/** The stored settings and the mic's level, as the section shows them. */
-fun voiceSettingsModel(settings: MediaSettings, level: Float?) = VoiceSettingsModel(
+/** The stored settings and the mic's level and gate, as the section shows them. */
+fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsModel(
     noiseSuppression = settings.noiseSuppression,
     echoCancellation = settings.echoCancellation,
     autoGain = settings.autoGain,
@@ -165,7 +166,8 @@ fun voiceSettingsModel(settings: MediaSettings, level: Float?) = VoiceSettingsMo
     outputVolume = settings.outputVolume,
     micQuality = MicQualityChoice.valueOf(settings.micPreset.name),
     dataSaver = settings.dataSaver,
-    level = level,
+    level = mic?.level,
+    sending = mic?.sending ?: false,
 )
 
 private const val METER_REFRESH_MS = 100L

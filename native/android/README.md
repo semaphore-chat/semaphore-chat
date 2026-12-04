@@ -353,11 +353,11 @@ sign-outs and accounts, never sent to the server.
 
 | Setting | Reaches the engine through | Applies |
 |---|---|---|
-| Noise suppression, echo cancellation, auto gain | the SDK's `audioTrackCaptureDefaults`, and `LocalAudioTrack.applyOptions` on the published mic (WebRTC's `setAudioProcessingOptions`); if that fails, the mic is published again | live |
-| Input sensitivity (0..100), input volume (0..200%) | `MicProcessor`, the SDK's capture post-processor: the gain, the web's voice level and gate (desktop's `audio/vad.rs`, ported) | live |
+| Noise suppression, echo cancellation, auto gain | the SDK's `audioTrackCaptureDefaults`, and `LocalAudioTrack.applyOptions` on the published mic (WebRTC's `setAudioProcessingOptions`); on a native failure that is not a `REJECTED_*` result, the mic is unpublished and the engine publishes it again through its mute rules | live |
+| Input sensitivity (0..100), input volume (0..200%) | `MicProcessor`, the SDK's capture post-processor: the gain, the web's voice level and gate (desktop's `audio/vad.rs`, ported). The gate opens again at each call; the meter shows its state | live |
 | Output volume (0..200%) | `LiveKitMediaEngine` multiplies it into every remote track's volume | live |
 | Microphone quality | `audioTrackPublishDefaults` (48 kbps DTX, 96 kbps DTX, 128 kbps) | next join |
-| Data saver on mobile data | `videoTrackCaptureDefaults` and `videoTrackPublishDefaults`: 360p, 15 fps, one layer of 400 kbps on a metered network | next time the camera turns on |
+| Data saver on metered connections | `videoTrackCaptureDefaults` and `videoTrackPublishDefaults`: 360p, 15 fps, one layer of 400 kbps on a metered network (mobile data, hotspots) | when the camera turns on, and mid-call when the network turns metered or unmetered (a default-network callback; the engine sizes the camera again) |
 
 Incoming video is not capped by data saver: adaptive stream already asks for the layer each
 tile's size needs. `DeviceVoiceTest.processingSwitchesReachTheMicLive` turns noise suppression

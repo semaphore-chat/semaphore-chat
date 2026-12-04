@@ -145,9 +145,10 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-voice") { Voice(VoiceSettingsModel()) },
-    Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f)) },
+    Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true)) },
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
-    Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f)) },
+    Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
+    Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
     Story("settings-voice-changed") {
         Voice(
             VoiceSettingsModel(

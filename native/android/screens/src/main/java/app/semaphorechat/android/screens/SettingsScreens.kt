@@ -448,7 +448,7 @@ private fun MicMeter(model: VoiceSettingsModel) {
     }
     val palette = Kit.palette
     val shown = Math.round(level.coerceIn(0f, 100f))
-    val sending = model.transmitting
+    val sending = model.sending
     Column(
         modifier = Modifier.testTag(VoiceSettingsTags.METER).clearAndSetSemantics {
             contentDescription = VoiceSettingsText.level(shown) + ", " + if (sending) VoiceSettingsText.SENDING else VoiceSettingsText.GATED

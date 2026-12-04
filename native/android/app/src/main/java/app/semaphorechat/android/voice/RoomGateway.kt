@@ -43,6 +43,8 @@ interface RoomGateway {
         /** A track was muted or unmuted: a mic, or a camera or screen share turned off or on. */
         data class MutedChanged(val identity: String, val muted: Boolean) : Event
         data class LocalPermissionsChanged(val permissions: Permissions) : Event
+        /** The phone's network turned metered (mobile data, a hotspot) or unmetered. */
+        data class MeteredChanged(val metered: Boolean) : Event
     }
 
     /**
@@ -138,8 +140,11 @@ interface RoomGateway {
      * Settings > Voice & video, for this call and the next: the mic's processing (live, on the
      * track there is), its volume and gate (live), its encoding (the next publish), and the
      * camera's size (the next time it turns on). The output volume is the engine's.
+     *
+     * Returns true when the mic's processing could not change live and its track was unpublished
+     * for it: the engine publishes it again through its own mute rules.
      */
-    suspend fun applySettings(settings: MediaSettings)
+    suspend fun applySettings(settings: MediaSettings): Boolean
 
     /**
      * Why the camera cannot be used on this device, or null: no CAMERA permission, or no camera

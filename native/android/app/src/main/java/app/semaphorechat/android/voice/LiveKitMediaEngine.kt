@@ -335,7 +335,7 @@ class LiveKitMediaEngine(
     fun setMediaSettings(settings: MediaSettings) {
         launchEngine("the voice settings could not be applied") {
             this@LiveKitMediaEngine.settings = settings.clamped()
-            gateway.applySettings(this@LiveKitMediaEngine.settings)
+            if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
             applyAudio()
         }
     }
@@ -384,6 +384,9 @@ class LiveKitMediaEngine(
                 }
             }
             is RoomGateway.Event.LocalPermissionsChanged -> syncMic()
+            // Data saver follows the network mid-call: the gateway sizes the camera again.
+            is RoomGateway.Event.MeteredChanged ->
+                if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)
             else -> {}
         }
         applyAudio()

@@ -291,4 +291,64 @@ class MicProcessorTest {
         assertFalse(gate.open)
         assertTrue("it still opens", gate.step(90f, 30, frameMs = 20_000))
     }
+
+    // ----- the meter's state, new calls, the cached view ------------------------------------------
+
+    @Test
+    fun theStateSaysSendingThroughTheHangoverAndNotAfter() {
+        val loud = settledLevel(1_000.0, 10_000.0)
+        mic.update(inputVolume = 100, sensitivity = (loud / 2).toInt())
+        val speech = Tone(1_000.0, 10_000.0)
+        repeat(20) { run(speech.next(480)) }
+        assertEquals(true, mic.state()?.sending)
+        val quiet = Tone(1_000.0, 2.0)
+        // The level falls over a few frames (its smoothing); the hangover lasts 30.
+        val held = (1 until VadGate.HOLD_OPEN_MS / 10).firstNotNullOfOrNull {
+            run(quiet.next(480))
+            mic.state()?.takeIf { state -> state.level < loud / 2 }
+        }
+        assertNotNull("the level drops under the threshold inside the hangover", held)
+        assertTrue("and the gate is held open, and the meter says so", held!!.sending)
+        repeat(40) { run(quiet.next(480)) }
+        assertEquals(false, mic.state()?.sending)
+    }
+
+    @Test
+    fun aNewCallOpensAGateTheLastCallClosed() {
+        mic.update(inputVolume = 100, sensitivity = 40)
+        val quiet = Tone(1_000.0, 2.0)
+        repeat(40) { run(quiet.next(480)) }
+        assertEquals(false, mic.state()?.sending)
+        mic.newCall()
+        val frame = quiet.next(480)
+        assertArrayEquals("the first frame of the next call goes out", frame, run(frame), 0f)
+        assertEquals(true, mic.state()?.sending)
+    }
+
+    @Test
+    fun webrtcRestartingProcessingOpensTheGateAtTheSameRate() {
+        mic.update(inputVolume = 100, sensitivity = 40)
+        val quiet = Tone(1_000.0, 2.0)
+        repeat(40) { run(quiet.next(480)) }
+        assertEquals(false, mic.state()?.sending)
+        mic.initializeAudioProcessing(48_000, 1)
+        val frame = quiet.next(480)
+        assertArrayEquals(frame, run(frame), 0f)
+        repeat(40) { run(quiet.next(480)) }
+        mic.resetAudioProcessing(48_000)
+        assertArrayEquals(frame, run(frame), 0f)
+    }
+
+    @Test
+    fun theSameBufferFrameAfterFrameIsReadAfreshEachTime() {
+        mic.update(inputVolume = 200, sensitivity = 0)
+        val bytes = ByteBuffer.allocateDirect(2 * 4).order(ByteOrder.nativeOrder())
+        val floats = bytes.asFloatBuffer()
+        for (value in listOf(1f, 7f, -3f)) {
+            floats.put(0, value).put(1, value + 1)
+            mic.processAudio(1, 2, bytes)
+            assertEquals(value * 2, floats.get(0), 0f)
+            assertEquals((value + 1) * 2, floats.get(1), 0f)
+        }
+    }
 }

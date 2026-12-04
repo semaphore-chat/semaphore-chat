@@ -260,7 +260,7 @@ object SemaphoreHost {
         }
         val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
         // A device preference: read before core starts, so the first call already has it.
-        val voiceSettings = VoiceSettingsStore(PrefsVoiceSettingsStorage(app), engine::setMediaSettings, gateway::micLevel)
+        val voiceSettings = VoiceSettingsStore(PrefsVoiceSettingsStorage(app), engine::setMediaSettings, gateway::micState)
         val started = start(
             MobileConfig(
                 dataDir = File(base, "core").path,

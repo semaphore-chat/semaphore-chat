@@ -30,13 +30,21 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
     @Volatile private var threshold = 0
 
     @Volatile private var lastLevel = 0f
+    @Volatile private var lastOpen = true
     @Volatile private var lastFrameAtMs = Long.MIN_VALUE
+
+    /** Set by [newCall]; the audio thread starts the gate and the level afresh on its next frame. */
+    @Volatile private var fresh = false
 
     // Touched only on the audio thread.
     private var sampleRate = 48_000
     private var level = VoiceLevel(sampleRate)
-    private val gate = VadGate()
+    private var gate = VadGate()
     private var scratch = FloatArray(0)
+
+    /** The float view of the SDK's buffer, made once: webrtc-sdk hands the same buffer every frame. */
+    private var source: ByteBuffer? = null
+    private var view: FloatBuffer? = null
 
     /** Input volume in percent (0..200) and the gate's threshold (0..100; 0 = no gate). */
     fun update(inputVolume: Int, sensitivity: Int) {
@@ -44,11 +52,25 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
         threshold = sensitivity.coerceIn(0, MediaSettings.MAX_SENSITIVITY)
     }
 
-    /** The mic's level now, 0..100, or null when no frame has come for a while (no call, no mic). */
-    fun level(): Float? {
+    /**
+     * The mic's level now (0..100) and whether the gate is sending, or null when no frame has
+     * come for a while (no call, no mic). The meter shows the gate's own state, hangover and all.
+     */
+    fun state(): MicState? {
         val at = lastFrameAtMs
         if (at == Long.MIN_VALUE || nowMs() - at > STALE_MS) return null
-        return lastLevel
+        return MicState(lastLevel, lastOpen)
+    }
+
+    /** The mic's level now, or null; see [state]. */
+    fun level(): Float? = state()?.level
+
+    /**
+     * A call starts: the gate opens again, as at the web's start, so the first words go out even
+     * if the last call ended with it closed; the level's history goes too.
+     */
+    fun newCall() {
+        fresh = true
     }
 
     override fun isEnabled(): Boolean = true
@@ -63,21 +85,30 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
         reset(newRate)
     }
 
+    /** WebRTC (re)starts processing: the gate and the level start afresh, at the new rate. */
     private fun reset(rate: Int) {
-        if (rate > 0 && rate != sampleRate) {
-            sampleRate = rate
-            level = VoiceLevel(rate)
-        }
+        if (rate > 0) sampleRate = rate
+        level = VoiceLevel(sampleRate)
+        gate = VadGate()
+        fresh = false
     }
 
     override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
-        val floats = buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val floats = if (buffer === source) {
+            view!!
+        } else {
+            buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer().also {
+                source = buffer
+                view = it
+            }
+        }
         process(floats, min(numFrames, floats.remaining()))
     }
 
     /** One frame of [count] samples at the start of [samples], changed in place. */
     internal fun process(samples: FloatBuffer, count: Int) {
         if (count <= 0) return
+        if (fresh) reset(sampleRate)
         if (scratch.size < count) scratch = FloatArray(count)
         val frame = scratch
         val start = samples.position()
@@ -96,6 +127,7 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
         }
         samples.position(start)
         lastLevel = now
+        lastOpen = open
         lastFrameAtMs = nowMs()
     }
 
