@@ -21,8 +21,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotificationKind, NotificationList, NotificationRow};
 use semaphore_design::lounge::{
-    AVATAR_LG, BORDER_SELECTED, DENSITY_TOUCH_LIST_ROW_MD, ICON_MD, ICON_XL, ICON_XS, SPACE_SM,
-    SPACE_XS,
+    BORDER_SELECTED, DENSITY_TOUCH_LIST_ROW_MD, ICON_MD, ICON_XL, ICON_XS, SPACE_SM, SPACE_XS,
 };
 use semaphore_design::{Icon as IconName, LoungeIcon};
 
@@ -110,15 +109,15 @@ impl NotificationsPage {
         let sem = cx.sem();
         // A read row's badge is neutral, an unread one the accent; each with its on-colour.
         let (tint, ink) = if row.read {
-            (sem.chip_bg, sem.text_secondary)
+            (sem.role.fill, sem.role.text_secondary)
         } else {
-            (sem.primary, sem.primary_contrast)
+            (sem.role.accent, sem.role.on_accent)
         };
         let icon = kind_icon(row.kind);
         div()
             .relative()
             .flex_shrink_0()
-            .child(user_face(&row.author, AVATAR_LG, None, cx))
+            .child(user_face(&row.author, crate::kit::AvatarSize::Lg, None, cx))
             .child(
                 div()
                     .absolute()
@@ -157,7 +156,10 @@ impl NotificationsPage {
             self.time.day_label(row.created_at_ms),
             self.time.clock(row.created_at_ms)
         );
-        let (hover, unread_bg) = (sem.action_hover, sem.action_hover);
+        let (hover, unread_bg) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+        );
         let open = {
             let id = id.clone();
             let link = row.link.clone();
@@ -193,7 +195,7 @@ impl NotificationsPage {
             )
             .lounge_icon(LoungeIcon::Check)
             .size(action_size)
-            .color(sem.text_secondary)
+            .color(sem.role.text_secondary)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(NotificationsPageEvent::Notification(
@@ -208,7 +210,7 @@ impl NotificationsPage {
         )
         .lounge_icon(LoungeIcon::X)
         .size(action_size)
-        .color(sem.text_secondary)
+        .color(sem.role.text_secondary)
         .on_click(cx.listener({
             let id = id.clone();
             move |_, _, _, cx| {
@@ -262,7 +264,7 @@ impl NotificationsPage {
                                             } else {
                                                 500.
                                             }))
-                                            .text_color(sem.text_primary),
+                                            .text_color(sem.role.text),
                                     )
                                     .child(
                                         // A short fixed label, so it never shrinks: the name is
@@ -270,7 +272,7 @@ impl NotificationsPage {
                                         text(Variant::Body2, label_line)
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
-                                            .text_color(sem.text_secondary),
+                                            .text_color(sem.role.text_secondary),
                                     )
                                     .child(with_tip(
                                         text(Variant::Caption, when)
@@ -282,9 +284,9 @@ impl NotificationsPage {
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
                                             .text_color(if unread {
-                                                sem.text_primary
+                                                sem.role.text
                                             } else {
-                                                sem.text_secondary
+                                                sem.role.text_secondary
                                             })
                                             .when(unread, |time| {
                                                 time.font_weight(FontWeight(600.))
@@ -312,9 +314,9 @@ impl NotificationsPage {
                                         .truncate()
                                         .text_color(
                                             if unread {
-                                                sem.text_primary
+                                                sem.role.text
                                             } else {
-                                                sem.text_secondary
+                                                sem.role.text_secondary
                                             },
                                         ),
                                     )
@@ -324,7 +326,7 @@ impl NotificationsPage {
                                                 .size(px(SPACE_SM))
                                                 .flex_shrink_0()
                                                 .rounded_full()
-                                                .bg(sem.primary),
+                                                .bg(sem.role.accent),
                                         )
                                     }),
                             ),
@@ -363,7 +365,7 @@ impl NotificationsPage {
                         .gap(spacing(1.5))
                         .child(Skeleton::circle(
                             ("notification-loading-face", index),
-                            AVATAR_LG,
+                            crate::kit::AvatarSize::Lg,
                         ))
                         .child(
                             div()
@@ -371,16 +373,16 @@ impl NotificationsPage {
                                 .flex()
                                 .flex_col()
                                 .gap(spacing(0.75))
-                                .child(Skeleton::sized(
-                                    ("notification-loading-name", index),
-                                    relative(0.6),
-                                    14.,
-                                ))
-                                .child(Skeleton::sized(
-                                    ("notification-loading-text", index),
-                                    relative(0.9),
-                                    12.,
-                                )),
+                                .child(
+                                    Skeleton::text(("notification-loading-name", index), 1)
+                                        .width(relative(0.6))
+                                        .line(crate::kit::SkeletonLine::Meta),
+                                )
+                                .child(
+                                    Skeleton::text(("notification-loading-text", index), 1)
+                                        .width(relative(0.9))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                ),
                         )
                 }))
                 .into_any_element(),
@@ -486,9 +488,9 @@ fn empty_lounge(icon: LoungeIcon, title: &'static str, hint: &'static str, cx: &
         .gap(spacing(0.5))
         .py(spacing(4.))
         .px(spacing(2.))
-        .child(Icon::lounge(icon).size(ICON_XL).color(sem.text_disabled))
-        .child(text(Variant::Body2, title).text_color(sem.text_secondary))
-        .child(text(Variant::Caption, hint).text_color(sem.text_secondary))
+        .child(Icon::lounge(icon).size(ICON_XL).color(sem.role.text_dim))
+        .child(text(Variant::Body2, title).text_color(sem.role.text_secondary))
+        .child(text(Variant::Caption, hint).text_color(sem.role.text_secondary))
 }
 
 impl Render for NotificationsPage {
@@ -560,7 +562,7 @@ impl Render for NotificationsPage {
                         div().mb(spacing(3.)).child(
                             text(Variant::H5, "Notifications")
                                 .font_weight(FontWeight(700.))
-                                .text_color(sem.text_primary),
+                                .text_color(sem.role.text),
                         ),
                     )
                     .child(
@@ -568,7 +570,7 @@ impl Render for NotificationsPage {
                         div()
                             .w_full()
                             .border_b_1()
-                            .border_color(sem.divider)
+                            .border_color(sem.role.hairline)
                             .child(tabs),
                     )
                     .children(mark_all)

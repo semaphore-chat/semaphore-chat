@@ -222,7 +222,11 @@ impl ParticipantMenu {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
-        let hover = cx.sem().list_hover;
+        let hover = cx
+            .sem()
+            .role
+            .text
+            .opacity(semaphore_design::lounge::STATE_HOVER);
         let label = label.into();
         div()
             .id(id)
@@ -243,7 +247,7 @@ impl ParticipantMenu {
     }
 
     fn divider(cx: &App) -> impl IntoElement {
-        div().my(px(8.)).h(px(1.)).bg(cx.sem().divider)
+        div().my(px(8.)).h(px(1.)).bg(cx.sem().role.hairline)
     }
 
     /// A labelled slider block: the caption row with its percent, then the slider.
@@ -265,10 +269,10 @@ impl ParticipantMenu {
                 div()
                     .flex()
                     .justify_between()
-                    .child(text(Variant::Caption, label).text_color(sem.text_secondary))
+                    .child(text(Variant::Caption, label).text_color(sem.role.text_secondary))
                     .child(
                         text(Variant::Caption, format!("{percent}%"))
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
             )
             .child(Slider::new(slider, aria).label_hidden())
@@ -289,17 +293,17 @@ impl ParticipantMenu {
             .w(px(240.))
             .py(px(8.))
             .rounded(px(4.))
-            .bg(sem.paper)
-            .text_color(sem.text_primary)
+            .bg(sem.role.surface)
+            .text_color(sem.role.text)
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(ParticipantMenuEvent::Close)))
             .child(self.item(
                 "participant-profile",
                 IconName::Person,
-                (sem.action_active, sem.text_primary),
+                (sem.role.text_secondary, sem.role.text),
                 "View Profile",
                 cx,
                 move |_, _, cx| {
@@ -323,7 +327,7 @@ impl ParticipantMenu {
                 } else {
                     IconName::VolumeOff
                 },
-                (sem.action_active, sem.text_primary),
+                (sem.role.text_secondary, sem.role.text),
                 if silenced {
                     "Unmute for Me"
                 } else {
@@ -366,7 +370,7 @@ impl ParticipantMenu {
             list = list.child(Self::divider(cx)).child(self.item(
                 "participant-server-mute",
                 IconName::MicOff,
-                (sem.warning, sem.text_primary),
+                (sem.role.warning, sem.role.text),
                 if mute { "Server Mute" } else { "Server Unmute" },
                 cx,
                 move |_, _, cx| {
@@ -382,7 +386,7 @@ impl ParticipantMenu {
             list = list.child(Self::divider(cx)).child(self.item(
                 "participant-kick",
                 IconName::PersonRemove,
-                (sem.error, sem.error),
+                (sem.role.danger, sem.role.danger),
                 "Kick",
                 cx,
                 |menu, _, cx| {

@@ -99,7 +99,7 @@ impl Render for RemovedNotice {
                     .gap(spacing(1.5))
                     .child(
                         text(Variant::Body1, removed_body(&self.time, &shown.cause))
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .children(reason.map(|reason| {
                         div()
@@ -108,9 +108,12 @@ impl Render for RemovedNotice {
                             .gap(px(2.))
                             .p(spacing(1.5))
                             .rounded(px(RADIUS_SM))
-                            .bg(sem.action_hover)
-                            .child(text(Variant::Caption, "Reason").text_color(sem.text_secondary))
-                            .child(text(Variant::Body2, reason).text_color(sem.text_primary))
+                            .bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
+                            .child(
+                                text(Variant::Caption, "Reason")
+                                    .text_color(sem.role.text_secondary),
+                            )
+                            .child(text(Variant::Body2, reason).text_color(sem.role.text))
                     })),
             )
             .action(Button::new("removed-ok", "OK").primary().on_click(ok))

@@ -8,7 +8,7 @@ use crate::dms::face::{group_face, user_face};
 use crate::dms::names::{dm_preview, dm_title, user_name};
 use crate::kit::{Button, ButtonSize, Paper, Skeleton, Variant, spacing, text};
 use crate::panel::common::{design_icon, error_block, is_phone};
-use crate::theme::{FONT_FAMILY, SemTheme, color::hsla_of};
+use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -53,7 +53,7 @@ fn section(
                     text(Variant::Subtitle2, title)
                         .flex_1()
                         .font_weight(FontWeight(700.))
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
                 .children(action),
         )
@@ -82,8 +82,15 @@ fn skeleton(id: &'static str, label: &'static str) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(spacing(2.))
-                .child(Skeleton::circle((id, index * 2), 32.))
-                .child(Skeleton::sized((id, index * 2 + 1), relative(0.6), 14.))
+                .child(Skeleton::circle(
+                    (id, index * 2),
+                    crate::kit::AvatarSize::Md,
+                ))
+                .child(
+                    Skeleton::text((id, index * 2 + 1), 1)
+                        .width(relative(0.6))
+                        .line(crate::kit::SkeletonLine::Meta),
+                )
         }))
         .into_any_element()
 }
@@ -92,9 +99,9 @@ fn skeleton(id: &'static str, label: &'static str) -> AnyElement {
 fn count_chip(label: String, error: bool, cx: &App) -> impl IntoElement + use<> {
     let sem = cx.sem();
     let (bg, fg) = if error {
-        (sem.error, hsla_of(sem.palette.error_contrast_text))
+        (sem.role.danger, sem.role.on_danger)
     } else {
-        (sem.primary, sem.primary_contrast)
+        (sem.role.accent, sem.role.on_accent)
     };
     div()
         .flex_shrink_0()
@@ -121,7 +128,7 @@ fn row(
     cx: &App,
 ) -> base::Button {
     let sem = cx.sem();
-    let hover = sem.list_hover;
+    let hover = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
     base::Button::new(id)
         .accessibility_label(label)
         .w_full()
@@ -144,12 +151,12 @@ fn row(
                 .child(
                     text(Variant::Body1, primary)
                         .font_weight(FontWeight(600.))
-                        .text_color(sem.text_primary)
+                        .text_color(sem.role.text)
                         .truncate(),
                 )
                 .child(
                     text(Variant::Body2, secondary)
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .truncate(),
                 ),
         )
@@ -215,7 +222,7 @@ pub(crate) fn next_step<V: EventEmitter<HomeEvent>>(
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(design_icon(DesignIcon::Groups, 48., sem.primary).mb(spacing(1.)))
+                .child(design_icon(DesignIcon::Groups, 48., sem.role.accent).mb(spacing(1.)))
                 .child(
                     text(Variant::H6, "You're not in any communities yet")
                         .font_weight(FontWeight(700.))
@@ -225,7 +232,7 @@ pub(crate) fn next_step<V: EventEmitter<HomeEvent>>(
                     text(Variant::Body2, hint)
                         .mt(spacing(1.))
                         .mb(spacing(3.))
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .text_center(),
                 )
                 .child(button),
@@ -273,8 +280,10 @@ impl HomeScreen {
             ),
             icon_face(
                 DesignIcon::AlternateEmail,
-                sem.action_selected,
-                sem.text_primary,
+                sem.role
+                    .text
+                    .opacity(semaphore_design::lounge::STATE_PRESSED),
+                sem.role.text,
             ),
             format!("# {}", mention.channel_name),
             mention.community_name.clone(),
@@ -326,8 +335,10 @@ impl HomeScreen {
             .filter(|preview| !preview.trim().is_empty())
             .unwrap_or_else(|| "New message".to_owned());
         let face = match (dm.is_group, dm.members.first()) {
-            (false, Some(other)) => user_face(other, 32., None, cx).into_any_element(),
-            _ => group_face(32., cx).into_any_element(),
+            (false, Some(other)) => {
+                user_face(other, crate::kit::AvatarSize::Md, None, cx).into_any_element()
+            }
+            _ => group_face(crate::kit::AvatarSize::Md, cx).into_any_element(),
         };
         let group_id = dm.id.clone();
         row(
@@ -385,7 +396,7 @@ impl HomeScreen {
             .collect::<Vec<_>>()
             .join(", ");
         let extra = channel.users.len().saturating_sub(MAX_VOICE_FACES);
-        let surface = sem.paper;
+        let surface = sem.role.surface;
         let faces = div()
             .flex_shrink_0()
             .flex()
@@ -398,14 +409,14 @@ impl HomeScreen {
                         .rounded_full()
                         .border_2()
                         .border_color(surface)
-                        .child(user_face(user, 28., None, cx))
+                        .child(user_face(user, crate::kit::AvatarSize::Sm, None, cx))
                 },
             ))
             .when(extra > 0, |faces| {
                 faces.child(
                     text(Variant::Caption, format!("+{extra}"))
                         .ml(spacing(1.))
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
             });
         let (community_id, channel_id) = (channel.community_id.clone(), channel.channel_id.clone());
@@ -419,8 +430,12 @@ impl HomeScreen {
             ),
             icon_face(
                 DesignIcon::VolumeUp,
-                sem.success,
-                hsla_of(sem.palette.success_contrast_text),
+                sem.role.positive,
+                if sem.is_dark {
+                    sem.role.ground
+                } else {
+                    sem.role.surface
+                },
             ),
             channel.channel_name.clone(),
             format!("{} · {names}", channel.community_name),
@@ -451,7 +466,7 @@ impl HomeScreen {
                     .flex_col()
                     .items_center()
                     .child(
-                        design_icon(DesignIcon::CheckCircleOutline, 48., sem.success)
+                        design_icon(DesignIcon::CheckCircleOutline, 48., sem.role.positive)
                             .mb(spacing(1.)),
                     )
                     .child(
@@ -464,7 +479,7 @@ impl HomeScreen {
                             Variant::Body2,
                             "No unread mentions or messages, and nobody is in voice right now.",
                         )
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .text_center(),
                     ),
             )
@@ -567,8 +582,8 @@ impl Render for HomeScreen {
             .aria_label("Home")
             .size_full()
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
+            .bg(sem.role.ground)
             .overflow_y_scroll()
             .child(
                 div()
@@ -594,8 +609,8 @@ impl Render for ZeroCommunityGate {
             .id("zero-community-gate")
             .size_full()
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
-            .bg(sem.background_default)
+            .text_color(sem.role.text)
+            .bg(sem.role.ground)
             .overflow_y_scroll()
             .flex()
             .items_center()

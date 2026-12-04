@@ -560,8 +560,8 @@ fn tip_box(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Statef
         .px(px(SPACE_SM))
         .py(px(SPACE_XS))
         .rounded(px(RADIUS_SM))
-        .bg(sem.tooltip_bg)
-        .text_color(sem.tooltip_text)
+        .bg(sem.role.text)
+        .text_color(sem.role.ground)
         .font_family(TEXT_SMALL.family)
         .text_size(px(TEXT_SMALL.size))
         .line_height(px(TEXT_SMALL.line_height))
@@ -1759,7 +1759,7 @@ pub(crate) fn render_skeleton(ix: usize) -> impl IntoElement {
             div()
                 .flex_none()
                 .mr(px(8.))
-                .child(Skeleton::circle(key("avatar"), 32.)),
+                .child(Skeleton::circle(key("avatar"), crate::kit::AvatarSize::Md)),
         )
         .child(
             div()
@@ -1768,8 +1768,16 @@ pub(crate) fn render_skeleton(ix: usize) -> impl IntoElement {
                 .flex_col()
                 .gap(px(6.))
                 .pt(px(2.))
-                .child(Skeleton::sized(key("name"), relative(0.3), 14.))
-                .child(Skeleton::sized(key("line"), relative(0.8), 12.)),
+                .child(
+                    Skeleton::text(key("name"), 1)
+                        .width(relative(0.3))
+                        .line(crate::kit::SkeletonLine::Meta),
+                )
+                .child(
+                    Skeleton::text(key("line"), 1)
+                        .width(relative(0.8))
+                        .line(crate::kit::SkeletonLine::Small),
+                ),
         )
 }
 

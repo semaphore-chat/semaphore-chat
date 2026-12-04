@@ -10,7 +10,7 @@ use crate::community_settings::common::{
 use crate::community_settings::rules::{failure, running};
 use crate::format::file_size;
 use crate::kit::{
-    Alert, Align, Button, ButtonSize, Chip, IconButton, IconButtonVariant, SelectField, Severity,
+    Alert, Align, Button, ButtonSize, IconButton, IconButtonVariant, Pill, SelectField, Severity,
     Table, TableColumn, TableRow, Variant, spacing, text,
 };
 use crate::theme::{Sem, SemTheme};
@@ -24,11 +24,11 @@ use semaphore_design::lounge::RADIUS_FULL;
 /// The percentage's text and bar colour: the accent to 75, the warning to 90, then the error.
 fn usage_color(percent: f64, sem: &Sem) -> Hsla {
     if percent >= 90. {
-        sem.error
+        sem.role.danger
     } else if percent >= 75. {
-        sem.warning
+        sem.role.warning
     } else {
-        sem.primary
+        sem.role.accent
     }
 }
 
@@ -131,7 +131,7 @@ impl StoragePage {
                 "Usage",
             ));
         let showing = (self.view.min_percent > 0)
-            .then(|| Chip::new(format!("Showing users \u{2265}{}%", self.view.min_percent)));
+            .then(|| Pill::new(format!("Showing users \u{2265}{}%", self.view.min_percent)));
         let mut row = div().w_full().flex().gap(spacing(2.));
         if narrow {
             row = row.flex_col().items_start();
@@ -144,7 +144,7 @@ impl StoragePage {
             .children((self.view.state == LoadState::Ready).then(|| {
                 text(Variant::Body2, format!("{} users", self.view.total))
                     .whitespace_nowrap()
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
             }))
     }
 
@@ -167,7 +167,7 @@ impl StoragePage {
                         "user",
                         text(Variant::Body2, row.username.clone())
                             .font_weight(FontWeight(500.))
-                            .text_color(cx.sem().text_primary),
+                            .text_color(cx.sem().role.text),
                     )
                     .cell("used", self.usage_cell(row, cx))
                     .cell("percent", self.percent_text(row, cx))
@@ -175,7 +175,7 @@ impl StoragePage {
                         "files",
                         text(Variant::Body2, row.file_count.to_string())
                             .whitespace_nowrap()
-                            .text_color(cx.sem().text_primary),
+                            .text_color(cx.sem().role.text),
                     )
                     .cell(
                         "actions",
@@ -232,7 +232,7 @@ impl StoragePage {
                     .font_weight(FontWeight(500.))
                     .truncate()
                     .min_w_0()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
             .child(
                 text(
@@ -244,7 +244,7 @@ impl StoragePage {
                     ),
                 )
                 .truncate()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
             )
             .child(self.usage_bar(row, color))
             .child(
@@ -262,14 +262,14 @@ impl StoragePage {
                             .child(
                                 text(Variant::Body2, row.file_count.to_string())
                                     .whitespace_nowrap()
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             )
                             .child(
                                 text(
                                     Variant::Caption,
                                     if row.file_count == 1 { "file" } else { "files" },
                                 )
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                             ),
                     ),
             )
@@ -309,12 +309,12 @@ impl StoragePage {
                     .child(
                         text(Variant::Caption, file_size(row.used_bytes))
                             .whitespace_nowrap()
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     )
                     .child(
                         text(Variant::Caption, file_size(row.quota_bytes))
                             .whitespace_nowrap()
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
             )
             .child(self.usage_bar(row, color))

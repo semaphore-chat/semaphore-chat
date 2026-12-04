@@ -54,8 +54,8 @@ impl SettingsScreen {
                     .flex()
                     .items_center()
                     .gap(spacing(1.))
-                    .child(design_icon(DesignIcon::Settings, 24., sem.primary))
-                    .child(text(Variant::H6, "Settings").text_color(sem.text_primary)),
+                    .child(design_icon(DesignIcon::Settings, 24., sem.role.accent))
+                    .child(text(Variant::H6, "Settings").text_color(sem.role.text)),
             )
             .child(
                 icon_button(
@@ -63,7 +63,7 @@ impl SettingsScreen {
                     DesignIcon::Close,
                     "Close settings",
                     phone,
-                    sem.action_active,
+                    sem.role.text_secondary,
                     cx,
                 )
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsShellEvent::Close))),
@@ -81,7 +81,7 @@ impl SettingsScreen {
                 if !phone && tab == self.tab {
                     sem.role.on_accent
                 } else {
-                    sem.action_active
+                    sem.role.text_secondary
                 },
             ))
             .selected(!phone && tab == self.tab)
@@ -92,7 +92,7 @@ impl SettingsScreen {
                 row = row.trailing(design_icon(
                     DesignIcon::ChevronRight,
                     22.,
-                    sem.text_secondary,
+                    sem.role.text_secondary,
                 ));
             }
             row
@@ -150,7 +150,7 @@ impl Render for SettingsScreen {
             // open tab fills the island.
             return root.child(div().size_full().min_w_0().child(self.content()));
         }
-        let root = root.bg(sem.background_default);
+        let root = root.bg(sem.role.ground);
         if !is_phone(window) {
             return root
                 .child(
@@ -158,9 +158,9 @@ impl Render for SettingsScreen {
                         .w(px(260.))
                         .flex_shrink_0()
                         .h_full()
-                        .bg(sem.paper)
+                        .bg(sem.role.surface)
                         .border_r_1()
-                        .border_color(sem.divider)
+                        .border_color(sem.role.hairline)
                         .child(self.nav(false, cx)),
                 )
                 .child(
@@ -175,13 +175,18 @@ impl Render for SettingsScreen {
                                 .w_full()
                                 .max_w(px(820.))
                                 .h_full()
-                                .bg(sem.paper)
+                                .bg(sem.role.surface)
                                 .child(self.content()),
                         ),
                 );
         }
         if !self.phone_open {
-            return root.child(div().size_full().bg(sem.paper).child(self.nav(true, cx)));
+            return root.child(
+                div()
+                    .size_full()
+                    .bg(sem.role.surface)
+                    .child(self.nav(true, cx)),
+            );
         }
         let bar = div()
             .flex_shrink_0()
@@ -191,15 +196,15 @@ impl Render for SettingsScreen {
             .px(spacing(1.))
             .min_h(px(56.))
             .border_b_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
+            .border_color(sem.role.hairline)
+            .bg(sem.role.surface)
             .child(
                 icon_button(
                     "settings-back",
                     DesignIcon::ArrowBack,
                     "Back to settings",
                     true,
-                    sem.action_active,
+                    sem.role.text_secondary,
                     cx,
                 )
                 .on_click(cx.listener(|screen, _, _, cx| {
@@ -212,11 +217,15 @@ impl Render for SettingsScreen {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             );
-        root.flex_col()
-            .child(bar)
-            .child(div().flex_1().min_h_0().bg(sem.paper).child(self.content()))
+        root.flex_col().child(bar).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .bg(sem.role.surface)
+                .child(self.content()),
+        )
     }
 }
 
@@ -234,25 +243,24 @@ pub(super) fn tab_page(
     cx: &App,
 ) -> AnyElement {
     let sem = cx.sem();
-    let heading =
-        div()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(spacing(1.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(text(Variant::H6, title).text_color(sem.text_primary))
-                    .children(caption.map(|caption| {
-                        text(Variant::Body2, caption).text_color(sem.text_secondary)
-                    })),
-            )
-            .child(div().flex().flex_wrap().gap(spacing(1.)).children(actions));
+    let heading = div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(spacing(1.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(text(Variant::H6, title).text_color(sem.role.text))
+                .children(caption.map(|caption| {
+                    text(Variant::Body2, caption).text_color(sem.role.text_secondary)
+                })),
+        )
+        .child(div().flex().flex_wrap().gap(spacing(1.)).children(actions));
     div()
         .id(id)
         .test_support()
@@ -284,11 +292,11 @@ pub(super) fn section(title: &'static str, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(spacing(1.))
-        .child(text(Variant::Subtitle2, title).text_color(cx.sem().text_primary))
+        .child(text(Variant::Subtitle2, title).text_color(cx.sem().role.text))
 }
 
 pub(super) fn caption(content: impl Into<SharedString>, cx: &App) -> Div {
-    text(Variant::Caption, content).text_color(cx.sem().text_secondary)
+    text(Variant::Caption, content).text_color(cx.sem().role.text_secondary)
 }
 
 /// A switch with its label and caption beside it, as `FormControlLabel` lays them out: the kit's
@@ -308,11 +316,10 @@ pub(super) fn switch_row(
             .pt(spacing(1.))
             .flex()
             .flex_col()
-            .child(text(Variant::Body1, label).text_color(sem.text_primary))
-            .children(
-                caption
-                    .map(|caption| text(Variant::Caption, caption).text_color(sem.text_secondary)),
-            ),
+            .child(text(Variant::Body1, label).text_color(sem.role.text))
+            .children(caption.map(|caption| {
+                text(Variant::Caption, caption).text_color(sem.role.text_secondary)
+            })),
     )
 }
 
@@ -351,12 +358,12 @@ pub(super) fn info_row(label: &'static str, value: impl Into<SharedString>, cx: 
         .gap(spacing(2.))
         .child(
             text(Variant::Body2, label)
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .flex_shrink_0(),
         )
         .child(
             text(Variant::Body2, value)
-                .text_color(sem.text_primary)
+                .text_color(sem.role.text)
                 .min_w_0()
                 .text_right(),
         )

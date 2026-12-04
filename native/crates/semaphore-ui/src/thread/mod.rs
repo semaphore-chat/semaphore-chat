@@ -112,7 +112,7 @@ impl ThreadPane {
     /// the `h1` above it.
     fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sem = cx.sem();
-        let secondary = sem.text_secondary;
+        let secondary = sem.role.text_secondary;
         let label: SharedString = match &self.channel {
             Some(channel) => format!("Thread in {channel}").into(),
             None => "Thread".into(),
@@ -130,7 +130,7 @@ impl ThreadPane {
             .child(
                 type_text(TEXT_TITLE, "Thread")
                     .flex_shrink_0()
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
             .children(self.channel.as_ref().map(|channel| {
                 text(Variant::Caption, format!("in {channel}"))
@@ -142,7 +142,7 @@ impl ThreadPane {
 
     fn header(&self, touch: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sem = cx.sem();
-        let (secondary, accent) = (sem.text_secondary, sem.primary);
+        let (secondary, accent) = (sem.role.text_secondary, sem.role.accent);
         let ready = self.info.state == LoadState::Ready && self.parent_loaded;
         let subscribed = self.info.subscribed;
         let follow = ready.then(|| {
@@ -247,12 +247,24 @@ impl ThreadPane {
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(Skeleton::sized("thread-parent-name", relative(0.4), 14.))
-                            .child(Skeleton::sized("thread-parent-line", relative(0.9), 14.))
-                            .child(Skeleton::sized("thread-parent-line-2", relative(0.7), 14.)),
+                            .child(
+                                Skeleton::text("thread-parent-name", 1)
+                                    .width(relative(0.4))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            )
+                            .child(
+                                Skeleton::text("thread-parent-line", 1)
+                                    .width(relative(0.9))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            )
+                            .child(
+                                Skeleton::text("thread-parent-line-2", 1)
+                                    .width(relative(0.7))
+                                    .line(crate::kit::SkeletonLine::Meta),
+                            ),
                     )
                     .children((0..3usize).map(|index| {
-                        Skeleton::sized(("thread-reply-loading", index), relative(1.), 60.)
+                        Skeleton::block(("thread-reply-loading", index), relative(1.), 60.)
                     }))
                     .into_any_element(),
             ),
@@ -267,7 +279,7 @@ impl Render for ThreadPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let touch = is_phone(window);
         let sem = cx.sem();
-        let (canvas, paper) = (sem.background_default, sem.paper);
+        let (canvas, paper) = (sem.role.ground, sem.role.surface);
         let state = self.state(cx);
         let interactive = state.is_none();
         let parent_missing = interactive && !self.parent_loaded;

@@ -63,7 +63,7 @@ impl DmHeader {
                     DesignIcon::MoreVert,
                     "Conversation actions",
                     touch,
-                    cx.sem().action_active,
+                    cx.sem().role.text_secondary,
                     cx,
                 )
                 .selected(self.menu_open)
@@ -119,7 +119,7 @@ impl Render for DmHeader {
                 DesignIcon::ArrowBack,
                 "Back to conversations",
                 touch,
-                sem.action_active,
+                sem.role.text_secondary,
                 cx,
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DmHeaderEvent::Back)))
@@ -132,17 +132,21 @@ impl Render for DmHeader {
                 .aria_label("Loading conversation")
                 .w(px(160.))
                 .max_w_full()
-                .child(Skeleton::sized("dm-header-skeleton", relative(1.), 20.))
+                .child(
+                    Skeleton::text("dm-header-skeleton", 1)
+                        .width(relative(1.))
+                        .line(crate::kit::SkeletonLine::Body),
+                )
                 .into_any_element(),
             DmHeaderState::Unavailable => text(Variant::H6, "Conversation unavailable")
                 .font_weight(FontWeight(600.))
-                .text_color(sem.text_primary)
+                .text_color(sem.role.text)
                 .truncate()
                 .into_any_element(),
             DmHeaderState::Ready(row) => {
                 let title = text(Variant::H6, dm_title(row))
                     .font_weight(FontWeight(600.))
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0()
                     .truncate();
                 match row.members.first().filter(|_| !row.is_group) {
@@ -197,7 +201,7 @@ impl Render for DmHeader {
                 DesignIcon::Search,
                 "Search messages",
                 touch,
-                sem.action_active,
+                sem.role.text_secondary,
                 cx,
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DmHeaderEvent::Search)))
@@ -212,7 +216,7 @@ impl Render for DmHeader {
                 },
                 if self.group { "Members" } else { "Profile" },
                 touch,
-                sem.action_active,
+                sem.role.text_secondary,
                 cx,
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DmHeaderEvent::OpenMembers)))
@@ -263,9 +267,9 @@ impl Render for DmHeader {
             .items_center()
             .justify_between()
             .gap(spacing(1.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .border_b_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .child(
                 div()
                     .flex_1()

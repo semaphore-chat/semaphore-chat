@@ -453,13 +453,14 @@ impl ChannelsTab {
         } else {
             DesignIcon::Tag
         };
-        let preset = preset_label(channel.preset).map(|label| tone_chip(label, sem.info));
+        let preset = preset_label(channel.preset)
+            .map(|label| tone_chip(label, crate::kit::PillTone::Accent));
         let row = settings_row(
             SharedString::from(format!("channel-row-{id}")),
             channel.name.clone(),
             cx,
         )
-        .child(design_icon(icon, 20., sem.text_secondary))
+        .child(design_icon(icon, 20., sem.role.text_secondary))
         .child(
             div()
                 .flex_1()
@@ -473,10 +474,10 @@ impl ChannelsTab {
                         .font_weight(FontWeight(500.))
                         .min_w_0()
                         .truncate()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .when(channel.is_private, |names| {
-                    names.child(tone_chip("Private", sem.warning))
+                    names.child(tone_chip("Private", crate::kit::PillTone::Warning))
                 })
                 .children(preset),
         )
@@ -488,7 +489,7 @@ impl ChannelsTab {
                 .when(this_busy, |actions| {
                     actions.child(
                         crate::kit::Spinner::new(SharedString::from(format!("channel-busy-{id}")))
-                            .size(18.),
+                            .size(crate::kit::IconSize::Md),
                     )
                 })
                 .child(action_icon(
@@ -669,7 +670,7 @@ impl ChannelsTab {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Caption, "Channel Type")
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             )
                             .child(kinds),
                     )
@@ -697,11 +698,11 @@ impl ChannelsTab {
                                     .flex_col()
                                     .child(
                                         text(Variant::Body1, "Private Channel")
-                                            .text_color(sem.text_primary),
+                                            .text_color(sem.role.text),
                                     )
                                     .child(
                                         text(Variant::Caption, "Only members you add can see it.")
-                                            .text_color(sem.text_secondary),
+                                            .text_color(sem.role.text_secondary),
                                     ),
                             ),
                     ),
@@ -747,7 +748,7 @@ impl ChannelsTab {
                 .flex()
                 .flex_col()
                 .gap(spacing(1.))
-                .child(text(Variant::Subtitle1, "Webhooks").text_color(sem.text_primary))
+                .child(text(Variant::Subtitle1, "Webhooks").text_color(sem.role.text))
                 .child(locked_note("webhooks-locked", needs("Manage webhooks"), cx))
                 .into_any_element();
         }
@@ -816,7 +817,7 @@ impl ChannelsTab {
                             hook.name.clone(),
                             cx,
                         )
-                        .child(design_icon(DesignIcon::Link, 20., sem.text_secondary))
+                        .child(design_icon(DesignIcon::Link, 20., sem.role.text_secondary))
                         .child(
                             div()
                                 .flex_1()
@@ -826,7 +827,7 @@ impl ChannelsTab {
                                 .child(
                                     text(Variant::Body2, hook.name.clone())
                                         .truncate()
-                                        .text_color(sem.text_primary),
+                                        .text_color(sem.role.text),
                                 )
                                 .child(
                                     text(
@@ -836,7 +837,7 @@ impl ChannelsTab {
                                             date_label(&self.time, hook.created_at_ms)
                                         ),
                                     )
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                                 )
                                 .children(
                                     delete_error
@@ -871,13 +872,13 @@ impl ChannelsTab {
             .flex()
             .flex_col()
             .gap(spacing(1.5))
-            .child(text(Variant::Subtitle1, "Webhooks").text_color(sem.text_primary))
+            .child(text(Variant::Subtitle1, "Webhooks").text_color(sem.role.text))
             .child(
                 text(
                     Variant::Caption,
                     "Let other services post messages to this channel.",
                 )
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
             )
             .children(server_error(create_error.as_ref()))
             .child(form)
@@ -1034,8 +1035,8 @@ impl ChannelsTab {
                                 .p(spacing(1.))
                                 .rounded(px(RADIUS_SM))
                                 .border_1()
-                                .border_color(sem.divider)
-                                .bg(sem.background_default)
+                                .border_color(sem.role.hairline)
+                                .bg(sem.role.ground)
                                 .child(
                                     div()
                                         .id("webhook-url")
@@ -1065,7 +1066,7 @@ impl ChannelsTab {
                                     .id("webhook-copied")
                                     .test_support()
                                     .role(Role::Status)
-                                    .child(text(Variant::Caption, "Copied to clipboard.").text_color(sem.success)),
+                                    .child(text(Variant::Caption, "Copied to clipboard.").text_color(sem.role.positive)),
                             )
                         }),
                 )

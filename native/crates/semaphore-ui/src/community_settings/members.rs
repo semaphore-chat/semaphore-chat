@@ -11,7 +11,7 @@ use super::rules::{Outcome, Pending, act, date_label, failure_of, needs, running
 use crate::dms::picker::{DEBOUNCE, Found, PickerModel};
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, ButtonSize, Chip, Severity, Spinner, TextField, Variant, spacing, text,
+    Alert, Button, ButtonSize, Pill, Severity, Spinner, TextField, Variant, spacing, text,
 };
 use crate::messages::TimeFormat;
 use crate::theme::SemTheme;
@@ -221,7 +221,7 @@ impl MembersTab {
             .as_ref()
             .map(|role| role.name.clone())
             .unwrap_or_else(|| "Member".to_owned());
-        let role_chip = Chip::new(role).colors(transparent_black(), sem.primary, sem.primary);
+        let role_chip = Pill::new(role).tone(crate::kit::PillTone::Accent);
         let joined = wide.then(|| self.joined_at(member)).flatten().map(|ms| {
             text(
                 Variant::Body2,
@@ -229,7 +229,7 @@ impl MembersTab {
             )
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_color(sem.text_secondary)
+            .text_color(sem.role.text_secondary)
         });
         let roles_locked = (!self.caps.assign_roles).then(|| needs("Edit members"));
         let moderate_locked = if mine {
@@ -247,7 +247,7 @@ impl MembersTab {
             .flex_wrap()
             .items_center()
             .gap(spacing(1.))
-            .when(mine, |chips| chips.child(Chip::new("You")))
+            .when(mine, |chips| chips.child(Pill::new("You")))
             .child(role_chip);
         // On a phone the chips go under the name, which then keeps the row's width.
         let who_and_chips = if narrow {
@@ -398,13 +398,13 @@ impl MembersTab {
         let sem = cx.sem().clone();
         let results: AnyElement = match self.search.found().clone() {
             Found::Idle => text(Variant::Body2, "Search by username to find someone to add.")
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .into_any_element(),
             Found::Loading => div()
                 .py(spacing(2.))
                 .flex()
                 .justify_center()
-                .child(Spinner::new("members-search-spinner").size(24.))
+                .child(Spinner::new("members-search-spinner").size(crate::kit::IconSize::Xl))
                 .into_any_element(),
             Found::Failed(message) => Alert::new(
                 "community-settings-members-alert-2",

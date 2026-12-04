@@ -11,7 +11,7 @@ use super::rules::{
 };
 use crate::community_settings::common::settings_page;
 use crate::kit::{
-    Alert, Button, CheckState, Checkbox, Chip, IconButton, Severity, Switch, TextField, Variant,
+    Alert, Button, CheckState, Checkbox, IconButton, Pill, Severity, Switch, TextField, Variant,
     spacing, text, text_state, with_tip,
 };
 use crate::theme::SemTheme;
@@ -288,13 +288,16 @@ impl RolesPanel {
             })
             .child(
                 text(Variant::Subtitle2, label.clone())
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0(),
             )
             .child(if on > 0 {
-                super::common::tone_chip(format!("{on}/{}", shown.full.len()), sem.primary)
+                super::common::tone_chip(
+                    format!("{on}/{}", shown.full.len()),
+                    crate::kit::PillTone::Accent,
+                )
             } else {
-                Chip::new(format!("{on}/{}", shown.full.len()))
+                Pill::new(format!("{on}/{}", shown.full.len()))
             })
             .child(div().flex_1())
             .child(
@@ -499,7 +502,7 @@ impl RolesPanel {
                 ))
             })
             .child(name)
-            .child(text(Variant::H6, "Permissions").text_color(sem.text_primary))
+            .child(text(Variant::H6, "Permissions").text_color(sem.role.text))
             .child(search)
             .child(
                 div()
@@ -508,12 +511,15 @@ impl RolesPanel {
                     .justify_between()
                     .child(
                         text(Variant::Body2, format!("Selected: {}", permissions_count(count)))
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     )
                     .child(if count > 0 {
-                        super::common::tone_chip(format!("{count} selected"), sem.primary)
+                        super::common::tone_chip(
+                            format!("{count} selected"),
+                            crate::kit::PillTone::Accent,
+                        )
                     } else {
-                        Chip::new("0 selected")
+                        Pill::new("0 selected")
                     }),
             )
             .when(count == 0 && read_only.is_none(), |body| {
@@ -539,12 +545,12 @@ impl RolesPanel {
                     .when(shown.is_empty(), |matrix| {
                         matrix.child(
                             text(Variant::Body2, "No permission matches that search.")
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         )
                     })
                     .children(group_views),
             )
-            .child(div().h(px(1.)).bg(sem.divider))
+            .child(div().h(px(1.)).bg(sem.role.hairline))
             .child(
                 div()
                     .flex()
@@ -562,7 +568,7 @@ impl RolesPanel {
                                 "Changes will take effect immediately"
                             },
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child(bottom_buttons),
             );

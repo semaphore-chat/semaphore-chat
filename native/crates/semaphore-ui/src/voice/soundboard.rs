@@ -36,9 +36,9 @@ fn sound_tile(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let sem = cx.sem();
-    let border = sem.outlined_border;
-    let hover_border = sem.outlined_hover_border;
-    let hover_bg = sem.outlined_hover_bg;
+    let border = sem.role.hairline;
+    let hover_border = sem.role.accent;
+    let hover_bg = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
     let id = sound.id.clone();
     let label = if starting {
         format!("{} (playing)", sound.name)
@@ -55,7 +55,7 @@ fn sound_tile(
         .px(px(4.))
         .rounded(px(4.))
         .border_1()
-        .border_color(if starting { sem.primary } else { border })
+        .border_color(if starting { sem.role.accent } else { border })
         .when(starting, |tile| tile.bg(hover_bg))
         .flex()
         .flex_col()
@@ -71,7 +71,8 @@ fn sound_tile(
                 .flex()
                 .items_center()
                 .child(
-                    Spinner::new(SharedString::from(format!("sound-busy-{}", sound.id))).size(22.),
+                    Spinner::new(SharedString::from(format!("sound-busy-{}", sound.id)))
+                        .size(crate::kit::IconSize::Lg),
                 )
                 .into_any_element()
         } else {
@@ -99,7 +100,7 @@ fn sound_tile(
             )
             .w_full()
             .text_center()
-            .text_color(sem.outlined_text)
+            .text_color(sem.role.accent_text)
             .truncate(),
         )
 }
@@ -117,7 +118,7 @@ pub fn soundboard_popover(
             .flex()
             .justify_center()
             .py(px(16.))
-            .child(Spinner::new("soundboard-loading").size(24.))
+            .child(Spinner::new("soundboard-loading").size(crate::kit::IconSize::Xl))
             .into_any_element(),
         LoadState::Failed { error } => {
             let retry = actions.on_retry.clone();
@@ -143,7 +144,7 @@ pub fn soundboard_popover(
             Variant::Body2,
             "No sounds yet. An admin can add some in community settings.",
         )
-        .text_color(sem.text_secondary)
+        .text_color(sem.role.text_secondary)
         .into_any_element(),
         LoadState::Ready => {
             let mut grid = div().flex().flex_col().gap(px(8.));
@@ -184,14 +185,14 @@ pub fn soundboard_popover(
         .flex_col()
         .gap(px(8.))
         .rounded(px(4.))
-        .bg(sem.paper)
-        .text_color(sem.text_primary)
+        .bg(sem.role.surface)
+        .text_color(sem.role.text)
         .border_1()
-        .border_color(sem.paper_border)
+        .border_color(sem.role.hairline)
         .shadow_lg()
         .occlude()
         .on_mouse_down_out(move |_, window, cx| close(window, cx))
-        .child(text(Variant::Subtitle2, "Soundboard").text_color(sem.text_primary))
+        .child(text(Variant::Subtitle2, "Soundboard").text_color(sem.role.text))
         .children(
             view.error
                 .as_ref()

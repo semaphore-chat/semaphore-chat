@@ -19,7 +19,7 @@ use semaphore_core::model::{
     ProfileView,
 };
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{AVATAR_XL, RADIUS_FULL, RADIUS_MD};
+use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
 use std::sync::Arc;
 
 /// "Your display name (1-32 characters)", once trimmed.
@@ -352,7 +352,7 @@ impl ProfileEditForm {
                     .role(Role::Alert)
                     .aria_label(message.clone())
                     .aria_live(Live::Assertive)
-                    .text_color(sem.error)
+                    .text_color(sem.role.danger)
                     .child(text(Variant::Caption, message))
             })
         };
@@ -362,7 +362,7 @@ impl ProfileEditForm {
             .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .child(banner(
                 "profile-edit-banner",
                 banner_file,
@@ -382,16 +382,16 @@ impl ProfileEditForm {
                         .items_center()
                         .justify_center()
                         .gap(spacing(0.5))
-                        .text_color(sem.primary_contrast)
+                        .text_color(sem.role.on_accent)
                         .child(
                             Icon::lounge(LoungeIcon::Image)
                                 .size(32.)
-                                .color(sem.primary_contrast),
+                                .color(sem.role.on_accent),
                         )
                         .child(text(Variant::Body2, "Upload a banner image"))
                         .child(
                             text(Variant::Caption, "Recommended: 600x200px")
-                                .text_color(sem.primary_contrast.opacity(0.8)),
+                                .text_color(sem.role.on_accent.opacity(0.8)),
                         ),
                 )
             });
@@ -400,7 +400,7 @@ impl ProfileEditForm {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Subtitle2, "Banner").text_color(sem.text_primary))
+            .child(text(Variant::Subtitle2, "Banner").text_color(sem.role.text))
             .child(banner_box)
             .child(self.picker_buttons(ImageSlot::Banner, cx))
             .children(error_line(
@@ -417,7 +417,7 @@ impl ProfileEditForm {
                         &name,
                         avatar_file,
                         avatar_preview,
-                        AVATAR_XL,
+                        crate::kit::AvatarSize::Xl,
                         cx,
                     ))
                     .child(
@@ -428,7 +428,7 @@ impl ProfileEditForm {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Subtitle2, "Upload a profile picture")
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             )
                             .child(self.picker_buttons(ImageSlot::Avatar, cx))
                             .children(error_line(
@@ -479,7 +479,7 @@ impl ProfileEditForm {
                         .flex()
                         .justify_between()
                         .gap(spacing(1.))
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .child(text(Variant::Caption, label.clone()).min_w_0().truncate())
                         .child(text(Variant::Caption, format!("{percent:.0}%")).flex_shrink_0()),
                 )
@@ -635,7 +635,7 @@ impl Render for ProfileEditForm {
                 .py(spacing(6.))
                 .flex()
                 .justify_center()
-                .child(Spinner::new("profile-edit-spinner").size(40.))
+                .child(Spinner::new("profile-edit-spinner").size(crate::kit::IconSize::Xl))
                 .into_any_element(),
         };
         div()

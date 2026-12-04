@@ -83,10 +83,10 @@ enum Tone {
 fn chip(label: impl Into<SharedString>, tone: Tone, cx: &App) -> impl IntoElement {
     let sem = cx.sem();
     let (bg, fg) = match tone {
-        Tone::Neutral => (sem.chip_bg, sem.chip_text),
-        Tone::Good => (sem.success.opacity(0.16), sem.success),
-        Tone::Warn => (sem.warning.opacity(0.16), sem.warning),
-        Tone::Bad => (sem.error.opacity(0.16), sem.error),
+        Tone::Neutral => (sem.role.fill, sem.role.text),
+        Tone::Good => (sem.role.positive.opacity(0.16), sem.role.positive),
+        Tone::Warn => (sem.role.warning.opacity(0.16), sem.role.warning),
+        Tone::Bad => (sem.role.danger.opacity(0.16), sem.role.danger),
     };
     div()
         .flex_shrink_0()
@@ -111,8 +111,8 @@ fn section(title: impl Into<SharedString>, cx: &App) -> Div {
         .pt(px(12.))
         .mt(px(12.))
         .border_t_1()
-        .border_color(sem.divider)
-        .child(text(Variant::Subtitle2, title.into()).text_color(sem.text_secondary))
+        .border_color(sem.role.hairline)
+        .child(text(Variant::Subtitle2, title.into()).text_color(sem.role.text_secondary))
 }
 
 fn chips() -> Div {
@@ -128,13 +128,13 @@ fn row(label: &'static str, value: impl Into<SharedString>, cx: &App) -> impl In
             text(Variant::Body2, label)
                 .w(px(120.))
                 .flex_shrink_0()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
         .child(
             text(Variant::Body2, value.into())
                 .flex_1()
                 .min_w_0()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
 }
 
@@ -157,7 +157,7 @@ fn participant(person: &ParticipantView, cx: &App) -> impl IntoElement {
         .gap(px(4.))
         .p(px(8.))
         .rounded(px(4.))
-        .bg(sem.action_hover)
+        .bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
         .child(
             div()
                 .flex()
@@ -174,7 +174,7 @@ fn participant(person: &ParticipantView, cx: &App) -> impl IntoElement {
                         },
                     )
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0()
                     .truncate(),
                 )
@@ -182,7 +182,7 @@ fn participant(person: &ParticipantView, cx: &App) -> impl IntoElement {
         )
         .child(
             text(Variant::Caption, person.identity.clone())
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .truncate(),
         )
         .child(
@@ -231,14 +231,14 @@ pub fn voice_debug_panel(
         .child(
             Icon::new(IconName::BugReport)
                 .size(20.)
-                .color(sem.action_active),
+                .color(sem.role.text_secondary),
         )
         .child(
             text(Variant::H6, "Voice Debug")
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
         .child(
             IconButton::new("voice-debug-refresh", IconName::Refresh, "Refresh numbers")
@@ -296,7 +296,7 @@ pub fn voice_debug_panel(
             Variant::Body2,
             "No measurements yet. Refresh once the call is up.",
         )
-        .text_color(sem.text_secondary)
+        .text_color(sem.role.text_secondary)
         .into_any_element(),
         Some(media) => div()
             .flex()
@@ -368,7 +368,7 @@ pub fn voice_debug_panel(
     let failure = diagnostics.last_failure.as_ref().map(|failure| {
         section("Last failed join", cx)
             .child(chips().child(chip(failure_label(failure.class), Tone::Bad, cx)))
-            .child(text(Variant::Body2, failure.message.clone()).text_color(sem.text_primary))
+            .child(text(Variant::Body2, failure.message.clone()).text_color(sem.role.text))
             .child(row(
                 "After",
                 format!("{:.1} s", failure.duration_ms as f64 / 1000.),
@@ -381,7 +381,7 @@ pub fn voice_debug_panel(
     let people =
         section(format!("Participants ({})", others.len()), cx).child(if others.is_empty() {
             text(Variant::Body2, "Nobody in the room.")
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .into_any_element()
         } else {
             div()
@@ -395,7 +395,7 @@ pub fn voice_debug_panel(
     let events = section(format!("Events ({})", diagnostics.events.len()), cx).child(
         if diagnostics.events.is_empty() {
             text(Variant::Body2, "Nothing yet.")
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .into_any_element()
         } else {
             div()
@@ -416,14 +416,14 @@ pub fn voice_debug_panel(
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_color(sem.text_secondary)
+                                        .text_color(sem.role.text_secondary)
                                         .child(clock(event.at_ms)),
                                 )
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_color(sem.text_primary)
+                                        .text_color(sem.role.text)
                                         .child(event.message.clone()),
                                 )
                         }),
@@ -443,10 +443,10 @@ pub fn voice_debug_panel(
         .overflow_y_scroll()
         .p(px(16.))
         .rounded(px(if narrow { 0. } else { 4. }))
-        .bg(sem.paper)
-        .text_color(sem.text_primary)
+        .bg(sem.role.surface)
+        .text_color(sem.role.text)
         .border_1()
-        .border_color(sem.paper_border)
+        .border_color(sem.role.hairline)
         .shadow_lg()
         .occlude()
         .child(header)

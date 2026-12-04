@@ -42,7 +42,14 @@ pub(crate) fn icon_button(
     cx: &App,
 ) -> base::Button {
     let sem = cx.sem();
-    let (hover, focus) = (sem.icon_button_hover, sem.action_selected);
+    let (hover, focus) = (
+        sem.role
+            .text
+            .opacity(semaphore_design::lounge::STATE_PRESSED),
+        sem.role
+            .text
+            .opacity(semaphore_design::lounge::STATE_PRESSED),
+    );
     let side = if touch { TOUCH_TARGET } else { 34. };
     base::Button::new(id)
         .accessibility_label(label)
@@ -111,8 +118,8 @@ pub(crate) fn panel_header(
         .py(spacing(if touch { 0.5 } else { 1.5 }))
         .min_h(px(if touch { 56. } else { 64. }))
         .border_b_1()
-        .border_color(sem.divider)
-        .bg(sem.paper)
+        .border_color(sem.role.hairline)
+        .bg(sem.role.surface)
         .child(
             div()
                 .flex()
@@ -120,15 +127,15 @@ pub(crate) fn panel_header(
                 .gap(spacing(1.))
                 .min_w_0()
                 .flex_1()
-                .child(design_icon(icon, 24., sem.primary))
+                .child(design_icon(icon, 24., sem.role.accent))
                 .child(
                     text(Variant::H6, title)
-                        .text_color(sem.text_primary)
+                        .text_color(sem.role.text)
                         .flex_shrink_0(),
                 )
                 .children(subtitle.map(|subtitle| {
                     text(Variant::Caption, subtitle)
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .min_w_0()
                         .truncate()
                 })),
@@ -159,15 +166,15 @@ pub(crate) fn empty_block(
         .py(spacing(4.))
         .px(spacing(2.))
         .gap(px(4.))
-        .child(design_icon(icon, 48., sem.text_disabled).mb(spacing(1.)))
+        .child(design_icon(icon, 48., sem.role.text_dim).mb(spacing(1.)))
         .child(
             text(Variant::Body2, title)
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .text_center(),
         )
         .child(
             text(Variant::Caption, hint)
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .text_center(),
         )
 }
@@ -181,7 +188,10 @@ pub(crate) fn error_block(
     cx: &App,
 ) -> AnyElement {
     let sem = cx.sem();
-    let tint = sem.error.opacity(if sem.is_dark { 0.16 } else { 0.1 });
+    let tint = sem
+        .role
+        .danger
+        .opacity(if sem.is_dark { 0.16 } else { 0.1 });
     let title: SharedString = title.into();
     let description: SharedString = description.into();
     // `ListState`'s error on the web is `role="alert"`: assertive. AccessKit has no name from
@@ -208,18 +218,18 @@ pub(crate) fn error_block(
                 .justify_center()
                 .rounded_full()
                 .bg(tint)
-                .child(design_icon(DesignIcon::ErrorOutline, 32., sem.error)),
+                .child(design_icon(DesignIcon::ErrorOutline, 32., sem.role.danger)),
         )
         .child(
             text(Variant::Subtitle2, title.clone())
                 .font_weight(FontWeight(600.))
-                .text_color(sem.text_primary)
+                .text_color(sem.role.text)
                 .mb(px(4.))
                 .text_center(),
         )
         .child(
             text(Variant::Caption, description.clone())
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .max_w(px(300.))
                 .mb(px(12.))
                 .text_center(),
@@ -238,7 +248,10 @@ pub(crate) fn error_block_lounge(
     cx: &App,
 ) -> AnyElement {
     let sem = cx.sem();
-    let tint = sem.error.opacity(if sem.is_dark { 0.16 } else { 0.1 });
+    let tint = sem
+        .role
+        .danger
+        .opacity(if sem.is_dark { 0.16 } else { 0.1 });
     let title: SharedString = title.into();
     let description: SharedString = description.into();
     let label = SharedString::from(format!("{title}. {description}"));
@@ -266,19 +279,19 @@ pub(crate) fn error_block_lounge(
                 .child(
                     Icon::lounge(LoungeIcon::CircleAlert)
                         .size(32.)
-                        .color(sem.error),
+                        .color(sem.role.danger),
                 ),
         )
         .child(
             text(Variant::Subtitle2, title.clone())
                 .font_weight(FontWeight(600.))
-                .text_color(sem.text_primary)
+                .text_color(sem.role.text)
                 .mb(spacing(0.5))
                 .text_center(),
         )
         .child(
             text(Variant::Caption, description.clone())
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .max_w(px(300.))
                 .mb(spacing(1.5))
                 .text_center(),

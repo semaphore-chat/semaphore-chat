@@ -4,7 +4,8 @@
 use crate::dms::face::user_face;
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Dialog, IconButton, Severity, Skeleton, Variant, spacing, text, with_tip,
+    Alert, AvatarSize, Button, Dialog, IconButton, Severity, Skeleton, Variant, spacing, text,
+    with_tip,
 };
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
@@ -13,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ErrorView, UserView};
 use semaphore_design::Icon as DesignIcon;
-use semaphore_design::lounge::{AVATAR_MD, RADIUS_SM};
+use semaphore_design::lounge::RADIUS_SM;
 use std::rc::Rc;
 
 pub(super) type Observed = gpui_kit::base::ObservedElement<Stateful<Div>>;
@@ -37,7 +38,7 @@ pub(super) fn row(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: 
         .py(spacing(1.))
         .rounded(px(RADIUS_SM))
         .border_1()
-        .border_color(sem.divider)
+        .border_color(sem.role.hairline)
 }
 
 pub(super) fn list(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Observed {
@@ -71,13 +72,13 @@ pub(super) fn locked_note(
         .child(design_icon(
             DesignIcon::LockOutlined,
             16.,
-            sem.text_secondary,
+            sem.role.text_secondary,
         ))
         .child(
             text(Variant::Caption, reason)
                 .flex_1()
                 .min_w_0()
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
 }
 
@@ -216,14 +217,13 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
                 .gap(spacing(2.))
                 .px(spacing(1.5))
                 .py(spacing(1.))
-                .child(Skeleton::sized((id, index * 2), px(24.), 24.))
+                .child(Skeleton::circle((id, index * 2), AvatarSize::Sm))
                 .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(Skeleton::sized((id, index * 2 + 1), relative(0.4), 16.)),
+                    div().flex_1().flex().flex_col().gap(px(6.)).child(
+                        Skeleton::text((id, index * 2 + 1), 1)
+                            .width(relative(0.4))
+                            .line(crate::kit::SkeletonLine::Body),
+                    ),
                 )
         }))
         .into_any_element()
@@ -233,7 +233,7 @@ pub(super) fn loading_rows(id: &'static str, label: &'static str, rows: usize) -
 pub(super) fn empty_line(content: impl Into<SharedString>, cx: &App) -> Div {
     div().py(spacing(2.)).flex().justify_center().child(
         text(Variant::Body2, content)
-            .text_color(cx.sem().text_secondary)
+            .text_color(cx.sem().role.text_secondary)
             .text_center(),
     )
 }
@@ -252,7 +252,7 @@ pub(super) fn user_line(user: &UserView, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(spacing(1.5))
-        .child(user_face(user, AVATAR_MD, None, cx))
+        .child(user_face(user, AvatarSize::Md, None, cx))
         .child(
             div()
                 .flex_1()
@@ -263,17 +263,20 @@ pub(super) fn user_line(user: &UserView, cx: &App) -> Div {
                     text(Variant::Body1, user.username.clone())
                         .font_weight(FontWeight(500.))
                         .truncate()
-                        .text_color(sem.text_primary),
+                        .text_color(sem.role.text),
                 )
                 .children(display.map(|name| {
                     text(Variant::Body2, name.to_owned())
                         .truncate()
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                 })),
         )
 }
 
-/// A chip in a colour of its own: the outlined `Chip color=…` of the web.
-pub(super) fn tone_chip(label: impl Into<SharedString>, color: Hsla) -> crate::kit::Chip {
-    crate::kit::Chip::new(label).colors(color.opacity(0.12), color, color)
+/// A status pill in the tone the web's `Chip color=…` stands for.
+pub(super) fn tone_chip(
+    label: impl Into<SharedString>,
+    tone: crate::kit::PillTone,
+) -> crate::kit::Pill {
+    crate::kit::Pill::new(label).tone(tone)
 }

@@ -349,7 +349,11 @@ impl VideoPlayer {
             Center::Spinner => div()
                 .id("player-spinner")
                 .test_support()
-                .child(Spinner::new("player-spinner-icon").size(40.).color(white()))
+                .child(
+                    Spinner::new("player-spinner-icon")
+                        .size(crate::kit::IconSize::Xl)
+                        .color(white()),
+                )
                 .into_any_element(),
             Center::Failed(failure) => self.failure(failure, radius, cx).into_any_element(),
         })
@@ -607,7 +611,7 @@ impl Render for VideoPlayer {
             window.request_animation_frame();
         }
         let (width, height) = self.size;
-        let border = cx.sem().divider;
+        let border = cx.sem().role.hairline;
         let inline = div()
             .id(("video-player", cx.entity_id()))
             .relative()
@@ -648,7 +652,7 @@ impl Render for VideoPlayer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(cx.sem().text_secondary)
+                    .text_color(cx.sem().role.text_secondary)
                     .child(text(Variant::Caption, "Playing in the expanded view")),
             )
             .child(

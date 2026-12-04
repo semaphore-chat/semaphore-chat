@@ -367,7 +367,7 @@ impl ModerationDialog {
     fn lengths(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let heading =
-            |label: &'static str| text(Variant::Subtitle2, label).text_color(sem.text_primary);
+            |label: &'static str| text(Variant::Subtitle2, label).text_color(sem.role.text);
         let grid = || div().flex().flex_wrap().gap_x(spacing(1.));
         match self.open.as_ref().map(|open| open.kind) {
             Some(DialogKind::Ban) => {
@@ -413,7 +413,7 @@ impl ModerationDialog {
                         .child(presets)
                         .child(
                             text(Variant::Caption, ends_label(&self.time, self.ban.seconds))
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                         );
                 }
                 section.into_any_element()
@@ -442,7 +442,7 @@ impl ModerationDialog {
                             Variant::Caption,
                             ends_label(&self.time, self.timeout_seconds),
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .into_any_element()
             }
@@ -551,7 +551,7 @@ impl Render for ModerationDialog {
                     .children(error.map(|error| {
                         Alert::new("moderation-dialogs-alert", Severity::Danger, error)
                     }))
-                    .child(text(Variant::Body2, words.sentence).text_color(sem.text_secondary))
+                    .child(text(Variant::Body2, words.sentence).text_color(sem.role.text_secondary))
                     .child(reason_field(
                         "moderation-reason",
                         &self.reason,

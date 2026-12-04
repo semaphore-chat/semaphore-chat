@@ -16,7 +16,7 @@ use super::rules::{
 };
 use crate::community_settings::common::settings_page;
 use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, Chip, Dialog, Severity, Spinner, Variant, spacing, text};
+use crate::kit::{Alert, Button, Dialog, Pill, Severity, Spinner, Variant, spacing, text};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -318,9 +318,9 @@ impl RolesPanel {
                 ))
         });
         let kind_chip = if role.is_default {
-            Chip::new("Default")
+            Pill::new("Default")
         } else {
-            tone_chip("Custom", sem.primary)
+            tone_chip("Custom", crate::kit::PillTone::Accent)
         };
         let name = div()
             .flex()
@@ -331,7 +331,7 @@ impl RolesPanel {
             .child(
                 text(Variant::Body2, role.name.clone())
                     .font_weight(FontWeight(500.))
-                    .text_color(sem.text_primary)
+                    .text_color(sem.role.text)
                     .min_w_0(),
             )
             .child(kind_chip);
@@ -340,16 +340,18 @@ impl RolesPanel {
             .flex()
             .flex_wrap()
             .gap(px(4.))
-            .children(shown.into_iter().map(Chip::new))
+            .children(shown.into_iter().map(Pill::new))
             .when(more > 0, |chips| {
-                chips.child(Chip::new(format!("+{more} more")))
+                chips.child(Pill::new(format!("+{more} more")))
             })
             .when(role.actions.is_empty(), |chips| {
-                chips.child(text(Variant::Caption, "No permissions").text_color(sem.text_secondary))
+                chips.child(
+                    text(Variant::Caption, "No permissions").text_color(sem.role.text_secondary),
+                )
             });
         let created = role.created_at_ms.map(|ms| {
             text(Variant::Body2, self.created_label(ms))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .whitespace_nowrap()
         });
         let (members_id, edit_id, delete_id) = (id.clone(), id.clone(), id.clone());
@@ -365,7 +367,8 @@ impl RolesPanel {
                 .items_center()
                 .justify_center()
                 .child(
-                    Spinner::new(SharedString::from(format!("role-deleting-spin-{id}"))).size(18.),
+                    Spinner::new(SharedString::from(format!("role-deleting-spin-{id}")))
+                        .size(crate::kit::IconSize::Md),
                 )
                 .into_any_element()
         } else {
@@ -426,7 +429,7 @@ impl RolesPanel {
                 .child(name)
                 .child(
                     text(Variant::Caption, permissions_count(role.actions.len()))
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
                 .child(
                     div()
@@ -494,7 +497,7 @@ impl RolesPanel {
                         "Create the first role. Default roles (Admin, Moderator, Member) are created automatically.",
                     )
                     .text_center()
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
                 .into_any_element();
         }

@@ -335,7 +335,7 @@ fn conversation(row: &DmRow, cx: &App) -> Div {
         .size_full()
         .gap(px(16.))
         .p(px(24.))
-        .child(text(Variant::H5, name).text_color(sem.text_primary))
+        .child(text(Variant::H5, name).text_color(sem.role.text))
         .children(lines.iter().map(|(id, who, line)| {
             div()
                 .flex()
@@ -347,8 +347,8 @@ fn conversation(row: &DmRow, cx: &App) -> Div {
                 )
                 .child(
                     column()
-                        .child(text(Variant::Body1, *who).text_color(sem.text_primary))
-                        .child(text(Variant::Body2, *line).text_color(sem.text_secondary)),
+                        .child(text(Variant::Body1, *who).text_color(sem.role.text))
+                        .child(text(Variant::Body2, *line).text_color(sem.role.text_secondary)),
                 )
         }))
 }

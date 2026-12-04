@@ -5,8 +5,8 @@
 use super::lounge::tab_stop_of;
 use super::{
     Button, Card, CountMeaning, Dialog, Dock, DockDivider, DockEntry, DockItem, IconButton, Island,
-    ListRow, Menu, MenuEntry, PopoverPanel, Sheet, SheetCloseReason, Snackbar, Surface,
-    SurfaceScope, Toast, card_name, dock_fades, dock_item_name, reveal_scroll, sheet_is_bottom,
+    ListRow, Menu, MenuEntry, PopoverPanel, Sheet, SheetCloseReason, Surface, SurfaceScope, Toast,
+    card_name, dock_fades, dock_item_name, reveal_scroll, sheet_is_bottom,
 };
 use crate::dms::rig::{Rig, rig, rig_sized};
 use core::prelude::v1::test;
@@ -194,10 +194,6 @@ fn each_piece_hands_its_children_the_right_layer(cx: &mut TestAppContext) {
                     .child(Toast::new("toast", "Saved").probe(probe("toast", log))),
             )
             .child(
-                Card::new("snackbar-card")
-                    .child(Snackbar::new("Saved").action(probe("snackbar", log))),
-            )
-            .child(
                 Card::new("menu-card")
                     .child(Menu::new("Options", Vec::<MenuEntry>::new()).probe(probe("menu", log))),
             )
@@ -222,7 +218,6 @@ fn each_piece_hands_its_children_the_right_layer(cx: &mut TestAppContext) {
         ("ground-card", "Fill"),
         ("popover", "Surface"),
         ("toast", "Surface"),
-        ("snackbar", "Surface"),
         ("menu", "Surface"),
         ("dock", "Surface"),
     ] {

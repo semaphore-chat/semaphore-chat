@@ -138,11 +138,14 @@ impl ClipLibrary {
             .w_full()
             .h(px(146.))
             .rounded(px(8.))
-            .bg(sem.action_selected)
+            .bg(sem
+                .role
+                .text
+                .opacity(semaphore_design::lounge::STATE_PRESSED))
             .flex()
             .items_center()
             .justify_center()
-            .child(design_icon(IconName::MovieCreation, 40., sem.text_disabled))
+            .child(design_icon(IconName::MovieCreation, 40., sem.role.text_dim))
             .into_any_element()
     }
 
@@ -165,7 +168,10 @@ impl ClipLibrary {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Spinner::new(SharedString::from(format!("clip-dl-{id}"))).size(18.))
+                        .child(
+                            Spinner::new(SharedString::from(format!("clip-dl-{id}")))
+                                .size(crate::kit::IconSize::Md),
+                        )
                         .into_any_element()
                 } else {
                     IconButton::new(
@@ -272,12 +278,12 @@ impl ClipLibrary {
                     },
                     18.,
                     if public {
-                        sem.primary
+                        sem.role.accent
                     } else {
-                        sem.text_disabled
+                        sem.role.text_dim
                     },
                 ))
-                .child(text(Variant::Body2, label).text_color(sem.text_secondary))
+                .child(text(Variant::Body2, label).text_color(sem.role.text_secondary))
         });
         let (share, delete) = match mine {
             Some((share, delete)) => (Some(share), Some(delete)),
@@ -292,8 +298,8 @@ impl ClipLibrary {
             .flex_col()
             .rounded(px(8.))
             .border_1()
-            .border_color(sem.card_border)
-            .bg(sem.paper)
+            .border_color(sem.role.hairline)
+            .bg(sem.role.surface)
             .overflow_hidden()
             .child(div().w_full().p(px(8.)).pb_0().child(media))
             .child(
@@ -306,7 +312,7 @@ impl ClipLibrary {
                     .min_w_0()
                     .child(
                         text(Variant::Subtitle2, clip.filename.clone())
-                            .text_color(sem.text_primary)
+                            .text_color(sem.role.text)
                             .truncate()
                             .mb(px(4.)),
                     )
@@ -315,7 +321,7 @@ impl ClipLibrary {
                             .flex()
                             .flex_wrap()
                             .gap(px(16.))
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .child(text(Variant::Caption, model::clock(clip.duration_seconds)))
                             .child(text(Variant::Caption, file_size(clip.size_bytes))),
                     )
@@ -324,7 +330,7 @@ impl ClipLibrary {
                             Variant::Caption,
                             model::captured_at(&self.time, clip.captured_at_ms),
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .children(public),
             )
@@ -338,7 +344,8 @@ impl ClipLibrary {
                     .child(download)
                     .when(busy, |row| {
                         row.child(
-                            Spinner::new(SharedString::from(format!("clip-busy-{id}"))).size(18.),
+                            Spinner::new(SharedString::from(format!("clip-busy-{id}")))
+                                .size(crate::kit::IconSize::Md),
                         )
                     })
                     .child(div().flex_1())
@@ -369,10 +376,10 @@ impl ClipLibrary {
                         "Public Clips"
                     },
                 )
-                .text_color(sem.text_primary)
+                .text_color(sem.role.text)
                 .mb(px(4.)),
             )
-            .child(text(Variant::Body2, line).text_color(sem.text_secondary))
+            .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
     }
 
     /// Over the whole window, wherever the library sits in its page.
@@ -471,13 +478,15 @@ impl Render for ClipLibrary {
                                 "Public Clips"
                             },
                         )
-                        .text_color(sem.text_primary)
+                        .text_color(sem.role.text)
                         .mb(px(8.)),
                     )
                     .child(
-                        div()
-                            .mb(px(24.))
-                            .child(Skeleton::sized("clips-sub", px(200.), 16.)),
+                        div().mb(px(24.)).child(
+                            Skeleton::text("clips-sub", 1)
+                                .width(px(200.))
+                                .line(crate::kit::SkeletonLine::Body),
+                        ),
                     )
                     .child(
                         div()
@@ -490,21 +499,27 @@ impl Render for ClipLibrary {
                                     .flex()
                                     .flex_col()
                                     .gap(px(8.))
-                                    .child(Skeleton::sized(
+                                    .child(Skeleton::block(
                                         SharedString::from(format!("clip-sk-{i}")),
                                         relative(1.),
                                         146.,
                                     ))
-                                    .child(Skeleton::sized(
-                                        SharedString::from(format!("clip-sk-t-{i}")),
-                                        px(160.),
-                                        16.,
-                                    ))
-                                    .child(Skeleton::sized(
-                                        SharedString::from(format!("clip-sk-m-{i}")),
-                                        px(100.),
-                                        12.,
-                                    ))
+                                    .child(
+                                        Skeleton::text(
+                                            SharedString::from(format!("clip-sk-t-{i}")),
+                                            1,
+                                        )
+                                        .width(px(160.))
+                                        .line(crate::kit::SkeletonLine::Body),
+                                    )
+                                    .child(
+                                        Skeleton::text(
+                                            SharedString::from(format!("clip-sk-m-{i}")),
+                                            1,
+                                        )
+                                        .width(px(100.))
+                                        .line(crate::kit::SkeletonLine::Small),
+                                    )
                             })),
                     )
                     .into_any_element()

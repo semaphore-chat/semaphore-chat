@@ -3,9 +3,7 @@
 //! `design/guide/components.md`). Each reads the derived roles (`sem.role`) and the generated
 //! tokens (`semaphore_design::lounge`).
 //!
-//! A few builders the old screens use are kept as thin shims (`Chip`, `Snackbar`, a size in px,
-//! `Avatar::background`, `Skeleton::sized`), drawn in the new look; they go when their last screen
-//! is converted (epic #848, B19).
+//! Nothing here is an old-screen shim: every piece is the design system's own.
 
 use super::controls::{Button, ButtonSize, IconButton};
 use super::live::LiveElement as _;
@@ -47,25 +45,6 @@ pub fn reduced_motion(cx: &App) -> bool {
         .is_some_and(|motion| motion.reduced)
 }
 
-/// A size from a token scale, or (for the old screens) a side in px.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Dimension<T> {
-    Token(T),
-    Px(f32),
-}
-
-impl<T> From<f32> for Dimension<T> {
-    fn from(px: f32) -> Self {
-        Dimension::Px(px)
-    }
-}
-
-impl<T> From<f64> for Dimension<T> {
-    fn from(px: f64) -> Self {
-        Dimension::Px(px as f32)
-    }
-}
-
 /// `icon.*`: the sizes an Icon and a Spinner come in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IconSize {
@@ -98,12 +77,6 @@ impl IconSize {
 
     pub fn name(self) -> &'static str {
         ["xs", "sm", "md", "lg", "xl"][self as usize]
-    }
-}
-
-impl From<IconSize> for Dimension<IconSize> {
-    fn from(size: IconSize) -> Self {
-        Dimension::Token(size)
     }
 }
 
@@ -172,14 +145,8 @@ pub(super) fn weighted(style: TextStyle, weight: u16) -> TextStyle {
     TextStyle { weight, ..style }
 }
 
-/// An `Hsla` back to the nearest opaque packed colour.
-fn token_of(color: Hsla) -> Token {
-    let rgba = gpui_kit::Rgba::from(color);
-    let byte = |value: f32| (value * 255.).round() as u32;
-    Token(byte(rgba.r) << 24 | byte(rgba.g) << 16 | byte(rgba.b) << 8 | 0xff)
-}
-
 /// `n` as a `0xRRGGBBff` colour, for a `#rrggbb` written in a story or test.
+#[cfg(any(test, feature = "stories"))]
 pub fn rgb_token(n: u32) -> Token {
     Token(n << 8 | 0xff)
 }
@@ -221,14 +188,6 @@ impl AvatarSize {
         ["xs", "sm", "md", "lg", "xl"][self as usize]
     }
 
-    /// The token nearest a side in px, for the type and radius of an old screen's avatar.
-    pub fn nearest(side: f32) -> AvatarSize {
-        Self::ALL
-            .into_iter()
-            .min_by(|a, b| (a.px() - side).abs().total_cmp(&(b.px() - side).abs()))
-            .unwrap_or_default()
-    }
-
     /// The face's type: tag for the small sizes, meta semibold for the middle, section for `xl`.
     fn type_style(self) -> TextStyle {
         match self {
@@ -240,28 +199,6 @@ impl AvatarSize {
 
     fn icon(self) -> IconSize {
         IconSize::ALL[self as usize]
-    }
-}
-
-impl From<AvatarSize> for Dimension<AvatarSize> {
-    fn from(size: AvatarSize) -> Self {
-        Dimension::Token(size)
-    }
-}
-
-impl Dimension<AvatarSize> {
-    fn side(self) -> f32 {
-        match self {
-            Dimension::Token(size) => size.px(),
-            Dimension::Px(side) => side,
-        }
-    }
-
-    fn token(self) -> AvatarSize {
-        match self {
-            Dimension::Token(size) => size,
-            Dimension::Px(side) => AvatarSize::nearest(side),
-        }
     }
 }
 
@@ -419,7 +356,7 @@ pub fn readable_face(sem: &Sem, colour: Token) -> Option<(Hsla, Hsla)> {
 pub struct Avatar {
     id: Option<ElementId>,
     name: SharedString,
-    size: Dimension<AvatarSize>,
+    size: AvatarSize,
     shape: AvatarShape,
     colour: Option<Token>,
     presence: Option<Presence>,
@@ -428,7 +365,6 @@ pub struct Avatar {
     image: Option<ImageSource>,
     /// A file id to draw through the app's [`AvatarImages`], when it has one.
     file: Option<SharedString>,
-    background: Option<Hsla>,
     foreground: Option<Hsla>,
     font_size: Option<f32>,
 }
@@ -452,7 +388,7 @@ impl Avatar {
         Self {
             id: None,
             name: name.into(),
-            size: Dimension::Token(AvatarSize::Md),
+            size: AvatarSize::Md,
             shape: AvatarShape::Circle,
             colour: None,
             presence: None,
@@ -460,7 +396,6 @@ impl Avatar {
             on: None,
             image: None,
             file: None,
-            background: None,
             foreground: None,
             font_size: None,
         }
@@ -473,9 +408,9 @@ impl Avatar {
         self
     }
 
-    /// A token size, or (the old screens) a side in px.
-    pub fn size(mut self, size: impl Into<Dimension<AvatarSize>>) -> Self {
-        self.size = size.into();
+    /// One of `avatar.*`.
+    pub fn size(mut self, size: AvatarSize) -> Self {
+        self.size = size;
         self
     }
 
@@ -524,19 +459,13 @@ impl Avatar {
         self
     }
 
-    /// The old screens' own fill (made readable like `colour`).
-    pub fn background(mut self, color: Hsla) -> Self {
-        self.background = Some(color);
-        self
-    }
-
-    /// The old screens' own ink, over the readable one.
+    /// An explicit ink, over the readable one.
     pub fn foreground(mut self, color: Hsla) -> Self {
         self.foreground = Some(color);
         self
     }
 
-    /// The old screens' label size, over the size's text style.
+    /// An explicit label size, over the size's text style.
     pub fn text_size_override(mut self, size: f32) -> Self {
         self.font_size = Some(size);
         self
@@ -546,18 +475,15 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
-        let side = self.size.side();
-        let token = self.size.token();
+        let side = self.size.px();
+        let token = self.size;
         let radius = match self.shape {
             AvatarShape::Circle => RADIUS_FULL,
             AvatarShape::Rounded if token == AvatarSize::Xl => RADIUS_CARD,
             AvatarShape::Rounded => RADIUS_MD,
         };
         let behind = tint_base(&sem, Surface::or_current(self.on, cx));
-        let own = self
-            .colour
-            .or(self.background.map(token_of))
-            .and_then(|colour| readable_face(&sem, colour));
+        let own = self.colour.and_then(|colour| readable_face(&sem, colour));
         let (fill, ink) = own.unwrap_or((
             stand_out_fill(&sem, Surface::or_current(self.on, cx)),
             sem.role.text_secondary,
@@ -1257,67 +1183,6 @@ impl RenderOnce for Pill {
     }
 }
 
-/// The old screens' chip: a [`Pill`]'s neutral look, with their own colours when given. Screens
-/// move to `Pill` as they are converted.
-#[derive(IntoElement)]
-pub struct Chip {
-    label: SharedString,
-    icon: Option<AnyElement>,
-    border: Option<Hsla>,
-    text_color: Option<Hsla>,
-    background: Option<Hsla>,
-}
-
-impl Chip {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-            icon: None,
-            border: None,
-            text_color: None,
-            background: None,
-        }
-    }
-
-    pub fn icon(mut self, icon: impl IntoElement) -> Self {
-        self.icon = Some(icon.into_any_element());
-        self
-    }
-
-    /// The connection banner's warning look.
-    pub fn colors(mut self, background: Hsla, border: Hsla, text_color: Hsla) -> Self {
-        self.background = Some(background);
-        self.border = Some(border);
-        self.text_color = Some(text_color);
-        self
-    }
-}
-
-impl RenderOnce for Chip {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let sem = cx.sem();
-        let (background, color) = pill_look(sem, PillTone::Neutral, Surface::Ground);
-        div()
-            .h(px(ICON_XL))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(SPACE_XS))
-            .px(px(SPACE_SM))
-            .rounded_full()
-            .bg(self.background.unwrap_or(background))
-            .text_color(self.text_color.unwrap_or(color))
-            .when_some(self.border, |chip, color| {
-                chip.border(px(BORDER_HAIRLINE)).border_color(color)
-            })
-            .children(self.icon)
-            .child(styled(
-                weighted(tokens::TEXT_SMALL, tokens::TEXT_BODY_STRONG.weight),
-                self.label,
-            ))
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Spinner
 
@@ -1333,7 +1198,7 @@ const SPINNER_TURN: Duration = Duration::from_millis(1400);
 #[derive(IntoElement)]
 pub struct Spinner {
     id: ElementId,
-    size: Dimension<IconSize>,
+    size: IconSize,
     label: Option<SharedString>,
     color: Option<Hsla>,
 }
@@ -1342,15 +1207,15 @@ impl Spinner {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
-            size: Dimension::Token(IconSize::Sm),
+            size: IconSize::Sm,
             label: None,
             color: None,
         }
     }
 
-    /// An icon size (default `sm`), or (the old screens) a side in px.
-    pub fn size(mut self, size: impl Into<Dimension<IconSize>>) -> Self {
-        self.size = size.into();
+    /// One of `icon.*` (default `sm`).
+    pub fn size(mut self, size: IconSize) -> Self {
+        self.size = size;
         self
     }
 
@@ -1360,7 +1225,7 @@ impl Spinner {
         self
     }
 
-    /// The old screens' own colour, over the inherited text colour.
+    /// An explicit colour, over the inherited text colour.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
@@ -1395,10 +1260,7 @@ fn spinner_arc(bounds: Bounds<Pixels>, turn: f32) -> Option<Path<Pixels>> {
 
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let side = match self.size {
-            Dimension::Token(size) => size.px(),
-            Dimension::Px(side) => side,
-        };
+        let side = self.size.px();
         let color = self.color.unwrap_or_else(|| window.text_style().color);
         let ring = move |turn: f32| {
             canvas(
@@ -1657,8 +1519,38 @@ impl ControlHeight {
 /// Most text lines a skeleton draws.
 pub const MAX_SKELETON_LINES: usize = 20;
 
+/// The text size a skeleton's lines are drawn at (`text.*` in `design/tokens.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkeletonLine {
+    /// `text.title`.
+    Title,
+    /// `text.body`.
+    #[default]
+    Body,
+    /// `text.meta`.
+    Meta,
+    /// `text.small`.
+    Small,
+}
+
+impl SkeletonLine {
+    /// The height of one line, and the space above and below its bar.
+    fn metrics(self) -> (f32, f32) {
+        match self {
+            SkeletonLine::Title => (tokens::TEXT_TITLE.line_height, SPACE_XS),
+            SkeletonLine::Body => (tokens::TEXT_BODY.line_height, SPACE_XS),
+            SkeletonLine::Meta => (tokens::TEXT_META.line_height, 2.),
+            SkeletonLine::Small => (tokens::TEXT_SMALL.line_height, 2.),
+        }
+    }
+}
+
 enum SkeletonShape {
-    Lines(usize),
+    Lines {
+        count: usize,
+        width: Length,
+        line: SkeletonLine,
+    },
     Block {
         width: Length,
         height: f32,
@@ -1680,20 +1572,54 @@ impl Skeleton {
     pub fn text(key: impl Into<ElementId>, lines: usize) -> Self {
         Self {
             key: key.into(),
-            shape: SkeletonShape::Lines(lines.clamp(1, MAX_SKELETON_LINES)),
+            shape: SkeletonShape::Lines {
+                count: lines.clamp(1, MAX_SKELETON_LINES),
+                width: relative(1.).into(),
+                line: SkeletonLine::Body,
+            },
             on: None,
         }
     }
 
-    /// An avatar-sized circle (or, the old screens, a side in px).
-    pub fn circle(key: impl Into<ElementId>, size: impl Into<Dimension<AvatarSize>>) -> Self {
-        let side = size.into().side();
+    /// How wide the lines are: a fraction of the parent (`relative(0.6)`) or px. Text lines only.
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        if let SkeletonShape::Lines { width: own, .. } = &mut self.shape {
+            *own = width.into();
+        }
+        self
+    }
+
+    /// The text size the lines stand for (body by default). Text lines only.
+    pub fn line(mut self, size: SkeletonLine) -> Self {
+        if let SkeletonShape::Lines { line, .. } = &mut self.shape {
+            *line = size;
+        }
+        self
+    }
+
+    /// An avatar-sized circle.
+    pub fn circle(key: impl Into<ElementId>, size: AvatarSize) -> Self {
+        let side = size.px();
         Self {
             key: key.into(),
             shape: SkeletonShape::Block {
                 width: px(side).into(),
                 height: side,
                 radius: RADIUS_FULL,
+            },
+            on: None,
+        }
+    }
+
+    /// A block of its own width (a fraction of the parent, or px) and height in px, for content
+    /// that is not text: a card, a thumbnail, a preview.
+    pub fn block(key: impl Into<ElementId>, width: impl Into<Length>, height: f32) -> Self {
+        Self {
+            key: key.into(),
+            shape: SkeletonShape::Block {
+                width: width.into(),
+                height,
+                radius: RADIUS_SM,
             },
             on: None,
         }
@@ -1712,19 +1638,6 @@ impl Skeleton {
         }
     }
 
-    /// The old screens' block of their own size.
-    pub fn sized(key: impl Into<ElementId>, width: impl Into<Length>, height: f32) -> Self {
-        Self {
-            key: key.into(),
-            shape: SkeletonShape::Block {
-                width: width.into(),
-                height,
-                radius: RADIUS_SM,
-            },
-            on: None,
-        }
-    }
-
     pub fn on_surface(mut self, on: Surface) -> Self {
         self.on = Some(on);
         self
@@ -1735,22 +1648,21 @@ impl RenderOnce for Skeleton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colour = stand_out_fill(cx.sem(), Surface::or_current(self.on, cx));
         let shape = match self.shape {
-            SkeletonShape::Lines(lines) => div().w_full().flex().flex_col().children(
-                // One line of body text each, the bar inset in it.
-                (0..lines).map(|_| {
-                    div()
-                        .h(px(tokens::TEXT_BODY.line_height))
-                        .flex()
-                        .items_center()
-                        .child(
+            SkeletonShape::Lines { count, width, line } => {
+                let (line_height, inset) = line.metrics();
+                div().w(width).flex().flex_col().children(
+                    // One line of text each, the bar inset in it.
+                    (0..count).map(move |_| {
+                        div().h(px(line_height)).flex().items_center().child(
                             div()
                                 .w_full()
-                                .h(px(tokens::TEXT_BODY.line_height - 2. * SPACE_XS))
+                                .h(px(line_height - 2. * inset))
                                 .rounded(px(RADIUS_SM))
                                 .bg(colour),
                         )
-                }),
-            ),
+                    }),
+                )
+            }
             SkeletonShape::Block {
                 width,
                 height,
@@ -2041,7 +1953,7 @@ impl ToastTone {
     }
 }
 
-/// The floating notice's frame, shared by Toast and the old screens' Snackbar.
+/// The floating notice's frame.
 fn toast_frame(sem: &Sem) -> Div {
     div()
         .occlude()
@@ -2168,39 +2080,5 @@ impl RenderOnce for Toast {
                     .child(dismiss_button(format!("{base}-dismiss").into(), handler))
             }));
         SurfaceScope::new(Surface::Surface, toast)
-    }
-}
-
-/// The old screens' snackbar: a [`Toast`]'s look around their own action. The owner decides when
-/// it goes away.
-#[derive(IntoElement)]
-pub struct Snackbar {
-    message: SharedString,
-    action: Option<AnyElement>,
-}
-
-impl Snackbar {
-    pub fn new(message: impl Into<SharedString>) -> Self {
-        Self {
-            message: message.into(),
-            action: None,
-        }
-    }
-
-    pub fn action(mut self, action: impl IntoElement) -> Self {
-        self.action = Some(action.into_any_element());
-        self
-    }
-}
-
-impl RenderOnce for Snackbar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        SurfaceScope::new(
-            Surface::Surface,
-            toast_frame(cx.sem())
-                .justify_between()
-                .child(div().flex_1().min_w_0().child(self.message))
-                .children(self.action),
-        )
     }
 }

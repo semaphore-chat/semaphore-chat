@@ -34,8 +34,8 @@ impl Render for Frame {
         div()
             .size_full()
             .relative()
-            .bg(sem.background_default)
-            .text_color(sem.text_primary)
+            .bg(sem.role.ground)
+            .text_color(sem.role.text)
             .child((self.build)(window, cx))
     }
 }
@@ -69,7 +69,7 @@ fn page_under(strip: AnyElement, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(sem.text_disabled)
+                .text_color(sem.role.text_dim)
                 .child("Conversation"),
         )
         .into_any_element()
@@ -198,10 +198,10 @@ fn dm_controls(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
                     .max_w(px(420.))
                     .h(px(48.))
                     .px(px(16.))
-                    .bg(sem.paper)
+                    .bg(sem.role.surface)
                     .border_b_1()
-                    .border_color(sem.divider)
-                    .child(text(Variant::Subtitle1, label).text_color(sem.text_primary))
+                    .border_color(sem.role.hairline)
+                    .child(text(Variant::Subtitle1, label).text_color(sem.role.text))
                     .child(dm_call_controls(
                         state,
                         DmCallActions {

@@ -1,10 +1,10 @@
 //! Every primitive, so a screenshot reviews them all at once, in any theme.
 
 use super::{
-    Alert, Avatar, Badge, Button, ButtonSize, CheckState, Checkbox, Chip, Dialog, Icon, IconButton,
-    LinearProgress, ListRow, Paper, Radio, SecondaryTone, SelectField, Severity, Skeleton, Slider,
-    Snackbar, Spinner, Switch, Table, TableColumn, TableRow, Tabs, TextField, Tip, Variant, link,
-    select_state, text, text_state,
+    Alert, Avatar, AvatarSize, Badge, Button, ButtonSize, CheckState, Checkbox, Dialog, Icon,
+    IconButton, LinearProgress, ListRow, Paper, Pill, Radio, SecondaryTone, SelectField, Severity,
+    Skeleton, Slider, Spinner, Switch, Table, TableColumn, TableRow, Tabs, TextField, Tip, Toast,
+    Variant, link, select_state, text, text_state,
 };
 use super::{Menu as KitMenu, MenuItem as KitMenuItem};
 use crate::stories::Story;
@@ -14,7 +14,7 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::Icon as I;
+use semaphore_design::{Icon as I, LoungeIcon};
 
 struct Gallery {
     username: Entity<InputState>,
@@ -69,8 +69,8 @@ fn row() -> Div {
 impl Render for Gallery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
-        let secondary = sem.text_secondary;
-        let primary = sem.text_primary;
+        let secondary = sem.role.text_secondary;
+        let primary = sem.role.text;
         let view = cx.entity().downgrade();
 
         let left = div()
@@ -164,8 +164,8 @@ impl Render for Gallery {
                             .child(IconButton::new("i2", I::Settings, "Settings").small())
                             .child(IconButton::new("i3", I::PushPin, "Pin").selected(true))
                             .child(IconButton::new("i4", I::Delete, "Delete").disabled(true))
-                            .child(Icon::new(I::Campaign).color(sem.primary))
-                            .child(Icon::new(I::MicOff).size(18.).color(sem.negative)),
+                            .child(Icon::new(I::Campaign).color(sem.role.accent))
+                            .child(Icon::new(I::MicOff).size(18.).color(sem.role.danger)),
                     ),
             ))
             .child(section(
@@ -308,12 +308,12 @@ impl Render for Gallery {
                     .child(
                         ListRow::new("l1", "Selected row")
                             .selected(true)
-                            .leading(Icon::new(I::Tag).size(18.).color(sem.primary)),
+                            .leading(Icon::new(I::Tag).size(18.).color(sem.role.accent)),
                     )
                     .child(
                         ListRow::new("l2", "A row with a very long name that has to stop before the badge at its end")
                             .secondary("And a secondary line")
-                            .leading(Avatar::new("AB").size(32.).background(sem.primary))
+                            .leading(Avatar::new("AB").size(AvatarSize::Sm).colour(sem.roles.accent))
                             .trailing(Badge::new("3 unread").count(3)),
                     )
                     .child(ListRow::new("l3", "Disabled row").disabled(true)),
@@ -323,15 +323,15 @@ impl Render for Gallery {
                 secondary,
                 row()
                     .gap(px(16.))
-                    .child(Badge::new("32 unread").count(32).on(Avatar::new("MI").size(48.)))
+                    .child(Badge::new("32 unread").count(32).on(Avatar::new("MI").size(crate::kit::AvatarSize::Lg)))
                     .child(
                         Badge::new("150 unread")
                             .count(150)
-                            .on(Avatar::new("NC").background(sem.warning)),
+                            .on(Avatar::new("NC").colour(sem.roles.warning)),
                     )
-                    .child(Avatar::new("PF").size(32.).background(sem.success))
-                    .child(Chip::new("Connected"))
-                    .child(Chip::new("With icon").icon(Icon::new(I::Check).size(16.)))
+                    .child(Avatar::new("PF").size(AvatarSize::Sm).colour(sem.roles.positive))
+                    .child(Pill::new("Connected"))
+                    .child(Pill::new("With icon").icon(LoungeIcon::Check))
                     .child(Badge::new("7 unread").count(7)),
             ))
             .child(section(
@@ -345,16 +345,16 @@ impl Render for Gallery {
                     .child(
                         row()
                             .gap(px(16.))
-                            .child(Spinner::new("spin").size(32.))
-                            .child(Skeleton::circle("sk1", 32.))
+                            .child(Spinner::new("spin").size(crate::kit::IconSize::Xl))
+                            .child(Skeleton::circle("sk1", crate::kit::AvatarSize::Md))
                             .child(
                                 div()
                                     .flex_1()
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
-                                    .child(Skeleton::sized("sk2", relative(0.6), 14.))
-                                    .child(Skeleton::sized("sk3", relative(0.4), 12.)),
+                                    .child(Skeleton::text("sk2", 1).width(relative(0.6)).line(crate::kit::SkeletonLine::Meta))
+                                    .child(Skeleton::text("sk3", 1).width(relative(0.4)).line(crate::kit::SkeletonLine::Small)),
                             ),
                     ),
             ))
@@ -393,7 +393,7 @@ impl Render for Gallery {
                 )),
             ))
             .child(section(
-                "Menu, tooltip and snackbar",
+                "Menu, tooltip and toast",
                 secondary,
                 row()
                     .gap(px(16.))
@@ -422,8 +422,7 @@ impl Render for Gallery {
                     ))
                     .child(cx.new(|_| Tip("A tooltip".into())))
                     .child(
-                        Snackbar::new("Message sent")
-                            .action(Button::new("undo", "Undo").text()),
+                        Toast::new("message-sent", "Message sent").action("Undo", |_, _| {}),
                     ),
             ));
 
@@ -432,7 +431,7 @@ impl Render for Gallery {
             .relative()
             .size_full()
             .font_family(FONT_FAMILY)
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .text_color(primary)
             .child(
                 div()
@@ -494,15 +493,15 @@ impl Render for Cjk {
                     div()
                         .w(px(120.))
                         .flex_shrink_0()
-                        .child(text(Variant::Caption, label).text_color(sem.text_secondary)),
+                        .child(text(Variant::Caption, label).text_color(sem.role.text_secondary)),
                 )
                 .child(div().flex_1().min_w_0().child(text(variant, sample)))
         };
         div()
             .id("kit-cjk")
             .size_full()
-            .bg(sem.background_default)
-            .text_color(sem.text_primary)
+            .bg(sem.role.ground)
+            .text_color(sem.role.text)
             .font_family(FONT_FAMILY)
             .p(px(24.))
             .flex()

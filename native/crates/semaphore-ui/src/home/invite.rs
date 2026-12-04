@@ -139,7 +139,7 @@ impl HomeScreen {
                         .child(
                             text(Variant::Body2, code)
                                 .font_family(Fonts::pick(cx).code)
-                                .text_color(sem.text_primary),
+                                .text_color(sem.role.text),
                         )
                         .child(
                             IconButton::new(
@@ -203,7 +203,7 @@ impl HomeScreen {
                         .flex_wrap()
                         .items_center()
                         .gap(spacing(2.))
-                        .child(design_icon(DesignIcon::PersonAdd, 28., sem.primary))
+                        .child(design_icon(DesignIcon::PersonAdd, 28., sem.role.accent))
                         .child(
                             div()
                                 .flex_1()
@@ -216,7 +216,7 @@ impl HomeScreen {
                                 )
                                 .child(
                                     text(Variant::Body2, invite_terms())
-                                        .text_color(sem.text_secondary),
+                                        .text_color(sem.role.text_secondary),
                                 )
                                 .when(empty, |body| {
                                     body.child(
@@ -232,7 +232,7 @@ impl HomeScreen {
                                                     Variant::Caption,
                                                     "No community to invite people to yet: the link invites them to the instance alone.",
                                                 )
-                                                .text_color(sem.text_secondary),
+                                                .text_color(sem.role.text_secondary),
                                             ),
                                     )
                                 }),

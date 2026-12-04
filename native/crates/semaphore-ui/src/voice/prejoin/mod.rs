@@ -157,11 +157,11 @@ impl PreJoinPanel {
                 .items_center()
                 .justify_center()
                 .gap(spacing(1.))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .child(
                     Icon::new(IconName::Block)
                         .size(20.)
-                        .color(sem.text_secondary),
+                        .color(sem.role.text_secondary),
                 )
                 .child(text(Variant::Body2, NO_PERMISSION).min_w_0().text_center())
                 .into_any_element(),
@@ -181,7 +181,7 @@ impl PreJoinPanel {
                     div().id("voice-prejoin-listen-note").test_support().child(
                         text(Variant::Body2, listen_only_note(&self.view, &self.time))
                             .text_center()
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
                 )
                 .into_any_element(),
@@ -221,14 +221,14 @@ impl PreJoinPanel {
             .gap(spacing(1.));
         match count_label(&self.view) {
             None => line
-                .child(Skeleton::sized(
-                    "voice-prejoin-count-loading",
-                    px(140.),
-                    20.,
-                ))
+                .child(
+                    Skeleton::text("voice-prejoin-count-loading", 1)
+                        .width(px(140.))
+                        .line(crate::kit::SkeletonLine::Body),
+                )
                 .into_any_element(),
             Some(label) => line
-                .child(text(Variant::Body1, label).text_color(sem.text_secondary))
+                .child(text(Variant::Body1, label).text_color(sem.role.text_secondary))
                 .when(
                     matches!(self.view.state, LoadState::Failed { .. }),
                     |line| {
@@ -266,7 +266,7 @@ impl PreJoinPanel {
                 .rounded_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None => user_face(user, AVATAR, None, cx).into_any_element(),
+            None => user_face(user, crate::kit::AvatarSize::Xl, None, cx).into_any_element(),
         }
     }
 
@@ -280,7 +280,7 @@ impl PreJoinPanel {
             .map(|(ix, user)| {
                 let name = user_name(user);
                 let user_id = user.id.clone();
-                let hover = sem.action_hover;
+                let hover = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
                 div()
                     .id(SharedString::from(format!("voice-prejoin-user-{ix}")))
                     .test_support()
@@ -307,7 +307,7 @@ impl PreJoinPanel {
                             .w_full()
                             .text_center()
                             .truncate()
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .into_any_element()
             })
@@ -342,7 +342,7 @@ impl Render for PreJoinPanel {
             .child(
                 Icon::new(IconName::VolumeUp)
                     .size(if phone { 32. } else { 40. })
-                    .color(sem.primary),
+                    .color(sem.role.accent),
             )
             .child(
                 div()
@@ -352,7 +352,7 @@ impl Render for PreJoinPanel {
                     .child(
                         text(Variant::H5, self.view.channel_name.clone())
                             .truncate()
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     ),
             );
         let deafened = (joinable && self.view.deafened).then(|| {
@@ -362,11 +362,11 @@ impl Render for PreJoinPanel {
                 .flex()
                 .items_center()
                 .gap(spacing(0.75))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .child(
                     Icon::new(IconName::HeadsetOff)
                         .size(18.)
-                        .color(sem.text_secondary),
+                        .color(sem.role.text_secondary),
                 )
                 .child(text(Variant::Body2, "You'll join deafened"))
         });
@@ -378,7 +378,7 @@ impl Render for PreJoinPanel {
                 .child(
                     text(Variant::Body2, elsewhere_note(channel))
                         .text_center()
-                        .text_color(sem.warning),
+                        .text_color(sem.role.warning),
                 )
         });
         let people = (!self.view.users.is_empty()).then(|| self.grid(window, cx));
@@ -391,7 +391,7 @@ impl Render for PreJoinPanel {
             .aria_label(format!("{} voice channel", self.view.channel_name))
             .size_full()
             .overflow_y_scroll()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .child(
                 div()
                     .min_h_full()

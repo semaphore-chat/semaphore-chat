@@ -154,7 +154,10 @@ impl PrivateChannelsTab {
             .flex()
             .flex_col()
             .gap(spacing(1.))
-            .child(text(Variant::Caption, "Select Private Channel").text_color(sem.text_secondary))
+            .child(
+                text(Variant::Caption, "Select Private Channel")
+                    .text_color(sem.role.text_secondary),
+            )
             .child(
                 div()
                     .flex()
@@ -225,7 +228,7 @@ impl PrivateChannelsTab {
                                     ),
                                 )
                                 .flex_shrink_0()
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                             )
                         })
                         .child(super::common::action_icon(

@@ -148,7 +148,7 @@ impl AudioPlayer {
                 .items_center()
                 .justify_center()
                 .size(px(40.))
-                .child(Spinner::new("player-spinner-icon").size(24.))
+                .child(Spinner::new("player-spinner-icon").size(crate::kit::IconSize::Xl))
                 .into_any_element();
         }
         let (icon, label) = match button {
@@ -174,7 +174,7 @@ impl AudioPlayer {
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let error = cx.sem().error;
+        let error = cx.sem().role.danger;
         let (message, id) = match failure {
             Failure::Unsupported => ("Can't play this here", "player-unsupported"),
             Failure::Retryable => ("Couldn't play this file", "player-error"),
@@ -239,8 +239,8 @@ impl Render for AudioPlayer {
         // At phone width the scrubber needs the room; mute, and up and down, still work.
         let narrow = window.viewport_size().width < px(PHONE_WIDTH);
         let sem = cx.sem();
-        let (divider, paper, primary) = (sem.divider, sem.paper, sem.primary);
-        let (text_primary, text_secondary) = (sem.text_primary, sem.text_secondary);
+        let (divider, paper, primary) = (sem.role.hairline, sem.role.surface, sem.role.accent);
+        let (text_primary, text_secondary) = (sem.role.text, sem.role.text_secondary);
         let ink = Ink::on_card(cx);
         let (button, failure) = model::audio_shown(&self.playback.phase);
         let source = &self.source;
@@ -283,13 +283,9 @@ impl Render for AudioPlayer {
                         ),
                     ))
                     .when(self.playback.phase == Phase::Buffering, |row| {
-                        row.child(
-                            div()
-                                .id("player-spinner")
-                                .test_support()
-                                .flex_none()
-                                .child(Spinner::new("player-spinner-icon").size(14.)),
-                        )
+                        row.child(div().id("player-spinner").test_support().flex_none().child(
+                            Spinner::new("player-spinner-icon").size(crate::kit::IconSize::Xs),
+                        ))
                     })
                     .child(controls::time::<Self>(&self.playback, ink))
                     .child(controls::mute_button(&self.playback, ink, cx))

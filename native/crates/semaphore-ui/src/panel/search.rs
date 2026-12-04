@@ -362,7 +362,7 @@ impl SearchPanel {
     }
 
     fn body(&self, rows: &Rows, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let secondary = cx.sem().text_secondary;
+        let secondary = cx.sem().role.text_secondary;
         match self.model.shown() {
             Shown::Idle => vec![
                 div()

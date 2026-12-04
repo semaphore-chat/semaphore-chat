@@ -24,7 +24,7 @@ use crate::community_settings::rules::{
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, ButtonSize, Checkbox, Chip, Dialog, Severity, TextField, Variant, spacing, text,
+    Alert, Button, ButtonSize, Checkbox, Dialog, Pill, Severity, TextField, Variant, spacing, text,
     text_state,
 };
 use crate::messages::TimeFormat;
@@ -320,17 +320,19 @@ impl InstanceInvitesPage {
                 .child(
                     text(Variant::Caption, "Communities:")
                         .flex_shrink_0()
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
                 .children(
                     invite
                         .communities
                         .iter()
                         .take(CHIPS_SHOWN)
-                        .map(|community| tone_chip(chip_name(&community.name), sem.primary)),
+                        .map(|community| {
+                            tone_chip(chip_name(&community.name), crate::kit::PillTone::Accent)
+                        }),
                 )
                 .when(extra > 0, |chips| {
-                    chips.child(Chip::new(format!("+{extra}")))
+                    chips.child(Pill::new(format!("+{extra}")))
                 })
         })
     }
@@ -373,7 +375,7 @@ impl InstanceInvitesPage {
                 text(Variant::Caption, label)
                     .max_w_full()
                     .truncate()
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
             }))
     }
 
@@ -387,9 +389,9 @@ impl InstanceInvitesPage {
         let sem = cx.sem().clone();
         let wire = Self::as_invite(invite);
         let status = invite_status(&wire, now);
-        let chip_color = match status {
-            InviteStatus::Active => sem.success,
-            _ => sem.error,
+        let chip_tone = match status {
+            InviteStatus::Active => crate::kit::PillTone::Positive,
+            _ => crate::kit::PillTone::Danger,
         };
         let chip_label = status.label();
         let code = invite.code.clone();
@@ -399,7 +401,7 @@ impl InstanceInvitesPage {
         let action = Self::delete_action(&code);
         let deleting = running(&self.view.op, &action);
         let error = failure(&self.view.op, &action);
-        let link = design_icon(DesignIcon::Link, 20., sem.text_secondary);
+        let link = design_icon(DesignIcon::Link, 20., sem.role.text_secondary);
         let chips = self.community_chips(invite, cx);
         let error = error.map(|error| field_error(error.message.clone(), cx));
         let copy = action_icon(
@@ -439,7 +441,7 @@ impl InstanceInvitesPage {
         if narrow {
             // A phone: the code on top with the actions at that line's end, then the status and
             // the words, so nothing pushes the buttons off the row.
-            let chip = tone_chip(chip_label, chip_color);
+            let chip = tone_chip(chip_label, chip_tone);
             let code_line = mono(code.clone(), cx).flex_1().min_w_0().truncate();
             let line = self.detail_line(invite, vec![chip.into_any_element()], true, cx);
             entry
@@ -469,7 +471,7 @@ impl InstanceInvitesPage {
                 .items_center()
                 .gap(spacing(1.))
                 .child(mono(code.clone(), cx).max_w_full().min_w_0().truncate())
-                .child(tone_chip(chip_label, chip_color));
+                .child(tone_chip(chip_label, chip_tone));
             entry
                 .child(link)
                 .child(
@@ -571,7 +573,7 @@ impl InstanceInvitesPage {
                             Variant::Body2,
                             "Create a new invite link for users to join your Semaphore Chat instance.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child(uses)
                     .child(
@@ -581,10 +583,10 @@ impl InstanceInvitesPage {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Caption, "Expires after")
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             )
                             .child(presets)
-                            .child(text(Variant::Caption, expires).text_color(sem.text_secondary)),
+                            .child(text(Variant::Caption, expires).text_color(sem.role.text_secondary)),
                     )
                     .child(
                         div()
@@ -593,18 +595,18 @@ impl InstanceInvitesPage {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Body2, "Communities to Auto-Join")
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             )
                             .child(
                                 text(
                                     Variant::Caption,
                                     "New users will automatically join the selected communities",
                                 )
-                                .text_color(sem.text_secondary),
+                                .text_color(sem.role.text_secondary),
                             )
                             .child(if self.communities.is_empty() {
                                 text(Variant::Caption, "No communities to add people to yet.")
-                                    .text_color(sem.text_secondary)
+                                    .text_color(sem.role.text_secondary)
                                     .into_any_element()
                             } else {
                                 div()

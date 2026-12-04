@@ -20,7 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, LoadState, ModerationTargetView, UserView};
 use semaphore_design::Icon as IconName;
-use semaphore_design::lounge::{AVATAR_MD, RADIUS_MD, RADIUS_SM};
+use semaphore_design::lounge::{RADIUS_MD, RADIUS_SM};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModerationMenuEvent {
@@ -226,7 +226,7 @@ impl ModerationMenu {
             .flex()
             .items_center()
             .gap(spacing(1.5))
-            .child(user_face(&self.user, AVATAR_MD, None, cx))
+            .child(user_face(&self.user, crate::kit::AvatarSize::Md, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -236,18 +236,18 @@ impl ModerationMenu {
                     .child(
                         text(Variant::Subtitle2, user_name(&self.user))
                             .truncate()
-                            .text_color(sem.text_primary),
+                            .text_color(sem.role.text),
                     )
                     .children(status.map(|status| {
                         text(Variant::Caption, status)
                             .truncate()
-                            .text_color(sem.warning)
+                            .text_color(sem.role.warning)
                     })),
             )
     }
 
     fn divider(cx: &App) -> Div {
-        div().my(px(8.)).h(px(1.)).bg(cx.sem().divider)
+        div().my(px(8.)).h(px(1.)).bg(cx.sem().role.hairline)
     }
 
     fn body(&mut self, phone: bool, cx: &mut Context<Self>) -> super::common::Observed {
@@ -260,10 +260,10 @@ impl ModerationMenu {
             .role(Role::Menu)
             .aria_label(format!("Moderate {name}"))
             .py(px(8.))
-            .bg(sem.paper)
-            .text_color(sem.text_primary)
+            .bg(sem.role.surface)
+            .text_color(sem.role.text)
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(ModerationMenuEvent::Close)))
@@ -303,10 +303,10 @@ impl ModerationMenu {
                     .flex()
                     .items_center()
                     .gap(spacing(1.5))
-                    .child(Spinner::new("moderation-menu-spinner").size(18.))
+                    .child(Spinner::new("moderation-menu-spinner").size(crate::kit::IconSize::Md))
                     .child(
                         text(Variant::Body2, "Checking permissions\u{2026}")
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
             ),
             LoadState::Failed { error } => list.child(
@@ -320,11 +320,11 @@ impl ModerationMenu {
                     .flex_col()
                     .child(
                         text(Variant::Body2, "Couldn't check what you can do")
-                            .text_color(sem.error),
+                            .text_color(sem.role.danger),
                     )
                     .child(
                         text(Variant::Caption, error.message.clone())
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     ),
             ),
             LoadState::Ready => {

@@ -401,14 +401,14 @@ impl Render for Frame {
         if !self.channel_dialog {
             return div()
                 .size_full()
-                .bg(sem.background_default)
+                .bg(sem.role.ground)
                 .child(self.view.clone())
                 .into_any_element();
         }
         div()
             .id("overrides-frame")
             .size_full()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .overflow_y_scroll()
             .flex()
             .justify_center()
@@ -423,11 +423,10 @@ impl Render for Frame {
                     .flex_col()
                     .gap(spacing(1.))
                     .rounded(px(RADIUS_CARD))
-                    .bg(sem.paper)
+                    .bg(sem.role.surface)
                     .p(spacing(3.))
                     .child(
-                        text(Variant::H6, "Edit Channel: announcements")
-                            .text_color(sem.text_primary),
+                        text(Variant::H6, "Edit Channel: announcements").text_color(sem.role.text),
                     )
                     .child(self.view.clone()),
             )

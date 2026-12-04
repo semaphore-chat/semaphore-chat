@@ -228,7 +228,7 @@ impl AuthScreen {
                 .child(
                     div().w_full().mb(spacing(2.)).flex().justify_center().child(
                         text(Variant::Body2, web_url.to_owned())
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .min_w_0()
                             .truncate(),
                     ),
@@ -325,8 +325,10 @@ impl AuthScreen {
                             .flex()
                             .items_center()
                             .gap(spacing(1.))
-                            .text_color(sem.text_secondary)
-                            .child(Spinner::new("auth-testing-spinner").size(20.))
+                            .text_color(sem.role.text_secondary)
+                            .child(
+                                Spinner::new("auth-testing-spinner").size(crate::kit::IconSize::Lg),
+                            )
                             .child(text(Variant::Body2, "Testing connection...")),
                     )
                 })
@@ -371,7 +373,7 @@ impl AuthScreen {
                 .items_center()
                 .justify_center()
                 .gap_x(px(4.))
-                .text_color(sem.text_secondary)
+                .text_color(sem.role.text_secondary)
                 .child(text(Variant::Body2, "Server:"))
                 .child(
                     text(Variant::Body2, server_name)
@@ -497,7 +499,7 @@ impl AuthScreen {
                             .flex_wrap()
                             .justify_center()
                             .gap_x(px(4.))
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .child(text(Variant::Body2, "Need an account?"))
                             .child(link("auth-register", "Register", cx, move |_, cx| {
                                 register_view
@@ -514,7 +516,7 @@ impl AuthScreen {
                             .w_full()
                             .flex()
                             .justify_center()
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .child(text(
                                 Variant::Body2,
                                 "Registration is closed on this server.",
@@ -551,14 +553,14 @@ pub(super) fn card(surface: Hsla, child: impl IntoElement) -> Div {
 pub(super) fn brand(sem: &crate::theme::Sem) -> Div {
     text(Variant::H6, "Semaphore Chat")
         .font_weight(FontWeight(700.))
-        .text_color(sem.primary)
+        .text_color(sem.role.accent)
 }
 
 /// A screen title under the brand, in the card's heading style.
 pub(super) fn title(sem: &crate::theme::Sem, label: &'static str) -> Div {
     text(Variant::H5, label)
         .font_weight(FontWeight(600.))
-        .text_color(sem.text_primary)
+        .text_color(sem.role.text)
 }
 
 /// A link that emits `event` from the view it's drawn in.
@@ -610,14 +612,14 @@ pub(super) fn page(
 }
 
 fn or_divider(sem: &crate::theme::Sem) -> impl IntoElement + use<> {
-    let line = || div().flex_1().h(px(1.)).bg(sem.divider);
+    let line = || div().flex_1().h(px(1.)).bg(sem.role.hairline);
     div()
         .w_full()
         .my(spacing(2.))
         .flex()
         .items_center()
         .gap(spacing(1.25))
-        .text_color(sem.text_secondary)
+        .text_color(sem.role.text_secondary)
         .child(line())
         .child(text(Variant::Body2, "or use your password"))
         .child(line())
@@ -649,7 +651,7 @@ fn browser_panel(
             .items_center()
             .gap(spacing(1.5))
             .py(spacing(1.))
-            .child(Spinner::new("auth-browser-spinner").size(28.))
+            .child(Spinner::new("auth-browser-spinner").size(crate::kit::IconSize::Xl))
             .child(text(
                 Variant::Subtitle1,
                 if signing_in {
@@ -665,7 +667,7 @@ fn browser_panel(
                             Variant::Body2,
                             "Finish signing in in the browser window that opened, then come back here.",
                         )
-                        .text_color(sem.text_secondary)
+                        .text_color(sem.role.text_secondary)
                         .text_center(),
                     )
                     .child(Button::new("auth-browser-cancel", "Cancel").ghost().on_click(
@@ -701,7 +703,7 @@ fn browser_panel(
                 Variant::Body2,
                 "Opens your browser, so you can use its password manager or the session you already have.",
             )
-            .text_color(sem.text_secondary)
+            .text_color(sem.role.text_secondary)
             .text_center(),
         )
         .into_any_element()

@@ -205,8 +205,8 @@ fn attention_ids(id: AttentionId) -> (&'static str, &'static str, &'static str) 
 fn severity_color(severity: AttentionSeverity, cx: &App) -> Hsla {
     let sem = cx.sem();
     match severity {
-        AttentionSeverity::Error => sem.error,
-        AttentionSeverity::Warning => sem.warning,
+        AttentionSeverity::Error => sem.role.danger,
+        AttentionSeverity::Warning => sem.role.warning,
     }
 }
 
@@ -221,7 +221,7 @@ impl DashboardPage {
             .child(
                 text(Variant::Subtitle1, title)
                     .font_weight(FontWeight::BOLD)
-                    .text_color(cx.sem().text_primary),
+                    .text_color(cx.sem().role.text),
             )
             .children(action)
     }
@@ -240,7 +240,7 @@ impl DashboardPage {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label("Checking instance health")
-                .child(Skeleton::sized(
+                .child(Skeleton::block(
                     "admin-attention-skeleton",
                     relative(1.),
                     48.,
@@ -261,11 +261,11 @@ impl DashboardPage {
                 .child(design_icon(
                     DesignIcon::CheckCircleOutline,
                     24.,
-                    sem.success,
+                    sem.role.positive,
                 ))
                 .child(
                     text(Variant::Body1, "All good: nothing needs attention.")
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                 )
                 .into_any_element();
         }
@@ -329,30 +329,29 @@ impl DashboardPage {
             }));
         }
         let action = locked_button(button, locked_id, locked, cx);
-        let words =
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_start()
-                .gap(spacing(1.5))
-                .py(px(4.))
-                .child(div().mt(px(2.)).child(design_icon(icon, 24., color)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            text(Variant::Body1, item.title.clone())
-                                .font_weight(FontWeight(600.))
-                                .text_color(sem.text_primary),
-                        )
-                        .children(item.detail.clone().map(|detail| {
-                            text(Variant::Body2, detail).text_color(sem.text_secondary)
-                        })),
-                );
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_start()
+            .gap(spacing(1.5))
+            .py(px(4.))
+            .child(div().mt(px(2.)).child(design_icon(icon, 24., color)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        text(Variant::Body1, item.title.clone())
+                            .font_weight(FontWeight(600.))
+                            .text_color(sem.role.text),
+                    )
+                    .children(item.detail.clone().map(|detail| {
+                        text(Variant::Body2, detail).text_color(sem.role.text_secondary)
+                    })),
+            );
         // MUI paints the severity as a 4px left border on an outlined Paper; gpui has one border
         // colour per element, so the stripe is its own strip inside the row.
         div()
@@ -365,7 +364,7 @@ impl DashboardPage {
             .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .bg(color.opacity(0.08))
             .child(div().w(px(4.)).flex_none().bg(color))
             .child(
@@ -473,8 +472,8 @@ impl DashboardPage {
         let sem = cx.sem().clone();
         let locked = tile.page.and_then(|page| page_locked(&self.caps, page));
         let opens = tile.page.filter(|_| locked.is_none());
-        let chevron = || design_icon(DesignIcon::ChevronRight, 24., sem.text_disabled);
-        let icon = design_icon(tile.icon, 24., sem.text_secondary);
+        let chevron = || design_icon(DesignIcon::ChevronRight, 24., sem.role.text_dim);
+        let icon = design_icon(tile.icon, 24., sem.role.text_secondary);
         let words = div()
             .flex_1()
             .min_w_0()
@@ -484,9 +483,9 @@ impl DashboardPage {
                 text(Variant::H5, count_label(tile.value))
                     .font_weight(FontWeight::BOLD)
                     .line_height(relative(1.2))
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
-            .child(text(Variant::Body2, tile.label).text_color(sem.text_secondary));
+            .child(text(Variant::Body2, tile.label).text_color(sem.role.text_secondary));
         let body = if narrow {
             // Phone: icon and chevron on a top row, the number and label below at the tile's width.
             div()
@@ -582,7 +581,7 @@ impl DashboardPage {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label("Loading storage and server status")
-                .child(Skeleton::sized(
+                .child(Skeleton::block(
                     "admin-storage-skeleton",
                     relative(1.),
                     220.,
@@ -687,13 +686,13 @@ impl DashboardPage {
                 right
                     .child(
                         text(Variant::Body2, "By type")
-                            .text_color(sem.text_secondary)
+                            .text_color(sem.role.text_secondary)
                             .mt(spacing(1.5))
                             .mb(px(4.)),
                     )
                     .children(storage.by_kind.iter().map(|kind| {
                         info_row(
-                            kind.kind.replace('_', " ").to_lowercase(),
+                            storage_kind_label(&kind.kind),
                             format!("{} · {} files", file_size(kind.bytes), grouped(kind.count)),
                             cx,
                         )
@@ -714,6 +713,28 @@ impl DashboardPage {
     }
 }
 
+/// A storage resource type as a user reads it: the web's `ResourceType` values, in words.
+fn storage_kind_label(kind: &str) -> String {
+    match kind {
+        "USER_AVATAR" => "Profile pictures",
+        "USER_BANNER" => "Profile banners",
+        "COMMUNITY_AVATAR" => "Community icons",
+        "COMMUNITY_BANNER" => "Community banners",
+        "MESSAGE_ATTACHMENT" => "Message attachments",
+        "CUSTOM_EMOJI" => "Custom emoji",
+        "REPLAY_CLIP" => "Replay clips",
+        "SOUNDBOARD_SOUND" => "Soundboard sounds",
+        other => {
+            let mut label = other.replace('_', " ").to_lowercase();
+            if let Some(first) = label.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            return label;
+        }
+    }
+    .to_owned()
+}
+
 /// A label and its value on one line, the value bold at the right (the web's `Row`).
 fn info_row(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> Div {
     let sem = cx.sem();
@@ -728,7 +749,7 @@ fn info_row(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: 
             text(Variant::Body2, label)
                 .min_w_0()
                 .max_w(relative(0.6))
-                .text_color(sem.text_secondary),
+                .text_color(sem.role.text_secondary),
         )
         .child(
             text(Variant::Body2, value)
@@ -736,7 +757,7 @@ fn info_row(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: 
                 .min_w_0()
                 .text_right()
                 .font_weight(FontWeight::BOLD)
-                .text_color(sem.text_primary),
+                .text_color(sem.role.text),
         )
 }
 
@@ -757,7 +778,7 @@ fn usage_bar(
     let sem = cx.sem();
     let (bar, track) = match color {
         Some(color) => (color, color.opacity(0.2)),
-        None => (sem.progress_bar, sem.progress_track),
+        None => (sem.role.accent, sem.role.hairline),
     };
     let shown = percent.round();
     div()
@@ -791,23 +812,26 @@ fn tile_skeleton(index: usize, _cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(spacing(1.5))
-                .child(Skeleton::circle(("admin-tile-skeleton-icon", index), 24.))
+                .child(Skeleton::circle(
+                    ("admin-tile-skeleton-icon", index),
+                    crate::kit::AvatarSize::Sm,
+                ))
                 .child(
                     div()
                         .flex_1()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(Skeleton::sized(
-                            ("admin-tile-skeleton", index * 3 + 1),
-                            relative(0.5),
-                            26.,
-                        ))
-                        .child(Skeleton::sized(
-                            ("admin-tile-skeleton", index * 3 + 2),
-                            relative(0.7),
-                            16.,
-                        )),
+                        .child(
+                            Skeleton::text(("admin-tile-skeleton", index * 3 + 1), 1)
+                                .width(relative(0.5))
+                                .line(crate::kit::SkeletonLine::Title),
+                        )
+                        .child(
+                            Skeleton::text(("admin-tile-skeleton", index * 3 + 2), 1)
+                                .width(relative(0.7))
+                                .line(crate::kit::SkeletonLine::Body),
+                        ),
                 ),
         )
         .into_any_element()

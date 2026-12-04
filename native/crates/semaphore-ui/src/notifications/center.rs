@@ -4,7 +4,7 @@
 use super::{NotificationCenter, NotificationEvent};
 use crate::dms::face::user_face;
 use crate::dms::names::{last_message_time, user_name};
-use crate::kit::{Button, ButtonSize, Skeleton, Variant, spacing, text};
+use crate::kit::{AvatarSize, Button, ButtonSize, Skeleton, Variant, spacing, text};
 use crate::panel::common::{
     design_icon, empty_block, error_block, icon_button, is_phone, panel_header, preview_text,
     relative_time,
@@ -17,7 +17,6 @@ use gpui_kit::*;
 use semaphore_core::model::{LoadState, NotificationKind, NotificationRow};
 use semaphore_design::Icon as DesignIcon;
 
-const AVATAR: f32 = 40.;
 const KIND_BADGE: f32 = 18.;
 
 /// `getNotificationTypeLabel`.
@@ -70,15 +69,15 @@ impl NotificationCenter {
         let sem = cx.sem();
         // A read row's badge is neutral, an unread one the accent; each with its on-colour.
         let (tint, ink) = if row.read {
-            (sem.chip_bg, sem.text_secondary)
+            (sem.role.fill, sem.role.text_secondary)
         } else {
-            (sem.primary, sem.primary_contrast)
+            (sem.role.accent, sem.role.on_accent)
         };
         let icon = kind_icon(row.kind);
         div()
             .relative()
             .flex_shrink_0()
-            .child(user_face(&row.author, AVATAR, None, cx))
+            .child(user_face(&row.author, AvatarSize::Lg, None, cx))
             .child(
                 div()
                     .absolute()
@@ -90,7 +89,7 @@ impl NotificationCenter {
                     .justify_center()
                     .rounded_full()
                     .border_2()
-                    .border_color(sem.paper)
+                    .border_color(sem.role.surface)
                     .bg(tint)
                     .child(design_icon(icon, 11., ink)),
             )
@@ -110,7 +109,10 @@ impl NotificationCenter {
         // The channel is in the row's accessible name; the line keeps the web's short label.
         let label_line = kind_label(row.kind);
         let preview = preview_text(&row.preview, Some(100));
-        let (hover, unread_bg) = (sem.action_hover, sem.action_hover);
+        let (hover, unread_bg) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+        );
         let open = {
             let id = id.clone();
             let link = row.link.clone();
@@ -133,7 +135,7 @@ impl NotificationCenter {
                 DesignIcon::CheckCircle,
                 "Mark as read",
                 touch,
-                sem.text_secondary,
+                sem.role.text_secondary,
                 cx,
             )
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -146,7 +148,7 @@ impl NotificationCenter {
             DesignIcon::Close,
             "Dismiss",
             touch,
-            sem.text_secondary,
+            sem.role.text_secondary,
             cx,
         )
         .on_click(cx.listener({
@@ -162,7 +164,7 @@ impl NotificationCenter {
             .items_center()
             .pr(spacing(1.))
             .border_b_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .when(unread, |row| row.bg(unread_bg))
             .child(
                 base::Button::new(ElementId::Name(format!("notification-{id}").into()))
@@ -202,13 +204,13 @@ impl NotificationCenter {
                                             } else {
                                                 500.
                                             }))
-                                            .text_color(sem.text_primary),
+                                            .text_color(sem.role.text),
                                     )
                                     .child(
                                         text(Variant::Body2, label_line)
                                             .min_w_0()
                                             .truncate()
-                                            .text_color(sem.text_secondary),
+                                            .text_color(sem.role.text_secondary),
                                     )
                                     .child(
                                         text(
@@ -220,9 +222,9 @@ impl NotificationCenter {
                                         .flex_shrink_0()
                                         .whitespace_nowrap()
                                         .text_color(if unread {
-                                            sem.text_primary
+                                            sem.role.text
                                         } else {
-                                            sem.text_secondary
+                                            sem.role.text_secondary
                                         })
                                         .when(unread, |time| time.font_weight(FontWeight(600.))),
                                     ),
@@ -247,9 +249,9 @@ impl NotificationCenter {
                                         .truncate()
                                         .text_color(
                                             if unread {
-                                                sem.text_primary
+                                                sem.role.text
                                             } else {
-                                                sem.text_secondary
+                                                sem.role.text_secondary
                                             },
                                         ),
                                     )
@@ -259,7 +261,7 @@ impl NotificationCenter {
                                                 .size(px(8.))
                                                 .flex_shrink_0()
                                                 .rounded_full()
-                                                .bg(sem.primary),
+                                                .bg(sem.role.accent),
                                         )
                                     }),
                             ),
@@ -287,7 +289,7 @@ impl Render for NotificationCenter {
             DesignIcon::Close,
             "Close notifications",
             touch,
-            sem.text_secondary,
+            sem.role.text_secondary,
             cx,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(NotificationEvent::Close)))
@@ -312,7 +314,7 @@ impl Render for NotificationCenter {
                 .px(spacing(2.))
                 .py(spacing(1.))
                 .border_b_1()
-                .border_color(sem.divider)
+                .border_color(sem.role.hairline)
                 .child(
                     Button::new("notifications-mark-all", "Mark all as read")
                         .text()
@@ -341,7 +343,7 @@ impl Render for NotificationCenter {
                             .gap(spacing(1.5))
                             .child(Skeleton::circle(
                                 ("notification-loading-face", index),
-                                AVATAR,
+                                AvatarSize::Lg,
                             ))
                             .child(
                                 div()
@@ -349,16 +351,16 @@ impl Render for NotificationCenter {
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
-                                    .child(Skeleton::sized(
-                                        ("notification-loading-name", index),
-                                        relative(0.6),
-                                        14.,
-                                    ))
-                                    .child(Skeleton::sized(
-                                        ("notification-loading-text", index),
-                                        relative(0.9),
-                                        12.,
-                                    )),
+                                    .child(
+                                        Skeleton::text(("notification-loading-name", index), 1)
+                                            .width(relative(0.6))
+                                            .line(crate::kit::SkeletonLine::Meta),
+                                    )
+                                    .child(
+                                        Skeleton::text(("notification-loading-text", index), 1)
+                                            .width(relative(0.9))
+                                            .line(crate::kit::SkeletonLine::Small),
+                                    ),
                             )
                     }))
                     .into_any_element(),
@@ -425,7 +427,7 @@ impl Render for NotificationCenter {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .child(header)
             .children(mark_all)
             .child(

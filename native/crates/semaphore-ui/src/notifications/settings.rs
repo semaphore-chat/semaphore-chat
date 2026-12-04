@@ -300,8 +300,8 @@ fn switch_row(switch: Switch, label: &'static str, caption: &'static str, cx: &A
             .pt(spacing(1.))
             .flex()
             .flex_col()
-            .child(text(Variant::Body1, label).text_color(sem.text_primary))
-            .child(text(Variant::Caption, caption).text_color(sem.text_secondary)),
+            .child(text(Variant::Body1, label).text_color(sem.role.text))
+            .child(text(Variant::Caption, caption).text_color(sem.role.text_secondary)),
     )
 }
 
@@ -309,7 +309,7 @@ impl Render for NotificationSettingsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let view = cx.weak_entity();
-        let heading = text(Variant::H6, "Notifications").text_color(sem.text_primary);
+        let heading = text(Variant::H6, "Notifications").text_color(sem.role.text);
         let body: AnyElement =
             match &self.state {
                 LoadState::Loading => div()
@@ -321,7 +321,7 @@ impl Render for NotificationSettingsSection {
                     .flex_col()
                     .gap(spacing(2.))
                     .children((0..6usize).map(|index| {
-                        Skeleton::sized(("settings-loading", index), relative(1.), 40.)
+                        Skeleton::block(("settings-loading", index), relative(1.), 40.)
                     }))
                     .into_any_element(),
                 LoadState::Failed { .. } => error_block(
@@ -349,8 +349,8 @@ impl Render for NotificationSettingsSection {
                 .justify_between()
                 .gap(spacing(1.))
                 .border_t_1()
-                .border_color(sem.divider)
-                .bg(sem.paper)
+                .border_color(sem.role.hairline)
+                .bg(sem.role.surface)
                 .child(
                     text(
                         Variant::Body2,
@@ -359,9 +359,9 @@ impl Render for NotificationSettingsSection {
                             .unwrap_or("Unsaved notification settings"),
                     )
                     .text_color(if error.is_some() {
-                        sem.error
+                        sem.role.danger
                     } else {
-                        sem.text_secondary
+                        sem.role.text_secondary
                     }),
                 )
                 .child(
@@ -462,7 +462,7 @@ impl NotificationSettingsSection {
                 .flex()
                 .flex_col()
                 .gap(spacing(1.))
-                .child(text(Variant::Subtitle2, title).text_color(sem.text_primary))
+                .child(text(Variant::Subtitle2, title).text_color(sem.role.text))
                 .child(body)
         };
         let error = self.form.error();
@@ -592,7 +592,7 @@ impl NotificationSettingsSection {
                                 "Quiet between these times every day"
                             },
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
             });
         let test = div().flex().child(

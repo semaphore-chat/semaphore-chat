@@ -72,9 +72,9 @@ pub use controls::{
     Radio, RadioGroup, RadioOption, Slider, Switch, icon_button_name,
 };
 pub use display::{
-    Alert, Avatar, AvatarImages, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone, Chip,
-    ControlHeight, CountMeaning, Dimension, EmptyState, Icon, IconSize, LinearProgress, Pill,
-    PillSize, PillTone, Presence, ProgressTone, Severity, Skeleton, Snackbar, Spinner, StackPerson,
+    Alert, Avatar, AvatarImages, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone,
+    ControlHeight, CountMeaning, EmptyState, Icon, IconSize, LinearProgress, Pill, PillSize,
+    PillTone, Presence, ProgressTone, Severity, Skeleton, SkeletonLine, Spinner, StackPerson,
     Toast, ToastTone, count_words, reduced_motion, set_reduced_motion,
 };
 pub use fields::{FieldShape, SelectField, TextField, select_state, text_state};

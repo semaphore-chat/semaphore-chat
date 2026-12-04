@@ -438,7 +438,11 @@ pub(crate) fn render_sheet(
     cx: &mut Context<MessageList>,
 ) -> impl IntoElement {
     let seq = row.seq;
-    let hover = cx.sem().action_hover;
+    let hover = cx
+        .sem()
+        .role
+        .text
+        .opacity(semaphore_design::lounge::STATE_HOVER);
     let react = shared.permissions.get().react
         && message_actions(row, shared.permissions.get()).contains(&MessageAction::React);
     let quick =

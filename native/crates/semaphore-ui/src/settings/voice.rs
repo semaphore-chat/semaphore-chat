@@ -451,7 +451,7 @@ impl Render for VoiceVideoSettings {
             DesignIcon::Refresh,
             "Refresh devices",
             false,
-            sem.action_active,
+            sem.role.text_secondary,
             cx,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(VoiceSettingsEvent::RefreshDevices)))
@@ -521,9 +521,9 @@ impl VoiceVideoSettings {
             }
         };
         let (ground, ink) = if capturing {
-            (sem.primary, sem.primary_contrast)
+            (sem.role.accent, sem.role.on_accent)
         } else {
-            (sem.background_default, sem.text_primary)
+            (sem.role.ground, sem.role.text)
         };
         let key_box = div()
             .id("voice-ptt-key")
@@ -541,7 +541,7 @@ impl VoiceVideoSettings {
             .gap(spacing(1.))
             .rounded(px(RADIUS_SM))
             .border_1()
-            .border_color(sem.divider)
+            .border_color(sem.role.hairline)
             .bg(ground)
             .text_color(ink)
             .child(design_icon(DesignIcon::Keyboard, 20., ink))
@@ -657,7 +657,7 @@ impl VoiceVideoSettings {
                 .test_support()
                 .role(Role::ProgressIndicator)
                 .aria_label(SharedString::from(format!("Loading {label}")))
-                .child(Skeleton::sized(
+                .child(Skeleton::block(
                     SharedString::from(format!("{id}-skeleton")),
                     relative(1.),
                     56.,
@@ -764,7 +764,7 @@ impl VoiceVideoSettings {
                 .aria_label("Loading cameras")
                 .absolute()
                 .inset_0()
-                .child(Skeleton::sized(
+                .child(Skeleton::block(
                     "voice-camera-test-skeleton",
                     relative(1.),
                     200.,
@@ -799,7 +799,7 @@ impl VoiceVideoSettings {
                     .items_center()
                     .justify_center()
                     .gap(spacing(1.))
-                    .child(Spinner::new("voice-camera-test-spinner").size(32.))
+                    .child(Spinner::new("voice-camera-test-spinner").size(crate::kit::IconSize::Xl))
                     .child(caption("Opening the camera…", cx))
                     .into_any_element(),
                 CameraTestState::Running => self.camera_preview(cx),
@@ -823,7 +823,10 @@ impl VoiceVideoSettings {
                     .w_full()
                     .overflow_hidden()
                     .rounded(px(RADIUS_MD))
-                    .bg(sem.action_selected)
+                    .bg(sem
+                        .role
+                        .text
+                        .opacity(semaphore_design::lounge::STATE_PRESSED))
                     .child(surface),
             )
     }
@@ -852,10 +855,10 @@ impl VoiceVideoSettings {
             .justify_center()
             .gap(spacing(1.))
             .px(spacing(2.))
-            .child(design_icon(icon, 40., sem.text_secondary))
+            .child(design_icon(icon, 40., sem.role.text_secondary))
             .child(
                 text(Variant::Body2, title)
-                    .text_color(sem.text_secondary)
+                    .text_color(sem.role.text_secondary)
                     .text_center(),
             )
             .children(hint.map(|hint| caption(hint, cx)))
@@ -865,7 +868,11 @@ impl VoiceVideoSettings {
     /// The camera's picture, through the window's `VideoFrames` and under the test's track id, as
     /// a call's own camera tile draws under its publication's sid.
     fn camera_preview(&self, cx: &mut Context<Self>) -> AnyElement {
-        let background = cx.sem().action_selected;
+        let background = cx
+            .sem()
+            .role
+            .text
+            .opacity(semaphore_design::lounge::STATE_PRESSED);
         let Some(frames) = self.frames.clone() else {
             return self.camera_test_note(
                 "voice-camera-test-no-surface",
@@ -949,20 +956,26 @@ impl VoiceVideoSettings {
         });
         let meter = self.mic_level.map(|level| {
             let (status, status_color, fill) = match threshold {
-                Some(threshold) if transmitting(level, threshold) => {
-                    ("Transmitting".to_owned(), sem.success, sem.success)
-                }
-                Some(_) => ("Gated".to_owned(), sem.text_secondary, sem.text_disabled),
+                Some(threshold) if transmitting(level, threshold) => (
+                    "Transmitting".to_owned(),
+                    sem.role.positive,
+                    sem.role.positive,
+                ),
+                Some(_) => (
+                    "Gated".to_owned(),
+                    sem.role.text_secondary,
+                    sem.role.text_dim,
+                ),
                 None => {
                     let percent = (level * 100.).round();
                     let fill = if percent > 80. {
-                        sem.error
+                        sem.role.danger
                     } else if percent > 50. {
-                        sem.warning
+                        sem.role.warning
                     } else {
-                        sem.success
+                        sem.role.positive
                     };
-                    (format!("{percent}%"), sem.text_secondary, fill)
+                    (format!("{percent}%"), sem.role.text_secondary, fill)
                 }
             };
             div()
@@ -990,7 +1003,10 @@ impl VoiceVideoSettings {
                         .h(px(8.))
                         .w_full()
                         .rounded(px(RADIUS_FULL))
-                        .bg(sem.action_selected)
+                        .bg(sem
+                            .role
+                            .text
+                            .opacity(semaphore_design::lounge::STATE_PRESSED))
                         .child(
                             div()
                                 .absolute()
@@ -1008,7 +1024,7 @@ impl VoiceVideoSettings {
                                 .left(relative(f32::from(threshold) / 100.))
                                 .w(px(2.))
                                 .h(px(16.))
-                                .bg(sem.primary)
+                                .bg(sem.role.accent)
                         })),
                 )
         });
@@ -1064,9 +1080,9 @@ impl VoiceVideoSettings {
         });
         let audio_view = view.clone();
         section("Screen Share", cx)
-            .child(text(Variant::Body2, "Resolution").text_color(sem.text_secondary))
+            .child(text(Variant::Body2, "Resolution").text_color(sem.role.text_secondary))
             .child(div().flex().flex_wrap().gap_x(spacing(1.)).children(sizes))
-            .child(text(Variant::Body2, "Frame rate").text_color(sem.text_secondary))
+            .child(text(Variant::Body2, "Frame rate").text_color(sem.role.text_secondary))
             .child(div().flex().flex_wrap().gap_x(spacing(1.)).children(rates))
             .child(switch_row(
                 Switch::new("share-audio", "Share system audio", share.audio)

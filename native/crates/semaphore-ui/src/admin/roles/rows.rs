@@ -10,7 +10,7 @@ use crate::community_settings::common::{
 };
 use crate::community_settings::rules::{failure, needs, running};
 use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, Chip, Severity, Spinner, Variant, spacing, text};
+use crate::kit::{Alert, Button, Pill, Severity, Spinner, Variant, spacing, text};
 use crate::roles::rules::{actions_preview, permissions_count};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -79,7 +79,7 @@ impl InstanceRolesPage {
                             "Create a role to delegate admin permissions to users.",
                         )
                         .text_center()
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .into_any_element()
             }
@@ -115,9 +115,9 @@ impl InstanceRolesPage {
             })
             .map(|error| error.message.clone());
         let chip = if role.is_default {
-            Chip::new("Default")
+            Pill::new("Default")
         } else {
-            tone_chip("Custom", sem.primary)
+            tone_chip("Custom", crate::kit::PillTone::Accent)
         };
         let name_block = div()
             .w_full()
@@ -131,7 +131,7 @@ impl InstanceRolesPage {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight(500.))
-                    .text_color(sem.text_primary),
+                    .text_color(sem.role.text),
             )
             .child(chip);
         let (shown, more) = actions_preview(&role.actions, 3);
@@ -139,17 +139,19 @@ impl InstanceRolesPage {
             .flex()
             .flex_wrap()
             .gap(px(4.))
-            .children(shown.into_iter().map(Chip::new))
+            .children(shown.into_iter().map(Pill::new))
             .when(more > 0, |chips| {
-                chips.child(Chip::new(format!("+{more} more")))
+                chips.child(Pill::new(format!("+{more} more")))
             })
             .when(role.actions.is_empty(), |chips| {
-                chips.child(text(Variant::Caption, "No permissions").text_color(sem.text_secondary))
+                chips.child(
+                    text(Variant::Caption, "No permissions").text_color(sem.role.text_secondary),
+                )
             });
         let count = text(Variant::Caption, permissions_count(role.actions.len()))
             .whitespace_nowrap()
             .flex_shrink_0()
-            .text_color(sem.text_secondary);
+            .text_color(sem.role.text_secondary);
         let (users_id, edit_id, delete_id) = (id.clone(), id.clone(), id.clone());
         let delete_button: AnyElement = if deleting {
             div()
@@ -163,7 +165,7 @@ impl InstanceRolesPage {
                 .justify_center()
                 .child(
                     Spinner::new(SharedString::from(format!("admin-role-deleting-spin-{id}")))
-                        .size(18.),
+                        .size(crate::kit::IconSize::Md),
                 )
                 .into_any_element()
         } else {

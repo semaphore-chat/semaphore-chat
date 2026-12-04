@@ -230,9 +230,9 @@ impl Render for UpdateBanner {
             .max_w_full()
             .p(px(12.))
             .rounded(px(8.))
-            .bg(sem.paper)
+            .bg(sem.role.surface)
             .border_1()
-            .border_color(sem.paper_border)
+            .border_color(sem.role.hairline)
             .shadow_lg()
             .flex()
             .flex_col()
@@ -255,7 +255,7 @@ impl Render for UpdateBanner {
                         Variant::Caption,
                         "The app will restart to apply the update.",
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 );
             }
             UpdateStatus::Ready {
@@ -265,7 +265,7 @@ impl Render for UpdateBanner {
                 card = card
                     .child(
                         text(Variant::Caption, "Install it with your package manager:")
-                            .text_color(sem.text_secondary),
+                            .text_color(sem.role.text_secondary),
                     )
                     .child(
                         div()
@@ -276,11 +276,11 @@ impl Render for UpdateBanner {
                             .w_full()
                             .p(px(8.))
                             .rounded(px(4.))
-                            .bg(sem.background_default)
+                            .bg(sem.role.ground)
                             .child(
                                 text(Variant::Body2, command.clone())
                                     .font_family("monospace")
-                                    .text_color(sem.text_primary),
+                                    .text_color(sem.role.text),
                             ),
                     );
             }

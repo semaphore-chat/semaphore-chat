@@ -144,56 +144,6 @@ fn sem_holds_the_derived_roles() {
     }
 }
 
-#[test]
-fn the_old_names_map_onto_the_roles() {
-    // The table in native/docs/theme.md, after the web's createLoungeTheme.
-    let sem = Sem::new(ThemeInput::new(
-        Token(0x3b82f6ff),
-        Mode::Light,
-        Intensity::Balanced,
-    ));
-    let r = sem.role;
-    let pairs = [
-        ("background_default", sem.background_default, r.ground),
-        ("paper", sem.paper, r.surface),
-        ("divider", sem.divider, r.hairline),
-        ("paper_border", sem.paper_border, r.hairline),
-        ("input_border", sem.input_border, r.hairline),
-        ("input_border_focused", sem.input_border_focused, r.focus),
-        ("text_primary", sem.text_primary, r.text),
-        ("text_secondary", sem.text_secondary, r.text_secondary),
-        ("text_disabled", sem.text_disabled, r.text_dim),
-        ("primary", sem.primary, r.accent),
-        ("primary_contrast", sem.primary_contrast, r.on_accent),
-        ("link", sem.link, r.accent_text),
-        ("tab_selected", sem.tab_selected, r.accent_text),
-        ("error", sem.error, r.danger),
-        ("negative", sem.negative, r.danger),
-        ("warning", sem.warning, r.warning),
-        ("success", sem.success, r.positive),
-        ("positive", sem.positive, r.positive),
-        ("chip_bg", sem.chip_bg, r.fill),
-        ("chip_text", sem.chip_text, r.text),
-        ("app_bar_text", sem.app_bar_text, r.text),
-    ];
-    for (name, old, role) in pairs {
-        assert_eq!(old, role, "{name}");
-    }
-    assert_eq!(sem.contained, Paint::Solid(r.accent));
-    assert_eq!(sem.body, Paint::Solid(r.ground));
-    assert_eq!(sem.drawer, Paint::Solid(r.surface));
-    assert_eq!(sem.app_bar, Paint::Solid(r.surface));
-    assert_eq!(
-        sem.list_selected,
-        hsla_of(alpha(sem.roles.accent, STATE_HOVER_ON_FILL))
-    );
-    assert_eq!(sem.palette.error_contrast_text, sem.roles.on_danger);
-    assert_eq!(sem.palette.background_paper, sem.roles.surface);
-    assert_eq!(sem.palette.warning_contrast_text, sem.roles.surface);
-    let dark = Sem::new(ThemeInput::default());
-    assert_eq!(dark.palette.warning_contrast_text, dark.roles.ground);
-}
-
 /// `colour` composited over `under`, for a translucent tint.
 fn over(colour: Hsla, under: Token) -> Token {
     let token = token_of(colour);
@@ -202,10 +152,10 @@ fn over(colour: Hsla, under: Token) -> Token {
 }
 
 #[test]
-fn text_on_the_old_names_stays_readable_for_every_base() {
+fn text_on_the_roles_stays_readable_for_every_base() {
     for input in every_input() {
         let sem = Sem::new(input);
-        let p = sem.palette;
+        let r = sem.role;
         let check = |what: &str, text: Token, on: Token, target: f32| {
             let ratio = contrast_ratio(text, on);
             assert!(
@@ -220,39 +170,60 @@ fn text_on_the_old_names_stays_readable_for_every_base() {
         for under in [surface, ground] {
             check(
                 "text on a selected row",
-                t(sem.text_primary),
-                over(sem.list_selected, under),
+                t(sem.role.text),
+                over(
+                    sem.role
+                        .accent
+                        .opacity(semaphore_design::lounge::STATE_HOVER_ON_FILL),
+                    under,
+                ),
                 4.5,
             );
             check(
                 "text on a hovered selected row",
-                t(sem.text_primary),
-                over(sem.list_selected_hover, under),
+                t(sem.role.text),
+                over(
+                    sem.role
+                        .accent
+                        .opacity(semaphore_design::lounge::STATE_PRESSED_ON_FILL),
+                    under,
+                ),
                 4.5,
             );
             check(
                 "text on a hovered row",
-                t(sem.text_primary),
-                over(sem.list_hover, under),
+                t(sem.role.text),
+                over(
+                    sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+                    under,
+                ),
                 4.5,
             );
             check(
                 "secondary text on a hovered row",
-                t(sem.text_secondary),
-                over(sem.action_hover, under),
+                t(sem.role.text_secondary),
+                over(
+                    sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+                    under,
+                ),
                 4.5,
             );
             check(
-                "text on overlay_heavy",
-                t(sem.text_primary),
-                over(sem.overlay_heavy, under),
+                "text on a hovered fill",
+                t(sem.role.text),
+                over(
+                    sem.role
+                        .text
+                        .opacity(semaphore_design::lounge::STATE_HOVER_ON_FILL),
+                    under,
+                ),
                 4.5,
             );
         }
         check(
             "label on the accent button",
-            t(sem.primary_contrast),
-            t(sem.contained.color()),
+            t(r.on_accent),
+            t(r.accent),
             4.5,
         );
         // The kit's hover (text mixed into the accent at `state.hoverOnFill`, as the web's
@@ -260,36 +231,35 @@ fn text_on_the_old_names_stays_readable_for_every_base() {
         // The resting label is held to 4.5:1 above; the hover to large-text contrast.
         check(
             "label on the hovered accent button",
-            t(sem.primary_contrast),
-            t(sem.contained_hover.color()),
+            t(r.on_accent),
+            t(hsla_of(blend(
+                sem.roles.text,
+                sem.roles.accent,
+                STATE_HOVER_ON_FILL,
+            ))),
             3.0,
         );
-        check("chip text", t(sem.chip_text), t(sem.chip_bg), 4.5);
+        check("chip text", t(r.text), t(r.fill), 4.5);
         check(
             "chip text, hovered",
-            t(sem.chip_text),
-            t(sem.chip_hover),
+            t(r.text),
+            t(hsla_of(blend(
+                sem.roles.text,
+                sem.roles.fill,
+                STATE_HOVER_ON_FILL,
+            ))),
             4.5,
         );
-        check(
-            "snackbar text",
-            t(sem.snackbar_text),
-            t(sem.snackbar_bg),
-            4.5,
-        );
+        check("toast text", t(r.text), t(r.fill), 4.5);
         // What `Tip`, the player's card tip and the reaction tooltip draw.
-        check("tooltip text", t(sem.tooltip_text), t(sem.tooltip_bg), 4.5);
-        check("on error", p.error_contrast_text, p.error_main, 4.5);
-        check("on warning", p.warning_contrast_text, p.warning_main, 4.5);
-        check("on success", p.success_contrast_text, p.success_main, 4.5);
-        check(
-            "on secondary",
-            p.secondary_contrast_text,
-            p.secondary_main,
-            4.5,
-        );
-        check("on info", p.info_contrast_text, sem.roles.accent, 4.5);
-        check("primary_light on paper", p.primary_light, surface, 4.5);
+        check("tooltip text", t(r.ground), t(r.text), 4.5);
+        check("on error", sem.roles.on_danger, sem.roles.danger, 4.5);
+        let on_status = if sem.is_dark { r.ground } else { r.surface };
+        check("on warning", t(on_status), t(r.warning), 4.5);
+        check("on success", t(on_status), t(r.positive), 4.5);
+        check("on secondary", t(r.on_accent), t(r.accent), 4.5);
+        check("on info", t(r.on_accent), sem.roles.accent, 4.5);
+        check("accent text on paper", t(r.accent_text), surface, 4.5);
     }
 }
 
@@ -377,7 +347,7 @@ fn a_window_appearance_maps_to_a_mode() {
 
 #[test]
 fn every_preset_draws_its_on_colours_readably() {
-    // Each pairing a kit piece or an old screen draws on a role, for every colour the Appearance
+    // Each pairing a kit piece draws on a role, for every colour the Appearance
     // tab offers, in both modes and all intensities: 4.5:1 for text, 3:1 for icons.
     for (base, name) in crate::settings::base_presets() {
         let packed = Token(
@@ -386,7 +356,8 @@ fn every_preset_draws_its_on_colours_readably() {
         for mode in Mode::ALL {
             for intensity in Intensity::ALL {
                 let sem = Sem::new(ThemeInput::new(packed, mode, intensity));
-                let p = sem.palette;
+                let r = sem.role;
+                let on_status = if sem.is_dark { r.ground } else { r.surface };
                 let t = token_of;
                 let check = |what: &str, ink: Token, on: Token, target: f32| {
                     let ratio = contrast_ratio(ink, on);
@@ -398,59 +369,73 @@ fn every_preset_draws_its_on_colours_readably() {
                 // Text.
                 check(
                     "pinned-count digit on the accent",
-                    t(sem.primary_contrast),
-                    t(sem.primary),
+                    t(sem.role.on_accent),
+                    t(sem.role.accent),
                     4.5,
                 );
-                check(
-                    "error count on danger",
-                    p.error_contrast_text,
-                    p.error_main,
-                    4.5,
-                );
+                check("error count on danger", t(r.on_danger), t(r.danger), 4.5);
                 check(
                     "avatar initials on fill",
                     t(sem.role.text),
                     t(sem.role.fill),
                     4.5,
                 );
-                check("tooltip text", t(sem.tooltip_text), t(sem.tooltip_bg), 4.5);
+                check("tooltip text", t(sem.role.ground), t(sem.role.text), 4.5);
                 for (surface, on) in [("surface", sem.roles.surface), ("ground", sem.roles.ground)]
                 {
-                    check(&format!("accent text on {surface}"), t(sem.link), on, 4.5);
+                    check(
+                        &format!("accent text on {surface}"),
+                        t(sem.role.accent_text),
+                        on,
+                        4.5,
+                    );
                     check(
                         &format!("accent text on a selected row on {surface}"),
-                        t(sem.link),
-                        over(sem.list_selected, on),
+                        t(sem.role.accent_text),
+                        over(
+                            sem.role
+                                .accent
+                                .opacity(semaphore_design::lounge::STATE_HOVER_ON_FILL),
+                            on,
+                        ),
                         4.5,
                     );
                 }
                 // Icons.
-                check(
-                    "muted icon on danger",
-                    p.error_contrast_text,
-                    p.error_main,
-                    3.0,
-                );
-                check(
-                    "voice icon on positive",
-                    p.success_contrast_text,
-                    p.success_main,
-                    3.0,
-                );
+                check("muted icon on danger", t(r.on_danger), t(r.danger), 3.0);
+                check("voice icon on positive", t(on_status), t(r.positive), 3.0);
                 check(
                     "unread kind icon on the accent",
-                    t(sem.primary_contrast),
-                    t(sem.primary),
+                    t(sem.role.on_accent),
+                    t(sem.role.accent),
                     3.0,
                 );
                 check(
                     "read kind icon on fill",
-                    t(sem.text_secondary),
-                    t(sem.chip_bg),
+                    t(sem.role.text_secondary),
+                    t(sem.role.fill),
                     3.0,
                 );
             }
         }
     }
+}
+
+#[gpui_kit::test]
+fn warning_and_success_text_sit_on_the_ground_in_dark_and_the_surface_in_light(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for input in every_input() {
+        let sem = Sem::new(input);
+        let mut theme = Theme::default();
+        map_onto_kit(&sem, &mut theme);
+        let want = if input.mode == Mode::Dark {
+            sem.role.ground
+        } else {
+            sem.role.surface
+        };
+        assert_eq!(theme.colors.warning_foreground, want, "{}", input.name());
+        assert_eq!(theme.colors.success_foreground, want, "{}", input.name());
+    }
+    let _ = cx;
 }

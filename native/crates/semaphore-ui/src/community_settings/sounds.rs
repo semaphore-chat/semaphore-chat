@@ -264,12 +264,12 @@ impl SoundboardTab {
                                             .min_w_0()
                                             .max_w(px(240.))
                                             .truncate()
-                                            .text_color(sem.text_secondary),
+                                            .text_color(sem.role.text_secondary),
                                     ),
                             )
                             .child(
                                 text(Variant::Caption, "MP3, WAV, OGG, WebM, or AAC. Max 1MB.")
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             )
                             .children(self.file_error.clone().map(|message| {
                                 div().id("sound-file-error").child(field_error(message, cx))
@@ -344,8 +344,10 @@ impl SoundboardTab {
                             .filter(|e| !e.is_empty())
                         {
                             Some(emoji) => text(Variant::H6, emoji.to_owned()).into_any_element(),
-                            None => design_icon(DesignIcon::MusicNote, ICON_LG, sem.text_secondary)
-                                .into_any_element(),
+                            None => {
+                                design_icon(DesignIcon::MusicNote, ICON_LG, sem.role.text_secondary)
+                                    .into_any_element()
+                            }
                         };
                         settings_row(
                             SharedString::from(format!("sound-{}", sound.id)),
@@ -366,7 +368,7 @@ impl SoundboardTab {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_color(sem.text_primary),
+                                .text_color(sem.role.text),
                         )
                         .child(action_icon(
                             format!("sound-preview-{}", sound.id),

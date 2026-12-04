@@ -30,7 +30,7 @@ impl Render for PrivacySettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(2.))
-                .child(Skeleton::sized(
+                .child(Skeleton::block(
                     ("privacy-skeleton", 0usize),
                     relative(1.),
                     64.,
@@ -56,7 +56,7 @@ impl Render for PrivacySettings {
                     view.update(cx, |_, cx| cx.emit(PrivacyEvent::SetLoadRemoteContent(on)))
                         .ok();
                 });
-                let secondary = cx.sem().text_secondary;
+                let secondary = cx.sem().role.text_secondary;
                 let local_only = (!self.view.synced).then(|| {
                     div().id("privacy-local-only").test_support().child(
                         text(Variant::Caption, REMOTE_CONTENT_LOCAL_ONLY).text_color(secondary),

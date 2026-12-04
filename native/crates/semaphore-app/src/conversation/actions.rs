@@ -14,7 +14,7 @@ use semaphore_ui::composer::{
 };
 use semaphore_ui::emoji::{EmojiPick, EmojiPicker, EmojiPickerEvent};
 use semaphore_ui::kit::LiveElement;
-use semaphore_ui::kit::{Button, Snackbar};
+use semaphore_ui::kit::Toast;
 use semaphore_ui::messages::MessageListEvent;
 use semaphore_ui::theme::SemTheme as _;
 use std::time::{Duration, Instant};
@@ -135,18 +135,18 @@ impl ConversationPane {
                 .px(px(16.))
                 .pb(px(8.))
                 .child(
-                    Snackbar::new(notice).action(
-                        Button::new("pane-notice-dismiss", "Dismiss")
-                            .text()
-                            .on_click(move |_, _, cx| {
-                                dismiss
-                                    .update(cx, |pane, cx| {
-                                        pane.notice = None;
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            }),
-                    ),
+                    // The wrapper above announces it, so the toast stays quiet; its dismiss button
+                    // is `pane-notice-dismiss`.
+                    Toast::new("pane-notice", notice)
+                        .announce(false)
+                        .on_close(move |_, cx| {
+                            dismiss
+                                .update(cx, |pane, cx| {
+                                    pane.notice = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
                 )
                 .into_any_element(),
         )
@@ -687,9 +687,9 @@ impl ConversationPane {
                             // The web popover's size; the picker fills what it's given.
                             .w(px(300.))
                             .h(px(400.))
-                            .bg(cx.sem().paper)
+                            .bg(cx.sem().role.surface)
                             .border_1()
-                            .border_color(cx.sem().divider)
+                            .border_color(cx.sem().role.hairline)
                             .occlude()
                             .rounded(px(4.))
                             .shadow_lg()

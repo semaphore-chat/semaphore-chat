@@ -3,7 +3,7 @@
 use super::header::{HeaderSize, banner, profile_skeleton, profile_text, ringed_avatar};
 use super::{FriendAction, ProfileActions, ProfileEvent, ProfileModal, ProfilePage};
 use crate::dms::names::user_name;
-use crate::kit::{Button, ButtonSize, Chip, Icon, IconButton, Paper, Variant, spacing, text};
+use crate::kit::{Button, ButtonSize, Icon, IconButton, Paper, Pill, Variant, spacing, text};
 use crate::panel::common::{error_block_lounge, is_phone};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::base;
@@ -91,7 +91,7 @@ fn other_actions<V: EventEmitter<ProfileEvent>>(
                 .test_support()
                 .flex()
                 .items_center()
-                .child(Chip::new("Friends"))
+                .child(Pill::new("Friends"))
                 .into_any_element(),
         ),
     }
@@ -148,7 +148,7 @@ impl Render for ProfileModal {
                 .child(
                     div()
                         .p(spacing(3.))
-                        .text_color(sem.error)
+                        .text_color(sem.role.danger)
                         .child(text(Variant::Body1, "User not found")),
                 )
                 .into_any_element(),
@@ -200,7 +200,7 @@ impl Render for ProfileModal {
                                         &name,
                                         profile.user.avatar_file_id.as_deref(),
                                         self.images.0.clone(),
-                                        avatar,
+                                        size.avatar_size(),
                                         cx,
                                     )),
                             )
@@ -251,7 +251,7 @@ impl Render for ProfileModal {
             .justify_center()
             .p(spacing(2.))
             .font_family(FONT_FAMILY)
-            .text_color(sem.text_primary)
+            .text_color(sem.role.text)
             .child(card);
         let view = cx.weak_entity();
         base::Dialog::new(cx)
@@ -324,15 +324,15 @@ impl Render for ProfilePage {
                 .child(
                     Icon::lounge(LoungeIcon::User)
                         .size(ICON_XL)
-                        .color(sem.text_disabled),
+                        .color(sem.role.text_dim),
                 )
-                .child(text(Variant::H6, "User not found").text_color(sem.text_primary))
+                .child(text(Variant::H6, "User not found").text_color(sem.role.text))
                 .child(
                     text(
                         Variant::Body2,
                         "This account doesn't exist, or was removed.",
                     )
-                    .text_color(sem.text_secondary),
+                    .text_color(sem.role.text_secondary),
                 )
                 .into_any_element(),
             Shown::Ready(profile) => {
@@ -359,7 +359,7 @@ impl Render for ProfilePage {
                                     &name,
                                     profile.user.avatar_file_id.as_deref(),
                                     self.images.0.clone(),
-                                    avatar,
+                                    size.avatar_size(),
                                     cx,
                                 )),
                         )
@@ -375,7 +375,7 @@ impl Render for ProfilePage {
                                 &name,
                                 profile.user.avatar_file_id.as_deref(),
                                 self.images.0.clone(),
-                                avatar,
+                                size.avatar_size(),
                                 cx,
                             ),
                         ))

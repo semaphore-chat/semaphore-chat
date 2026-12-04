@@ -338,10 +338,10 @@ impl GifPicker {
         let sem = cx.sem();
         let focused = self.field.read(cx).focus_handle(cx).is_focused(window);
         let (fill, primary, disabled, secondary) = (
-            sem.action_hover,
-            sem.primary,
-            sem.text_disabled,
-            sem.text_secondary,
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.accent,
+            sem.role.text_dim,
+            sem.role.text_secondary,
         );
         div()
             .id("gif-search")
@@ -398,7 +398,7 @@ impl GifPicker {
     ) -> impl IntoElement + use<> {
         let sem = cx.sem();
         let (divider, secondary, primary_text) =
-            (sem.divider, sem.text_secondary, sem.text_primary);
+            (sem.role.hairline, sem.role.text_secondary, sem.role.text);
         let searching = !self.view.needs_permission;
         div()
             .flex_shrink_0()
@@ -448,7 +448,11 @@ impl GifPicker {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sem = cx.sem();
-        let (placeholder, primary, disabled) = (sem.action_hover, sem.primary, sem.text_disabled);
+        let (placeholder, primary, disabled) = (
+            sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER),
+            sem.role.accent,
+            sem.role.text_dim,
+        );
         let ratio = if gif.width > 0 && gif.height > 0 {
             gif.width as f32 / gif.height as f32
         } else {
@@ -503,7 +507,7 @@ impl GifPicker {
     fn notice(&self, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem();
         let (primary, secondary, disabled) =
-            (sem.text_primary, sem.text_secondary, sem.text_disabled);
+            (sem.role.text, sem.role.text_secondary, sem.role.text_dim);
         div()
             .id("gif-permission")
             .test_support()
@@ -560,7 +564,7 @@ impl GifPicker {
             .items_center()
             .justify_center()
             .py(spacing(4.))
-            .child(Spinner::new("gif-loading-spinner").size(28.))
+            .child(Spinner::new("gif-loading-spinner").size(crate::kit::IconSize::Xl))
             .into_any_element()
     }
 
@@ -590,7 +594,7 @@ impl GifPicker {
     }
 
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let disabled = cx.sem().text_disabled;
+        let disabled = cx.sem().role.text_dim;
         div()
             .id("gif-empty")
             .test_support()
@@ -683,7 +687,8 @@ impl Render for GifPicker {
         let header = self.header(touch, window, cx);
         let body = self.body(window, cx);
         let sem = cx.sem();
-        let (paper, divider, secondary) = (sem.paper, sem.divider, sem.text_secondary);
+        let (paper, divider, secondary) =
+            (sem.role.surface, sem.role.hairline, sem.role.text_secondary);
         div()
             .id("gif-picker")
             .test_support()
@@ -720,7 +725,7 @@ impl Render for GifPicker {
                         |next| {
                             next.child(if self.view.loading_more {
                                 Spinner::new("gif-more-spinner")
-                                    .size(20.)
+                                    .size(crate::kit::IconSize::Lg)
                                     .into_any_element()
                             } else {
                                 Button::new("gif-more", "Load more")

@@ -175,8 +175,8 @@ impl InvitesTab {
         let sem = cx.sem().clone();
         let status = invite_status(invite, now);
         let chip = match status {
-            InviteStatus::Active => tone_chip(status.label(), sem.success),
-            _ => tone_chip(status.label(), sem.error),
+            InviteStatus::Active => tone_chip(status.label(), crate::kit::PillTone::Positive),
+            _ => tone_chip(status.label(), crate::kit::PillTone::Danger),
         };
         let code = invite.code.clone();
         let copy_code = code.clone();
@@ -199,7 +199,7 @@ impl InvitesTab {
             format!("Invite {code}"),
             cx,
         )
-        .child(design_icon(DesignIcon::Link, 20., sem.text_secondary))
+        .child(design_icon(DesignIcon::Link, 20., sem.role.text_secondary))
         .child(
             div()
                 .flex_1()
@@ -217,7 +217,8 @@ impl InvitesTab {
                         .child(chip),
                 )
                 .child(
-                    text(Variant::Caption, details.join(" \u{b7} ")).text_color(sem.text_secondary),
+                    text(Variant::Caption, details.join(" \u{b7} "))
+                        .text_color(sem.role.text_secondary),
                 ),
         )
         .child(action_icon(
@@ -313,7 +314,7 @@ impl InvitesTab {
                             Variant::Body2,
                             "Anyone with the link can join this community.",
                         )
-                        .text_color(sem.text_secondary),
+                        .text_color(sem.role.text_secondary),
                     )
                     .child(uses)
                     .child(
@@ -323,10 +324,12 @@ impl InvitesTab {
                             .gap(spacing(1.))
                             .child(
                                 text(Variant::Caption, "Expires after")
-                                    .text_color(sem.text_secondary),
+                                    .text_color(sem.role.text_secondary),
                             )
                             .child(presets)
-                            .child(text(Variant::Caption, expires).text_color(sem.text_secondary)),
+                            .child(
+                                text(Variant::Caption, expires).text_color(sem.role.text_secondary),
+                            ),
                     ),
             )
             .action(

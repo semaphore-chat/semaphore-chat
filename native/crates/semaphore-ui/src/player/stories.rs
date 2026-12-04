@@ -64,7 +64,7 @@ impl Render for PlayerFrame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(cx.sem().background_default)
+            .bg(cx.sem().role.ground)
             .p(px(16.))
             .flex()
             .flex_col()
@@ -215,10 +215,10 @@ fn message(
                         .flex()
                         .items_baseline()
                         .gap(px(8.))
-                        .child(text(Variant::Subtitle2, name).text_color(sem.text_primary))
-                        .child(text(Variant::Caption, time).text_color(sem.text_secondary)),
+                        .child(text(Variant::Subtitle2, name).text_color(sem.role.text))
+                        .child(text(Variant::Caption, time).text_color(sem.role.text_secondary)),
                 )
-                .child(text(Variant::MessageBody, body).text_color(sem.text_primary))
+                .child(text(Variant::MessageBody, body).text_color(sem.role.text))
                 .child(div().mt(px(4.)).child(attachment)),
         )
 }
@@ -228,7 +228,7 @@ impl Render for Conversation {
         let sem = cx.sem();
         div()
             .size_full()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .flex()
             .flex_col()
             .child(
@@ -236,8 +236,8 @@ impl Render for Conversation {
                     .px(px(16.))
                     .py(px(12.))
                     .border_b_1()
-                    .border_color(sem.divider)
-                    .child(text(Variant::H6, "# launch").text_color(sem.text_primary)),
+                    .border_color(sem.role.hairline)
+                    .child(text(Variant::H6, "# launch").text_color(sem.role.text)),
             )
             .child(
                 div()

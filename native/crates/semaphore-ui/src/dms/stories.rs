@@ -199,24 +199,24 @@ impl Render for SidebarFrame {
         if f32::from(window.viewport_size().width) < PHONE {
             return div()
                 .size_full()
-                .bg(sem.paper)
+                .bg(sem.role.surface)
                 .child(self.view.clone())
                 .into_any_element();
         }
         div()
             .size_full()
             .flex()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .child(
                 div()
                     .w(px(CHANNEL_SIDEBAR_WIDTH))
                     .flex_shrink_0()
                     .h_full()
                     .border_r_1()
-                    .border_color(sem.divider)
+                    .border_color(sem.role.hairline)
                     .child(self.view.clone()),
             )
-            .child(stand_in("Conversation", sem.text_disabled))
+            .child(stand_in("Conversation", sem.role.text_dim))
             .into_any_element()
     }
 }
@@ -248,8 +248,8 @@ impl Render for DialogFrame {
         div()
             .size_full()
             .relative()
-            .bg(sem.background_default)
-            .child(stand_in("Page", sem.text_disabled).size_full())
+            .bg(sem.role.ground)
+            .child(stand_in("Page", sem.role.text_dim).size_full())
             .child(self.dialog.clone())
     }
 }
@@ -311,9 +311,9 @@ impl Render for HeaderFrame {
             .size_full()
             .flex()
             .flex_col()
-            .bg(sem.background_default)
+            .bg(sem.role.ground)
             .child(self.header.clone())
-            .child(stand_in("Messages", sem.text_disabled))
+            .child(stand_in("Messages", sem.role.text_dim))
     }
 }
 
@@ -426,7 +426,7 @@ fn in_shell(env: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -
                         .flex()
                         .flex_col()
                         .child(content_header.clone())
-                        .child(stand_in("Messages", sem.text_disabled))
+                        .child(stand_in("Messages", sem.role.text_dim))
                         .into_any_element()
                 },
             )),

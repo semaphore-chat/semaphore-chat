@@ -205,7 +205,7 @@ impl Render for LibraryFrame {
             .id("library-frame")
             .size_full()
             .overflow_y_scroll()
-            .bg(cx.sem().background_default)
+            .bg(cx.sem().role.ground)
             .p(px(16.))
             .child(self.library.clone())
     }
