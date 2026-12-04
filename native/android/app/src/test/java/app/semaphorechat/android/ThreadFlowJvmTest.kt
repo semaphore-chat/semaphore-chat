@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelRow
+import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
@@ -142,6 +143,9 @@ class ThreadFlowJvmTest {
         try {
             runBlocking { core.signIn(url, "me", "pw") }
             until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            // The fake server's events reach only sockets already open: one sent before core's has
+            // joined is lost, so nothing here drives one before then.
+            until("the socket") { core.connection() == ConnectionState.CONNECTED }
             val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
             model.openCommunity(community.id)
             val channels = store.watch(community.id)
@@ -294,7 +298,9 @@ class ThreadFlowJvmTest {
         try {
             val core = host.core()
             runBlocking { core.signIn(server!!, "me", "pw") }
-            until("the signed-in session") { core.session() is SessionState.SignedIn }
+            // The fake server's userTimedOut reaches only sockets already open: one sent before core's
+            // has joined is lost, and the timeout never shows.
+            until("sign-in and the socket") { core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED }
             until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.name == "general" } } }
             val community = core.communities().first { c -> core.channels(c.id).any { it.name == "general" } }
             val general = core.channels(community.id).first { it.name == "general" }
@@ -369,6 +375,9 @@ class ThreadFlowJvmTest {
             val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            // The fake server's events reach only sockets already open: one sent before core's has
+            // joined is lost, so nothing here drives one before then.
+            until("the socket") { core.connection() == ConnectionState.CONNECTED }
             val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
             model.openCommunity(community.id)
             val channels = store.watch(community.id)
@@ -438,6 +447,9 @@ class ThreadFlowJvmTest {
             val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            // The fake server's events reach only sockets already open: one sent before core's has
+            // joined is lost, so nothing here drives one before then.
+            until("the socket") { core.connection() == ConnectionState.CONNECTED }
             val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
             val channels = store.watch(community.id)
             until("the community's channels") { channels.value is Load.Ready }

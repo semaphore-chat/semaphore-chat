@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -108,7 +109,14 @@ fun ComposerField(
     /** Send's picture and spoken name: a checkmark and "Save edit" while an edit is open. */
     sendIcon: ImageVector = Icons.Send,
     sendLabel: String = ComposerText.SEND,
+    /**
+     * After each composition, the [value] the field now edits. Until then, a command from the
+     * keyboard is applied to the value from before (the text field takes in a new value only when
+     * it recomposes), so a caller that cleared the field can tell such a late command from typing.
+     */
+    onShown: ((TextFieldValue) -> Unit)? = null,
 ) {
+    if (onShown != null) SideEffect { onShown(value) }
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()

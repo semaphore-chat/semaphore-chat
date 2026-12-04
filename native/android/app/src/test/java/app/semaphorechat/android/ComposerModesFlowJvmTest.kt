@@ -162,6 +162,15 @@ class ComposerModesFlowJvmTest {
             composer.send()
             assertEquals("the bar closes with the field", ComposerMode.Normal, mode())
             assertEquals("", composer.draft.text)
+            // A command the keyboard made to the field before Send cleared it (here it marks the last
+            // word), arriving before the field has drawn the cleared value, carries the old text: the
+            // sent words don't come back. Once the field shows the cleared value, they may be typed again.
+            composer.onDraftChange(TextFieldValue("my answer", TextRange(9), TextRange(3, 9)))
+            assertEquals("the sent words stay out of the field", "", composer.draft.text)
+            composer.fieldShows(composer.draft)
+            composer.onDraftChange(TextFieldValue("my answer", TextRange(9)))
+            assertEquals("my answer", composer.draft.text)
+            composer.onDraftChange(TextFieldValue())
             fun answer() = chat.state.value.messages.lastOrNull { words(it) == "my answer" && it.state == MessageState.Sent }
             until("the reply confirmed with its quote") { answer()?.replyTo?.text?.startsWith("Reply to this") == true }
 
@@ -201,6 +210,9 @@ class ComposerModesFlowJvmTest {
             assertTrue("the reply came back", mode() is ComposerMode.Replying)
             assertEquals("kept draft", composer.draft.text)
             assertEquals("the file came back", listOf("notes.txt"), composer.state.value.files.map { it.name })
+            // The keyboard's late command on the edit's words doesn't replace the draft that came back.
+            composer.onDraftChange(TextFieldValue(sentText, TextRange(sentText.length)))
+            assertEquals("kept draft", composer.draft.text)
             now += SAVE_QUIET_MS
 
             // A blank edit can't be saved.
