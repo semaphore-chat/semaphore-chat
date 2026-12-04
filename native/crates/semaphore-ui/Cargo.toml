@@ -27,6 +27,7 @@ libc = "0.2"
 proptest.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 semaphore-core = { workspace = true, features = ["fixtures"] }
+sha2 = "0.10"
 
 [features]
 # The story registry and scenario fixtures. The app never turns this on.

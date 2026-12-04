@@ -1,11 +1,15 @@
-The design system's fonts, as the web kit bundles them (frontend/src/kit/fonts.ts):
-Figtree 400, 400 italic, 500 and 600, and Bricolage Grotesque 600 and 700, from
-@fontsource/figtree 5.3.0 and @fontsource/bricolage-grotesque 5.3.0.
+The design system's fonts at the weights the text styles use: Figtree 400, 400 italic, 500 and
+600, and Bricolage Grotesque 600 and 700 (optical size 14, width 100, as on the web and Android).
 
-Each file merges the Unicode subsets the web bundles for that face (Figtree: latin and
-latin-ext; Bricolage Grotesque: latin, latin-ext and vietnamese) into one TTF, because GPUI
-takes TTF, with the family name set so GPUI finds it. Text in any other script falls back to
-the system's fonts. Built by native/tools/fonts/build_fonts.py (fonttools 4.60.1, run once in
-a throwaway python:3.13-slim container; the files are committed).
+They are static instances cut from the shared variable fonts in design/fonts by
+native/scripts/gen-fonts.sh (native/tools/fonts/instance_fonts.py, fonttools 4.60.1 in a pinned
+python:3.13-slim container; the files are committed). GPUI's text system draws a variable font at
+its default instance only, so the desktop client cannot load design/fonts directly. Each file
+carries the family name GPUI looks fonts up by. Text in a script these faces lack falls back to the
+system's fonts.
+
+SOURCES records the SHA-256 of every input and output; semaphore-ui's theme tests fail when
+design/fonts changes and these files were not cut again. `gen-fonts.sh --check` re-cuts them and
+compares byte for byte.
 
 SIL Open Font License 1.1: see LICENSE.

@@ -25,8 +25,11 @@ pub const FONT_FAMILY: &str = semaphore_design::lounge::FONT_BODY;
 /// The heading font (`font.heading`), for titles and names in converted screens.
 pub const HEADING_FONT_FAMILY: &str = semaphore_design::lounge::FONT_HEADING;
 
-/// The faces the web kit bundles (`frontend/src/kit/fonts.ts`); see `assets/fonts/README`.
-const FONTS: [&[u8]; 6] = [
+/// The design system's faces at the weights the text styles use (Figtree 400, 400 italic, 500,
+/// 600; Bricolage Grotesque 600, 700), as static files cut from `design/fonts` by
+/// `native/scripts/gen-fonts.sh`: GPUI draws a variable font at its default instance only. See
+/// `assets/fonts/README`. Public for rig-shot's test that each weight draws as itself.
+pub const FONTS: [&[u8]; 6] = [
     include_bytes!("../../assets/fonts/Figtree-400.ttf"),
     include_bytes!("../../assets/fonts/Figtree-400-italic.ttf"),
     include_bytes!("../../assets/fonts/Figtree-500.ttf"),
