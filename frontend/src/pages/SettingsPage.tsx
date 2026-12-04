@@ -143,8 +143,9 @@ export const PrivacySettings: React.FC = () => {
   );
 };
 
-const AppearanceSettings: React.FC = () => {
-  const { settings, setAccentColor, setIntensity, toggleMode } = useTheme();
+export const AppearanceSettings: React.FC = () => {
+  const { settings, newDesign, setNewDesign, setAccentColor, setIntensity, toggleMode } = useTheme();
+  const showNewDesign = !isElectron();
 
   const handleIntensityChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -224,7 +225,7 @@ const AppearanceSettings: React.FC = () => {
         </Box>
 
         {/* Theme Intensity */}
-        <Box>
+        <Box sx={{ mb: showNewDesign ? 3 : 0 }}>
           <Typography variant="subtitle2" gutterBottom>
             Theme Intensity
           </Typography>
@@ -252,6 +253,22 @@ const AppearanceSettings: React.FC = () => {
               : 'Bold, eye-catching accent colors throughout'}
           </Typography>
         </Box>
+
+        {/* New design opt-in (web only) */}
+        {showNewDesign && (
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>
+              Design
+            </Typography>
+            <FormControlLabel
+              control={<Switch checked={newDesign} onChange={(e) => setNewDesign(e.target.checked)} />}
+              label="New design"
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              Try the redesigned app. Synced to your account.
+            </Typography>
+          </Box>
+        )}
       </CardContent>
     </Card>
   );

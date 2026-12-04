@@ -83,6 +83,7 @@ export const TOP_CHROME_ORDER = {
 export const TOAST_PRIORITY = {
   UPDATE: 0,
   INSTALL: 10,
+  NEW_DESIGN: 20,
 } as const;
 
 /** Bottom safe-area inset, overridable via `--sc-safe-area-bottom`. */

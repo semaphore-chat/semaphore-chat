@@ -323,3 +323,13 @@ export function useTheme(): ThemeContextValue {
 export function useNewDesignSetting(): boolean {
   return useContext(ThemeContext)?.newDesign ?? false;
 }
+
+/**
+ * The "new design" setting and its setter, or null outside a ThemeProvider: for the classic shell's
+ * opt-in banner, which must never break a tree rendered without the app's theme (it just stays away).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useNewDesignSwitch(): { newDesign: boolean; setNewDesign: (newDesign: boolean) => void } | null {
+  const context = useContext(ThemeContext);
+  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign } : null;
+}

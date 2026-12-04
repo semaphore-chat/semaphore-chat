@@ -152,6 +152,7 @@
     "src/components/Onboarding/InstanceSetupStep.tsx",
     "src/components/Onboarding/OnboardingWizard.tsx",
     "src/components/Onboarding/WelcomeStep.tsx",
+    "src/components/PWA/NewDesignBanner.tsx",
     "src/components/PWA/OfflineBanner.tsx",
     "src/components/PWA/PWAInstallPrompt.tsx",
     "src/components/PWA/UpdateToast.tsx",
