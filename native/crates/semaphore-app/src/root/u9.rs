@@ -1,17 +1,16 @@
 //! WU: the remaining routes and small flows: the connect screen's "set it up in a browser", the
-//! register form's requirements, joining an invite with an existing account, the notifications
-//! page, `/friends`, `/profile`, `/community/create`, a channel's search route and its paging,
-//! a DM group's "Add people" and "Leave", the shortcut sheet and the web's global shortcuts.
+//! register form's requirements, joining an invite with an existing account, `/friends`,
+//! `/profile`, `/community/create`, a channel's search route and its paging, a DM group's "Add
+//! people" and "Leave", the shortcut sheet and the web's global shortcuts. (`/notifications` is
+//! the inbox's Mentions tab, B14.)
 //!
-//! - **Pages are per route.** `/notifications` and `/friends` build their screen when the route
-//!   opens and drop it when it leaves, so nothing here reads core while it isn't on screen. Each
-//!   is fed from core on its `ViewChanged`; the notification rows' actions are the centre's
-//!   (`AppRoot::run_notification_event`).
+//! - **Pages are per route.** `/friends` builds its screen when the route opens and drops it when
+//!   it leaves, so nothing here reads core while it isn't on screen; it is fed from core on its
+//!   `ViewChanged`.
 //! - **Routes that are somewhere else.** `/profile` is this user's profile page, `/community/create`
 //!   is Home with the form over it, and a channel's search route is that channel with its search
 //!   panel open (once the pane shows the channel, so the panel searches the right conversation).
-//!   `/friends` is its own page, as the web's `FriendsPage` is: the DM sidebar's Friends tab has
-//!   no public way in from here (`DmSidebar::set_tab` is, but the sidebar entity is the inbox's).
+//!   `/friends` is its own page, as the web's `FriendsPage` is.
 //! - **The connect notice and the register modes** are read from what the last probe said in core
 //!   (`Core::server_info`) and from `Core::register_requirements`, and applied to the auth screen
 //!   on each core event. Both setters are idempotent. The probe announces `ViewChanged
@@ -32,6 +31,7 @@ use super::AppRoot;
 use crate::conversation::EscapePane;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::cache::keys;
 use semaphore_core::model::{ChannelKind, DmRow, ErrorView, SessionState, ViewKey};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::auth::{InviteJoinState, InviteScreen};
@@ -43,7 +43,6 @@ use semaphore_ui::friends::{
 };
 use semaphore_ui::kit::{Alert, Button, Dialog, Paper, Severity, Speaker, spacing};
 use semaphore_ui::nav::Route;
-use semaphore_ui::notifications::page::{NotificationsPage, NotificationsPageEvent};
 use semaphore_ui::shortcuts::{ShortcutSheet, ShortcutSheetEvent};
 use semaphore_ui::theme::SemTheme as _;
 
@@ -104,7 +103,6 @@ enum Plan {
 /// WU's state: what it has on screen. Gone with the session.
 #[derive(Default)]
 pub struct U9Area {
-    notifications: Option<Page<NotificationsPage>>,
     friends: Option<Page<FriendsPanel>>,
     /// The friends page's "Add Friend".
     add_friend: Option<Page<AddFriendDialog>>,
@@ -143,9 +141,6 @@ impl AppRoot {
                 }
             }
             CoreEvent::ViewChanged {
-                view: ViewKey::Notifications,
-            } => self.u9_feed_notifications(cx),
-            CoreEvent::ViewChanged {
                 view: ViewKey::Friends,
             } => self.u9_feed_friends(cx),
             _ => {}
@@ -171,17 +166,21 @@ impl AppRoot {
             }
         }
         // A page lives while its route is open.
-        if u9_plan(route) != Plan::Notifications {
-            self.u9.notifications = None;
-        }
         if u9_plan(route) != Plan::Friends {
             self.u9.friends = None;
             self.u9.add_friend = None;
         }
         match u9_plan(route) {
             Plan::Ignore => {}
-            Plan::Notifications => self.u9_open_notifications(window, cx),
-            Plan::Friends => self.u9_open_friends(window, cx),
+            // B14: `/notifications` is the inbox's Mentions tab now, not a page of its own.
+            Plan::Notifications => {}
+            Plan::Friends => {
+                // As the old sidebar's Friends tab: requests come with no event, so read them.
+                if let Some(core) = self.core() {
+                    core.invalidate(&keys::op(keys::FRIENDS));
+                }
+                self.u9_open_friends(window, cx);
+            }
             Plan::OwnProfile => {
                 if let Some(me) = self.u9_me() {
                     self.shell_navigate(Route::Profile { user_id: me }, cx);
@@ -219,11 +218,6 @@ impl AppRoot {
     /// The route's content when it's WU's; `None` otherwise.
     pub(super) fn u9_content(&self, route: &Route, cx: &App) -> Option<AnyElement> {
         match route {
-            Route::Notifications => self
-                .u9
-                .notifications
-                .as_ref()
-                .map(|page| page.view.clone().into_any_element()),
             Route::Friends => self.u9.friends.as_ref().map(|page| {
                 // The web's page is the panel in a card, at `FRIENDS_LIST_MAX_WIDTH`.
                 div()
@@ -408,48 +402,6 @@ impl AppRoot {
             Route::DirectMessage { dm_group_id } => Some(dm_group_id),
             _ => None,
         }
-    }
-
-    // ---- `/notifications`. ----
-
-    fn u9_open_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.u9.notifications.is_none() {
-            let time = self.config.time;
-            let page = cx.new(|cx| {
-                let mut page = NotificationsPage::new(window, cx);
-                page.set_clock(time.now, cx);
-                page.set_time(time, cx);
-                page
-            });
-            let subscription = cx.subscribe_in(&page, window, Self::u9_on_notifications);
-            self.u9.notifications = Some(Page {
-                view: page,
-                _subscription: subscription,
-            });
-        }
-        self.u9_feed_notifications(cx);
-    }
-
-    fn u9_feed_notifications(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(page)) = (
-            self.core(),
-            self.u9.notifications.as_ref().map(|page| page.view.clone()),
-        ) else {
-            return;
-        };
-        let list = core.notifications();
-        page.update(cx, |page, cx| page.set_list(list, cx));
-    }
-
-    fn u9_on_notifications(
-        &mut self,
-        _: &Entity<NotificationsPage>,
-        event: &NotificationsPageEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let NotificationsPageEvent::Notification(event) = event;
-        self.run_notification_event(event, window, cx);
     }
 
     // ---- `/friends`. ----
@@ -871,7 +823,6 @@ impl AppRoot {
 
     /// Signing out: nothing of this session's stays here.
     fn u9_forget(&mut self, cx: &mut Context<Self>) {
-        self.u9.notifications = None;
         self.u9.friends = None;
         self.u9.add_friend = None;
         self.u9.add_people = None;

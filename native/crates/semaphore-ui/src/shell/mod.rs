@@ -62,6 +62,17 @@ pub type UpdateBannerSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElemen
 pub type RouteSidebarSlot =
     Rc<dyn Fn(&RouteSidebarProps, &mut Window, &mut App) -> Option<AnyElement>>;
 
+/// Draws the right content a route brings with it (a conversation's profile or members), and the
+/// label of its landmark. `None` leaves the right island to the members or the side panel.
+pub type RouteAsideSlot =
+    Rc<dyn Fn(&RouteAsideProps, &mut Window, &mut App) -> Option<(AnyElement, SharedString)>>;
+
+/// What the shell knows when asking for a route's right content.
+#[derive(Debug, Clone)]
+pub struct RouteAsideProps {
+    pub route: Route,
+}
+
 /// What the shell knows when asking for a route's sidebar.
 #[derive(Debug, Clone)]
 pub struct RouteSidebarProps {
@@ -118,6 +129,8 @@ pub enum ShellEvent {
     /// A voice room's Leave.
     LeaveVoice,
     OpenNotifications,
+    /// The dock's Inbox: open the inbox on its All tab (even when its route is already current).
+    OpenInbox,
     OpenAccountMenu,
     OpenCommunitySettings {
         community_id: String,
@@ -195,6 +208,7 @@ pub struct Shell {
     /// `ChatPane`): no drawer, and no channel header over it.
     pub(crate) side_panel_covers_centre: bool,
     pub(crate) route_sidebar: Option<RouteSidebarSlot>,
+    pub(crate) route_aside: Option<RouteAsideSlot>,
     /// The channel header's notification level control. Set by the owner.
     pub(crate) header_accessory: Option<AnyView>,
 }
@@ -241,6 +255,7 @@ impl Shell {
             side_panel: None,
             side_panel_covers_centre: false,
             route_sidebar: None,
+            route_aside: None,
             header_accessory: None,
         };
         shell.settle_route();
@@ -254,6 +269,12 @@ impl Shell {
 
     pub fn with_route_sidebar(mut self, slot: RouteSidebarSlot) -> Self {
         self.route_sidebar = Some(slot);
+        self
+    }
+
+    /// The right content a route brings with it (a conversation's profile or members).
+    pub fn with_route_aside(mut self, slot: RouteAsideSlot) -> Self {
+        self.route_aside = Some(slot);
         self
     }
 
@@ -274,6 +295,13 @@ impl Shell {
     /// `None` puts the plain button back (and nothing on a phone).
     pub fn set_header_accessory(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
         self.header_accessory = view;
+        cx.notify();
+    }
+
+    /// Shows or closes the right island (the members, or a conversation's profile) at every
+    /// width: a Sheet below wide, as its header button asks.
+    pub fn set_right_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.right_open = Some(open);
         cx.notify();
     }
 
@@ -729,6 +757,7 @@ fn open_from_menu(shell: &WeakEntity<Shell>, event: ShellEvent, cx: &mut App) {
 pub fn stories() -> Vec<crate::stories::Story> {
     let mut all = stories_impl::stories();
     all.extend(lounge::stories::stories());
+    all.extend(lounge::inbox::stories());
     all.extend(lounge::call::stories::stories());
     all
 }

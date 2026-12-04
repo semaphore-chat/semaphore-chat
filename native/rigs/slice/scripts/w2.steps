@@ -118,7 +118,7 @@ shot 08-group-created
 # 4. A friend request from someone else: it shows when the list is read, and accepting it makes a
 # friend.
 server friend_request_as "{\"fromId\": \"$ID(u-zara)\", \"id\": \"w2-zara\"}"
-click dm-tab-friends
+navigate /friends
 wait core incoming 2
 click friends-tabs-1
 wait core element request-$ID(w2-zara)
@@ -130,7 +130,7 @@ wait core incoming 1
 wait core requests FriendsController_acceptFriendRequest >= 1
 wait idle
 shot 10-friend-accepted
-click dm-tab-messages
+navigate /direct-messages
 
 # 5. A mention from another user raises a notification (with the mention sound), and reading the
 # channel takes it down.
