@@ -410,7 +410,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   // --- The right panel (compact and wide): the thread, else (wide only) the pinned messages, in the members' place.
   // A thread opened from a pin takes the panel; closing it brings the pins back. ---
   const pinsInPanel = pinnedOpen && range === 'wide' && !threadInPanel;
-  // --- Search (compact and wide; a phone has the old search screen): the panel in the members' place, or the right
+  // --- Search (compact and wide; a phone opens the search route full screen): the panel in the members' place, or the right
   // Sheet at compact. A thread opened from a result takes the panel; closing it brings the search back. ---
   const searchInPanel = search.open && range !== 'phone' && !threadInPanel;
   const moreRef = useRef<HTMLButtonElement>(null);
