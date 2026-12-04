@@ -370,6 +370,12 @@ class PushRegistrar(
         log("session ended: push cleared")
     }
 
+    /** "Register again": the next registration subscribes the endpoint as if it were new. */
+    suspend fun forgetAccepted() = lock.withLock {
+        clearAccepted()
+        log("forgot the accepted endpoint: registering again")
+    }
+
     /** The distributor unregistered this app: the socket is the fallback at the next foreground. */
     suspend fun unregistered() = lock.withLock {
         store.clear()
@@ -541,6 +547,20 @@ object PushController {
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
 
+    /**
+     * The troubleshooter's "Register again": forgets that the server accepted the endpoint, so the
+     * next registration posts it afresh (the distributor hands the endpoint over again on
+     * register), and runs the decision now. The socket delivers until the server accepts it.
+     */
+    fun registerAgain(context: Context) {
+        val session = SemaphoreHost.current()
+        val work: suspend () -> Unit = {
+            lock.withLock { registrar(context).forgetAccepted() }
+            refresh(context)
+        }
+        if (session != null) session.scope.launch { work() } else runBlocking { work() }
+    }
+
     /** Signs out: the server forgets the endpoint before the session does. */
     suspend fun signOut(context: Context, core: SemaphoreCore) {
         lock.withLock { registrar(context).signOut(SemaphorePushCore(core)) }
@@ -648,6 +668,13 @@ class SemaphorePushService : PushService() {
             }
             is PushPayload.CallRing -> ring(payload.ring)
             is PushPayload.CallCancel -> cancel(payload.cancel)
+            // The troubleshooter's test (`POST /api/push/test`): shown on the mention channel,
+            // and its arrival recorded for the screen waiting on it.
+            is PushPayload.Test -> {
+                TestNotification.post(this, payload.title, payload.body)
+                PushTestProbe.arrived()
+                Log.i(TAG, "a test push arrived")
+            }
         }
     }
 

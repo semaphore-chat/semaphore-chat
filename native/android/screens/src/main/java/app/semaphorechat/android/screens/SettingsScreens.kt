@@ -90,7 +90,7 @@ object SettingsTags {
  * ([onFlag]) and stay, as the web does (it never drops a draft silently).
  */
 @Composable
-private fun SettingsFrame(
+internal fun SettingsFrame(
     title: String,
     onBack: () -> Unit,
     dirty: Boolean = false,
@@ -119,7 +119,7 @@ private fun SettingsFrame(
 
 /** A titled group of settings in a section ("Desktop", "Sounds"). */
 @Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         Text(title, variant = TextVariant.Name, heading = true)
         content()
@@ -223,7 +223,13 @@ fun SignOutDialog(phase: SignOutPhase, onConfirm: () -> Unit, onCancel: () -> Un
 
 /** Settings > Notifications: a draft over the saved settings, with the unsaved-changes bar. */
 @Composable
-fun NotificationsScreen(form: Load<NotificationsForm>, actions: NotificationsActions, onBack: () -> Unit) {
+fun NotificationsScreen(
+    form: Load<NotificationsForm>,
+    actions: NotificationsActions,
+    onBack: () -> Unit,
+    delivery: Load<DeliveryCard>? = null,
+    deliveryActions: DeliveryActions = DeliveryActions(),
+) {
     val ready = (form as? Load.Ready)?.value
     SettingsFrame(
         title = SettingsSection.Notifications.title,
@@ -248,6 +254,7 @@ fun NotificationsScreen(form: Load<NotificationsForm>, actions: NotificationsAct
             }
         },
     ) {
+        if (delivery != null) DeliveryGroup(delivery, deliveryActions)
         when (form) {
             Load.Loading -> SectionSkeleton(SettingsText.NOTIFICATIONS_LOADING)
             is Load.Failed -> Alert(

@@ -90,7 +90,8 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
                     onFlag = settings.notifications::flag,
                 )
             }
-            NotificationsScreen(form, actions, onBack = model::back)
+            val (delivery, deliveryActions) = rememberDelivery(model)
+            NotificationsScreen(form, actions, onBack = model::back, delivery = delivery, deliveryActions = deliveryActions)
         }
         SettingsSection.Appearance -> {
             val appearance by model.store.appearance.collectOnMain()
