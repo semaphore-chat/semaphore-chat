@@ -1299,7 +1299,9 @@ async fn the_remote_content_switch_is_off_until_the_settings_are_read() {
     // Before the server's answer (and after a failed read) the switch reads off, whatever the
     // server's default: nothing from another site loads on a guess.
     let rig = Rig::new();
-    rig.backend.w3.fail_next("appearance", error(403, "FORBIDDEN"));
+    rig.backend
+        .w3
+        .fail_next("appearance", error(403, "FORBIDDEN"));
     let rig = rig.signed_in().await;
     let view = rig.core.privacy();
     assert!(!view.load_remote_content);

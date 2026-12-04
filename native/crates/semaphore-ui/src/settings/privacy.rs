@@ -58,10 +58,9 @@ impl Render for PrivacySettings {
                 });
                 let secondary = cx.sem().text_secondary;
                 let local_only = (!self.view.synced).then(|| {
-                    div()
-                        .id("privacy-local-only")
-                        .test_support()
-                        .child(text(Variant::Caption, REMOTE_CONTENT_LOCAL_ONLY).text_color(secondary))
+                    div().id("privacy-local-only").test_support().child(
+                        text(Variant::Caption, REMOTE_CONTENT_LOCAL_ONLY).text_color(secondary),
+                    )
                 });
                 let failed = self.view.save_failed.then(|| {
                     if self.view.held_off {
@@ -74,7 +73,8 @@ impl Render for PrivacySettings {
                              this device until it saves.",
                         )
                         .action("Try again", move |_, cx| {
-                            view.update(cx, |_, cx| cx.emit(PrivacyEvent::RetrySave)).ok();
+                            view.update(cx, |_, cx| cx.emit(PrivacyEvent::RetrySave))
+                                .ok();
                         })
                     } else {
                         Alert::new(

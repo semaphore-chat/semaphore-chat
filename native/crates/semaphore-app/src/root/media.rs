@@ -248,9 +248,15 @@ mod tests {
         // Loading, or a read that failed: off, whatever the device or the defaults say, so a
         // start or a new account fetches nothing on the strength of an old value.
         for local in [false, true] {
-            assert!(!remote_content_allowed(&view(LoadState::Loading, true, true), local));
+            assert!(!remote_content_allowed(
+                &view(LoadState::Loading, true, true),
+                local
+            ));
             assert!(!remote_content_allowed(&view(failed(), true, true), local));
-            assert!(!remote_content_allowed(&view(LoadState::Loading, true, false), local));
+            assert!(!remote_content_allowed(
+                &view(LoadState::Loading, true, false),
+                local
+            ));
             assert!(!remote_content_allowed(&view(failed(), true, false), local));
         }
         assert_eq!(
@@ -266,8 +272,14 @@ mod tests {
     #[test]
     fn a_server_with_the_setting_decides_and_is_where_a_move_is_saved() {
         for local in [false, true] {
-            assert!(remote_content_allowed(&view(LoadState::Ready, true, true), local));
-            assert!(!remote_content_allowed(&view(LoadState::Ready, false, true), local));
+            assert!(remote_content_allowed(
+                &view(LoadState::Ready, true, true),
+                local
+            ));
+            assert!(!remote_content_allowed(
+                &view(LoadState::Ready, false, true),
+                local
+            ));
         }
         assert_eq!(
             remote_content_save(&view(LoadState::Ready, true, true)),
@@ -279,8 +291,14 @@ mod tests {
     fn a_server_without_the_setting_uses_the_device_s_switch() {
         // An older server sends no `loadRemoteContent` (read as on): the device's switch decides,
         // and a dropped field never turns it back on.
-        assert!(!remote_content_allowed(&view(LoadState::Ready, true, false), false));
-        assert!(remote_content_allowed(&view(LoadState::Ready, true, false), true));
+        assert!(!remote_content_allowed(
+            &view(LoadState::Ready, true, false),
+            false
+        ));
+        assert!(remote_content_allowed(
+            &view(LoadState::Ready, true, false),
+            true
+        ));
         assert_eq!(
             remote_content_save(&view(LoadState::Ready, true, false)),
             RemoteContentSave::Device
