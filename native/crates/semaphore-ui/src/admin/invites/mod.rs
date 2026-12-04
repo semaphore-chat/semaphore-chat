@@ -15,8 +15,8 @@ mod stories;
 mod tests;
 
 use crate::community_settings::common::{
-    Confirm, action_icon, card, empty_line, field_error, list, loading_rows, locked_button,
-    locked_note, mono, page, phone, row, tone_chip, who,
+    Confirm, action_icon, empty_line, field_error, list, loading_rows, locked_button, locked_note,
+    mono, phone, settings_group, settings_page, settings_row, tone_chip, who,
 };
 use crate::community_settings::rules::{
     ExpiryPreset, InviteStatus, Outcome, Pending, act, date_label, failure, invite_status,
@@ -431,7 +431,7 @@ impl InstanceInvitesPage {
                 cx.notify();
             }),
         );
-        let entry = row(
+        let entry = settings_row(
             SharedString::from(format!("admin-invites-invite-{code}")),
             format!("Invite {code}"),
             cx,
@@ -735,7 +735,7 @@ impl Render for InstanceInvitesPage {
             locked_note("admin-invites-denied", needs("Read instance invites"), cx)
                 .into_any_element()
         } else {
-            card(title, listing, cx).into_any_element()
+            settings_group(title, listing, cx).into_any_element()
         };
         let mut overlays: Vec<AnyElement> = Vec::new();
         if self.creating {
@@ -747,7 +747,7 @@ impl Render for InstanceInvitesPage {
         div()
             .relative()
             .size_full()
-            .child(page(
+            .child(settings_page(
                 "admin-invites",
                 "Instance Invites",
                 Some(SharedString::from(

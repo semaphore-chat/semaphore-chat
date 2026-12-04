@@ -8,17 +8,18 @@ use super::CommunitiesPage;
 use super::fixtures::*;
 use crate::messages::TimeFormat;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminActionKind as K, AdminCommunitiesView, AdminCommunityView, AdminOp, InstanceAdminCaps,
-    LoadState,
+    AdminActionKind as K, AdminCommunitiesView, AdminCommunityView, AdminOp, AdminPage,
+    InstanceAdminCaps, LoadState,
 };
 
 fn now() -> i64 {
     crate::messages::fixture::NOW_MS
 }
 
-fn build(
+fn build_raw(
     caps: InstanceAdminCaps,
     view: AdminCommunitiesView,
     window: &mut Window,
@@ -34,6 +35,29 @@ fn build(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn build(
+    caps: InstanceAdminCaps,
+    view: AdminCommunitiesView,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut CommunitiesPage, &mut Window, &mut Context<CommunitiesPage>),
+) -> AnyView {
+    let page = build_raw(caps, view, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 fn plain(
@@ -101,6 +125,17 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-communities-ready", |_, w, cx| {
             plain(owner(), ready(), w, cx)
+        }),
+        ("admin-communities-in-shell", |env, w, cx| {
+            let page = build_raw(owner(), ready(), w, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                owner(),
+                Some(AdminPage::Communities),
+                Some(page),
+                w,
+                cx,
+            )
         }),
         ("admin-communities-long", |_, w, cx| {
             let searched = AdminCommunitiesView {

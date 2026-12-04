@@ -384,7 +384,7 @@ impl Render for StoragePage {
         self.sync_filter(window, cx);
         let narrow = crate::community_settings::common::phone(window);
         let body: AnyElement = if !self.caps.storage {
-            crate::community_settings::common::card(
+            crate::community_settings::common::settings_group(
                 "Storage",
                 crate::community_settings::common::locked_note(
                     "admin-storage-locked",
@@ -397,7 +397,7 @@ impl Render for StoragePage {
         } else {
             self.storage_card(narrow, cx)
         };
-        let page = crate::community_settings::common::page(
+        let page = crate::community_settings::common::settings_page(
             "admin-storage",
             "User Storage",
             Some("View and manage storage usage per user".into()),

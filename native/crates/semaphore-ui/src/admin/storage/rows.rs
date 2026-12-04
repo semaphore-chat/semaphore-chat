@@ -1,20 +1,25 @@
-//! The storage card: the usage filter and the count, the per-user table (username, used of quota
-//! with a bar, the percentage, the file count, quota and recalculate), its states and the
-//! "Load more" foot, after `AdminStoragePage.tsx`. On a phone the table's columns become one
-//! stacked block per user.
+//! The storage section: the usage filter and the count, the per-user table (username, used of
+//! quota with a bar, the percentage, the file count, quota and recalculate), its states and the
+//! "Load more" foot, after `AdminStoragePage.tsx`. The table is the kit's; on a phone its columns
+//! become one stacked row per user.
 
 use super::{COLUMNS, StorageEvent, StoragePage, quota_action, recalc_action};
-use crate::community_settings::common::{card, empty_line, loading_rows};
+use crate::community_settings::common::{
+    empty_line, list, loading_rows, settings_group, settings_row,
+};
 use crate::community_settings::rules::{failure, running};
 use crate::format::file_size;
-use crate::kit::{Alert, Button, ButtonSize, Chip, SelectField, Severity, Variant, spacing, text};
+use crate::kit::{
+    Alert, Align, Button, ButtonSize, Chip, IconButton, IconButtonVariant, SelectField, Severity,
+    Table, TableColumn, TableRow, Variant, spacing, text,
+};
 use crate::theme::{Sem, SemTheme};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::progress::Progress as KitProgress;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, StorageRow};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::RADIUS_FULL;
 
 /// The percentage's text and bar colour: the accent to 75, the warning to 90, then the error.
 fn usage_color(percent: f64, sem: &Sem) -> Hsla {
@@ -37,7 +42,7 @@ fn usage_bar(id: SharedString, label: String, percent: f64, color: Hsla) -> impl
             .value(percent.clamp(0., 100.) as f32)
             .loading(false)
             .h(px(6.))
-            .rounded(px(4.))
+            .rounded(px(RADIUS_FULL))
             .bg(color.opacity(0.2)),
     )
 }
@@ -79,20 +84,18 @@ impl StoragePage {
                 cx,
             )
             .into_any_element(),
-            LoadState::Ready => {
+            LoadState::Ready if narrow => {
                 let rows: Vec<AnyElement> = self
                     .view
                     .rows
                     .iter()
-                    .map(|row| self.user_row(row, narrow, cx))
+                    .map(|row| self.phone_row(row, cx))
                     .collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .when(!narrow, |table| table.child(self.head_row(cx)))
+                list("admin-storage-list", "User storage")
                     .children(rows)
                     .into_any_element()
             }
+            LoadState::Ready => self.table(cx),
         };
         let more = (self.view.state == LoadState::Ready && self.view.more).then(|| {
             div().flex().justify_center().pt(spacing(1.)).child(
@@ -103,12 +106,12 @@ impl StoragePage {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StorageEvent::LoadMore))),
             )
         });
-        card(
+        settings_group(
             title,
             div()
                 .flex()
                 .flex_col()
-                .gap(spacing(1.))
+                .gap(spacing(1.5))
                 .child(filters)
                 .child(table)
                 .children(more),
@@ -145,228 +148,258 @@ impl StoragePage {
             }))
     }
 
-    /// The desktop table's headings, over the rows.
-    fn head_row(&self, cx: &Context<Self>) -> Div {
-        let sem = cx.sem();
-        let cell = |label: &str, width: Div| {
-            width
-                .px(spacing(2.))
-                .py(spacing(1.))
-                .child(text(Variant::Subtitle2, label.to_owned()).text_color(sem.text_primary))
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(sem.divider)
-            .child(cell(COLUMNS[0], div().flex_1().min_w_0()))
-            .child(cell(COLUMNS[1], div().flex_1().min_w_0()))
-            .child(cell(COLUMNS[2], div().w(px(90.)).flex_shrink_0()))
-            .child(cell(COLUMNS[3], div().w(px(80.)).flex_shrink_0()))
-            .child(cell(COLUMNS[4], div().w(px(300.)).flex_shrink_0()))
+    /// The kit table: the columns' headings over one row per user.
+    fn table(&self, cx: &mut Context<Self>) -> AnyElement {
+        let columns = vec![
+            TableColumn::new("user", COLUMNS[0]),
+            TableColumn::new("used", COLUMNS[1]),
+            TableColumn::new("percent", COLUMNS[2]).align(Align::End),
+            TableColumn::new("files", COLUMNS[3]).align(Align::End),
+            TableColumn::new("actions", COLUMNS[4]),
+        ];
+        let rows: Vec<TableRow> = self
+            .view
+            .rows
+            .iter()
+            .map(|row| {
+                TableRow::new(row.user_id.clone())
+                    .cell(
+                        "user",
+                        text(Variant::Body2, row.username.clone())
+                            .font_weight(FontWeight(500.))
+                            .text_color(cx.sem().text_primary),
+                    )
+                    .cell("used", self.usage_cell(row, cx))
+                    .cell("percent", self.percent_text(row, cx))
+                    .cell(
+                        "files",
+                        text(Variant::Body2, row.file_count.to_string())
+                            .whitespace_nowrap()
+                            .text_color(cx.sem().text_primary),
+                    )
+                    .cell(
+                        "actions",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(self.actions(row, true, cx))
+                            .children(self.row_error(row).map(|message| {
+                                text(Variant::Caption, message).text_color(cx.sem().error)
+                            })),
+                    )
+            })
+            .collect();
+        Table::new("User storage", columns, rows)
+            .id("admin-storage-table")
+            .min_width(px(760.))
+            .into_any_element()
     }
 
-    /// One user: who, used of their quota with a bar, the percentage and files, and the two
-    /// actions. A refusal stays under the row it belongs to.
-    fn user_row(&self, row: &StorageRow, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// One user's use on a phone: who, used of quota with a bar, the percentage and files, the
+    /// actions, and a refusal under the row it belongs to.
+    fn phone_row(&self, row: &StorageRow, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
-        let recalc = recalc_action(&row.user_id);
-        let quota = quota_action(&row.user_id);
-        let recalc_busy = running(&self.view.op, &recalc);
-        let quota_busy = self.busy(&quota);
-        let error = failure(&self.view.op, &recalc)
-            .or_else(|| failure(&self.view.op, &quota))
-            .map(|error| error.message.clone());
         let color = usage_color(row.percent_used, &sem);
-        let id = row.user_id.clone();
-        let percent = text(Variant::Body2, format!("{:.1}%", row.percent_used))
-            .font_weight(FontWeight::BOLD)
-            .whitespace_nowrap()
-            .text_color(color);
-        let used = text(Variant::Caption, file_size(row.used_bytes))
-            .whitespace_nowrap()
-            .text_color(sem.text_secondary);
-        let quota_label = text(Variant::Caption, file_size(row.quota_bytes))
-            .whitespace_nowrap()
-            .text_color(sem.text_secondary);
-        let files = text(Variant::Body2, row.file_count.to_string())
-            .whitespace_nowrap()
-            .text_color(sem.text_primary);
-        let usage = usage_bar(
-            SharedString::from(format!("admin-storage-bar-{}", row.user_id)),
-            format!("{} storage used", row.username),
-            row.percent_used,
-            color,
-        );
-        let quota_button = Button::new(
-            SharedString::from(format!("admin-storage-quota-{}", row.user_id)),
-            "Quota",
-        )
-        .soft()
-        .size(ButtonSize::Sm)
-        .start_icon(DesignIcon::Storage)
-        .disabled(quota_busy)
-        .on_click(cx.listener({
-            let id = id.clone();
-            move |page, _, window, cx| page.open_quota(&id, window, cx)
-        }));
-        let recalc_button = Button::new(
-            SharedString::from(format!("admin-storage-recalc-{}", row.user_id)),
-            "Recalculate",
-        )
-        .soft()
-        .size(ButtonSize::Sm)
-        .start_icon(DesignIcon::Refresh)
-        .loading(recalc_busy)
-        .disabled(recalc_busy)
-        .on_click(cx.listener({
-            let id = id.clone();
-            move |page, _, _, cx| page.recalculate(&id, cx)
-        }));
-        let actions = div()
+        let body = div()
+            .w_full()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .flex_col()
             .gap(spacing(1.))
-            .child(quota_button)
-            .child(recalc_button);
-        let body = if narrow {
-            div()
-                .flex()
-                .flex_col()
-                .gap(spacing(1.))
-                .child(
-                    text(Variant::Body2, row.username.clone())
-                        .font_weight(FontWeight(500.))
-                        .truncate()
-                        .min_w_0()
-                        .text_color(sem.text_primary),
-                )
-                .child(
-                    div().flex().items_center().gap(spacing(1.)).child(
-                        text(
-                            Variant::Caption,
-                            format!(
-                                "{} of {}",
-                                file_size(row.used_bytes),
-                                file_size(row.quota_bytes)
-                            ),
-                        )
-                        .truncate()
-                        .text_color(sem.text_secondary),
+            .child(
+                text(Variant::Body2, row.username.clone())
+                    .font_weight(FontWeight(500.))
+                    .truncate()
+                    .min_w_0()
+                    .text_color(sem.text_primary),
+            )
+            .child(
+                text(
+                    Variant::Caption,
+                    format!(
+                        "{} of {}",
+                        file_size(row.used_bytes),
+                        file_size(row.quota_bytes)
                     ),
                 )
-                .child(usage)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(spacing(1.))
-                        .child(percent)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(spacing(1.))
-                                .child(files)
-                                .child(
-                                    text(
-                                        Variant::Caption,
-                                        if row.file_count == 1 { "file" } else { "files" },
-                                    )
-                                    .text_color(sem.text_secondary),
-                                ),
-                        ),
-                )
-                .child(actions)
-        } else {
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(spacing(2.))
-                        .py(spacing(1.5))
-                        .child(
-                            text(Variant::Body2, row.username.clone())
-                                .font_weight(FontWeight(500.))
-                                .truncate()
-                                .min_w_0()
-                                .text_color(sem.text_primary),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(spacing(2.))
-                        .py(spacing(1.5))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .gap(spacing(1.))
-                                .child(used)
-                                .child(quota_label),
-                        )
-                        .child(usage),
-                )
-                .child(
-                    div()
-                        .w(px(90.))
-                        .flex_shrink_0()
-                        .px(spacing(2.))
-                        .py(spacing(1.5))
-                        .child(percent),
-                )
-                .child(
-                    div()
-                        .w(px(80.))
-                        .flex_shrink_0()
-                        .px(spacing(2.))
-                        .py(spacing(1.5))
-                        .child(files),
-                )
-                .child(
-                    div()
-                        .w(px(300.))
-                        .flex_shrink_0()
-                        .px(spacing(2.))
-                        .py(spacing(1.5))
-                        .child(actions),
-                )
-        };
-        let error = error.map(|message| {
+                .truncate()
+                .text_color(sem.text_secondary),
+            )
+            .child(self.usage_bar(row, color))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(spacing(1.))
+                    .child(self.percent_text(row, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(spacing(1.))
+                            .child(
+                                text(Variant::Body2, row.file_count.to_string())
+                                    .whitespace_nowrap()
+                                    .text_color(sem.text_primary),
+                            )
+                            .child(
+                                text(
+                                    Variant::Caption,
+                                    if row.file_count == 1 { "file" } else { "files" },
+                                )
+                                .text_color(sem.text_secondary),
+                            ),
+                    ),
+            )
+            .child(self.actions(row, false, cx));
+        let error = self.row_error(row).map(|message| {
             div().w_full().pb(spacing(1.)).child(Alert::new(
                 "admin-storage-rows-alert-2",
                 Severity::Danger,
                 message,
             ))
         });
+        settings_row(
+            SharedString::from(format!("admin-storage-row-{}", row.user_id)),
+            row.username.clone(),
+            cx,
+        )
+        .flex_col()
+        .items_start()
+        .children(error)
+        .child(body)
+        .into_any_element()
+    }
+
+    fn usage_cell(&self, row: &StorageRow, cx: &Context<Self>) -> Div {
+        let sem = cx.sem();
+        let color = usage_color(row.percent_used, sem);
         div()
-            .id(SharedString::from(format!(
-                "admin-storage-row-{}",
-                row.user_id
-            )))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(row.username.clone())
             .w_full()
             .flex()
             .flex_col()
-            .when(narrow, |row| row.px(spacing(2.)).py(spacing(1.5)))
-            .border_b_1()
-            .border_color(sem.divider)
-            .child(body)
-            .children(error)
-            .into_any_element()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(spacing(1.))
+                    .child(
+                        text(Variant::Caption, file_size(row.used_bytes))
+                            .whitespace_nowrap()
+                            .text_color(sem.text_secondary),
+                    )
+                    .child(
+                        text(Variant::Caption, file_size(row.quota_bytes))
+                            .whitespace_nowrap()
+                            .text_color(sem.text_secondary),
+                    ),
+            )
+            .child(self.usage_bar(row, color))
+    }
+
+    fn usage_bar(&self, row: &StorageRow, color: Hsla) -> impl IntoElement {
+        usage_bar(
+            SharedString::from(format!("admin-storage-bar-{}", row.user_id)),
+            format!("{} storage used", row.username),
+            row.percent_used,
+            color,
+        )
+    }
+
+    fn percent_text(&self, row: &StorageRow, cx: &Context<Self>) -> impl IntoElement {
+        let sem = cx.sem();
+        text(Variant::Body2, format!("{:.1}%", row.percent_used))
+            .font_weight(FontWeight::BOLD)
+            .whitespace_nowrap()
+            .text_color(usage_color(row.percent_used, sem))
+    }
+
+    /// A user's two actions: labelled buttons on a phone, compact icon buttons in the table.
+    fn actions(&self, row: &StorageRow, compact: bool, cx: &mut Context<Self>) -> Div {
+        let id = row.user_id.clone();
+        let recalc = recalc_action(&row.user_id);
+        let quota = quota_action(&row.user_id);
+        let recalc_busy = running(&self.view.op, &recalc);
+        let quota_busy = self.busy(&quota);
+        let row_label = row.username.clone();
+        let (quota_button, recalc_button): (AnyElement, AnyElement) = if compact {
+            (
+                IconButton::new(
+                    SharedString::from(format!("admin-storage-quota-{}", row.user_id)),
+                    DesignIcon::Storage,
+                    format!("Storage quota for {row_label}"),
+                )
+                .small()
+                .variant(IconButtonVariant::Soft)
+                .disabled(quota_busy)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |page, _, window, cx| page.open_quota(&id, window, cx)
+                }))
+                .into_any_element(),
+                IconButton::new(
+                    SharedString::from(format!("admin-storage-recalc-{}", row.user_id)),
+                    DesignIcon::Refresh,
+                    format!("Recalculate storage for {row_label}"),
+                )
+                .small()
+                .variant(IconButtonVariant::Soft)
+                .loading(recalc_busy)
+                .disabled(recalc_busy)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |page, _, _, cx| page.recalculate(&id, cx)
+                }))
+                .into_any_element(),
+            )
+        } else {
+            (
+                Button::new(
+                    SharedString::from(format!("admin-storage-quota-{}", row.user_id)),
+                    "Quota",
+                )
+                .soft()
+                .size(ButtonSize::Sm)
+                .start_icon(DesignIcon::Storage)
+                .disabled(quota_busy)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |page, _, window, cx| page.open_quota(&id, window, cx)
+                }))
+                .into_any_element(),
+                Button::new(
+                    SharedString::from(format!("admin-storage-recalc-{}", row.user_id)),
+                    "Recalculate",
+                )
+                .soft()
+                .size(ButtonSize::Sm)
+                .start_icon(DesignIcon::Refresh)
+                .loading(recalc_busy)
+                .disabled(recalc_busy)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |page, _, _, cx| page.recalculate(&id, cx)
+                }))
+                .into_any_element(),
+            )
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(spacing(1.))
+            .child(quota_button)
+            .child(recalc_button)
+    }
+
+    /// Why the last change on this row was refused, if it was.
+    fn row_error(&self, row: &StorageRow) -> Option<String> {
+        let recalc = recalc_action(&row.user_id);
+        let quota = quota_action(&row.user_id);
+        failure(&self.view.op, &recalc)
+            .or_else(|| failure(&self.view.op, &quota))
+            .map(|error| error.message.clone())
     }
 }

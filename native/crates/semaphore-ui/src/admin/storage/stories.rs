@@ -6,11 +6,12 @@
 
 use super::StoragePage;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, AdminStorageView, ErrorView,
-    InstanceAdminCaps, LoadState, StorageRow,
+    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, AdminPage, AdminStorageView,
+    ErrorView, InstanceAdminCaps, LoadState, StorageRow,
 };
 
 const GIB: u64 = 1 << 30;
@@ -162,7 +163,7 @@ fn erred(kind: K, target: &str, message: &str) -> AdminOp {
 
 // ---- Builders. ----
 
-fn build(
+fn build_raw(
     view: AdminStorageView,
     caps: InstanceAdminCaps,
     window: &mut Window,
@@ -177,6 +178,29 @@ fn build(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn build(
+    view: AdminStorageView,
+    caps: InstanceAdminCaps,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut StoragePage, &mut Window, &mut Context<StoragePage>),
+) -> AnyView {
+    let page = build_raw(view, caps, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
@@ -226,6 +250,17 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-storage-ready", |_, w, cx| {
             build(ready(), caps(), w, cx, |_, _, _| {})
+        }),
+        ("admin-storage-in-shell", |env, w, cx| {
+            let page = build_raw(ready(), caps(), w, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                caps(),
+                Some(AdminPage::Storage),
+                Some(page),
+                w,
+                cx,
+            )
         }),
         ("admin-storage-over-90", |_, w, cx| {
             let rows = vec![

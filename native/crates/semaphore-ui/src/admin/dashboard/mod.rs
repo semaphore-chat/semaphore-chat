@@ -8,10 +8,10 @@
 //! core's (`AdminDashboardView::attention`), and the disk bar takes its colour from the `Disk` item.
 //! What this user may open comes from `InstanceAdminCaps`.
 
-use crate::community_settings::common::{locked_button, locked_note, page, phone};
+use crate::community_settings::common::{locked_button, locked_note, phone, settings_page};
 use crate::community_settings::rules::needs;
 use crate::format::file_size;
-use crate::kit::{Button, LiveElement, Skeleton, Variant, link, spacing, text, with_tip};
+use crate::kit::{Button, Card, LiveElement, Skeleton, Variant, link, spacing, text};
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -24,6 +24,7 @@ use semaphore_core::model::{
     InstanceAdminCaps, InstanceStats, InstanceStorage, LoadState,
 };
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -361,7 +362,7 @@ impl DashboardPage {
             .aria_label(item.title.clone())
             .w_full()
             .flex()
-            .rounded(px(4.))
+            .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .border_1()
             .border_color(sem.divider)
@@ -510,34 +511,32 @@ impl DashboardPage {
                 .child(words)
                 .children(opens.map(|_| chevron()))
         };
-        let frame = div()
-            .id(tile.id)
-            .test_support()
-            .aria_label(format!("{}: {}", tile.label, grouped(tile.value)))
-            .w_full()
-            .p(spacing(2.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
-            .child(body);
-        match (opens, locked) {
-            (Some(page), _) => {
-                let hover = sem.action_hover;
-                frame
-                    .role(Role::Link)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.emit(DashboardEvent::Open {
-                            page,
-                            storage_min_percent: None,
-                        });
-                    }))
+        let name = match &locked {
+            Some(reason) => format!("{}: {} ({reason})", tile.label, grouped(tile.value)),
+            None => format!("{}: {}", tile.label, grouped(tile.value)),
+        };
+        match opens {
+            Some(page) => {
+                let shell = cx.weak_entity();
+                Card::new(tile.id)
+                    .label(name)
+                    .child(body)
+                    .on_click(move |_, cx| {
+                        shell
+                            .update(cx, |_, cx| {
+                                cx.emit(DashboardEvent::Open {
+                                    page,
+                                    storage_min_percent: None,
+                                })
+                            })
+                            .ok();
+                    })
                     .into_any_element()
             }
-            (None, Some(reason)) => with_tip(frame.role(Role::Group), reason).into_any_element(),
-            (None, None) => frame.role(Role::Group).into_any_element(),
+            None => Card::new(tile.id)
+                .label(name)
+                .child(body)
+                .into_any_element(),
         }
     }
 
@@ -692,22 +691,17 @@ impl DashboardPage {
                         )
                     }))
             });
-        div()
-            .id("admin-storage-card")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Storage & server")
-            .w_full()
-            .p(spacing(2.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(sem.divider)
-            .bg(sem.paper)
-            .flex()
-            .when(narrow, |card| card.flex_col().gap(spacing(2.)))
-            .when(!narrow, |card| card.gap(spacing(4.)))
-            .child(left)
-            .child(right)
+        Card::new("admin-storage-card")
+            .label("Storage & server")
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .when(narrow, |card| card.flex_col().gap(spacing(2.)))
+                    .when(!narrow, |card| card.gap(spacing(4.)))
+                    .child(left)
+                    .child(right),
+            )
             .into_any_element()
     }
 }
@@ -775,41 +769,38 @@ fn usage_bar(
                     .value(percent.clamp(0., 100.) as f32)
                     .loading(false)
                     .h(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_FULL))
                     .bg(track),
             ),
         )
 }
 
-fn tile_skeleton(index: usize, cx: &App) -> AnyElement {
-    let sem = cx.sem();
-    div()
-        .w_full()
-        .p(spacing(2.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(sem.divider)
-        .bg(sem.paper)
-        .flex()
-        .items_center()
-        .gap(spacing(1.5))
-        .child(Skeleton::circle(("admin-tile-skeleton", index * 3), 24.))
+fn tile_skeleton(index: usize, _cx: &App) -> AnyElement {
+    Card::new(("admin-tile-skeleton", index))
         .child(
             div()
-                .flex_1()
+                .w_full()
                 .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(Skeleton::sized(
-                    ("admin-tile-skeleton", index * 3 + 1),
-                    relative(0.5),
-                    26.,
-                ))
-                .child(Skeleton::sized(
-                    ("admin-tile-skeleton", index * 3 + 2),
-                    relative(0.7),
-                    16.,
-                )),
+                .items_center()
+                .gap(spacing(1.5))
+                .child(Skeleton::circle(("admin-tile-skeleton-icon", index), 24.))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(Skeleton::sized(
+                            ("admin-tile-skeleton", index * 3 + 1),
+                            relative(0.5),
+                            26.,
+                        ))
+                        .child(Skeleton::sized(
+                            ("admin-tile-skeleton", index * 3 + 2),
+                            relative(0.7),
+                            16.,
+                        )),
+                ),
         )
         .into_any_element()
 }
@@ -889,7 +880,7 @@ impl Render for DashboardPage {
                 .children(storage)
                 .into_any_element()
         };
-        page(
+        settings_page(
             "admin-dashboard",
             "Dashboard",
             Some("Overview of your instance".into()),

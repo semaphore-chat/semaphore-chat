@@ -283,6 +283,11 @@ impl AppRoot {
                         let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
                         Some(nav.into_any_element())
                     }
+                    // The admin pages' nav too; `None` until the admin route's shell exists.
+                    Route::Admin { .. } => {
+                        let nav = root.update(cx, |root, cx| root.admin_nav(cx))?;
+                        Some(nav.into_any_element())
+                    }
                     _ => None,
                 }
             },
