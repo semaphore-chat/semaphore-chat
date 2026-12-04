@@ -1,9 +1,9 @@
 //! The admin shell's stories: an owner with every page, a user allowed only Invites, the page
-//! loading, and a phone's list before a page is picked and with Users open.
+//! loading, and a phone's list before a page is picked and with Users open. Each is drawn in the
+//! app's frame: the nav in the rounded left island, the page in the centre island.
 //! `rigs/shot/scripts/ua1-admin-shell-settings.steps` renders them all, on a desktop and a phone.
 
-use super::AdminShell;
-use crate::community_settings::common::{empty_line, page, phone};
+use crate::community_settings::common::{empty_line, settings_page};
 use crate::stories::{Story, StoryEnv};
 use gpui_kit::*;
 use semaphore_core::model::{AdminPage, InstanceAdminCaps};
@@ -46,7 +46,7 @@ struct Placeholder {
 
 impl Render for Placeholder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        page(
+        settings_page(
             "admin-placeholder",
             self.label,
             None,
@@ -62,31 +62,26 @@ fn placeholder(label: &'static str, cx: &mut App) -> AnyView {
     cx.new(|_| Placeholder { label }).into()
 }
 
-fn shell(
+type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
+
+/// In the app's frame, as `/admin/:page` draws: the nav in the left island and the page in the
+/// centre island.
+fn in_shell(
+    env: &StoryEnv,
     caps: InstanceAdminCaps,
-    open: Option<AdminPage>,
+    page: Option<AdminPage>,
     content: Option<AnyView>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    cx.new(|cx| {
-        let mut shell = AdminShell::new(window, cx);
-        shell.set_caps(caps, cx);
-        if let Some(open) = open {
-            shell.set_page(open, cx);
-        }
-        shell.set_content(content, cx);
-        shell
-    })
-    .into()
+    super::shell_frame(env, caps, page, content, window, cx)
 }
-
-type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
 
 pub(crate) fn stories() -> Vec<Story> {
     let all: Vec<(&'static str, Build)> = vec![
-        ("admin-shell-owner", |_, window, cx| {
-            shell(
+        ("admin-shell-owner", |env, window, cx| {
+            in_shell(
+                env,
                 caps_owner(),
                 Some(AdminPage::Dashboard),
                 Some(placeholder("Dashboard", cx)),
@@ -94,10 +89,12 @@ pub(crate) fn stories() -> Vec<Story> {
                 cx,
             )
         }),
-        ("admin-shell-limited", |_, window, cx| {
+        ("admin-shell-limited", |env, window, cx| {
             // On a phone the list is the state worth seeing: `set_page` would open the page.
-            let open = (!phone(window)).then_some(AdminPage::Invites);
-            shell(
+            let open =
+                (!crate::community_settings::common::phone(window)).then_some(AdminPage::Invites);
+            in_shell(
+                env,
                 caps_invites_only(),
                 open,
                 Some(placeholder("Invites", cx)),
@@ -105,12 +102,20 @@ pub(crate) fn stories() -> Vec<Story> {
                 cx,
             )
         }),
-        ("admin-shell-loading", |_, window, cx| {
-            shell(caps_owner(), Some(AdminPage::Dashboard), None, window, cx)
+        ("admin-shell-loading", |env, window, cx| {
+            in_shell(
+                env,
+                caps_owner(),
+                Some(AdminPage::Dashboard),
+                None,
+                window,
+                cx,
+            )
         }),
-        ("admin-shell-phone-list", |_, window, cx| {
+        ("admin-shell-phone-list", |env, window, cx| {
             // No `set_page`: on a phone the shell shows the list until one is picked.
-            shell(
+            in_shell(
+                env,
                 caps_owner(),
                 None,
                 Some(placeholder("Dashboard", cx)),
@@ -118,8 +123,9 @@ pub(crate) fn stories() -> Vec<Story> {
                 cx,
             )
         }),
-        ("admin-shell-phone-page", |_, window, cx| {
-            shell(
+        ("admin-shell-phone-page", |env, window, cx| {
+            in_shell(
+                env,
                 caps_owner(),
                 Some(AdminPage::Users),
                 Some(placeholder("Users", cx)),

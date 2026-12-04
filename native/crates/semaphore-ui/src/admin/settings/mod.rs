@@ -4,18 +4,16 @@
 //!
 //! The public API is the UI freeze's: `new`, the setters and `InstanceSettingsEvent`.
 
-use crate::community_settings::common::{loading_rows, locked_button, page, server_error};
+use crate::community_settings::common::{loading_rows, locked_button, server_error, settings_page};
 use crate::community_settings::rules::{Outcome, Pending, act, failure, needs, running};
 use crate::kit::{
-    Button, Paper, SelectField, TextField, Variant, floating_label, notched, select_state, spacing,
-    text, text_state,
+    Button, SelectField, TextField, Variant, select_state, spacing, text, text_state,
 };
 use crate::panel::common::error_block;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -404,7 +402,7 @@ impl InstanceSettingsPage {
         cx.notify();
     }
 
-    fn form(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn form(&mut self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let busy = self.busy();
         let editable = self.caps.settings_write && !busy;
@@ -436,71 +434,19 @@ impl InstanceSettingsPage {
             .error(name_error.is_some())
             .disabled(!editable);
 
-        let focused = self
-            .description
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        let border = if description_error.is_some() {
-            sem.error
-        } else if focused {
-            sem.input_border_focused
-        } else if !editable {
-            sem.action_disabled_bg
-        } else {
-            sem.input_border
-        };
-        let label_color = if description_error.is_some() {
-            sem.error
-        } else if focused {
-            sem.primary
-        } else {
-            sem.text_secondary
-        };
-        let description_help = description_error
-            .clone()
-            .unwrap_or_else(|| DESCRIPTION_HELP.to_owned());
-        let description_field = div()
-            .id("admin-settings-description")
-            .test_support()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(notched(
-                div()
-                    .w_full()
-                    .rounded(px(4.))
-                    .border_1()
-                    .when(focused || description_error.is_some(), |frame| {
-                        frame.border_2()
-                    })
-                    .border_color(border)
-                    .px(px(10.))
-                    .pt(px(14.))
-                    .pb(px(10.))
-                    .child(
-                        Textarea::new(&self.description)
-                            .with_size(gpui_kit::component::Size::XSmall)
-                            .text_size(px(16.))
-                            .appearance(false)
-                            .bordered(false)
-                            .disabled(!editable)
-                            .aria_label("Description")
-                            .accessibility_id("admin-settings-description-input"),
-                    ),
-                floating_label("Description".into(), false, true, label_color, sem.paper),
-            ))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pt(px(3.))
-                    .text_color(if description_error.is_some() {
-                        sem.error
-                    } else {
-                        sem.text_secondary
-                    })
-                    .child(text(Variant::Caption, description_help)),
-            );
+        let description_field = TextField::multiline(
+            "admin-settings-description",
+            &self.description,
+            "Description",
+        )
+        .placeholder("A brief description of your instance")
+        .helper(
+            description_error
+                .clone()
+                .unwrap_or_else(|| DESCRIPTION_HELP.to_owned()),
+        )
+        .error(description_error.is_some())
+        .disabled(!editable);
 
         let mode = self.selected(cx);
         let registration = div()
@@ -561,32 +507,26 @@ impl InstanceSettingsPage {
             save_row.into_any_element()
         };
 
-        Paper::new()
-            .radius(8.)
+        div()
             .w_full()
-            .p(spacing(2.))
+            .flex()
+            .flex_col()
+            .gap(spacing(2.5))
+            .child(name_field)
+            .child(description_field)
+            .child(registration)
+            .child(div().w_full().border_t_1().border_color(sem.divider))
+            .child(text(Variant::H6, "Storage Settings").text_color(sem.text_primary))
+            .child(quota_field)
+            .child(max_field)
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(spacing(2.5))
-                    .child(name_field)
-                    .child(description_field)
-                    .child(registration)
-                    .child(div().w_full().border_t_1().border_color(sem.divider))
-                    .child(text(Variant::H6, "Storage Settings").text_color(sem.text_primary))
-                    .child(quota_field)
-                    .child(max_field)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(spacing(1.))
-                            .child(save_row)
-                            .children(server_error(failure(&self.view.op, &action))),
-                    ),
+                    .gap(spacing(1.))
+                    .child(save_row)
+                    .children(server_error(failure(&self.view.op, &action))),
             )
             .into_any_element()
     }
@@ -608,7 +548,7 @@ impl Render for InstanceSettingsPage {
             ),
             LoadState::Ready => self.form(window, cx),
         };
-        page(
+        settings_page(
             "admin-settings",
             "Instance Settings",
             Some("Configure your instance settings".into()),

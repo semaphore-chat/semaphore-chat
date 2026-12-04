@@ -7,8 +7,8 @@
 
 use super::{Panel, UsersEvent, UsersPage};
 use crate::community_settings::common::{
-    card, empty_line, list, loading_rows, locked_note, page, phone, row, server_error, tone_chip,
-    who,
+    empty_line, list, loading_rows, locked_note, phone, server_error, settings_group,
+    settings_page, settings_row, tone_chip, who,
 };
 use crate::community_settings::rules::{act, date_label, failure, needs, running};
 use crate::dms::face::user_face;
@@ -21,6 +21,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminNotAllowed, AdminOp, AdminUserRow, LoadState};
 use semaphore_design::Icon as DesignIcon;
+use semaphore_design::lounge::AVATAR_MD;
 
 /// What a menu item does once picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,12 +40,12 @@ impl UsersPage {
     pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = phone(window);
         if !self.caps.users_read {
-            return page(
+            return settings_page(
                 "admin-users",
                 "User Management",
                 Some("Manage instance users, roles, and bans".into()),
                 Vec::new(),
-                card(
+                settings_group(
                     "Users",
                     locked_note("admin-users-locked", needs("View users"), cx),
                     cx,
@@ -53,9 +54,9 @@ impl UsersPage {
                 cx,
             );
         }
-        let filters = self.filters(narrow, cx);
+        let filters = self.filters(narrow);
         let users = self.users_card(narrow, cx);
-        page(
+        settings_page(
             "admin-users",
             "User Management",
             Some("Manage instance users, roles, and bans".into()),
@@ -71,49 +72,45 @@ impl UsersPage {
         )
     }
 
-    fn filters(&self, narrow: bool, cx: &Context<Self>) -> Div {
-        card(
-            "Filters",
-            div()
-                .flex()
-                .when(narrow, |filters| filters.flex_col())
-                .when(!narrow, |filters| filters.flex_row().items_center())
-                .gap(spacing(2.))
-                .child(
-                    div()
-                        .when(narrow, |field| field.w_full())
-                        .when(!narrow, |field| field.w(px(320.)))
-                        .child(
-                            crate::kit::TextField::new(
-                                "admin-users-search",
-                                &self.search,
-                                "Search users",
-                            )
-                            .placeholder("Search users\u{2026}"),
-                        ),
-                )
-                .child(
-                    div()
-                        .when(narrow, |field| field.w_full())
-                        .when(!narrow, |field| field.w(px(160.)))
-                        .child(crate::kit::SelectField::new(
-                            "admin-users-status",
-                            &self.status,
-                            "Status",
-                        )),
-                )
-                .child(
-                    div()
-                        .when(narrow, |field| field.w_full())
-                        .when(!narrow, |field| field.w(px(160.)))
-                        .child(crate::kit::SelectField::new(
-                            "admin-users-role",
-                            &self.role,
-                            "Role",
-                        )),
-                ),
-            cx,
-        )
+    fn filters(&self, narrow: bool) -> Div {
+        div()
+            .flex()
+            .when(narrow, |filters| filters.flex_col())
+            .when(!narrow, |filters| filters.flex_row().items_center())
+            .gap(spacing(2.))
+            .child(
+                div()
+                    .when(narrow, |field| field.w_full())
+                    .when(!narrow, |field| field.w(px(320.)))
+                    .child(
+                        crate::kit::TextField::new(
+                            "admin-users-search",
+                            &self.search,
+                            "Search users",
+                        )
+                        .placeholder("Search users\u{2026}"),
+                    ),
+            )
+            .child(
+                div()
+                    .when(narrow, |field| field.w_full())
+                    .when(!narrow, |field| field.w(px(160.)))
+                    .child(crate::kit::SelectField::new(
+                        "admin-users-status",
+                        &self.status,
+                        "Status",
+                    )),
+            )
+            .child(
+                div()
+                    .when(narrow, |field| field.w_full())
+                    .when(!narrow, |field| field.w(px(160.)))
+                    .child(crate::kit::SelectField::new(
+                        "admin-users-role",
+                        &self.role,
+                        "Role",
+                    )),
+            )
     }
 
     fn users_card(&mut self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -157,7 +154,7 @@ impl UsersPage {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(UsersEvent::LoadMore))),
             )
         });
-        card(
+        settings_group(
             title,
             div()
                 .flex()
@@ -210,7 +207,7 @@ impl UsersPage {
             .flex()
             .items_center()
             .gap(spacing(1.5))
-            .child(user_face(&person.user, 36., None, cx))
+            .child(user_face(&person.user, AVATAR_MD, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -301,7 +298,7 @@ impl UsersPage {
         if menu_open {
             actions = actions.child(self.menu(person, narrow, cx));
         }
-        row(
+        settings_row(
             SharedString::from(format!("admin-user-{user_id}")),
             name,
             cx,

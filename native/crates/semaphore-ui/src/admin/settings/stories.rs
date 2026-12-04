@@ -5,10 +5,11 @@
 use super::InstanceSettingsPage;
 use crate::dms::stories::failed;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, ErrorView, InstanceAdminCaps,
-    InstanceSettingsView, LoadState, RegistrationMode,
+    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, AdminPage, ErrorView,
+    InstanceAdminCaps, InstanceSettingsView, LoadState, RegistrationMode,
 };
 
 const GIB: u64 = 1_073_741_824;
@@ -111,7 +112,7 @@ fn long_description() -> String {
     "word ".repeat(100)
 }
 
-fn settings_page(
+fn settings_view(
     caps: InstanceAdminCaps,
     view: InstanceSettingsView,
     window: &mut Window,
@@ -126,6 +127,29 @@ fn settings_page(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn settings_page(
+    caps: InstanceAdminCaps,
+    view: InstanceSettingsView,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut InstanceSettingsPage, &mut Window, &mut Context<InstanceSettingsPage>),
+) -> AnyView {
+    let page = settings_view(caps, view, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
@@ -143,6 +167,17 @@ pub(crate) fn stories() -> Vec<Story> {
         }),
         ("admin-settings-ready", |_, window, cx| {
             settings_page(caps_owner(), ready(), window, cx, |_, _, _| {})
+        }),
+        ("admin-settings-in-shell", |env, window, cx| {
+            let page = settings_view(caps_owner(), ready(), window, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                caps_owner(),
+                Some(AdminPage::Settings),
+                Some(page),
+                window,
+                cx,
+            )
         }),
         ("admin-settings-failed", |_, window, cx| {
             settings_page(

@@ -10,12 +10,13 @@ use crate::community_settings::rules::ExpiryPreset;
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminActionKind as K, AdminInvitesView, AdminOp, InstanceAdminCaps, LoadState,
+    AdminActionKind as K, AdminInvitesView, AdminOp, AdminPage, InstanceAdminCaps, LoadState,
 };
 
-fn build(
+fn build_raw(
     caps: InstanceAdminCaps,
     view: AdminInvitesView,
     window: &mut Window,
@@ -34,6 +35,29 @@ fn build(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn build(
+    caps: InstanceAdminCaps,
+    view: AdminInvitesView,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut InstanceInvitesPage, &mut Window, &mut Context<InstanceInvitesPage>),
+) -> AnyView {
+    let page = build_raw(caps, view, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 fn plain(
@@ -75,6 +99,17 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-invites-ready", |_, w, cx| {
             plain(owner(), ready(), w, cx)
+        }),
+        ("admin-invites-in-shell", |env, w, cx| {
+            let page = build_raw(owner(), ready(), w, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                owner(),
+                Some(AdminPage::Invites),
+                Some(page),
+                w,
+                cx,
+            )
         }),
         ("admin-invites-long", |_, w, cx| {
             plain(

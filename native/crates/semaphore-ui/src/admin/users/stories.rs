@@ -10,10 +10,11 @@ use crate::dms::stories::failed;
 use crate::messages::TimeFormat;
 use crate::messages::fixture::NOW_MS;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind as K, AdminActionState, AdminNotAllowed as NA, AdminOp,
+    AdminAction, AdminActionKind as K, AdminActionState, AdminNotAllowed as NA, AdminOp, AdminPage,
     AdminUserActions, AdminUserQuery, AdminUserRolesView, AdminUserRow, AdminUserView,
     AdminUsersView, ErrorView, InstanceAdminCaps, InstanceRoleRef, LoadState, UserView,
 };
@@ -353,7 +354,7 @@ fn self_row() -> AdminUserRow {
 
 // ---- Builders. ----
 
-fn build(
+fn build_raw(
     view: AdminUsersView,
     window: &mut Window,
     cx: &mut App,
@@ -368,6 +369,28 @@ fn build(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn build(
+    view: AdminUsersView,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut UsersPage, &mut Window, &mut Context<UsersPage>),
+) -> AnyView {
+    let page = build_raw(view, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 /// The menu open on one user, with `op` as their view's own changes.
@@ -453,6 +476,17 @@ pub(crate) fn stories() -> Vec<Story> {
         }),
         ("admin-users-ready", |_, w, cx| {
             build(ready(), w, cx, |_, _, _| {})
+        }),
+        ("admin-users-in-shell", |env, w, cx| {
+            let page = build_raw(ready(), w, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                caps(),
+                Some(AdminPage::Users),
+                Some(page),
+                w,
+                cx,
+            )
         }),
         ("admin-users-long", |_, w, cx| {
             build(

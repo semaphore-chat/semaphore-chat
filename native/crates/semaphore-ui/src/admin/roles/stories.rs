@@ -7,11 +7,13 @@
 use super::InstanceRolesPage;
 use super::rules::action_order;
 use crate::stories::{Story, StoryEnv};
+use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, ErrorView, InstanceAdminCaps,
-    InstanceRoleRow, InstanceRoleUsersView, InstanceRolesView, LoadState, UserView,
+    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, AdminPage, ErrorView,
+    InstanceAdminCaps, InstanceRoleRow, InstanceRoleUsersView, InstanceRolesView, LoadState,
+    UserView,
 };
 
 // ---- Fixtures. ----
@@ -252,7 +254,7 @@ fn users() -> InstanceRoleUsersView {
 
 // ---- Builders. ----
 
-fn build(
+fn build_raw(
     view: InstanceRolesView,
     caps: InstanceAdminCaps,
     window: &mut Window,
@@ -267,6 +269,29 @@ fn build(
         page
     })
     .into()
+}
+
+/// The page on the app's ground, as a story without the shell draws it.
+struct Ground(AnyView);
+
+impl Render for Ground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(cx.sem().background_default)
+            .child(self.0.clone())
+    }
+}
+
+fn build(
+    view: InstanceRolesView,
+    caps: InstanceAdminCaps,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut InstanceRolesPage, &mut Window, &mut Context<InstanceRolesPage>),
+) -> AnyView {
+    let page = build_raw(view, caps, window, cx, tweak);
+    cx.new(|_| Ground(page)).into()
 }
 
 /// The page with the editor open on `role_id` (or a new one).
@@ -332,6 +357,17 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-roles-ready", |_, w, cx| {
             build(ready(), caps(), w, cx, |_, _, _| {})
+        }),
+        ("admin-roles-in-shell", |env, w, cx| {
+            let page = build_raw(ready(), caps(), w, cx, |_, _, _| {});
+            super::super::layout::shell_frame(
+                env,
+                caps(),
+                Some(AdminPage::Roles),
+                Some(page),
+                w,
+                cx,
+            )
         }),
         ("admin-roles-long", |_, w, cx| {
             build(

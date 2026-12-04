@@ -18,7 +18,9 @@ mod stories;
 mod tests;
 
 use self::editor::EditorState;
-use crate::community_settings::common::{Confirm, locked_note, page, phone, settings_group};
+use crate::community_settings::common::{
+    Confirm, locked_note, phone, settings_group, settings_page, settings_row,
+};
 use crate::community_settings::rules::{Outcome, Pending, act, needs, running};
 use crate::kit::{Alert, Button, Dialog, Severity, Variant, spacing, text};
 use crate::theme::SemTheme;
@@ -334,7 +336,7 @@ impl InstanceRolesPage {
                 }
                 LoadState::Ready => {
                     let rows = view.users.iter().map(|user| {
-                        crate::community_settings::common::row(
+                        settings_row(
                             SharedString::from(format!("admin-role-user-{}", user.id)),
                             user.username.clone(),
                             cx,
@@ -399,7 +401,7 @@ impl Render for InstanceRolesPage {
             self.header_actions(cx)
         };
         let body = self.body(narrow, cx);
-        let page = page(
+        let page = settings_page(
             "admin-roles",
             "Instance Roles",
             Some(

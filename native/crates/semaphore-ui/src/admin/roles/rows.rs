@@ -6,7 +6,7 @@
 
 use super::{InstanceRolesEvent, InstanceRolesPage, delete_action, update_action};
 use crate::community_settings::common::{
-    empty_line, list, loading_rows, row, settings_group, tone_chip,
+    empty_line, list, loading_rows, settings_group, settings_row, tone_chip,
 };
 use crate::community_settings::rules::{failure, needs, running};
 use crate::kit::IconButtonVariant;
@@ -207,7 +207,7 @@ impl InstanceRolesPage {
                 message,
             ))
         });
-        let base = row(
+        let base = settings_row(
             SharedString::from(format!("admin-role-{id}")),
             role.name.clone(),
             cx,
