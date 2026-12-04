@@ -14,14 +14,15 @@ package app.semaphorechat.android.screens
  */
 
 /**
- * The sections, in the web's order (`sections.ts`; Privacy waits for link cards and remote
- * images). Sign out is a row under the list, not a section.
+ * The sections, in the web's order (`sections.ts`). Sign out is a row under the list, not a
+ * section.
  */
 enum class SettingsSection(val title: String) {
     Profile("Profile"),
     Notifications("Notifications"),
     Voice("Voice & video"),
     Appearance("Appearance"),
+    Privacy("Privacy"),
     Sessions("Sessions"),
 }
 
@@ -55,6 +56,16 @@ object SettingsText {
     const val COLOUR_HELPER = "Any colour works: the app keeps text readable on it."
     const val COLOUR_ERROR = "Use a colour like #8e75ff."
 
+    // Privacy: the web's `PrivacySection.tsx` and desktop's `settings/privacy.rs`, verbatim.
+    const val REMOTE_CONTENT_LABEL = "Load pictures and previews from other sites"
+    const val REMOTE_CONTENT_DESCRIPTION = "Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only."
+    const val REMOTE_CONTENT_LOCAL_ONLY = "Saved on this device. Your server doesn't sync this setting."
+    const val PRIVACY_LOADING = "Loading privacy settings"
+    const val PRIVACY_FAILED = "Couldn't load your privacy settings"
+    const val PRIVACY_FAILED_BODY = "Check your connection and try again."
+    const val PRIVACY_HELD_OFF = "Couldn't save the setting. Pictures from other sites stay off on this device until it saves."
+    const val PRIVACY_SAVE_FAILED = "Couldn't save the setting. Try again."
+
     // Sessions.
     const val SESSIONS_DESCRIPTION = "Every device signed in to your account. Sign out of any you do not recognise."
     const val SESSIONS_LOADING = "Loading sessions"
@@ -87,6 +98,28 @@ object SettingsText {
 
     fun othersDone(count: Int) = "Signed out of $count other ${if (count == 1) "device" else "devices"}"
 }
+
+/**
+ * Settings > Privacy as drawn: still loading (neither [ready] nor [failedRead]), a read that
+ * failed, or the switch ([on]). [deviceOnly] on a server older than the setting (kept on this
+ * device); [saving] while a save is on its way (the switch waits); [heldOff] after a refused "off"
+ * (pictures stay off, "Try again" saves it again); [saveFailed] after any other refused save.
+ */
+data class PrivacyModel(
+    val ready: Boolean = false,
+    val failedRead: Boolean = false,
+    val on: Boolean = false,
+    val deviceOnly: Boolean = false,
+    val saving: Boolean = false,
+    val heldOff: Boolean = false,
+    val saveFailed: Boolean = false,
+)
+
+class PrivacyActions(
+    val onSet: (Boolean) -> Unit = {},
+    val onRetrySave: () -> Unit = {},
+    val onRetryRead: () -> Unit = {},
+)
 
 /** A result said above a section's content, until dismissed (the web's toasts). */
 data class SettingsNotice(val text: String, val positive: Boolean)

@@ -7,6 +7,12 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.chat.RemotePicture
+import app.semaphorechat.android.kit.chat.RemoteKind
+import app.semaphorechat.android.kit.chat.LocalRemotePictures
+import app.semaphorechat.android.kit.chat.LinkCard
+import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.kit.chat.GifEmbed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -812,11 +818,21 @@ internal fun MessageItem(
     inThread: Boolean = false,
 ) {
     val message = entry.message
+    // A GIF message draws the GIF instead of its link while pictures from other sites are on and
+    // it loads; off, or when it won't load, the link and its card stand (the web's GifEmbed).
+    val pictures = LocalRemotePictures.current
+    val gifFlow = remember(pictures, message.gif) {
+        if (pictures != null && message.gif != null && !message.removed) pictures.picture(message.gif, RemoteKind.Gif) else null
+    }
+    val gifPicture = gifFlow?.collectOnMain()?.value
+    val showGif = gifPicture != null && gifPicture != RemotePicture.Failed
+    val cards = if (showGif || message.removed) emptyList() else message.linkCards
+    val hasFiles = message.attachments.isNotEmpty() || message.uploads.isNotEmpty()
     MessageRow(
         author = message.author,
         authorColourId = message.authorId,
         time = format.time(message.sentAtMs),
-        pieces = message.pieces,
+        pieces = if (showGif) emptyList() else message.pieces,
         continued = entry.continued,
         mentioned = message.mentionsMe,
         edited = message.edited,
@@ -829,8 +845,16 @@ internal fun MessageItem(
         quote = message.replyTo?.let { MessageQuoteItem(it.author, it.text, it.deleted) },
         replyCount = if (inThread) 0 else message.replyCount,
         extras = message.extras,
-        attachments = if (message.attachments.isEmpty() && message.uploads.isEmpty()) null else {
-            { Attachments(message, actions) }
+        attachments = if (!hasFiles && !showGif && cards.isEmpty()) null else {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                    if (showGif) GifEmbed(message.gif!!, onOpen = { actions.onOpenLink(message.gif) }) {}
+                    cards.forEach { card ->
+                        LinkCard(card.site, card.title, card.description, card.imageUrl, onOpen = { actions.onOpenLink(card.url) })
+                    }
+                    if (hasFiles) Attachments(message, actions)
+                }
+            }
         },
         onLink = actions.onOpenLink,
         onMention = { target -> if (target is MentionTarget.Channel) actions.onOpenChannel(target.id) },

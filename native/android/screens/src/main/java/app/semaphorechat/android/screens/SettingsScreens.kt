@@ -200,6 +200,7 @@ private fun SettingsSection.icon() = when (this) {
     SettingsSection.Notifications -> Icons.Bell
     SettingsSection.Voice -> Icons.Mic
     SettingsSection.Appearance -> Icons.Eye
+    SettingsSection.Privacy -> Icons.Lock
     SettingsSection.Sessions -> Icons.Shield
 }
 
@@ -519,6 +520,41 @@ fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack:
                 onValueChange = { actions.onIntensity(IntensityChoice.valueOf(it)) },
                 options = IntensityChoice.entries.map { RadioOption(it.name, it.label, it.description) },
             )
+        }
+    }
+}
+
+/** Settings > Privacy: one switch, saved with the server's settings (desktop's `settings/privacy.rs`). */
+@Composable
+fun PrivacyScreen(model: PrivacyModel, actions: PrivacyActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Privacy.title, onBack) {
+        when {
+            model.failedRead -> Alert(
+                AlertSeverity.Danger,
+                SettingsText.PRIVACY_FAILED_BODY,
+                title = SettingsText.PRIVACY_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetryRead),
+            )
+            !model.ready -> SectionSkeleton(SettingsText.PRIVACY_LOADING, rows = 1)
+            else -> {
+                Switch(
+                    checked = model.on,
+                    onCheckedChange = actions.onSet,
+                    label = SettingsText.REMOTE_CONTENT_LABEL,
+                    description = SettingsText.REMOTE_CONTENT_DESCRIPTION,
+                    enabled = !model.saving,
+                )
+                if (model.deviceOnly) Text(SettingsText.REMOTE_CONTENT_LOCAL_ONLY, variant = TextVariant.Small, tone = TextTone.Secondary)
+                if (model.heldOff) {
+                    Alert(
+                        AlertSeverity.Danger,
+                        SettingsText.PRIVACY_HELD_OFF,
+                        action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetrySave),
+                    )
+                } else if (model.saveFailed) {
+                    Alert(AlertSeverity.Danger, SettingsText.PRIVACY_SAVE_FAILED)
+                }
+            }
         }
     }
 }

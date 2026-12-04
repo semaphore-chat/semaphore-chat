@@ -136,11 +136,8 @@ fun imageDecodable(byteCount: Int, width: Int, height: Int, mimeType: String?): 
 }
 
 /** The power-of-two step that brings a [width]×[height] image within [maxSide] on its longer side. */
-fun sampleSize(width: Int, height: Int, maxSide: Int): Int {
-    var sample = 1
-    while (maxOf(width, height) / (sample * 2) >= maxSide) sample *= 2
-    return sample
-}
+fun sampleSize(width: Int, height: Int, maxSide: Int): Int =
+    app.semaphorechat.android.kit.chat.sampleSize(width, height, maxSide)
 
 /**
  * The tiles' pictures, through core's `file` (the session's auth and refresh). Decoded pictures

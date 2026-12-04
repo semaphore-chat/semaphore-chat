@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.LinkPreviewView
+import app.semaphorechat.android.screens.LinkCardModel
 import androidx.compose.foundation.lazy.LazyListState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
@@ -193,7 +195,25 @@ fun chatMessage(
         pinned = row.pinned,
         copyText = row.display,
         reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
+        linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
+        gif = row.gif?.url?.takeIf { !row.removed },
     )
+}
+
+/** Core's link preview as a card draws it. Its picture's address is only fetched while pictures from other sites are on. */
+fun linkCardModel(preview: LinkPreviewView): LinkCardModel = LinkCardModel(
+    url = preview.url,
+    site = previewSite(preview),
+    title = preview.title?.takeIf { it.isNotBlank() },
+    description = preview.description?.takeIf { it.isNotBlank() },
+    imageUrl = preview.imageUrl?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) },
+)
+
+/** The site a preview names: its own name, else the link's host (desktop's `preview_site`). */
+fun previewSite(preview: LinkPreviewView): String {
+    preview.siteName?.takeIf { it.isNotBlank() }?.let { return it }
+    val rest = preview.url.substringAfter("://", preview.url)
+    return rest.substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').ifEmpty { preview.url }
 }
 
 /** A community emoji as a reaction draws it: its name and the file its image loads from. */

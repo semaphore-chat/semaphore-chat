@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android.kit.stories
 
+import app.semaphorechat.android.kit.chat.RemotePictures
+import app.semaphorechat.android.kit.chat.RemotePicture
+import app.semaphorechat.android.kit.chat.LocalRemotePictures
+import app.semaphorechat.android.kit.chat.LinkCard
+import app.semaphorechat.android.kit.chat.GifEmbed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -90,7 +95,65 @@ val RICH_PIECES = listOf(
     ChatPiece(". A refused one is plain text: javascript:alert(1)"),
 )
 
+/** Pictures from other sites for the stories: by address, "slow" ones stay loading and "broken" ones fail. */
+@Composable
+private fun WithRemote(content: @Composable () -> Unit) {
+    val palette = Kit.palette
+    val pictures = remember(palette) {
+        val banner = storyImage(764, 400, palette.accent, palette.surface)
+        val gif = storyImage(200, 150, palette.positive, palette.surface)
+        RemotePictures { url, _ ->
+            MutableStateFlow(
+                when {
+                    "slow" in url -> RemotePicture.Loading
+                    "broken" in url -> RemotePicture.Failed
+                    "gif" in url -> RemotePicture.Still(gif)
+                    else -> RemotePicture.Still(banner)
+                },
+            )
+        }
+    }
+    CompositionLocalProvider(LocalRemotePictures provides pictures) { content() }
+}
+
+@Composable
+private fun LinkCards() {
+    Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        LinkCard("Example", "An article with a picture", "The picture is on another site.", "https://img.example/a.png", onOpen = {})
+        LinkCard(
+            "a-very-long-site-name-that-keeps-going.example.com",
+            "A title long enough to need a second line and then some more words that are cut off",
+            "A summary that runs on well past two lines so it is cut off with an ellipsis at the end of the second line, as the web does.",
+            "https://img.example/slow.png",
+            onOpen = {},
+        )
+        LinkCard("example.com", null, null, "https://img.example/broken.png", onOpen = {})
+        LinkCard("Words only", "No picture at all", "The preview had none.", null, onOpen = {})
+    }
+}
+
 val CHAT_KIT_STORIES: List<Story> = listOf(
+    Story("kit-link-cards") { ChatPage { WithRemote { LinkCards() } } },
+    // Pictures from other sites off: the same cards keep their words and ask for nothing.
+    Story("kit-link-cards-off") { ChatPage { LinkCards() } },
+    Story("kit-gif-embed") {
+        ChatPage {
+            WithRemote {
+                Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    GifEmbed("https://media.example/a.gif", onOpen = {}) { MessageText(words("https://media.example/a.gif")) }
+                    GifEmbed("https://media.example/slow.gif", onOpen = {}) { MessageText(words("https://media.example/slow.gif")) }
+                    GifEmbed("https://media.example/broken.gif", onOpen = {}) { MessageText(words("https://media.example/broken.gif")) }
+                }
+            }
+        }
+    },
+    Story("kit-gif-embed-off") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md)) {
+                GifEmbed("https://media.example/a.gif", onOpen = {}) { MessageText(words("https://media.example/a.gif")) }
+            }
+        }
+    },
     Story("kit-attachments") {
         ChatPage {
             WithImages {

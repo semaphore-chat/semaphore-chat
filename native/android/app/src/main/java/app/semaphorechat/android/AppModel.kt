@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
@@ -88,6 +89,10 @@ class AppModel(
     val voiceSettings: VoiceSettingsStore? = null,
     /** The DM call ringing in the app ([IncomingCallController.ring]), for the in-app prompt. */
     val ringing: StateFlow<Ring?> = MutableStateFlow(null),
+    /** Pictures from other sites and Settings > Privacy (none in a test that doesn't need them). */
+    val remoteContent: RemoteContent? = null,
+    /** The link cards' and GIFs' pictures, provided to the chat only while [remoteContent] allows. */
+    val pictures: RemotePictures? = null,
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
@@ -357,6 +362,7 @@ class AppModel(
         when (session) {
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
+                remoteContent?.serverChanged(server)
                 signInState.value = null
                 startState.value = StartState.Starting
                 navigator.reset(Route.Community(null))
@@ -391,6 +397,7 @@ class AppModel(
                 answerState.value = null
                 val url = server
                 server = null
+                remoteContent?.serverChanged(null)
                 onSignedOut()
                 allOpenState.value = false
                 // Signing out on purpose is not "Your session ended".

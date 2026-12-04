@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
+import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.screens.ComposerCaps
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +167,9 @@ class MainActivity : ComponentActivity() {
  * `appearance()` returns while signed out. The first frames use it too, so a cold start does not
  * change theme when the core arrives.
  */
+/** No Privacy gate (a session without one): pictures from other sites stay off. */
+private val NO_REMOTE: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
+
 internal val DEFAULT_APPEARANCE = Appearance(
     mode = uniffi.semaphore.ThemeMode.DARK,
     accent = uniffi.semaphore.AccentColor.PURPLE,
@@ -892,7 +896,11 @@ private fun ConversationChat(
         )
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
-    CompositionLocalProvider(LocalAttachmentImages provides session.images) {
+    // Pictures from other sites reach the chat only while the Privacy setting allows them: off,
+    // the cards keep their words, GIFs show as links, and nothing is asked for.
+    val remoteAllowed by (session.model.remoteContent?.allowed ?: NO_REMOTE).collectOnMain()
+    val remotePictures = session.model.pictures.takeIf { remoteAllowed }
+    CompositionLocalProvider(LocalAttachmentImages provides session.images, LocalRemotePictures provides remotePictures) {
         if (thread != null) {
             ThreadScreen(
                 thread = state.thread ?: ThreadHeaderModel(),
