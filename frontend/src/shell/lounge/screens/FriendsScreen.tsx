@@ -166,12 +166,19 @@ function EmptyTab({ tab, onAdd }: { tab: FriendsTab; onAdd(): void }): JSX.Eleme
   );
 }
 
-function NoMatch({ filter }: { filter: string }): JSX.Element {
+/** A line of words in a list's place, inset as the rows' text is. */
+function ListNote({ children }: { children: string }): JSX.Element {
   return (
-    <Text tone="secondary" as="p">
-      {`No one matches “${filter.trim()}”`}
-    </Text>
+    <div style={{ padding: '12px 12px 4px' }}>
+      <Text tone="secondary" as="p">
+        {children}
+      </Text>
+    </div>
   );
+}
+
+function NoMatch({ filter }: { filter: string }): JSX.Element {
+  return <ListNote>{`No one matches “${filter.trim()}”`}</ListNote>;
 }
 
 function RowSkeletons({ count = 6 }: { count?: number }): JSX.Element {
@@ -362,7 +369,7 @@ function AddFriendPanel({ phone, instance, known, sent, now, busy, onSend, onAcc
   } else if (search.status === 'ready') {
     results =
       search.matches.length === 0 ? (
-        <Text tone="secondary" as="p">{`No one called “${search.text.trim()}” on ${instance}`}</Text>
+        <ListNote>{`No one called “${search.text.trim()}” on ${instance}`}</ListNote>
       ) : (
         <Section title={peopleOn(search.matches.length, instance)} count={search.matches.length}>
           {search.matches.map((match) => (

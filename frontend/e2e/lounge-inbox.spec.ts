@@ -101,7 +101,8 @@ test.describe('The Lounge inbox', () => {
       // Mentions is /notifications; the DM is not a mention row.
       await tab(page, 'Mentions').click();
       await expect(page).toHaveURL(hashUrl('/notifications'), EVENTUAL);
-      await expect(inbox(page).getByRole('link')).toHaveCount(1);
+      // The rows only: the Friends entry above the tabs is a link too.
+      await expect(inbox(page).locator('a[href]:not([href="#/friends"])')).toHaveCount(1);
       await shot(page, testInfo, 'i1-inbox-mentions-wide');
 
       // Opening the mention: the Lounge chat of #lobby, and the notification is read on the server.
