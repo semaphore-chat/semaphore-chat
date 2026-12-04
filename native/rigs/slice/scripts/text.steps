@@ -27,9 +27,13 @@ wait core connection connected
 expect label "Couch Co-op"
 expect label "Members"
 wait idle
+# Third-party pictures off (the server's Privacy switch): kwam3's GIF shows as its link. Its host
+# (media.gifs.example) isn't the fake server, so the rig can't count requests to it; w7.steps
+# counts them for GIFs served from the fake server's /__fixtures/.
+w7 set-third-party off
+wait core w7 third-party off
+wait core text "https://media.gifs.example/deep-rift-pit-fall.gif"
 shot 03-general
-# Third-party pictures are off: kwam3's GIF is a Load card, and nothing was fetched for it.
-expect label "GIF from media.gifs.example"
 # B11 (#900): a toast in a channel sits above the composer, at the foot of the messages
 # (ConversationPane's ToastAnchor), never over it.
 toast Saved
@@ -162,6 +166,8 @@ wait core channel $ID(cc-general)
 
 # 13. Media: avatars and images drawn, files sent after their message, a refused upload retried and
 # one removed, the image viewer, a custom emoji, and a link preview with its image off, then on.
+w7 set-third-party off
+wait core w7 third-party off
 wait core file-ready sc-avatar-u-priya within 10
 wait core file-ready sc-img-pit within 10
 wait idle
@@ -210,7 +216,8 @@ wait core file-ready $ID(emoji-party) within 10
 wait idle
 shot 23-preview-image-off
 expect core requests Fixture_image == 0
-link-images on
+w7 set-third-party on
+wait core w7 third-party on
 restart
 wait core session signed-in
 wait core channel $ID(cc-general)
@@ -218,7 +225,7 @@ wait core text "look at this"
 wait core requests Fixture_image >= 1 within 10
 wait idle
 shot 24-preview-image-on
-link-images off
+w7 set-third-party off
 
 # 12. Sign out from the account menu: the stored session goes, the server is remembered.
 click user-card-menu

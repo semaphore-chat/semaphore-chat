@@ -232,7 +232,8 @@ impl RolesPanel {
 
     fn group_view(
         &self,
-        group: &PermissionGroup,
+        shown: &ShownGroup,
+        searching: bool,
         grantable: &BTreeSet<String>,
         busy: bool,
         cx: &mut Context<Self>,
@@ -240,44 +241,51 @@ impl RolesPanel {
         let sem = cx.sem().clone();
         let editor = self.editor.as_ref().expect("editing");
         let draft = &editor.draft;
+        let group = &shown.group;
         let other = group.id == OTHER_GROUP;
-        let state = draft.group_state(&group.actions);
-        let on = group
-            .actions
+        // The group's own state and count, whatever the search narrows the rows to: "All of X"
+        // and "2/9" speak for the whole group.
+        let state = draft.group_state(&shown.full);
+        let on = shown
+            .full
             .iter()
             .filter(|a| draft.actions.contains(*a))
             .count();
-        let any_grantable = !other && group.actions.iter().any(|a| grantable.contains(a));
+        let any_grantable = !other && shown.full.iter().any(|a| grantable.contains(a));
         let collapsed = editor.collapsed.contains(&group.id);
         let group_id = group.id.clone();
-        let actions = group.actions.clone();
+        let actions = shown.full.clone();
         let label = group_label(&group.id);
         let header = div()
             .flex()
             .items_center()
             .gap(spacing(1.))
-            .child(
-                Checkbox::new(
-                    SharedString::from(format!("role-group-{group_id}")),
-                    format!("All of {label}"),
-                    state == Tri::All,
+            // While a search narrows the rows, a whole-group checkbox would say one thing and
+            // toggle another: it comes back with the full list.
+            .when(!searching, |header| {
+                header.child(
+                    Checkbox::new(
+                        SharedString::from(format!("role-group-{group_id}")),
+                        format!("All of {label}"),
+                        state == Tri::All,
+                    )
+                    .state(match state {
+                        Tri::None => CheckState::Unchecked,
+                        Tri::Some => CheckState::Indeterminate,
+                        Tri::All => CheckState::Checked,
+                    })
+                    .disabled(busy || !any_grantable)
+                    .label_hidden()
+                    .on_toggle({
+                        let entity = cx.weak_entity();
+                        move |_, _, cx| {
+                            entity
+                                .update(cx, |panel, cx| panel.toggle_group(&actions, cx))
+                                .ok();
+                        }
+                    }),
                 )
-                .state(match state {
-                    Tri::None => CheckState::Unchecked,
-                    Tri::Some => CheckState::Indeterminate,
-                    Tri::All => CheckState::Checked,
-                })
-                .disabled(busy || !any_grantable)
-                .label_hidden()
-                .on_toggle({
-                    let entity = cx.weak_entity();
-                    move |_, _, cx| {
-                        entity
-                            .update(cx, |panel, cx| panel.toggle_group(&actions, cx))
-                            .ok();
-                    }
-                }),
-            )
+            })
             .child(
                 text(Variant::Subtitle2, label.clone())
                     .text_color(sem.role.text)
@@ -285,11 +293,11 @@ impl RolesPanel {
             )
             .child(if on > 0 {
                 super::common::tone_chip(
-                    format!("{on}/{}", group.actions.len()),
+                    format!("{on}/{}", shown.full.len()),
                     crate::kit::PillTone::Accent,
                 )
             } else {
-                Pill::new(format!("{on}/{}", group.actions.len()))
+                Pill::new(format!("{on}/{}", shown.full.len()))
             })
             .child(div().flex_1())
             .child(
@@ -414,30 +422,7 @@ impl RolesPanel {
                 .flat_map(|g| g.actions.iter())
                 .any(|a| !grantable.contains(a));
         let query = editor.search.read(cx).value().trim().to_lowercase();
-        let shown: Vec<PermissionGroup> = if query.is_empty() {
-            groups
-        } else {
-            groups
-                .into_iter()
-                .filter_map(|group| {
-                    let label = group_label(&group.id).to_lowercase();
-                    let actions: Vec<String> = group
-                        .actions
-                        .iter()
-                        .filter(|action| {
-                            label.contains(&query)
-                                || label_of(action).to_lowercase().contains(&query)
-                                || action.to_lowercase().contains(&query)
-                        })
-                        .cloned()
-                        .collect();
-                    (!actions.is_empty()).then_some(PermissionGroup {
-                        id: group.id,
-                        actions,
-                    })
-                })
-                .collect()
-        };
+        let shown = search_groups(groups, &query);
         let problem = draft.problem(others.iter().map(String::as_str));
         let can_save = read_only.is_none() && problem.is_none() && draft.is_dirty() && !busy;
         let save_label = if draft.is_new() {
@@ -481,7 +466,15 @@ impl RolesPanel {
         let bottom_buttons = buttons("-bottom", cx);
         let group_views: Vec<AnyElement> = shown
             .iter()
-            .map(|group| self.group_view(group, &grantable, busy || read_only.is_some(), cx))
+            .map(|group| {
+                self.group_view(
+                    group,
+                    !query.is_empty(),
+                    &grantable,
+                    busy || read_only.is_some(),
+                    cx,
+                )
+            })
             .collect();
         let count = draft.actions.len();
         let search = TextField::new(
@@ -589,4 +582,45 @@ impl RolesPanel {
             cx,
         )
     }
+}
+
+/// A permission group as the editor draws it: the rows a search leaves, and the whole group they
+/// come from (its checkbox, state and count are the whole group's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ShownGroup {
+    pub group: PermissionGroup,
+    pub full: Vec<String>,
+}
+
+/// The groups a search leaves: a group whose name matches keeps every row, else the rows whose
+/// name or key matches. An empty query leaves everything. Pure.
+pub(super) fn search_groups(groups: Vec<PermissionGroup>, query: &str) -> Vec<ShownGroup> {
+    let query = query.trim().to_lowercase();
+    groups
+        .into_iter()
+        .filter_map(|group| {
+            let full = group.actions.clone();
+            if query.is_empty() {
+                return Some(ShownGroup { group, full });
+            }
+            let label = group_label(&group.id).to_lowercase();
+            let actions: Vec<String> = group
+                .actions
+                .iter()
+                .filter(|action| {
+                    label.contains(&query)
+                        || label_of(action).to_lowercase().contains(&query)
+                        || action.to_lowercase().contains(&query)
+                })
+                .cloned()
+                .collect();
+            (!actions.is_empty()).then_some(ShownGroup {
+                group: PermissionGroup {
+                    id: group.id,
+                    actions,
+                },
+                full,
+            })
+        })
+        .collect()
 }

@@ -168,6 +168,19 @@ pub(crate) fn stories() -> Vec<Story> {
         ("admin-settings-ready", |_, window, cx| {
             settings_page(caps_owner(), ready(), window, cx, |_, _, _| {})
         }),
+        // An empty description: the textarea's hint shows once.
+        ("admin-settings-empty-description", |_, window, cx| {
+            let view = settings(
+                LoadState::Ready,
+                "Northwind Makers",
+                None,
+                RegistrationMode::InviteOnly,
+                50 * GIB,
+                500 * MIB,
+                AdminOp::default(),
+            );
+            settings_page(caps_owner(), view, window, cx, |_, _, _| {})
+        }),
         ("admin-settings-in-shell", |env, window, cx| {
             let page = settings_view(caps_owner(), ready(), window, cx, |_, _, _| {});
             super::super::layout::shell_frame(

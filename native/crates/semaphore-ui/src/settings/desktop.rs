@@ -109,22 +109,6 @@ impl Render for DesktopAppSettings {
                     .aria_label(SharedString::from(note.clone()))
                     .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
             }));
-        let previews_view = view.clone();
-        let previews = section("Link previews", cx).child(switch_row(
-            Switch::new(
-                "desktop-link-preview-images",
-                "Load images from other sites (link previews, GIFs)",
-                state.link_preview_images,
-            ).label_hidden()
-            .on_change(move |on, _, cx| {
-                previews_view
-                    .update(cx, |_, cx| cx.emit(DesktopAppEvent::SetLinkPreviewImages(on)))
-                    .ok();
-            }),
-            "Load images from other sites (link previews, GIFs)",
-            Some("Show link-preview pictures and GIFs. They load from third-party sites, which can see your IP address.".into()),
-            cx,
-        ));
         let server_name = state.server_name.clone();
         let server = section("Server", cx)
             .children(server_name.map(|name| info_row("Instance:", name, cx)))
@@ -240,7 +224,6 @@ impl Render for DesktopAppSettings {
                 .gap(spacing(3.))
                 .child(tray)
                 .child(links)
-                .child(previews)
                 .child(updates)
                 .child(server)
                 .child(about),

@@ -285,7 +285,7 @@ pub(super) fn voice_bar(
         "voice-mic",
         mic_fallback,
         // A server mute keeps the reason as the button's name, so it is always discoverable.
-        said.unwrap_or("Mute"),
+        said.unwrap_or(mic_name(muted)),
     )
     .lounge_icon(mic_icon)
     .selected(blocked.is_none() && (voice.muted || ptt_idle))
@@ -314,7 +314,7 @@ pub(super) fn voice_bar(
         } else {
             IconName::Headphones
         },
-        "Deafen",
+        deafen_name(deafened),
     )
     .lounge_icon(if deafened {
         LoungeIcon::HeadphoneOff
@@ -477,4 +477,28 @@ pub(super) fn voice_bar(
                 .children(touch_row)
                 .child(row),
         )
+}
+
+/// The mic button's name: what pressing it does, as the player's mute button says it.
+pub(super) fn mic_name(muted: bool) -> &'static str {
+    if muted { "Unmute" } else { "Mute" }
+}
+
+/// The deafen button's name, by what pressing it does.
+pub(super) fn deafen_name(deafened: bool) -> &'static str {
+    if deafened { "Undeafen" } else { "Deafen" }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use std::prelude::rust_2024::test;
+
+    #[test]
+    fn the_mic_and_deafen_names_follow_their_state() {
+        assert_eq!(mic_name(false), "Mute");
+        assert_eq!(mic_name(true), "Unmute");
+        assert_eq!(deafen_name(false), "Deafen");
+        assert_eq!(deafen_name(true), "Undeafen");
+    }
 }

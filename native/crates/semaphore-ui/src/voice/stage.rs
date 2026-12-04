@@ -46,6 +46,34 @@ const TILE_RATIO: f32 = 16. / 9.;
 const FRAME_POLL: Duration = Duration::from_millis(8);
 const IDLE_POLL: Duration = Duration::from_millis(100);
 
+/// What a grid slot gives up of its width, in logical pixels.
+const GRID_SLOT_MARGIN: f32 = 0.01;
+
+/// What a tile asks the SFU for as "focused" (the top layer whatever its size): only a screen on
+/// stage. A pinned camera is judged by its size like any other. Pure.
+pub(crate) fn demand_focused(focused: bool, is_screen: bool) -> bool {
+    focused && is_screen
+}
+
+/// The width of one grid slot (tile and gap) in a room of `width` x `height`: the room's width
+/// split over the columns, or what the rows' height allows at 16:9, whichever is smaller, so every
+/// tile fits without scrolling; at most `max_width`. Pure.
+pub(crate) fn grid_tile_width(
+    width: f32,
+    height: f32,
+    columns: usize,
+    count: usize,
+    max_width: Option<f32>,
+) -> f32 {
+    let columns = columns.max(1);
+    let rows = count.max(1).div_ceil(columns);
+    let fit = (width / columns as f32).min(height / rows as f32 * TILE_RATIO);
+    // A hair under, so the columns' sum never passes the row's width in f32 (a fractional width at
+    // a 1.25x scale does), which would wrap the last column off the grid.
+    let fit = (fit - GRID_SLOT_MARGIN).max(0.);
+    max_width.map_or(fit, |max| fit.min(max))
+}
+
 pub struct VoiceStage {
     model: VoiceStageModel,
     frames: Arc<VideoFrames>,
@@ -155,6 +183,8 @@ impl VoiceStage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let speaking = tile.participant.speaking && !tile.is_screen();
+        // Only a screen on stage wants the top layer: a pinned camera is still a camera.
+        let demand_focused = demand_focused(focused, tile.is_screen());
         let sem = cx.sem().clone();
         let key = tile.key.clone();
         let kind = match tile.content {
@@ -193,7 +223,7 @@ impl VoiceStage {
                                 track_sid: demand_sid,
                                 width_px: (f32::from(bounds.size.width) * scale) as u32,
                                 height_px: (f32::from(bounds.size.height) * scale) as u32,
-                                focused,
+                                focused: demand_focused,
                             });
                         }
                     },
@@ -258,34 +288,50 @@ impl VoiceStage {
         narrow: bool,
         portrait: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let columns = grid_columns(tiles.len(), narrow, portrait);
         let capped = !narrow && !tiles.iter().any(Tile::is_screen);
-        let mut grid = div()
-            .id("voice-grid")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_wrap()
-            // Room for the speaking ring at the grid's edge, which a scroll box would clip.
-            .p(px(SPACE_XS));
-        if capped {
-            grid = grid.justify_center().content_center();
-        }
-        for tile in tiles {
-            let mut slot = div()
-                .w(relative(1. / columns as f32))
-                .aspect_ratio(TILE_RATIO)
-                .p(px(SPACE_XS))
+        let count = tiles.len();
+        let max_width = capped.then_some(GRID_TILE_MAX_WIDTH);
+        let cards: Vec<AnyElement> = tiles
+            .iter()
+            .map(|tile| self.tile(tile, false, narrow, cx).into_any_element())
+            .collect();
+        // The web's grid is a size container too: every tile takes the biggest 16:9 slot that fits
+        // the room, so a short, wide stage shrinks its tiles instead of scrolling.
+        container_query(move |room, _, _| {
+            // Room for the speaking ring at the grid's edge.
+            let width = grid_tile_width(
+                f32::from(room.width) - 2. * SPACE_XS,
+                f32::from(room.height) - 2. * SPACE_XS,
+                columns,
+                count,
+                max_width,
+            );
+            let mut grid = div()
+                .id("voice-grid")
+                .size_full()
+                .overflow_hidden()
                 .flex()
-                .items_center()
-                .justify_center();
-            if capped {
-                slot = slot.max_w(px(GRID_TILE_MAX_WIDTH));
+                .flex_wrap()
+                .justify_center()
+                .content_center()
+                .p(px(SPACE_XS));
+            for card in cards {
+                grid = grid.child(
+                    div()
+                        .w(px(width))
+                        .h(px(width / TILE_RATIO))
+                        .flex_shrink_0()
+                        .p(px(SPACE_XS))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(card),
+                );
             }
-            grid = grid.child(slot.child(self.tile(tile, false, narrow, cx)));
-        }
-        grid
+            grid
+        })
     }
 
     /// Phone, big call: a scrolling list that doesn't squeeze anyone. Voice-only people get a small
@@ -719,7 +765,8 @@ fn tile_marks(tile: &Tile) -> Vec<MediaStatus> {
         .into_iter()
         .map(|badge| match badge.kind {
             VoiceBadgeKind::Deafened => MediaStatus::Deafened,
-            VoiceBadgeKind::Muted | VoiceBadgeKind::ServerMuted => MediaStatus::Muted,
+            VoiceBadgeKind::Muted => MediaStatus::Muted,
+            VoiceBadgeKind::ServerMuted => MediaStatus::ServerMuted,
         })
         .collect()
 }
@@ -841,6 +888,63 @@ mod badge_tests {
     use std::prelude::rust_2024::test;
 
     #[test]
+    fn grid_slots_are_the_biggest_16_9_that_fit_the_room() {
+        // Wide and tall: the columns decide (1000 / 2), and the cap holds.
+        let near = |got: f32, want: f32| assert!((got - want).abs() <= 0.02, "{got} vs {want}");
+        near(grid_tile_width(1000., 800., 2, 4, None), 500.);
+        near(grid_tile_width(1000., 800., 2, 4, Some(400.)), 400.);
+        // Short and wide: two rows in 300px leave 150px each, so 150 * 16/9 wide.
+        let short = grid_tile_width(1600., 300., 2, 4, None);
+        near(short, 150. * 16. / 9.);
+        // However it fits, every row stacks inside the height and every column inside the width.
+        for (w, h, columns, count) in [(1600., 300., 2, 4), (900., 200., 3, 7), (300., 900., 2, 5)]
+        {
+            let slot = grid_tile_width(w, h, columns, count, None);
+            let rows = (count as f32 / columns as f32).ceil();
+            assert!(slot * columns as f32 <= w + 1e-3, "{w}x{h}");
+            assert!(slot / (16. / 9.) * rows <= h + 1e-3, "{w}x{h}");
+        }
+        // A one-tile room, and a room with no height, never go negative or divide by zero.
+        near(grid_tile_width(800., 450., 1, 1, None), 800.);
+        assert_eq!(grid_tile_width(800., -4., 1, 0, None), 0.);
+        near(grid_tile_width(800., 450., 0, 0, None), 800.);
+    }
+
+    #[test]
+    fn grid_columns_never_sum_past_the_row_at_fractional_scales() {
+        // The grid's row is the room less its padding; a wrapping row breaks when the columns'
+        // sum passes it, so every width at every scale must stay under (as f32, as the engine adds).
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for device in 1000..4000u32 {
+                let room = device as f32 / scale;
+                let row = room - 2. * SPACE_XS;
+                for columns in [1usize, 2, 3, 4] {
+                    let width = grid_tile_width(row, 10_000., columns, columns * 3, None);
+                    let mut sum = 0.0_f32;
+                    for _ in 0..columns {
+                        sum += width;
+                    }
+                    assert!(
+                        sum <= row,
+                        "{columns} cols at {room} px (x{scale}): {sum} > {row}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_screen_on_stage_asks_for_the_top_layer() {
+        assert!(demand_focused(true, true));
+        assert!(
+            !demand_focused(true, false),
+            "a pinned camera is judged by its size"
+        );
+        assert!(!demand_focused(false, true));
+        assert!(!demand_focused(false, false));
+    }
+
+    #[test]
     fn a_server_mute_outranks_a_self_mute_and_deafened_comes_too() {
         let mut person = ParticipantView {
             muted: true,
@@ -862,6 +966,22 @@ mod badge_tests {
         );
         assert!(badges[0].danger);
         assert_eq!(badges[0].label, "Muted by a moderator");
+        // The tile draws the moderator's mute as its own mark, not a self-mute's.
+        let tile = Tile {
+            key: "p".into(),
+            participant: person.clone(),
+            content: TileContent::Avatar,
+        };
+        assert_eq!(
+            tile_marks(&tile),
+            vec![MediaStatus::ServerMuted, MediaStatus::Deafened]
+        );
+        let mut selfmuted = tile;
+        selfmuted.participant.server_muted = false;
+        assert_eq!(
+            tile_marks(&selfmuted),
+            vec![MediaStatus::Muted, MediaStatus::Deafened]
+        );
         assert!(voice_badges(&ParticipantView::default()).is_empty());
     }
 

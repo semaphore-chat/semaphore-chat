@@ -1,6 +1,7 @@
 //! W3-ui-settings: the settings shell and its tabs (notifications, voice and video, appearance,
-//! sessions, desktop app), from `pages/SettingsPage.tsx` and `components/Settings/`. Reads
-//! `NotificationSettingsView`, `AppearanceView`, `SessionsView` and the app's local settings.
+//! privacy, sessions, desktop app), from `pages/SettingsPage.tsx` and `components/Settings/`. Reads
+//! `NotificationSettingsView`, `AppearanceView`, `PrivacyView`, `SessionsView` and the app's local
+//! settings.
 //!
 //! - `SettingsScreen`: the nav column and the open tab (a list to tap into on a phone). It creates
 //!   every tab and hands them out, so the owner feeds each one and listens to it.
@@ -10,9 +11,11 @@
 //!   is no Save.
 //! - `AppearanceSettings` (the appearance card in `SettingsPage.tsx`): dark or light, the accent,
 //!   the intensity, and a live preview.
+//! - `PrivacySettings` (`PrivacySection.tsx`): "Load pictures and previews from other sites", stored
+//!   with the appearance settings and saved through core.
 //! - `SessionsSettings` (`SessionsSettings.tsx`): this account's signed-in devices.
-//! - `DesktopAppSettings`: close to tray, the `semaphore://` link handler, link preview images, the
-//!   server and the versions.
+//! - `DesktopAppSettings`: close to tray, the `semaphore://` link handler, the server and the
+//!   versions.
 //!
 //! Like every view here they emit what the user asked for; the owner calls core.
 
@@ -20,6 +23,7 @@ mod appearance;
 mod camera_test;
 mod desktop;
 pub mod key_capture;
+mod privacy;
 mod sessions;
 mod shell;
 #[cfg(feature = "stories")]
@@ -31,6 +35,7 @@ mod voice;
 pub use appearance::{accent_name, base_presets, presets_for, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
+pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
 pub use voice::{mic_quality_label, share_size_label};
@@ -43,7 +48,7 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AppearancePatch, AppearanceView, LoadState, SessionsView, ShareResolution,
+    AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
 };
 use std::sync::Arc;
 
@@ -58,15 +63,17 @@ pub enum SettingsTab {
     Notifications,
     VoiceVideo,
     Appearance,
+    Privacy,
     Sessions,
     DesktopApp,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 5] = [
+    pub const ALL: [SettingsTab; 6] = [
         Self::Notifications,
         Self::VoiceVideo,
         Self::Appearance,
+        Self::Privacy,
         Self::Sessions,
         Self::DesktopApp,
     ];
@@ -76,6 +83,7 @@ impl SettingsTab {
             Self::Notifications => "Notifications",
             Self::VoiceVideo => "Voice & video",
             Self::Appearance => "Appearance",
+            Self::Privacy => "Privacy",
             Self::Sessions => "Sessions",
             Self::DesktopApp => "Desktop app",
         }
@@ -87,6 +95,7 @@ impl SettingsTab {
             Self::Notifications => "notifications",
             Self::VoiceVideo => "voice",
             Self::Appearance => "appearance",
+            Self::Privacy => "privacy",
             Self::Sessions => "sessions",
             Self::DesktopApp => "desktop",
         }
@@ -108,6 +117,7 @@ pub struct SettingsScreen {
     notifications: Entity<NotificationSettingsSection>,
     voice: Entity<VoiceVideoSettings>,
     appearance: Entity<AppearanceSettings>,
+    privacy: Entity<PrivacySettings>,
     sessions: Entity<SessionsSettings>,
     desktop: Entity<DesktopAppSettings>,
     /// Beside a phone's width, the nav drawn in the shell's left island (as the web's settings
@@ -125,6 +135,7 @@ impl SettingsScreen {
             notifications: cx.new(|cx| NotificationSettingsSection::new(window, cx)),
             voice: cx.new(|cx| VoiceVideoSettings::new(window, cx)),
             appearance: cx.new(AppearanceSettings::new),
+            privacy: cx.new(PrivacySettings::new),
             sessions: cx.new(SessionsSettings::new),
             desktop: cx.new(DesktopAppSettings::new),
             sidebar_nav: None,
@@ -165,6 +176,10 @@ impl SettingsScreen {
 
     pub fn appearance(&self) -> Entity<AppearanceSettings> {
         self.appearance.clone()
+    }
+
+    pub fn privacy(&self) -> Entity<PrivacySettings> {
+        self.privacy.clone()
     }
 
     pub fn sessions(&self) -> Entity<SessionsSettings> {
@@ -365,6 +380,42 @@ impl AppearanceSettings {
     }
 }
 
+// ---- Privacy. ----
+
+/// The web's `REMOTE_CONTENT_LABEL` (`shell/lounge/screens/settings/PrivacySection.tsx`).
+pub const REMOTE_CONTENT_LABEL: &str = "Load pictures and previews from other sites";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyEvent {
+    /// The switch: `Core::update_appearance` with `load_remote_content`. The owner shows it at once
+    /// and puts it back if the save fails.
+    SetLoadRemoteContent(bool),
+    /// The settings failed to load and the user asked again: `Core::retry_failed`.
+    Retry,
+    /// A save of "off" was refused (`PrivacyView::held_off`) and the user asked again: save off.
+    RetrySave,
+}
+
+pub struct PrivacySettings {
+    view: PrivacyView,
+}
+
+impl EventEmitter<PrivacyEvent> for PrivacySettings {}
+
+impl PrivacySettings {
+    pub fn new(_: &mut Context<Self>) -> Self {
+        Self {
+            view: PrivacyView::default(),
+        }
+    }
+
+    /// `Core::privacy`, read again on `ViewChanged { Appearance }`.
+    pub fn set_view(&mut self, view: PrivacyView, cx: &mut Context<Self>) {
+        self.view = view;
+        cx.notify();
+    }
+}
+
 // ---- Sessions. ----
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,7 +514,6 @@ pub struct DesktopAppState {
     /// this build does (a packaged build registers on start; a development build doesn't).
     pub open_links: bool,
     pub links: LinkHandler,
-    pub link_preview_images: bool,
     pub server_url: String,
     pub server_name: Option<String>,
     pub app_version: String,
@@ -488,7 +538,6 @@ pub enum DesktopAppEvent {
     SetCloseToTray(bool),
     /// "Open semaphore:// links with this app": register on start, or take the registration away.
     SetOpenLinks(bool),
-    SetLinkPreviewImages(bool),
     /// "Change server": the owner shows its server picker.
     ChangeServer,
     /// W13: "Check for updates".

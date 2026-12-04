@@ -161,6 +161,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_screen_takes_the_top_layer_and_a_small_camera_the_lowest() {
+        // What the stage demands: a focused screen is `focused: true`, a camera (pinned or not)
+        // is `focused: false` and judged by the size of its tile.
+        assert!(matches!(
+            layer_for(1920, 1080, 640, 360, true),
+            VideoQuality::High
+        ));
+        assert!(matches!(
+            layer_for(1280, 720, 240, 135, false),
+            VideoQuality::Low
+        ));
+    }
+
+    #[test]
     fn an_unknown_track_size_asks_for_the_top_layer() {
         assert!(matches!(
             layer_for(0, 0, 300, 200, false),

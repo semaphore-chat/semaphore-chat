@@ -140,6 +140,7 @@ impl RenderOnce for LinkCard {
                 .into_any_element(),
         };
         let banner_fill = hsla_of(blend(p.text, tint_base_token(&p, on), STATE_HOVER));
+        let banner_id = super::child_id(&self.id, "image");
         let content = vec![
             div()
                 .flex()
@@ -173,6 +174,8 @@ impl RenderOnce for LinkCard {
                 .and_then(allowed_picture)
                 .map(|source| {
                     div()
+                        .id(banner_id)
+                        .test_support()
                         .w_full()
                         .aspect_ratio(LINK_CARD_BANNER_RATIO)
                         .mt(px(SPACE_XS))

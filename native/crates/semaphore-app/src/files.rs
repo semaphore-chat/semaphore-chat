@@ -10,10 +10,10 @@
 //!   [`MAX_IMAGE_PIXELS`] (less for animated formats, whose frames multiply) they're refused, and
 //!   the UI draws the file row or the initials instead.
 //! - **Pictures from other sites** (link-preview images, GIFs and the GIF picker's previews) go
-//!   through one entry point, [`third_party`], which refuses while the "Load images from other
-//!   sites" setting is off before it looks anywhere: no request, nothing served from the store.
-//!   Turning the setting off drops what was kept ([`set_third_party`]) and any fetch still on its
-//!   way.
+//!   through one entry point, [`third_party`], which refuses while the server's "Load pictures and
+//!   previews from other sites" setting is off before it looks anywhere: no request, nothing served
+//!   from the store. Turning the setting off drops what was kept ([`set_third_party`]) and any fetch
+//!   still on its way.
 //! - **Every image passes the frame budget** ([`budget`]) in [`FileStore::finish`] before it's
 //!   kept: GPUI decodes every frame of a GIF or WebP up front, whoever sent it.
 //! - **Video posters** are the server's thumbnails, through the same store ([`poster_resolver`]).

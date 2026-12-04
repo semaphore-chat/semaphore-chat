@@ -47,6 +47,9 @@ import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.RemovalCause
+import uniffi.semaphore.RestoreOutcome
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
@@ -88,8 +91,24 @@ class AppFlowJvmTest {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
+    /** Core with its session restores counted: each is one start or one retry of it. */
+    private class CountingCore(private val core: SemaphoreCore) : SemaphoreCoreInterface by core {
+        val restores = AtomicInteger()
+
+        override suspend fun restoreSession(serverUrl: String): RestoreOutcome {
+            restores.incrementAndGet()
+            return core.restoreSession(serverUrl)
+        }
+    }
+
     /** One run of the app: the host, the store and the model, as SemaphoreHost builds them. */
-    private class Run(val host: MobileHost, val model: AppModel, val scope: CoroutineScope, val pipe: EventPipe) {
+    private class Run(
+        val host: MobileHost,
+        val model: AppModel,
+        val scope: CoroutineScope,
+        val pipe: EventPipe,
+        val core: CountingCore,
+    ) {
         fun close() {
             assertTrue(host.flush(2_000u))
             pipe.close()
@@ -245,15 +264,17 @@ class AppFlowJvmTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val store = CoreStore(host.core(), scope, pipe.events)
+        val core = CountingCore(host.core())
         return Run(
             host,
             AppModel(
-                host.core(), store, scope, last, host.lastServer(), networks,
+                core, store, scope, last, host.lastServer(), networks,
                 onSignedOut = onSignedOut,
                 networkDebounceMs = 100,
             ),
             scope,
             pipe,
+            core,
         )
     }
 
@@ -447,10 +468,18 @@ class AppFlowJvmTest {
         assertEquals(Route.Start, second.model.navigator.top)
 
         // The network comes back (a burst of callbacks) while the server is still down: one retry,
-        // which is unreachable again, and the watch is registered again for the next one.
+        // which is unreachable again, and a watch is still there for the next one. Whether the
+        // watch was closed and opened again for the retry is not asserted: the state's collector
+        // may never see the short Restoring between two equal Unreachable states (a StateFlow
+        // keeps only the latest value), and then the same watch simply stays.
         until("the network watch") { network.registered.get() == 1 }
+        assertEquals("the launch's restore", 1, second.core.restores.get())
         repeat(3) { network.available() }
-        until("the failed retry's watch") { network.closed.get() >= 1 && network.registered.get() == 2 }
+        until("the failed retry") { second.core.restores.get() >= 2 && state() is StartState.Unreachable }
+        until("the watch for the next signal") { network.callbacks.size == 1 }
+        // Past the debounce: the burst made one retry, not three.
+        Thread.sleep(400)
+        assertEquals("one retry for the burst", 2, second.core.restores.get())
         assertTrue(state() is StartState.Unreachable)
 
         // The server is back; the next signal retries once and opens the Lounge.

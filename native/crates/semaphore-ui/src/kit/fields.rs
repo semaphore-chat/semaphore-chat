@@ -158,6 +158,12 @@ fn field_box(
         })
 }
 
+/// Whether the field draws its own hint over the text: an empty single line does. A multiline box's
+/// textarea paints its hint itself, so a second one would show twice, offset. Pure.
+pub(crate) fn overlay_placeholder(multiline: bool, empty: bool) -> bool {
+    empty && !multiline
+}
+
 /// What a [`TextField`] edits: one line, or a multiline box (the web `TextField`'s `multiline`).
 #[derive(Clone)]
 enum FieldText {
@@ -326,21 +332,31 @@ impl RenderOnce for TextField {
                         .px_0()
                         .text_size(px(TEXT_BODY.size))
                         .into_any_element(),
-                    FieldText::Multiline(state) => Textarea::new(state)
-                        .aria_label(self.label.clone())
-                        .appearance(false)
-                        .bordered(false)
-                        .with_size(gpui_kit::component::Size::XSmall)
-                        .disabled(self.disabled)
-                        .text_size(px(TEXT_BODY.size))
-                        .line_height(px(TEXT_BODY.line_height))
-                        .font_family(TEXT_BODY.family)
+                    // The textarea takes no element id of its own: a wrapper carries the field's,
+                    // as the single line's input does.
+                    FieldText::Multiline(state) => div()
+                        .id(self.id.clone())
+                        .test_support()
+                        .w_full()
+                        .child(
+                            Textarea::new(state)
+                                .aria_label(self.label.clone())
+                                .appearance(false)
+                                .bordered(false)
+                                .with_size(gpui_kit::component::Size::XSmall)
+                                .disabled(self.disabled)
+                                .text_size(px(TEXT_BODY.size))
+                                .line_height(px(TEXT_BODY.line_height))
+                                .font_family(TEXT_BODY.family),
+                        )
                         .into_any_element(),
                 })
                 .children(
                     self.placeholder
-                        .filter(|_| empty && !multiline)
+                        .filter(|_| overlay_placeholder(multiline, empty))
                         .map(|shown| {
+                            // A multiline box paints its own hint (the textarea's); only a single line
+                            // needs this one.
                             div()
                                 .absolute()
                                 .left_0()
@@ -472,6 +488,15 @@ mod tests {
     use crate::theme::Sem;
     use crate::theme::color::contrast_ratio;
     use core::prelude::v1::test;
+
+    #[test]
+    fn only_an_empty_single_line_draws_its_own_hint() {
+        assert!(overlay_placeholder(false, true));
+        assert!(!overlay_placeholder(false, false), "typed text hides it");
+        // The textarea paints a multiline box's hint: a second copy would show twice, offset.
+        assert!(!overlay_placeholder(true, true));
+        assert!(!overlay_placeholder(true, false));
+    }
 
     #[test]
     fn the_box_stands_out_and_an_error_draws_the_border() {

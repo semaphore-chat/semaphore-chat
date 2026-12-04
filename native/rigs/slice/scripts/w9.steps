@@ -94,6 +94,8 @@ wait idle
 shot 05-notifications
 click inbox-mark-all
 wait core w9 unread-notifications 0
+# The button stays, but disabled: every mention is read.
+wait core w5 disabled inbox-mark-all
 wait idle
 shot 06-notifications-read
 

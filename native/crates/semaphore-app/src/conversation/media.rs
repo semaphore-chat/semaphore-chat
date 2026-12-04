@@ -48,7 +48,9 @@ pub(crate) fn target(
 
 /// Whether a `ViewChanged` is the open picker's results.
 pub(crate) fn feeds_picker(view: &ViewKey, query: &str) -> bool {
-    matches!(view, ViewKey::Gifs { query: changed } if changed == query.trim())
+    // The appearance settings carry the remote-content switch's save, which "Allow" waits on.
+    matches!(view, ViewKey::Appearance)
+        || matches!(view, ViewKey::Gifs { query: changed } if changed == query.trim())
 }
 
 /// A pick is the GIF's URL as the whole message, as the web sends it: the medium rendition when
@@ -181,8 +183,11 @@ impl ConversationPane {
             return;
         };
         host.view = view.clone();
-        host.picker
-            .update(cx, |picker, cx| picker.set_view(view, cx));
+        let allow = semaphore_ui::gifs::AllowState::from_privacy(&self.core.privacy());
+        host.picker.update(cx, |picker, cx| {
+            picker.set_allow(allow, cx);
+            picker.set_view(view, cx);
+        });
     }
 
     /// A core event, from the root: the open picker's results changed.
@@ -297,14 +302,8 @@ impl ConversationPane {
         self.gif.as_ref().map(|host| &host.view)
     }
 
-    /// `MessageListEvent::EnableThirdPartyMedia` from the `which` list: the root turns the switch
-    /// on everywhere (`AppRoot::media_set_third_party`), which comes back to `media_third_party`.
-    pub(super) fn media_enable(&mut self, _which: Which, cx: &mut Context<Self>) {
-        cx.emit(PaneEvent::EnableThirdPartyMedia);
-    }
-
-    /// The third-party media switch changed: every list on screen draws its pictures or its Load
-    /// cards. New lists read it when made (`new_list`).
+    /// The remote-content switch changed: every list on screen draws its pictures or its text
+    /// only. New lists read it when made (`new_list`).
     pub(crate) fn media_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
         let lists = [Which::Main, Which::Thread]
             .into_iter()
@@ -357,6 +356,10 @@ mod tests {
         assert!(!feeds_picker(&gifs("cats"), ""));
         assert!(!feeds_picker(&gifs(""), "cats"));
         assert!(!feeds_picker(&ViewKey::Session, ""));
+        assert!(
+            feeds_picker(&ViewKey::Appearance, "cats"),
+            "the switch's save disables Allow"
+        );
     }
 
     fn picked(url: &str, medium_url: Option<&str>) -> GifView {

@@ -210,6 +210,10 @@ struct Scene {
     dm_state: LoadState,
     mention_state: LoadState,
     selected: Option<&'static str>,
+    /// Friend requests waiting: the Friends row's badge.
+    friend_requests: u32,
+    /// More mentions on the server: the "Load more" row.
+    has_more: bool,
 }
 
 fn base() -> Scene {
@@ -222,6 +226,8 @@ fn base() -> Scene {
         dm_state: LoadState::Ready,
         mention_state: LoadState::Ready,
         selected: None,
+        friend_requests: 0,
+        has_more: false,
     }
 }
 
@@ -361,7 +367,7 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         state: scene.mention_state.clone(),
         rows: scene.mentions.clone(),
         unread_count: scene.mentions_count,
-        has_more: false,
+        has_more: scene.has_more,
     };
     let selected = scene
         .selected
@@ -386,6 +392,7 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         inbox.set_time(TimeFormat::fixed(NOW), cx);
         inbox.set_dms(dms, Some(me.id.clone()), cx);
         inbox.set_notifications(notifications, scene.mentions_count, cx);
+        inbox.set_friend_requests(scene.friend_requests, cx);
         inbox.set_tab(scene.tab, cx);
         inbox.set_selected(scene.selected.map(str::to_owned), cx);
     });
@@ -409,6 +416,19 @@ pub(crate) fn stories() -> Vec<Story> {
     vec![
         story!("shell-inbox-all", base),
         story!("shell-inbox-all-light", || light(base())),
+        story!("shell-inbox-friend-requests", || Scene {
+            friend_requests: 2,
+            ..base()
+        }),
+        story!("shell-inbox-friend-requests-light", || light(Scene {
+            friend_requests: 2,
+            ..base()
+        })),
+        story!("shell-inbox-mentions-more", || Scene {
+            tab: InboxTab::Mentions,
+            has_more: true,
+            ..base()
+        }),
         story!("shell-inbox-messages", || Scene {
             tab: InboxTab::Messages,
             ..base()

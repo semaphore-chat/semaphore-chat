@@ -2,10 +2,11 @@
 //! shaped for them. Today: third-party media. Core never writes a settings file.
 //!
 //! Images on someone else's server (a link preview's picture, a GIF in the picker or a message)
-//! tell that site who looked at them. The owner's decision: one setting, "Load images from other
-//! sites (link previews, GIFs)", off by default. The host reads it from its store at start and on
-//! every change and hands it here (`Core::set_third_party_media`); core then says in its views that
-//! an image waits for the user's consent, and reads no GIF list meanwhile.
+//! tell that site who looked at them. The owner's decision is the server's one setting, "Load
+//! pictures and previews from other sites" (Settings > Privacy, `loadRemoteContent`). The host
+//! keeps the last answer in its store for the next start, applies every answer from the server, and
+//! hands it here (`Core::set_third_party_media`); core then says in its views that an image waits
+//! for the setting, and reads no GIF list meanwhile.
 
 use crate::client::{Core, State};
 use crate::model::ViewKey;

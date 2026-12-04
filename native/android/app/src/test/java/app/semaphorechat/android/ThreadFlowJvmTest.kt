@@ -184,11 +184,13 @@ class ThreadFlowJvmTest {
             }
             assertTrue("the reader wrote a reply, so follows it", thread.state.value.thread!!.following)
 
-            // Follow/Unfollow: core shows the change at once and the header reads it back.
+            // Follow/Unfollow: core shows the change at once and the header reads it back. Core
+            // shows it before the server has answered, and the header's toggle stays busy (the
+            // screen's button disabled) until then: a second tap only counts once it is free.
             thread.toggleFollow()
-            until("unfollowed") { thread.state.value.thread?.following == false }
+            until("unfollowed") { thread.state.value.thread?.let { !it.following && !it.toggling } == true }
             thread.toggleFollow()
-            until("followed again") { thread.state.value.thread?.following == true }
+            until("followed again") { thread.state.value.thread?.let { it.following && !it.toggling } == true }
 
             // A reply from the thread's composer.
             val composer = model.threadComposer(parentId, community.id, general.id)

@@ -199,10 +199,16 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub window: Option<WindowState>,
     pub last_channel: Option<String>,
-    /// "Load images from other sites (link previews, GIFs)": one switch for every third-party
-    /// image, off by default, because each one tells that site the viewer's address. v2's
-    /// `link_preview_images`, widened to GIFs.
+    /// "Load pictures and previews from other sites" on a server older than its synced setting
+    /// (`loadRemoteContent`, v0.11.0), which keeps it on this device only; off by default. A
+    /// server with the setting decides on its own, and this is neither read nor written there
+    /// (`root/media.rs`). v2's `link_preview_images`, widened to GIFs (B16).
     pub third_party_media: bool,
+    /// A save of "Load pictures and previews from other sites" = off that the server refused, by
+    /// `"<server URL> <user id>"`: pictures from other sites stay off for that account, whatever
+    /// the server says, across restarts and sign-outs, and the save is tried again, until one
+    /// succeeds or the user turns them back on (`root/media.rs`).
+    pub remote_off_pending: std::collections::BTreeSet<String>,
     /// The last appearance this app showed (`ThemeInput::name`; an older `dark-teal-minimal` reads as
     /// that accent's primary), so a start draws in it before
     /// the server's appearance arrives, and the signed-out screens keep it.
@@ -237,6 +243,7 @@ impl Default for Settings {
             window: None,
             last_channel: None,
             third_party_media: false,
+            remote_off_pending: std::collections::BTreeSet::new(),
             theme: None,
             float_placements: BTreeMap::new(),
             dm_stage_ratio: None,

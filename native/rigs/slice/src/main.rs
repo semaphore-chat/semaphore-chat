@@ -22,7 +22,6 @@
 //! shot NAME while-away                # a shot taken as the window is, even with the connection
 //!                                     # banner up (every other static shot waits for it to go)
 //! attach rigs/slice/fixtures/notes.txt  # a file into the composer, as a dialog or drop would
-//! link-images on                      # the next start loads link previews' images
 //! livekit remove $ID(vc-squad) me    # LiveKit's server API removes someone (needs --livekit-http)
 //! wait core voice connected           # also frames, muted, deafened, self-speaking|self-quiet,
 //!                                     # participant ID
@@ -594,8 +593,6 @@ enum Step {
     Snap(String),
     /// Adds a file to the composer, as the file dialog, a drop or a paste would.
     Attach(PathBuf),
-    /// Whether the next start loads link previews' images.
-    LinkImages(bool),
     /// Asks LiveKit's server API to remove someone from a room, as a moderator would.
     LiveKitRemove {
         room: String,
@@ -614,6 +611,11 @@ enum Step {
         id: String,
         dx: f32,
         dy: f32,
+    },
+    /// `scroll-to-seq SEQ OFFSET`: the message list puts that row at the top of its view.
+    ScrollToSeq {
+        seq: i64,
+        offset: f32,
     },
     ForgetSounds,
     ActivateWindow,
@@ -930,8 +932,6 @@ fn parse(source: &str) -> Result<Vec<Step>> {
                 script::step(&["shot", name]).map_err(|error| at(anyhow!(error)))?,
             ),
             ["attach", path] => Step::Attach(PathBuf::from(path)),
-            ["link-images", "on"] => Step::LinkImages(true),
-            ["link-images", "off"] => Step::LinkImages(false),
             ["livekit", "remove", room, identity] => Step::LiveKitRemove {
                 room: (*room).into(),
                 identity: (*identity).into(),
@@ -954,6 +954,10 @@ fn parse(source: &str) -> Result<Vec<Step>> {
                 id: (*id).into(),
                 dx: dx.parse().map_err(|_| at(anyhow!("dx")))?,
                 dy: dy.parse().map_err(|_| at(anyhow!("dy")))?,
+            },
+            ["scroll-to-seq", seq, offset] => Step::ScrollToSeq {
+                seq: seq.parse().map_err(|_| at(anyhow!("seq")))?,
+                offset: offset.parse().map_err(|_| at(anyhow!("offset")))?,
             },
             ["forget", "sounds"] => Step::ForgetSounds,
             ["mic", "tone", on @ ("on" | "off")] => Step::MicTone(*on == "on"),
@@ -1158,7 +1162,6 @@ struct Rig {
     /// LiveKit's server API, for steps that act on a room as a moderator would.
     livekit: Option<LiveKit>,
     heartbeat: Duration,
-    link_images: bool,
     data_dir: PathBuf,
     size: (f32, f32),
     /// Cameras and screens: no real ones in a container, and these can be made to fail.
@@ -1339,7 +1342,6 @@ impl Rig {
             secrets: Arc::default(),
             livekit,
             heartbeat,
-            link_images: false,
             data_dir,
             size: (1280., 800.),
             video: Arc::default(),
@@ -1442,14 +1444,7 @@ impl Rig {
             screen_capture: Some(self.screens.clone()),
             heartbeat: self.heartbeat,
             // On disk in the run's data directory, so a restart reads what the settings saved.
-            settings: {
-                let mut store = SettingsStore::load(&self.data_dir);
-                if store.get().third_party_media != self.link_images {
-                    let on = self.link_images;
-                    store.update(|settings| settings.third_party_media = on)?;
-                }
-                store
-            },
+            settings: SettingsStore::load(&self.data_dir),
             clock: {
                 // A (re)start counts real time from now, as before; the ticks stay.
                 self.clock_started = Instant::now();
@@ -2847,10 +2842,6 @@ impl Rig {
                 }
                 Step::Snap(name) => self.snap(&out_dir.join(format!("{name}.png"))),
                 Step::Attach(path) => self.attach(path),
-                Step::LinkImages(on) => {
-                    self.link_images = *on;
-                    Ok(())
-                }
                 Step::RememberStoredSession => {
                     self.remembered = Some(
                         self.stored_token()
@@ -2914,6 +2905,22 @@ impl Rig {
                     let delta = ScrollDelta::Pixels(point(px(*dx), px(*dy)));
                     self.driver
                         .update(|window, cx| window.scroll(target, delta, cx))
+                }
+                Step::ScrollToSeq { seq, offset } => {
+                    let app = self.app()?.clone();
+                    let (seq, offset) = (*seq, *offset);
+                    let list = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).pane()?.read(cx).list().cloned())
+                        .ok_or_else(|| anyhow!("no message list: open a conversation"))?;
+                    self.driver.cx.update(|cx| {
+                        list.update(cx, |list, cx| {
+                            list.scroll_to_seq(seq, offset);
+                            cx.notify();
+                        })
+                    });
+                    self.driver.settle()
                 }
                 Step::ActivateWindow => self
                     .driver

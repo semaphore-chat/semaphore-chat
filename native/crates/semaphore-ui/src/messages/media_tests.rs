@@ -8,7 +8,7 @@ use super::media_stories::{
 };
 use super::seen::{SeenState, own_latest, seen_line, seen_tooltip};
 use super::selection::Pos;
-use super::third_party::{self, GIF_MAX, ThirdParty, gif_box, host_label};
+use super::third_party::{self, GIF_MAX, gif_box};
 use super::view::{ListData, ListOptions, ListStatus, MessageList, MessageListEvent, init};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
@@ -119,17 +119,17 @@ fn sam() -> semaphore_core::model::UserView {
 // ---- The gate, without GPUI ----
 
 #[test]
-fn blocked_never_asks_the_source_for_a_gif() {
+fn off_never_asks_the_source_for_a_gif() {
     let (media, gifs, _) = CountingMedia::new();
-    let decision = third_party::gif(false, &media, &embed(GIF_CAT, "media.giphy.com"));
     assert!(
-        matches!(&decision, ThirdParty::Blocked { host } if host.as_ref() == "media.giphy.com")
+        third_party::gif(false, &media, &embed(GIF_CAT, "media.giphy.com")).is_none(),
+        "off: the row keeps the link as text"
     );
     assert_eq!(gif_calls_total(&gifs), 0);
 }
 
 #[test]
-fn blocked_never_asks_the_source_for_a_link_image() {
+fn off_never_asks_the_source_for_a_link_image() {
     let (media, _, links) = CountingMedia::new();
     let decision = third_party::link_image(
         false,
@@ -139,28 +139,26 @@ fn blocked_never_asks_the_source_for_a_link_image() {
             Some("blog.example.com"),
         ),
     );
-    assert!(
-        matches!(&decision, Some(ThirdParty::Blocked { host }) if host.as_ref() == "blog.example.com")
-    );
+    assert!(decision.is_none(), "off: the card keeps its words alone");
     assert_eq!(links.get(), 0);
 }
 
 #[test]
-fn allowed_passes_the_source_answer_through() {
+fn on_passes_the_source_answer_through() {
     let (media, gifs, links) = CountingMedia::new();
     assert!(matches!(
         third_party::gif(true, &media, &embed(GIF_CAT, "media.giphy.com")),
-        ThirdParty::Allowed(MediaRef::Ready(_))
+        Some(MediaRef::Ready(_))
     ));
     assert!(matches!(
         third_party::gif(true, &media, &embed(GIF_BROKEN, "media.tenor.com")),
-        ThirdParty::Allowed(MediaRef::Missing)
+        Some(MediaRef::Missing)
     ));
     assert_eq!(gifs.borrow().get(GIF_CAT), Some(&1));
     assert_eq!(gifs.borrow().get(GIF_BROKEN), Some(&1));
     assert!(matches!(
         third_party::link_image(true, &media, &preview(Some("https://x.test/a.png"), None)),
-        Some(ThirdParty::Allowed(MediaRef::Missing))
+        Some(MediaRef::Missing)
     ));
     assert_eq!(links.get(), 1);
 }
@@ -200,41 +198,6 @@ fn only_third_party_rs_calls_gif_or_link_image() {
     }
     let gate = include_str!("third_party.rs");
     assert!(gate.contains("source.gif(") && gate.contains("source.link_image("));
-}
-
-// ---- Host labels ----
-
-#[test]
-fn host_label_uses_core_host() {
-    assert_eq!(
-        host_label(Some("media.giphy.com")).as_ref(),
-        "media.giphy.com"
-    );
-    assert_eq!(host_label(Some("  tenor.com ")).as_ref(), "tenor.com");
-    assert_eq!(
-        third_party::gif_title("media.giphy.com"),
-        "GIF from media.giphy.com"
-    );
-    assert_eq!(
-        third_party::image_title("example.com"),
-        "Image from example.com"
-    );
-}
-
-#[test]
-fn host_label_empty_or_missing_says_another_site() {
-    for host in [None, Some(""), Some("   ")] {
-        assert_eq!(host_label(host).as_ref(), "another site");
-    }
-    let (media, _, _) = CountingMedia::new();
-    assert!(matches!(
-        third_party::gif(false, &media, &embed(GIF_CAT, "")),
-        ThirdParty::Blocked { host } if host.as_ref() == "another site"
-    ));
-    assert!(matches!(
-        third_party::link_image(false, &media, &preview(Some("https://x.test/a.png"), None)),
-        Some(ThirdParty::Blocked { host }) if host.as_ref() == "another site"
-    ));
 }
 
 // ---- GIF box ----
@@ -524,7 +487,8 @@ fn nothing_third_party_is_asked_for_while_off(cx: &mut TestAppContext) {
     scroll_through(&view, 60, cx);
     assert_eq!(gif_calls_total(&gifs), 0, "no GIF asked for while off");
     assert_eq!(links.get(), 0, "no link picture asked for while off");
-    assert!(has(cx, "message-gif-blocked-59") || has(cx, "message-gif-blocked-57"));
+    // Off: the lone GIF URL stays the words it was sent as.
+    assert!(!has(cx, "message-gif-57") && !has(cx, "message-gif-59"));
 
     view.update(cx, |view, cx| view.set_third_party_media(true, cx));
     draw(cx);
@@ -541,31 +505,39 @@ fn nothing_third_party_is_asked_for_while_off(cx: &mut TestAppContext) {
         "off again: nothing new asked"
     );
     assert_eq!(links.get(), link_before);
-    assert!(has(cx, "message-gif-blocked-59") || has(cx, "message-gif-blocked-57"));
+    assert!(!has(cx, "message-gif-57") && !has(cx, "message-gif-59"));
+}
+
+/// The preview card of row `seq`'s first link: drawn, with its words as its name.
+fn preview_card_drawn(cx: &mut VisualTestContext) -> bool {
+    // `LinkCard`'s name is "title, site": the preview's title and its address's host.
+    cx.update(|window, _| !window.find_all_by_label("A post, example.com").is_empty())
+}
+
+/// The card's picture (`LinkCard`'s banner) is drawn.
+fn preview_picture_drawn(cx: &mut VisualTestContext, seq: i64) -> bool {
+    let card = ElementId::from(("preview", super::row::part_key(seq, 0)));
+    let picture = ElementId::NamedChild(std::sync::Arc::new(card), "image".into());
+    cx.update(move |window, _| window.try_find(picture).is_some())
 }
 
 #[gpui_kit::test]
-fn load_on_gif_card_emits_enable(cx: &mut TestAppContext) {
-    let rows = vec![gif_message(1, sam(), 2, GIF_CAT)];
-    let (_, cx, events) = open(cx, rows, Rc::new(StoryMedia::new()), false);
-    assert!(has(cx, "message-gif-blocked-1"));
-    click(cx, "message-gif-load-1");
-    assert_eq!(*events.borrow(), [MessageListEvent::EnableThirdPartyMedia]);
+fn an_allowed_preview_draws_its_picture(cx: &mut TestAppContext) {
+    let (media, _, links) = CountingMedia::new();
+    let (_, cx, _) = open(cx, vec![preview_row(1)], Rc::new(media), true);
+    assert!(links.get() > 0, "the card asked for its picture");
+    assert!(preview_card_drawn(cx));
+    assert!(preview_picture_drawn(cx, 1), "and draws it");
 }
 
 #[gpui_kit::test]
-fn load_on_preview_strip_emits_enable(cx: &mut TestAppContext) {
-    let (_, cx, events) = open(cx, vec![preview_row(1)], Rc::new(StoryMedia::new()), false);
-    assert!(has(cx, "message-preview-blocked-1-0"));
-    click(cx, "message-preview-load-1-0");
-    // The card under it would open the link: it must not.
-    assert_eq!(*events.borrow(), [MessageListEvent::EnableThirdPartyMedia]);
-}
-
-#[gpui_kit::test]
-fn allowed_preview_draws_no_strip(cx: &mut TestAppContext) {
-    let (_, cx, _) = open(cx, vec![preview_row(1)], Rc::new(StoryMedia::new()), true);
-    assert!(!has(cx, "message-preview-blocked-1-0"));
+fn a_blocked_preview_keeps_its_words_and_draws_no_picture(cx: &mut TestAppContext) {
+    let (media, _, links) = CountingMedia::new();
+    let (_, cx, _) = open(cx, vec![preview_row(1)], Rc::new(media), false);
+    // The card is there with its title and site; no picture and no request for one.
+    assert_eq!(links.get(), 0);
+    assert!(preview_card_drawn(cx), "the card's words are drawn");
+    assert!(!preview_picture_drawn(cx, 1), "with no picture");
 }
 
 #[gpui_kit::test]
@@ -587,15 +559,18 @@ fn gif_row_hides_text_and_previews(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_blocked_gif_row_draws_the_card_and_no_text(cx: &mut TestAppContext) {
+fn a_blocked_gif_row_draws_its_link_as_text(cx: &mut TestAppContext) {
     let rows = vec![
         text_message(1, sam(), 3, "before"),
         gif_message(2, sam(), 2, GIF_CAT),
     ];
     let (view, cx, _) = open(cx, rows, Rc::new(StoryMedia::new()), false);
-    assert!(has(cx, "message-gif-blocked-2"));
     assert!(!has(cx, "message-gif-2"));
-    assert_eq!(painted_seqs(&view, cx), [1]);
+    assert_eq!(
+        painted_seqs(&view, cx),
+        [1, 2],
+        "the row is there, as its words"
+    );
 }
 
 /// The row a GIF is drawn in, and the GIF's own frame.
@@ -689,7 +664,6 @@ fn gif_failed_falls_back_to_text_and_preview(cx: &mut TestAppContext) {
     let rows = vec![gif_message(1, sam(), 2, GIF_BROKEN)];
     let (view, cx, _) = open(cx, rows, Rc::new(StoryMedia::new()), true);
     assert!(!has(cx, "message-gif-1"));
-    assert!(!has(cx, "message-gif-blocked-1"));
     assert_eq!(painted_seqs(&view, cx), [1], "the URL is drawn as text");
 }
 
