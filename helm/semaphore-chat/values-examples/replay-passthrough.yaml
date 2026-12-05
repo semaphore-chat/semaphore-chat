@@ -1,0 +1,74 @@
+# Example: passthrough replay recording
+#
+# The replay recorder writes each screen share as the publisher sent it, and
+# the replay worker encodes only the clips people make. All three share one
+# ReadWriteMany volume with the backend.
+#
+# helm upgrade --install semaphore-chat . --namespace semaphore-chat \
+#   -f values-examples/replay-passthrough.yaml
+#
+# LiveKit (livekit.url, livekit.apiKey, livekit.apiSecret) must be set too.
+
+replayStorage:
+  enabled: true
+  size: 50Gi
+  # A storage class that provides ReadWriteMany volumes (e.g. NFS-backed),
+  # or set nfs.enabled with your NFS server and export
+  # storageClassName: ""
+
+replay:
+  recording: passthrough
+  chunkSeconds: 30
+  encoder: libx264
+  x264:
+    preset: faster
+    crf: 18
+
+recorder:
+  enabled: true
+  # An in-cluster LiveKit URL saves the trip through the ingress
+  # livekitUrl: "ws://livekit-server.livekit.svc:7880"
+
+replayWorker:
+  enabled: true
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+
+# --- Optional: encode on a hardware encoder instead of the CPU ---
+#
+# NVIDIA (NVENC), with the NVIDIA device plugin. The published backend
+# image's ffmpeg has no h264_nvenc: build an image from it with an
+# NVENC-enabled ffmpeg and use it for the worker.
+#
+# replay:
+#   encoder: h264_nvenc
+# replayWorker:
+#   image:
+#     repository: registry.example.com/semaphore-chat-backend-nvenc
+#   extraResources:
+#     nvidia.com/gpu: 1
+#   runtimeClassName: nvidia        # where the NVIDIA runtime isn't the default
+#   resources:
+#     requests: { cpu: 250m, memory: 512Mi }
+#     limits: { cpu: "2", memory: 2Gi }
+#
+# Intel or AMD render node (VAAPI or QSV), with a device plugin that exposes
+# /dev/dri (the resource name depends on the plugin). The published image's
+# ffmpeg has h264_vaapi and h264_qsv; the VA driver for your hardware must be
+# in the image too (LIBVA_DRIVER_NAME through replayWorker.extraEnv picks it):
+#
+# replay:
+#   encoder: h264_vaapi             # or h264_qsv
+#   encoderDevice: /dev/dri/renderD128
+# replayWorker:
+#   extraResources:
+#     gpu.intel.com/i915: 1
+#   nodeSelector:
+#     example.com/hardware-encoder: "true"
+#
+# The worker's ffmpeg must include the encoder; it exits at start if not.

@@ -129,6 +129,31 @@ helm uninstall semaphore-chat
 | `livekit.apiKey` | LiveKit API key | `""` |
 | `livekit.apiSecret` | LiveKit API secret. Also verifies incoming webhook signatures, so it must match the key LiveKit signs with (and be ≥ 32 characters, not a placeholder) | `""` |
 
+### Replay buffer
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `replayStorage.enabled` | A ReadWriteMany volume for replay segments, shared by the backend and whatever records and encodes | `false` |
+| `replay.recording` | `composite`: a LiveKit egress transcodes each screen share live. `passthrough`: the replay recorder writes each share as sent and the replay worker encodes only the clips people make. `passthrough` needs `replayStorage.enabled`, `recorder.enabled` and `replayWorker.enabled` | `composite` |
+| `replay.chunkSeconds` | `passthrough`: the recorder's chunk length (10-300) | `30` |
+| `replay.encoder` | The worker's clip encoder: `libx264` (CPU), `h264_nvenc`, `h264_vaapi` or `h264_qsv` (hardware) | `libx264` |
+| `replay.encoderDevice` | The render node for `h264_vaapi` / `h264_qsv` (empty = `/dev/dri/renderD128`) | `""` |
+| `replay.x264.preset`, `replay.x264.crf` | libx264 quality | `faster`, `18` |
+| `recorder.enabled` | The replay recorder (its own image); see `values.yaml` for its settings | `false` |
+| `replayWorker.enabled` | The replay worker: the backend image with `node dist/src/worker.js`, the backend's ConfigMap and Secret, and the replay volume. No database, no Service | `false` |
+| `replayWorker.image.repository`, `.tag`, `.pullPolicy` | Another image for the worker (empty = the backend's). The published image's ffmpeg has `libx264`, `h264_vaapi` and `h264_qsv` but not `h264_nvenc`: for NVENC, build one from the backend image with an NVENC-enabled ffmpeg | `""` |
+| `replayWorker.replicaCount` | Worker replicas (a PodDisruptionBudget is added above 1) | `1` |
+| `replayWorker.concurrency` | Clips one replica encodes at once | `1` |
+| `replayWorker.resources` | A 60-second clip of a large share takes roughly 15-40 s on 4 cores with libx264 | requests 1 CPU / 1Gi, limits 4 CPU / 2Gi |
+| `replayWorker.extraResources` | Extended resources added to requests and limits, for a hardware encoder from a device plugin (e.g. `nvidia.com/gpu: 1`) | `{}` |
+| `replayWorker.runtimeClassName` | A RuntimeClass for the encoder (e.g. `nvidia`) | `""` |
+| `replayWorker.extraVolumes`, `replayWorker.extraVolumeMounts` | e.g. a hostPath for `/dev/dri` where no device plugin is installed | `[]` |
+| `replayWorker.nodeSelector`, `tolerations`, `affinity` | Where the worker runs, e.g. the nodes with the encoder | `{}`, `[]`, `{}` |
+
+The worker exits at start if its ffmpeg lacks `replay.encoder`. While no
+worker is running, clip requests fail with 503. See
+`values-examples/replay-passthrough.yaml`.
+
 ### Secrets Configuration
 
 | Parameter | Description | Default |
@@ -144,6 +169,10 @@ helm uninstall semaphore-chat
 | `networkPolicy.enabled` | Ingress-only NetworkPolicies: backend/frontend from the ingress controller, bundled PostgreSQL/Redis from the backend only. Also set `postgresql.primary.networkPolicy.allowExternal=false` and `redis.networkPolicy.allowExternal=false`, or the Bitnami subcharts' own policies keep admitting every pod | `false` |
 | `networkPolicy.ingressController.namespaceSelector` | Namespace of the ingress controller | `kubernetes.io/metadata.name: ingress-nginx` |
 | `networkPolicy.extraBackendFrom` | More `from` peers for the backend (Prometheus, LiveKit webhooks) | `[]` |
+| `networkPolicy.extraRecorderFrom` | `from` peers for the recorder's metrics port (8090) | `[]` |
+| `networkPolicy.recorderEgress.enabled` | Egress policy for the recorder: DNS, the bundled Redis and `recorderEgress.livekit` (required) | `false` |
+| `networkPolicy.extraReplayWorkerFrom` | `from` peers for the replay worker (it serves nothing; normally empty) | `[]` |
+| `networkPolicy.replayWorkerEgress.enabled` | Egress policy for the replay worker: DNS, the bundled Redis and `replayWorkerEgress.extraEgress` (e.g. an external Redis) | `false` |
 
 ## Deployment Scenarios
 

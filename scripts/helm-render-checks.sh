@@ -215,6 +215,89 @@ expect_ok "recorder with secrets.existingSecret" $REC --set secrets.existingSecr
   --set-string postgresql.auth.password=$PGPASS --set redis.auth.password=$REDISPASS
 check "recorder: reads the existing Secret" has "$(echo "$OUT" | doc Deployment -recorder)" 'name: my-secrets'
 
+# ---------------------------------------------------------------- replay worker / passthrough
+expect_ok "replay defaults: composite, no worker" $VALID
+cm=$(echo "$OUT" | doc ConfigMap -backend-config)
+check "replay: REPLAY_RECORDING composite" has "$cm" 'REPLAY_RECORDING: "composite"'
+check "replay: chunk and x264 settings" has "$cm" 'REPLAY_CHUNK_SECONDS: "30"'
+check "replay: x264 crf" has "$cm" 'REPLAY_X264_CRF: "18"'
+check "replay: no encoder device unless set" lacks "$cm" 'REPLAY_ENCODER_DEVICE'
+check "replay: no worker objects" lacks "$OUT" 'name: t-semaphore-chat-replay-worker'
+expect_fail "replay.recording checked" 'replay.recording must be composite or passthrough' $VALID --set replay.recording=hls
+expect_fail "replay.chunkSeconds checked" 'replay.chunkSeconds must be from 10 to 300' $VALID --set replay.chunkSeconds=5
+expect_fail "replay.encoder checked" 'replay.encoder must be' $VALID --set replay.encoder=libx265
+expect_fail "replay.x264.preset checked" 'replay.x264.preset must be' $VALID --set replay.x264.preset=quick
+expect_fail "replay.x264.crf checked" 'replay.x264.crf must be from 0 to 51' $VALID --set replay.x264.crf=60
+expect_fail "worker needs replay storage" 'replayWorker.enabled=true needs replayStorage.enabled=true' \
+  $VALID --set replayWorker.enabled=true
+expect_fail "passthrough needs the recorder and worker" 'replay.recording=passthrough needs' \
+  $VALID --set replay.recording=passthrough --set replayStorage.enabled=true
+expect_fail "passthrough needs the worker" 'replay.recording=passthrough needs' \
+  $VALID $REC --set replay.recording=passthrough
+expect_fail "passthrough needs the recorder" 'replay.recording=passthrough needs' \
+  $VALID --set replayStorage.enabled=true --set replayWorker.enabled=true --set replay.recording=passthrough
+PT="$REC --set replayWorker.enabled=true --set replay.recording=passthrough"
+expect_ok "passthrough renders" $VALID $PT --set networkPolicy.enabled=true \
+  --set replay.chunkSeconds=20 --set replay.encoder=h264_vaapi --set replay.encoderDevice=/dev/dri/renderD129
+cm=$(echo "$OUT" | doc ConfigMap -backend-config)
+check "passthrough: REPLAY_RECORDING" has "$cm" 'REPLAY_RECORDING: "passthrough"'
+check "passthrough: chunk seconds" has "$cm" 'REPLAY_CHUNK_SECONDS: "20"'
+check "passthrough: encoder" has "$cm" 'REPLAY_ENCODER: "h264_vaapi"'
+check "passthrough: encoder device" has "$cm" 'REPLAY_ENCODER_DEVICE: "/dev/dri/renderD129"'
+wk=$(echo "$OUT" | doc Deployment -replay-worker)
+check "worker: backend image" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+check "worker: runs worker.js" has "$wk" 'args: \["node", "dist/src/worker.js"\]'
+check "worker: backend ConfigMap and Secret" has "$wk" 'name: t-semaphore-chat-backend-config'
+check "worker: chart Secret" has "$wk" 'name: t-semaphore-chat-secrets'
+check "worker: concurrency" has "$wk" 'value: "1"'
+check "worker: mounts the replay segments volume" has "$wk" 'claimName: t-semaphore-chat-replay-segments'
+check "worker: at the backend's path" has "$wk" 'mountPath: /app/replay-segments'
+check "worker: default CPU limit" has "$wk" 'cpu: "4"'
+check "worker: default memory request" has "$wk" 'memory: 1Gi'
+check "worker: runs as the backend's user" has "$wk" 'runAsUser: 1001'
+check "worker: no service account token" has "$wk" 'automountServiceAccountToken: false'
+check "worker: no runtime class by default" lacks "$wk" 'runtimeClassName'
+check "worker: one replica, no PDB" lacks "$(echo "$OUT" | doc PodDisruptionBudget -replay-worker)" 'kind'
+check "worker: Redis policy admits it" has "$(echo "$OUT" | doc NetworkPolicy -semaphore-chat-redis-ingress)" 'app.kubernetes.io/component: replay-worker'
+check "worker: PostgreSQL policy doesn't" lacks "$(echo "$OUT" | doc NetworkPolicy -semaphore-chat-postgresql-ingress)" 'replay-worker'
+check "worker: own policy admits nothing" has "$(echo "$OUT" | doc NetworkPolicy -replay-worker-ingress)" 'ingress: \[\]'
+check "worker: no egress policy unless asked" lacks "$OUT" 'name: t-semaphore-chat-replay-worker-egress$'
+expect_ok "worker with a hardware encoder" $VALID $PT --set replay.encoder=h264_nvenc \
+  --set 'replayWorker.extraResources.nvidia\.com/gpu=1' --set replayWorker.runtimeClassName=nvidia \
+  --set replayWorker.nodeSelector.encoder=nvenc --set 'replayWorker.tolerations[0].key=encoder' \
+  --set 'replayWorker.tolerations[0].operator=Exists' --set replayWorker.replicaCount=2 --set replayWorker.concurrency=2
+wk=$(echo "$OUT" | doc Deployment -replay-worker)
+res=$(echo "$wk" | sed -n '/^          resources:/,/^          volumeMounts:/p')
+check "worker: extended resource in requests and limits" test "$(echo "$res" | grep -c 'nvidia.com/gpu: 1')" -eq 2
+check "worker: default resources kept" has "$res" 'cpu: "1"'
+check "worker: runtime class" has "$wk" 'runtimeClassName: nvidia'
+check "worker: node selector" has "$wk" 'encoder: nvenc'
+check "worker: tolerations" has "$wk" 'operator: Exists'
+check "worker: concurrency set" has "$wk" 'value: "2"'
+check "worker: backend image by default" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+check "worker: PDB with 2 replicas" has "$(echo "$OUT" | doc PodDisruptionBudget -replay-worker)" 'maxUnavailable: 1'
+expect_ok "worker with its own image" $VALID $PT --set replayWorker.image.repository=registry.example.com/backend-nvenc \
+  --set replayWorker.image.tag=1.2.3 --set replayWorker.image.pullPolicy=IfNotPresent
+wk=$(echo "$OUT" | doc Deployment -replay-worker)
+check "worker: own image" has "$wk" 'image: registry.example.com/backend-nvenc:1.2.3'
+check "worker: own pull policy" has "$wk" 'imagePullPolicy: IfNotPresent'
+check "worker: backend keeps its image" has "$(echo "$OUT" | doc Deployment -backend)" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+expect_ok "worker with a hostPath device and egress policy" $VALID $PT --set networkPolicy.enabled=true \
+  --set networkPolicy.replayWorkerEgress.enabled=true \
+  --set 'replayWorker.extraVolumes[0].name=dri' --set 'replayWorker.extraVolumes[0].hostPath.path=/dev/dri' \
+  --set 'replayWorker.extraVolumeMounts[0].name=dri' --set 'replayWorker.extraVolumeMounts[0].mountPath=/dev/dri'
+wk=$(echo "$OUT" | doc Deployment -replay-worker)
+check "worker: extra volume" has "$wk" 'path: /dev/dri'
+check "worker: extra mount" has "$wk" 'mountPath: /dev/dri'
+egress=$(echo "$OUT" | doc NetworkPolicy -replay-worker-egress)
+check "worker egress: DNS" has "$egress" 'k8s-app: kube-dns'
+check "worker egress: bundled Redis" has "$egress" 'app.kubernetes.io/name: redis'
+check "worker egress: Egress only" lacks "$egress" '- Ingress'
+expect_ok "worker with secrets.existingSecret" $PT --set secrets.existingSecret=my-secrets \
+  --set livekit.url=wss://lk.chat.test --set livekit.apiKey=APIk3y \
+  --set-string postgresql.auth.password=$PGPASS --set redis.auth.password=$REDISPASS
+check "worker: reads the existing Secret" has "$(echo "$OUT" | doc Deployment -replay-worker)" 'name: my-secrets'
+
 # ---------------------------------------------------------------- OPS-7 trusted proxies
 expect_ok "frontend trustedProxies unset (ingress, ClusterIP)" $VALID
 check "trustedProxies unset behind the ingress: private ranges" has "$(echo "$OUT" | doc Deployment -frontend)" 'value: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7"'
