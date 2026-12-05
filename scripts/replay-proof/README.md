@@ -17,8 +17,10 @@ What it does:
    moves 12 px per frame.
 4. `drive.py` starts the replay buffer through the API, records for `RECORD_SECONDS` (default 100;
    `REPLAY_CHUNK_SECONDS` defaults to 20 here, so the clip spans several chunk joins), takes a preview
-   snapshot (and range-reads it), makes a `CLIP_SECONDS` (default 60) clip through
-   `replay/capture-async`, and one through the synchronous `replay/capture`.
+   snapshot (and range-reads it), makes a 20 s clip through the synchronous `replay/capture`, then
+   queues a `CLIP_SECONDS` (default 60) clip through `replay/capture-async` and stops the buffer right
+   away, as ending a share does: the stop deletes the session's directory while the clip waits for
+   the worker, and the clip must still be saved.
 5. Checks on the async clip, printed as JSON (`out/proof/result.txt`):
    - H.264 High + AAC-LC MP4 of the requested length;
    - A/V flat: the flash-to-beep offsets across the clip spread by at most one frame (33 ms). The

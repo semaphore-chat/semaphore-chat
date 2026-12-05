@@ -97,3 +97,6 @@ export function replayEncoderSettings(env: Env): ReplayEncoderSettings {
     x264Crf: intSetting(env, 'REPLAY_X264_CRF', 18, 0, 51),
   };
 }
+
+/** Replay worker heartbeats (ReplayWorkerHeartbeatService, TTL 30 s). */
+export const REPLAY_WORKER_KEY_PREFIX = 'replay:worker:';

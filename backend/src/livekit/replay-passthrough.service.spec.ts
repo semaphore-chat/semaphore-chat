@@ -1,12 +1,15 @@
 import {
   BadRequestException,
+  HttpException,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Job } from 'bullmq';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  ClipAbandonedError,
   ReplayPassthroughService,
   ReplaySnapshot,
 } from './replay-passthrough.service';
@@ -19,6 +22,7 @@ function setup(env: Record<string, string> = {}) {
     egressSession: {
       create: jest.fn(),
       delete: jest.fn().mockResolvedValue(undefined),
+      findMany: jest.fn().mockResolvedValue([]),
     },
     replayChunk: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -38,8 +42,13 @@ function setup(env: Record<string, string> = {}) {
     hkeys: jest.fn().mockResolvedValue([]),
     publish: jest.fn().mockResolvedValue(1),
     expire: jest.fn(),
+    eval: jest.fn().mockResolvedValue(1),
+    // No events stream yet
+    xinfo: jest.fn().mockRejectedValue(new Error('ERR no such key')),
+    xpending: jest.fn().mockResolvedValue([]),
+    xrange: jest.fn().mockResolvedValue([]),
+    xrevrange: jest.fn().mockResolvedValue([]),
   };
-  const encodeQueue = { getWorkersCount: jest.fn().mockResolvedValue(1) };
   const finalizeQueue = { opts: {} };
   const flow = { add: jest.fn() };
   const config = {
@@ -56,11 +65,10 @@ function setup(env: Record<string, string> = {}) {
     db as any,
     storage as any,
     redis as any,
-    encodeQueue as any,
     finalizeQueue as any,
     flow as any,
   );
-  return { service, db, storage, redis, encodeQueue, flow };
+  return { service, db, storage, redis, flow };
 }
 
 /** A live recorder with `active` of `capacity` recordings. */
@@ -228,26 +236,42 @@ describe('ReplayPassthroughService', () => {
   });
 
   describe('createSnapshot', () => {
+    /** REPLAY_SEGMENTS_PATH */
+    let root: string;
+    /** The session's directory (the recorder's chunks) */
     let dir: string;
     let ffmpeg: string[][];
     beforeEach(async () => {
-      dir = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-snap-'));
+      root = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-snap-'));
+      dir = path.join(root, 'seg-1');
+      await fs.mkdir(dir);
       ffmpeg = [];
       jest.mocked(ffmpegExec.runFfmpeg).mockImplementation(async (args) => {
         ffmpeg.push(args);
+        // Takes a moment, so concurrent snapshots interleave
+        await new Promise((resolve) => setTimeout(resolve, 5));
         await fs.writeFile(args[args.length - 1], 'webm');
         return '';
       });
     });
-    afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+    afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
     function snapshotSetup() {
       const t = setup();
-      t.storage.resolveSegmentPath.mockReturnValue(dir);
+      t.storage.resolveSegmentPath.mockImplementation((p: string) =>
+        path.join(root, p),
+      );
       t.storage.ensureDirectory.mockImplementation((d: string) =>
         fs.mkdir(d, { recursive: true }).then(() => undefined),
       );
       return t;
+    }
+
+    const snapshotsOf = (sessionId: string) =>
+      path.join(root, '_replay-work', 'snapshots', sessionId);
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    async function age(snapshotDir: string, ms: number) {
+      await fs.utimes(path.join(snapshotDir, '.used'), ago(ms), ago(ms));
     }
 
     it('stream-copies the finished chunks with a plain concat list', async () => {
@@ -395,25 +419,270 @@ describe('ReplayPassthroughService', () => {
       expect(snapshot.plan.segments).toBe(2);
     });
 
-    it("prunes earlier snapshots' previews, and their links once unused", async () => {
+    it('works outside the session directory', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      const snapshot = await service.createSnapshot('user-1', session);
+      expect(snapshot.dir).toBe(
+        path.join(snapshotsOf('session-1'), snapshot.snapshotId),
+      );
+      expect(snapshot.path.startsWith(dir + path.sep)).toBe(false);
+    });
+
+    it('two snapshots made at once both finish (neither prunes the other)', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      const [a, b] = await Promise.all([
+        service.createSnapshot('user-1', session),
+        service.createSnapshot('user-1', session),
+      ]);
+      await expect(fs.access(a.path)).resolves.toBeUndefined();
+      await expect(fs.access(b.path)).resolves.toBeUndefined();
+      // and a third one made right after leaves both previews: in use
+      const c = await service.createSnapshot('user-1', session);
+      for (const snap of [a, b, c]) {
+        await expect(fs.access(snap.path)).resolves.toBeUndefined();
+      }
+    });
+
+    it('prunes only previews unused for a while, and snapshots unused for long without queued clips', async () => {
       const { service, db } = snapshotSetup();
       await fs.writeFile(path.join(dir, row(0).filename), '');
       db.replayChunk.findMany.mockResolvedValue([row(0)]);
 
-      const first = await service.createSnapshot('user-1', session);
-      const aged = await service.createSnapshot('user-1', session);
-      const agedDir = path.dirname(aged.path);
-      const longAgo = new Date(Date.now() - 3 * 3600 * 1000);
-      await fs.utimes(path.join(agedDir, 'plan.ffconcat'), longAgo, longAgo);
+      const idle = await service.createSnapshot('user-1', session);
+      const old = await service.createSnapshot('user-1', session);
+      const queued = await service.createSnapshot('user-1', session);
+      const recent = await service.createSnapshot('user-1', session);
+      await age(idle.dir, 10 * 60 * 1000);
+      await age(old.dir, 3 * 3600 * 1000);
+      await age(queued.dir, 3 * 3600 * 1000);
+      // a clip cut from `queued` is waiting for the worker
+      await fs.writeFile(path.join(queued.dir, 'ref-job-1'), '');
       const latest = await service.createSnapshot('user-1', session);
 
-      const firstDir = path.dirname(first.path);
-      await expect(fs.access(first.path)).rejects.toThrow();
+      // unused for 10 minutes: its preview goes, its links stay
+      await expect(fs.access(idle.path)).rejects.toThrow();
       await expect(
-        fs.access(path.join(firstDir, row(0).filename)),
+        fs.access(path.join(idle.dir, row(0).filename)),
       ).resolves.toBeUndefined();
-      await expect(fs.access(agedDir)).rejects.toThrow();
+      // unused for 3 hours, no clip: all of it goes
+      await expect(fs.access(old.dir)).rejects.toThrow();
+      // unused for 3 hours, but a clip needs it: its links stay
+      await expect(
+        fs.access(path.join(queued.dir, row(0).filename)),
+      ).resolves.toBeUndefined();
+      // used recently: untouched
+      await expect(fs.access(recent.path)).resolves.toBeUndefined();
       await expect(fs.access(latest.path)).resolves.toBeUndefined();
+    });
+
+    it('getSnapshot marks the snapshot used', async () => {
+      const { service, db, redis } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      const snapshot = await service.createSnapshot('user-1', session);
+      await age(snapshot.dir, 10 * 60 * 1000);
+      redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      await service.getSnapshot('user-1', snapshot.snapshotId);
+      const used = (await fs.stat(path.join(snapshot.dir, '.used'))).mtimeMs;
+      expect(Date.now() - used).toBeLessThan(5_000);
+    });
+
+    it('includes chunks the recorder reported that the consumer has not stored yet', async () => {
+      const { service, db, redis } = snapshotSetup();
+      for (const seq of [0, 1, 2]) {
+        await fs.writeFile(path.join(dir, row(seq).filename), '');
+      }
+      await fs.writeFile(path.join(dir, 'c-000003.webm.part'), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      const event = (seq: number, sessionId = 'session-1') => [
+        'type',
+        'chunk',
+        'sessionId',
+        sessionId,
+        'recorder',
+        'rec-a',
+        'seq',
+        String(seq),
+        'file',
+        row(seq).filename,
+        'startSeconds',
+        String(seq * 30),
+        'durationSeconds',
+        '30',
+        'width',
+        '1920',
+        'height',
+        '1080',
+        'hasAudio',
+        'true',
+        'sync',
+        'sr',
+        'epochSync',
+        'sr',
+        'recovered',
+        'false',
+      ];
+      redis.xinfo.mockResolvedValue([
+        [
+          'name',
+          'backend',
+          'consumers',
+          1,
+          'pending',
+          1,
+          'last-delivered-id',
+          '5-0',
+        ],
+      ]);
+      // chunk 1: read by a replica that died before storing it
+      redis.xpending.mockResolvedValue([['4-0', 'gone-1', 90000, 1]]);
+      redis.xrange.mockImplementation((_key: string, start: string) =>
+        Promise.resolve(
+          start === '4-0'
+            ? [['4-0', event(1)]]
+            : start === '(5-0'
+              ? [
+                  // chunk 2: not delivered yet
+                  ['6-0', event(2)],
+                  ['7-0', event(9, 'other-session')],
+                ]
+              : [],
+        ),
+      );
+      redis.get.mockImplementation((key: string) =>
+        Promise.resolve(
+          key === 'replay:rec:open:session-1'
+            ? JSON.stringify({
+                seq: 3,
+                file: 'c-000003.webm',
+                startSeconds: 90,
+                width: 1920,
+                height: 1080,
+                hasAudio: true,
+                sync: 'sr',
+                epochSync: 'sr',
+              })
+            : key === 'replay:rec:lease:session-1'
+              ? 'rec-a'
+              : null,
+        ),
+      );
+      jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
+        durationSeconds: 10,
+        startSeconds: 0,
+        width: 1920,
+        height: 1080,
+      });
+
+      const snapshot = await service.createSnapshot('user-1', session);
+
+      expect(snapshot.plan.entries.map((e) => e.seq)).toEqual([0, 1, 2, 3]);
+      expect(snapshot.plan.segments).toBe(1);
+      expect(snapshot.plan.durationSeconds).toBe(100);
+    });
+
+    it('withSnapshotLock lets one preview per user be made at a time', async () => {
+      const { service, redis } = setup();
+      redis.set.mockResolvedValueOnce(null);
+      const make = jest.fn().mockResolvedValue('made');
+      await expect(service.withSnapshotLock('user-1', make)).rejects.toThrow(
+        HttpException,
+      );
+      expect(make).not.toHaveBeenCalled();
+
+      redis.set.mockResolvedValueOnce('OK');
+      await expect(service.withSnapshotLock('user-1', make)).resolves.toBe(
+        'made',
+      );
+      expect(redis.set).toHaveBeenLastCalledWith(
+        'replay:snapshot-lock:user-1',
+        expect.any(String),
+        'PX',
+        expect.any(Number),
+        'NX',
+      );
+      // released (only if still ours)
+      expect(redis.eval).toHaveBeenCalledWith(
+        expect.stringContaining('DEL'),
+        1,
+        'replay:snapshot-lock:user-1',
+        redis.set.mock.calls.at(-1)[1],
+      );
+    });
+
+    it("a queued clip's files outlive the session's directory (stop right after capture)", async () => {
+      const { service, db, flow } = snapshotSetup();
+      for (const seq of [0, 1]) {
+        await fs.writeFile(path.join(dir, row(seq).filename), '');
+      }
+      db.replayChunk.findMany.mockResolvedValue([row(1), row(0)]);
+      const snapshot = await service.createSnapshot('user-1', session);
+      const jobId = await service.enqueueClip({
+        snapshot,
+        range: { startSeconds: 0, endSeconds: 60 },
+        finalize: {
+          userId: 'user-1',
+          sessionId: 'session-1',
+          channelId: 'room-1',
+          destination: 'channel',
+          targetChannelId: 'ch-1',
+          requestedDurationSeconds: 60,
+          estimatedDurationSeconds: 60,
+        },
+      });
+
+      // The share ends at once: the stop deletes the session's directory
+      await fs.rm(dir, { recursive: true, force: true });
+      db.egressSession.findMany.mockResolvedValue([]); // no longer active
+      await age(snapshot.dir, 3 * 3600 * 1000);
+      await service.sweepWork();
+
+      const tree = flow.add.mock.calls[0][0];
+      const encode = tree.children[0].data;
+      expect(encode.outputPath).toBe(
+        path.join(root, '_replay-work', 'clips', `${jobId}.mp4`),
+      );
+      expect(tree.data.snapshotDir).toBe(snapshot.dir);
+      // every file the encode reads is still there
+      const files = [...encode.source.concat.matchAll(/^file '(.*)'$/gm)].map(
+        (m: RegExpMatchArray) => m[1],
+      );
+      expect(files).toHaveLength(2);
+      for (const file of files) {
+        await expect(fs.access(file)).resolves.toBeUndefined();
+      }
+
+      // Once the finalize ran, the next sweep removes the snapshot
+      await service.releaseClip(jobId, tree.data);
+      await service.sweepWork();
+      await expect(fs.access(snapshot.dir)).rejects.toThrow();
+      await expect(fs.access(snapshotsOf('session-1'))).rejects.toThrow();
+    });
+
+    it('sweepWork removes worker outputs nobody picked up after a day', async () => {
+      const { service } = snapshotSetup();
+      const clips = path.join(root, '_replay-work', 'clips');
+      await fs.mkdir(clips, { recursive: true });
+      await fs.writeFile(path.join(clips, 'old.mp4'), '');
+      await fs.writeFile(path.join(clips, 'new.mp4'), '');
+      const dayAgo = ago(25 * 3600 * 1000);
+      await fs.utimes(path.join(clips, 'old.mp4'), dayAgo, dayAgo);
+      await service.sweepWork();
+      await expect(fs.readdir(clips)).resolves.toEqual(['new.mp4']);
+    });
+
+    it('releaseClip only touches the work directory', async () => {
+      const { service } = snapshotSetup();
+      const outside = path.join(dir, 'ref-job-1');
+      await fs.writeFile(outside, '');
+      await service.releaseClip('job-1', {
+        snapshotDir: dir,
+      } as any);
+      await expect(fs.access(outside)).resolves.toBeUndefined();
     });
 
     it('is still warming up before any chunk is written', async () => {
@@ -438,12 +707,12 @@ describe('ReplayPassthroughService', () => {
   });
 
   describe('clips', () => {
-    const snapshot: ReplaySnapshot = {
+    const fixture: ReplaySnapshot = {
       snapshotId: 'snap-1',
       userId: 'user-1',
       sessionId: 'session-1',
-      sessionDir: '/segments/seg-1',
-      path: '/segments/seg-1/snapshots/snap-1/preview.webm',
+      dir: '/segments/_replay-work/snapshots/session-1/snap-1',
+      path: '/segments/_replay-work/snapshots/session-1/snap-1/preview.webm',
       plan: {
         entries: [],
         durationSeconds: 300,
@@ -459,9 +728,9 @@ describe('ReplayPassthroughService', () => {
 
     it("getSnapshot hides other people's snapshots", async () => {
       const { service, redis } = setup();
-      redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      redis.get.mockResolvedValue(JSON.stringify(fixture));
       await expect(service.getSnapshot('user-1', 'snap-1')).resolves.toEqual(
-        snapshot,
+        fixture,
       );
       await expect(service.getSnapshot('user-2', 'snap-1')).rejects.toThrow(
         NotFoundException,
@@ -475,36 +744,114 @@ describe('ReplayPassthroughService', () => {
     it('resolveRange clamps a custom range and takes presets from the end', () => {
       const { service } = setup();
       expect(
-        service.resolveRange(snapshot, { startSeconds: 250, endSeconds: 400 }),
+        service.resolveRange(fixture, { startSeconds: 250, endSeconds: 400 }),
       ).toEqual({ startSeconds: 250, endSeconds: 300 });
-      expect(service.resolveRange(snapshot, { durationMinutes: 1 })).toEqual({
+      expect(service.resolveRange(fixture, { durationMinutes: 1 })).toEqual({
         startSeconds: 240,
         endSeconds: 300,
       });
-      expect(service.resolveRange(snapshot, { durationMinutes: 10 })).toEqual({
+      expect(service.resolveRange(fixture, { durationMinutes: 10 })).toEqual({
         startSeconds: 0,
         endSeconds: 300,
       });
       expect(() =>
-        service.resolveRange(snapshot, { startSeconds: 300, endSeconds: 310 }),
+        service.resolveRange(fixture, { startSeconds: 300, endSeconds: 310 }),
       ).toThrow(BadRequestException);
       expect(() =>
-        service.resolveRange(snapshot, { startSeconds: 20, endSeconds: 10 }),
+        service.resolveRange(fixture, { startSeconds: 20, endSeconds: 10 }),
       ).toThrow(BadRequestException);
     });
 
-    it('refuses clips while no worker is running', async () => {
-      const { service, encodeQueue } = setup();
-      encodeQueue.getWorkersCount.mockResolvedValue(0);
+    it('refuses clips while no worker heartbeat is live', async () => {
+      const { service, redis } = setup();
+      redis.scan.mockResolvedValue(['0', []]);
       await expect(service.assertWorkerRunning()).rejects.toThrow(
         ServiceUnavailableException,
       );
-      encodeQueue.getWorkersCount.mockResolvedValue(2);
+      redis.scan.mockResolvedValue(['0', ['replay:worker:host-1']]);
       await expect(service.assertWorkerRunning()).resolves.toBeUndefined();
+      expect(redis.scan).toHaveBeenLastCalledWith(
+        '0',
+        'MATCH',
+        'replay:worker:*',
+        'COUNT',
+        100,
+      );
+    });
+
+    describe('a request that gives up waiting', () => {
+      function waiting(service: ReplayPassthroughService, results: unknown[]) {
+        (service as any).queueEvents = {
+          waitUntilReady: jest.fn().mockResolvedValue(undefined),
+        };
+        const job = {
+          waitUntilFinished: jest.fn(),
+          isFailed: jest.fn().mockResolvedValue(false),
+        };
+        for (const r of results) {
+          if (r instanceof Error)
+            job.waitUntilFinished.mockRejectedValueOnce(r);
+          else job.waitUntilFinished.mockResolvedValueOnce(r);
+        }
+        jest.spyOn(Job, 'fromId').mockResolvedValue(job as any);
+        return job;
+      }
+      afterEach(() => jest.restoreAllMocks());
+
+      it('cancels the clip when the finalize has not started', async () => {
+        const { service, redis } = setup();
+        waiting(service, [new Error('timed out')]);
+        redis.set.mockResolvedValueOnce('OK');
+        await expect(service.waitForClip('job-1', 10)).rejects.toThrow(
+          ClipAbandonedError,
+        );
+        expect(redis.set).toHaveBeenCalledWith(
+          'replay:clip-outcome:job-1',
+          'abandoned',
+          'EX',
+          expect.any(Number),
+          'NX',
+        );
+        // ...so the finalize, when it runs, discards it
+        redis.set.mockResolvedValueOnce(null);
+        redis.get.mockResolvedValueOnce('abandoned');
+        await expect(service.claimClipOutcome('job-1')).resolves.toBe(false);
+      });
+
+      it('waits on when the finalize already has the clip', async () => {
+        const { service, redis } = setup();
+        const clip = { clipId: 'clip-1' };
+        const job = waiting(service, [new Error('timed out'), clip]);
+        redis.set.mockResolvedValueOnce(null); // the finalize claimed it
+        await expect(service.waitForClip('job-1', 10)).resolves.toBe(clip);
+        expect(job.waitUntilFinished).toHaveBeenCalledTimes(2);
+      });
+
+      it('passes a failed clip through', async () => {
+        const { service, redis } = setup();
+        const job = waiting(service, [new Error('could not be encoded')]);
+        job.isFailed.mockResolvedValue(true);
+        await expect(service.waitForClip('job-1', 10)).rejects.toThrow(
+          'could not be encoded',
+        );
+        expect(redis.set).not.toHaveBeenCalled();
+      });
+
+      it('the finalize claims an outcome nobody gave up on', async () => {
+        const { service, redis } = setup();
+        redis.set.mockResolvedValueOnce('OK');
+        await expect(service.claimClipOutcome('job-1')).resolves.toBe(true);
+        // a second run of the same finalize (a stalled job) still owns it
+        redis.set.mockResolvedValueOnce(null);
+        redis.get.mockResolvedValueOnce('finalize');
+        await expect(service.claimClipOutcome('job-1')).resolves.toBe(true);
+      });
     });
 
     it('enqueueClip adds a finalize with the encode as its child', async () => {
       const { service, flow } = setup();
+      const snapDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snap-'));
+      const snapshot = { ...fixture, dir: snapDir };
       const finalize = {
         userId: 'user-1',
         sessionId: 'session-1',
@@ -521,18 +868,23 @@ describe('ReplayPassthroughService', () => {
       const tree = flow.add.mock.calls[0][0];
       expect(tree).toMatchObject({
         queueName: 'replay-clip-finalize',
-        data: finalize,
+        data: { ...finalize, snapshotDir: snapDir },
         opts: { jobId },
       });
+      // the clip holds the snapshot's files until its finalize
+      await expect(
+        fs.access(path.join(snapDir, `ref-${jobId}`)),
+      ).resolves.toBeUndefined();
+      await fs.rm(snapDir, { recursive: true, force: true });
       expect(tree.children).toHaveLength(1);
       expect(tree.children[0]).toMatchObject({
         queueName: 'replay-clip-encode',
         data: {
           startSeconds: 240,
           endSeconds: 300,
-          outputPath: `/segments/seg-1/clips/${jobId}.mp4`,
+          outputPath: `/segments/_replay-work/clips/${jobId}.mp4`,
           source: {
-            concat: snapshot.concat,
+            concat: fixture.concat,
             durationSeconds: 300,
             hasAudio: true,
             width: 1920,

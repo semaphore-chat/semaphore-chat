@@ -78,3 +78,77 @@ export function isReplayRecorderParticipant(
   const p = participant.permission;
   return !!p && p.hidden === true && !p.canPublish && !p.canPublishData;
 }
+
+/** Consumer group of the backend on the recorder's events stream. */
+export const RECORDER_EVENTS_GROUP = 'backend';
+
+/** One recorder event, its fields as strings (recorder/README.md). */
+export type RecorderEvent = Record<string, string>;
+
+/** A `chunk` event, checked and parsed (the fields of a ReplayChunk row). */
+export interface RecorderChunk {
+  seq: number;
+  filename: string;
+  startSeconds: number;
+  /** null for a chunk recovered after a crash (read from the file) */
+  durationSeconds: number | null;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  sync: string;
+  epochSync: string;
+  recovered: boolean;
+  recorder: string | null;
+}
+
+/**
+ * Parse a `chunk` event; null when it is malformed. The file name must be a
+ * plain `.webm` name, so it can only point inside the session's directory.
+ */
+export function parseChunkEvent(event: RecorderEvent): RecorderChunk | null {
+  const seq = Number(event.seq);
+  const startSeconds = Number(event.startSeconds);
+  const durationSeconds =
+    event.durationSeconds !== undefined ? Number(event.durationSeconds) : null;
+  const width = Number(event.width);
+  const height = Number(event.height);
+  const file = event.file ?? '';
+  if (
+    !Number.isInteger(seq) ||
+    seq < 0 ||
+    !Number.isFinite(startSeconds) ||
+    (durationSeconds !== null &&
+      !(Number.isFinite(durationSeconds) && durationSeconds > 0)) ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    !file ||
+    file.includes('/') ||
+    file.includes('\\') ||
+    file.startsWith('.') ||
+    !file.endsWith('.webm')
+  ) {
+    return null;
+  }
+  return {
+    seq,
+    filename: file,
+    startSeconds,
+    durationSeconds,
+    width,
+    height,
+    hasAudio: event.hasAudio === 'true',
+    sync: event.sync || 'sr',
+    epochSync: event.epochSync || event.sync || 'sr',
+    recovered: event.recovered === 'true',
+    recorder: event.recorder || null,
+  };
+}
+
+/** Field list of a stream entry (`[k1, v1, k2, v2, ...]`) as an object. */
+export function eventFields(fields: string[] | null): RecorderEvent {
+  const event: RecorderEvent = {};
+  for (let i = 0; fields && i + 1 < fields.length; i += 2) {
+    event[fields[i]] = fields[i + 1];
+  }
+  return event;
+}

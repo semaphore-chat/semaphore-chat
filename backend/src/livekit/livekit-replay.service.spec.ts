@@ -635,17 +635,14 @@ describe('LivekitReplayService', () => {
       };
 
       databaseService.egressSession.findUnique.mockResolvedValue(session);
-      databaseService.egressSession.update.mockResolvedValue({
-        ...session,
-        status: 'stopped',
-      });
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
       storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
 
       await service.handleEgressEnded('egress-123', 'stopped');
 
-      expect(databaseService.egressSession.update).toHaveBeenCalledWith(
+      expect(databaseService.egressSession.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 'session-1' },
+          where: { id: 'session-1', status: 'active' },
           data: expect.objectContaining({
             status: 'stopped',
           }),
@@ -664,10 +661,7 @@ describe('LivekitReplayService', () => {
       };
 
       databaseService.egressSession.findUnique.mockResolvedValue(session);
-      databaseService.egressSession.update.mockResolvedValue({
-        ...session,
-        status: 'failed',
-      });
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
       storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
 
       await service.handleEgressEnded(
@@ -676,9 +670,9 @@ describe('LivekitReplayService', () => {
         'Network timeout',
       );
 
-      expect(databaseService.egressSession.update).toHaveBeenCalledWith(
+      expect(databaseService.egressSession.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 'session-1' },
+          where: { id: 'session-1', status: 'active' },
           data: expect.objectContaining({
             status: 'failed',
             error: 'Network timeout',
@@ -709,7 +703,25 @@ describe('LivekitReplayService', () => {
       await service.handleEgressEnded('egress-123', 'stopped');
 
       // Should not call update
-      expect(databaseService.egressSession.update).not.toHaveBeenCalled();
+      expect(databaseService.egressSession.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('does nothing more when another path ended the session meanwhile', async () => {
+      databaseService.egressSession.findUnique.mockResolvedValue({
+        id: 'session-1',
+        userId: 'user-123',
+        egressId: 'egress-123',
+        channelId: 'channel-1',
+        status: 'active',
+        segmentPath: 'session-1',
+      });
+      // the conditional update finds it no longer active
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.handleEgressEnded('egress-123', 'stopped');
+
+      expect(storageService.deleteSegmentDirectory).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
     it('should send REPLAY_BUFFER_FAILED websocket event on failure', async () => {
@@ -723,10 +735,7 @@ describe('LivekitReplayService', () => {
       };
 
       databaseService.egressSession.findUnique.mockResolvedValue(session);
-      databaseService.egressSession.update.mockResolvedValue({
-        ...session,
-        status: 'failed',
-      });
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
       storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
 
       await service.handleEgressEnded('egress-123', 'failed', 'Codec error');
@@ -754,10 +763,7 @@ describe('LivekitReplayService', () => {
       };
 
       databaseService.egressSession.findUnique.mockResolvedValue(session);
-      databaseService.egressSession.update.mockResolvedValue({
-        ...session,
-        status: 'stopped',
-      });
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
       storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
 
       await service.handleEgressEnded('egress-123', 'stopped');
@@ -784,10 +790,7 @@ describe('LivekitReplayService', () => {
       };
 
       databaseService.egressSession.findUnique.mockResolvedValue(session);
-      databaseService.egressSession.update.mockResolvedValue({
-        ...session,
-        status: 'stopped',
-      });
+      databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
       storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
 
       await service.handleEgressEnded('egress-123', 'stopped');

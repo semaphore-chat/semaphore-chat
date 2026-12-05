@@ -129,6 +129,8 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
       .then(({ data }) => {
         if (cancelled) return;
         const newMax = data.durationSeconds;
+        // A new snapshot replaces whatever the old one's player reported
+        setError(null);
         setSnapshot(data);
         onSnapshotChange?.(data.snapshotId);
         setMaxDuration(newMax);
@@ -431,10 +433,15 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     }
   }, [isDragging, handleTimelineMouseMove, handleTimelineMouseUp]);
 
-  // Retry loading HLS after error
+  // Retry loading the preview after an error. Passthrough: a fresh snapshot
+  // (the old one may have expired or been tidied away on the server).
   const handleRetry = useCallback(() => {
     setError(null);
     setIsLoading(true);
+    if (isPassthrough) {
+      setSnapshotRequest((n) => n + 1);
+      return;
+    }
     // Destroy existing HLS instance if any
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -442,7 +449,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     }
     // Increment retry key to trigger useEffect re-run
     setRetryKey((prev) => prev + 1);
-  }, []);
+  }, [isPassthrough]);
 
   // Refresh segments - manually refetch session info and reload HLS
   // This is the ONLY path that updates maxDuration after initialization,

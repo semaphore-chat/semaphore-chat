@@ -1,8 +1,10 @@
 """Drives the replay passthrough proof against a running backend, worker and recorder (see proof.sh).
 
 Starts the replay buffer for the synthetic publisher's share, lets the recorder write several
-chunks, takes a preview snapshot (and range-reads it), makes one clip through
-replay/capture-async and one through the synchronous replay/capture, and checks the async clip:
+chunks, takes a preview snapshot (and range-reads it), makes one clip through the synchronous
+replay/capture, then queues one through replay/capture-async and ends the share right away (the
+stop deletes the session's directory while the clip is queued or encoding: the clip must still be
+saved), and checks the async clip:
 - container/codecs: MP4, H.264 High, AAC-LC, the requested length;
 - A/V flat: the publisher flashes and beeps from the same capture instant every 5 s; the clip's
   flash-to-beep offsets may spread by at most one frame (33 ms). The offset itself is reported for
@@ -170,7 +172,7 @@ def probe(path):
 
 def concat_durations(snapshot_id):
     """Each chunk's duration in the snapshot's ffconcat list (read before the stop deletes it)."""
-    paths = glob.glob(f"/out/*/snapshots/{snapshot_id}/plan.ffconcat")
+    paths = glob.glob(f"/out/_replay-work/snapshots/*/{snapshot_id}/plan.ffconcat")
     assert paths, "snapshot plan not found"
     return [float(line.split()[1]) for line in open(paths[0]) if line.startswith("duration ")]
 
@@ -211,25 +213,6 @@ async def main():
 
     end = int(snap["durationSeconds"])
     clip_from = max(0, end - CLIP_SECONDS)
-    t0 = time.time()
-    st, job = http("POST", "/api/livekit/replay/capture-async",
-                   {"destination": "library", "snapshotId": snap["snapshotId"],
-                    "startSeconds": clip_from, "endSeconds": end}, token)
-    log("capture-async", st, job)
-    assert st == 202, job
-    clip = None
-    for _ in range(600):
-        st, clips = http("GET", "/api/livekit/clips", token=token)
-        if st == 200 and clips:
-            clip = clips[0]
-            break
-        await asyncio.sleep(1)
-    assert clip, "async clip never appeared"
-    results["async_clip_seconds"] = round(time.time() - t0, 1)
-    log("async clip", clip, f"{results['async_clip_seconds']}s")
-    st, mp4 = http("GET", f"/api/file/{clip['fileId']}", token=token, raw=True)
-    assert st == 200, st
-    open(f"{OUT}/clip.mp4", "wb").write(mp4)
 
     t0 = time.time()
     st, sync_clip = http("POST", "/api/livekit/replay/capture",
@@ -250,8 +233,33 @@ async def main():
     for f in sorted(glob.glob("/out/*/c-*.webm")):
         shutil.copy(f, f"{OUT}/chunks/")
 
+    # Queue the clip, then end the share at once: the stop deletes the session's directory
+    # while the clip waits for (or is in) the worker
+    t0 = time.time()
+    st, job = http("POST", "/api/livekit/replay/capture-async",
+                   {"destination": "library", "snapshotId": snap["snapshotId"],
+                    "startSeconds": clip_from, "endSeconds": end}, token)
+    log("capture-async", st, job)
+    assert st == 202, job
     st, stopped = http("POST", "/api/livekit/replay/stop", {}, token)
-    log("replay/stop", st)
+    log("replay/stop", st, f"{time.time() - t0:.1f}s after the capture")
+    results["session_dir_gone_after_stop"] = not os.path.exists(f"/out/{started['sessionId']}")
+    ok &= results["session_dir_gone_after_stop"]
+    clip = None
+    for _ in range(600):
+        st, clips = http("GET", "/api/livekit/clips", token=token)
+        if st == 200:
+            clip = next((c for c in clips if c["id"] != sync_clip.get("clipId")), None)
+            if clip:
+                break
+        await asyncio.sleep(1)
+    results["async_clip_after_stop"] = bool(clip)
+    assert clip, "async clip never appeared"
+    results["async_clip_seconds"] = round(time.time() - t0, 1)
+    log("async clip", clip, f"{results['async_clip_seconds']}s")
+    st, mp4 = http("GET", f"/api/file/{clip['fileId']}", token=token, raw=True)
+    assert st == 200, st
+    open(f"{OUT}/clip.mp4", "wb").write(mp4)
 
     p = probe(f"{OUT}/clip.mp4")
     results["clip_probe"] = p

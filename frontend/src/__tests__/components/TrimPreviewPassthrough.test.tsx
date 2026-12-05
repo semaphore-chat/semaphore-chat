@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { renderWithProviders } from '../test-utils';
@@ -106,5 +106,58 @@ describe('TrimPreview (passthrough recording)', () => {
     const video = await screen.findByLabelText('Replay buffer preview');
     await waitFor(() => expect(video.getAttribute('src')).toContain('snap-1'));
     expect(requests).toHaveLength(2);
+  });
+
+  it('Retry after the preview fails to play takes a fresh snapshot', async () => {
+    // snap-1 was tidied away on the server (or expired): reloading its URL can't help
+    const requests = mockPassthrough(
+      { snapshotId: 'snap-1', durationSeconds: 90 },
+      { snapshotId: 'snap-2', durationSeconds: 95 },
+    );
+    const { user } = renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+    const video = await screen.findByLabelText('Replay buffer preview');
+    await waitFor(() => expect(video.getAttribute('src')).toContain('snap-1'));
+
+    fireEvent.error(video);
+    expect(await screen.findByText('Could not load the video preview. Please try again.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(video.getAttribute('src')).toContain('snap-2'));
+    expect(requests).toHaveLength(2);
+    expect(screen.queryByText('Could not load the video preview. Please try again.')).not.toBeInTheDocument();
+  });
+
+  it('a new snapshot clears an error the old preview reported while it was being made', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    server.use(
+      http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 95, recording: 'passthrough' }),
+      ),
+      http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, async () => {
+        calls += 1;
+        if (calls === 2) await gate; // the refresh is slow
+        return HttpResponse.json(
+          { snapshotId: `snap-${calls}`, durationSeconds: 90 + calls, bufferStartTime: '2026-12-05T10:00:00.000Z' },
+          { status: 201 },
+        );
+      }),
+    );
+    const { user } = renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+    const video = await screen.findByLabelText('Replay buffer preview');
+    await waitFor(() => expect(video.getAttribute('src')).toContain('snap-1'));
+
+    await user.click(screen.getByRole('button', { name: 'Refresh segments' }));
+    await waitFor(() => expect(calls).toBe(2));
+    // The server tidied the old preview away meanwhile: it errors
+    fireEvent.error(video);
+    expect(await screen.findByText('Could not load the video preview. Please try again.')).toBeInTheDocument();
+    release();
+
+    await waitFor(() => expect(video.getAttribute('src')).toContain('snap-2'));
+    await waitFor(() =>
+      expect(screen.queryByText('Could not load the video preview. Please try again.')).not.toBeInTheDocument(),
+    );
   });
 });

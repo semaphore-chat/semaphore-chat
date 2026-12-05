@@ -103,6 +103,8 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   });
   useServerEvent(ServerEvents.REPLAY_CLIP_FAILED, (payload) => {
     if (!pendingClipJobs.current.delete(payload.jobId)) return;
+    // It may have been saved to the library without being posted
+    invalidateClipQueries(queryClient);
     showNotification(payload.error || 'Failed to capture replay', 'error');
   });
 

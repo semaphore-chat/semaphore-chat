@@ -62,7 +62,10 @@ import * as path from 'path';
 import { EGRESS_CLIENT } from './providers/egress-client.provider';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import { withTimeout } from './livekit-request-timeout.util';
-import { ReplayPassthroughService } from './replay-passthrough.service';
+import {
+  ClipAbandonedError,
+  ReplayPassthroughService,
+} from './replay-passthrough.service';
 import {
   ReplayClipEncodeResult,
   ReplayClipFinalizeJobData,
@@ -474,7 +477,11 @@ export class LivekitReplayService
    */
   private async assertMayPostToDestination(
     userId: string,
-    dto: CaptureReplayDto,
+    dto: {
+      destination: string;
+      targetChannelId?: string;
+      targetDirectMessageGroupId?: string;
+    },
   ): Promise<void> {
     if (dto.destination === 'channel' && dto.targetChannelId) {
       const channel = await this.databaseService.channel.findUnique({
@@ -729,15 +736,20 @@ export class LivekitReplayService
       return;
     }
 
-    // Update session status in database
-    await this.databaseService.egressSession.update({
-      where: { id: session.id },
+    // Only while it is still active: of two paths ending it at once (a
+    // webhook and a reconcile, a recorder event and a stop), one goes on
+    const { count } = await this.databaseService.egressSession.updateMany({
+      where: { id: session.id, status: 'active' },
       data: {
         status,
         error: errorMessage,
         endedAt: new Date(),
       },
     });
+    if (count === 0) {
+      this.logger.debug(`Session ${session.id} was ended meanwhile`);
+      return;
+    }
 
     this.logger.log(
       `Session ${session.id} updated to status: ${status} for user ${session.userId}`,
@@ -1280,7 +1292,9 @@ export class LivekitReplayService
         );
       } catch (error) {
         throw new BadRequestException(
-          `Could not make the clip: ${getErrorMessage(error)}`,
+          error instanceof ClipAbandonedError
+            ? `Could not make the clip: ${error.message}. Try a shorter clip.`
+            : `Could not make the clip: ${getErrorMessage(error)}`,
         );
       }
     }
@@ -1621,10 +1635,19 @@ export class LivekitReplayService
    * delete its files.
    */
   private async stopPassthroughBuffer(userId: string, session: EgressSession) {
-    await this.databaseService.egressSession.update({
-      where: { id: session.id },
+    const { count } = await this.databaseService.egressSession.updateMany({
+      where: { id: session.id, status: 'active' },
       data: { status: 'stopped_by_user', endedAt: new Date() },
     });
+    if (count === 0) {
+      // Ended meanwhile (the share ended, the recorder gave up): that path
+      // stops the recorder and deletes the files
+      return {
+        sessionId: session.id,
+        egressId: session.egressId,
+        status: 'stopped',
+      };
+    }
     await this.passthrough.stopRecording(session.id);
     try {
       await this.storageService.deleteSegmentDirectory(session.segmentPath, {
@@ -1668,7 +1691,9 @@ export class LivekitReplayService
         'This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).',
       );
     }
-    const snapshot = await this.passthrough.createSnapshot(userId, session);
+    const snapshot = await this.passthrough.withSnapshotLock(userId, () =>
+      this.passthrough.createSnapshot(userId, session),
+    );
     return {
       snapshotId: snapshot.snapshotId,
       durationSeconds: snapshot.plan.durationSeconds,
@@ -1775,7 +1800,9 @@ export class LivekitReplayService
       return result.outputPath;
     } catch (error) {
       throw new BadRequestException(
-        `Could not make the replay: ${getErrorMessage(error)}`,
+        error instanceof ClipAbandonedError
+          ? `Could not make the replay: ${error.message}. Try a shorter one.`
+          : `Could not make the replay: ${getErrorMessage(error)}`,
       );
     }
   }
@@ -1788,9 +1815,24 @@ export class LivekitReplayService
   async finalizePassthroughClip(
     data: ReplayClipFinalizeJobData,
     encodedPath: string,
-  ): Promise<CaptureReplayResponseDto> {
+  ): Promise<{ clip: CaptureReplayResponseDto; notPosted?: string }> {
     if (data.destination === 'download') {
       throw new Error('a download is not saved as a clip');
+    }
+    // The destination was checked when the clip was queued; the encode can
+    // take minutes, and a ban, a timeout or a permission change since then
+    // applies. Refused: the clip is still saved, to the library only.
+    let destination = data.destination;
+    let notPosted: string | undefined;
+    try {
+      await this.assertMayPostToDestination(data.userId, data);
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      destination = 'library';
+      notPosted = error.message;
+      this.logger.warn(
+        `Clip for ${data.userId} not posted to ${data.destination}: ${error.message}`,
+      );
     }
     const clipFilename = `replay-${Date.now()}.mp4`;
     const userClipsDir = path.join(this.clipsPath, data.userId);
@@ -1804,10 +1846,10 @@ export class LivekitReplayService
       await fsPromises.copyFile(encodedPath, clipPath);
       await fsPromises.rm(encodedPath, { force: true });
     }
-    return this.finalizeClip({
+    const clip = await this.finalizeClip({
       userId: data.userId,
       channelId: data.channelId,
-      destination: data.destination,
+      destination,
       targetChannelId: data.targetChannelId,
       targetDirectMessageGroupId: data.targetDirectMessageGroupId,
       clipPath,
@@ -1815,6 +1857,7 @@ export class LivekitReplayService
       estimatedDurationSeconds: data.estimatedDurationSeconds,
       requestedDurationSeconds: data.requestedDurationSeconds,
     });
+    return { clip, notPosted };
   }
 
   /**

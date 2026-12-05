@@ -490,8 +490,12 @@ export class LivekitController {
   /**
    * Passthrough recording: snapshot the replay buffer into one WebM for the
    * trim preview (stream copy, no encode). See session-info's `recording`.
+   * Each copies the whole buffer: 10 a minute, one at a time per user (429).
    */
   @Post('replay/preview/snapshot')
+  @Throttle({
+    short: { limit: 10, ttl: 60000 }, // 10 per minute
+  })
   @ApiCreatedResponse({ type: ReplaySnapshotResponseDto })
   async createPreviewSnapshot(
     @Req() req: AuthenticatedRequest,

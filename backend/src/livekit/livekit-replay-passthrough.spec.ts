@@ -1,6 +1,11 @@
 import { TestBed } from '@suites/unit';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { promises as fs } from 'fs';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { LivekitReplayService } from './livekit-replay.service';
@@ -10,7 +15,10 @@ import { PermissionsService } from '@/roles/permissions.service';
 import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
 import { EGRESS_CLIENT } from './providers/egress-client.provider';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
-import { ReplayPassthroughService } from './replay-passthrough.service';
+import {
+  ClipAbandonedError,
+  ReplayPassthroughService,
+} from './replay-passthrough.service';
 
 /** The passthrough branches of LivekitReplayService (REPLAY_RECORDING=passthrough). */
 describe('LivekitReplayService (passthrough recording)', () => {
@@ -58,9 +66,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     db.egressSession.findFirst.mockResolvedValue(session);
     const storage = unitRef.get(StorageService);
     const order: string[] = [];
-    db.egressSession.update.mockImplementation(() => {
+    db.egressSession.updateMany.mockImplementation(() => {
       order.push('row');
-      return Promise.resolve({ ...session, status: 'stopped_by_user' });
+      return Promise.resolve({ count: 1 });
     });
     passthrough.stopRecording.mockImplementation(() => {
       order.push('recorder');
@@ -77,24 +85,33 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
 
     expect(order).toEqual(['row', 'recorder', 'files']);
-    expect(db.egressSession.update).toHaveBeenCalledWith({
-      where: { id: 'session-1' },
+    expect(db.egressSession.updateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', status: 'active' },
       data: expect.objectContaining({ status: 'stopped_by_user' }),
     });
     expect(egressClient.stopEgress).not.toHaveBeenCalled();
   });
 
+  it('stopReplayBuffer leaves a session that ended meanwhile to the path that ended it', async () => {
+    db.egressSession.findFirst.mockResolvedValue(session);
+    db.egressSession.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.stopReplayBuffer('user-1')).resolves.toMatchObject({
+      status: 'stopped',
+    });
+    expect(passthrough.stopRecording).not.toHaveBeenCalled();
+    expect(
+      unitRef.get(StorageService).deleteSegmentDirectory,
+    ).not.toHaveBeenCalled();
+  });
+
   it('endPassthroughSession closes an active session and tells the client', async () => {
     db.egressSession.findUnique.mockResolvedValue(session);
-    db.egressSession.update.mockResolvedValue({
-      ...session,
-      status: 'failed',
-    });
+    db.egressSession.updateMany.mockResolvedValue({ count: 1 });
 
     await service.endPassthroughSession('session-1', 'failed', 'no track');
 
-    expect(db.egressSession.update).toHaveBeenCalledWith({
-      where: { id: 'session-1' },
+    expect(db.egressSession.updateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', status: 'active' },
       data: expect.objectContaining({ status: 'failed', error: 'no track' }),
     });
     expect(passthrough.stopRecording).toHaveBeenCalledWith('session-1');
@@ -116,7 +133,138 @@ describe('LivekitReplayService (passthrough recording)', () => {
       status: 'stopped_by_user',
     });
     await service.endPassthroughSession('session-1', 'stopped');
-    expect(db.egressSession.update).not.toHaveBeenCalled();
+    expect(db.egressSession.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('endPassthroughSession run twice at once (two replicas) closes it once', async () => {
+    db.egressSession.findUnique.mockResolvedValue(session);
+    db.egressSession.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    await Promise.all([
+      service.endPassthroughSession('session-1', 'stopped'),
+      service.endPassthroughSession('session-1', 'stopped'),
+    ]);
+    expect(passthrough.stopRecording).toHaveBeenCalledTimes(1);
+    expect(unitRef.get(WebsocketService).sendToRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes preview snapshots under the per-user lock', async () => {
+    db.egressSession.findFirst.mockResolvedValue(session);
+    passthrough.withSnapshotLock.mockImplementation(
+      (_user: string, make: () => Promise<unknown>) => make(),
+    );
+    passthrough.createSnapshot.mockResolvedValue({
+      snapshotId: 'snap-1',
+      plan: { durationSeconds: 90 },
+      startWallMs: 0,
+    });
+    await expect(service.createPreviewSnapshot('user-1')).resolves.toEqual({
+      snapshotId: 'snap-1',
+      durationSeconds: 90,
+      bufferStartTime: new Date(0),
+    });
+    expect(passthrough.withSnapshotLock).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(Function),
+    );
+  });
+
+  describe('finalizePassthroughClip', () => {
+    const data = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      channelId: 'channel-1',
+      destination: 'channel' as const,
+      targetChannelId: 'channel-2',
+      requestedDurationSeconds: 60,
+      estimatedDurationSeconds: 60,
+    };
+    const clip = { clipId: 'clip-1', fileId: 'file-1' };
+    let finalizeClip: jest.SpyInstance;
+    beforeEach(() => {
+      jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
+      finalizeClip = jest
+        .spyOn(service as any, 'finalizeClip')
+        .mockResolvedValue(clip);
+      db.channel.findUnique.mockResolvedValue({ id: 'channel-2' });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('posts when the destination still allows it', async () => {
+      await expect(
+        service.finalizePassthroughClip(data, '/work/clips/job-1.mp4'),
+      ).resolves.toEqual({ clip, notPosted: undefined });
+      expect(finalizeClip).toHaveBeenCalledWith(
+        expect.objectContaining({
+          destination: 'channel',
+          targetChannelId: 'channel-2',
+        }),
+      );
+    });
+
+    it('checks the destination again: refused since queueing, the clip goes to the library only', async () => {
+      // banned, timed out or a permission removed while the clip was encoding
+      unitRef
+        .get(PermissionsService)
+        .userHasChannelActions.mockResolvedValue(false);
+      const result = await service.finalizePassthroughClip(
+        data,
+        '/work/clips/job-1.mp4',
+      );
+      expect(result.notPosted).toBe(
+        "You don't have permission to post in that channel.",
+      );
+      expect(finalizeClip).toHaveBeenCalledWith(
+        expect.objectContaining({ destination: 'library' }),
+      );
+      expect(
+        unitRef.get(PermissionsService).userHasChannelActions,
+      ).toHaveBeenCalledWith('user-1', 'channel-2', expect.any(Array));
+    });
+
+    it('a DM the user has left is refused too', async () => {
+      db.directMessageGroupMember.findFirst.mockResolvedValue(null);
+      const result = await service.finalizePassthroughClip(
+        {
+          ...data,
+          destination: 'dm',
+          targetChannelId: undefined,
+          targetDirectMessageGroupId: 'dm-1',
+        },
+        '/work/clips/job-1.mp4',
+      );
+      expect(result.notPosted).toBeDefined();
+      expect(finalizeClip).toHaveBeenCalledWith(
+        expect.objectContaining({ destination: 'library' }),
+      );
+    });
+  });
+
+  it('a sync capture that gives up says the clip was cancelled', async () => {
+    db.egressSession.findFirst.mockResolvedValue(session);
+    passthrough.createSnapshot.mockResolvedValue({
+      snapshotId: 'snap-1',
+      sessionId: 'session-1',
+    });
+    passthrough.resolveRange.mockReturnValue({
+      startSeconds: 0,
+      endSeconds: 60,
+    });
+    passthrough.enqueueClip.mockResolvedValue('job-1');
+    passthrough.waitForClip.mockRejectedValue(
+      new ClipAbandonedError(
+        'it took too long, so it was cancelled (nothing was saved or posted)',
+      ),
+    );
+    const error = await service
+      .captureReplay('user-1', {
+        destination: 'library',
+        durationMinutes: 1,
+      } as any)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as Error).message).toContain('cancelled');
   });
 
   it('reconciles only composite sessions with the egress service', async () => {

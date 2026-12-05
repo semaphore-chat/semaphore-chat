@@ -8,24 +8,41 @@ import {
 import { Cron } from '@nestjs/schedule';
 import type { Redis } from 'ioredis';
 import { hostname } from 'os';
-import * as path from 'path';
+import { Prisma } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { getErrorMessage } from '@/common/utils/error.utils';
 import { LivekitReplayService } from './livekit-replay.service';
 import { ReplayPassthroughService } from './replay-passthrough.service';
-import { recorderKeys } from './replay-recorder.util';
+import {
+  RECORDER_EVENTS_GROUP,
+  RecorderEvent,
+  eventFields,
+  parseChunkEvent,
+  recorderKeys,
+} from './replay-recorder.util';
 
-/** Consumer group of the backend on the recorder's events stream. */
-export const RECORDER_EVENTS_GROUP = 'backend';
 /** `failed` events in a row (no chunk between) after which a recording is given up. */
 export const RECORDER_MAX_FAILURES = 3;
 /** Entries another consumer left unacknowledged this long are taken over. */
 const CLAIM_IDLE_MS = 60_000;
 /** How often pending entries of dead consumers are looked for. */
 const CLAIM_EVERY_MS = 30_000;
-/** Times one entry is retried before it is dropped (logged). */
+/**
+ * Times an entry that fails for good (a database constraint, a bad value)
+ * is tried before it is dropped (logged). Entries that fail because the
+ * database or Redis is unavailable are never dropped: they stay pending
+ * and are retried with a growing pause.
+ */
 const MAX_ATTEMPTS = 5;
+/** First and longest pause after an entry failed for a transient reason. */
+const BACKOFF_MIN_MS = 1_000;
+const BACKOFF_MAX_MS = 30_000;
+/** Consumers (old replicas) idle this long with nothing pending are removed from the group. */
+const STALE_CONSUMER_IDLE_MS = 60 * 60 * 1000;
+/** Lock that keeps the per-minute reconcile to one replica. */
+const RECONCILE_LOCK_KEY = 'replay:recorder-reconcile-lock';
+const RECONCILE_LOCK_MS = 55_000;
 /** How long a read blocks waiting for new entries. */
 const BLOCK_MS = 5_000;
 /** A passthrough session younger than this may not be in `want` yet. */
@@ -34,8 +51,23 @@ const RECONCILE_GRACE_MS = 60_000;
 type StreamEntry = [id: string, fields: string[]];
 type StreamReply = [key: string, entries: StreamEntry[]][] | null;
 
-/** One recorder event, its fields as strings (recorder/README.md). */
-export type RecorderEvent = Record<string, string>;
+/** An entry failed because a dependency is down; it is retried later. */
+class TransientEventError extends Error {}
+
+/**
+ * Whether an error handling an event is a lasting one (retrying won't help)
+ * rather than the database or Redis being unavailable for a while.
+ */
+export function isLastingEventError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientValidationError) return true;
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    // Connection, timeout and pool errors are transient
+    return !['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2034'].includes(
+      error.code,
+    );
+  }
+  return false;
+}
 
 function failuresKey(sessionId: string): string {
   return `replay:recorder-failures:${sessionId}`;
@@ -50,9 +82,12 @@ function failuresKey(sessionId: string): string {
  * (the recorder skips numbers whose file exists and drops chunks it couldn't
  * write); the snapshot planner treats the time gap as a new segment.
  *
- * Also reconciles every minute: `want` entries whose session is over are
- * removed, and active sessions whose share ended or that the recorder no
- * longer has are closed.
+ * Also reconciles every minute (on one replica): `want` entries whose
+ * session is over are removed, and active sessions whose share ended or that
+ * the recorder no longer has are closed.
+ *
+ * Runs only with REPLAY_RECORDING=passthrough; composite recording never
+ * touches the recorder's keys.
  */
 @Injectable()
 export class ReplayRecorderEventsService
@@ -74,6 +109,7 @@ export class ReplayRecorderEventsService
   ) {}
 
   onApplicationBootstrap(): void {
+    if (this.passthrough.recordingMode !== 'passthrough') return;
     // A blocking read needs its own connection
     this.reader = this.redis.duplicate();
     this.running = true;
@@ -81,36 +117,41 @@ export class ReplayRecorderEventsService
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.running) return;
     this.running = false;
     this.reader?.disconnect();
     await this.loop?.catch(() => undefined);
+    await this.removeConsumer(this.consumer, true).catch(() => undefined);
   }
 
   private async run(): Promise<void> {
     let lastClaim = 0;
-    let backoff = 1000;
+    let backoff = BACKOFF_MIN_MS;
     let ready = false;
     while (this.running) {
       try {
         if (!ready) {
           await this.ensureGroup();
-          // Our own unacknowledged entries first (a restart with the same name)
-          await this.drain('0');
+          // One pass over our own unacknowledged entries (a restart with
+          // the same name, or entries left by a transient failure)
+          await this.pendingPass();
           ready = true;
         }
         if (Date.now() - lastClaim >= CLAIM_EVERY_MS) {
           lastClaim = Date.now();
           await this.claimAbandoned();
+          await this.removeStaleConsumers();
         }
-        await this.drain('>', BLOCK_MS);
-        backoff = 1000;
+        await this.readNew();
+        backoff = BACKOFF_MIN_MS;
       } catch (error) {
         if (!this.running) return;
         this.logger.warn(
           `Replay recorder events: ${getErrorMessage(error)} (retrying in ${backoff} ms)`,
         );
         await new Promise((resolve) => setTimeout(resolve, backoff));
-        backoff = Math.min(backoff * 2, 30_000);
+        backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+        // Start over with our pending entries, which include the one that failed
         ready = false;
       }
     }
@@ -132,29 +173,48 @@ export class ReplayRecorderEventsService
     }
   }
 
-  /** Read and handle entries: `>` for new ones (blocking), `0` for our pending ones. */
-  private async drain(from: '>' | '0', blockMs?: number): Promise<void> {
-    for (;;) {
-      const args: (string | number)[] = [
-        'GROUP',
-        RECORDER_EVENTS_GROUP,
-        this.consumer,
-        'COUNT',
-        100,
-      ];
-      if (blockMs !== undefined) args.push('BLOCK', blockMs);
-      args.push('STREAMS', recorderKeys.events, from);
-      const reply = await (
-        this.reader as unknown as {
-          xreadgroup(...a: (string | number)[]): Promise<StreamReply>;
-        }
-      ).xreadgroup(...args);
-      const entries = reply?.[0]?.[1] ?? [];
+  private async xreadgroup(
+    from: string,
+    blockMs?: number,
+  ): Promise<StreamEntry[]> {
+    const args: (string | number)[] = [
+      'GROUP',
+      RECORDER_EVENTS_GROUP,
+      this.consumer,
+      'COUNT',
+      100,
+    ];
+    if (blockMs !== undefined) args.push('BLOCK', blockMs);
+    args.push('STREAMS', recorderKeys.events, from);
+    const reply = await (
+      this.reader as unknown as {
+        xreadgroup(...a: (string | number)[]): Promise<StreamReply>;
+      }
+    ).xreadgroup(...args);
+    return reply?.[0]?.[1] ?? [];
+  }
+
+  /** New entries, one batch (blocks up to BLOCK_MS for them). */
+  private async readNew(): Promise<void> {
+    for (const [id, fields] of await this.xreadgroup('>', BLOCK_MS)) {
+      await this.handleEntry(id, fields);
+    }
+  }
+
+  /**
+   * Our pending entries, each once: reading from `0` returns pending entries
+   * after the given id, so the pass moves on past an entry that failed for
+   * good instead of retrying it at once.
+   */
+  private async pendingPass(): Promise<void> {
+    let after = '0';
+    while (this.running) {
+      const entries = await this.xreadgroup(after);
+      if (entries.length === 0) return;
       for (const [id, fields] of entries) {
         await this.handleEntry(id, fields);
+        after = id;
       }
-      // New entries: one batch per loop turn; pending ones: until none left
-      if (from === '>' || entries.length === 0) return;
     }
   }
 
@@ -179,14 +239,61 @@ export class ReplayRecorderEventsService
     } while (cursor !== '0-0' && this.running);
   }
 
-  private async handleEntry(id: string, fields: string[] | null) {
-    const event: RecorderEvent = {};
-    for (let i = 0; fields && i + 1 < fields.length; i += 2) {
-      event[fields[i]] = fields[i + 1];
+  /**
+   * Remove consumers of replicas that are gone (one name per process ever
+   * started): idle for an hour with nothing pending. Entries they left
+   * pending are claimed first (claimAbandoned), so none are lost.
+   */
+  private async removeStaleConsumers(): Promise<void> {
+    const consumers = (await this.reader!.xinfo(
+      'CONSUMERS',
+      recorderKeys.events,
+      RECORDER_EVENTS_GROUP,
+    )) as unknown[][];
+    for (const raw of consumers) {
+      const info = fieldMap(raw);
+      const name = String(info.name);
+      if (
+        name !== this.consumer &&
+        Number(info.pending) === 0 &&
+        Number(info.idle) > STALE_CONSUMER_IDLE_MS
+      ) {
+        await this.removeConsumer(name, false);
+      }
     }
+  }
+
+  /** XGROUP DELCONSUMER, which drops pending entries: only with none pending. */
+  private async removeConsumer(name: string, self: boolean): Promise<void> {
+    const pending = await this.redis.xpending(
+      recorderKeys.events,
+      RECORDER_EVENTS_GROUP,
+      '-',
+      '+',
+      1,
+      name,
+    );
+    if (pending.length > 0) return;
+    await this.redis.xgroup(
+      'DELCONSUMER',
+      recorderKeys.events,
+      RECORDER_EVENTS_GROUP,
+      name,
+    );
+    if (!self) this.logger.log(`Removed stale recorder event consumer ${name}`);
+  }
+
+  private async handleEntry(id: string, fields: string[] | null) {
+    const event = eventFields(fields);
     try {
       await this.handleEvent(event);
     } catch (error) {
+      if (!isLastingEventError(error)) {
+        // Stays pending; the loop pauses and retries it
+        throw new TransientEventError(
+          `event ${id} (${event.type} ${event.sessionId}): ${getErrorMessage(error)}`,
+        );
+      }
       const tries = (this.attempts.get(id) ?? 0) + 1;
       if (tries < MAX_ATTEMPTS) {
         this.attempts.set(id, tries);
@@ -251,27 +358,8 @@ export class ReplayRecorderEventsService
   }
 
   private async handleChunk(sessionId: string, event: RecorderEvent) {
-    const seq = Number(event.seq);
-    const startSeconds = Number(event.startSeconds);
-    const durationSeconds =
-      event.durationSeconds !== undefined
-        ? Number(event.durationSeconds)
-        : null;
-    const width = Number(event.width);
-    const height = Number(event.height);
-    const file = event.file ?? '';
-    if (
-      !Number.isInteger(seq) ||
-      seq < 0 ||
-      !Number.isFinite(startSeconds) ||
-      (durationSeconds !== null &&
-        !(Number.isFinite(durationSeconds) && durationSeconds > 0)) ||
-      !Number.isInteger(width) ||
-      !Number.isInteger(height) ||
-      !file ||
-      path.basename(file) !== file ||
-      !file.endsWith('.webm')
-    ) {
+    const chunk = parseChunkEvent(event);
+    if (!chunk) {
       this.logger.warn(
         `Ignoring malformed chunk event for ${sessionId}: ${JSON.stringify(event)}`,
       );
@@ -279,21 +367,8 @@ export class ReplayRecorderEventsService
     }
     // Idempotent: the first report of a (session, seq) wins
     await this.databaseService.replayChunk.upsert({
-      where: { sessionId_seq: { sessionId, seq } },
-      create: {
-        sessionId,
-        seq,
-        filename: file,
-        startSeconds,
-        durationSeconds,
-        width,
-        height,
-        hasAudio: event.hasAudio === 'true',
-        sync: event.sync || 'sr',
-        epochSync: event.epochSync || event.sync || 'sr',
-        recovered: event.recovered === 'true',
-        recorder: event.recorder || null,
-      },
+      where: { sessionId_seq: { sessionId, seq: chunk.seq } },
+      create: { sessionId, ...chunk },
       update: {},
     });
     await this.redis.del(failuresKey(sessionId));
@@ -319,9 +394,19 @@ export class ReplayRecorderEventsService
   /** See the class comment. */
   @Cron('*/1 * * * *')
   async reconcile(): Promise<void> {
+    if (this.passthrough.recordingMode !== 'passthrough') return;
     if (this.reconcileInProgress) return;
     this.reconcileInProgress = true;
     try {
+      // One replica per minute: the lock is left to expire, not released
+      const locked = await this.redis.set(
+        RECONCILE_LOCK_KEY,
+        this.consumer,
+        'PX',
+        RECONCILE_LOCK_MS,
+        'NX',
+      );
+      if (locked !== 'OK') return;
       const wanted = new Set(await this.passthrough.wantedSessions());
       const active = await this.databaseService.egressSession.findMany({
         where: { recording: 'passthrough', status: 'active' },
@@ -360,4 +445,11 @@ export class ReplayRecorderEventsService
       this.reconcileInProgress = false;
     }
   }
+}
+
+/** XINFO's `[k1, v1, k2, v2, ...]` reply as an object. */
+function fieldMap(raw: unknown[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = raw[i + 1];
+  return out;
 }

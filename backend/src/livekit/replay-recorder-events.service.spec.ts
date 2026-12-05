@@ -1,10 +1,16 @@
-import { ReplayRecorderEventsService } from './replay-recorder-events.service';
+import { Prisma } from '@prisma/client';
+import {
+  ReplayRecorderEventsService,
+  isLastingEventError,
+} from './replay-recorder-events.service';
 
-function setup() {
+function setup(mode = 'passthrough') {
   const redis = {
     del: jest.fn().mockResolvedValue(1),
     incr: jest.fn().mockResolvedValue(1),
     expire: jest.fn().mockResolvedValue(1),
+    set: jest.fn().mockResolvedValue('OK'),
+    duplicate: jest.fn(),
   };
   const db = {
     egressSession: {
@@ -18,6 +24,7 @@ function setup() {
     replayChunk: { upsert: jest.fn().mockResolvedValue({}) },
   };
   const passthrough = {
+    recordingMode: mode,
     unwant: jest.fn().mockResolvedValue(undefined),
     wantedSessions: jest.fn().mockResolvedValue([]),
     shareEnded: jest.fn().mockResolvedValue(false),
@@ -205,7 +212,130 @@ describe('ReplayRecorderEventsService', () => {
     });
   });
 
+  describe('stream entries', () => {
+    function withReader(service: ReplayRecorderEventsService) {
+      const reader = { xack: jest.fn().mockResolvedValue(1) };
+      (service as any).reader = reader;
+      return reader;
+    }
+    const fields = Object.entries({
+      type: 'chunk',
+      sessionId: 'session-1',
+      recorder: 'rec-a',
+      seq: '4',
+      file: 'c-000004.webm',
+      startSeconds: '120',
+      durationSeconds: '30',
+      width: '3440',
+      height: '1440',
+    }).flat();
+
+    it('keeps an entry pending, without counting it, while the database is down', async () => {
+      const { service, db } = setup();
+      const reader = withReader(service);
+      db.replayChunk.upsert.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError("Can't reach database", {
+          code: 'P1001',
+          clientVersion: 'x',
+        }),
+      );
+      for (let i = 0; i < 10; i++) {
+        await expect(
+          (service as any).handleEntry('1-0', fields),
+        ).rejects.toThrow("Can't reach database");
+      }
+      // never dropped: the loop backs off and retries it
+      expect(reader.xack).not.toHaveBeenCalled();
+    });
+
+    it('drops an entry that keeps failing for good, after 5 tries', async () => {
+      const { service, db } = setup();
+      const reader = withReader(service);
+      db.replayChunk.upsert.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Foreign key', {
+          code: 'P2003',
+          clientVersion: 'x',
+        }),
+      );
+      for (let i = 0; i < 4; i++) {
+        await (service as any).handleEntry('1-0', fields);
+      }
+      expect(reader.xack).not.toHaveBeenCalled();
+      await (service as any).handleEntry('1-0', fields);
+      expect(reader.xack).toHaveBeenCalledWith(
+        'replay:rec:events',
+        'backend',
+        '1-0',
+      );
+    });
+
+    it('classifies errors', () => {
+      const known = (code: string) =>
+        new Prisma.PrismaClientKnownRequestError('x', {
+          code,
+          clientVersion: 'x',
+        });
+      expect(isLastingEventError(known('P2003'))).toBe(true);
+      expect(isLastingEventError(known('P1001'))).toBe(false);
+      expect(isLastingEventError(known('P2024'))).toBe(false);
+      expect(isLastingEventError(new Error('ECONNREFUSED'))).toBe(false);
+    });
+
+    it('the pending pass reads each pending entry once, moving past failures', async () => {
+      const { service, db } = setup();
+      withReader(service);
+      (service as any).running = true;
+      db.replayChunk.upsert.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Foreign key', {
+          code: 'P2003',
+          clientVersion: 'x',
+        }),
+      );
+      const reads: string[] = [];
+      jest
+        .spyOn(service as any, 'xreadgroup')
+        .mockImplementation((from: unknown) => {
+          reads.push(from as string);
+          return Promise.resolve(
+            from === '0'
+              ? [
+                  ['1-0', fields],
+                  ['2-0', fields],
+                ]
+              : [],
+          );
+        });
+      await (service as any).pendingPass();
+      expect(reads).toEqual(['0', '2-0']);
+    });
+  });
+
+  describe('composite recording', () => {
+    it('neither reads the stream nor reconciles', async () => {
+      const { service, redis, db } = setup('composite');
+      service.onApplicationBootstrap();
+      expect(redis.duplicate).not.toHaveBeenCalled();
+      await service.reconcile();
+      expect(redis.set).not.toHaveBeenCalled();
+      expect(db.egressSession.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reconcile', () => {
+    it('runs on one replica a minute (a lock)', async () => {
+      const { service, redis, db } = setup();
+      redis.set.mockResolvedValueOnce(null); // another replica has it
+      await service.reconcile();
+      expect(db.egressSession.findMany).not.toHaveBeenCalled();
+      expect(redis.set).toHaveBeenCalledWith(
+        'replay:recorder-reconcile-lock',
+        expect.any(String),
+        'PX',
+        expect.any(Number),
+        'NX',
+      );
+    });
+
     it('drops want entries of sessions that are over', async () => {
       const { service, db, passthrough } = setup();
       passthrough.wantedSessions.mockResolvedValue(['session-1', 'gone']);
