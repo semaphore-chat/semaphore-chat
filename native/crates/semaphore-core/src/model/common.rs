@@ -104,6 +104,8 @@ pub enum ViewKey {
     Sessions,
     /// `Core::appearance`.
     Appearance,
+    /// `Core::dictionary`.
+    Dictionary,
     /// `Core::invite_preview`.
     InvitePreview {
         code: String,

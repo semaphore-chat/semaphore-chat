@@ -142,6 +142,8 @@ pub(crate) struct State {
     pub w2: crate::commands::notify::W2State,
     /// W3's profile edits, sessions and appearance: gone with the session.
     pub w3: crate::commands::account::W3State,
+    /// The spelling dictionary's pending changes and device words: gone with the session.
+    pub dictionary: crate::commands::dictionary::DictionaryState,
     /// W4's incoming call: gone with the session.
     pub w4: crate::commands::calls::W4State,
     /// W5-A's pending changes and errors: gone with the session.
@@ -217,6 +219,7 @@ impl State {
             reading: Default::default(),
             w2: Default::default(),
             w3: Default::default(),
+            dictionary: Default::default(),
             w4: Default::default(),
             w5a: Default::default(),
             w5b: Default::default(),

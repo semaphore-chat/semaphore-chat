@@ -13,6 +13,7 @@ mod communities;
 pub(crate) mod community_admin;
 mod community_assets;
 mod diagnostics;
+pub mod dictionary;
 mod dms;
 pub mod gifs;
 pub mod instance_admin;
@@ -105,6 +106,7 @@ fn view_for(key: &QueryKey) -> Option<ViewKey> {
         keys::CHANNEL_LEVEL => Some(ViewKey::ChannelNotifyLevel { channel_id: id() }),
         keys::SESSIONS => Some(ViewKey::Sessions),
         keys::APPEARANCE => Some(ViewKey::Appearance),
+        keys::DICTIONARY => Some(ViewKey::Dictionary),
         keys::INSTANCE_ROLES => Some(ViewKey::InstancePermissions),
         keys::SOUNDBOARD => Some(ViewKey::Soundboard { community_id: id() }),
         keys::CLIPS => Some(ViewKey::Clips),
@@ -140,6 +142,7 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
         }
         ViewKey::Sessions => Some(keys::op(keys::SESSIONS)),
         ViewKey::Appearance => Some(keys::op(keys::APPEARANCE)),
+        ViewKey::Dictionary => Some(keys::op(keys::DICTIONARY)),
         ViewKey::InstancePermissions => Some(keys::op(keys::INSTANCE_ROLES)),
         ViewKey::Soundboard { community_id } => Some(keys::scoped(keys::SOUNDBOARD, community_id)),
         ViewKey::Clips => Some(keys::op(keys::CLIPS)),
@@ -187,6 +190,7 @@ impl State {
         self.reading = Default::default();
         self.w2 = Default::default();
         self.w3 = Default::default();
+        self.dictionary = Default::default();
         self.w4 = Default::default();
         self.w5a = Default::default();
         self.w5b = Default::default();
@@ -353,6 +357,7 @@ impl State {
             }
             keys::SESSIONS => self.view_changed(ViewKey::Sessions),
             keys::APPEARANCE => self.view_changed(ViewKey::Appearance),
+            keys::DICTIONARY => self.view_changed(ViewKey::Dictionary),
             keys::INSTANCE_ROLES => self.view_changed(ViewKey::InstancePermissions),
             keys::DM_VOICE_PRESENCE => {
                 self.view_changed(ViewKey::Voice);

@@ -532,6 +532,7 @@ pub enum ViewKey {
     ProfileEdit,
     Sessions,
     Appearance,
+    Dictionary,
     InvitePreview {
         code: String,
     },
