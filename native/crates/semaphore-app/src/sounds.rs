@@ -403,7 +403,10 @@ fn run(
             .map(|(_, samples)| samples.clone())
             .filter(|samples| !samples.is_empty())
     };
-    let mut playing: Option<(u64, AudioStream)> = None;
+    let mut playing: Option<(u64, Sound, AudioStream)> = None;
+    // "Failed" asked for while "Started" plays (a share whose audio failed): it waits its turn,
+    // so both are heard, in order. Any other sound plays over it as usual.
+    let mut queued: Option<(Sound, Option<String>)> = None;
     let mut ring: Option<AudioStream> = None;
     let mut preview: Option<(u64, AudioStream)> = None;
     let mut plays = 0u64;
@@ -429,9 +432,12 @@ fn run(
             Command::Done(play) => {
                 if playing
                     .as_ref()
-                    .is_some_and(|(current, _)| *current == play)
+                    .is_some_and(|(current, _, _)| *current == play)
                 {
                     playing = None;
+                    if let Some((sound, device)) = queued.take() {
+                        let _ = commands.send(Command::Play { sound, device });
+                    }
                 }
             }
             Command::StopRing => drop(ring.take()),
@@ -495,7 +501,16 @@ fn run(
                 }
             }
             Command::Play { sound, device } => {
+                if sound == Sound::Cue(SoundCue::ScreenShareFailed)
+                    && playing
+                        .as_ref()
+                        .is_some_and(|(_, now, _)| *now == Sound::Cue(SoundCue::ScreenShareStarted))
+                {
+                    queued = Some((sound, device));
+                    continue;
+                }
                 // One at a time: the last one stops first.
+                queued = None;
                 playing = None;
                 plays += 1;
                 let play = plays;
@@ -518,7 +533,7 @@ fn run(
                     }
                 });
                 if let Some(stream) = open(device.as_deref(), feed) {
-                    playing = Some((play, stream));
+                    playing = Some((play, sound, stream));
                 }
             }
         }
@@ -713,6 +728,32 @@ mod tests {
 
     /// The virtual device, never a real one: what it heard, until it has heard `count` samples
     /// that aren't silence.
+    #[test]
+    fn a_share_whose_audio_failed_is_heard_starting_then_failing() {
+        let io = Arc::new(VirtualIo::new());
+        let heard = Arc::new(Mutex::new(0usize));
+        let counter = heard.clone();
+        io.set_speaker(Box::new(move |frame: &[i16]| {
+            *counter.lock().unwrap() += frame.iter().filter(|&&s| s != 0).count();
+        }));
+        let loud = |cue| clip(Sound::Cue(cue)).iter().filter(|&&s| s != 0).count();
+        // Both, whole: "Failed" waits for "Started" rather than cutting it off.
+        let both = loud(SoundCue::ScreenShareStarted) + loud(SoundCue::ScreenShareFailed);
+        let sounds = Sounds::start(io.clone());
+        sounds.cue(SoundCue::ScreenShareStarted, None);
+        sounds.cue(SoundCue::ScreenShareFailed, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while *heard.lock().unwrap() < both * 95 / 100 {
+            assert!(
+                Instant::now() < deadline,
+                "only {} of {both} heard",
+                heard.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(io.opened_outputs().len(), 2, "one after the other");
+    }
+
     #[test]
     fn a_sound_plays_on_the_virtual_device_and_a_failing_device_is_quiet() {
         let io = Arc::new(VirtualIo::new());

@@ -147,6 +147,13 @@ impl Drop for ScreenThread {
 
 /// Why a screen capture stopped: the portal's picker closed before any frame is a cancel, the
 /// rest (a closed window, a lost screen, a portal stopped later) is lost.
+///
+/// A trade-off: the portal answers its request with a response code (1: the user cancelled, 2:
+/// anything else), but libwebrtc folds every portal end into `ErrorPermanent` and passes no code
+/// on. So a portal that refuses before the first frame (no ScreenCast backend, permission denied,
+/// a PipeWire stream that won't start) reads as a cancel too: no "failed" sound, no error text.
+/// `run_screen` logs it at warn, so such a refusal can still be told apart from the log. Errors
+/// that surface while starting (no capturer, a failed start) are still failures.
 fn ended_why(portal: bool, framed: bool) -> Ended {
     if portal && !framed {
         Ended::Cancelled
@@ -221,7 +228,15 @@ fn run_screen(
     loop {
         capturer.capture_frame();
         if ended.load(Ordering::Relaxed) {
-            on_ended(ended_why(portal, framed.load(Ordering::Relaxed)));
+            let why = ended_why(portal, framed.load(Ordering::Relaxed));
+            if why == Ended::Cancelled {
+                log::warn!(
+                    "screen share: the portal ended before its first frame; taken as its picker \
+                     cancelled (libwebrtc gives no response code, so a refusing portal looks the \
+                     same)"
+                );
+            }
+            on_ended(why);
             return;
         }
         due += period;

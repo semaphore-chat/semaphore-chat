@@ -1165,20 +1165,16 @@ impl AppRoot {
                 );
             }
             SettingsEvent::PreviewSound(sound) => self.play(sound),
-            SettingsEvent::SetSoundVolume(volume) => {
-                self.update_settings(|settings| settings.sounds.volume = volume.min(100));
+            SettingsEvent::SetSoundVolume { volume, save } => {
+                if save {
+                    self.update_settings(|settings| settings.sounds.volume = volume.min(100));
+                }
                 if let Some(sounds) = self.inbox.sounds() {
                     sounds.set_volume(volume);
                 }
             }
             SettingsEvent::SetCueSound { row, on } => {
-                self.update_settings(|settings| {
-                    if on {
-                        settings.sounds.off.remove(row.key());
-                    } else {
-                        settings.sounds.off.insert(row.key().to_owned());
-                    }
-                });
+                self.update_settings(|settings| settings.sounds.set_cue(row, on));
             }
             SettingsEvent::PreviewCue(row) => {
                 if let Some(sounds) = self.inbox.sounds() {

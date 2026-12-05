@@ -156,8 +156,9 @@ pub enum SettingsEvent {
     Save(NotificationSettingsPatch),
     /// The sound type's play button: the owner plays it.
     PreviewSound(NotifySound),
-    /// The call sounds' volume moved (0 to 100): this device's setting, saved at once.
-    SetSoundVolume(u8),
+    /// The call sounds' volume moved (0 to 100): applied at once while dragging (`save` false),
+    /// saved to this device's settings on release (`save` true).
+    SetSoundVolume { volume: u8, save: bool },
     /// A call sound's switch: this device's setting, saved at once.
     SetCueSound { row: CueRow, on: bool },
     /// A call sound's play button: the owner plays it once, at the volume.

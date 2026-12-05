@@ -256,6 +256,15 @@ impl Default for SoundSettings {
 }
 
 impl SoundSettings {
+    /// A row's switch: on, or off by its key.
+    pub fn set_cue(&mut self, row: semaphore_ui::notifications::CueRow, on: bool) {
+        if on {
+            self.off.remove(row.key());
+        } else {
+            self.off.insert(row.key().to_owned());
+        }
+    }
+
     /// As the settings section shows it.
     pub fn model(&self) -> semaphore_ui::notifications::CallSoundsModel {
         semaphore_ui::notifications::CallSoundsModel {
@@ -806,6 +815,33 @@ mod tests {
         // An older file has none: the defaults. A volume past 100 reads as 100.
         std::fs::write(dir.file(), r#"{"version":4,"sounds":{"volume":250}}"#).unwrap();
         assert_eq!(SettingsStore::load(&dir.0).get().sounds.volume, 100);
+    }
+
+    #[test]
+    fn a_cue_switched_off_is_saved_and_stays_silent() {
+        use semaphore_core::model::SoundCue;
+        use semaphore_ui::notifications::CueRow;
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(
+            store
+                .get()
+                .sounds
+                .model()
+                .plays(SoundCue::ScreenShareFailed)
+        );
+        store
+            .update(|s| s.sounds.set_cue(CueRow::ShareFailed, false))
+            .unwrap();
+        // Saved: a fresh load has it, and core's cue for that row isn't played (the gate the
+        // app's `CoreEvent::Sound` handler uses); its neighbours still are.
+        let loaded = SettingsStore::load(&dir.0).get().sounds.model();
+        assert!(!loaded.plays(SoundCue::ScreenShareFailed));
+        assert!(loaded.plays(SoundCue::ScreenShareStarted));
+        store
+            .update(|s| s.sounds.set_cue(CueRow::ShareFailed, true))
+            .unwrap();
+        assert!(SettingsStore::load(&dir.0).get().sounds.off.is_empty());
     }
 
     #[test]

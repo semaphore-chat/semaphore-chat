@@ -153,18 +153,19 @@ impl NotificationSettingsSection {
                     .default_value(f32::from(model.volume.min(100)))
             });
             let events = cx.subscribe(&slider, |section: &mut Self, _, event, cx| {
-                let (SliderEvent::Change(SliderValue::Single(value))
-                | SliderEvent::Release(SliderValue::Single(value))) = *event
-                else {
-                    return;
+                // Heard at once while dragging; written to the settings file once, on release.
+                let (value, save) = match *event {
+                    SliderEvent::Change(SliderValue::Single(value)) => (value, false),
+                    SliderEvent::Release(SliderValue::Single(value)) => (value, true),
+                    _ => return,
                 };
                 let volume = value.round().clamp(0., 100.) as u8;
                 let Some(sounds) = &mut section.call_sounds else {
                     return;
                 };
-                if sounds.model.volume != volume {
+                if save || sounds.model.volume != volume {
                     sounds.model.volume = volume;
-                    cx.emit(SettingsEvent::SetSoundVolume(volume));
+                    cx.emit(SettingsEvent::SetSoundVolume { volume, save });
                     cx.notify();
                 }
             });
