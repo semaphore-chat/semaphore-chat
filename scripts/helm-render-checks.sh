@@ -247,8 +247,12 @@ check "passthrough: encoder device" has "$cm" 'REPLAY_ENCODER_DEVICE: "/dev/dri/
 wk=$(echo "$OUT" | doc Deployment -replay-worker)
 check "worker: backend image" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
 check "worker: runs worker.js" has "$wk" 'args: \["node", "dist/src/worker.js"\]'
-check "worker: backend ConfigMap and Secret" has "$wk" 'name: t-semaphore-chat-backend-config'
-check "worker: chart Secret" has "$wk" 'name: t-semaphore-chat-secrets'
+check "worker: backend ConfigMap" has "$wk" 'name: t-semaphore-chat-backend-config'
+check "worker: Redis password from the chart Secret" has "$wk" 'name: t-semaphore-chat-secrets'
+check "worker: Redis password optional" has "$wk" 'optional: true'
+check "worker: no Secret envFrom (no JWT or LiveKit secrets)" lacks "$wk" 'secretRef:|key: JWT|key: LIVEKIT_API_SECRET'
+check "worker: read-only root" has "$wk" 'readOnlyRootFilesystem: true'
+check "worker: /tmp emptyDir" has "$wk" 'mountPath: /tmp'
 check "worker: concurrency" has "$wk" 'value: "1"'
 check "worker: mounts the replay segments volume" has "$wk" 'claimName: t-semaphore-chat-replay-segments'
 check "worker: at the backend's path" has "$wk" 'mountPath: /app/replay-segments'
@@ -293,6 +297,15 @@ egress=$(echo "$OUT" | doc NetworkPolicy -replay-worker-egress)
 check "worker egress: DNS" has "$egress" 'k8s-app: kube-dns'
 check "worker egress: bundled Redis" has "$egress" 'app.kubernetes.io/name: redis'
 check "worker egress: Egress only" lacks "$egress" '- Ingress'
+expect_fail "worker egress with an external Redis needs a rule" 'replayWorkerEgress.extraEgress' \
+  $VALID $PT --set networkPolicy.enabled=true --set networkPolicy.replayWorkerEgress.enabled=true \
+  --set redis.bundled=false --set redis.external.host=redis.example.com
+expect_ok "worker egress with an external Redis and a rule" $VALID $PT --set networkPolicy.enabled=true \
+  --set networkPolicy.replayWorkerEgress.enabled=true --set redis.bundled=false --set redis.external.host=redis.example.com \
+  --set 'networkPolicy.replayWorkerEgress.extraEgress[0].to[0].ipBlock.cidr=198.51.100.7/32'
+egress=$(echo "$OUT" | doc NetworkPolicy -replay-worker-egress)
+check "worker egress: external Redis rule" has "$egress" 'cidr: 198.51.100.7/32'
+check "worker egress: no bundled Redis rule" lacks "$egress" 'app.kubernetes.io/name: redis'
 expect_ok "worker with secrets.existingSecret" $PT --set secrets.existingSecret=my-secrets \
   --set livekit.url=wss://lk.chat.test --set livekit.apiKey=APIk3y \
   --set-string postgresql.auth.password=$PGPASS --set redis.auth.password=$REDISPASS

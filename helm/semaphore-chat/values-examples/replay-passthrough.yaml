@@ -41,15 +41,24 @@ replayWorker:
 
 # --- Optional: encode on a hardware encoder instead of the CPU ---
 #
-# NVIDIA (NVENC), with the NVIDIA device plugin. The published backend
-# image's ffmpeg has no h264_nvenc: build an image from it with an
-# NVENC-enabled ffmpeg and use it for the worker.
+# The published backend image encodes with libx264 only. Every hardware
+# encoder needs a derived image (replayWorker.image) with its driver and
+# libraries, and the device in the pod. The worker encodes one test frame at
+# start and exits with the reason if that fails.
+#
+# NVIDIA (NVENC), with the NVIDIA device plugin. The image needs an
+# NVENC-enabled ffmpeg (the published one has no h264_nvenc), and the NVIDIA
+# runtime mounts the encode library only when NVIDIA_DRIVER_CAPABILITIES
+# includes "video" (the default is compute,utility):
 #
 # replay:
 #   encoder: h264_nvenc
 # replayWorker:
 #   image:
 #     repository: registry.example.com/semaphore-chat-backend-nvenc
+#   extraEnv:
+#     - name: NVIDIA_DRIVER_CAPABILITIES
+#       value: compute,video,utility
 #   extraResources:
 #     nvidia.com/gpu: 1
 #   runtimeClassName: nvidia        # where the NVIDIA runtime isn't the default
@@ -58,17 +67,21 @@ replayWorker:
 #     limits: { cpu: "2", memory: 2Gi }
 #
 # Intel or AMD render node (VAAPI or QSV), with a device plugin that exposes
-# /dev/dri (the resource name depends on the plugin). The published image's
-# ffmpeg has h264_vaapi and h264_qsv; the VA driver for your hardware must be
-# in the image too (LIBVA_DRIVER_NAME through replayWorker.extraEnv picks it):
+# /dev/dri (the resource name depends on the plugin). The image needs a VA
+# driver for your hardware (e.g. intel-media-driver or mesa-va-gallium) and,
+# for QSV, a oneVPL runtime; the published image has neither.
+# LIBVA_DRIVER_NAME picks the VA driver if it isn't detected:
 #
 # replay:
 #   encoder: h264_vaapi             # or h264_qsv
 #   encoderDevice: /dev/dri/renderD128
 # replayWorker:
+#   image:
+#     repository: registry.example.com/semaphore-chat-backend-vaapi
 #   extraResources:
 #     gpu.intel.com/i915: 1
+#   extraEnv:
+#     - name: LIBVA_DRIVER_NAME
+#       value: iHD
 #   nodeSelector:
 #     example.com/hardware-encoder: "true"
-#
-# The worker's ffmpeg must include the encoder; it exits at start if not.

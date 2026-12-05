@@ -9,8 +9,8 @@
  * - REPLAY_CHUNK_SECONDS (default 30): the recorder's chunk length. Each chunk
  *   starts on a keyframe.
  * - REPLAY_ENCODER (default libx264): the clip encoder. h264_nvenc, h264_vaapi
- *   and h264_qsv use a hardware encoder; the worker refuses to start if its
- *   ffmpeg doesn't have the one asked for. REPLAY_ENCODER_DEVICE is the render
+ *   and h264_qsv use a hardware encoder; the worker refuses to start unless a
+ *   one-frame test encode with it works. REPLAY_ENCODER_DEVICE is the render
  *   node for VAAPI/QSV (default /dev/dri/renderD128).
  * - REPLAY_X264_PRESET (default faster) and REPLAY_X264_CRF (default 18): the
  *   libx264 quality. Hardware encoders use a fixed constant-quality setting.

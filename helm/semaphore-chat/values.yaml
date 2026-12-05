@@ -440,7 +440,8 @@ networkPolicy:
   # is normally empty (the worker's policy then admits nothing).
   extraReplayWorkerFrom: []
   # Egress for the replay worker (opt-in): DNS, the bundled Redis, and the
-  # rules below (e.g. an external Redis). It needs nothing else.
+  # rules below. It needs nothing else; with an external Redis (redis.bundled
+  # false), extraEgress must reach it.
   replayWorkerEgress:
     enabled: false
     dns:
@@ -683,12 +684,14 @@ replay:
   # starts on a keyframe.
   chunkSeconds: 30
 
-  # The clip encoder in the replay worker: libx264 (CPU), or a hardware
-  # encoder: h264_nvenc (NVIDIA), h264_vaapi or h264_qsv (Intel/AMD render
-  # node). A hardware encoder needs the device in the worker pod (see
-  # replayWorker.extraResources / extraVolumes) and an ffmpeg built with it
-  # (h264_nvenc needs replayWorker.image); the worker exits at start if its
-  # ffmpeg lacks the encoder.
+  # The clip encoder in the replay worker: libx264 (CPU, works with the
+  # published image), or a hardware encoder: h264_nvenc (NVIDIA), h264_vaapi
+  # or h264_qsv (Intel/AMD render node). Every hardware encoder needs a
+  # derived image (replayWorker.image) with its driver and libraries: the
+  # published image has none (no NVENC in its ffmpeg, no VA driver, no oneVPL
+  # runtime). It also needs the device in the pod (replayWorker.extraResources
+  # / extraVolumes). The worker test-encodes one frame at start and exits if
+  # that fails.
   encoder: libx264
 
   # The render node for h264_vaapi / h264_qsv. Empty = /dev/dri/renderD128.
@@ -712,9 +715,11 @@ replayWorker:
 
   replicaCount: 1
 
-  # Empty = the backend image. The published image's ffmpeg has libx264,
-  # h264_vaapi and h264_qsv, not h264_nvenc: for NVENC, build an image from
-  # the backend's with an NVENC-enabled ffmpeg and set it here.
+  # Empty = the backend image, which encodes with libx264 only. For a
+  # hardware encoder, build an image from the backend's with the encoder's
+  # driver and libraries (an NVENC-enabled ffmpeg for h264_nvenc; a VA driver
+  # for h264_vaapi; a VA driver and a oneVPL runtime for h264_qsv) and set it
+  # here.
   image:
     repository: ""
     # Empty = backend.image.tag, then the chart's appVersion
@@ -751,7 +756,9 @@ replayWorker:
   extraVolumes: []
   extraVolumeMounts: []
 
-  # Extra environment variables (full EnvVar schema), e.g. LIBVA_DRIVER_NAME.
+  # Extra environment variables (full EnvVar schema), e.g. LIBVA_DRIVER_NAME,
+  # or NVIDIA_DRIVER_CAPABILITIES=compute,video,utility for NVENC (the NVIDIA
+  # runtime mounts the encode library only with "video").
   extraEnv: []
 
   # Time for a stopping worker to finish the clip it is encoding.
@@ -766,12 +773,14 @@ replayWorker:
     runAsGroup: 1001
     fsGroup: 1001
 
+  # Read-only root: the worker writes only to the replay volume and /tmp
+  # (an emptyDir)
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
       drop:
         - ALL
-    readOnlyRootFilesystem: false
+    readOnlyRootFilesystem: true
 
   # Where it runs, e.g. on the nodes with the hardware encoder
   nodeSelector: {}

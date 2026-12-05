@@ -152,6 +152,9 @@ spec:
   {{- end }}
 {{- with .Values.networkPolicy.replayWorkerEgress }}
 {{- if .enabled }}
+{{- if and (not $.Values.redis.bundled) (not .extraEgress) }}
+{{- fail "semaphore-chat: networkPolicy.replayWorkerEgress.enabled=true with an external Redis needs networkPolicy.replayWorkerEgress.extraEgress (a rule that reaches your Redis), or the worker can't take clip jobs." }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

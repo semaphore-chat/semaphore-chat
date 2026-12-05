@@ -42,6 +42,14 @@ spec:
           # SKIP_PRISMA_MIGRATE) with the worker instead of the API
           args: ["node", "dist/src/worker.js"]
           env:
+            # From the backend's Secret only the Redis password: the worker
+            # decodes media users sent, so it holds no JWT or LiveKit secret
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
             - name: REPLAY_CLIP_WORKER_CONCURRENCY
               value: {{ $w.concurrency | toString | quote }}
             {{- with $w.extraEnv }}
@@ -50,8 +58,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "semaphore-chat.fullname" . }}-backend-config
-            - secretRef:
-                name: {{ $secretName }}
           resources:
             {{- $res := deepCopy $w.resources }}
             {{- with $w.extraResources }}
@@ -62,6 +68,9 @@ spec:
           volumeMounts:
             - name: replay-segments
               mountPath: {{ .Values.replayStorage.mountPath }}
+            # The root filesystem is read-only; ffmpeg and node get a /tmp
+            - name: tmp
+              mountPath: /tmp
             {{- with $w.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -81,6 +90,9 @@ spec:
         - name: replay-segments
           persistentVolumeClaim:
             claimName: {{ include "semaphore-chat.fullname" . }}-replay-segments
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
         {{- with $w.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

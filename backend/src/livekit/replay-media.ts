@@ -297,6 +297,33 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
 }
 
 /**
+ * A one-frame test encode with the clip encoder, its device and its filter,
+ * to no output: proves the encoder can open (a hardware encoder needs its
+ * device, driver and libraries, which `ffmpeg -encoders` doesn't check).
+ */
+export function encoderTestArgs(settings: ReplayEncoderSettings): string[] {
+  const enc = encoderArgs(settings);
+  return [
+    '-v',
+    'error',
+    '-nostdin',
+    ...enc.global,
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=black:s=256x144:r=30:d=1',
+    '-frames:v',
+    '1',
+    '-vf',
+    enc.filter,
+    ...enc.video,
+    '-f',
+    'null',
+    '-',
+  ];
+}
+
+/**
  * The clip: `[start, end)` of the plan's timeline, encoded to H.264 High +
  * AAC-LC MP4 with faststart. Read from the chunks themselves, not the preview
  * snapshot. The picture is scaled into a fixed `width` x `height` (the

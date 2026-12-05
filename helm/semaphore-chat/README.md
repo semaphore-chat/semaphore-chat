@@ -136,12 +136,12 @@ helm uninstall semaphore-chat
 | `replayStorage.enabled` | A ReadWriteMany volume for replay segments, shared by the backend and whatever records and encodes | `false` |
 | `replay.recording` | `composite`: a LiveKit egress transcodes each screen share live. `passthrough`: the replay recorder writes each share as sent and the replay worker encodes only the clips people make. `passthrough` needs `replayStorage.enabled`, `recorder.enabled` and `replayWorker.enabled` | `composite` |
 | `replay.chunkSeconds` | `passthrough`: the recorder's chunk length (10-300) | `30` |
-| `replay.encoder` | The worker's clip encoder: `libx264` (CPU), `h264_nvenc`, `h264_vaapi` or `h264_qsv` (hardware) | `libx264` |
+| `replay.encoder` | The worker's clip encoder: `libx264` (CPU, works with the published image), or `h264_nvenc`, `h264_vaapi` or `h264_qsv` (hardware, each needs a derived image, see `replayWorker.image`) | `libx264` |
 | `replay.encoderDevice` | The render node for `h264_vaapi` / `h264_qsv` (empty = `/dev/dri/renderD128`) | `""` |
 | `replay.x264.preset`, `replay.x264.crf` | libx264 quality | `faster`, `18` |
 | `recorder.enabled` | The replay recorder (its own image); see `values.yaml` for its settings | `false` |
-| `replayWorker.enabled` | The replay worker: the backend image with `node dist/src/worker.js`, the backend's ConfigMap and Secret, and the replay volume. No database, no Service | `false` |
-| `replayWorker.image.repository`, `.tag`, `.pullPolicy` | Another image for the worker (empty = the backend's). The published image's ffmpeg has `libx264`, `h264_vaapi` and `h264_qsv` but not `h264_nvenc`: for NVENC, build one from the backend image with an NVENC-enabled ffmpeg | `""` |
+| `replayWorker.enabled` | The replay worker: the backend image with `node dist/src/worker.js`, the backend's ConfigMap, only `REDIS_PASSWORD` from its Secret, and the replay volume. Read-only root with an `emptyDir` at `/tmp`. No database, no Service | `false` |
+| `replayWorker.image.repository`, `.tag`, `.pullPolicy` | Another image for the worker (empty = the backend's). **Every hardware encoder needs one**: the published image encodes with `libx264` only (its ffmpeg has no NVENC, and it has no VA driver or oneVPL runtime). Build it from the backend image with an NVENC-enabled ffmpeg (`h264_nvenc`), a VA driver for your hardware (`h264_vaapi`), or a VA driver and a oneVPL runtime (`h264_qsv`) | `""` |
 | `replayWorker.replicaCount` | Worker replicas (a PodDisruptionBudget is added above 1) | `1` |
 | `replayWorker.concurrency` | Clips one replica encodes at once | `1` |
 | `replayWorker.resources` | A 60-second clip of a large share takes roughly 15-40 s on 4 cores with libx264 | requests 1 CPU / 1Gi, limits 4 CPU / 2Gi |
@@ -150,7 +150,11 @@ helm uninstall semaphore-chat
 | `replayWorker.extraVolumes`, `replayWorker.extraVolumeMounts` | e.g. a hostPath for `/dev/dri` where no device plugin is installed | `[]` |
 | `replayWorker.nodeSelector`, `tolerations`, `affinity` | Where the worker runs, e.g. the nodes with the encoder | `{}`, `[]`, `{}` |
 
-The worker exits at start if its ffmpeg lacks `replay.encoder`. While no
+The worker encodes one test frame with `replay.encoder` (on
+`replay.encoderDevice` for VAAPI/QSV) at start and exits with the reason if
+that fails. For NVENC, also set `NVIDIA_DRIVER_CAPABILITIES` to include
+`video` (e.g. `compute,video,utility` through `replayWorker.extraEnv`): the
+NVIDIA runtime mounts the encode library only then. While no
 worker is running, clip requests fail with 503. See
 `values-examples/replay-passthrough.yaml`.
 
