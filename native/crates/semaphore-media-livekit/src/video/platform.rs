@@ -246,14 +246,16 @@ impl ScreenCapture for DesktopScreenCapture {
                 continue;
             };
             for source in capturer.get_source_list() {
-                let thumbnail = (thumbnail_px > 0)
+                let (thumbnail, size) = (thumbnail_px > 0)
                     .then(|| thumbnail(lk_kind, &source, thumbnail_px))
-                    .flatten();
+                    .flatten()
+                    .map_or((None, None), |(shot, size)| (Some(shot), Some(size)));
                 sources.push(CaptureSource {
                     id: source_id(kind, &source),
                     name: source.title(),
                     kind,
                     thumbnail,
+                    size,
                 });
             }
         }
@@ -261,20 +263,22 @@ impl ScreenCapture for DesktopScreenCapture {
     }
 }
 
-/// One frame of `source`, shrunk to fit `max_px` on its long side. Without WGC, so Windows draws
-/// no capture border for it.
-fn thumbnail(kind: DesktopCaptureSourceType, source: &LkSource, max_px: u32) -> Option<Thumbnail> {
+/// One frame of `source`, shrunk to fit `max_px` on its long side, and the frame's own size.
+/// Without WGC, so Windows draws no capture border for it.
+fn thumbnail(
+    kind: DesktopCaptureSourceType,
+    source: &LkSource,
+    max_px: u32,
+) -> Option<(Thumbnail, (u32, u32))> {
     let mut capturer = capturer(kind, false)?;
     let shot = Arc::new(Mutex::new(None));
     let into = shot.clone();
     capturer.start_capture(Some(source.clone()), move |result| {
         if let Ok(frame) = result {
-            *into.lock().unwrap_or_else(|p| p.into_inner()) = Some(shrink(
-                frame.width().max(0) as u32,
-                frame.height().max(0) as u32,
-                frame.stride() as usize,
-                frame.data(),
-                max_px,
+            let (width, height) = (frame.width().max(0) as u32, frame.height().max(0) as u32);
+            *into.lock().unwrap_or_else(|p| p.into_inner()) = Some((
+                shrink(width, height, frame.stride() as usize, frame.data(), max_px),
+                (width, height),
             ));
         }
     });

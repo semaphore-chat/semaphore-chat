@@ -271,16 +271,17 @@ impl ScreenCapture for RigScreens {
                 bgra,
             })
         };
-        let source = |id: &str, name: &str, kind, seed| CaptureSource {
+        let source = |id: &str, name: &str, kind, seed, size| CaptureSource {
             id: id.into(),
             name: name.into(),
             kind,
             thumbnail: thumbnail(seed),
+            size: Some(size),
         };
         Ok(vec![
-            source("screen-1", "Screen 1", CaptureKind::Screen, 1),
-            source("screen-2", "Screen 2", CaptureKind::Screen, 2),
-            source("window-1", "Terminal", CaptureKind::Window, 3),
+            source("screen-1", "Screen 1", CaptureKind::Screen, 1, (1920, 1080)),
+            source("screen-2", "Screen 2", CaptureKind::Screen, 2, (2560, 1440)),
+            source("window-1", "Terminal", CaptureKind::Window, 3, (1280, 800)),
         ])
     }
 }

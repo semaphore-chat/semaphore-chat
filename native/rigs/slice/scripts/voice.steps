@@ -136,6 +136,8 @@ wait core label "Windows, 1"
 tick 100
 snap 03-live-picker
 click share-source-screen-2
+# Screen 2 is 1440p: the saved 1080p scales it down, and the line says what that costs.
+wait core label "About 7.7 Mbps upload at 1920×1080, 30 fps"
 click share-confirm
 wait core voice screen on within 15
 wait core voice screen-audio failed within 15

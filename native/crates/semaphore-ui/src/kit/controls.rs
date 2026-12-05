@@ -9,6 +9,7 @@ use super::look::{
     ButtonLook, ButtonVariant, ControlSize, Surface, button_look, c, focus_handle,
     outer_focus_ring, shows_focus, stand_out_fill, styled_text, tint_base,
 };
+use super::overlays::with_tip;
 use super::{Action, Icon, IconSize, Spinner, ValueAction};
 use crate::theme::SemTheme;
 use gpui_kit::base;
@@ -1171,6 +1172,7 @@ pub struct Radio {
     tab_stop: bool,
     position: Option<(usize, usize)>,
     on_select: Option<Action>,
+    tip: Option<SharedString>,
 }
 
 impl Radio {
@@ -1186,6 +1188,7 @@ impl Radio {
             tab_stop: true,
             position: None,
             on_select: None,
+            tip: None,
         }
     }
 
@@ -1196,6 +1199,12 @@ impl Radio {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// A tooltip on hover, also when disabled: why it can't be chosen.
+    pub fn tip(mut self, tip: Option<impl Into<SharedString>>) -> Self {
+        self.tip = tip.map(Into::into);
         self
     }
 
@@ -1216,6 +1225,7 @@ impl RenderOnce for Radio {
             .unwrap_or_else(|| focus_handle(&self.id, window, cx));
         let ring = !self.disabled && shows_focus(&focus, window);
         let group: SharedString = format!("radio-{}", self.id).into();
+        let tip_id = ElementId::Name(format!("{}-tip", self.id).into());
         let mut element = base::Radio::new(self.id)
             .track_focus(&focus)
             .tab_stop(self.tab_stop)
@@ -1250,9 +1260,14 @@ impl RenderOnce for Radio {
                         .bg(c(paint.ink)),
                 )
             });
-        element
+        let radio = element
             .child(mark_slot(mark, ring, RADIUS_FULL, &p))
-            .child(choice_text(self.label, self.description, self.disabled, &p))
+            .child(choice_text(self.label, self.description, self.disabled, &p));
+        // A disabled control takes no hover, so the tip hangs on a wrapper round it.
+        match self.tip {
+            Some(tip) => with_tip(div().id(tip_id).child(radio), tip).into_any_element(),
+            None => radio.into_any_element(),
+        }
     }
 }
 
@@ -1262,6 +1277,8 @@ pub struct RadioOption {
     pub label: SharedString,
     pub description: Option<SharedString>,
     pub disabled: bool,
+    /// A tooltip on hover: why a disabled option can't be chosen.
+    pub tip: Option<SharedString>,
 }
 
 impl RadioOption {
@@ -1270,6 +1287,7 @@ impl RadioOption {
             label: label.into(),
             description: None,
             disabled: false,
+            tip: None,
         }
     }
 
@@ -1280,6 +1298,11 @@ impl RadioOption {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn tip(mut self, tip: Option<impl Into<SharedString>>) -> Self {
+        self.tip = tip.map(Into::into);
         self
     }
 }
@@ -1459,6 +1482,7 @@ impl RenderOnce for RadioGroup {
             )
             .disabled(disabled[index]);
             radio.description = option.description;
+            radio.tip = option.tip;
             radio.on = self.on;
             radio.focus = Some(handles[index].clone());
             radio.tab_stop = stop == Some(index);
