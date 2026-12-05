@@ -43,29 +43,16 @@ export interface TimeoutExpiryJobData {
   moderatorId?: string;
 }
 
-/** Payload for the `replay-rollover` queue: roll session's video over from chunk `seq`. */
-export interface ReplayRolloverJobData {
-  sessionId: string;
-  seq: number;
-}
-
-/** One audio chunk's span (livekit/replay-media.ts). */
-export interface AudioPart {
-  path: string;
-  inSeconds: number;
-  outSeconds: number | null;
-}
-
 /**
- * What a passthrough clip is cut from: the recording plan (see
- * livekit/replay-media.ts) as plain JSON, written to disk by the worker.
+ * What a passthrough clip is cut from: the snapshot's chunk list (see
+ * livekit/replay-media.ts), written to disk by the worker.
  */
 export interface ReplayClipSource {
+  /** ffconcat list of the chunks (absolute paths on the replay volume) */
   concat: string;
   durationSeconds: number;
-  startWallMs: number;
-  audioOffsetSeconds: number | null;
-  audioParts: AudioPart[] | null;
+  hasAudio: boolean;
+  /** Size the clip is encoded at (the largest picture of the chunks) */
   width: number;
   height: number;
 }

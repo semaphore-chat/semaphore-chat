@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
   OnApplicationBootstrap,
   OnModuleDestroy,
@@ -564,6 +565,10 @@ export class LivekitReplayService
       );
     }
 
+    if (session.recording === 'passthrough') {
+      return this.stopPassthroughBuffer(userId, session);
+    }
+
     try {
       // Stop LiveKit egress
       await this.egressClient.stopEgress(session.egressId);
@@ -588,10 +593,6 @@ export class LivekitReplayService
           'Could not stop the replay recorder. Please try again.',
         );
       }
-    }
-
-    if (session.recording === 'passthrough') {
-      await this.passthrough.stopRecording(session.id);
     }
 
     // Update session status in database (even if egress was already gone).
@@ -688,17 +689,38 @@ export class LivekitReplayService
     });
 
     if (!session) {
-      if (await this.passthrough.isChunkEgress(egressId)) {
-        // A passthrough chunk that was rolled over: not the recording's end
-        this.logger.debug(`Passthrough chunk egress ${egressId} ended`);
-        return;
-      }
       this.logger.warn(
         `Received egress_ended for unknown egressId: ${egressId}`,
       );
       return;
     }
 
+    await this.endSession(session, status, errorMessage);
+  }
+
+  /**
+   * A passthrough recording ended without a stop request: the share ended
+   * (the recorder's `ended` event), or the recorder gave it up. Same as an
+   * egress_ended webhook for a composite session.
+   */
+  async endPassthroughSession(
+    sessionId: string,
+    status: 'stopped' | 'failed',
+    errorMessage?: string,
+  ): Promise<void> {
+    const session = await this.databaseService.egressSession.findUnique({
+      where: { id: sessionId },
+    });
+    if (!session || session.recording !== 'passthrough') return;
+    await this.endSession(session, status, errorMessage);
+  }
+
+  /** Close a session that ended by itself: its row, its files, the user's client. */
+  private async endSession(
+    session: EgressSession,
+    status: 'stopped' | 'failed',
+    errorMessage?: string,
+  ): Promise<void> {
     // Don't update if already stopped/failed (idempotency)
     if (session.status !== 'active') {
       this.logger.debug(
@@ -798,8 +820,10 @@ export class LivekitReplayService
 
     try {
       // Find all active sessions in our database
+      // Passthrough sessions have no egress: ReplayRecorderEventsService
+      // reconciles them with the recorder
       const activeSessions = await this.databaseService.egressSession.findMany({
-        where: { status: 'active' },
+        where: { status: 'active', recording: 'composite' },
       });
 
       if (activeSessions.length === 0) {
@@ -848,7 +872,6 @@ export class LivekitReplayService
 
             // Second consecutive miss — the egress is genuinely gone.
             this.egressMissedOnce.delete(session.egressId);
-            if (await this.passthroughAnchorMoved(session)) continue;
             this.logger.warn(
               `Egress ${session.egressId} not found in LiveKit (second consecutive miss), marking as stopped`,
             );
@@ -892,9 +915,6 @@ export class LivekitReplayService
             const isFailed =
               livekitStatus === EgressStatus.EGRESS_FAILED ||
               livekitStatus === EgressStatus.EGRESS_ABORTED;
-
-            // A passthrough chunk rolled over since the session was read
-            if (await this.passthroughAnchorMoved(session)) continue;
 
             this.logger.warn(
               `Egress ${session.egressId} status mismatch: DB=active, LiveKit=${livekitStatus}`,
@@ -1021,7 +1041,9 @@ export class LivekitReplayService
     //   (and emitting REPLAY_BUFFER_STOPPED) would wrongly kill a live
     //   capture UI. Surface a retryable 503 instead — no event, no DB write.
     let egressStatus: EgressStatus | null = null;
-    if (this.egressClient) {
+    // A passthrough session has no egress; its recorder events and reconcile
+    // close it, so a row that isn't active is over.
+    if (this.egressClient && recentSession.recording !== 'passthrough') {
       let egressInfoList: EgressInfo[];
       try {
         egressInfoList = await this.egressClient.listEgress({
@@ -1565,6 +1587,7 @@ export class LivekitReplayService
     try {
       session = await this.passthrough.start(params);
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       this.logger.error(
         `Failed to start passthrough recording for user ${params.userId}: ${getErrorMessage(error)}`,
       );
@@ -1592,12 +1615,35 @@ export class LivekitReplayService
     };
   }
 
-  /** Composite sessions: always false. Passthrough: the anchor moved to a new chunk. */
-  private async passthroughAnchorMoved(
-    session: EgressSession,
-  ): Promise<boolean> {
-    if (session.recording !== 'passthrough') return false;
-    return this.passthrough.anchorMoved(session);
+  /**
+   * Stop a passthrough session: mark it stopped first (so the recorder
+   * reconcile doesn't take it for a lost recording), stop the recorder, then
+   * delete its files.
+   */
+  private async stopPassthroughBuffer(userId: string, session: EgressSession) {
+    await this.databaseService.egressSession.update({
+      where: { id: session.id },
+      data: { status: 'stopped_by_user', endedAt: new Date() },
+    });
+    await this.passthrough.stopRecording(session.id);
+    try {
+      await this.storageService.deleteSegmentDirectory(session.segmentPath, {
+        recursive: true,
+        force: true,
+      });
+    } catch (cleanupError) {
+      this.logger.warn(
+        `Failed to cleanup recording ${session.id}: ${getErrorMessage(cleanupError)}`,
+      );
+    }
+    this.logger.log(
+      `Passthrough session ${session.id} stopped for user ${userId}`,
+    );
+    return {
+      sessionId: session.id,
+      egressId: session.egressId,
+      status: 'stopped',
+    };
   }
 
   /** The caller's active session, healed like capture does, or 404. */
@@ -1626,7 +1672,7 @@ export class LivekitReplayService
     return {
       snapshotId: snapshot.snapshotId,
       durationSeconds: snapshot.plan.durationSeconds,
-      bufferStartTime: new Date(snapshot.plan.startWallMs),
+      bufferStartTime: new Date(snapshot.startWallMs),
     };
   }
 

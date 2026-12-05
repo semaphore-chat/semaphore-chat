@@ -17,6 +17,10 @@ import {
   signIssuedAt,
   signSessionId,
 } from './livekit-token-attributes.util';
+import {
+  hasRecorderIdentity,
+  isReplayRecorderParticipant,
+} from './replay-recorder.util';
 
 /** A LiveKit room a participant is in, with its attributes there. */
 export interface LivekitParticipantRoom {
@@ -46,6 +50,13 @@ export class LivekitService {
     publish: PublishGrant = FULL_PUBLISH_GRANT,
   ): Promise<TokenResponseDto> {
     const { identity, roomId, name, ttl } = createTokenDto;
+    if (hasRecorderIdentity(identity)) {
+      // Reserved for the replay recorder (never a user id)
+      throw new LivekitException(
+        'Invalid participant identity',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     const apiKey = this.configService.get<string>('LIVEKIT_API_KEY');
     const apiSecret = this.configService.get<string>('LIVEKIT_API_SECRET');
@@ -256,7 +267,10 @@ export class LivekitService {
         this.roomServiceClient.listParticipants(roomId),
         `listParticipants ${roomId}`,
       );
-      return participants.map((p) => p.identity);
+      // The replay recorder isn't a user (see isReplayRecorderParticipant)
+      return participants
+        .filter((p) => !isReplayRecorderParticipant(p))
+        .map((p) => p.identity);
     } catch (error) {
       this.logger.debug(
         `Could not list participants of room ${roomId}: ${

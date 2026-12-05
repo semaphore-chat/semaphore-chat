@@ -1,6 +1,8 @@
 import { TestBed } from '@suites/unit';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { LivekitReplayService } from './livekit-replay.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
@@ -15,6 +17,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
   let service: LivekitReplayService;
   let db: any;
   let passthrough: any;
+  let unitRef: any;
   const egressClient = { stopEgress: jest.fn(), listEgress: jest.fn() };
 
   const session = {
@@ -30,7 +33,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    const { unit, unitRef } = await TestBed.solitary(LivekitReplayService)
+    const compiled = await TestBed.solitary(LivekitReplayService)
       .mock(EGRESS_CLIENT)
       .final(egressClient)
       .mock(ROOM_SERVICE_CLIENT)
@@ -38,7 +41,8 @@ describe('LivekitReplayService (passthrough recording)', () => {
       .mock(ConfigService)
       .final({ get: jest.fn() })
       .compile();
-    service = unit;
+    service = compiled.unit;
+    unitRef = compiled.unitRef;
     db = unitRef.get(DatabaseService);
     passthrough = unitRef.get(ReplayPassthroughService);
     unitRef
@@ -50,38 +54,96 @@ describe('LivekitReplayService (passthrough recording)', () => {
       .resolveSegmentPath.mockImplementation((p: string) => `/segments/${p}`);
   });
 
-  it('ignores egress_ended of a rolled-over chunk', async () => {
-    db.egressSession.findUnique.mockResolvedValue(null);
-    passthrough.isChunkEgress.mockResolvedValue(true);
+  it('stopReplayBuffer marks the session stopped, stops the recorder, then deletes the files', async () => {
+    db.egressSession.findFirst.mockResolvedValue(session);
+    const storage = unitRef.get(StorageService);
+    const order: string[] = [];
+    db.egressSession.update.mockImplementation(() => {
+      order.push('row');
+      return Promise.resolve({ ...session, status: 'stopped_by_user' });
+    });
+    passthrough.stopRecording.mockImplementation(() => {
+      order.push('recorder');
+      return Promise.resolve();
+    });
+    storage.deleteSegmentDirectory.mockImplementation(() => {
+      order.push('files');
+      return Promise.resolve();
+    });
 
-    await service.handleEgressEnded('egress-v2', 'stopped');
+    await expect(service.stopReplayBuffer('user-1')).resolves.toMatchObject({
+      sessionId: 'session-1',
+      status: 'stopped',
+    });
 
-    expect(db.egressSession.update).not.toHaveBeenCalled();
+    expect(order).toEqual(['row', 'recorder', 'files']);
+    expect(db.egressSession.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: expect.objectContaining({ status: 'stopped_by_user' }),
+    });
+    expect(egressClient.stopEgress).not.toHaveBeenCalled();
   });
 
-  it('stops every chunk when the anchor egress ends', async () => {
+  it('endPassthroughSession closes an active session and tells the client', async () => {
     db.egressSession.findUnique.mockResolvedValue(session);
     db.egressSession.update.mockResolvedValue({
       ...session,
-      status: 'stopped',
+      status: 'failed',
     });
 
-    await service.handleEgressEnded('egress-v3', 'stopped');
+    await service.endPassthroughSession('session-1', 'failed', 'no track');
 
+    expect(db.egressSession.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: expect.objectContaining({ status: 'failed', error: 'no track' }),
+    });
     expect(passthrough.stopRecording).toHaveBeenCalledWith('session-1');
+    expect(unitRef.get(WebsocketService).sendToRoom).toHaveBeenCalledWith(
+      expect.anything(),
+      ServerEvents.REPLAY_BUFFER_FAILED,
+      expect.objectContaining({ sessionId: 'session-1', error: 'no track' }),
+    );
   });
 
-  it('stopReplayBuffer stops every chunk', async () => {
-    db.egressSession.findFirst.mockResolvedValue(session);
-    db.egressSession.update.mockResolvedValue({
+  it('endPassthroughSession leaves composite and finished sessions alone', async () => {
+    db.egressSession.findUnique.mockResolvedValueOnce({
       ...session,
-      status: 'stopped',
+      recording: 'composite',
     });
-    egressClient.stopEgress.mockResolvedValue(undefined);
+    await service.endPassthroughSession('session-1', 'stopped');
+    db.egressSession.findUnique.mockResolvedValueOnce({
+      ...session,
+      status: 'stopped_by_user',
+    });
+    await service.endPassthroughSession('session-1', 'stopped');
+    expect(db.egressSession.update).not.toHaveBeenCalled();
+  });
 
-    await service.stopReplayBuffer('user-1');
+  it('reconciles only composite sessions with the egress service', async () => {
+    db.egressSession.findMany.mockResolvedValue([]);
+    await service.reconcileEgressStatus();
+    expect(db.egressSession.findMany).toHaveBeenCalledWith({
+      where: { status: 'active', recording: 'composite' },
+    });
+    expect(egressClient.listEgress).not.toHaveBeenCalled();
+  });
 
-    expect(passthrough.stopRecording).toHaveBeenCalledWith('session-1');
+  it('start passes the 503 of a missing recorder through', async () => {
+    jest
+      .spyOn(service as any, 'findOwnTracksParticipant')
+      .mockResolvedValue({ tracks: [] });
+    db.egressSession.findFirst.mockResolvedValue(null);
+    passthrough.recordingMode = 'passthrough';
+    passthrough.start.mockRejectedValue(
+      new ServiceUnavailableException('no recorder'),
+    );
+    await expect(
+      service.startReplayBuffer({
+        userId: 'user-1',
+        channelId: 'channel-1',
+        videoTrackId: 'TR_v',
+      }),
+    ).rejects.toThrow(ServiceUnavailableException);
   });
 
   it('has no HLS playlist', async () => {

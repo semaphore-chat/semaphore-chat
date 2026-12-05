@@ -109,15 +109,17 @@ Configuration for the replay buffer / screen recording feature. Requires LiveKit
 | `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES` | How long to keep replay segments before cleanup | `20` |
 | `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed webhooks, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
-| `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them (no live encode) and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
-| `REPLAY_AV_OFFSET_MS` | `passthrough`: moves the video against the audio when a clip is made (separate egress files start their timelines about 50 ms apart) | `-50` |
-| `REPLAY_CHUNK_SECONDS` | `passthrough`: the video and audio are recorded in files of this length (10-300). Each new video file starts on a keyframe; a snapshot also finishes the current files | `30` |
+| `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them, with the replay recorder (no live encode), and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
+| `REPLAY_CHUNK_SECONDS` | `passthrough`: the recorder writes each share in WebM chunks of about this length (10-300). Each chunk starts on a keyframe | `30` |
 
-#### Replay worker (`REPLAY_RECORDING=passthrough`)
+#### Replay recorder and worker (`REPLAY_RECORDING=passthrough`)
 
-With `passthrough`, clips are encoded by a separate process that runs the backend image with `node dist/src/worker.js` (set `SKIP_PRISMA_MIGRATE=true`). It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. Give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-40 s on 4 cores with the default x264 settings. Without a running worker, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`.
+`passthrough` needs two more processes:
 
-**Egress version.** `passthrough` is tested with LiveKit egress v1.14.1 (the version in `docker-compose.yml`). It also works with v1.8, where a video recording now and then doesn't start writing; the backend retries it. Both audio and video are recorded in chunks and only finished chunks are read, because v1.14 keeps a recording in its own temporary directory until it ends. Known limitation on v1.14: a few seconds into each video chunk the egress shifts that chunk's video timestamps once (it lines them up with the sender's RTCP reports; audio is not shifted), so audio and video can move apart by about a frame at each chunk join.
+- **The replay recorder** (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's video and audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With Docker Compose: `docker compose --profile passthrough up -d recorder`; in the Helm chart: `recorder.enabled`.
+- **The replay worker** encodes clips. It runs the backend image with `node dist/src/worker.js` (set `SKIP_PRISMA_MIGRATE=true`). It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. Give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-40 s on 4 cores with the default x264 settings. Without a running worker, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`.
+
+The preview is a snapshot of the finished chunks plus what the recorder has written of the current one, joined without re-encoding. If a recorder stops mid-share, another one takes the share over after a few seconds; that stretch is missing from the replay, which plays the parts on either side back to back.
 
 | Variable | Description | Default |
 |----------|------------|---------|

@@ -1,5 +1,4 @@
 import {
-  replayAvOffsetMs,
   replayChunkSeconds,
   replayEncoderSettings,
   replayRecordingMode,
@@ -17,11 +16,7 @@ describe('replay recording config', () => {
     );
   });
 
-  it('reads the A/V offset and chunk length with defaults and bounds', () => {
-    expect(replayAvOffsetMs({})).toBe(-50);
-    expect(replayAvOffsetMs({ REPLAY_AV_OFFSET_MS: '-120' })).toBe(-120);
-    expect(() => replayAvOffsetMs({ REPLAY_AV_OFFSET_MS: '5000' })).toThrow();
-    expect(() => replayAvOffsetMs({ REPLAY_AV_OFFSET_MS: '1.5' })).toThrow();
+  it('reads the chunk length with a default and bounds', () => {
     expect(replayChunkSeconds({})).toBe(30);
     expect(replayChunkSeconds({ REPLAY_CHUNK_SECONDS: '60' })).toBe(60);
     expect(() => replayChunkSeconds({ REPLAY_CHUNK_SECONDS: '5' })).toThrow();

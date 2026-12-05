@@ -23,7 +23,7 @@ import { RolesModule } from '@/roles/roles.module';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { ReplayPassthroughService } from './replay-passthrough.service';
-import { ReplayRolloverProcessor } from './replay-rollover.processor';
+import { ReplayRecorderEventsService } from './replay-recorder-events.service';
 import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
 
 @Module({
@@ -57,7 +57,7 @@ import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
     ThumbnailService,
     MediaDimensionsService,
     ReplayPassthroughService,
-    ReplayRolloverProcessor,
+    ReplayRecorderEventsService,
     ReplayClipFinalizeProcessor,
   ],
   exports: [

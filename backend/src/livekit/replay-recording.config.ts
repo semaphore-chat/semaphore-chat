@@ -3,15 +3,11 @@
  *
  * - REPLAY_RECORDING: `composite` (default) records each screen share with one
  *   TrackComposite egress that transcodes to H.264 HLS segments. `passthrough`
- *   records the tracks as the publisher encoded them (TrackEgress: VP8 .webm
- *   chunks and an Opus .ogg) and encodes only the clips people make, in the
- *   replay worker (`node dist/src/worker.js`).
- * - REPLAY_AV_OFFSET_MS (default -50): added to the video's position against
- *   the audio when the two passthrough files are muxed. Separate egresses start
- *   their timelines at their own first packet; the startedAt-based alignment
- *   puts video about 50 ms late (docs/replay-passthrough-spike.md).
- * - REPLAY_CHUNK_SECONDS (default 30): how often passthrough rolls the video
- *   over to a new file. Each new file starts on a keyframe.
+ *   records the tracks as the publisher encoded them, with the replay recorder
+ *   (recorder/: VP8/Opus WebM chunks), and encodes only the clips people make,
+ *   in the replay worker (`node dist/src/worker.js`).
+ * - REPLAY_CHUNK_SECONDS (default 30): the recorder's chunk length. Each chunk
+ *   starts on a keyframe.
  * - REPLAY_ENCODER (default libx264): the clip encoder. h264_nvenc, h264_vaapi
  *   and h264_qsv use a hardware encoder; the worker refuses to start if its
  *   ffmpeg doesn't have the one asked for. REPLAY_ENCODER_DEVICE is the render
@@ -75,10 +71,6 @@ export function replayRecordingMode(env: Env): ReplayRecordingMode {
   throw new Error(
     `REPLAY_RECORDING must be "composite" or "passthrough" (got "${env.REPLAY_RECORDING}")`,
   );
-}
-
-export function replayAvOffsetMs(env: Env): number {
-  return intSetting(env, 'REPLAY_AV_OFFSET_MS', -50, -2000, 2000);
 }
 
 export function replayChunkSeconds(env: Env): number {

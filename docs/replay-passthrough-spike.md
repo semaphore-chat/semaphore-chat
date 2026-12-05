@@ -1,5 +1,9 @@
 # Replay buffer without a live transcode: spike results
 
+> **Outcome.** Passthrough recording no longer uses TrackEgress: the joins between separate egress files
+> couldn't be made exact for both audio and video, so it records with the dedicated replay recorder
+> (`recorder/`, see its README). This page keeps the measurements that led there.
+
 Question: can the replay buffer record each screen share as the publisher encoded it (LiveKit TrackEgress,
 no transcode), roll it into chunks, and do all encoding at clip time? Or does it need its own recorder
 service? Measured locally against `livekit/egress:v1.8.4` and `livekit/livekit-server:v1.13.7`. The

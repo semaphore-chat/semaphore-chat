@@ -1,34 +1,33 @@
-"""Drives the replay passthrough proof against a running backend + worker (see proof.sh).
+"""Drives the replay passthrough proof against a running backend, worker and recorder (see proof.sh).
 
-Starts the replay buffer for the synthetic publisher's share, lets it record across several
-rollovers, takes a preview snapshot (and range-reads it), makes one clip through
+Starts the replay buffer for the synthetic publisher's share, lets the recorder write several
+chunks, takes a preview snapshot (and range-reads it), makes one clip through
 replay/capture-async and one through the synchronous replay/capture, and checks the async clip:
 - container/codecs: MP4, H.264 High, AAC-LC, the requested length;
-- A/V offset: flash/beep pairs in the clip vs. a TrackComposite of the same tracks recorded at the
-  same time (ground truth: one pipeline synced from RTCP sender reports);
-- chunk boundaries: the publisher's moving box advances 12 px per frame, so every frame-to-frame
-  step around each chunk splice in the clip must be exactly one frame (no gap, no repeat). Steps
-  elsewhere are reported too: the synthetic publisher itself now and then repeats or skips a frame
-  (the stream-copied snapshot shows the same), so they are not held against the splices;
-- audio joins: under the beeps the publisher plays a continuous 440 Hz tone, so its phase, measured
-  every 20 ms, must not jump (no gap, repeat or click) within 0.5 s of each audio chunk join;
-- A/V flat: the clip's flash-to-beep offsets may spread by at most one frame.
-Prints a JSON summary; exits non-zero when a check fails.
+- A/V flat: the publisher flashes and beeps from the same capture instant every 5 s; the clip's
+  flash-to-beep offsets may spread by at most one frame (33 ms). The offset itself is reported for
+  information only: the recorder lines audio and video up by the publisher's sender reports, like
+  the viewers do, so it reproduces whatever offset the publisher's reports carry;
+- chunk joins: the publisher's moving box advances 12 px per frame, so every frame-to-frame step
+  within 200 ms of each join in the clip must be exactly one frame (no gap, no repeat). Steps
+  elsewhere are reported too: the synthetic publisher itself now and then skips a frame;
+- audio at the joins: under the beeps the publisher plays a continuous 440 Hz tone, so its phase,
+  measured every 20 ms, must not jump or dip within 0.5 s of each join.
+The joins come from the snapshot's ffconcat list (each chunk's duration). Prints a JSON summary;
+exits non-zero when a check fails.
 """
-import asyncio, json, os, subprocess, sys, time, urllib.request
-from datetime import datetime
+import asyncio, glob, json, os, shutil, subprocess, sys, time, urllib.request
 import numpy as np
-from livekit import api
 
 BACKEND = os.environ["BACKEND"]  # http://host:3000
-LK_HTTP = os.environ["LK_HTTP"]  # http://livekit:7880
 ROOM = os.environ["ROOM"]
 PUB = json.load(open(os.environ["PUB_JSON"]))
 OUT = os.environ.get("OUT", "/proof")
 RECORD_SECONDS = int(os.environ.get("RECORD_SECONDS", "100"))
 CLIP_SECONDS = int(os.environ.get("CLIP_SECONDS", "60"))
 W = 3440
-TRUTH = {"path": None}
+# One frame at 30 fps
+FRAME_MS = 1000 / 30
 
 
 def http(method, path, body=None, token=None, headers=None, raw=False):
@@ -169,38 +168,11 @@ def probe(path):
 
 # ---------------------------------------------------------------- run
 
-async def egress_status(lk, egress_id):
-    r = await lk.egress.list_egress(api.ListEgressRequest(egress_id=egress_id))
-    return r.items[0].status if r.items else None
-
-
-async def composite_truth(lk, seconds):
-    """A TrackComposite of the same tracks for `seconds` (ground truth for A/V). A TrackComposite
-    start now and then never reaches PLAYING (see docs/replay-passthrough-spike.md): retried."""
-    for attempt in range(5):
-        info = await lk.egress.start_track_composite_egress(api.TrackCompositeEgressRequest(
-            room_name=ROOM, video_track_id=PUB["video"], audio_track_id=PUB["audio"],
-            file_outputs=[api.EncodedFileOutput(filepath=f"/out/proof-truth-{attempt}.mp4")],
-            advanced=api.EncodingOptions(width=PUB["w"], height=PUB["h"], framerate=30,
-                                         video_codec=api.VideoCodec.H264_HIGH, video_bitrate=8000,
-                                         audio_bitrate=128, audio_codec=api.AudioCodec.AAC)))
-        for _ in range(100):
-            if await egress_status(lk, info.egress_id) == api.EgressStatus.EGRESS_ACTIVE:
-                break
-            await asyncio.sleep(0.1)
-        else:
-            log("truth composite did not start, retrying")
-            await lk.egress.stop_egress(api.StopEgressRequest(egress_id=info.egress_id))
-            continue
-        break
-    TRUTH["path"] = f"/out/proof-truth-{attempt}.mp4"
-    await asyncio.sleep(seconds)
-    await lk.egress.stop_egress(api.StopEgressRequest(egress_id=info.egress_id))
-    for _ in range(120):
-        r = await lk.egress.list_egress(api.ListEgressRequest(egress_id=info.egress_id))
-        if r.items and r.items[0].status == api.EgressStatus.EGRESS_COMPLETE:
-            return
-        await asyncio.sleep(0.5)
+def concat_durations(snapshot_id):
+    """Each chunk's duration in the snapshot's ffconcat list (read before the stop deletes it)."""
+    paths = glob.glob(f"/out/*/snapshots/{snapshot_id}/plan.ffconcat")
+    assert paths, "snapshot plan not found"
+    return [float(line.split()[1]) for line in open(paths[0]) if line.startswith("duration ")]
 
 
 async def main():
@@ -213,13 +185,7 @@ async def main():
                        {"channelId": ROOM, "videoTrackId": PUB["video"], "audioTrackId": PUB["audio"]}, token)
     log("replay/start", st, started)
     assert st == 201, started
-
-    lk = api.LiveKitAPI(LK_HTTP, os.environ["LK_KEY"], os.environ["LK_SECRET"])
-    # Ground truth for the last part of the recording, which the clip covers
-    truth_task = asyncio.create_task(asyncio.sleep(0))
-    await asyncio.sleep(max(0, RECORD_SECONDS - CLIP_SECONDS - 10))
-    truth_task = asyncio.create_task(composite_truth(lk, CLIP_SECONDS + 10))
-    await asyncio.sleep(CLIP_SECONDS + 10)
+    await asyncio.sleep(RECORD_SECONDS)
 
     st, info = http("GET", "/api/livekit/replay/session-info", token=token)
     log("session-info", st, info)
@@ -238,12 +204,17 @@ async def main():
     st, full = http("GET", f"/api/livekit/replay/preview/snapshot/{snap['snapshotId']}", token=token, raw=True)
     open(f"{OUT}/snapshot.webm", "wb").write(full)
     results["snapshot_probe"] = probe(f"{OUT}/snapshot.webm")
+    durations = concat_durations(snap["snapshotId"])
+    results["snapshot_chunks_s"] = durations
+    # The live end: the snapshot includes what the recorder has written of the open chunk
+    results["snapshot_behind_live_s"] = round(RECORD_SECONDS - sum(durations), 1)
 
     end = int(snap["durationSeconds"])
+    clip_from = max(0, end - CLIP_SECONDS)
     t0 = time.time()
     st, job = http("POST", "/api/livekit/replay/capture-async",
                    {"destination": "library", "snapshotId": snap["snapshotId"],
-                    "startSeconds": end - CLIP_SECONDS, "endSeconds": end}, token)
+                    "startSeconds": clip_from, "endSeconds": end}, token)
     log("capture-async", st, job)
     assert st == 202, job
     clip = None
@@ -267,91 +238,64 @@ async def main():
     log("sync capture", st, sync_clip)
     ok &= st == 201
 
-    # Where the clip's chunk splices are: each video chunk's startedAt (what the backend plans with)
-    # against the snapshot's start; the clip is the snapshot's last CLIP_SECONDS.
-    eg = await lk.egress.list_egress(api.ListEgressRequest(room_name=ROOM))
-    starts = sorted(i.started_at for i in eg.items
-                    if i.status == api.EgressStatus.EGRESS_COMPLETE and i.track.track_id == PUB["video"])
-    snap_start_ns = int(datetime.fromisoformat(snap["bufferStartTime"]).timestamp() * 1000) * 10**6
-    clip_from = end - CLIP_SECONDS
-    splices = [round((s - snap_start_ns) / 1e9 - clip_from, 3) for s in starts]
-    splices = [s for s in splices if 0.5 < s < CLIP_SECONDS - 0.5]
-    audio_starts = sorted(i.started_at for i in eg.items
-                          if i.status == api.EgressStatus.EGRESS_COMPLETE and i.track.track_id == PUB["audio"])
-    audio_joins = [round((s - snap_start_ns) / 1e9 - clip_from, 3) for s in audio_starts]
-    audio_joins = [s for s in audio_joins if 0.5 < s < CLIP_SECONDS - 0.5]
+    # The chunk joins in the clip's timeline
+    joins, t = [], 0.0
+    for d in durations[:-1]:
+        t += d
+        joins.append(round(t - clip_from, 3))
+    joins = [j for j in joins if 0.5 < j < CLIP_SECONDS - 0.5]
 
-    # Timestamp of each chunk file's first packet (the plan splices there); the stop deletes them
-    import glob
-    results["chunk_first_packet_s"] = {
-        os.path.basename(f): subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time",
-                                             "-of", "csv=p=0", f], capture_output=True, text=True).stdout.strip()
-        for f in sorted(glob.glob("/out/*/v-*.webm"))}
-
-    # Keep the chunk files (and their egress sidecars) for boundary analysis; the stop deletes them
-    import shutil
+    # Keep the chunk files for later analysis; the stop deletes them
     os.makedirs(f"{OUT}/chunks", exist_ok=True)
-    for f in sorted(glob.glob("/out/*/v-*.webm*") + glob.glob("/out/*/a-*.ogg*")):
+    for f in sorted(glob.glob("/out/*/c-*.webm")):
         shutil.copy(f, f"{OUT}/chunks/")
-    results["chunk_egress"] = [
-        {"id": i.egress_id, "started_at": i.started_at, "file_started_at": [r.started_at for r in i.file_results],
-         "file": [r.filename for r in i.file_results]}
-        for i in eg.items if i.track.track_id in (PUB["video"], PUB["audio"])]
 
-    await truth_task
     st, stopped = http("POST", "/api/livekit/replay/stop", {}, token)
     log("replay/stop", st)
-    await lk.aclose()
 
     p = probe(f"{OUT}/clip.mp4")
     results["clip_probe"] = p
     v = next(s for s in p["streams"] if s["codec_type"] == "video")
     a = next((s for s in p["streams"] if s["codec_type"] == "audio"), {})
     ok &= v["codec_name"] == "h264" and v["profile"] == "High" and a.get("codec_name") == "aac" and a.get("profile") == "LC"
-    ok &= abs(float(p["format"]["duration"]) - CLIP_SECONDS) < 1.0
+    ok &= abs(float(p["format"]["duration"]) - (end - clip_from)) < 1.0
 
-    truth = av_offsets(TRUTH["path"])
-    clip_offsets = av_offsets(f"{OUT}/clip.mp4")
-    results["av"] = {
-        "truth_ms": truth,
-        "clip_ms": clip_offsets,
-        "error_ms": [round(c - float(np.median(truth)), 1) for c in clip_offsets] if truth else None,
-    }
-    if truth and clip_offsets:
-        errors = results["av"]["error_ms"]
-        results["av"]["spread_ms"] = round(max(errors) - min(errors), 1)
-        ok &= max(abs(e) for e in errors) <= 40 and max(errors) - min(errors) <= 1000 / 30 + 1
+    offsets = av_offsets(f"{OUT}/clip.mp4")
+    results["av"] = {"flash_minus_beep_ms": offsets}
+    if len(offsets) >= 3:
+        results["av"]["spread_ms"] = round(max(offsets) - min(offsets), 1)
+        results["av"]["median_offset_ms_info"] = round(float(np.median(offsets)), 1)
+        ok &= max(offsets) - min(offsets) <= FRAME_MS
     else:
         ok = False
 
     jumps = tone_jumps(f"{OUT}/clip.mp4")
     bad = [(j, t, d) for j, t, d in jumps if j > 0.3 or d]
-    near = {str(b): [(j, t) for j, t, d in jumps if abs(t - b) <= 0.5 and (j > 0.3 or d)] for b in audio_joins}
+    near = {str(b): [(j, t) for j, t, d in jumps if abs(t - b) <= 0.5 and (j > 0.3 or d)] for b in joins}
     results["audio_joins"] = {
-        "joins_in_clip_s": audio_joins,
         "blocks_checked": len(jumps),
         "max_phase_jump_rad_within_500ms_of_each_join": {
-            str(b): max([j for j, t, d in jumps if abs(t - b) <= 0.5], default=None) for b in audio_joins},
+            str(b): max([j for j, t, d in jumps if abs(t - b) <= 0.5], default=None) for b in joins},
         "discontinuities_near_joins": near,
         "discontinuities_whole_clip": bad[:20],
     }
-    ok &= len(audio_joins) >= 2 and not any(near.values()) and all(
+    ok &= not any(near.values()) and all(
         v is not None for v in results["audio_joins"]["max_phase_jump_rad_within_500ms_of_each_join"].values())
 
     steps = box_steps(f"{OUT}/clip.mp4")
     values = [s for s, _ in steps]
     hist = {str(k): int(v) for k, v in zip(*np.unique(values, return_counts=True))}
-    at_splices = {str(b): [s for s, t in steps if abs(t - b) <= 0.2] for b in splices}
-    results["boundaries"] = {
-        "splices_in_clip_s": splices,
-        "steps_within_200ms_of_each_splice": at_splices,
+    at_joins = {str(b): [s for s, t in steps if abs(t - b) <= 0.2] for b in joins}
+    results["joins"] = {
+        "joins_in_clip_s": joins,
+        "steps_within_200ms_of_each_join": at_joins,
         "frame_steps_histogram_whole_clip": hist,
         "frames_checked": len(steps) + 1,
     }
-    ok &= len(splices) >= 2 and all(v and set(v) == {1} for v in at_splices.values())
+    ok &= len(joins) >= 2 and all(v and set(v) == {1} for v in at_joins.values())
 
     results["ok"] = bool(ok)
-    print(json.dumps(results, indent=1, default=str))
+    print(json.dumps(results, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
     sys.exit(0 if ok else 1)
 
 

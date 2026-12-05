@@ -457,6 +457,80 @@ describe('LivekitWebhookController', () => {
       expect(livekitService.removeParticipant).not.toHaveBeenCalled();
     });
 
+    describe('the replay recorder', () => {
+      const recorderJoined = (permission: Record<string, boolean>) => {
+        const identity = 'replay-recorder-session-1';
+        const body = {
+          event: LiveKitWebhookEvent.PARTICIPANT_JOINED,
+          room: { name: 'room-1' },
+          participant: { identity, name: identity },
+        } as LiveKitWebhookDto;
+        webhookReceiverMock.receive.mockResolvedValue({
+          event: 'participant_joined',
+          room: { name: 'room-1' },
+          participant: { identity, kind: 0, permission },
+        });
+        return controller.handleWebhook(
+          createMockRequest(JSON.stringify(body)) as any,
+          'Bearer token',
+          body,
+        );
+      };
+
+      it('gets no presence and no access check when it has the recorder grant', async () => {
+        await expect(
+          recorderJoined({
+            hidden: true,
+            canSubscribe: true,
+            canPublish: false,
+            canPublishData: false,
+          }),
+        ).resolves.toEqual({ success: true });
+
+        expect(livekitAccessService.checkJoin).not.toHaveBeenCalled();
+        expect(livekitService.removeParticipant).not.toHaveBeenCalled();
+        expect(
+          voicePresenceService.handleWebhookParticipantJoined,
+        ).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['can publish', { hidden: true, canPublish: true }],
+        ['can publish data', { hidden: true, canPublishData: true }],
+        ['is visible', { hidden: false }],
+        ['has no permission info', {}],
+      ])(
+        'removes a participant with the recorder identity that %s',
+        async (_what, permission) => {
+          await recorderJoined(permission);
+
+          expect(livekitService.removeParticipant).toHaveBeenCalledWith(
+            'room-1',
+            'replay-recorder-session-1',
+          );
+          expect(
+            voicePresenceService.handleWebhookParticipantJoined,
+          ).not.toHaveBeenCalled();
+        },
+      );
+
+      it('skips presence when it leaves', async () => {
+        const body = {
+          event: LiveKitWebhookEvent.PARTICIPANT_LEFT,
+          room: { name: 'room-1' },
+          participant: { identity: 'replay-recorder-session-1' },
+        } as LiveKitWebhookDto;
+        await controller.handleWebhook(
+          createMockRequest(JSON.stringify(body)) as any,
+          'Bearer token',
+          body,
+        );
+        expect(
+          voicePresenceService.handleWebhookParticipantLeft,
+        ).not.toHaveBeenCalled();
+      });
+    });
+
     describe('clamps a stale token to current voice permissions', () => {
       it('timed out since the token was issued: listen-only right away', async () => {
         channelAccessService.channelCapabilities.mockResolvedValue({

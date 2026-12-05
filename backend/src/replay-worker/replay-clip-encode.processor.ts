@@ -21,7 +21,7 @@ const ENCODE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
  * Encodes passthrough replay clips (replay worker process only): reads the
- * stretch of the recording the job names (VP8 chunks + Opus audio) and writes
+ * stretch of the recording the job names (the recorder's VP8/Opus chunks) and writes
  * an H.264 High + AAC-LC MP4 to the replay volume, with the encoder from
  * REPLAY_ENCODER.
  */
@@ -49,8 +49,6 @@ export class ReplayClipEncodeProcessor extends WorkerHost {
           concatPath,
           startSeconds,
           endSeconds,
-          width: source.width,
-          height: source.height,
           settings: this.settings,
           outputPath,
         }),

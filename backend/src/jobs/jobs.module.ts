@@ -5,7 +5,6 @@ import {
   MESSAGE_FANOUT_QUEUE,
   LINK_PREVIEWS_QUEUE,
   TIMEOUT_EXPIRY_QUEUE,
-  REPLAY_ROLLOVER_QUEUE,
   REPLAY_CLIP_ENCODE_QUEUE,
   REPLAY_CLIP_FINALIZE_QUEUE,
 } from './jobs.constants';
@@ -96,16 +95,6 @@ import {
           backoff: { type: 'exponential', delay: 5000 },
           removeOnComplete: true,
           removeOnFail: { age: 86400 },
-        },
-      },
-      {
-        // Delayed: one job per passthrough replay session and chunk. A failed
-        // step isn't retried: the processor schedules the next one itself.
-        name: REPLAY_ROLLOVER_QUEUE,
-        defaultJobOptions: {
-          attempts: 1,
-          removeOnComplete: true,
-          removeOnFail: { age: 3600 },
         },
       },
       {
