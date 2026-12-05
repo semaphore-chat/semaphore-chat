@@ -1,6 +1,6 @@
 name: Native Android
 
-# The debug APK: native/scripts/android.sh builds the Android image (JDK, SDK, NDK, Gradle,
+# The debug APK (and, as a check, the release APK with a throwaway key): native/scripts/android.sh builds the Android image (JDK, SDK, NDK, Gradle,
 # cargo-ndk and uniffi-bindgen), builds semaphore-mobile for aarch64-linux-android, generates the
 # Kotlin bindings, checks the library exports what they call, runs the JVM test of the bindings
 # against semaphore-fake-server and runs ./gradlew assembleDebug. Artifact only: this workflow
@@ -90,6 +90,12 @@ jobs:
             native-cargo-
       - name: Build the APK
         run: scripts/android.sh
+      # The release path of native-release.yml (the unsigned assembleRelease, then the signing step
+      # in its own --network none container, apksigner verify and aapt2 badging) with a throwaway
+      # key, so a break there shows on the pull request rather than on the next native-v* tag,
+      # where it would also hold back the desktop packages. Reuses the build's target and caches.
+      - name: Build and sign the release APK with a throwaway key
+        run: scripts/android.sh --release 0.0.1 --throwaway-key
       # Gradle's lock and GC bookkeeping files are rewritten every run and are not worth caching.
       - name: Tidy the Gradle cache for saving
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}

@@ -653,7 +653,11 @@ compile on both versions is the guard.
 that is the only build that compiles a feed in, and with `release` the Windows job also checks
 `semaphore-app.exe --version` prints the release version. Next to it, `native-release.yml`'s own
 `android` job builds the signed release APK (`scripts/android.sh --release`; see "Android release
-APK") and hands it to the `assemble` job. See "Releasing a native preview".
+APK") and hands it to the `assemble` job. **The desktop release waits on it**: `assemble` needs
+`android`, so a failed Android build, a missing `ANDROID_*` secret or a certificate that isn't the
+pinned one also stops the Linux and Windows packages from being published. `native-android.yml`
+runs the same release path with a throwaway key on every pull request that touches `native/`, so
+such a break shows before a tag. See "Releasing a native preview".
 
 Triggers: `workflow_dispatch` (optional `version` input) and pull requests whose paths match the
 packaging scripts, the package Dockerfiles, the NSIS script and its icon, this document, the app
@@ -766,10 +770,12 @@ minor or patch over 999, major over 2099 (Android's limit is 2,100,000,000) and 
 
 **Build.** `scripts/android.sh --release X.Y.Z [--throwaway-key] [--expect-cert <file>]` builds
 the library and bindings as the debug build does, skips the JVM tests (the debug build and its
-CI run them) and runs `./gradlew assembleRelease`. The release build type has R8 and resource
+CI run them) and runs `./gradlew assembleRelease`, **unsigned**: the build container (cargo, its
+build scripts and proc macros, Gradle and its plugins, with network access) never gets a key or a
+password. Signing is a second container (below). The release build type has R8 and resource
 shrinking **off**: JNA, the UniFFI bindings and LiveKit find classes by reflection, and keep rules
-for all of them would be a project of their own. It is not debuggable. The script then checks the
-APK's contents (as for the debug APK), runs `apksigner verify --print-certs` (one signer, a v2
+for all of them would be a project of their own. It is not debuggable. The script checks the
+unsigned APK's contents (as for the debug APK) and, after signing, runs `apksigner verify --print-certs` (one signer, a v2
 signature, the certificate's SHA-256 printed) and `aapt2 dump badging` (package
 `app.semaphorechat.android`, the expected `versionName` and `versionCode`, `arm64-v8a` alone).
 
@@ -783,12 +789,17 @@ of the same names:
 | `ANDROID_KEY_ALIAS` | The key's alias in it: `semaphore-android-release` |
 | `ANDROID_KEY_PASSWORD` | The key's password (for PKCS12, the same as the keystore's) |
 
-The script decodes the keystore to a temporary directory inside the build container (never under
-the checkout), passes the variables into the container by name only (`docker run -e NAME`, no
-value on a command line), and removes the file after Gradle has signed. Without them it stops,
-unless `--throwaway-key` asks for a key generated for that run and thrown away: that is what a
-dry run of the workflow uses, so it proves the signing and verification steps without a secret
-(as the desktop dry run does with a throwaway Ed25519 key). A publishing run fails if any of the
+Only the signing step sees them: a fresh container of the same image, started with
+`--network none`, the checkout mounted read-only apart from `android/out/`, and a tmpfs at
+`/keys` owned by the user. The variables go in by name only (`docker run -e NAME`, no value on a
+command line); the keystore is decoded into `/keys` (never under the checkout) and deleted right
+after `apksigner sign --ks <keystore> --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass
+env:ANDROID_KEY_PASSWORD`. That container runs nothing but the SDK's `keytool`, `zipalign` (only
+if the APK isn't aligned already), `apksigner` and `aapt2`. Without the variables the script
+stops, unless `--throwaway-key` asks for a key generated in the signing container for that run
+and thrown away: dry runs of the workflow, and every pull request's `native-android.yml` run
+(`--release 0.0.1 --throwaway-key`), go through the same signing step that way (as the desktop
+dry run does with a throwaway Ed25519 key). A publishing run fails if any of the
 four secrets is missing, and passes `--expect-cert packaging/android-release-cert.sha256`, so the
 APK must be signed by exactly the certificate whose SHA-256 is committed there.
 

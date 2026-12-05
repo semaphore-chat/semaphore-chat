@@ -39,29 +39,15 @@ android {
         }
     }
 
-    // The release key, from the environment native/scripts/android.sh --release sets up: it decodes
-    // ANDROID_KEYSTORE_BASE64 to a temporary file outside the checkout (or makes a throwaway key for
-    // a dry run) and names it in SEMAPHORE_ANDROID_KEYSTORE. Without it the release APK is unsigned
-    // and android.sh refuses it. Nothing here prints a password.
-    val releaseKeystore = System.getenv("SEMAPHORE_ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
-    signingConfigs {
-        if (releaseKeystore != null) {
-            create("release") {
-                storeFile = file(releaseKeystore)
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-            }
-        }
-    }
-
     buildTypes {
         release {
             // No R8: JNA, the UniFFI bindings and LiveKit reach classes by reflection, and keeping
             // them is a rules project of its own. The APK is larger, and it works.
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.findByName("release")
+            // Unsigned: native/scripts/android.sh signs the APK afterwards with apksigner, in a
+            // container of its own without network, so no key or password is ever in this build.
+            signingConfig = null
         }
     }
 

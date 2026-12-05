@@ -34,13 +34,20 @@
 # builds native/android/out/semaphore-chat-native-<X.Y.Z>-android-arm64.apk with
 # ./gradlew assembleRelease, arm64-v8a only, versionName X.Y.Z and the versionCode
 # scripts/android-version-code.sh derives. It skips the JVM tests (the debug build and its CI run
-# them). It is signed with the key in ANDROID_KEYSTORE_BASE64 (a keystore, base64),
-# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD; the keystore is decoded to
-# a temporary directory inside the container, never under the checkout. Without them it stops,
-# unless --throwaway-key asks for a key made for this run and thrown away (a dry run: the APK
-# can't update a real install). Then it checks the APK with apksigner verify --print-certs and
-# aapt2 dump badging; --expect-cert also requires the signing certificate's SHA-256 to be the one
-# in <file> (native/packaging/android-release-cert.sha256 for a real release).
+# them). Two containers:
+#
+#   1. the build (cargo, uniffi-bindgen, Gradle), as for the debug APK, makes the APK UNSIGNED and
+#      never sees a key or a password: no ANDROID_* variable is passed into it;
+#   2. the signing step, a fresh container with --network none that runs only the SDK's zipalign
+#      (if needed), apksigner sign, apksigner verify --print-certs and aapt2 dump badging. The key
+#      is ANDROID_KEYSTORE_BASE64 (a keystore, base64), ANDROID_KEYSTORE_PASSWORD,
+#      ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, passed by name; the keystore is decoded into
+#      that container's own tmpfs (/keys), never under the checkout, and deleted after signing.
+#
+# Without the key it stops, unless --throwaway-key asks for a key made in the signing container
+# for this run and thrown away (a dry run, through the same signing step: the APK can't update a
+# real install). --expect-cert also requires the signing certificate's SHA-256 to be the one in
+# <file> (native/packaging/android-release-cert.sha256 for a real release).
 set -euo pipefail
 
 NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -48,7 +55,7 @@ ROOT="$(cd "$NATIVE_DIR/.." && pwd)"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 
-if [ "${1:-}" != --inner ]; then
+if [ "${1:-}" != --inner ] && [ "${1:-}" != --sign ]; then
   # The base's name only: it is pulled or built below only if this image has to be built.
   base="$("$NATIVE_DIR/scripts/in-image.sh" --print-name)"
   # Everything the image is built from: the Dockerfile, the base, the ids it chowns to, and the
@@ -82,6 +89,7 @@ if [ "${1:-}" != --inner ]; then
   release_env=()
   if [ "${1:-}" = --release ]; then
     "$NATIVE_DIR/scripts/android-version-code.sh" "${2:-}" >/dev/null
+    release_version_outer="$2"
     throwaway=0
     args=("$1" "$2")
     rest=("${@:3}")
@@ -105,7 +113,7 @@ if [ "${1:-}" != --inner ]; then
         [ -n "${!name:-}" ] || { echo "android.sh: --release needs $name set (or --throwaway-key for a dry run)" >&2; exit 1; }
       done
       # -e NAME without a value: Docker copies it from this environment, so no secret is on a
-      # command line.
+      # command line. Only the signing container gets them.
       release_env=(-e ANDROID_KEYSTORE_BASE64 -e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD)
     fi
   elif [ -n "${1:-}" ]; then
@@ -116,7 +124,12 @@ if [ "${1:-}" != --inner ]; then
   "$ROOT/scripts/test-net.sh" >/dev/null
 
   checkout="$(printf '%s' "$ROOT" | sha256sum | cut -c1-8)"
-  exec docker run --rm --init \
+  build_args=("$@")
+  # A release: the build container gets only --release <version>; the key options are the signing
+  # step's.
+  [ "${1:-}" = --release ] && build_args=(--release "$2")
+  build() {
+  docker run --rm --init \
     --name "native-android-build-$$" \
     --network semaphore-test \
     --user "$HOST_UID:$HOST_GID" \
@@ -128,9 +141,29 @@ if [ "${1:-}" != --inner ]; then
     -e "CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}" \
     -e "CI=${CI:-false}" \
     -e "ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a}" \
+    -w "$NATIVE_DIR" \
+    "$image" bash scripts/android.sh --inner "${build_args[@]}"
+  }
+  if [ "${1:-}" != --release ]; then
+    build
+    exit
+  fi
+  build
+  # The signing step: no network, the checkout read-only apart from out/, and the key only in a
+  # tmpfs owned by this user that disappears with the container.
+  shift 2
+  docker run --rm --init \
+    --name "native-android-sign-$$" \
+    --network none \
+    --user "$HOST_UID:$HOST_GID" \
+    --tmpfs "/keys:rw,noexec,nosuid,size=4m,mode=0700,uid=$HOST_UID,gid=$HOST_GID" \
+    -e HOME=/keys \
+    -v "$ROOT:$ROOT:ro" \
+    -v "$NATIVE_DIR/android/out:$NATIVE_DIR/android/out" \
     "${release_env[@]}" \
     -w "$NATIVE_DIR" \
-    "$image" bash scripts/android.sh --inner "$@"
+    "$image" bash scripts/android.sh --sign "$release_version_outer" "$@"
+  exit
 fi
 
 # ----- inside the image -------------------------------------------------------
@@ -138,20 +171,106 @@ fi
 ANDROID_DIR="$NATIVE_DIR/android"
 APP="$ANDROID_DIR/app"
 
-shift # --inner
-release_version=""
-throwaway_key=0
-expected_cert=""
-if [ "${1:-}" = --release ]; then
+# ----- the signing step (its own container, --network none) -------------------
+if [ "${1:-}" = --sign ]; then
   release_version="$2"
   shift 2
+  throwaway_key=0
+  expected_cert=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --throwaway-key) throwaway_key=1; shift ;;
       --expect-cert-sha256) expected_cert="$2"; shift 2 ;;
-      *) echo "android.sh: unknown release option $1" >&2; exit 1 ;;
+      *) echo "android.sh: unknown signing option $1" >&2; exit 1 ;;
     esac
   done
+  version_code="$("$NATIVE_DIR/scripts/android-version-code.sh" "$release_version")"
+  build_tools="$ANDROID_HOME/build-tools/35.0.0"
+  unsigned="$ANDROID_DIR/out/semaphore-chat-native-$release_version-android-arm64-unsigned.apk"
+  apk="$ANDROID_DIR/out/semaphore-chat-native-$release_version-android-arm64.apk"
+  [ -f "$unsigned" ] || { echo "android.sh: no unsigned APK at $unsigned" >&2; exit 1; }
+  keystore=/keys/release.keystore
+  trap 'rm -f "$keystore" "$ANDROID_DIR/out/.aligned-$$.apk"' EXIT
+  if [ "$throwaway_key" = 1 ]; then
+    echo "=== throwaway signing key (a dry run: this APK can't update a real install)"
+    ANDROID_KEYSTORE_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+    ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+    ANDROID_KEY_ALIAS=throwaway
+    export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
+    keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$keystore" \
+      -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 \
+      -dname "CN=Semaphore Chat throwaway release key" \
+      -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD 2>/dev/null
+  else
+    for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+      [ -n "${!name:-}" ] || { echo "android.sh: $name is not set" >&2; exit 1; }
+    done
+    # printf is a builtin: the key never appears on a command line.
+    printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$keystore" \
+      || { echo "android.sh: ANDROID_KEYSTORE_BASE64 is not base64" >&2; exit 1; }
+    unset ANDROID_KEYSTORE_BASE64
+  fi
+
+  echo "=== zipalign"
+  # Next to the APK (the /keys tmpfs is for the key alone and too small for an APK).
+  aligned="$ANDROID_DIR/out/.aligned-$$.apk"
+  if "$build_tools/zipalign" -c -P 16 4 "$unsigned" >/dev/null 2>&1; then
+    echo "already aligned (4, native libraries on 16 KiB pages)"
+    cp "$unsigned" "$aligned"
+  else
+    "$build_tools/zipalign" -f -P 16 4 "$unsigned" "$aligned"
+    echo "aligned (4, native libraries on 16 KiB pages)"
+  fi
+
+  echo "=== apksigner sign"
+  rm -f "$apk" "$apk.idsig"
+  "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+    --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+    --v4-signing-enabled false --out "$apk" "$aligned"
+  rm -f "$keystore" "$aligned" "$unsigned"
+  unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+  echo "signed: $apk"
+
+  echo "=== apksigner verify --print-certs"
+  certs="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
+  printf '%s\n' "$certs" | grep -E '^Verified using|^Signer #1 certificate (DN|SHA-256)|^Number of signers'
+  grep -qx 'Number of signers: 1' <<<"$certs" || { echo "android.sh: not exactly one signer" >&2; exit 1; }
+  grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$certs" \
+    || { echo "android.sh: no v2 signature" >&2; exit 1; }
+  digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p' <<<"$certs")"
+  [ -n "$digest" ] || { echo "android.sh: apksigner printed no certificate digest" >&2; exit 1; }
+  if [ -n "$expected_cert" ]; then
+    [ "$digest" = "$expected_cert" ] || {
+      rm -f "$apk"
+      echo "android.sh: signed by certificate $digest, not the expected release certificate $expected_cert" >&2
+      exit 1
+    }
+    echo "certificate: the expected release certificate ($expected_cert)"
+  fi
+
+  echo "=== aapt2 dump badging"
+  badging="$("$build_tools/aapt2" dump badging "$apk")"
+  head -1 <<<"$badging"
+  grep -E "^(native-code|minSdkVersion|targetSdkVersion):" <<<"$badging"
+  grep -q "^package: name='app.semaphorechat.android' versionCode='$version_code' versionName='$release_version' " <<<"$badging" \
+    || { echo "android.sh: the APK is not app.semaphorechat.android $release_version ($version_code)" >&2; exit 1; }
+  grep -qx "native-code: 'arm64-v8a'" <<<"$badging" \
+    || { echo "android.sh: the APK's native code is not arm64-v8a alone" >&2; exit 1; }
+  if grep -q "^application-debuggable" <<<"$badging"; then
+    echo "android.sh: the release APK is debuggable" >&2; exit 1
+  fi
+  echo "versionName $release_version, versionCode $version_code: as expected; not debuggable"
+  echo
+  echo "release APK: $apk"
+  exit 0
+fi
+
+shift # --inner
+release_version=""
+if [ "${1:-}" = --release ]; then
+  release_version="$2"
+  shift 2
+  [ $# -eq 0 ] || { echo "android.sh: the build takes no key options ($*): the signing step does" >&2; exit 1; }
   version_code="$("$NATIVE_DIR/scripts/android-version-code.sh" "$release_version")"
   # The phone build only: the APK is named for arm64.
   [ "${ANDROID_ABIS:-arm64-v8a}" = arm64-v8a ] \
@@ -294,86 +413,27 @@ check_apk() {
   done
 }
 
-# The release APK: assembleRelease, signed with the release key or a throwaway one, then checked
-# with apksigner and aapt2 (see the top of the file).
+# The release APK, unsigned: assembleRelease with no key in sight (the signing step is its own
+# container; see the top of the file), then the contents checked.
 release_build() {
-  local keydir build_tools apk_out certs digest badging
-  # Inside the container's /tmp, never under the checkout; the container is removed after the run.
-  keydir="$(mktemp -d)"
-  chmod 700 "$keydir"
-  # shellcheck disable=SC2064 # expand now: keydir is local.
-  trap "rm -rf '$keydir'" EXIT
-  export SEMAPHORE_ANDROID_KEYSTORE="$keydir/release.keystore"
-  if [ "$throwaway_key" = 1 ]; then
-    echo "=== throwaway signing key (a dry run: this APK can't update a real install)"
-    ANDROID_KEYSTORE_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
-    ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-    ANDROID_KEY_ALIAS=throwaway
-    export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
-    keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$SEMAPHORE_ANDROID_KEYSTORE" \
-      -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 \
-      -dname "CN=Semaphore Chat throwaway release key" \
-      -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD 2>/dev/null
-  else
-    for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-      [ -n "${!name:-}" ] || { echo "android.sh: $name is not set" >&2; exit 1; }
-    done
-    # printf is a builtin: the key never appears on a command line.
-    printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$SEMAPHORE_ANDROID_KEYSTORE" \
-      || { echo "android.sh: ANDROID_KEYSTORE_BASE64 is not base64" >&2; exit 1; }
-    unset ANDROID_KEYSTORE_BASE64
-  fi
-
+  local apk_out
   cd "$ANDROID_DIR"
   echo "=== fonts"
   "$ROOT/design/fonts/fetch.sh" --check
 
-  echo "=== gradle assembleRelease ($release_version, versionCode $version_code)"
+  echo "=== gradle assembleRelease ($release_version, versionCode $version_code, unsigned)"
   ./gradlew --no-daemon --console=plain assembleRelease \
     -Psemaphore.abis="$ANDROID_ABIS" \
     -Psemaphore.versionName="$release_version" \
     -Psemaphore.versionCode="$version_code"
-  rm -rf "$keydir"
 
-  apk_out="$APP/build/outputs/apk/release/app-release.apk"
-  [ -f "$apk_out" ] || { echo "android.sh: no signed $apk_out (is the release unsigned?)" >&2; exit 1; }
+  apk_out="$APP/build/outputs/apk/release/app-release-unsigned.apk"
+  [ -f "$apk_out" ] || { echo "android.sh: no $apk_out" >&2; exit 1; }
   mkdir -p "$ANDROID_DIR/out"
-  apk="$ANDROID_DIR/out/semaphore-chat-native-$release_version-android-arm64.apk"
-  rm -f "$ANDROID_DIR"/out/semaphore-chat-native-*-android-arm64.apk
+  apk="$ANDROID_DIR/out/semaphore-chat-native-$release_version-android-arm64-unsigned.apk"
+  rm -f "$ANDROID_DIR"/out/semaphore-chat-native-*-android-arm64*.apk*
   cp "$apk_out" "$apk"
   check_apk
-
-  build_tools="$ANDROID_HOME/build-tools/35.0.0"
-  echo "=== apksigner verify --print-certs"
-  certs="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
-  printf '%s\n' "$certs" | grep -E '^Verified using|^Signer #1 certificate (DN|SHA-256)|^Number of signers'
-  grep -qx 'Number of signers: 1' <<<"$certs" || { echo "android.sh: not exactly one signer" >&2; exit 1; }
-  grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$certs" \
-    || { echo "android.sh: no v2 signature" >&2; exit 1; }
-  digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p' <<<"$certs")"
-  [ -n "$digest" ] || { echo "android.sh: apksigner printed no certificate digest" >&2; exit 1; }
-  if [ -n "$expected_cert" ]; then
-    [ "$digest" = "$expected_cert" ] || {
-      echo "android.sh: signed by certificate $digest, not the expected release certificate $expected_cert" >&2
-      exit 1
-    }
-    echo "certificate: the expected release certificate ($expected_cert)"
-  fi
-
-  echo "=== aapt2 dump badging"
-  badging="$("$build_tools/aapt2" dump badging "$apk")"
-  head -1 <<<"$badging"
-  grep -E "^(native-code|minSdkVersion|targetSdkVersion):" <<<"$badging"
-  grep -q "^package: name='app.semaphorechat.android' versionCode='$version_code' versionName='$release_version' " <<<"$badging" \
-    || { echo "android.sh: the APK is not app.semaphorechat.android $release_version ($version_code)" >&2; exit 1; }
-  grep -qx "native-code: 'arm64-v8a'" <<<"$badging" \
-    || { echo "android.sh: the APK's native code is not arm64-v8a alone" >&2; exit 1; }
-  if grep -q "^application-debuggable" <<<"$badging"; then
-    echo "android.sh: the release APK is debuggable" >&2; exit 1
-  fi
-  echo "versionName $release_version, versionCode $version_code: as expected; not debuggable"
-  echo
-  echo "release APK: $apk"
 }
 
 if [ -n "$release_version" ]; then
