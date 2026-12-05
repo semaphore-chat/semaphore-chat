@@ -118,6 +118,9 @@ pub struct VoiceStage {
     muted_from: HashMap<String, u32>,
     /// Takes the focus while a picture fills the window, so Esc is its.
     fill_focus: FocusHandle,
+    /// While a picture fills the window: what had the focus before (`None` inside: nothing did),
+    /// to give it back on leaving, so push to talk and the app's keys work again.
+    focus_before: Option<Option<FocusHandle>>,
     soundboard: SoundboardBar,
     /// Filled while tiles prepaint, read at the end of paint.
     visible: Rc<RefCell<Vec<TileDemand>>>,
@@ -169,6 +172,7 @@ impl VoiceStage {
             hovered: None,
             muted_from: HashMap::new(),
             fill_focus: cx.focus_handle(),
+            focus_before: None,
             soundboard: SoundboardBar::default(),
             visible: Rc::default(),
             demands,
@@ -178,10 +182,12 @@ impl VoiceStage {
 
     pub fn set_model(&mut self, model: VoiceStageModel, cx: &mut Context<Self>) {
         // Leaving the call forgets the view, as the web's `SetDisconnected`: the next call starts
-        // on the grid with nothing hidden.
-        if model.voice.status == VoiceStatus::Disconnected
-            && self.model.voice.status != VoiceStatus::Disconnected
-        {
+        // on the grid with nothing hidden. So does a move straight to another room (core's
+        // `join_room` goes A to B without a disconnect). A fill cleared here gives its focus back
+        // at the next draw.
+        let left = model.voice.status == VoiceStatus::Disconnected
+            && self.model.voice.status != VoiceStatus::Disconnected;
+        if left || model.voice.room != self.model.voice.room {
             self.view = StageView::default();
             self.muted_from.clear();
         }
@@ -260,13 +266,32 @@ impl VoiceStage {
 
     fn enter_fill(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
         self.view.fill = Some(key);
+        if self.focus_before.is_none() {
+            self.focus_before = Some(window.focused(cx));
+        }
         window.focus(&self.fill_focus, cx);
         cx.notify();
     }
 
-    fn leave_fill(&mut self, cx: &mut Context<Self>) {
+    fn leave_fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view.fill = None;
+        self.give_focus_back(window, cx);
         cx.notify();
+    }
+
+    /// The focus the fill took goes back where it was (as `close_viewer` gives the root its own),
+    /// unless something else took it meanwhile.
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.focus_before.take() else {
+            return;
+        };
+        // Its own exit button may have it by now: anything inside the layer counts.
+        if self.fill_focus.contains_focused(window, cx) {
+            match before {
+                Some(handle) => window.focus(&handle, cx),
+                None => window.blur(cx),
+            }
+        }
     }
 
     /// The screen-share tile's speaker: mute, or back to the volume before.
@@ -533,7 +558,7 @@ impl VoiceStage {
             stage
                 .update(cx, |stage, cx| {
                     if place == Place::Fill {
-                        stage.leave_fill(cx);
+                        stage.leave_fill(window, cx);
                     } else {
                         stage.enter_fill(key, window, cx);
                     }
@@ -736,10 +761,10 @@ impl VoiceStage {
             .id("voice-fill")
             .test_support()
             .track_focus(&self.fill_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.leave_fill(cx);
+                    this.leave_fill(window, cx);
                 }
             }))
             .occlude()
@@ -810,7 +835,7 @@ impl VoiceStage {
                 (
                     StageMode::Sidebar,
                     "voice-layout-sidebar",
-                    LoungeIcon::LayoutDashboard,
+                    LoungeIcon::PanelRight,
                     "Sidebar layout",
                 ),
                 (
@@ -1236,6 +1261,15 @@ impl Render for VoiceStage {
                 .find(|tile| tile.key == key && tile.track_sid().is_some())
         });
         let fill = filling.map(|tile| self.fill(tile, viewport, cx));
+        // The filled picture went (the share stopped, they left, the call moved on): the fill
+        // goes with it, rather than coming back by itself when the same stream is watched again,
+        // and the focus it took goes back.
+        if fill.is_none() {
+            self.view.fill = None;
+            if self.focus_before.is_some() {
+                cx.defer_in(window, |this, window, cx| this.give_focus_back(window, cx));
+            }
+        }
         let toolbar = self.toolbar(
             !narrow && !matches!(layout, StageLayout::Empty | StageLayout::Solo),
             own_screen.is_some(),
@@ -1274,6 +1308,10 @@ impl Render for VoiceStage {
             .flex()
             .flex_col()
             .bg(sem.role.surface)
+            // A press on the call view keeps the focus where it was (the composer beside a DM's
+            // stage, the app's root for push to talk) rather than handing it to the button
+            // pressed, so the focus a fill gives back is the app's.
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .children(toolbar)
             .child(
                 // Toasts sit at the foot of the tiles, above the bar (its Capture and Leave).

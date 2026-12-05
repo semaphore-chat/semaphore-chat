@@ -12,9 +12,9 @@ use super::model::{StageMode, StreamKind, TileDemand, VoiceController, VoiceStag
 use super::stage::VoiceStage;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, Nv12Frame,
-    ParentElement as _, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, Modifiers, Nv12Frame, ParentElement as _, Point, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use semaphore_core::model::{ParticipantView, VideoTrackView, VoiceStatus};
 use std::sync::{Arc, Mutex};
@@ -51,12 +51,15 @@ impl VoiceController for Recorder {
 struct Host {
     stage: Entity<VoiceStage>,
     shown: bool,
+    /// What has the focus before a fill, as the app's root does.
+    focus: gpui_kit::FocusHandle,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .track_focus(&self.focus)
             .children(self.shown.then(|| self.stage.clone()))
     }
 }
@@ -122,7 +125,11 @@ fn open_with(cx: &mut TestAppContext, model: VoiceStageModel) -> Open {
         let handle = gpui_kit::open_window(options, cx, |window, cx| {
             let frames = VideoFrames::with_path(window, VideoPath::RgbaFallback);
             let stage = cx.new(|cx| VoiceStage::new(model, frames.clone(), controller, window, cx));
-            let host = cx.new(|_| Host { stage, shown: true });
+            let host = cx.new(|cx| Host {
+                stage,
+                shown: true,
+                focus: cx.focus_handle(),
+            });
             made = Some((host.clone(), frames));
             host
         })
@@ -340,6 +347,7 @@ fn a_click_spotlights_and_a_second_goes_back_to_the_grid(cx: &mut TestAppContext
 fn stop_watching_and_fill_then_escape(cx: &mut TestAppContext) {
     let open = open(cx);
     draw(cx, open.window);
+    focus_root(cx, &open);
     let stage = stage_of(&open, cx);
     cx.update(|cx| {
         stage.update(cx, |stage, cx| {
@@ -375,4 +383,97 @@ fn stop_watching_and_fill_then_escape(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert_eq!(cx.update(|cx| stage.read(cx).view().fill.clone()), None);
+    assert!(
+        root_focused(cx, &open),
+        "the focus goes back to the root, so push to talk hears its key"
+    );
+}
+
+fn focus_root(cx: &mut TestAppContext, open: &Open) {
+    let focus = cx.update(|cx| open.host.read(cx).focus.clone());
+    cx.update_window(open.window, |_, window, cx| window.focus(&focus, cx))
+        .expect("window");
+    draw(cx, open.window);
+    assert!(
+        root_focused(cx, open),
+        "the root has the focus to begin with"
+    );
+}
+
+fn root_focused(cx: &mut TestAppContext, open: &Open) -> bool {
+    let focus = cx.update(|cx| open.host.read(cx).focus.clone());
+    cx.update_window(open.window, |_, window, _| focus.is_focused(window))
+        .expect("window")
+}
+
+fn set_model(cx: &mut TestAppContext, open: &Open, model: VoiceStageModel) {
+    let stage = stage_of(open, cx);
+    cx.update(|cx| stage.update(cx, |stage, cx| stage.set_model(model, cx)));
+    draw(cx, open.window);
+    cx.run_until_parked();
+    draw(cx, open.window);
+}
+
+/// The filled share stops: the fill goes (it doesn't come back when the share is watched again),
+/// and so does the focus it took.
+#[gpui_kit::test]
+fn a_fill_whose_picture_goes_is_left(cx: &mut TestAppContext) {
+    let open = open(cx);
+    draw(cx, open.window);
+    focus_root(cx, &open);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("pri-screen".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    click(cx, &open, "tile-pri-screen-fill");
+    assert!(cx.update(|cx| stage.read(cx).view().fill.is_some()));
+    let mut stopped = sharing();
+    stopped.voice.participants[0].screen_share = None;
+    set_model(cx, &open, stopped);
+    assert_eq!(cx.update(|cx| stage.read(cx).view().fill.clone()), None);
+    assert!(root_focused(cx, &open), "the focus went back");
+    set_model(cx, &open, sharing());
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().fill.clone()),
+        None,
+        "sharing again doesn't fill the window by itself"
+    );
+}
+
+/// Core's `join_room` moves straight from one room to another: the layout, the pin, what you hid
+/// and the fill all start over, as a leave does.
+#[gpui_kit::test]
+fn moving_to_another_room_starts_the_view_over(cx: &mut TestAppContext) {
+    use semaphore_core::model::VoiceRoom;
+    let mut in_a = sharing();
+    in_a.voice.room = Some(VoiceRoom::Channel {
+        channel_id: "a".into(),
+        community_id: None,
+    });
+    let open = open_with(cx, in_a.clone());
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    let mut view = super::model::StageView::default();
+    view.pin("pri-screen");
+    view.hide_camera = true;
+    cx.update(|cx| stage.update(cx, |stage, cx| stage.set_view(view.clone(), cx)));
+    set_model(cx, &open, in_a.clone());
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().clone()),
+        view,
+        "same room: kept"
+    );
+    let mut in_b = in_a;
+    in_b.voice.room = Some(VoiceRoom::Channel {
+        channel_id: "b".into(),
+        community_id: None,
+    });
+    set_model(cx, &open, in_b);
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().clone()),
+        super::model::StageView::default()
+    );
 }

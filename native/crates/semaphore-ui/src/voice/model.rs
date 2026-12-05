@@ -110,14 +110,29 @@ impl Watch {
 
 pub type WatchSet = BTreeSet<Watch>;
 
-/// The watches whose streams are still published: a stream that stopped stops being watched, as
-/// the web's `TrackUnpublished` does. (A rejoin keeps people's streams, so it keeps their watches.)
-pub fn still_published(watched: &WatchSet, voice: &VoiceView) -> WatchSet {
-    watched
-        .iter()
-        .filter(|watch| watch.track_sid(voice).is_some())
-        .cloned()
-        .collect()
+/// Every stream the view lists as published, by person and kind.
+pub fn published(voice: &VoiceView) -> WatchSet {
+    let mut streams = WatchSet::new();
+    for person in &voice.participants {
+        if person.camera.is_some() {
+            streams.insert(Watch::new(&person.identity, StreamKind::Camera));
+        }
+        if person.screen_share.is_some() {
+            streams.insert(Watch::new(&person.identity, StreamKind::Screen));
+        }
+    }
+    streams
+}
+
+/// The web's `TrackUnpublished` (and a participant leaving): a watched stream stops being watched
+/// when it goes away between two connected views of the same call. Only an actual disappearance
+/// counts, never absence: a full rejoin lists nobody for a moment, then people before their
+/// tracks, and their watches must survive it. `before` is what the previous connected view
+/// published (`None` across a rejoin, which breaks the chain).
+pub fn drop_unpublished(watched: &mut WatchSet, before: Option<&WatchSet>, now: &WatchSet) {
+    if let Some(before) = before {
+        watched.retain(|watch| !before.contains(watch) || now.contains(watch));
+    }
 }
 
 /// The call view's layout buttons (the web's `VideoLayoutMode`).
@@ -646,14 +661,43 @@ mod tests {
         };
         let w = watch("b", StreamKind::Screen);
         assert_eq!(Watch::of_track(&voice, "scr-1"), Some(w.clone()));
-        let watched = WatchSet::from([w.clone()]);
-        // A rejoin: same person, new track.
         voice.participants[0].screen_share = Some(track("scr-2"));
-        assert_eq!(still_published(&watched, &voice), watched);
-        assert_eq!(w.track_sid(&voice), Some("scr-2"));
-        // The share stopped.
-        voice.participants[0].screen_share = None;
-        assert!(still_published(&watched, &voice).is_empty());
+        assert_eq!(w.track_sid(&voice), Some("scr-2"), "a rejoin's new track");
+    }
+
+    /// Only a stream that goes away between two connected views stops being watched; a rejoin's
+    /// empty and half-filled views in between never drop anything.
+    #[test]
+    fn only_an_unpublish_drops_a_watch() {
+        let mut b = person("b", false);
+        b.screen_share = Some(track("scr"));
+        b.camera = Some(track("cam"));
+        let full = VoiceView {
+            participants: vec![b.clone()],
+            ..Default::default()
+        };
+        let both = WatchSet::from([
+            watch("b", StreamKind::Screen),
+            watch("b", StreamKind::Camera),
+        ]);
+        // A rejoin: nobody, then b without tracks yet, then b with them.
+        let empty = VoiceView::default();
+        let mut bare = full.clone();
+        bare.participants[0].screen_share = None;
+        bare.participants[0].camera = None;
+        let mut watched = both.clone();
+        let mut before = None;
+        for view in [&empty, &bare, &full] {
+            let now = published(view);
+            drop_unpublished(&mut watched, before.as_ref(), &now);
+            before = Some(now);
+        }
+        assert_eq!(watched, both, "the rejoin kept every watch");
+        // b stops sharing.
+        let mut stopped = full.clone();
+        stopped.participants[0].screen_share = None;
+        drop_unpublished(&mut watched, before.as_ref(), &published(&stopped));
+        assert_eq!(watched, WatchSet::from([watch("b", StreamKind::Camera)]));
     }
 
     fn sharing_call() -> Vec<Tile> {

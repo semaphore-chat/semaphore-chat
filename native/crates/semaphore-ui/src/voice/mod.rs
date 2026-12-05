@@ -40,7 +40,8 @@ pub use menu::{ParticipantMenu, ParticipantMenuEvent, ParticipantMenuModel, togg
 pub use model::{
     NoController, PttState, QualityLevel, ShareLook, StageLayout, StageMode, StageView, StreamKind,
     TileDemand, VoiceController, VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles,
-    camera_label, display_name, grid_columns, mic_blocked_reason, screen_label, still_published,
+    camera_label, display_name, drop_unpublished, grid_columns, mic_blocked_reason, published,
+    screen_label,
 };
 pub use picker::{
     PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,

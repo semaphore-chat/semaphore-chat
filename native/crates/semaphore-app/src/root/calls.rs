@@ -34,7 +34,7 @@ use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
     ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController, Watch,
-    WatchSet, demands, incoming_call_banner, still_published, voice_debug_panel,
+    WatchSet, demands, drop_unpublished, incoming_call_banner, published, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -92,6 +92,10 @@ pub(super) struct Calls {
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
     watched: WatchSet,
+    /// The room the watches belong to.
+    room: Option<VoiceRoom>,
+    /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
+    published: Option<WatchSet>,
     /// What the surface last asked core for, so a frame that asks the same sends nothing, given
     /// back while the surface doesn't draw.
     surface_demands: Rc<std::cell::RefCell<DemandKeeper>>,
@@ -193,16 +197,26 @@ impl Calls {
             .collect()
     }
 
-    /// `ViewChanged { Voice }`: a leave forgets everything watched; otherwise the streams that
-    /// stopped stop being watched (only while connected: a rejoin in progress lists nobody for a
-    /// moment, and keeps them), a join clears the notice, and an ending shows it.
+    /// `ViewChanged { Voice }`: a leave, or a move straight to another room (core's `join_room`
+    /// goes A to B without a disconnect), forgets everything watched. Otherwise a stream that
+    /// goes away between two connected views stops being watched; a rejoin (nobody listed for a
+    /// moment, then people before their tracks) keeps them. A join clears the notice, and an
+    /// ending shows it.
     fn on_voice(&mut self, voice: &semaphore_core::model::VoiceView) {
-        if voice.room.is_none() {
+        if voice.room.is_none() || voice.room != self.room {
+            self.room = voice.room.clone();
             self.watched.clear();
+            self.published = None;
             self.surface_demands.borrow_mut().forget();
-        } else {
+        }
+        if voice.room.is_some() {
             if voice.status == VoiceStatus::Connected {
-                self.watched = still_published(&self.watched, voice);
+                let now = published(voice);
+                drop_unpublished(&mut self.watched, self.published.as_ref(), &now);
+                self.published = Some(now);
+            } else {
+                // A rejoin breaks the chain: what it lists in between is no unpublish.
+                self.published = None;
             }
             // A join (or a call) replaces the notice.
             self.notice = None;
@@ -1269,29 +1283,70 @@ mod tests {
         Watch::new(identity, semaphore_ui::voice::StreamKind::Camera)
     }
 
-    /// A stream that stops stops being watched, so nothing is received for it; a rejoin (new
-    /// tracks, nobody listed while it runs) keeps the rest.
-    #[test]
-    fn a_voice_change_drops_the_streams_that_stopped() {
-        let mut calls = Calls::default();
-        calls.watch(cam("pri"), 0);
-        calls.watch(cam("gone"), 0);
-        calls.on_voice(&VoiceView {
-            room: Some(channel_room()),
-            status: VoiceStatus::Reconnecting,
-            ..VoiceView::default()
-        });
-        assert_eq!(calls.watched.len(), 2, "a rejoin in progress keeps them");
-        calls.on_voice(&VoiceView {
+    fn connected(participants: Vec<ParticipantView>) -> VoiceView {
+        VoiceView {
             room: Some(channel_room()),
             status: VoiceStatus::Connected,
-            participants: vec![person("pri", Some("cam-after-rejoin"), None)],
+            participants,
             ..VoiceView::default()
-        });
+        }
+    }
+
+    /// A stream that stops stops being watched, so nothing is received for it; a full rejoin
+    /// (Reconnecting, then a connected view listing nobody, then people before their tracks)
+    /// keeps every watch.
+    #[test]
+    fn a_voice_change_drops_the_streams_that_stopped_and_a_rejoin_keeps_them() {
+        let mut calls = Calls::default();
+        calls.on_voice(&connected(vec![
+            person("pri", Some("cam"), None),
+            person("ben", Some("cam-b"), None),
+        ]));
+        calls.watch(cam("pri"), 0);
+        calls.watch(cam("ben"), 0);
+        for view in [
+            VoiceView {
+                room: Some(channel_room()),
+                status: VoiceStatus::Reconnecting,
+                ..VoiceView::default()
+            },
+            connected(vec![]),
+            connected(vec![person("pri", None, None), person("ben", None, None)]),
+            connected(vec![
+                person("pri", Some("cam-2"), None),
+                person("ben", Some("cam-b2"), None),
+            ]),
+        ] {
+            calls.on_voice(&view);
+        }
+        assert_eq!(calls.watched.len(), 2, "the rejoin kept them");
+        calls.on_voice(&connected(vec![
+            person("pri", Some("cam-2"), None),
+            person("ben", None, None),
+        ]));
         assert_eq!(
             calls.watched.iter().cloned().collect::<Vec<_>>(),
-            [cam("pri")]
+            [cam("pri")],
+            "ben turned his camera off"
         );
+    }
+
+    /// Core's `join_room` moves straight from room A to room B: nothing watched in A carries over,
+    /// even for someone who came along.
+    #[test]
+    fn moving_to_another_room_forgets_the_watches() {
+        let mut calls = Calls::default();
+        calls.on_voice(&connected(vec![person("pri", Some("cam"), None)]));
+        calls.watch(cam("pri"), 0);
+        calls.on_voice(&VoiceView {
+            room: Some(VoiceRoom::Dm {
+                dm_group_id: "dm-1".into(),
+            }),
+            status: VoiceStatus::Connected,
+            participants: vec![person("pri", Some("cam-in-b"), None)],
+            ..VoiceView::default()
+        });
+        assert!(calls.watched.is_empty());
     }
 
     /// The surface is handed watched flags for exactly the watched tracks: its demands are those
