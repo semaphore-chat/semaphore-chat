@@ -23,8 +23,8 @@ if git rev-parse --verify --quiet "$ref^" >/dev/null; then
 fi
 
 cat <<EOF
-**Preview** of the native Semaphore Chat desktop client (Rust, GPUI), released next to the
-Electron app, which is unchanged. Expect rough edges; the Electron app stays the supported client.
+**Preview** of the native Semaphore Chat clients (Rust: GPUI on the desktop, Jetpack Compose on
+Android), released next to the Electron app, which is unchanged. Expect rough edges; the Electron app stays the supported client.
 
 | Platform | Download |
 |---|---|
@@ -32,10 +32,17 @@ Electron app, which is unchanged. Expect rough edges; the Electron app stays the
 | Debian, Ubuntu | \`semaphore-chat-native_${version}_amd64.deb\` |
 | Fedora, openSUSE | \`semaphore-chat-native-$version-1.x86_64.rpm\` |
 | Windows 10/11 x64 | \`Semaphore-Chat-Native-Setup-$version-x64.exe\` (installer) or \`semaphore-chat-native-$version-windows-x86_64.zip\` (portable) |
+| Android (arm64) | \`semaphore-chat-native-$version-android-arm64.apk\` (Android 8.0 or later) |
 
 The Windows files are not code-signed yet, so SmartScreen warns before the first start.
+On Android, install the APK directly, or add this repository to
+[Obtainium](https://github.com/ImranR98/Obtainium) with "Include prereleases" on, the release
+title filter \`^Semaphore Chat native\` and the APK filter \`android-arm64\\.apk$\` to be offered
+each new version. There is no Play Store or
+F-Droid listing. A debug build of the app must be uninstalled first (it is signed with another key).
+
 \`SHA256SUMS\` lists every file's SHA-256. \`latest.json\` is the update feed's manifest and
-\`latest.json.sig\` its Ed25519 signature; installed copies read them from the
+\`latest.json.sig\` its Ed25519 signature; installed desktop copies read them from the
 [native preview feed](https://github.com/$repo/releases/tag/native-preview-feed) and refuse
 an unsigned or wrongly signed feed.
 

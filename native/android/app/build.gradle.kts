@@ -20,8 +20,11 @@ android {
         applicationId = "app.semaphorechat.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.0"
+        // A release build (native/scripts/android.sh --release X.Y.Z) passes both: the version, and
+        // the code native/scripts/android-version-code.sh derives from it. A debug build keeps 1 and
+        // 0.0.0.
+        versionCode = providers.gradleProperty("semaphore.versionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("semaphore.versionName").getOrElse("0.0.0")
 
         // The instrumented test (src/androidTest) runs on the emulator
         // (native/scripts/android-device-test.sh).
@@ -33,6 +36,32 @@ android {
         val abis = providers.gradleProperty("semaphore.abis").getOrElse("arm64-v8a")
         ndk {
             abiFilters += abis.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        }
+    }
+
+    // The release key, from the environment native/scripts/android.sh --release sets up: it decodes
+    // ANDROID_KEYSTORE_BASE64 to a temporary file outside the checkout (or makes a throwaway key for
+    // a dry run) and names it in SEMAPHORE_ANDROID_KEYSTORE. Without it the release APK is unsigned
+    // and android.sh refuses it. Nothing here prints a password.
+    val releaseKeystore = System.getenv("SEMAPHORE_ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // No R8: JNA, the UniFFI bindings and LiveKit reach classes by reflection, and keeping
+            // them is a rules project of its own. The APK is larger, and it works.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

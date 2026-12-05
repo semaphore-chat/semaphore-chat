@@ -26,6 +26,21 @@
 # - ANDROID_ABIS is a comma-separated list of ABIs, arm64-v8a by default. The x86_64 emulator
 #   needs `ANDROID_ABIS=x86_64` (native/scripts/android-device-test.sh asks for it), and the image
 #   carries both Rust targets.
+#
+# The release APK (native/docs/packaging.md, "Android release APK"):
+#
+#   native/scripts/android.sh --release <X.Y.Z> [--throwaway-key] [--expect-cert <file>]
+#
+# builds native/android/out/semaphore-chat-native-<X.Y.Z>-android-arm64.apk with
+# ./gradlew assembleRelease, arm64-v8a only, versionName X.Y.Z and the versionCode
+# scripts/android-version-code.sh derives. It skips the JVM tests (the debug build and its CI run
+# them). It is signed with the key in ANDROID_KEYSTORE_BASE64 (a keystore, base64),
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD; the keystore is decoded to
+# a temporary directory inside the container, never under the checkout. Without them it stops,
+# unless --throwaway-key asks for a key made for this run and thrown away (a dry run: the APK
+# can't update a real install). Then it checks the APK with apksigner verify --print-certs and
+# aapt2 dump badging; --expect-cert also requires the signing certificate's SHA-256 to be the one
+# in <file> (native/packaging/android-release-cert.sha256 for a real release).
 set -euo pipefail
 
 NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -63,6 +78,41 @@ if [ "${1:-}" != --inner ]; then
   # Prints the image it would run, pulled or built first.
   if [ "${1:-}" = --print-image ]; then echo "$image"; exit 0; fi
 
+  # A release build: check the arguments and the key before starting a container.
+  release_env=()
+  if [ "${1:-}" = --release ]; then
+    "$NATIVE_DIR/scripts/android-version-code.sh" "${2:-}" >/dev/null
+    throwaway=0
+    args=("$1" "$2")
+    rest=("${@:3}")
+    while [ ${#rest[@]} -gt 0 ]; do
+      case "${rest[0]}" in
+        --throwaway-key) throwaway=1; args+=(--throwaway-key); rest=("${rest[@]:1}") ;;
+        # Read here, where the file is (the container mounts only the checkout): comment lines
+        # skipped, colons, spaces and case ignored, as keytool -list prints it.
+        --expect-cert)
+          [ -f "${rest[1]:-}" ] || { echo "android.sh: no expected-certificate file '${rest[1]:-}'" >&2; exit 1; }
+          expected="$( { grep -v '^[[:space:]]*#' "${rest[1]}" || true; } | tr -d ' \t:\r\n' | tr 'A-F' 'a-f')"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "android.sh: ${rest[1]} holds no SHA-256 certificate fingerprint (64 hex digits)" >&2; exit 1; }
+          args+=(--expect-cert-sha256 "$expected"); rest=("${rest[@]:2}") ;;
+        *) echo "android.sh: unknown release option ${rest[0]}" >&2; exit 1 ;;
+      esac
+    done
+    set -- "${args[@]}"
+    if [ "$throwaway" = 0 ]; then
+      for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+        [ -n "${!name:-}" ] || { echo "android.sh: --release needs $name set (or --throwaway-key for a dry run)" >&2; exit 1; }
+      done
+      # -e NAME without a value: Docker copies it from this environment, so no secret is on a
+      # command line.
+      release_env=(-e ANDROID_KEYSTORE_BASE64 -e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD)
+    fi
+  elif [ -n "${1:-}" ]; then
+    echo "android.sh: unknown argument $1 (usage: $0 [--release <X.Y.Z> [--throwaway-key] [--expect-cert <file>]])" >&2
+    exit 1
+  fi
+
   "$ROOT/scripts/test-net.sh" >/dev/null
 
   checkout="$(printf '%s' "$ROOT" | sha256sum | cut -c1-8)"
@@ -78,6 +128,7 @@ if [ "${1:-}" != --inner ]; then
     -e "CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}" \
     -e "CI=${CI:-false}" \
     -e "ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a}" \
+    "${release_env[@]}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "$@"
 fi
@@ -86,6 +137,27 @@ fi
 
 ANDROID_DIR="$NATIVE_DIR/android"
 APP="$ANDROID_DIR/app"
+
+shift # --inner
+release_version=""
+throwaway_key=0
+expected_cert=""
+if [ "${1:-}" = --release ]; then
+  release_version="$2"
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --throwaway-key) throwaway_key=1; shift ;;
+      --expect-cert-sha256) expected_cert="$2"; shift 2 ;;
+      *) echo "android.sh: unknown release option $1" >&2; exit 1 ;;
+    esac
+  done
+  version_code="$("$NATIVE_DIR/scripts/android-version-code.sh" "$release_version")"
+  # The phone build only: the APK is named for arm64.
+  [ "${ANDROID_ABIS:-arm64-v8a}" = arm64-v8a ] \
+    || { echo "android.sh: a release build is arm64-v8a only (ANDROID_ABIS=$ANDROID_ABIS)" >&2; exit 1; }
+  echo "android.sh: release $release_version (versionCode $version_code)"
+fi
 
 # The ABIs to build, named as cargo-ndk names them: arm64-v8a is a phone, x86_64 the emulator
 # (native/scripts/android-device-test.sh). Each has its Rust target in the image.
@@ -181,6 +253,134 @@ for abi in "${abis[@]}"; do
     "$APP/build/generated/uniffi" | sort -u | wc -l) symbols"
 done
 
+# What every APK must carry: the Rust library for each ABI (and not semaphore-ffi's second copy of
+# core), the fonts and the licence notices.
+check_apk() {
+  echo
+  echo "=== APK"
+  ls -l "$apk"
+  # One listing: grepping it twice from a pipe would end in SIGPIPE under pipefail.
+  listing="$(unzip -l "$apk")"
+  printf '%s\n' "$listing" | grep -E 'lib/.*\.so|classes'
+  # The design system's fonts, and the notices they and the icons must ship with.
+  local shipped resources file font
+  if [ -z "$release_version" ]; then
+    for shipped in res/font/figtree_wght.ttf res/font/figtree_italic_wght.ttf \
+      res/font/bricolage_grotesque_wght.ttf; do
+      grep -q " $shipped\$" <<<"$listing" || { echo "android.sh: $shipped is not in $apk" >&2; exit 1; }
+      echo "$shipped: present"
+    done
+  else
+    # A release build shortens resource paths (res/font/figtree_wght.ttf becomes res/y2.ttf), so
+    # each font is found by its resource name in the resource table, then its file in the APK.
+    resources="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources "$apk")"
+    for font in figtree_wght figtree_italic_wght bricolage_grotesque_wght; do
+      file="$( { grep -A1 " font/$font\$" <<<"$resources" || true; } | sed -n 's/.*(file) \(res\/[^ ]*\.ttf\).*/\1/p')"
+      [ -n "$file" ] && grep -q " $file\$" <<<"$listing" \
+        || { echo "android.sh: font/$font is not in $apk" >&2; exit 1; }
+      echo "font/$font: present ($file)"
+    done
+  fi
+  grep -q " assets/open_source_licences.txt\$" <<<"$listing" \
+    || { echo "android.sh: assets/open_source_licences.txt is not in $apk" >&2; exit 1; }
+  echo "assets/open_source_licences.txt: present"
+  for abi in "${abis[@]}"; do
+    printf '%s\n' "$listing" | grep -q "lib/$abi/libsemaphore_mobile\.so" \
+      || { echo "android.sh: lib/$abi/libsemaphore_mobile.so is not in $apk" >&2; exit 1; }
+    if printf '%s\n' "$listing" | grep -q "lib/$abi/libsemaphore_ffi\.so"; then
+      echo "android.sh: $apk ships lib/$abi/libsemaphore_ffi.so, a second copy of core" >&2
+      exit 1
+    fi
+  done
+}
+
+# The release APK: assembleRelease, signed with the release key or a throwaway one, then checked
+# with apksigner and aapt2 (see the top of the file).
+release_build() {
+  local keydir build_tools apk_out certs digest badging
+  # Inside the container's /tmp, never under the checkout; the container is removed after the run.
+  keydir="$(mktemp -d)"
+  chmod 700 "$keydir"
+  # shellcheck disable=SC2064 # expand now: keydir is local.
+  trap "rm -rf '$keydir'" EXIT
+  export SEMAPHORE_ANDROID_KEYSTORE="$keydir/release.keystore"
+  if [ "$throwaway_key" = 1 ]; then
+    echo "=== throwaway signing key (a dry run: this APK can't update a real install)"
+    ANDROID_KEYSTORE_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+    ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+    ANDROID_KEY_ALIAS=throwaway
+    export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
+    keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$SEMAPHORE_ANDROID_KEYSTORE" \
+      -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 \
+      -dname "CN=Semaphore Chat throwaway release key" \
+      -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD 2>/dev/null
+  else
+    for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+      [ -n "${!name:-}" ] || { echo "android.sh: $name is not set" >&2; exit 1; }
+    done
+    # printf is a builtin: the key never appears on a command line.
+    printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$SEMAPHORE_ANDROID_KEYSTORE" \
+      || { echo "android.sh: ANDROID_KEYSTORE_BASE64 is not base64" >&2; exit 1; }
+    unset ANDROID_KEYSTORE_BASE64
+  fi
+
+  cd "$ANDROID_DIR"
+  echo "=== fonts"
+  "$ROOT/design/fonts/fetch.sh" --check
+
+  echo "=== gradle assembleRelease ($release_version, versionCode $version_code)"
+  ./gradlew --no-daemon --console=plain assembleRelease \
+    -Psemaphore.abis="$ANDROID_ABIS" \
+    -Psemaphore.versionName="$release_version" \
+    -Psemaphore.versionCode="$version_code"
+  rm -rf "$keydir"
+
+  apk_out="$APP/build/outputs/apk/release/app-release.apk"
+  [ -f "$apk_out" ] || { echo "android.sh: no signed $apk_out (is the release unsigned?)" >&2; exit 1; }
+  mkdir -p "$ANDROID_DIR/out"
+  apk="$ANDROID_DIR/out/semaphore-chat-native-$release_version-android-arm64.apk"
+  rm -f "$ANDROID_DIR"/out/semaphore-chat-native-*-android-arm64.apk
+  cp "$apk_out" "$apk"
+  check_apk
+
+  build_tools="$ANDROID_HOME/build-tools/35.0.0"
+  echo "=== apksigner verify --print-certs"
+  certs="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
+  printf '%s\n' "$certs" | grep -E '^Verified using|^Signer #1 certificate (DN|SHA-256)|^Number of signers'
+  grep -qx 'Number of signers: 1' <<<"$certs" || { echo "android.sh: not exactly one signer" >&2; exit 1; }
+  grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$certs" \
+    || { echo "android.sh: no v2 signature" >&2; exit 1; }
+  digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p' <<<"$certs")"
+  [ -n "$digest" ] || { echo "android.sh: apksigner printed no certificate digest" >&2; exit 1; }
+  if [ -n "$expected_cert" ]; then
+    [ "$digest" = "$expected_cert" ] || {
+      echo "android.sh: signed by certificate $digest, not the expected release certificate $expected_cert" >&2
+      exit 1
+    }
+    echo "certificate: the expected release certificate ($expected_cert)"
+  fi
+
+  echo "=== aapt2 dump badging"
+  badging="$("$build_tools/aapt2" dump badging "$apk")"
+  head -1 <<<"$badging"
+  grep -E "^(native-code|minSdkVersion|targetSdkVersion):" <<<"$badging"
+  grep -q "^package: name='app.semaphorechat.android' versionCode='$version_code' versionName='$release_version' " <<<"$badging" \
+    || { echo "android.sh: the APK is not app.semaphorechat.android $release_version ($version_code)" >&2; exit 1; }
+  grep -qx "native-code: 'arm64-v8a'" <<<"$badging" \
+    || { echo "android.sh: the APK's native code is not arm64-v8a alone" >&2; exit 1; }
+  if grep -q "^application-debuggable" <<<"$badging"; then
+    echo "android.sh: the release APK is debuggable" >&2; exit 1
+  fi
+  echo "versionName $release_version, versionCode $version_code: as expected; not debuggable"
+  echo
+  echo "release APK: $apk"
+}
+
+if [ -n "$release_version" ]; then
+  release_build
+  exit 0
+fi
+
 echo "=== host build for the JVM test"
 # The same library for this machine, and the fake server it talks to.
 # Two builds: `--bin` would also limit semaphore-mobile to binaries, of which it has none.
@@ -245,23 +445,4 @@ else
 fi
 cp "$APP/build/outputs/apk/debug/app-debug.apk" "$apk"
 
-echo
-echo "=== APK"
-ls -l "$apk"
-# One listing: grepping it twice from a pipe would end in SIGPIPE under pipefail.
-listing="$(unzip -l "$apk")"
-printf '%s\n' "$listing" | grep -E 'lib/.*\.so|classes'
-# The design system's fonts, and the notices they and the icons must ship with.
-for shipped in res/font/figtree_wght.ttf res/font/figtree_italic_wght.ttf \
-  res/font/bricolage_grotesque_wght.ttf assets/open_source_licences.txt; do
-  grep -q " $shipped\$" <<<"$listing" || { echo "android.sh: $shipped is not in $apk" >&2; exit 1; }
-  echo "$shipped: present"
-done
-for abi in "${abis[@]}"; do
-  printf '%s\n' "$listing" | grep -q "lib/$abi/libsemaphore_mobile\.so" \
-    || { echo "android.sh: lib/$abi/libsemaphore_mobile.so is not in $apk" >&2; exit 1; }
-  if printf '%s\n' "$listing" | grep -q "lib/$abi/libsemaphore_ffi\.so"; then
-    echo "android.sh: $apk ships lib/$abi/libsemaphore_ffi.so, a second copy of core" >&2
-    exit 1
-  fi
-done
+check_apk

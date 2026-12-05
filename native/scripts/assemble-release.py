@@ -6,12 +6,15 @@
 
 The files are the packages the release builds: one each of the AppImage, .deb, .rpm (from
 scripts/package-linux.sh), the Windows portable zip and the NSIS installer (from
-.github/workflows/native-package.yml and scripts/package-windows.sh). Each is copied into <dir>,
-whose contents are then exactly the release's assets apart from the signature:
+.github/workflows/native-package.yml and scripts/package-windows.sh), and the Android release APK
+(scripts/android.sh --release). Each is copied into <dir>, whose contents are then exactly the
+release's assets apart from the signature:
 
-  - latest.json: the manifest the updater reads (the format in docs/packaging.md, "Auto-update"),
-    with every URL pointing at this tag's release assets and notes_url at its release page;
-  - SHA256SUMS: sha256sum lines for every artifact.
+  - latest.json: the manifest the desktop updater reads (the format in docs/packaging.md,
+    "Auto-update"), with every URL pointing at this tag's release assets and notes_url at its
+    release page. The APK is not in it: the desktop updater has no use for it, and Android users
+    update through Obtainium, which reads the GitHub release itself;
+  - SHA256SUMS: sha256sum lines for every file, the APK included.
 
 Refuses a version that isn't X.Y.Z, a tag that isn't native-v<version>, a file whose name
 doesn't carry the version (so a package built from another version can't slip in), and a set
@@ -37,7 +40,10 @@ KINDS = {
     "rpm": ("semaphore-chat-native-{v}-1.x86_64.rpm", ".rpm"),
     "windows-zip": ("semaphore-chat-native-{v}-windows-x86_64.zip", "Windows zip"),
     "windows-nsis": ("Semaphore-Chat-Native-Setup-{v}-x64.exe", "Windows installer"),
+    "android-arm64": ("semaphore-chat-native-{v}-android-arm64.apk", "Android APK"),
 }
+# Kinds published and summed but left out of latest.json (see above).
+NOT_IN_MANIFEST = {"android-arm64"}
 # Which kind a file is, by its suffix.
 SUFFIXES = {
     ".AppImage": "appimage",
@@ -45,6 +51,7 @@ SUFFIXES = {
     ".rpm": "rpm",
     ".zip": "windows-zip",
     ".exe": "windows-nsis",
+    ".apk": "android-arm64",
 }
 
 
@@ -117,11 +124,12 @@ def main():
         shutil.copyfile(source, target)
         digest = sha256(target)
         size = os.path.getsize(target)
-        artifacts.append(
-            {"kind": kind, "arch": "x86_64", "url": f"{base}/{name}", "sha256": digest, "size": size}
-        )
         sums.append(f"{digest}  {name}\n")
         print(f"  {kind:<13} {size:>10} bytes  {digest[:16]}...  {name}")
+        if kind not in NOT_IN_MANIFEST:
+            artifacts.append(
+                {"kind": kind, "arch": "x86_64", "url": f"{base}/{name}", "sha256": digest, "size": size}
+            )
 
     manifest = {
         "version": version,

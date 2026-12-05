@@ -651,7 +651,9 @@ compile on both versions is the guard.
 
 `native-release.yml` calls it (`workflow_call`, inputs `version`, `update_feed_url`, `release`):
 that is the only build that compiles a feed in, and with `release` the Windows job also checks
-`semaphore-app.exe --version` prints the release version. See "Releasing a native preview".
+`semaphore-app.exe --version` prints the release version. Next to it, `native-release.yml`'s own
+`android` job builds the signed release APK (`scripts/android.sh --release`; see "Android release
+APK") and hands it to the `assemble` job. See "Releasing a native preview".
 
 Triggers: `workflow_dispatch` (optional `version` input) and pull requests whose paths match the
 packaging scripts, the package Dockerfiles, the NSIS script and its icon, this document, the app
@@ -670,8 +672,9 @@ its patterns or the Docker and Helm ones.
 ### What a release publishes
 
 1. **`native-vX.Y.Z`**, a pre-release (never "Latest"), with: the AppImage, `.deb`, `.rpm`, the
-   Windows zip and installer (unsigned: SmartScreen warns), `SHA256SUMS`, `latest.json` and
-   `latest.json.sig`. Notes: a short header plus the commits touching `native/` since the previous
+   Windows zip and installer (unsigned: SmartScreen warns), the signed Android APK
+   `semaphore-chat-native-X.Y.Z-android-arm64.apk` (below, "Android release APK"), `SHA256SUMS`
+   (every file, the APK included), `latest.json` (the desktop files only) and `latest.json.sig`. Notes: a short header plus the commits touching `native/` since the previous
    `native-v*` tag (`scripts/release-notes.sh`).
 2. **`native-preview-feed`**, a fixed pre-release whose only assets are `latest.json` and
    `latest.json.sig`, replaced by each release **after** the versioned release is published and
@@ -746,6 +749,76 @@ the draft or release first if `gh release create` refuses).
   that adds the new key and *removes* the leaked one, signed with the leaked key one last time
   (that is the only key the installed copies have), then the new secret and PEM. Copies that
   never take that release remain exposed; say so in the release notes.
+
+## Android release APK
+
+Each `native-vX.Y.Z` release also ships `semaphore-chat-native-X.Y.Z-android-arm64.apk`, a signed
+release build for phones (arm64-v8a only, Android 8.0 / API 26 and up), built by the `android`
+job of `native-release.yml` with `scripts/android.sh --release X.Y.Z`. People install it directly
+or track it with Obtainium. There is no Play Store or F-Droid listing, and there won't be one.
+
+**Version code.** `versionName` is the release version; `versionCode` is
+`major * 1_000_000 + minor * 1_000 + patch` (`0.1.1` is 1001, `1.2.3` is 1002003), so it grows
+with every plain `X.Y.Z` release and Android accepts each one as an update.
+`scripts/android-version-code.sh` is the only implementation: it refuses anything but `X.Y.Z`,
+minor or patch over 999, major over 2099 (Android's limit is 2,100,000,000) and `0.0.0`.
+`scripts/test-release-assembly.sh` tests it. The debug build keeps `versionCode 1` and `0.0.0`.
+
+**Build.** `scripts/android.sh --release X.Y.Z [--throwaway-key] [--expect-cert <file>]` builds
+the library and bindings as the debug build does, skips the JVM tests (the debug build and its
+CI run them) and runs `./gradlew assembleRelease`. The release build type has R8 and resource
+shrinking **off**: JNA, the UniFFI bindings and LiveKit find classes by reflection, and keep rules
+for all of them would be a project of their own. It is not debuggable. The script then checks the
+APK's contents (as for the debug APK), runs `apksigner verify --print-certs` (one signer, a v2
+signature, the certificate's SHA-256 printed) and `aapt2 dump badging` (package
+`app.semaphorechat.android`, the expected `versionName` and `versionCode`, `arm64-v8a` alone).
+
+**Signing.** From four environment variables, which the workflow fills from repository secrets
+of the same names:
+
+| Secret | What |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The keystore (PKCS12), base64 on one line (`base64 -w0 release.p12`) |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore's password |
+| `ANDROID_KEY_ALIAS` | The key's alias in it: `semaphore-android-release` |
+| `ANDROID_KEY_PASSWORD` | The key's password (for PKCS12, the same as the keystore's) |
+
+The script decodes the keystore to a temporary directory inside the build container (never under
+the checkout), passes the variables into the container by name only (`docker run -e NAME`, no
+value on a command line), and removes the file after Gradle has signed. Without them it stops,
+unless `--throwaway-key` asks for a key generated for that run and thrown away: that is what a
+dry run of the workflow uses, so it proves the signing and verification steps without a secret
+(as the desktop dry run does with a throwaway Ed25519 key). A publishing run fails if any of the
+four secrets is missing, and passes `--expect-cert packaging/android-release-cert.sha256`, so the
+APK must be signed by exactly the certificate whose SHA-256 is committed there.
+
+**Never lose or change the key.** Android installs an update only if it is signed by the same
+certificate as the installed app. With a lost or changed key, every user would have to uninstall
+(losing the app's local data, sign-in included) and install again. Keep an offline backup of the
+keystore and its passwords. Making the key (owner, once):
+
+```bash
+keytool -genkeypair -storetype PKCS12 -keystore release.p12 -alias semaphore-android-release \
+  -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Semaphore Chat"
+keytool -list -v -keystore release.p12 -alias semaphore-android-release | grep 'SHA256:'
+```
+
+Put the SHA-256 (64 hex digits; colons are fine) in `packaging/android-release-cert.sha256`, and
+the four secrets in the repository's Actions secrets.
+
+**Debug and release can't be installed side by side.** Both are `app.semaphorechat.android`,
+signed by different keys (the debug key lives in the build image's home volume), so Android
+refuses to install one over the other: uninstall a debug build before installing a release APK,
+and the other way round. One package name keeps push registration, deep links and the
+instrumented tests on one identity.
+
+**Obtainium.** Add the app from the repository URL
+(`https://github.com/semaphore-chat/semaphore-chat`) with the GitHub source, turn **Include
+prereleases** on (every native release is a pre-release), set **Filter release titles by
+regular expression** to `^Semaphore Chat native` (the repository's newer Electron releases carry
+no APK and would otherwise hide the native ones), and the APK filter to `android-arm64\.apk$`. Obtainium reads the versioned GitHub release; the APK
+is deliberately not in `latest.json`, which only the desktop updater reads and whose kinds
+`check-manifest.py` and the updater limit to the desktop packages.
 
 ## Known gaps
 
