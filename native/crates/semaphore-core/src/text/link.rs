@@ -81,6 +81,20 @@ pub fn link_parts(text: &str) -> Vec<LinkPart> {
     parts
 }
 
+/// Where [`link_parts`]' links sit in `text`, as byte ranges, and nothing to open them with: for a
+/// reader that only needs to step over links (the composer's spellcheck).
+pub fn link_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    for part in link_parts(text) {
+        if part.link {
+            ranges.push(at..at + part.text.len());
+        }
+        at += part.text.len();
+    }
+    ranges
+}
+
 /// The distinct URLs of a message, at most [`MAX_URLS_PER_MESSAGE`] (`extractUrls`).
 pub fn extract_urls(text: &str) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();

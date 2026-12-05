@@ -232,6 +232,14 @@ pub struct Settings {
     /// Settings › Notifications › Sounds, on this device: the volume of every app sound and the
     /// call cues switched off.
     pub sounds: SoundSettings,
+    /// Settings > Language: underline misspelled words in the composer. On by default.
+    pub check_spelling: bool,
+    /// The dictionaries to check with, as BCP 47 tags (`semaphore_ui::spell::SpellLanguage::code`).
+    /// Empty: the one for the system's locale.
+    pub spell_languages: Vec<String>,
+    /// The personal dictionary on a server older than its synced one, by `"<server URL> <user
+    /// id>"`: kept on this device for that account only, and handed to core after each sign-in.
+    pub device_dictionaries: BTreeMap<String, Vec<String>>,
 }
 
 /// The app's sounds on this device.
@@ -298,6 +306,9 @@ impl Default for Settings {
             home_invite_dismissed: false,
             open_links: None,
             sounds: SoundSettings::default(),
+            check_spelling: true,
+            spell_languages: Vec::new(),
+            device_dictionaries: BTreeMap::new(),
         }
     }
 }

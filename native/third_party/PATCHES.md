@@ -1,4 +1,4 @@
-# Our patches to `webrtc-sys` 0.3.53, `libwebrtc` 0.4.0 and `livekit` 0.10.1
+# Our patches to `webrtc-sys` 0.3.53, `libwebrtc` 0.4.0, `livekit` 0.10.1 and `gpui-base` 0.9.0
 
 Both are LiveKit's crates (Apache-2.0), vendored from crates.io through `series` and `vendor.sh`
 like the GPUI crates (see [README.md](README.md)). The patches add only what screen and camera
@@ -42,6 +42,20 @@ code, not ours, so it carries no `Semaphore patch` markers; the patch header say
 goes. A single participant alone in a room never leaked, which is why 0.10.1's own lifecycle tests
 didn't see it. At the bump, `libwebrtc` 0.4.1 and `webrtc-sys` 0.3.54 come with it, so the two
 patches above need rebasing too (see below).
+
+## `patches/gpui-base.patch`
+
+`gpui-base` 0.9.0 (gpui-kit, Apache-2.0). The single-line input already draws decoration layers
+(`InputExtras::decoration_layers`), but the textarea mode has no extras, so nothing outside the crate
+can underline a range of a `TextareaState`. The composer's spellcheck needs exactly that.
+
+| File | Change | Why |
+|---|---|---|
+| `src/input/base/kind.rs` | `TextareaMode` gets `TextareaExtras`: a list of `TextDecoration`s returned as its decoration layer. An edit drops the decorations it touches and shifts the ones after it; resetting the text clears them | Underlines must never sit on the wrong letters between an edit and the next check (300 ms later) |
+| `src/input/editor/decorations.rs` | `normalize` is `pub(crate)` | `set_text_decorations` clamps the ranges to char boundaries the same way the input does |
+| `src/input/textarea/mod.rs` | `InputBaseState<TextareaMode>::set_text_decorations` and `text_decorations` | The public API. Setting the same list again doesn't redraw |
+
+Drop it when gpui-kit exposes decorations on the textarea itself.
 
 ## Things learned while writing them
 

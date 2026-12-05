@@ -3,8 +3,9 @@
 
 use super::{
     AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
-    DeviceLists, DeviceOption, InputMode, LinkHandler, PrivacySettings, SessionsSettings,
-    SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings, VoiceVideoState,
+    DeviceLists, DeviceOption, InputMode, LanguageSettings, LanguageState, LinkHandler,
+    PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits,
+    VoiceVideoSettings, VoiceVideoState,
 };
 use crate::dms::stories::failed;
 use crate::kit::Severity;
@@ -171,6 +172,40 @@ fn privacy_story(view: PrivacyView, mode: Mode, cx: &mut App) -> AnyView {
     .into()
 }
 
+fn sample_dictionary(words: &[&str], synced: bool) -> semaphore_core::model::DictionaryView {
+    semaphore_core::model::DictionaryView {
+        state: LoadState::Ready,
+        words: words.iter().map(|w| (*w).to_owned()).collect(),
+        limit: 5000,
+        synced,
+        saving: false,
+        save_failed: false,
+    }
+}
+
+const DICTIONARY: [&str; 5] = ["aiko", "dropbear", "gracie", "pri", "tomatillo"];
+
+/// Settings > Language: `state` of the device, `words` in the dictionary, `open` its dialog.
+fn language_story(
+    state: LanguageState,
+    words: &[&str],
+    synced: bool,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| {
+        let mut settings = LanguageSettings::new(window, cx);
+        settings.set_state(state, cx);
+        settings.set_dictionary(sample_dictionary(words, synced), cx);
+        if open {
+            settings.open_dictionary(cx);
+        }
+        settings
+    })
+    .into()
+}
+
 fn appearance_story(view: AppearanceView, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         let mut settings = AppearanceSettings::new(cx);
@@ -317,6 +352,9 @@ fn shell_story(tab: Option<SettingsTab>, window: &mut Window, cx: &mut App) -> A
         screen.desktop().update(cx, |settings, cx| {
             settings.set_state(sample_desktop(LinkHandler::NotRegistered), cx)
         });
+        screen.language().update(cx, |settings, cx| {
+            settings.set_dictionary(sample_dictionary(&DICTIONARY, true), cx)
+        });
         if let Some(tab) = tab {
             screen.set_tab(tab, cx);
         }
@@ -339,6 +377,42 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("settings-shell-privacy", |_, window, cx| {
             shell_story(Some(SettingsTab::Privacy), window, cx)
+        }),
+        Story::new("settings-shell-language", |_, window, cx| {
+            shell_story(Some(SettingsTab::Language), window, cx)
+        }),
+        Story::new("settings-language-both", |_, window, cx| {
+            let state = LanguageState {
+                check_spelling: true,
+                languages: vec![
+                    crate::spell::SpellLanguage::EnUs,
+                    crate::spell::SpellLanguage::EnGb,
+                ],
+            };
+            language_story(state, &DICTIONARY, true, false, window, cx)
+        }),
+        Story::new("settings-language-off", |_, window, cx| {
+            let state = LanguageState {
+                check_spelling: false,
+                ..LanguageState::default()
+            };
+            language_story(state, &["dropbear"], true, false, window, cx)
+        }),
+        Story::new("settings-language-local-only", |_, window, cx| {
+            language_story(LanguageState::default(), &[], false, false, window, cx)
+        }),
+        Story::new("settings-language-dictionary", |_, window, cx| {
+            language_story(
+                LanguageState::default(),
+                &DICTIONARY,
+                true,
+                true,
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-language-dictionary-empty", |_, window, cx| {
+            language_story(LanguageState::default(), &[], true, true, window, cx)
         }),
         Story::new("settings-shell-sessions", |_, window, cx| {
             shell_story(Some(SettingsTab::Sessions), window, cx)

@@ -584,6 +584,16 @@ impl ConversationPane {
                 });
             }
             ComposerEvent::CancelEdit { .. } => self.finish_edit(window, cx),
+            // The user's own dictionary: core shows it at once, and the app's spelling hears of
+            // it through `ViewChanged { Dictionary }` (`root/spelling.rs`).
+            ComposerEvent::AddToDictionary { word } => {
+                self.command(
+                    "adding the word to your dictionary",
+                    window,
+                    cx,
+                    async move { core.add_dictionary_word(&word).await },
+                );
+            }
         }
     }
 

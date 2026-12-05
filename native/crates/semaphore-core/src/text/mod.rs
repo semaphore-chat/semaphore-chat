@@ -18,7 +18,7 @@ pub use compose::{
     ChannelNames, FoundKind, MentionMatch, NamedRef, Resolvers, UserRef, code_regions,
     find_mentions, parse_message, spans_to_text,
 };
-pub use link::{LinkPart, MAX_URLS_PER_MESSAGE, extract_urls, link_parts};
+pub use link::{LinkPart, MAX_URLS_PER_MESSAGE, extract_urls, link_parts, link_ranges};
 pub use mention::{
     CurrentMention, MentionTarget, Trigger, get_current_mention, insert_mention,
     resolve_mention_text,

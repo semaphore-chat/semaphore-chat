@@ -18,6 +18,8 @@ semaphore-design.workspace = true
 # Reads the scenarios `shell/fixtures.rs` loads.
 serde_json.workspace = true
 unicode-segmentation = "1"
+# The composer's spellcheck: a pure-Rust Hunspell (MPL-2.0) over the bundled dictionaries.
+spellbook = "0.4"
 
 # `mallopt`, for the allocator setting T2 found the list needs. See `messages::media`.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]

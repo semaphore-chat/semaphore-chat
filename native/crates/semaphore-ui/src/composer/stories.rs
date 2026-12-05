@@ -245,6 +245,17 @@ fn with_files(composer: &mut Composer, window: &mut Window, cx: &mut Context<Com
     );
 }
 
+/// Misspellings next to what is never checked: a mention, inline code, a link and a shortcode.
+const SPELLING: &str = "Teh build is definately fixed @priya, run `cargo tset` and see \
+https://example.com/tset :tada: Lets ship it tomorow.";
+
+/// Types `text` with spelling on in American English and checks it at once.
+fn spelled(composer: &mut Composer, text: &str, window: &mut Window, cx: &mut Context<Composer>) {
+    crate::spell::Spelling::configure_now(true, vec![crate::spell::SpellLanguage::EnUs], cx);
+    composer.insert_at_caret(text, window, cx);
+    composer.spellcheck_now(cx);
+}
+
 fn channel(name: &str) -> Option<String> {
     Some(name.to_owned())
 }
@@ -408,6 +419,23 @@ pub fn stories() -> Vec<Story> {
             host_mode(window, cx, ComposerMode::Thread, "Reply...", |c, _, cx| {
                 c.set_dropping(true, cx)
             })
+        }),
+        Story::new("composer-spelling", |_, window, cx| {
+            build(window, cx, |c, window, cx| spelled(c, SPELLING, window, cx))
+        }),
+        Story::new("composer-spelling-edit", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m-4".into(),
+                },
+                "",
+                |c, window, cx| {
+                    fill_edit(c, false, window, cx);
+                    spelled(c, " Sory, recieved it twice.", window, cx)
+                },
+            )
         }),
         Story::new("composer-ime-preedit", |_, window, cx| {
             build(window, cx, |c, window, cx| {

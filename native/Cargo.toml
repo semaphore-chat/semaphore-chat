@@ -59,6 +59,8 @@ gpui-pre = { path = "third_party/vendor/gpui-pre" }
 gpui-pre-linux = { path = "third_party/vendor/gpui-pre-linux" }
 gpui-pre-wgpu = { path = "third_party/vendor/gpui-pre-wgpu" }
 gpui-pre-windows = { path = "third_party/vendor/gpui-pre-windows" }
+# Text decorations on a plain textarea, for the composer's spellcheck: see third_party/README.md.
+gpui-base = { path = "third_party/vendor/gpui-base" }
 libwebrtc = { path = "third_party/vendor/libwebrtc" }
 # Closing a room frees its remote participants, so the WebRTC runtime goes with the call.
 livekit = { path = "third_party/vendor/livekit" }

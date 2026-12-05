@@ -54,6 +54,7 @@ pub mod onboarding;
 pub mod prejoin;
 pub mod replay;
 pub mod roles;
+pub mod spelling;
 pub mod u9;
 pub mod update;
 
@@ -298,6 +299,8 @@ impl AppRoot {
         {
             semaphore_ui::theme::apply(choice, cx);
         }
+        // Settings > Language: the composer's spellcheck, parsed in the background.
+        spelling::configure(settings.get(), cx);
         // Any key in the window is input, for idle.
         let keys = cx.observe_keystrokes(|this, _, _, cx| this.input_seen(cx));
         // The focused element went away (a closed viewer or dialog, a pane no longer shown): key

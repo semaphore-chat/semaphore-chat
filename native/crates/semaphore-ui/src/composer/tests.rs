@@ -85,6 +85,7 @@ struct Log {
     timeout_ended: usize,
     edits: Vec<(String, MessageDraft, Option<Vec<String>>)>,
     cancels: Vec<String>,
+    dictionary: Vec<String>,
 }
 
 struct Rig {
@@ -187,6 +188,9 @@ fn open_mode(
                             log.cancels.push(message_id.clone())
                         }
                         ComposerEvent::OpenGifs => {}
+                        ComposerEvent::AddToDictionary { word } => {
+                            log.dictionary.push(word.clone())
+                        }
                     }
                 })
                 .detach();
@@ -1799,4 +1803,162 @@ fn a_right_to_left_name_is_offered_and_picked(cx: &mut TestAppContext) {
     assert_eq!(name.as_deref(), Some("ليلى حداد, @layla"));
     rig.press(cx, "enter");
     assert_eq!(rig.value(cx), "@layla ");
+}
+
+// ---- Spellcheck. ----
+
+fn spelling_on(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::spell::Spelling::configure_now(true, vec![crate::spell::SpellLanguage::EnUs], cx)
+    });
+}
+
+impl Rig {
+    /// The marked words, as text.
+    fn marked(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            let composer = self.composer.read(cx);
+            let text = composer.value(cx).to_string();
+            composer
+                .misspelled_ranges(cx)
+                .into_iter()
+                .map(|range| text[range].to_owned())
+                .collect()
+        })
+    }
+
+    /// Lets typing pause long enough for the check to run.
+    fn pause(&self, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(super::spell::SPELL_DELAY);
+        cx.run_until_parked();
+    }
+
+    /// Puts the caret at `offset`, as a right-click does, and builds the menu.
+    fn right_click_at(
+        &self,
+        cx: &mut TestAppContext,
+        offset: usize,
+    ) -> Option<super::spell::MenuTarget> {
+        let field = self.field(cx);
+        cx.update(|cx| field.update(cx, |field, cx| field.set_selected_range(offset..offset, cx)));
+        cx.update(|cx| {
+            self.composer.update(cx, |composer, cx| {
+                composer.spelling_menu(gpui_kit::component::native_menu::NativeMenu::new(), cx);
+                composer.menu_target().cloned()
+            })
+        })
+    }
+
+    fn act(&self, cx: &mut TestAppContext, action: impl gpui_kit::Action) {
+        let field = self.field_id(cx);
+        self.with(cx, |_, window, cx| {
+            window.click(field, cx);
+            window.dispatch_action(Box::new(action), cx);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn misspelled_words_are_marked_after_a_pause(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "this is a mispeled wrod in `cdoe` for @ava ");
+    assert!(rig.marked(cx).is_empty(), "nothing before the pause");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["mispeled", "wrod"]);
+}
+
+#[gpui_kit::test]
+fn the_word_being_typed_waits_and_an_edit_drops_its_mark(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "hello wrld");
+    rig.pause(cx);
+    assert!(rig.marked(cx).is_empty(), "still typing it");
+    rig.typed(cx, " ");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["wrld"]);
+    // Fixing the word drops the mark at once, before any check.
+    let field = rig.field(cx);
+    cx.update(|cx| field.update(cx, |field, cx| field.set_selected_range(7..7, cx)));
+    rig.typed(cx, "o");
+    assert!(rig.marked(cx).is_empty());
+    rig.pause(cx);
+    assert!(rig.marked(cx).is_empty(), "{:?}", rig.value(cx));
+}
+
+#[gpui_kit::test]
+fn spelling_off_marks_nothing(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "wrod ");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["wrod"]);
+    cx.update(|cx| crate::spell::Spelling::configure(false, vec![], cx));
+    cx.run_until_parked();
+    assert!(rig.marked(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_suggestion_replaces_the_word(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "one wrod here");
+    rig.pause(cx);
+    let target = rig.right_click_at(cx, 5).expect("on a marked word");
+    assert_eq!(target.word, "wrod");
+    let first = target.suggestions.first().cloned().expect("suggestions");
+    rig.act(cx, super::spell::UseSuggestion0);
+    assert_eq!(rig.value(cx), format!("one {first} here"));
+    // Undo takes it back.
+    rig.press(cx, "ctrl-z");
+    assert_eq!(rig.value(cx), "one wrod here");
+}
+
+#[gpui_kit::test]
+fn add_to_dictionary_and_ignore(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "dropbearz and tomatilloz ");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["dropbearz", "tomatilloz"]);
+    rig.right_click_at(cx, 2).expect("marked");
+    rig.act(cx, super::spell::AddToDictionary);
+    assert_eq!(rig.log.borrow().dictionary, ["dropbearz"]);
+    assert_eq!(rig.marked(cx), ["tomatilloz"]);
+    rig.right_click_at(cx, 16).expect("marked");
+    rig.act(cx, super::spell::IgnoreSpelling);
+    assert!(rig.marked(cx).is_empty());
+    rig.pause(cx);
+    assert!(rig.marked(cx).is_empty(), "ignored for this message");
+    // A sent message starts over.
+    rig.press(cx, "enter");
+    rig.typed(cx, "tomatilloz ");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["tomatilloz"]);
+}
+
+#[gpui_kit::test]
+fn the_menu_outside_a_marked_word_is_the_plain_one(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "fine wrod ");
+    rig.pause(cx);
+    assert!(rig.right_click_at(cx, 1).is_none());
+    assert_eq!(
+        super::spell::menu_rows(None, false),
+        [
+            super::spell::MenuRow::Cut { disabled: true },
+            super::spell::MenuRow::Copy { disabled: true },
+            super::spell::MenuRow::Paste,
+            super::spell::MenuRow::Separator,
+            super::spell::MenuRow::SelectAll,
+        ]
+    );
+    let target = rig.right_click_at(cx, 7).expect("marked");
+    let rows = super::spell::menu_rows(Some(&target), false);
+    assert!(matches!(rows[0], super::spell::MenuRow::Suggestion(0, _)));
+    assert!(rows.contains(&super::spell::MenuRow::AddToDictionary));
+    assert!(rows.contains(&super::spell::MenuRow::Ignore));
+    assert_eq!(rows.last(), Some(&super::spell::MenuRow::Paste));
 }

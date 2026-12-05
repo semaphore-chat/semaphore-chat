@@ -115,6 +115,8 @@ pub struct Composer {
     edit_removed_attachment: bool,
     edit_emoji: Vec<KeptEmoji>,
     edit_reply_to: Option<String>,
+    /// The spellcheck's pending check, ignored words and suggestions (`spell.rs`).
+    pub(super) spell: super::spell::SpellState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -138,6 +140,10 @@ impl Composer {
             cx.subscribe_in(&text, window, Self::on_field_event),
             cx.observe_in(&text, window, |this, _, window, cx| {
                 this.field_changed(window, cx)
+            }),
+            // Spelling turned on or off, a language loaded, or the personal words changed.
+            cx.observe_global_in::<crate::spell::Spelling>(window, |this, window, cx| {
+                this.schedule_spellcheck(window, cx)
             }),
         ];
         let mut this = Self {
@@ -168,6 +174,7 @@ impl Composer {
             edit_removed_attachment: false,
             edit_emoji: Vec::new(),
             edit_reply_to: None,
+            spell: Default::default(),
             _subscriptions: subscriptions,
         };
         this.load_draft(window, cx);
@@ -185,6 +192,11 @@ impl Composer {
     /// What the empty field shows.
     pub fn placeholder(&self) -> &SharedString {
         &self.placeholder
+    }
+
+    /// The field, for the spellcheck.
+    pub(super) fn field(&self) -> &Entity<TextareaState> {
+        &self.text
     }
 
     #[cfg(test)]
@@ -537,6 +549,7 @@ impl Composer {
         self.reply = draft.reply;
         self.picked = draft.picked;
         self.dismissed_at = None;
+        self.reset_spelling();
         let selection = draft.selection;
         self.text.update(cx, |field, cx| {
             field.set_value(draft.text, window, cx);
@@ -585,6 +598,7 @@ impl Composer {
             self.dismissed_at = None;
             self.refresh_menu(window, cx);
             self.save_draft(cx);
+            self.schedule_spellcheck(window, cx);
             cx.notify();
         }
     }
@@ -656,11 +670,11 @@ impl Composer {
         let (value, _) = self.seen.clone();
         let (new_text, caret) = insert_mention(&value, open.end, &candidate.insert_text);
         self.picked.push(candidate);
-        self.replace_keeping_undo(new_text, caret..caret, window, cx);
+        self.replace_text_keeping_undo(new_text, caret..caret, window, cx);
     }
 
     /// Replaces the text so that Ctrl+Z still works, unlike `set_value`.
-    fn replace_keeping_undo(
+    pub(super) fn replace_text_keeping_undo(
         &mut self,
         text: String,
         selection: std::ops::Range<usize>,
@@ -738,7 +752,7 @@ impl Composer {
         cx.stop_propagation();
         let field = self.text.read(cx);
         let wrapped = wrap_selection(&field.value(), field.selected_range(), marker);
-        self.replace_keeping_undo(wrapped.text, wrapped.selection, window, cx);
+        self.replace_text_keeping_undo(wrapped.text, wrapped.selection, window, cx);
     }
 
     // ---- Sending. ----
@@ -1282,9 +1296,15 @@ impl Render for Composer {
         if let Some(list) = self.suggestions(cx) {
             composer = composer.suggestions(list);
         }
+        let menu = this.clone();
+        composer = composer.context_menu(move |native, _, cx| match menu.upgrade() {
+            Some(this) => this.update(cx, |this, cx| this.spelling_menu(native, cx)),
+            None => native,
+        });
         let root = self
             .thread_drop(root, cx)
             .on_key_down(cx.listener(Self::on_key_down));
+        let root = self.spelling_actions(root, cx);
         root.children(self.slowmode_line(cx))
             .children(error)
             .child(composer)

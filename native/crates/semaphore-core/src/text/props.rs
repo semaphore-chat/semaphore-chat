@@ -59,10 +59,13 @@ proptest! {
     fn link_parts_put_together_are_the_text(text in text()) {
         let parts = link_parts(&text);
         let joined: String = parts.iter().map(|part| part.text.as_str()).collect();
-        prop_assert_eq!(joined, text);
+        prop_assert_eq!(&joined, &text);
         for part in parts.iter().filter(|part| part.link) {
             prop_assert!(part.text.starts_with("http://") || part.text.starts_with("https://"));
         }
+        let links: Vec<&str> = parts.iter().filter(|part| part.link).map(|part| part.text.as_str()).collect();
+        let ranged: Vec<&str> = link_ranges(&text).into_iter().map(|range| &text[range]).collect();
+        prop_assert_eq!(ranged, links);
     }
 
     #[test]

@@ -61,7 +61,7 @@ pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
 
 #[derive(Default)]
 pub(super) struct Account {
-    settings: Option<Entity<SettingsScreen>>,
+    pub(super) settings: Option<Entity<SettingsScreen>>,
     modal: Option<Entity<ProfileModal>>,
     page: Option<Entity<ProfilePage>>,
     edit: Option<Entity<ProfileEditForm>>,
@@ -114,6 +114,7 @@ impl AppRoot {
                 cx.subscribe_in(&voice, window, Self::on_voice_settings),
                 cx.subscribe_in(&appearance, window, Self::on_appearance),
                 cx.subscribe_in(&privacy, window, Self::on_privacy),
+                cx.subscribe_in(&screen.read(cx).language(), window, Self::on_language),
                 cx.subscribe_in(&sessions, window, Self::on_sessions),
                 cx.subscribe_in(&desktop, window, Self::on_desktop_settings),
                 cx.subscribe_in(&home, window, Self::on_home),
@@ -133,6 +134,7 @@ impl AppRoot {
         self.refresh_voice_tab(window, cx);
         self.refresh_appearance(cx);
         self.refresh_privacy(cx);
+        self.start_dictionary(cx);
         self.refresh_desktop_tab(cx);
         self.refresh_links(cx);
         self.refresh_home(cx);
@@ -157,6 +159,9 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Appearance,
             } => self.refresh_appearance(cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Dictionary,
+            } => self.refresh_dictionary(cx),
             CoreEvent::ViewChanged {
                 view:
                     ViewKey::Communities
