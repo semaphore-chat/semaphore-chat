@@ -92,8 +92,8 @@ impl PickerModel {
         true
     }
 
-    /// As if `query` was typed, asked and answered: for stories.
-    #[cfg(feature = "stories")]
+    /// As if `query` was typed, asked and answered: for stories and tests.
+    #[cfg(any(test, feature = "stories"))]
     pub fn preset(&mut self, query: &str, found: Found) {
         self.text = query.trim().to_owned();
         self.asked = Some(self.text.clone());
@@ -271,11 +271,6 @@ impl UserPicker {
             self.model.pick(user);
         }
         self.debounce = None;
-        cx.notify();
-    }
-
-    pub(crate) fn set_tags(&mut self, tags: HashMap<String, SharedString>, cx: &mut Context<Self>) {
-        self.tags = tags;
         cx.notify();
     }
 

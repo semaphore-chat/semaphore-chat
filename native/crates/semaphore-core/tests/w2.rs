@@ -62,6 +62,7 @@ async fn an_answer_from_before_sign_out_does_not_settle_a_change_after_sign_in()
 const ALICE: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c00a1";
 const BOB: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c00b2";
 const CAROL: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c00c3";
+const DAVE: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c00d4";
 const DM_ALICE: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c0d01";
 const GROUP: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c0d02";
 const NEW_GROUP: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0c0d03";
@@ -625,6 +626,144 @@ async fn friends_older_than_thirty_seconds_are_read_again() {
     rig.core.friends();
     rig.core.run_until_idle().await;
     assert_eq!(rig.backend.w2.count("friends"), 2);
+}
+
+#[tokio::test]
+async fn a_friend_row_carries_status_and_last_seen() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend.w2.answer(
+        "friends",
+        json!([
+            { "friendshipId": "f-1", "id": ALICE, "username": "alice", "role": "USER", "displayName": null,
+              "status": "  back at 9 ", "lastSeen": "2026-09-22T18:00:00.000Z" },
+            { "friendshipId": "f-2", "id": BOB, "username": "bob", "role": "USER", "displayName": null,
+              "status": "   ", "lastSeen": null },
+        ]),
+    );
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    let view = rig.core.friends();
+    assert_eq!(
+        view.friends[0].status.as_deref(),
+        Some("back at 9"),
+        "trimmed"
+    );
+    assert_eq!(
+        view.friends[0].last_seen_ms,
+        Some(
+            "2026-09-22T18:00:00Z"
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_millisecond()
+        )
+    );
+    assert_eq!(view.friends[1].status, None, "a blank status is none");
+    assert_eq!(view.friends[1].last_seen_ms, None);
+}
+
+#[tokio::test]
+async fn blocked_users_are_read_with_the_friends() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(DAVE, "dave")]));
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    let view = rig.core.friends();
+    assert_eq!(view.state, LoadState::Ready);
+    assert_eq!(view.blocked.len(), 1);
+    assert_eq!(view.blocked[0].user.id, DAVE);
+    assert!(!view.blocked[0].busy);
+}
+
+#[tokio::test]
+async fn a_failed_blocked_list_fails_the_view() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend.w2.fail_next("blocked", server_error());
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert!(matches!(rig.core.friends().state, LoadState::Failed { .. }));
+}
+
+#[tokio::test]
+async fn blocking_a_friend_is_one_call_and_the_friend_moves_to_blocked() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer("block", json!({ "success": true }));
+    let release = rig.backend.w2.hold("block");
+    let (result, ()) = tokio::join!(rig.core.block_user(ALICE.into()), async {
+        tokio::task::yield_now().await;
+        assert!(rig.core.friends().friends[0].busy, "busy while it goes");
+        // What the server holds after the block: the friendship is gone, the user is blocked.
+        rig.backend.w2.answer("friends", json!([]));
+        rig.backend
+            .w2
+            .answer("blocked", json!([user_entity(ALICE, "alice")]));
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    assert!(rig.core.friends().friends.is_empty(), "gone at once");
+    assert_eq!(
+        rig.backend.w2.count("remove_friend"),
+        0,
+        "no separate removal"
+    );
+    assert!(rig.backend.w2.calls().contains(&format!("block {ALICE}")));
+    rig.core.run_until_idle().await;
+    let view = rig.core.friends();
+    assert_eq!(view.blocked[0].user.id, ALICE, "read again");
+    assert!(view.friends.is_empty());
+}
+
+#[tokio::test]
+async fn blocking_someone_with_a_request_drops_the_request() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer("block", json!({ "success": true }));
+    let release = rig.backend.w2.hold("friends");
+    rig.core.block_user(BOB.into()).await.unwrap();
+    let view = rig.core.friends();
+    assert!(
+        view.incoming.is_empty(),
+        "BOB's request went with the block"
+    );
+    assert_eq!(view.outgoing.len(), 1, "CAROL's stays");
+    drop(release);
+}
+
+#[tokio::test]
+async fn unblocking_shows_busy_and_a_refusal_keeps_the_row() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(DAVE, "dave")]));
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.fail_next("unblock", server_error());
+    assert!(rig.core.unblock_user(DAVE.into()).await.is_err());
+    let view = rig.core.friends();
+    assert_eq!(view.blocked.len(), 1);
+    assert!(!view.blocked[0].busy);
+    rig.core.run_until_idle().await;
+
+    rig.backend.w2.answer("unblock", json!({ "success": true }));
+    let release = rig.backend.w2.hold("unblock");
+    let (result, ()) = tokio::join!(rig.core.unblock_user(DAVE.into()), async {
+        tokio::task::yield_now().await;
+        assert!(rig.core.friends().blocked[0].busy);
+        rig.backend.w2.answer("blocked", json!([]));
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    assert!(rig.core.friends().blocked.is_empty());
 }
 
 #[tokio::test]

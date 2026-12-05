@@ -1345,6 +1345,40 @@ async fn dms_friends_and_notifications_match_openapi_and_socket_events() {
         );
     }
 
+    // Blocking.
+    check(
+        M::POST,
+        format!("/api/users/block/{}", id("u-marcus")),
+        None,
+        201,
+        success.clone(),
+    )
+    .await;
+    check(
+        M::GET,
+        "/api/users/blocked".into(),
+        None,
+        200,
+        Some(schemas.array_of("UserEntity")),
+    )
+    .await;
+    check(
+        M::DELETE,
+        format!("/api/users/block/{}", id("u-marcus")),
+        None,
+        200,
+        success.clone(),
+    )
+    .await;
+    check(
+        M::POST,
+        "/api/users/block/not-a-uuid".into(),
+        None,
+        400,
+        Some(error.clone()),
+    )
+    .await;
+
     // Notifications.
     let list = check(
         M::GET,

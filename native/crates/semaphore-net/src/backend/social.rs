@@ -1,4 +1,4 @@
-//! [`HttpBackend`] for [`SocialBackend`]: friends and friend requests.
+//! [`HttpBackend`] for [`SocialBackend`]: friends, friend requests and blocking.
 
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
@@ -56,5 +56,19 @@ impl SocialBackend for HttpBackend {
     async fn friends_controller_remove_friend(&self, id: String) -> BackendResult<()> {
         let id = id.as_str();
         rpc!(self, c => c.friends_controller_remove_friend(id)).map(|_| ())
+    }
+
+    async fn user_controller_get_blocked_users(&self) -> BackendResult<Vec<wire::UserEntity>> {
+        rpc!(self, c => c.user_controller_get_blocked_users())
+    }
+
+    async fn user_controller_block_user(&self, user_id: String) -> BackendResult<()> {
+        let user_id = user_id.as_str();
+        rpc!(self, c => c.user_controller_block_user(user_id)).map(|_| ())
+    }
+
+    async fn user_controller_unblock_user(&self, user_id: String) -> BackendResult<()> {
+        let user_id = user_id.as_str();
+        rpc!(self, c => c.user_controller_unblock_user(user_id)).map(|_| ())
     }
 }

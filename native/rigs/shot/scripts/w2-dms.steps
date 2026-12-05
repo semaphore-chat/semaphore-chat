@@ -30,12 +30,6 @@ shot w2-dms-list-long-desktop
 story dms-list-long 390 844 light-blue-balanced
 wait idle
 shot w2-dms-list-long-phone
-story dms-sidebar-friends 1280 800 dark-blue-balanced
-wait idle
-shot w2-dms-sidebar-friends-desktop
-story dms-sidebar-friends 390 844 light-blue-balanced
-wait idle
-shot w2-dms-sidebar-friends-phone
 story dms-header-loading 1280 800 dark-blue-balanced
 wait idle
 shot w2-dms-header-loading-desktop

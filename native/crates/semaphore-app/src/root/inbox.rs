@@ -466,11 +466,14 @@ impl AppRoot {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         };
-        let friend_requests = core.friends().incoming.len() as u32;
+        let friends = core.friends();
+        let friend_requests = friends.incoming.len() as u32;
+        let friends_online = friends.friends.iter().filter(|row| row.online).count() as u32;
         inbox.update(cx, |inbox, cx| {
             inbox.set_dms(dms, me, cx);
             inbox.set_notifications(notifications, mentions, cx);
             inbox.set_friend_requests(friend_requests, cx);
+            inbox.set_friends_online(friends_online, cx);
         });
         self.refresh_aside(cx);
     }
@@ -617,6 +620,15 @@ impl AppRoot {
             inbox.update(cx, |inbox, cx| {
                 inbox.set_tab(tab, cx);
                 inbox.set_selected(selected, cx);
+            });
+        }
+        if let Some(inbox) = self.inbox.inbox.clone() {
+            let open = matches!(route, Route::Friends);
+            inbox.update(cx, |inbox, cx| {
+                inbox.set_friends_open(open, cx);
+                if open {
+                    inbox.set_selected(None, cx);
+                }
             });
         }
         self.refresh_aside(cx);

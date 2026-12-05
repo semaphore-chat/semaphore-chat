@@ -212,6 +212,10 @@ struct Scene {
     selected: Option<&'static str>,
     /// Friend requests waiting: the Friends row's badge.
     friend_requests: u32,
+    /// Friends online: "7 online" on the Friends row.
+    friends_online: u32,
+    /// The Friends page is open: its row is the selected pill.
+    friends_open: bool,
     /// More mentions on the server: the "Load more" row.
     has_more: bool,
 }
@@ -227,6 +231,8 @@ fn base() -> Scene {
         mention_state: LoadState::Ready,
         selected: None,
         friend_requests: 0,
+        friends_online: 0,
+        friends_open: false,
         has_more: false,
     }
 }
@@ -393,6 +399,8 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         inbox.set_dms(dms, Some(me.id.clone()), cx);
         inbox.set_notifications(notifications, scene.mentions_count, cx);
         inbox.set_friend_requests(scene.friend_requests, cx);
+        inbox.set_friends_online(scene.friends_online, cx);
+        inbox.set_friends_open(scene.friends_open, cx);
         inbox.set_tab(scene.tab, cx);
         inbox.set_selected(scene.selected.map(str::to_owned), cx);
     });
@@ -422,6 +430,23 @@ pub(crate) fn stories() -> Vec<Story> {
         }),
         story!("shell-inbox-friend-requests-light", || light(Scene {
             friend_requests: 2,
+            ..base()
+        })),
+        story!("shell-inbox-friends-online", || Scene {
+            friend_requests: 2,
+            friends_online: 7,
+            ..base()
+        }),
+        story!("shell-inbox-friends-open", || Scene {
+            friend_requests: 2,
+            friends_online: 7,
+            friends_open: true,
+            ..base()
+        }),
+        story!("shell-inbox-friends-open-light", || light(Scene {
+            friend_requests: 2,
+            friends_online: 7,
+            friends_open: true,
             ..base()
         })),
         story!("shell-inbox-mentions-more", || Scene {

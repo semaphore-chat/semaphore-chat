@@ -1,4 +1,4 @@
-//! Friends and friend requests. The `id` of accept, decline, cancel and remove is the friendship's.
+//! Friends, friend requests and blocking. The `id` of accept, decline, cancel and remove is the friendship's.
 
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
@@ -42,5 +42,15 @@ pub trait SocialBackend: Send + Sync {
     }
     async fn friends_controller_remove_friend(&self, _id: String) -> BackendResult<()> {
         Err(unsupported("removing friends"))
+    }
+    async fn user_controller_get_blocked_users(&self) -> BackendResult<Vec<wire::UserEntity>> {
+        Err(unsupported("listing blocked users"))
+    }
+    /// The server also ends any friendship and pending request between the two.
+    async fn user_controller_block_user(&self, _user_id: String) -> BackendResult<()> {
+        Err(unsupported("blocking users"))
+    }
+    async fn user_controller_unblock_user(&self, _user_id: String) -> BackendResult<()> {
+        Err(unsupported("unblocking users"))
     }
 }

@@ -305,6 +305,19 @@ pub fn friends_label(requests: u32) -> String {
     }
 }
 
+/// The Friends row's name with how many friends are online: "Friends, 7 online, 2 pending
+/// requests".
+pub fn friends_row_label(online: u32, requests: u32) -> String {
+    let label = friends_label(requests);
+    if online == 0 {
+        return label;
+    }
+    match label.split_once(", ") {
+        Some((name, rest)) => format!("{name}, {online} online, {rest}"),
+        None => format!("{label}, {online} online"),
+    }
+}
+
 /// A conversation row's accessible name, carrying what its trailing slot shows. Pure.
 pub fn dm_row_label(row: &DmRow, me: Option<&str>) -> String {
     let mut parts = vec![dm_name(row).full];
@@ -372,6 +385,10 @@ pub struct InboxLeft {
     mention_count: u32,
     /// Friend requests waiting for an answer: the Friends row's badge.
     friend_requests: u32,
+    /// Friends online (idle included): "7 online" on the Friends row.
+    friends_online: u32,
+    /// The Friends page is open: its row is the selected pill.
+    friends_open: bool,
     /// A `load_more_notifications` is on its way: "Load more" shows its spinner.
     loading_more: bool,
     selected: Option<String>,
@@ -390,6 +407,8 @@ impl InboxLeft {
             notifications: NotificationList::default(),
             mention_count: 0,
             friend_requests: 0,
+            friends_online: 0,
+            friends_open: false,
             loading_more: false,
             selected: None,
             me: None,
@@ -425,6 +444,22 @@ impl InboxLeft {
     pub fn set_friend_requests(&mut self, count: u32, cx: &mut Context<Self>) {
         if self.friend_requests != count {
             self.friend_requests = count;
+            cx.notify();
+        }
+    }
+
+    /// Friends online now (`Core::friends()` rows with `online`), for "7 online".
+    pub fn set_friends_online(&mut self, count: u32, cx: &mut Context<Self>) {
+        if self.friends_online != count {
+            self.friends_online = count;
+            cx.notify();
+        }
+    }
+
+    /// Whether the Friends page is the route: its row is then the selected pill.
+    pub fn set_friends_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.friends_open != open {
+            self.friends_open = open;
             cx.notify();
         }
     }
@@ -737,10 +772,18 @@ impl InboxLeft {
     fn friends_row(&self, cx: &mut Context<Self>) -> ListRow {
         let sem = cx.sem().clone();
         let requests = self.friend_requests;
+        let online = self.friends_online;
+        let open = self.friends_open;
+        let ink = if open {
+            sem.role.on_accent
+        } else {
+            sem.role.text_secondary
+        };
         let mut row = ListRow::new("inbox-friends", "Friends")
             .size(RowSize::Md)
-            .leading(design_icon(LoungeIcon::Users, 24., sem.role.text_secondary))
-            .label(friends_label(requests))
+            .selected(open)
+            .leading(design_icon(LoungeIcon::Users, 24., ink))
+            .label(friends_row_label(online, requests))
             .on_click({
                 let view = cx.weak_entity();
                 move |_, cx| {
@@ -750,12 +793,24 @@ impl InboxLeft {
                     .ok();
                 }
             });
-        if requests > 0 {
+        if online > 0 || requests > 0 {
             row = row.trailing(
-                Badge::new(friends_label(requests))
-                    .count(requests)
-                    .tone(crate::kit::BadgeTone::Danger)
-                    .decorative(true),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(spacing(1.))
+                    .when(online > 0, |trailing| {
+                        trailing
+                            .child(text(Variant::Body2, format!("{online} online")).text_color(ink))
+                    })
+                    .when(requests > 0, |trailing| {
+                        trailing.child(
+                            Badge::new(friends_label(requests))
+                                .count(requests)
+                                .tone(crate::kit::BadgeTone::Danger)
+                                .decorative(true),
+                        )
+                    }),
             );
         }
         row

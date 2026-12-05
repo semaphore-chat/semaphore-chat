@@ -1,4 +1,4 @@
-//! Friends, friend requests and idle presence. Unit W2-core.
+//! Friends, friend requests, blocking and idle presence. Unit W2-core.
 //!
 //! The server sends no event for any friendship change, so the list is read again after each
 //! change made here, on reconnect, and when read while older than [`FRIENDS_STALE_MS`]. A change
@@ -8,7 +8,9 @@
 
 use crate::cache::{CacheValue, FriendsData, keys};
 use crate::client::{Core, State, user_view};
-use crate::model::{FriendRequestRow, FriendRow, FriendsView, FriendshipState, UserView, ViewKey};
+use crate::model::{
+    BlockedRow, FriendRequestRow, FriendRow, FriendsView, FriendshipState, UserView, ViewKey,
+};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use semaphore_wire::enums::{FriendshipDirection, FriendshipStatus};
@@ -28,6 +30,10 @@ enum FriendChange {
     Decline,
     Cancel,
     Remove,
+    /// The id is the user's. The server ends any friendship or request between the two.
+    Block,
+    /// The id is the user's.
+    Unblock,
 }
 
 impl State {
@@ -89,6 +95,20 @@ impl State {
                 data.friends
                     .retain(|friend| friend.friendship_id != friendship_id);
             }
+            // As the server: the friendship and any request between the two go with the block.
+            FriendChange::Block => {
+                let user_id = friendship_id;
+                data.friends.retain(|friend| friend.id != user_id);
+                data.requests
+                    .received
+                    .retain(|request| request.user_a_id != user_id);
+                data.requests
+                    .sent
+                    .retain(|request| request.user_b_id != user_id);
+            }
+            FriendChange::Unblock => {
+                data.blocked.retain(|user| user.id != friendship_id);
+            }
         }
     }
 }
@@ -99,14 +119,18 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("the backend"))?
             .backend;
-        let (friends, requests) = futures_join(
-            backend.friends_controller_get_friends(),
-            backend.friends_controller_get_pending_requests(),
+        let ((friends, requests), blocked) = futures_join(
+            futures_join(
+                backend.friends_controller_get_friends(),
+                backend.friends_controller_get_pending_requests(),
+            ),
+            backend.user_controller_get_blocked_users(),
         )
         .await;
         Ok(CacheValue::Friends(FriendsData {
             friends: friends.map_err(|error| self.backend_failed(error))?,
             requests: requests.map_err(|error| self.backend_failed(error))?,
+            blocked: blocked.map_err(|error| self.backend_failed(error))?,
         }))
     }
 
@@ -143,10 +167,18 @@ impl Core {
                             avatar_file_id: friend.avatar_url.clone(),
                         },
                         online: state.friend_online(&friend.id),
+                        status: friend
+                            .status
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|status| !status.is_empty())
+                            .map(str::to_owned),
+                        last_seen_ms: friend.last_seen.map(|at| at.as_millisecond()),
                         busy: state
                             .w2
                             .busy_friendships
-                            .contains_key(&friend.friendship_id),
+                            .contains_key(&friend.friendship_id)
+                            || state.w2.busy_blocks.contains_key(&friend.id),
                     })
                     .collect(),
                 incoming: data
@@ -160,6 +192,14 @@ impl Core {
                     .sent
                     .iter()
                     .map(|request| state.request_row(request, &request.user_b))
+                    .collect(),
+                blocked: data
+                    .blocked
+                    .iter()
+                    .map(|user| BlockedRow {
+                        user: user_view(user),
+                        busy: state.w2.busy_blocks.contains_key(&user.id),
+                    })
                     .collect(),
             }
         })
@@ -192,12 +232,18 @@ impl Core {
     async fn friend_change(&self, change: FriendChange, id: String) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("friends")?;
         // A request is addressed to a user; the others name the friendship, which shows busy.
+        let blocking = matches!(change, FriendChange::Block | FriendChange::Unblock);
         let mark = self.write(|state, _| {
             if matches!(change, FriendChange::Send) {
                 return None;
             }
             let number = state.next_change();
-            state.w2.busy_friendships.insert(id.clone(), number);
+            let busy = if blocking {
+                &mut state.w2.busy_blocks
+            } else {
+                &mut state.w2.busy_friendships
+            };
+            busy.insert(id.clone(), number);
             state.view_changed(ViewKey::Friends);
             Some(number)
         });
@@ -222,16 +268,23 @@ impl Core {
                     .await
             }
             FriendChange::Remove => backend.friends_controller_remove_friend(id.clone()).await,
+            FriendChange::Block => backend.user_controller_block_user(id.clone()).await,
+            FriendChange::Unblock => backend.user_controller_unblock_user(id.clone()).await,
         }
         .map_err(|error| self.backend_failed(error));
         self.write(|state, _| {
             if state.session_epoch != epoch {
                 return;
             }
+            let busy = if blocking {
+                &mut state.w2.busy_blocks
+            } else {
+                &mut state.w2.busy_friendships
+            };
             if let Some(number) = mark
-                && state.w2.busy_friendships.get(&id) == Some(&number)
+                && busy.get(&id) == Some(&number)
             {
-                state.w2.busy_friendships.remove(&id);
+                busy.remove(&id);
             }
             if result.is_ok() {
                 state.apply_friend_change(change, &id);
@@ -270,6 +323,16 @@ impl Core {
     pub async fn remove_friend(&self, friendship_id: String) -> Result<(), CoreError> {
         self.friend_change(FriendChange::Remove, friendship_id)
             .await
+    }
+
+    /// Blocks a user. The server also ends any friendship and pending request between the two,
+    /// so this is the whole of "Block" on a friend's row: no separate removal.
+    pub async fn block_user(&self, user_id: String) -> Result<(), CoreError> {
+        self.friend_change(FriendChange::Block, user_id).await
+    }
+
+    pub async fn unblock_user(&self, user_id: String) -> Result<(), CoreError> {
+        self.friend_change(FriendChange::Unblock, user_id).await
     }
 
     /// The user went idle, or came back. Sent to the server at once and with every later

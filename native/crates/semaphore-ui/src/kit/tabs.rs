@@ -35,6 +35,9 @@ pub struct TabItem {
     /// The tab's own element id, in place of `<row id>-<index>`, for a rig or test that names it.
     pub id: Option<SharedString>,
     pub count: Option<u32>,
+    /// A red badge after the label, for what is waiting on the user ("Pending 2"), in place of a
+    /// plain count.
+    pub badge: Option<u32>,
     pub disabled: bool,
 }
 
@@ -44,6 +47,7 @@ impl TabItem {
             label: label.into(),
             id: None,
             count: None,
+            badge: None,
             disabled: false,
         }
     }
@@ -63,11 +67,18 @@ impl TabItem {
         self
     }
 
-    /// The name a screen reader reads: "Mentions, 3".
+    /// A red badge with `count` after the label; none for 0.
+    pub fn badge(mut self, count: u32) -> Self {
+        self.badge = (count > 0).then_some(count);
+        self
+    }
+
+    /// The name a screen reader reads: "Mentions, 3", or "Pending, 2 new" for a badge.
     pub fn accessible_name(&self) -> SharedString {
-        match self.count {
-            Some(count) => format!("{}, {count}", self.label).into(),
-            None => self.label.clone(),
+        match (self.count, self.badge) {
+            (Some(count), _) => format!("{}, {count}", self.label).into(),
+            (None, Some(badge)) => format!("{}, {badge} new", self.label).into(),
+            (None, None) => self.label.clone(),
         }
     }
 }
@@ -146,6 +157,8 @@ pub struct Tabs {
     full_width: bool,
     /// Segmented tabs with smaller padding, for a narrow island's three tabs with counts.
     compact: bool,
+    /// Segmented tabs with no tray behind them, for a header row.
+    bare: bool,
     on: Option<Surface>,
     on_select: Option<ValueAction<usize>>,
 }
@@ -164,6 +177,7 @@ impl Tabs {
             variant: TabsVariant::default(),
             full_width: false,
             compact: false,
+            bare: false,
             on: None,
             on_select: None,
         }
@@ -188,6 +202,13 @@ impl Tabs {
     /// Segmented tabs at a narrower padding, for three tabs with counts in the left island.
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// Segmented tabs without the tray: the selected pill on the surface itself, as a page
+    /// header's tabs.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -239,6 +260,7 @@ impl RenderOnce for Tabs {
         };
         let segmented = variant == TabsVariant::Segmented;
         let full_width = self.full_width;
+        let bare = self.bare;
         let on_select = self.on_select;
         let row_name = match &self.id {
             ElementId::Name(name) => Some(name.clone()),
@@ -311,7 +333,10 @@ impl RenderOnce for Tabs {
             .overflow_x_scroll()
             .when(full_width, |row| row.w_full())
             .map(|row| {
-                if segmented {
+                if segmented && bare {
+                    // The padding still holds the selected tab's outer focus ring.
+                    row.gap(px(SPACE_2XS)).p(px(SPACE_XS))
+                } else if segmented {
                     row.gap(px(SPACE_2XS))
                         .p(px(SPACE_XS))
                         .rounded(px(RADIUS_FULL))
@@ -371,6 +396,11 @@ impl RenderOnce for Tabs {
                                 item.count
                                     .map(|count| styled_text(TEXT_TAG, count.to_string())),
                             )
+                            .children(item.badge.map(|count| {
+                                super::Badge::new(format!("{count} new"))
+                                    .count(count)
+                                    .decorative(true)
+                            }))
                             .children(paint.underline.map(|line| {
                                 div()
                                     .absolute()
@@ -417,6 +447,19 @@ mod tests {
             "Mentions, 3"
         );
         assert_eq!(TabItem::new("All").accessible_name(), "All");
+    }
+
+    #[test]
+    fn a_badge_is_read_as_new_and_zero_draws_none() {
+        assert_eq!(
+            TabItem::new("Pending").badge(2).accessible_name(),
+            "Pending, 2 new"
+        );
+        assert_eq!(TabItem::new("Pending").badge(0).badge, None);
+        assert_eq!(
+            TabItem::new("Pending").badge(0).accessible_name(),
+            "Pending"
+        );
     }
 
     #[test]

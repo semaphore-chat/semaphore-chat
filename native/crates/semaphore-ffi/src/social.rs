@@ -1,9 +1,9 @@
-//! W2's friends and idle presence.
+//! W2's friends, blocking and idle presence.
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    FriendRequestRow, FriendRow, FriendsView, FriendshipState, LoadState, UserView,
+    BlockedRow, FriendRequestRow, FriendRow, FriendsView, FriendshipState, LoadState, UserView,
 };
 
 #[uniffi::remote(Record)]
@@ -11,6 +11,14 @@ pub struct FriendRow {
     pub friendship_id: String,
     pub user: UserView,
     pub online: bool,
+    pub status: Option<String>,
+    pub last_seen_ms: Option<i64>,
+    pub busy: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct BlockedRow {
+    pub user: UserView,
     pub busy: bool,
 }
 
@@ -28,6 +36,7 @@ pub struct FriendsView {
     pub friends: Vec<FriendRow>,
     pub incoming: Vec<FriendRequestRow>,
     pub outgoing: Vec<FriendRequestRow>,
+    pub blocked: Vec<BlockedRow>,
 }
 
 #[uniffi::remote(Enum)]
@@ -77,6 +86,17 @@ impl SemaphoreCore {
 
     pub async fn remove_friend(&self, friendship_id: String) -> Result<(), CoreError> {
         self.run(move |core| async move { core.remove_friend(friendship_id).await })
+            .await
+    }
+
+    /// The server also ends any friendship and pending request between the two.
+    pub async fn block_user(&self, user_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.block_user(user_id).await })
+            .await
+    }
+
+    pub async fn unblock_user(&self, user_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.unblock_user(user_id).await })
             .await
     }
 
