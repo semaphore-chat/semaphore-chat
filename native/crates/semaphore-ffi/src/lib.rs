@@ -784,6 +784,10 @@ pub enum CoreEvent {
         community_id: String,
         channel_id: String,
     },
+    ReplayClipFinished {
+        job_id: String,
+        result: semaphore_core::model::ReplayClipResult,
+    },
 }
 
 #[uniffi::remote(Error)]
@@ -1358,7 +1362,7 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 143, "async exports found");
+        assert_eq!(asyncs, 145, "async exports found");
         assert_eq!(syncs, 110, "sync exports found");
     }
 

@@ -25,10 +25,10 @@ pub(crate) mod stories;
 mod tests;
 mod trim;
 
-pub use capture::CaptureReplayDialog;
+pub use capture::{CaptureReplayDialog, PROCESSING};
 pub use library::ClipLibrary;
 pub use model::{Choices, PickOption};
-pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
+pub use preview::{PREVIEW_ERROR, PreviewEvent, PreviewSource, TrimPreview, VIDEO_ONLY};
 pub use share::ShareClipDialog;
 pub use trim::{TrimEvent, TrimTimeline};
 
@@ -57,10 +57,16 @@ pub enum CaptureEvent {
     /// `set_channels` (the current community's text channels) or `set_dms`.
     NeedDestinations(DestinationKind),
     /// Capture: `Core::capture_replay(request)`. With a trim, its seconds are from the buffer's
-    /// start and `minutes` is ignored by the server. The owner calls `set_busy(true)`, then on
-    /// success drops the dialog (the web says "Recording saved"), or on failure `set_busy(false)`
-    /// and `set_failed` with the server's message.
+    /// start (a snapshot's start when `snapshot_id` is set) and `minutes` is ignored by the
+    /// server. The owner calls `set_busy(true)`, then on success drops the dialog (the web says
+    /// "Recording saved"), or on failure `set_busy(false)` and `set_failed` with the server's
+    /// message. A passthrough session (`ReplayPreviewKind::Snapshot`) queues it instead
+    /// (`Core::queue_replay_capture`): `set_processing(true)` once queued, then its
+    /// `CoreEvent::ReplayClipFinished` drops the dialog or fails it.
     Capture(CaptureRequest),
+    /// The trim needs a snapshot of the passthrough buffer: `Core::replay_snapshot()`, answered
+    /// with `set_snapshot` (the server's words on failure).
+    NeedSnapshot,
     /// "Download only": `Core::download_replay(minutes)`, saved to the user's downloads. The
     /// stream endpoint takes a preset only, so a trim isn't applied, as on the web.
     DownloadOnly { minutes: ReplayMinutes },

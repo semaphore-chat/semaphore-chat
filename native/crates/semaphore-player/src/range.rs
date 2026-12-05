@@ -57,10 +57,12 @@ pub trait RangeFetch: Send + Sync + 'static {
     fn fetch(&self, start: u64, end: u64) -> FetchFuture;
 }
 
-/// A backend file, through `HttpBackend::file_range`.
+/// A backend file, through `HttpBackend::file_range`, or a replay preview snapshot, through
+/// `HttpBackend::snapshot_range`.
 pub struct HttpFile {
     backend: HttpBackend,
     file_id: String,
+    snapshot: bool,
 }
 
 impl HttpFile {
@@ -68,6 +70,16 @@ impl HttpFile {
         Self {
             backend,
             file_id: file_id.into(),
+            snapshot: false,
+        }
+    }
+
+    /// The preview snapshot `snapshot_id`'s WebM.
+    pub fn snapshot(backend: HttpBackend, snapshot_id: impl Into<String>) -> Self {
+        Self {
+            backend,
+            file_id: snapshot_id.into(),
+            snapshot: true,
         }
     }
 }
@@ -76,8 +88,14 @@ impl RangeFetch for HttpFile {
     fn fetch(&self, start: u64, end: u64) -> FetchFuture {
         let backend = self.backend.clone();
         let id = self.file_id.clone();
+        let snapshot = self.snapshot;
         Box::pin(async move {
-            match backend.file_range(&id, start, end).await {
+            let range = if snapshot {
+                backend.snapshot_range(&id, start, end).await
+            } else {
+                backend.file_range(&id, start, end).await
+            };
+            match range {
                 Ok(range) => Ok(Fetched {
                     bytes: range.bytes,
                     size: range.size,
@@ -580,19 +598,30 @@ impl Drop for RangeSource {
     }
 }
 
-/// Opens attachments from the backend: a [`RangeSource`] over [`HttpFile`], sharing `cache`.
+/// Opens attachments from the backend: a [`RangeSource`] over [`HttpFile`], sharing `cache`. A
+/// replay preview snapshot opens the same way, its size learnt from the first answer.
 pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle) -> Opener {
     Arc::new(
         move |source: &PlaybackSource, cancel: &Cancel, buffered: &BufferedReport| {
-            let Some(source) = source.attachment() else {
-                log::warn!("player: {} isn't an attachment", source.id());
-                return Err(PlayerError::Unsupported);
+            let (fetch, key, size) = match source {
+                PlaybackSource::Attachment(file) => (
+                    HttpFile::new(backend.clone(), file.file_id.clone()),
+                    file.file_id.clone(),
+                    (file.size > 0).then_some(file.size),
+                ),
+                PlaybackSource::ReplaySnapshot { snapshot_id, .. } => (
+                    HttpFile::snapshot(backend.clone(), snapshot_id.clone()),
+                    source.id(),
+                    None,
+                ),
+                PlaybackSource::ReplayBuffer { .. } => {
+                    log::warn!("player: {} isn't a file", source.id());
+                    return Err(PlayerError::Unsupported);
+                }
             };
-            let fetch = Arc::new(HttpFile::new(backend.clone(), source.file_id.clone()));
-            let size = (source.size > 0).then_some(source.size);
             RangeSource::open(
-                fetch,
-                &source.file_id,
+                Arc::new(fetch),
+                &key,
                 size,
                 cache.clone(),
                 runtime.clone(),
@@ -600,7 +629,7 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
             )
             .map(|range| Opened::Bytes(Box::new(range.with_buffered(buffered.clone()))))
             .map_err(|error| {
-                log::warn!("player: cannot open {}: {error}", source.file_id);
+                log::warn!("player: cannot open {key}: {error}");
                 PlayerError::Network
             })
         },

@@ -578,3 +578,47 @@ fn an_empty_packet_is_ignored() {
     assert_eq!(frames, FRAMES);
     assert_eq!(media.skipped_packets(), 0);
 }
+
+#[test]
+fn a_replay_snapshot_plays_from_its_start_and_seeks_into_its_middle() {
+    // The passthrough trim's WebM: 60 s of VP8 and Opus whose timeline starts 2.5 s in.
+    let file = "vp8-opus-snapshot.webm";
+    let media = open(file).expect("opens");
+    assert_eq!(media.container(), MKV);
+    let kinds: Vec<(Kind, Codec)> = media.streams().iter().map(|s| (s.kind, s.codec)).collect();
+    assert_eq!(
+        kinds,
+        [(Kind::Video, Codec::Vp8), (Kind::Audio, Codec::Opus)]
+    );
+    let duration = media.duration().expect("a duration");
+    assert!(
+        duration.as_millis().abs_diff(60_000) <= 50,
+        "duration {duration:?}"
+    );
+    let (video, audio) = first_timestamps(file);
+    assert!(video.abs() <= 30_000, "first video frame at {video} us");
+    assert!(audio.abs() <= 30_000, "first audio frame at {audio} us");
+
+    // 15 s in is the green stretch (10 to 20 s), reached from the keyframe before it.
+    let mut media = open(file).expect("opens");
+    media.enable(0).expect("video");
+    media
+        .seek(std::time::Duration::from_secs(15))
+        .expect("seeks");
+    let mut at_target = None;
+    while let Some(frame) = media.next_frame().expect("decodes") {
+        let Frame::Video(frame) = frame else { continue };
+        let pts = frame.pts_us.expect("pts");
+        assert!(pts >= 13_900_000, "{pts} us is before the keyframe at 14 s");
+        if pts >= 14_950_000 {
+            at_target = Some((pts, centre(&frame)));
+            break;
+        }
+    }
+    let (pts, colour) = at_target.expect("a frame at the target");
+    assert!(
+        pts <= 15_150_000,
+        "first frame at the target is at {pts} us"
+    );
+    assert_colour(file, "seek", colour, yuv(0.0, 128.0 / 255.0, 0.0));
+}

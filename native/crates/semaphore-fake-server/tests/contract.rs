@@ -2287,6 +2287,94 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     check_events(&heard(&server, &mut me, &["replayBufferFailed"]).await);
     assert!(!server.emit_replay_stopped());
 
+    // A passthrough buffer: its session info, a preview snapshot (the WebM is binary, which the
+    // contract leaves opaque), a queued clip and both of its endings.
+    server.set_replay_passthrough(true);
+    check(
+        M::POST,
+        "/api/livekit/replay/start".into(),
+        Some((
+            "StartReplayBufferDto",
+            json!({ "channelId": squad, "videoTrackId": "TR_video" }),
+        )),
+        201,
+        Some(schemas.component("StartReplayResponseDto")),
+    )
+    .await;
+    assert!(server.emit_segments_ready(3));
+    check_events(&heard(&server, &mut me, &["egressSegmentsReady"]).await);
+    let info = check(
+        M::GET,
+        "/api/livekit/replay/session-info".into(),
+        None,
+        200,
+        Some(schemas.component("SessionInfoResponseDto")),
+    )
+    .await;
+    assert_eq!(info["recording"], "passthrough");
+    check(
+        M::GET,
+        "/api/livekit/replay/preview/playlist.m3u8".into(),
+        None,
+        409,
+        error(),
+    )
+    .await;
+    let snapshot = check(
+        M::POST,
+        "/api/livekit/replay/preview/snapshot".into(),
+        None,
+        201,
+        Some(schemas.component("ReplaySnapshotResponseDto")),
+    )
+    .await;
+    let snapshot_id = snapshot["snapshotId"].as_str().unwrap().to_owned();
+    check(
+        M::GET,
+        format!("/api/livekit/replay/preview/snapshot/{snapshot_id}"),
+        None,
+        200,
+        None,
+    )
+    .await;
+    check(
+        M::GET,
+        format!("/api/livekit/replay/preview/snapshot/{}", uuid(77)),
+        None,
+        404,
+        error(),
+    )
+    .await;
+    let job = check(
+        M::POST,
+        "/api/livekit/replay/capture-async".into(),
+        Some((
+            "CaptureReplayDto",
+            json!({ "startSeconds": 0, "endSeconds": 20, "destination": "library", "snapshotId": snapshot_id }),
+        )),
+        202,
+        Some(schemas.component("CaptureReplayJobResponseDto")),
+    )
+    .await;
+    let got = heard(&server, &mut me, &["replayClipReady"]).await;
+    check_events(&got);
+    assert_eq!(got[0].1["jobId"], job["jobId"]);
+    server.hold_clip_jobs(true);
+    check(
+        M::POST,
+        "/api/livekit/replay/capture-async".into(),
+        Some((
+            "CaptureReplayDto",
+            json!({ "durationMinutes": 1, "destination": "library" }),
+        )),
+        202,
+        Some(schemas.component("CaptureReplayJobResponseDto")),
+    )
+    .await;
+    assert_eq!(server.finish_clip_jobs(Some("Encoding failed")), 1);
+    check_events(&heard(&server, &mut me, &["replayClipFailed"]).await);
+    server.set_replay_passthrough(false);
+
     // Join failures.
     check(
         M::POST,

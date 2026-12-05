@@ -69,6 +69,48 @@ pub struct CaptureRequest {
     pub minutes: ReplayMinutes,
     pub trim: Option<ReplayTrim>,
     pub destination: ClipDestination,
+    /// Passthrough recording only ([`ReplayPreviewKind::Snapshot`]): the preview snapshot the
+    /// trim was set on (`ReplaySnapshot::snapshot_id`). The trim's seconds are then seconds into
+    /// that snapshot. Without one the server snapshots the buffer itself.
+    pub snapshot_id: Option<String>,
+}
+
+/// How the trim previews the buffer, from `session-info`'s `recording`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReplayPreviewKind {
+    /// `composite` (and servers that don't say): the HLS playlist and its segments
+    /// (`Core::replay_preview`), and clips made at once (`Core::capture_replay`).
+    #[default]
+    Hls,
+    /// `passthrough`: one WebM of the buffer as it was when asked (`Core::replay_snapshot`),
+    /// played with range requests, and clips encoded in the background
+    /// (`Core::queue_replay_capture`, then `CoreEvent::ReplayClipFinished`). The HLS routes
+    /// answer 409.
+    Snapshot,
+}
+
+/// A preview snapshot of a passthrough buffer (`POST replay/preview/snapshot`): its WebM (VP8
+/// and Opus) is at `replay/preview/snapshot/{snapshot_id}`, with `Range`, for its owner only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaySnapshot {
+    pub snapshot_id: String,
+    /// Whole seconds (the server's length, rounded down): the trim's timeline.
+    pub duration_seconds: u32,
+    /// Wall-clock time of its first frame.
+    pub start_ms: i64,
+}
+
+/// How a queued clip (`Core::queue_replay_capture`) ended (`replayClipReady` or
+/// `replayClipFailed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayClipResult {
+    Saved {
+        clip: CapturedClip,
+    },
+    /// The server's words. The clip may still be in the library (saved, then not posted).
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +161,8 @@ pub struct ReplaySessionView {
     pub total_seconds: u32,
     pub start_ms: Option<i64>,
     pub end_ms: Option<i64>,
+    /// Which preview the session has, and so how clips are made.
+    pub preview: ReplayPreviewKind,
 }
 
 /// One HLS segment of the buffer's preview. Fetching it needs the session's `Authorization`.

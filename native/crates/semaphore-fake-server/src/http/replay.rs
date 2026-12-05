@@ -23,6 +23,15 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/livekit/replay/preview/segment/{segmentFile}",
             get(segment),
         )
+        .route(
+            "/api/livekit/replay/preview/snapshot",
+            post(create_snapshot),
+        )
+        .route(
+            "/api/livekit/replay/preview/snapshot/{snapshotId}",
+            get(snapshot),
+        )
+        .route("/api/livekit/replay/capture-async", post(capture_async))
         .route("/api/livekit/replay/capture", post(capture))
         .route("/api/livekit/replay/stream", get(stream))
         .route("/api/livekit/clips", get(my_clips))
@@ -45,6 +54,13 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/livekit/replay/preview/segment/{segmentFile}") => {
             "LivekitController_getPreviewSegment"
         }
+        ("POST", "/api/livekit/replay/preview/snapshot") => {
+            "LivekitController_createPreviewSnapshot"
+        }
+        ("GET", "/api/livekit/replay/preview/snapshot/{snapshotId}") => {
+            "LivekitController_getPreviewSnapshot"
+        }
+        ("POST", "/api/livekit/replay/capture-async") => "LivekitController_captureReplayAsync",
         ("POST", "/api/livekit/replay/capture") => "LivekitController_captureReplay",
         ("GET", "/api/livekit/replay/stream") => "LivekitController_streamReplay",
         ("GET", "/api/livekit/clips") => "LivekitController_getMyClips",
@@ -129,6 +145,52 @@ async fn segment(State(inner): State<Arc<Inner>>, Path(file): Path<String>) -> R
             .into_response(),
         Err(refusal) => refused(&inner, refusal),
     }
+}
+
+async fn create_snapshot(State(inner): State<Arc<Inner>>) -> Response {
+    let result = calls::create_snapshot(&inner);
+    answer(&inner, StatusCode::CREATED, result)
+}
+
+/// `GET replay/preview/snapshot/{snapshotId}`: `ParseUUIDPipe` (400), the caller's snapshot
+/// (404), then the WebM as Express's `sendFile` serves it, `Range` included.
+async fn snapshot(
+    State(inner): State<Arc<Inner>>,
+    Path(snapshot_id): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if uuid::Uuid::parse_str(&snapshot_id).is_err() {
+        return invalid("Validation failed (uuid is expected)");
+    }
+    let bytes = match calls::snapshot_bytes(&inner, &snapshot_id) {
+        Ok(bytes) => bytes,
+        Err(refusal) => return refused(&inner, refusal),
+    };
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok());
+    let mut response = super::files::ranged(bytes, range);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/webm"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    response
+}
+
+/// `POST replay/capture-async`: `CaptureReplayDto` as `capture` checks it, then 202 and the job.
+async fn capture_async(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
+    let body = match parse(&body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let capture = match calls::parse_capture(&body) {
+        Ok(capture) => capture,
+        Err(message) => return invalid(&message),
+    };
+    let result = calls::capture_async(&inner, capture);
+    answer(&inner, StatusCode::ACCEPTED, result)
 }
 
 async fn capture(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {

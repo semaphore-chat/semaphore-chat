@@ -126,6 +126,11 @@ pub struct W4State {
     /// How many times this share's start has been asked again (`REPLAY_RETRY_DELAYS_MS`).
     pub(crate) replay_retries: usize,
     pub(crate) clips_busy: Vec<String>,
+    /// Clips queued with `Core::queue_replay_capture` whose end hasn't come.
+    pub(crate) clip_jobs: Vec<String>,
+    /// Ends that came before their job was known here (the encode beat the 202 home), newest
+    /// last, at most `CLIP_RESULTS_KEPT` (`replay.rs`).
+    pub(crate) clip_results: Vec<(String, crate::model::ReplayClipResult)>,
     /// Participant volumes set this session, by identity.
     pub(crate) volumes: HashMap<String, u32>,
     /// Screen-share audio volumes set this session, by identity. The mic's is `volumes`.

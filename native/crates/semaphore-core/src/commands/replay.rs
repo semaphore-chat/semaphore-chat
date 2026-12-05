@@ -12,14 +12,18 @@ use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, PreviewSegment,
-    REPLAY_RETRY_DELAYS_MS, ReplayMinutes, ReplaySessionView, ReplayState, SegmentFailure, ViewKey,
-    VoiceRoom,
+    REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
+    ReplaySnapshot, ReplayState, SegmentFailure, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
+use crate::platform::CoreEvent;
 use crate::resync::unavailable;
 use semaphore_wire::enums::{
-    CaptureReplayDestination, ReplayDurationMinutes, ShareClipDestination,
+    CaptureReplayDestination, ReplayDurationMinutes, ReplayRecording, ShareClipDestination,
 };
+
+/// Ends of queued clips kept for a job not known yet (`W4State::clip_results`).
+pub(crate) const CLIP_RESULTS_KEPT: usize = 16;
 use semaphore_wire::types as wire;
 
 fn ended_state(error: Option<String>) -> ReplayState {
@@ -107,6 +111,43 @@ impl State {
                 self.w4.replay_ended.push((session_id.to_owned(), error));
             }
             _ => {}
+        }
+    }
+
+    /// `replayClipReady` / `replayClipFailed`: the library is read again (a failed post may
+    /// still have saved the clip, as the web assumes); a job queued here hears its end once. One
+    /// whose 202 hasn't come home yet keeps it until it does.
+    pub(crate) fn w4_clip_finished(&mut self, job_id: &str, result: ReplayClipResult) {
+        self.invalidate(&keys::op(keys::CLIPS));
+        if let Some(at) = self.w4.clip_jobs.iter().position(|job| job == job_id) {
+            self.w4.clip_jobs.remove(at);
+            self.push_event(CoreEvent::ReplayClipFinished {
+                job_id: job_id.to_owned(),
+                result,
+            });
+        } else {
+            let early = &mut self.w4.clip_results;
+            early.retain(|(job, _)| job != job_id);
+            early.push((job_id.to_owned(), result));
+            if early.len() > CLIP_RESULTS_KEPT {
+                early.remove(0);
+            }
+        }
+    }
+
+    /// A job's 202 came home: it waits for its end, or hears the end that came first.
+    fn w4_clip_queued(&mut self, job_id: &str) {
+        match self
+            .w4
+            .clip_results
+            .iter()
+            .position(|(job, _)| job == job_id)
+        {
+            Some(at) => {
+                let (job_id, result) = self.w4.clip_results.remove(at);
+                self.push_event(CoreEvent::ReplayClipFinished { job_id, result });
+            }
+            None => self.w4.clip_jobs.push(job_id.to_owned()),
         }
     }
 
@@ -319,6 +360,10 @@ impl Core {
                     .clamp(0, i64::from(u32::MAX)) as u32,
                 start_ms: info.buffer_start_time.map(|at| at.as_millisecond()),
                 end_ms: info.buffer_end_time.map(|at| at.as_millisecond()),
+                preview: match info.recording {
+                    Some(ReplayRecording::Passthrough) => ReplayPreviewKind::Snapshot,
+                    _ => ReplayPreviewKind::Hls,
+                },
             }
         })
     }
@@ -396,12 +441,10 @@ impl Core {
             .map_err(|error| self.backend_failed(error))
     }
 
-    /// Saves the last `minutes` (trimmed when asked) as a clip, to the library or posted to a
-    /// channel or DM. A trim must end after it starts, within the window.
-    pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {
-        let services = self
-            .services()
-            .ok_or_else(|| unavailable("capturing a replay"))?;
+    /// The capture's body, checked: a trim must end after it starts, and (against the HLS
+    /// buffer's length, when it's been read) within it. A trim on a snapshot counts in the
+    /// snapshot's seconds, which the server checks.
+    fn capture_body(&self, request: &CaptureRequest) -> Result<wire::CaptureReplayDto, CoreError> {
         // A trim counts from the buffer's start, which holds about 20 minutes: it's checked
         // against the buffer's length when that's been read, not against `minutes`.
         let buffered = self.read(|state| {
@@ -414,7 +457,8 @@ impl Core {
         });
         if let Some(trim) = request.trim
             && (trim.end_seconds <= trim.start_seconds
-                || buffered.is_some_and(|seconds| i64::from(trim.end_seconds) > seconds))
+                || (request.snapshot_id.is_none()
+                    && buffered.is_some_and(|seconds| i64::from(trim.end_seconds) > seconds)))
         {
             return Err(CoreError::Failed {
                 message: "The trim has to end after it starts, within the replay".into(),
@@ -433,7 +477,12 @@ impl Core {
                 Some(uuid(dm_group_id, "the DM")?),
             ),
         };
-        let body = wire::CaptureReplayDto {
+        // The snapshot names the range's timeline, so it goes with a trim only (as on the web).
+        let snapshot_id = match (&request.snapshot_id, request.trim) {
+            (Some(id), Some(_)) => Some(uuid(id, "the replay preview")?),
+            _ => None,
+        };
+        Ok(wire::CaptureReplayDto {
             destination,
             // With a range the server ignores the preset, and checks the range only without one
             // (by truthiness, #669: a start of 0 counts as absent there, but the range is still
@@ -446,9 +495,20 @@ impl Core {
             end_seconds: request
                 .trim
                 .and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds))),
+            snapshot_id,
             target_channel_id: channel,
             target_direct_message_group_id: dm,
-        };
+        })
+    }
+
+    /// Saves the last `minutes` (trimmed when asked) as a clip, to the library or posted to a
+    /// channel or DM, and answers once it's made: an HLS ([`ReplayPreviewKind::Hls`]) buffer's
+    /// way. A trim must end after it starts, within the window.
+    pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {
+        let services = self
+            .services()
+            .ok_or_else(|| unavailable("capturing a replay"))?;
+        let body = self.capture_body(&request)?;
         let clip = services
             .backend
             .livekit_controller_capture_replay(body)
@@ -464,6 +524,47 @@ impl Core {
             size_bytes: clip.size_bytes.max(0) as u64,
             download_url: clip.download_url,
             message_id: clip.message_id,
+        })
+    }
+
+    /// A passthrough ([`ReplayPreviewKind::Snapshot`]) buffer's capture: the server queues the
+    /// encode and answers with its job id at once. Its end comes as
+    /// `CoreEvent::ReplayClipFinished` with that id, once, even when it beat this answer home.
+    /// Checked as [`Core::capture_replay`] checks.
+    pub async fn queue_replay_capture(&self, request: CaptureRequest) -> Result<String, CoreError> {
+        let services = self
+            .services()
+            .ok_or_else(|| unavailable("capturing a replay"))?;
+        let body = self.capture_body(&request)?;
+        let job = services
+            .backend
+            .livekit_controller_capture_replay_async(body)
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        self.write(|state, _| state.w4_clip_queued(&job.job_id));
+        Ok(job.job_id)
+    }
+
+    /// A passthrough buffer's preview: the server copies the buffer as it is now into one WebM.
+    /// One at a time per user (a second while one is made: 429).
+    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshot, CoreError> {
+        let services = self
+            .services()
+            .ok_or_else(|| unavailable("the replay preview"))?;
+        let snapshot = services
+            .backend
+            .livekit_controller_create_preview_snapshot()
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        let seconds = snapshot.duration_seconds;
+        Ok(ReplaySnapshot {
+            snapshot_id: snapshot.snapshot_id,
+            duration_seconds: if seconds.is_finite() {
+                seconds.clamp(0.0, f64::from(u32::MAX)).floor() as u32
+            } else {
+                0
+            },
+            start_ms: snapshot.buffer_start_time.as_millisecond(),
         })
     }
 

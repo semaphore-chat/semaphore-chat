@@ -9,6 +9,9 @@
 //!   (`Core::replay_preview`) on the player's thread; each segment comes through [`CoreSegments`]
 //!   (`Core::fetch_replay_segment` on the app's runtime: no answer, 5xx and 429 are transient, a
 //!   refusal final, a cancelled player stops waiting).
+//! - **The snapshot preview** (a passthrough buffer's): `PlaybackSource::ReplaySnapshot` opens
+//!   through `http_opener` as an attachment does (range reads with the bearer token, the shared
+//!   cache), on the snapshot's route; `Playback` seeks it to the selection's start once open.
 //! - **Off:** [`players`] is `None` and audio and video attachments stay file rows, and the trim
 //!   dialog has no preview. The engine crate isn't in the build at all.
 //! - **Output device:** `Players::set_output_device` reaches `DesktopPlayers::set_output_device`
@@ -88,7 +91,9 @@ pub fn players(
     let attachments = http_opener(services.backend.clone(), cache, runtime.clone());
     let core = services.core.clone();
     let opener: semaphore_player::Opener = Arc::new(move |source, cancel, buffered| match source {
-        PlaybackSource::Attachment(_) => attachments(source, cancel, buffered),
+        PlaybackSource::Attachment(_) | PlaybackSource::ReplaySnapshot { .. } => {
+            attachments(source, cancel, buffered)
+        }
         PlaybackSource::ReplayBuffer {
             segments, start, ..
         } => replay_opened(&core, &runtime, segments, *start, cancel),

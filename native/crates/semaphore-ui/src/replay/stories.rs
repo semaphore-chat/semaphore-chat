@@ -13,7 +13,8 @@ use crate::theme::SemTheme as _;
 use crate::voice::VideoFrames;
 use gpui_kit::*;
 use semaphore_core::model::{
-    Clip, ClipsView, ErrorView, LoadState, ReplaySessionView, ReplayState,
+    Clip, ClipsView, ErrorView, LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot,
+    ReplayState,
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
 use std::time::Duration;
@@ -38,7 +39,24 @@ fn session(seconds: u32) -> ReplaySessionView {
         total_seconds: seconds,
         start_ms: Some(CAPTURED),
         end_ms: Some(CAPTURED + i64::from(seconds) * 1000),
+        preview: ReplayPreviewKind::Hls,
     }
+}
+
+/// A passthrough recording's session: its preview is a snapshot.
+fn passthrough(seconds: u32) -> ReplaySessionView {
+    ReplaySessionView {
+        preview: ReplayPreviewKind::Snapshot,
+        ..session(seconds)
+    }
+}
+
+fn snapshot(seconds: u32) -> Option<Result<ReplaySnapshot, String>> {
+    Some(Ok(ReplaySnapshot {
+        snapshot_id: "0b5c8f0e-2a63-4f43-9d1b-5e1f6a0c7d11".into(),
+        duration_seconds: seconds,
+        start_ms: CAPTURED,
+    }))
 }
 
 fn channels() -> Vec<PickOption> {
@@ -77,6 +95,9 @@ struct Capture {
     busy: bool,
     failed: Option<&'static str>,
     preview: Option<Preview>,
+    /// The answer to the trim's snapshot request, if it has come.
+    snapshot: Option<Result<ReplaySnapshot, String>>,
+    processing: bool,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -111,6 +132,8 @@ impl Capture {
             busy: false,
             failed: None,
             preview: None,
+            snapshot: None,
+            processing: false,
         }
     }
 
@@ -143,6 +166,9 @@ impl Capture {
                 dialog.pick(self.target, id, window, cx);
             }
             dialog.set_trim_on(self.trim_on, cx);
+            if let Some(result) = self.snapshot {
+                dialog.set_snapshot(result, cx);
+            }
             if let Some((start, end)) = self.trim {
                 dialog.trim().update(cx, |trim, cx| {
                     trim.set_handle(Handle::Start, start, cx);
@@ -151,6 +177,9 @@ impl Capture {
             }
             dialog.set_busy(self.busy, cx);
             dialog.set_failed(self.failed.map(str::to_owned), cx);
+            if self.processing {
+                dialog.set_processing(true, cx);
+            }
             dialog
         });
         if let (Some(preview), Some(fake)) = (self.preview, fake) {
@@ -478,6 +507,44 @@ pub fn stories() -> Vec<Story> {
                 state: None,
                 looping: false,
             })
+            .story(window, cx)
+        }),
+        // A passthrough recording: the trim previews a snapshot, and the clip is queued.
+        Story::new("replay-snapshot-preview", |_, window, cx| {
+            Capture {
+                session: passthrough(95),
+                snapshot: snapshot(95),
+                ..Capture::preview(Preview::at(60, PlaybackState::Playing))
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-snapshot-loading", |_, window, cx| {
+            Capture {
+                session: passthrough(95),
+                trim_on: true,
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-snapshot-failed", |_, window, cx| {
+            Capture {
+                session: passthrough(95),
+                trim_on: true,
+                snapshot: Some(Err(
+                    "A replay preview is already being made. Wait for it to \
+                                    finish."
+                        .into(),
+                )),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-processing", |_, window, cx| {
+            Capture {
+                session: passthrough(95),
+                processing: true,
+                ..Capture::new()
+            }
             .story(window, cx)
         }),
         // The library.

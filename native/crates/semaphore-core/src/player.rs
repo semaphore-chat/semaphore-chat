@@ -29,6 +29,13 @@ pub enum PlaybackSource {
         segments: Vec<PreviewSegment>,
         start: Duration,
     },
+    /// A passthrough buffer's preview snapshot (`Core::replay_snapshot`): one WebM at
+    /// `/livekit/replay/preview/snapshot/{snapshot_id}`, read with `Range` and the session's
+    /// token as an attachment is, opened at `start` on its timeline.
+    ReplaySnapshot {
+        snapshot_id: String,
+        start: Duration,
+    },
 }
 
 impl PlaybackSource {
@@ -41,26 +48,44 @@ impl PlaybackSource {
         }
     }
 
+    /// A preview snapshot, at `start`.
+    pub fn replay_snapshot(snapshot_id: impl Into<String>, start: Duration) -> Self {
+        Self::ReplaySnapshot {
+            snapshot_id: snapshot_id.into(),
+            start,
+        }
+    }
+
     /// What it is: an attachment by its type, the replay buffer is video.
     pub fn kind(&self) -> MediaKind {
         match self {
             Self::Attachment(attachment) => attachment.kind(),
-            Self::ReplayBuffer { .. } => MediaKind::Video,
+            Self::ReplayBuffer { .. } | Self::ReplaySnapshot { .. } => MediaKind::Video,
         }
     }
 
-    /// A key unique among what plays: the file's id, or `replay:<session>`.
+    /// A key unique among what plays: the file's id, `replay:<session>` or
+    /// `replay-snapshot:<snapshot>`.
     pub fn id(&self) -> String {
         match self {
             Self::Attachment(attachment) => attachment.file_id.clone(),
             Self::ReplayBuffer { session_id, .. } => format!("replay:{session_id}"),
+            Self::ReplaySnapshot { snapshot_id, .. } => format!("replay-snapshot:{snapshot_id}"),
+        }
+    }
+
+    /// Where it opens on its timeline: the replay's `start`, an attachment's 0.
+    pub fn start(&self) -> Duration {
+        match self {
+            Self::Attachment(_) => Duration::ZERO,
+            Self::ReplayBuffer { start, .. } | Self::ReplaySnapshot { start, .. } => *start,
         }
     }
 
     pub fn attachment(&self) -> Option<&AttachmentSource> {
         match self {
             Self::Attachment(attachment) => Some(attachment),
-            Self::ReplayBuffer { .. } => None,
+            Self::ReplayBuffer { .. } | Self::ReplaySnapshot { .. } => None,
         }
     }
 }
@@ -797,6 +822,12 @@ mod tests {
         assert_eq!(replay.kind(), MediaKind::Video);
         assert_eq!(replay.id(), "replay:s1");
         assert!(replay.attachment().is_none());
+        assert_eq!(replay.start(), Duration::from_secs(40));
+        let snapshot = PlaybackSource::replay_snapshot("p1", Duration::from_secs(7));
+        assert_eq!(snapshot.kind(), MediaKind::Video);
+        assert_eq!(snapshot.id(), "replay-snapshot:p1");
+        assert!(snapshot.attachment().is_none());
+        assert_eq!(snapshot.start(), Duration::from_secs(7));
     }
 
     #[test]

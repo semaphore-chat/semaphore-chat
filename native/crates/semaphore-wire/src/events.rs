@@ -107,6 +107,10 @@ pub enum ServerEvent {
     ReplayBufferFailed(types::ReplayBufferFailedPayloadDto),
     /// `replayBufferStopped`
     ReplayBufferStopped(types::ReplayBufferStoppedPayloadDto),
+    /// `replayClipFailed`
+    ReplayClipFailed(types::ReplayClipFailedPayloadDto),
+    /// `replayClipReady`
+    ReplayClipReady(types::ReplayClipReadyPayloadDto),
     /// `roleAssigned`
     RoleAssigned(types::RoleAssignedPayloadDto),
     /// `roleCreated`
@@ -246,6 +250,8 @@ impl ServerEvent {
             "replayBufferStopped" => {
                 decode_payload(name, payload, ServerEvent::ReplayBufferStopped)
             }
+            "replayClipFailed" => decode_payload(name, payload, ServerEvent::ReplayClipFailed),
+            "replayClipReady" => decode_payload(name, payload, ServerEvent::ReplayClipReady),
             "roleAssigned" => decode_payload(name, payload, ServerEvent::RoleAssigned),
             "roleCreated" => decode_payload(name, payload, ServerEvent::RoleCreated),
             "roleDeleted" => decode_payload(name, payload, ServerEvent::RoleDeleted),

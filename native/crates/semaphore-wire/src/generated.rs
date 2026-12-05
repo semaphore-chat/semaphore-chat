@@ -508,6 +508,14 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `ReplayRecording`: How the session records, which says which preview to use. Absent from servers that only record 'composite'.
+        ReplayRecording {
+            Composite = "composite",
+            Passthrough = "passthrough",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `ResourceType`
         ResourceType {
             UserAvatar = "USER_AVATAR",
@@ -1356,6 +1364,15 @@ pub mod types {
             default
         )]
         pub end_seconds: ::std::option::Option<::std::num::NonZeroU64>,
+        /**Passthrough recording only: the preview snapshot (replay/preview/snapshot)
+        the range is cut from. startSeconds/endSeconds are then seconds into that
+        snapshot. Without it the server takes a snapshot of the buffer itself.*/
+        #[serde(
+            rename = "snapshotId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub snapshot_id: ::std::option::Option<::uuid::Uuid>,
         /**Custom clip start time in seconds from buffer start
         Required if using custom range (no durationMinutes)*/
         #[serde(
@@ -1380,6 +1397,12 @@ pub mod types {
             default
         )]
         pub target_direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///`CaptureReplayJobResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CaptureReplayJobResponseDto {
+        #[serde(rename = "jobId")]
+        pub job_id: ::std::string::String,
     }
     ///`CaptureReplayResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -5436,6 +5459,49 @@ pub mod types {
         #[serde(rename = "sessionId")]
         pub session_id: ::std::string::String,
     }
+    ///`ReplayClipFailedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ReplayClipFailedPayloadDto {
+        pub error: ::std::string::String,
+        #[serde(rename = "jobId")]
+        pub job_id: ::std::string::String,
+    }
+    ///`ReplayClipReadyPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ReplayClipReadyPayloadDto {
+        #[serde(rename = "clipId")]
+        pub clip_id: ::std::string::String,
+        #[serde(rename = "downloadUrl")]
+        pub download_url: ::std::string::String,
+        #[serde(rename = "durationSeconds")]
+        pub duration_seconds: f64,
+        #[serde(rename = "fileId")]
+        pub file_id: ::std::string::String,
+        #[serde(rename = "jobId")]
+        pub job_id: ::std::string::String,
+        #[serde(
+            rename = "messageId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub message_id: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "requestedDurationSeconds")]
+        pub requested_duration_seconds: f64,
+        #[serde(rename = "sizeBytes")]
+        pub size_bytes: f64,
+    }
+    ///`ReplaySnapshotResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ReplaySnapshotResponseDto {
+        ///Wall-clock time of the snapshot's first frame
+        #[serde(rename = "bufferStartTime")]
+        pub buffer_start_time: ::jiff::Timestamp,
+        ///Length of the snapshot in seconds
+        #[serde(rename = "durationSeconds")]
+        pub duration_seconds: f64,
+        #[serde(rename = "snapshotId")]
+        pub snapshot_id: ::std::string::String,
+    }
     ///`ReplyToPreviewDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplyToPreviewDto {
@@ -6025,6 +6091,10 @@ pub mod types {
         ///Whether there's an active replay buffer session
         #[serde(rename = "hasActiveSession")]
         pub has_active_session: bool,
+        /**How the session records, which says which preview to use. Absent from
+        servers that only record 'composite'.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub recording: ::std::option::Option<semaphore_wire::enums::ReplayRecording>,
         ///Session ID (if active)
         #[serde(
             rename = "sessionId",

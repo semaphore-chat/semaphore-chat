@@ -74,6 +74,13 @@ pub enum CoreEvent {
         community_id: String,
         channel_id: String,
     },
+    /// W4: a clip queued with `Core::queue_replay_capture` is done (`replayClipReady` or
+    /// `replayClipFailed`): "Recording saved", or the failure. Once per job; the clip library is
+    /// read again either way.
+    ReplayClipFinished {
+        job_id: String,
+        result: crate::model::ReplayClipResult,
+    },
 }
 
 pub trait EventSink: Send + Sync {

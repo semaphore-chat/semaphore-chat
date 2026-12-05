@@ -637,7 +637,16 @@ async fn each_community_lists_its_sounds_by_name_and_their_files_download() {
 
 /// Me in vc-squad's call with a running replay buffer of `segments` complete segments.
 async fn recording(segments: usize) -> (FakeServer, reqwest::Client, String, Socket) {
+    recording_as(segments, false).await
+}
+
+/// [`recording`], the buffer recording passthrough (`passthrough`) or composite.
+async fn recording_as(
+    segments: usize,
+    passthrough: bool,
+) -> (FakeServer, reqwest::Client, String, Socket) {
     let (server, client, base) = showcase().await;
+    server.set_replay_passthrough(passthrough);
     let mut me = connect_as(&base, &id("me")).await;
     let squad = id("vc-squad");
     post(
@@ -1177,6 +1186,269 @@ async fn the_clip_library_lists_mine_and_others_public_and_updates_shares_and_de
     assert_eq!(status, 200, "the file route draws any id it doesn't hold");
     let (_, clips) = get(&client, &base, "/api/livekit/clips").await;
     assert_eq!(clips, json!([]));
+}
+
+// ----- Passthrough recording --------------------------------------------------------------------
+
+/// `GET` with a `Range` header: status, the headers asked for, the body.
+async fn get_range(
+    client: &reqwest::Client,
+    url: &str,
+    range: Option<&str>,
+) -> (u16, Option<String>, Option<String>, Vec<u8>) {
+    let mut request = client.get(url).header("Authorization", TOKEN);
+    if let Some(range) = range {
+        request = request.header("Range", range);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let (kind, content_range) = (header("content-type"), header("content-range"));
+    (
+        status,
+        kind,
+        content_range,
+        response.bytes().await.unwrap().to_vec(),
+    )
+}
+
+const SNAPSHOT: &[u8] = include_bytes!("../fixtures/replay/snapshot.webm");
+
+#[tokio::test]
+async fn a_passthrough_session_says_so_and_its_hls_routes_answer_409() {
+    let (_server, client, base, _me) = recording_as(3, true).await;
+    let (_, info) = get(&client, &base, "/api/livekit/replay/session-info").await;
+    assert_eq!(info["recording"], "passthrough");
+    assert_eq!(info["totalDurationSeconds"], 30);
+    assert!(info["bufferStartTime"].is_string());
+    let (status, body) = get(&client, &base, "/api/livekit/replay/preview/playlist.m3u8").await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(
+        body["message"],
+        "This replay buffer has no HLS preview. Update the app to preview it."
+    );
+    let (status, _) = get(
+        &client,
+        &base,
+        "/api/livekit/replay/preview/segment/x-segment_00000.ts",
+    )
+    .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test]
+async fn a_composite_session_has_no_snapshot_and_no_queued_clips() {
+    let (_server, client, base, _me) = recording(3).await;
+    let (_, info) = get(&client, &base, "/api/livekit/replay/session-info").await;
+    assert!(info.get("recording").is_none(), "{info}");
+    let (status, _) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/preview/snapshot",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 409);
+    let (status, _) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/capture-async",
+        json!({ "durationMinutes": 1, "destination": "library" }),
+    )
+    .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test]
+async fn a_snapshot_is_made_once_warm_and_served_with_ranges_to_its_owner() {
+    let (server, client, base, _me) = recording_as(0, true).await;
+    let snap = "/api/livekit/replay/preview/snapshot";
+    let (status, body) = post(&client, &base, snap, json!({})).await;
+    assert_eq!(status, 400, "warming up: {body}");
+    assert!(server.emit_segments_ready(6));
+    let (status, _) = control(&client, &base, "snapshot_busy", json!({ "on": true })).await;
+    assert_eq!(status, 200);
+    let (status, _) = post(&client, &base, snap, json!({})).await;
+    assert_eq!(status, 429);
+    control(&client, &base, "snapshot_busy", json!({ "on": false })).await;
+    let (status, made) = post(&client, &base, snap, json!({})).await;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(made["durationSeconds"], 60);
+    assert!(made["bufferStartTime"].is_string());
+    let snapshot = made["snapshotId"].as_str().unwrap().to_owned();
+    assert!(uuid::Uuid::parse_str(&snapshot).is_ok());
+
+    let url = format!("{base}{snap}/{snapshot}");
+    let (status, kind, range, bytes) = get_range(&client, &url, None).await;
+    assert_eq!((status, kind.as_deref()), (200, Some("video/webm")));
+    assert_eq!(range, None);
+    assert_eq!(bytes, SNAPSHOT);
+    let (status, _, range, bytes) = get_range(&client, &url, Some("bytes=100-199")).await;
+    assert_eq!(status, 206);
+    assert_eq!(range, Some(format!("bytes 100-199/{}", SNAPSHOT.len())));
+    assert_eq!(bytes, &SNAPSHOT[100..200]);
+    let open_end = format!("bytes={}-", SNAPSHOT.len() - 10);
+    let (status, _, _, bytes) = get_range(&client, &url, Some(&open_end)).await;
+    assert_eq!((status, bytes.len()), (206, 10));
+    let past = format!("bytes={}-", SNAPSHOT.len());
+    let (status, _, range, _) = get_range(&client, &url, Some(&past)).await;
+    assert_eq!(status, 416);
+    assert_eq!(range, Some(format!("bytes */{}", SNAPSHOT.len())));
+
+    let (status, body) = get(&client, &base, &format!("{snap}/{}", id("nope"))).await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        body["message"],
+        "This replay preview has expired. Open the preview again."
+    );
+    let (status, _) = get(&client, &base, &format!("{snap}/not-a-uuid")).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn a_queued_clip_answers_202_then_its_end_comes_on_the_socket() {
+    let (server, client, base, mut me) = recording_as(6, true).await;
+    settle(&server, &mut [&mut me]).await;
+    let (_, made) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/preview/snapshot",
+        json!({}),
+    )
+    .await;
+    let snapshot = made["snapshotId"].as_str().unwrap().to_owned();
+    let general = id("cc-general");
+    let (status, queued) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/capture-async",
+        json!({
+            "startSeconds": 10, "endSeconds": 40, "destination": "channel",
+            "targetChannelId": general, "snapshotId": snapshot,
+        }),
+    )
+    .await;
+    assert_eq!(status, 202, "{queued}");
+    let job = queued["jobId"].as_str().unwrap().to_owned();
+    let heard = settle(&server, &mut [&mut me]).await.remove(0);
+    let ready = heard
+        .iter()
+        .find(|(name, _)| name == "replayClipReady")
+        .map(|(_, payload)| payload.clone())
+        .expect("replayClipReady");
+    assert!(names(&heard).contains(&"newMessage"), "{heard:?}");
+    assert_eq!(ready["jobId"], job.as_str());
+    assert_eq!(ready["durationSeconds"], 30);
+    assert_eq!(ready["requestedDurationSeconds"], 30);
+    assert!(ready["messageId"].is_string());
+    let (_, clips) = get(&client, &base, "/api/livekit/clips").await;
+    assert!(
+        clips
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|clip| clip["id"] == ready["clipId"])
+    );
+
+    // Held, then failed: `replayClipFailed`, and nothing stored.
+    server.hold_clip_jobs(true);
+    let (status, queued) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/capture-async",
+        json!({ "durationMinutes": 1, "destination": "library" }),
+    )
+    .await;
+    assert_eq!(status, 202);
+    assert!(settle(&server, &mut [&mut me]).await[0].is_empty());
+    let (_, finished) = control(
+        &client,
+        &base,
+        "finish_clip_jobs",
+        json!({ "error": "Encoding failed" }),
+    )
+    .await;
+    assert_eq!(finished["finished"], 1);
+    let heard = settle(&server, &mut [&mut me]).await.remove(0);
+    assert_eq!(names(&heard), ["replayClipFailed"]);
+    assert_eq!(heard[0].1["jobId"], queued["jobId"]);
+    assert_eq!(heard[0].1["error"], "Encoding failed");
+    let (_, after) = get(&client, &base, "/api/livekit/clips").await;
+    assert_eq!(
+        after.as_array().unwrap().len(),
+        clips.as_array().unwrap().len()
+    );
+
+    // Held, then made.
+    post(
+        &client,
+        &base,
+        "/api/livekit/replay/capture-async",
+        json!({ "durationMinutes": 1, "destination": "library" }),
+    )
+    .await;
+    assert_eq!(server.finish_clip_jobs(None), 1);
+    let heard = settle(&server, &mut [&mut me]).await.remove(0);
+    assert_eq!(names(&heard), ["replayClipReady"]);
+    assert_eq!(heard[0].1["messageId"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_queued_clip_is_refused_as_the_backend_refuses_it() {
+    let (server, client, base, _me) = recording_as(6, true).await;
+    let queue = |body: Value| post(&client, &base, "/api/livekit/replay/capture-async", body);
+    let (status, _) =
+        queue(json!({ "durationMinutes": 1, "destination": "library", "snapshotId": "x" })).await;
+    assert_eq!(status, 400);
+    let (status, body) = queue(json!({
+        "startSeconds": 0, "endSeconds": 10, "destination": "library", "snapshotId": id("gone"),
+    }))
+    .await;
+    assert_eq!(status, 404, "{body}");
+    let (_, made) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/preview/snapshot",
+        json!({}),
+    )
+    .await;
+    let snapshot = made["snapshotId"].clone();
+    let (status, body) = queue(json!({
+        "startSeconds": 60, "endSeconds": 70, "destination": "library", "snapshotId": snapshot,
+    }))
+    .await;
+    assert_eq!(status, 400, "past the snapshot: {body}");
+    let (status, _) = queue(json!({
+        "startSeconds": 20, "endSeconds": 10, "destination": "library", "snapshotId": snapshot,
+    }))
+    .await;
+    assert_eq!(status, 400);
+    // A new share: the old share's snapshot is refused.
+    post(&client, &base, "/api/livekit/replay/stop", json!({})).await;
+    let (status, _) = post(
+        &client,
+        &base,
+        "/api/livekit/replay/start",
+        json!({ "channelId": id("vc-squad"), "videoTrackId": "TR_v2" }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    assert!(server.emit_segments_ready(2));
+    let (status, body) = queue(json!({
+        "startSeconds": 0, "endSeconds": 10, "destination": "library", "snapshotId": snapshot,
+    }))
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(
+        body["message"],
+        "This replay preview belongs to an earlier screen share. Open the preview again."
+    );
 }
 
 // ----- Join failures ---------------------------------------------------------------------------

@@ -54,6 +54,7 @@ Declared in `socket-events.json`, but not exercised end to end:
 | Event | Why |
 |---|---|
 | `replayBufferStopped`, `replayBufferFailed`, `egressSegmentsReady` | They need a running LiveKit egress. The compiler checks their emit sites against the generated types |
+| `replayClipReady`, `replayClipFailed` | They need the replay worker and a passthrough egress recording. The compiler checks their emit sites against the generated types |
 
 ---
 

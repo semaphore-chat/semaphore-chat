@@ -13,9 +13,9 @@ use async_trait::async_trait;
 use common::until;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, ReplayMinutes,
-    ReplayState, ScreenShareRequest, SessionState, ShareTracks, SoundCue, VideoDemand, VoiceRoom,
-    VoiceStatus, VoiceView,
+    CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, ReplayClipResult,
+    ReplayMinutes, ReplayPreviewKind, ReplayState, ScreenShareRequest, SessionState, ShareTracks,
+    SoundCue, VideoDemand, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, ScreenShareStarted, SecretStore,
@@ -119,6 +119,7 @@ impl MediaEngine for StandInMedia {
 }
 
 struct Client {
+    backend: HttpBackend,
     clock: Arc<WallClock>,
     core: Core,
     events: Arc<Recorder>,
@@ -188,6 +189,7 @@ async fn signed_in_on(server: &FakeServer, username: &str, clock: Arc<WallClock>
     })
     .await;
     Client {
+        backend,
         clock,
         core,
         events,
@@ -606,6 +608,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
             minutes: ReplayMinutes::One,
             trim: None,
             destination: ClipDestination::Library,
+            snapshot_id: None,
         })
         .await
         .unwrap();
@@ -620,6 +623,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
             destination: ClipDestination::Channel {
                 channel_id: id("cc-clips"),
             },
+            snapshot_id: None,
         })
         .await
         .unwrap();
@@ -630,6 +634,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
         destination: ClipDestination::Dm {
             dm_group_id: id("dm-priya"),
         },
+        snapshot_id: None,
     })
     .await
     .unwrap();
@@ -795,6 +800,7 @@ async fn a_trim_counts_from_the_buffers_start_and_download_only_keeps_nothing() 
             end_seconds,
         }),
         destination: ClipDestination::Library,
+        snapshot_id: None,
     };
     // 11:40 to 13:10, with the one-minute preset showing: the range is what's taken.
     let late = core.capture_replay(trimmed(700, 790)).await.unwrap();
@@ -846,5 +852,108 @@ async fn a_failed_join_reaches_the_server_as_a_native_join_failure_report() {
     assert_eq!(
         statuses(&server, "VoiceDiagnosticsController_reportJoinFailure"),
         [204]
+    );
+}
+
+/// A passthrough buffer: the session says so, the preview is a snapshot whose WebM comes in ranges
+/// with the session's token, and a clip is queued and heard of on the socket.
+#[tokio::test]
+async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
+    let server = server().await;
+    server.set_replay_passthrough(true);
+    let client = recording(&server).await;
+    let core = &client.core;
+    assert!(server.emit_segments_ready(6));
+    until("six chunks", || core.replay_session().total_seconds == 60).await;
+    assert_eq!(core.replay_session().preview, ReplayPreviewKind::Snapshot);
+    // The HLS routes are refused for good.
+    assert!(core.replay_preview().await.is_err());
+
+    let snapshot = core.replay_snapshot().await.unwrap();
+    assert_eq!(snapshot.duration_seconds, 60);
+    let backend = HttpBackend::new(Arc::new(MemSecrets::default()), ClientInfo::desktop());
+    // A backend with no session reads nothing.
+    assert!(
+        backend
+            .snapshot_range(&snapshot.snapshot_id, 0, 9)
+            .await
+            .is_err()
+    );
+    let webm: &[u8] = include_bytes!("../../semaphore-fake-server/fixtures/replay/snapshot.webm");
+    let range = client
+        .backend
+        .snapshot_range(&snapshot.snapshot_id, 100, 199)
+        .await
+        .unwrap();
+    assert_eq!(range.bytes, &webm[100..200]);
+    assert_eq!(range.size, Some(webm.len() as u64));
+
+    client.events.0.lock().unwrap().clear();
+    let job = core
+        .queue_replay_capture(CaptureRequest {
+            minutes: ReplayMinutes::One,
+            trim: Some(semaphore_core::model::ReplayTrim {
+                start_seconds: 10,
+                end_seconds: 40,
+            }),
+            destination: ClipDestination::Library,
+            snapshot_id: Some(snapshot.snapshot_id.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        statuses(&server, "LivekitController_captureReplayAsync"),
+        [202]
+    );
+    let finished = || {
+        client
+            .events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                CoreEvent::ReplayClipFinished { job_id, result } => {
+                    Some((job_id.clone(), result.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    until("the clip", || !finished().is_empty()).await;
+    let ended = finished();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].0, job);
+    let ReplayClipResult::Saved { clip } = &ended[0].1 else {
+        panic!("{ended:?}");
+    };
+    assert_eq!(clip.duration_seconds, 30);
+    until("the clip in the library", || {
+        core.clips().clips.iter().any(|c| c.id == clip.clip_id)
+    })
+    .await;
+
+    // Held, then failed: the failure, once.
+    server.hold_clip_jobs(true);
+    client.events.0.lock().unwrap().clear();
+    let job = core
+        .queue_replay_capture(CaptureRequest {
+            minutes: ReplayMinutes::One,
+            trim: None,
+            destination: ClipDestination::Library,
+            snapshot_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(server.finish_clip_jobs(Some("Encoding failed")), 1);
+    until("the failure", || !finished().is_empty()).await;
+    assert_eq!(
+        finished(),
+        [(
+            job,
+            ReplayClipResult::Failed {
+                message: "Encoding failed".into()
+            }
+        )]
     );
 }
