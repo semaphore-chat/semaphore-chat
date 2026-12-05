@@ -177,6 +177,44 @@ OUT=$(notes $VALID --set networkPolicy.enabled=true \
 check "NOTES quiet once allowExternal=false" lacks "$OUT" 'still admit every pod'
 check "NOTES render" has "$OUT" 'Thank you for installing'
 
+# ---------------------------------------------------------------- replay recorder
+expect_ok "recorder off by default" $VALID
+check "recorder off: no recorder objects" lacks "$OUT" 'name: t-semaphore-chat-recorder'
+REC="--set recorder.enabled=true --set replayStorage.enabled=true"
+expect_fail "recorder needs replay storage" 'needs replayStorage.enabled=true' $VALID --set recorder.enabled=true
+expect_fail "recorder needs LiveKit" 'recorder.enabled=true needs LiveKit' \
+  $VALID $REC --set livekit.url= --set livekit.apiKey= --set livekit.apiSecret=
+expect_ok "recorder renders" $VALID $REC --set networkPolicy.enabled=true
+rec=$(echo "$OUT" | doc Deployment -recorder)
+check "recorder: image" has "$rec" 'image: ghcr.io/semaphore-chat/semaphore-chat-recorder:'
+check "recorder: mounts the replay segments volume" has "$rec" 'claimName: t-semaphore-chat-replay-segments'
+check "recorder: writes where the backend reads" has "$rec" 'value: "/app/replay-segments"'
+check "recorder: LiveKit secret from the chart's Secret" has "$rec" 'key: LIVEKIT_API_SECRET'
+check "recorder: no envFrom (JWT secrets stay out)" lacks "$rec" 'envFrom|JWT'
+check "recorder: runs as the backend's user" has "$rec" 'runAsUser: 1001'
+check "recorder: service for metrics" has "$(echo "$OUT" | doc Service -recorder)" 'port: 8090'
+check "recorder: one replica, no PDB" lacks "$(echo "$OUT" | doc PodDisruptionBudget -recorder)" 'kind'
+check "recorder: Redis policy admits it" has "$(echo "$OUT" | doc NetworkPolicy -semaphore-chat-redis-ingress)" 'app.kubernetes.io/component: recorder'
+check "recorder: own policy admits nothing by default" has "$(echo "$OUT" | doc NetworkPolicy -recorder-ingress)" 'ingress: \[\]'
+check "recorder: no egress policy unless asked" lacks "$OUT" 'name: t-semaphore-chat-recorder-egress$'
+expect_fail "recorder egress needs LiveKit peers" 'recorderEgress.livekit' \
+  $VALID $REC --set networkPolicy.enabled=true --set networkPolicy.recorderEgress.enabled=true
+expect_ok "recorder egress policy renders" $VALID $REC --set networkPolicy.enabled=true \
+  --set networkPolicy.recorderEgress.enabled=true --set 'networkPolicy.recorderEgress.livekit[0].ipBlock.cidr=203.0.113.0/24'
+egress=$(echo "$OUT" | doc NetworkPolicy -recorder-egress)
+check "recorder egress: DNS" has "$egress" 'k8s-app: kube-dns'
+check "recorder egress: bundled Redis" has "$egress" 'app.kubernetes.io/name: redis'
+check "recorder egress: LiveKit peers" has "$egress" 'cidr: 203.0.113.0/24'
+check "recorder egress: Egress only" lacks "$egress" '- Ingress'
+expect_ok "recorder with an in-cluster LiveKit URL and 2 replicas" $VALID $REC \
+  --set recorder.livekitUrl=ws://livekit.lk.svc:7880 --set recorder.replicaCount=2
+check "recorder: livekitUrl used" has "$(echo "$OUT" | doc Deployment -recorder)" 'value: "ws://livekit.lk.svc:7880"'
+check "recorder: PDB with 2 replicas" has "$(echo "$OUT" | doc PodDisruptionBudget -recorder)" 'maxUnavailable: 1'
+expect_ok "recorder with secrets.existingSecret" $REC --set secrets.existingSecret=my-secrets \
+  --set livekit.url=wss://lk.chat.test --set livekit.apiKey=APIk3y \
+  --set-string postgresql.auth.password=$PGPASS --set redis.auth.password=$REDISPASS
+check "recorder: reads the existing Secret" has "$(echo "$OUT" | doc Deployment -recorder)" 'name: my-secrets'
+
 # ---------------------------------------------------------------- OPS-7 trusted proxies
 expect_ok "frontend trustedProxies unset (ingress, ClusterIP)" $VALID
 check "trustedProxies unset behind the ingress: private ranges" has "$(echo "$OUT" | doc Deployment -frontend)" 'value: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7"'

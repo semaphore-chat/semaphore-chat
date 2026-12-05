@@ -350,10 +350,111 @@ jobs:
             VITE_API_URL=/api
             VITE_WS_URL=
 
+  # The replay recorder (Go, recorder/). No version file to stamp: the
+  # version goes in through a build arg.
+  build-recorder:
+    name: Build Recorder Image
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+            VERSION="${TAG_NAME#docker-}"
+            VERSION="${VERSION#v}"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Extract metadata for Recorder
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-recorder
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }},enable=${{ steps.version.outputs.version != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }},enable=${{ steps.version.outputs.version != '' }}
+            type=semver,pattern={{major}},value=${{ steps.version.outputs.version }},enable=${{ steps.version.outputs.version != '' }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      # Same gate as the other images: scan before the login and the push.
+      - name: Build Recorder image for scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./recorder
+          file: ./recorder/Dockerfile
+          target: production
+          load: true
+          push: false
+          tags: scan-target-recorder:latest
+          platforms: linux/amd64
+          cache-from: type=gha,scope=recorder-prod
+          build-args: |
+            GITHUB_REPOSITORY=${{ github.repository }}
+            BUILD_DATE=${{ steps.meta.outputs.created }}
+            VERSION=${{ steps.version.outputs.version || github.sha }}
+
+      - name: Scan Recorder image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: scan-target-recorder:latest
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Recorder image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./recorder
+          file: ./recorder/Dockerfile
+          target: production
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          cache-from: type=gha,scope=recorder-prod
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=recorder-prod,mode=max,ignore-error=true' || '' }}
+          build-args: |
+            GITHUB_REPOSITORY=${{ github.repository }}
+            BUILD_DATE=${{ steps.meta.outputs.created }}
+            VERSION=${{ steps.version.outputs.version || github.sha }}
+
   summary:
     name: Build Summary
     runs-on: ubuntu-latest
-    needs: [changes, build-backend, build-frontend]
+    needs: [changes, build-backend, build-frontend, build-recorder]
     if: ${{ always() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
 
     steps:
@@ -374,10 +475,17 @@ jobs:
             echo "❌ Frontend image build failed" >> $GITHUB_STEP_SUMMARY
           fi
 
+          if [ "${{ needs.build-recorder.result }}" == "success" ]; then
+            echo "✅ Recorder image built successfully" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ Recorder image build failed" >> $GITHUB_STEP_SUMMARY
+          fi
+
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Image Tags" >> $GITHUB_STEP_SUMMARY
           echo "- Backend: \`ghcr.io/${{ github.repository }}-backend\`" >> $GITHUB_STEP_SUMMARY
           echo "- Frontend: \`ghcr.io/${{ github.repository }}-frontend\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Recorder: \`ghcr.io/${{ github.repository }}-recorder\`" >> $GITHUB_STEP_SUMMARY
 
           if [ "${{ github.ref_type }}" == "tag" ]; then
             echo "" >> $GITHUB_STEP_SUMMARY

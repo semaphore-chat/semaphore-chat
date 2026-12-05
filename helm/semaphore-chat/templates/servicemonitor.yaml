@@ -16,3 +16,20 @@ spec:
       path: /api/metrics
       interval: {{ .Values.metrics.serviceMonitor.interval | default "30s" }}
 {{- end }}
+{{- if and .Values.metrics.serviceMonitor.enabled .Values.recorder.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-recorder
+  labels:
+    {{- include "semaphore-chat.recorder.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "semaphore-chat.recorder.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval | default "30s" }}
+{{- end }}

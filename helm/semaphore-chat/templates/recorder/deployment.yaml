@@ -1,0 +1,126 @@
+{{- if .Values.recorder.enabled }}
+{{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" (include "semaphore-chat.fullname" .)) }}
+{{- $configName := printf "%s-backend-config" (include "semaphore-chat.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-recorder
+  labels:
+    {{- include "semaphore-chat.recorder.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.recorder.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "semaphore-chat.recorder.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
+        {{- with .Values.recorder.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "semaphore-chat.recorder.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- include "semaphore-chat.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ include "semaphore-chat.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      # A stopping recorder closes its chunks and hands its recordings to
+      # another replica (about 20 s at most)
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        {{- toYaml .Values.recorder.podSecurityContext | nindent 8 }}
+      containers:
+        - name: recorder
+          securityContext:
+            {{- toYaml .Values.recorder.securityContext | nindent 12 }}
+          image: {{ include "semaphore-chat.recorder.image" . }}
+          imagePullPolicy: {{ .Values.recorder.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8090
+              protocol: TCP
+          env:
+            # Only what the recorder uses from the backend's config and
+            # secrets, not all of them (it has no use for the rest)
+            - name: LIVEKIT_URL
+              {{- if .Values.recorder.livekitUrl }}
+              value: {{ .Values.recorder.livekitUrl | quote }}
+              {{- else }}
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: LIVEKIT_URL
+              {{- end }}
+            - name: LIVEKIT_API_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: LIVEKIT_API_KEY
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: LIVEKIT_API_SECRET
+            - name: REDIS_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: REDIS_HOST
+            - name: REDIS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: REDIS_PORT
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
+            - name: RECORDER_OUTPUT_PATH
+              value: {{ .Values.replayStorage.mountPath | quote }}
+            - name: RECORDER_MAX_SESSIONS
+              value: {{ .Values.recorder.maxSessions | quote }}
+            - name: RECORDER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- with .Values.recorder.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.recorder.resources | nindent 12 }}
+          volumeMounts:
+            - name: replay-segments
+              mountPath: {{ .Values.replayStorage.mountPath }}
+      {{- with .Values.recorder.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.recorder.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.recorder.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: replay-segments
+          persistentVolumeClaim:
+            claimName: {{ include "semaphore-chat.fullname" . }}-replay-segments
+{{- end }}

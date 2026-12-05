@@ -65,6 +65,36 @@ app.kubernetes.io/component: backend
 {{- end }}
 
 {{/*
+Recorder labels
+*/}}
+{{- define "semaphore-chat.recorder.labels" -}}
+{{ include "semaphore-chat.labels" . }}
+app.kubernetes.io/component: recorder
+{{- end }}
+
+{{/*
+Recorder selector labels
+*/}}
+{{- define "semaphore-chat.recorder.selectorLabels" -}}
+{{ include "semaphore-chat.selectorLabels" . }}
+app.kubernetes.io/component: recorder
+{{- end }}
+
+{{/*
+Recorder image
+*/}}
+{{- define "semaphore-chat.recorder.image" -}}
+{{- $registry := .Values.global.imageRegistry | default "" }}
+{{- $repository := .Values.recorder.image.repository }}
+{{- $tag := .Values.recorder.image.tag | default .Chart.AppVersion }}
+{{- if $registry }}
+{{- printf "%s/%s:%s" $registry $repository $tag }}
+{{- else }}
+{{- printf "%s:%s" $repository $tag }}
+{{- end }}
+{{- end }}
+
+{{/*
 Frontend labels
 */}}
 {{- define "semaphore-chat.frontend.labels" -}}
@@ -377,6 +407,14 @@ secrets.existingSecret, Bitnami's in redis.auth.existingSecret): nothing to chec
 {{- end -}}
 {{- if and .Values.postgresql.bundled (not .Values.postgresql.auth.password) -}}
 {{- fail "semaphore-chat: postgresql.auth.password is required for the bundled PostgreSQL. Generate one with: openssl rand -hex 24" -}}
+{{- end -}}
+{{- if .Values.recorder.enabled -}}
+{{- if not .Values.replayStorage.enabled -}}
+{{- fail "semaphore-chat: recorder.enabled=true needs replayStorage.enabled=true (the recorder writes into the replay segments volume, which the backend reads)." -}}
+{{- end -}}
+{{- if not .Values.livekit.url -}}
+{{- fail "semaphore-chat: recorder.enabled=true needs LiveKit (livekit.url, livekit.apiKey, livekit.apiSecret)." -}}
+{{- end -}}
 {{- end -}}
 {{- $lk := .Values.livekit -}}
 {{- if or $lk.url $lk.apiKey $lk.apiSecret -}}

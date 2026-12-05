@@ -1,0 +1,3 @@
+bin/
+# End-to-end run outputs (recordings and logs; the logs hold network addresses)
+e2e/out*/

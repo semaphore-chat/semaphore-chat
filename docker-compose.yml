@@ -312,6 +312,34 @@ services:
       redis:
         condition: service_healthy
 
+  # Replay recorder (recorder/, Go): records screen shares for passthrough
+  # replay into the same volume as egress. Opt-in:
+  #   docker compose --profile passthrough up -d --build recorder
+  recorder:
+    build:
+      context: ./recorder
+      target: production
+    profiles: ["passthrough"]
+    # The egress volume's owner (egress-init), so the backend can manage the files
+    user: "1001:0"
+    environment:
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: secret-that-is-at-least-32-characters-long
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      RECORDER_OUTPUT_PATH: /out
+      RECORDER_ID: recorder-dev
+    volumes:
+      - egress-data:/out
+    depends_on:
+      egress-init:
+        condition: service_completed_successfully
+      livekit:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:

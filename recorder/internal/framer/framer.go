@@ -1,0 +1,122 @@
+// Package framer rebuilds media frames from RTP packets: reordered packets
+// are put back in order, and a frame that can't be completed in time is
+// dropped and reported as a loss on the next frame.
+package framer
+
+import (
+	"time"
+
+	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4/pkg/media/samplebuilder"
+)
+
+// Frame is one complete media frame.
+type Frame struct {
+	// RTP timestamp of the frame
+	Timestamp uint32
+	Data      []byte
+	// Packets lost (given up on) just before this frame
+	Lost uint16
+}
+
+// Framer turns one track's RTP packets into frames.
+type Framer struct {
+	sb *samplebuilder.SampleBuilder
+	// The window (in packets) padding positions are kept for: as far back
+	// as the sample builder waits for a packet
+	window int64
+
+	seqStarted bool
+	highest    int64 // the highest unwrapped sequence number seen
+	// Unwrapped sequence numbers of padding-only packets within the window,
+	// ascending, and how many older ones were let go
+	padding    []int64
+	oldPadding int64
+}
+
+// Packets kept waiting for a missing one, by kind. Video at the bitrates
+// of a large screen share is up to about 1000 packets a second.
+const (
+	videoMaxLatePackets = 4000
+	audioMaxLatePackets = 100
+)
+
+// NewVideo returns a framer for VP8 that waits up to maxDelay (of RTP time)
+// for a missing packet, e.g. a NACK retransmission.
+func NewVideo(clockRate uint32, maxDelay time.Duration) *Framer {
+	return &Framer{window: videoMaxLatePackets, sb: samplebuilder.New(videoMaxLatePackets, &codecs.VP8Packet{}, clockRate,
+		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
+// NewAudio returns a framer for Opus (one packet per frame).
+func NewAudio(clockRate uint32, maxDelay time.Duration) *Framer {
+	return &Framer{window: audioMaxLatePackets, sb: samplebuilder.New(audioMaxLatePackets, &codecs.OpusPacket{}, clockRate,
+		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
+// unwrap extends a sequence number to 64 bits around the highest seen.
+func (f *Framer) unwrap(seq uint16) int64 {
+	if !f.seqStarted {
+		f.seqStarted, f.highest = true, int64(seq)
+		return f.highest
+	}
+	ext := f.highest + int64(int16(seq-uint16(f.highest)))
+	f.highest = max(f.highest, ext)
+	return ext
+}
+
+// paddingBefore counts the padding packets older than ext.
+func (f *Framer) paddingBefore(ext int64) int64 {
+	n := f.oldPadding
+	for _, p := range f.padding {
+		if p >= ext {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// Push adds a packet and returns the frames it completes, in order.
+//
+// Padding-only packets (no payload: the SFU's bandwidth probes) are dropped
+// and each media packet's sequence number is shifted down by the number of
+// padding packets older than it, closing the gaps: the sample builder would
+// count padding as lost and drop the frame after it. The shift depends on
+// the packet's own position, so a retransmission of a packet sent before a
+// padding burst lands in its own slot. (A padding packet that arrives after
+// newer media packets were already shifted leaves those one slot off; the
+// SFU sends padding in order between frames, so that is rare.)
+func (f *Framer) Push(p *rtp.Packet) []Frame {
+	ext := f.unwrap(p.SequenceNumber)
+	if len(p.Payload) == 0 {
+		k := len(f.padding)
+		for k > 0 && f.padding[k-1] >= ext {
+			k--
+		}
+		if k == len(f.padding) || f.padding[k] != ext { // not a duplicate
+			f.padding = append(f.padding, 0)
+			copy(f.padding[k+1:], f.padding[k:])
+			f.padding[k] = ext
+		}
+		// Let go of positions older than the window: every packet that
+		// still matters is newer than them
+		for len(f.padding) > 0 && f.padding[0] < f.highest-f.window {
+			f.padding = f.padding[1:]
+			f.oldPadding++
+		}
+		return nil
+	}
+	if shift := f.paddingBefore(ext); shift != 0 {
+		q := *p
+		q.SequenceNumber = uint16(ext - shift)
+		p = &q
+	}
+	f.sb.Push(p)
+	var out []Frame
+	for s := f.sb.Pop(); s != nil; s = f.sb.Pop() {
+		out = append(out, Frame{Timestamp: s.PacketTimestamp, Data: s.Data, Lost: s.PrevDroppedPackets})
+	}
+	return out
+}
