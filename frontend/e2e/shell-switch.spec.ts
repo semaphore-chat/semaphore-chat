@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, Request } from '@playwright/test';
-import { test, expect, TEST_USER, API_BASE, MEMBER_USER, createWorld, openSession, shot, deleteWorlds } from './fixtures';
+import { test, expect, bannerControl, TEST_USER, API_BASE, MEMBER_USER, createWorld, openSession, sendSpans, shot, deleteWorlds } from './fixtures';
 import { NEW_SHELL_REQUEST } from './fixtures/lounge';
 
 test.describe.configure({ mode: 'serial' });
@@ -37,7 +37,10 @@ async function setAccountNewDesign(page: Page, token: string, on: boolean): Prom
 }
 
 // Drop the communities this test's worlds created so the shared `testuser` does not pile them up
-test.afterEach(async ({ request }) => deleteWorlds(request));
+test.afterEach(async ({ request }) => {
+  bannerControl.show = false;
+  await deleteWorlds(request);
+});
 
 test.describe('Shell switch', () => {
   test('with the new design off, nothing changes and nothing of the new shell is fetched', async ({
@@ -47,8 +50,6 @@ test.describe('Shell switch', () => {
     const world = await createWorld(request);
     const { context, page, token } = await openSession(browser, TEST_USER);
     try {
-      // The banner's kit card is the one way the old shell loads kit code: this test is about people who are not offered it.
-      await context.addInitScript(() => localStorage.setItem('semaphore-new-design-banner-dismissed', 'true'));
       await setAccountNewDesign(page, token, false);
       const urls = recordRequests(page);
       await page.goto('/#/');
@@ -150,19 +151,74 @@ test.describe('Shell switch', () => {
 
   test('the banner in the old shell: "Try it" switches at once and saves; "No thanks" stays away after a reload', async ({
     browser,
+    request,
   }, testInfo) => {
     test.setTimeout(120_000);
     const lounge = (page: Page) => page.locator('[data-shell="lounge"]');
     const eventually = { timeout: 30_000 };
+    // Every other spec starts with the banner dismissed; this one is about the banner.
+    bannerControl.show = true;
+    const world = await createWorld(request);
+    // Enough messages in the channel to scroll, for the scroll-to-latest button.
+    const channels = await request.get(`${API_BASE}/channels/community/${world.communityId}`, {
+      headers: { Authorization: `Bearer ${world.ownerToken}` },
+    });
+    const general = ((await channels.json()) as { id: string; type: string }[]).find((c) => c.type === 'TEXT')!;
+    for (let i = 0; i < 40; i++) {
+      await sendSpans(request, general.id, [{ type: 'PLAINTEXT', text: `filler ${i}\n\nline two\n\nline three` }], world.ownerToken);
+    }
     const { context, page, token } = await openSession(browser, MEMBER_USER);
     try {
       await setAccountNewDesign(page, token, false);
       await page.goto('/#/');
       await page.reload();
       await expect(oldShell(page)).toBeAttached();
-      const offer = page.getByText('Try the new design?');
+      const strip = page.getByRole('region', { name: 'New design' });
+      const offer = strip.getByText('Try the new design:');
       await expect(offer).toBeVisible();
       await shot(page, testInfo, '5-new-design-banner');
+
+      // In a channel the strip is in flow: the rail, the channel header and the messages start below it, and it
+      // covers none of the composer, the scroll-to-latest button, the account menu or the members list.
+      await page.goto(`/#/community/${world.communityId}`);
+      const composer = page.getByRole('textbox', { name: /^Message #/ });
+      await expect(composer).toBeVisible();
+      const members = page.getByTestId('member-list');
+      await expect(members).toBeVisible();
+      const messages = page.getByRole('list', { name: 'Messages' });
+      await expect(messages.getByText('filler 39')).toBeVisible();
+      // Scroll up until the scroll-to-latest button shows.
+      const toLatest = page.getByRole('button', { name: 'Scroll to latest messages' });
+      await messages.hover();
+      await expect(async () => {
+        await page.mouse.wheel(0, -2000);
+        await expect(toLatest).toBeVisible({ timeout: 1000 });
+      }).toPass(eventually);
+      const header = page.getByRole('button', { name: 'Search messages' });
+      const accountMenu = page.getByRole('button', { name: 'Account menu' });
+      const dms = page.getByRole('button', { name: /Direct Messages/ }).first();
+      await expect
+        .poll(async () => {
+          const named = { composer, 'scroll-to-latest': toLatest, 'account menu': accountMenu, 'members list': members };
+          const below = { 'channel header': header, messages, rail: dms };
+          const s = await strip.boundingBox();
+          if (!s) return 'no strip';
+          const problems: string[] = [];
+          for (const [name, locator] of Object.entries(named)) {
+            const o = await locator.boundingBox();
+            if (!o) problems.push(`${name}: no box`);
+            else if (s.x < o.x + o.width && o.x < s.x + s.width && s.y < o.y + o.height && o.y < s.y + s.height)
+              problems.push(`covers the ${name}`);
+          }
+          for (const [name, locator] of Object.entries(below)) {
+            const o = await locator.boundingBox();
+            if (!o) problems.push(`${name}: no box`);
+            else if (o.y < s.y + s.height) problems.push(`${name} starts above the strip's bottom`);
+          }
+          return problems.join(', ');
+        }, eventually)
+        .toBe('');
+      await shot(page, testInfo, '5b-new-design-strip-in-a-channel');
 
       await page.getByRole('button', { name: 'No thanks' }).click();
       await expect(offer).toHaveCount(0);
@@ -225,7 +281,7 @@ test.describe('Shell switch', () => {
       await fresh.page.reload();
       await loaded;
       await expect(oldShell(fresh.page)).toBeAttached();
-      await expect(fresh.page.getByText('Try the new design?')).toHaveCount(0);
+      await expect(fresh.page.getByRole('region', { name: 'New design' })).toHaveCount(0);
     } finally {
       await setAccountNewDesign(fresh.page, fresh.token, false).catch(() => {});
       await fresh.context.close();

@@ -1,13 +1,14 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLocation } from 'react-router-dom';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { useThemeSync } from '../../hooks/useThemeSync';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
 import { NewDesignBanner } from '../../components/PWA/NewDesignBanner';
+import { TOAST_PRIORITY, useToastQueue, useTopChromeHeight } from '../../contexts/BottomChromeContext';
 import {
   NEW_DESIGN_BANNER_DISMISSED_KEY,
   resetNewDesignBannerMemory,
@@ -30,7 +31,7 @@ function Sync(): null {
   return null;
 }
 
-const TEXT = /A cleaner, denser look/;
+const TEXT = /a cleaner, denser look/;
 
 function Setting(): React.JSX.Element {
   const { newDesign, setNewDesign } = useTheme();
@@ -74,9 +75,9 @@ afterEach(() => {
 describe('NewDesignBanner', () => {
   it('shows on the web while the setting is off and the offer is not dismissed', async () => {
     renderWithProviders(tree());
-    expect(await screen.findByText('Try the new design?')).toBeInTheDocument();
+    expect(await screen.findByText('Try the new design:')).toBeInTheDocument();
     expect(screen.getByText(TEXT)).toHaveTextContent('You can switch back any time in Settings > Appearance.');
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'New design' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'No thanks' })).toBeInTheDocument();
   });
@@ -202,5 +203,63 @@ describe('NewDesignBanner', () => {
     renderWithProviders(tree(), { routerProps: { initialEntries: ['/?design=lounge'] } });
     await settled();
     expect(screen.queryByText(TEXT)).toBeNull();
+  });
+
+  describe('the strip', () => {
+    function TopChrome(): React.JSX.Element {
+      return <p data-testid="top-chrome">{useTopChromeHeight()}</p>;
+    }
+    function InstallToast(): React.JSX.Element {
+      return <p data-testid="install-turn">{String(useToastQueue('install', TOAST_PRIORITY.INSTALL, true))}</p>;
+    }
+
+    it('is one line across the top of the window: the full text in its title, "Try it" and a × named "No thanks"', async () => {
+      renderWithProviders(tree());
+      const strip = await screen.findByRole('region', { name: 'New design' });
+      await screen.findByText(TEXT);
+      expect(strip.style.position).toBe('fixed');
+      expect(strip.style.height).toBe('40px');
+      expect(
+        await screen.findByTitle('Try the new design: a cleaner, denser look. You can switch back any time in Settings > Appearance.'),
+      ).toHaveTextContent('Try the new design: a cleaner, denser look.');
+      expect(within(strip).getByRole('button', { name: 'Try it' })).toBeInTheDocument();
+      expect(within(strip).getByRole('button', { name: 'No thanks' })).toBeInTheDocument();
+    });
+
+    it('takes room at the top (top chrome the layouts start below) while it shows, and gives it back when dismissed', async () => {
+      const { user } = renderWithProviders(
+        <>
+          {tree()}
+          <TopChrome />
+        </>,
+      );
+      await screen.findByText(TEXT);
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('40');
+      await user.click(screen.getByRole('button', { name: 'No thanks' }));
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('0');
+    });
+
+    it('takes no room while hidden', async () => {
+      renderWithProviders(
+        <>
+          {tree()}
+          <TopChrome />
+        </>,
+        { electronAPI: createFakeElectronAPI() },
+      );
+      await settled();
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('0');
+    });
+
+    it('is not a toast: the install toast keeps its turn while the strip shows', async () => {
+      renderWithProviders(
+        <>
+          {tree()}
+          <InstallToast />
+        </>,
+      );
+      await screen.findByText(TEXT);
+      expect(screen.getByTestId('install-turn')).toHaveTextContent('true');
+    });
   });
 });

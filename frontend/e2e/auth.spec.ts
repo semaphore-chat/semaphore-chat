@@ -4,7 +4,7 @@
  * Tests login, registration, logout, and session persistence flows.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import {
   TEST_USER,
   MEMBER_USER,

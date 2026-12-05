@@ -9,7 +9,7 @@
  * ```
  */
 
-export { test, expect, TEST_USER, TEST_USER_2, API_BASE } from './auth.fixture';
+export { test, expect, TEST_USER, TEST_USER_2, API_BASE, bannerControl } from './auth.fixture';
 export {
   loginViaApi,
   registerViaApi,
