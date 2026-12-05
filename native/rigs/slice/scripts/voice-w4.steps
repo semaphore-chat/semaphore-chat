@@ -44,6 +44,10 @@ wait core route dm/$ID(dm-priya)
 wait core ringing no
 wait core ring stopped
 wait core voice participant $ID(u-priya) within 30
+# Her camera is a Watch tile until pressed (nothing is received before).
+wait core element tile-$ID(u-priya)-camera
+click tile-$ID(u-priya)-camera
+wait core watching 1
 wait core voice frames within 30
 wait core keep-awake on
 wait core cue connected 1
@@ -59,6 +63,9 @@ click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core element call-bar
 wait core surface shown
+# Watched in the call view, so watched here too: stop it, then Watch from the surface.
+wait core watching 1
+click call-stop-watching
 wait core watching 0
 tick 100
 snap 02-live-surface

@@ -33,6 +33,11 @@ wait core voice connected within 30
 # The stage, with its own bar, is what the column shows.
 wait core label "Share screen"
 wait core voice participant demo-peer within 30
+# Nothing is received until Watch, as the web's `autoSubscribe: false`: demo-peer's camera is a
+# Watch tile; pressing it watches it.
+wait core element tile-demo-peer-camera
+click tile-demo-peer-camera
+wait core watching 1
 wait core voice frames within 30
 wait core requests VoicePresenceController_joinPresence >= 1
 wait core requests LivekitController_generateToken >= 1
@@ -156,6 +161,9 @@ wait core channel $ID(cc-general)
 wait core element call-bar
 wait core element call-bar-leave
 wait core surface shown
+# Watched in the call view, so watched here too (one list, as the web's): stop it, then Watch.
+wait core watching 1
+click call-stop-watching
 wait core watching 0
 expect core voice connected
 tick 100

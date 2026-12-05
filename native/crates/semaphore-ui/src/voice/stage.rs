@@ -1,17 +1,20 @@
-//! The call view, on the design system: a grid of rounded tiles with gaps, or one large tile
-//! with a strip when someone shares a screen.
+//! The call view, on the design system: a grid of rounded tiles with gaps, one large tile with a
+//! strip, or one tile alone, as the layout buttons choose (the web's Grid, Sidebar and Spotlight).
+//! Someone else's camera or screen is a "Watch" tile until watched, and only watched pictures are
+//! asked for. A picture can also fill the whole window, until Esc.
 
 use super::bar::voice_bar;
 use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
-    QualityLevel, StageLayout, Tile, TileContent, TileDemand, VoiceController, VoiceStageModel,
-    build_tiles, choose_layout, display_name, grid_columns, initial, tile_hue,
+    QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent, TileDemand,
+    VoiceController, VoiceStageModel, build_tiles, choose_layout, display_name, grid_columns,
+    initial, tile_hue,
 };
 use super::soundboard::SoundboardBar;
 use crate::kit::{
-    Button, ControlSize, Icon, MediaKind, MediaStatus, MediaTile, Surface, SurfaceScope,
-    ToastAnchor, VideoFit, type_text,
+    Button, ControlSize, Icon, IconButton, IconButtonVariant, MediaKind, MediaStatus, MediaTile,
+    Surface, SurfaceScope, ToastAnchor, VideoFit, type_text,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -24,6 +27,7 @@ use semaphore_design::lounge::{
     TEXT_TITLE,
 };
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +53,32 @@ const IDLE_POLL: Duration = Duration::from_millis(100);
 
 /// What a grid slot gives up of its width, in logical pixels.
 const GRID_SLOT_MARGIN: f32 = 0.01;
+
+/// Where a tile is drawn, which decides what a click on it does (the web's `VideoTiles.tsx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// In the grid (or the phone's list, or the solo corner): a click spotlights it.
+    Grid,
+    /// Large in Sidebar: a click spotlights it.
+    Main,
+    /// In Sidebar's strip: a click makes it the large one.
+    Strip,
+    /// Alone in Spotlight: a click goes back to the grid.
+    Alone,
+    /// Filling the window: clicks do nothing; Esc or the button leave.
+    Fill,
+}
+
+impl Place {
+    fn focused(self) -> bool {
+        matches!(self, Place::Main | Place::Alone | Place::Fill)
+    }
+}
+
+/// The volume a screen share's mute button gives back: what it was before the mute, else as sent.
+fn unmuted_volume(before: Option<u32>) -> u32 {
+    before.filter(|percent| *percent > 0).unwrap_or(100)
+}
 
 /// What a tile asks the SFU for as "focused" (the top layer whatever its size): only a screen on
 /// stage. A pinned camera is judged by its size like any other. Pure.
@@ -79,7 +109,15 @@ pub struct VoiceStage {
     model: VoiceStageModel,
     frames: Arc<VideoFrames>,
     controller: Arc<dyn VoiceController>,
-    pinned: Option<String>,
+    /// The layout, the large tile, the picture filling the window and what of yours is hidden: the
+    /// view's own, for the call.
+    view: StageView,
+    /// The tile under the pointer, whose buttons show.
+    hovered: Option<String>,
+    /// A screen share's volume before its mute button muted it, by identity.
+    muted_from: HashMap<String, u32>,
+    /// Takes the focus while a picture fills the window, so Esc is its.
+    fill_focus: FocusHandle,
     soundboard: SoundboardBar,
     /// Filled while tiles prepaint, read at the end of paint.
     visible: Rc<RefCell<Vec<TileDemand>>>,
@@ -127,7 +165,10 @@ impl VoiceStage {
             model,
             frames,
             controller,
-            pinned: None,
+            view: StageView::default(),
+            hovered: None,
+            muted_from: HashMap::new(),
+            fill_focus: cx.focus_handle(),
             soundboard: SoundboardBar::default(),
             visible: Rc::default(),
             demands,
@@ -136,6 +177,14 @@ impl VoiceStage {
     }
 
     pub fn set_model(&mut self, model: VoiceStageModel, cx: &mut Context<Self>) {
+        // Leaving the call forgets the view, as the web's `SetDisconnected`: the next call starts
+        // on the grid with nothing hidden.
+        if model.voice.status == VoiceStatus::Disconnected
+            && self.model.voice.status != VoiceStatus::Disconnected
+        {
+            self.view = StageView::default();
+            self.muted_from.clear();
+        }
         if self.model != model {
             self.model = model;
             cx.notify();
@@ -160,10 +209,77 @@ impl VoiceStage {
         &self.frames
     }
 
-    /// Sets the tile shown large, as a click on one does.
-    pub fn set_pinned(&mut self, key: Option<String>, cx: &mut Context<Self>) {
-        self.pinned = key;
+    /// The layout and the rest of the view's own state, for stories and tests.
+    pub fn set_view(&mut self, view: StageView, cx: &mut Context<Self>) {
+        self.view = view;
         cx.notify();
+    }
+
+    /// The tile under the pointer, for stories (rig-shot never hovers).
+    pub fn set_hovered(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        self.hovered = key;
+        cx.notify();
+    }
+
+    pub fn view(&self) -> &StageView {
+        &self.view
+    }
+
+    fn update_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut StageView)) {
+        change(&mut self.view);
+        cx.notify();
+    }
+
+    /// A press on a tile, where it is drawn: Watch (or Show) on a placeholder, otherwise the
+    /// web's spotlight or pin.
+    fn press(&mut self, tile: &Tile, place: Place, cx: &mut Context<Self>) {
+        if !tile.is_shown() {
+            if tile.participant.is_self {
+                match tile.stream() {
+                    Some(StreamKind::Camera) => self.view.hide_camera = false,
+                    Some(StreamKind::Screen) => self.view.hide_screen = false,
+                    None => {}
+                }
+            } else if let Some(watch) = tile.watch() {
+                self.controller.set_watching(watch, true);
+                // Watched from the strip: it goes large (`handleWatchAndPin`).
+                if place == Place::Strip {
+                    self.view.pin(&tile.key);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        match place {
+            Place::Grid | Place::Main | Place::Alone => self.view.toggle_spotlight(&tile.key),
+            Place::Strip => self.view.toggle_pin(&tile.key),
+            Place::Fill => return,
+        }
+        cx.notify();
+    }
+
+    fn enter_fill(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.view.fill = Some(key);
+        window.focus(&self.fill_focus, cx);
+        cx.notify();
+    }
+
+    fn leave_fill(&mut self, cx: &mut Context<Self>) {
+        self.view.fill = None;
+        cx.notify();
+    }
+
+    /// The screen-share tile's speaker: mute, or back to the volume before.
+    fn toggle_share_audio(&mut self, identity: &str, percent: u32) {
+        if percent > 0 {
+            self.muted_from.insert(identity.to_owned(), percent);
+            self.controller
+                .set_screen_share_volume(identity.to_owned(), 0);
+        } else {
+            let back = unmuted_volume(self.muted_from.remove(identity));
+            self.controller
+                .set_screen_share_volume(identity.to_owned(), back);
+        }
     }
 
     fn has_video(&self) -> bool {
@@ -191,19 +307,25 @@ impl VoiceStage {
     fn tile(
         &self,
         tile: &Tile,
-        focused: bool,
+        place: Place,
         _narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let speaking = tile.participant.speaking && !tile.is_screen();
+        let focused = place.focused();
+        let placeholder = !tile.is_shown();
+        let speaking = tile.participant.speaking && !tile.is_screen() && !placeholder;
         // Only a screen on stage wants the top layer: a pinned camera is still a camera.
         let demand_focused = demand_focused(focused, tile.is_screen());
         let sem = cx.sem().clone();
         let key = tile.key.clone();
         let kind = match tile.content {
             TileContent::Avatar => MediaKind::Avatar,
-            TileContent::Camera(_) => MediaKind::Camera,
-            TileContent::Screen(_) => MediaKind::Screen,
+            TileContent::Camera(_) | TileContent::Placeholder(StreamKind::Camera) => {
+                MediaKind::Camera
+            }
+            TileContent::Screen(_) | TileContent::Placeholder(StreamKind::Screen) => {
+                MediaKind::Screen
+            }
         };
         let mut media = MediaTile::new(
             SharedString::from(format!("tile-{key}-media")),
@@ -258,7 +380,9 @@ impl VoiceStage {
         let quality = self.quality_of(tile);
         let controller = self.controller.clone();
         let identity = tile.participant.identity.clone();
-        let click_key = key.clone();
+        let pressed = tile.clone();
+        let hover_key = key.clone();
+        let buttons = self.tile_buttons(tile, place, cx);
         let mut card = div()
             .id(SharedString::from(format!("tile-{key}")))
             .test_support()
@@ -269,30 +393,154 @@ impl VoiceStage {
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let next =
-                    (this.pinned.as_deref() != Some(click_key.as_str())).then(|| click_key.clone());
-                this.set_pinned(next, cx);
+            .cursor(if place == Place::Fill {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::PointingHand
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.press(&pressed, place, cx)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let now = hovered.then(|| hover_key.clone());
+                if *hovered || this.hovered.as_ref() == Some(&hover_key) {
+                    this.hovered = now;
+                    cx.notify();
+                }
             }))
             .on_mouse_down(MouseButton::Right, move |event, _, cx| {
                 cx.stop_propagation();
                 controller.open_participant_menu(identity.clone(), event.position);
             })
             .child(media);
-        if quality.is_trouble() {
+        let trouble = quality.is_trouble().then(|| {
+            div()
+                .p(px(SPACE_XS))
+                .rounded(px(RADIUS_SM))
+                .bg(sem.role.surface)
+                .child(quality_bars(quality, &sem))
+        });
+        let watch_mark = placeholder.then(|| {
+            div()
+                .p(px(SPACE_XS))
+                .rounded(px(RADIUS_SM))
+                .bg(sem.role.surface)
+                .child(
+                    Icon::new(LoungeIcon::Eye)
+                        .size(ICON_MD)
+                        .color(sem.role.text_secondary),
+                )
+        });
+        if trouble.is_some() || watch_mark.is_some() || buttons.is_some() {
             card = card.child(
                 div()
                     .absolute()
                     .top(px(SPACE_SM))
                     .left(px(SPACE_SM))
-                    .p(px(SPACE_XS))
-                    .rounded(px(RADIUS_SM))
-                    .bg(sem.role.surface)
-                    .child(quality_bars(quality, &sem)),
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .children(watch_mark)
+                    .children(trouble)
+                    .children(buttons),
             );
         }
         card
+    }
+
+    /// The buttons on a tile while the pointer is over it, or while it is alone (the web's
+    /// `isHovered || isSpotlighted`): Stop watching (Hide, on your own), the screen share's
+    /// speaker, and Fill (or its way out).
+    fn tile_buttons(&self, tile: &Tile, place: Place, cx: &mut Context<Self>) -> Option<Div> {
+        let shown = matches!(place, Place::Alone | Place::Fill)
+            || self.hovered.as_deref() == Some(tile.key.as_str());
+        if !shown || !tile.is_shown() {
+            return None;
+        }
+        let stream = tile.stream()?;
+        let key = tile.key.clone();
+        let entity = cx.entity().downgrade();
+        let mut row = div().flex().items_center().gap(px(SPACE_XS));
+        let ghost = |id: String, icon: LoungeIcon, label: &str| {
+            IconButton::new(SharedString::from(id), icon, label.to_owned())
+                .small()
+                .variant(IconButtonVariant::Soft)
+        };
+        if place != Place::Fill {
+            let (label, icon) = if tile.participant.is_self {
+                ("Hide", LoungeIcon::EyeOff)
+            } else {
+                ("Stop watching", LoungeIcon::EyeOff)
+            };
+            let watch = tile.watch();
+            let is_self = tile.participant.is_self;
+            let controller = self.controller.clone();
+            let stage = entity.clone();
+            row = row.child(ghost(format!("tile-{key}-unwatch"), icon, label).on_click(
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    if is_self {
+                        stage
+                            .update(cx, |stage, cx| {
+                                stage.update_view(cx, |view| match stream {
+                                    StreamKind::Camera => view.hide_camera = true,
+                                    StreamKind::Screen => view.hide_screen = true,
+                                })
+                            })
+                            .ok();
+                    } else if let Some(watch) = watch.clone() {
+                        controller.set_watching(watch, false);
+                    }
+                },
+            ));
+        }
+        if stream == StreamKind::Screen
+            && !tile.participant.is_self
+            && tile.participant.screen_share_audio
+        {
+            let percent = tile.participant.screen_share_volume_percent;
+            let (label, icon) = if percent == 0 {
+                ("Unmute screen share", LoungeIcon::VolumeX)
+            } else {
+                ("Mute screen share", LoungeIcon::Volume2)
+            };
+            let identity = tile.participant.identity.clone();
+            let stage = entity.clone();
+            row = row.child(ghost(format!("tile-{key}-volume"), icon, label).on_click(
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    stage
+                        .update(cx, |stage, _| stage.toggle_share_audio(&identity, percent))
+                        .ok();
+                },
+            ));
+        }
+        let (label, icon, id) = if place == Place::Fill {
+            (
+                "Exit full window",
+                LoungeIcon::X,
+                "voice-fill-exit".to_owned(),
+            )
+        } else {
+            (
+                "Fill window",
+                LoungeIcon::Maximize,
+                format!("tile-{key}-fill"),
+            )
+        };
+        let stage = entity;
+        row = row.child(ghost(id, icon, label).on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let key = key.clone();
+            stage
+                .update(cx, |stage, cx| {
+                    if place == Place::Fill {
+                        stage.leave_fill(cx);
+                    } else {
+                        stage.enter_fill(key, window, cx);
+                    }
+                })
+                .ok();
+        }));
+        Some(row)
     }
 
     fn grid(
@@ -308,7 +556,7 @@ impl VoiceStage {
         let max_width = capped.then_some(GRID_TILE_MAX_WIDTH);
         let cards: Vec<AnyElement> = tiles
             .iter()
-            .map(|tile| self.tile(tile, false, narrow, cx).into_any_element())
+            .map(|tile| self.tile(tile, Place::Grid, narrow, cx).into_any_element())
             .collect();
         // The web's grid is a size container too: every tile takes the biggest 16:9 slot that fits
         // the room, so a short, wide stage shrinks its tiles instead of scrolling.
@@ -361,13 +609,14 @@ impl VoiceStage {
             .flex_wrap()
             .content_start();
         for tile in tiles {
-            grid = grid.child(if tile.track_sid().is_some() {
+            // A stream, watched or not, spans the row: an unwatched one is its Watch tile.
+            grid = grid.child(if tile.stream().is_some() {
                 div()
                     .w_full()
                     .aspect_ratio(TILE_RATIO)
                     .flex_shrink_0()
                     .p(px(COMPACT_GAP / 2.))
-                    .child(self.tile(tile, false, true, cx))
+                    .child(self.tile(tile, Place::Grid, true, cx))
                     .into_any_element()
             } else {
                 div()
@@ -382,7 +631,7 @@ impl VoiceStage {
         grid
     }
 
-    fn stage(
+    fn sidebar(
         &self,
         tiles: &[Tile],
         main: &str,
@@ -435,29 +684,12 @@ impl VoiceStage {
                     .items_center()
                     .justify_center()
             };
-            strip = strip.child(slot.child(self.tile(tile, false, narrow, cx)));
+            strip = strip.child(slot.child(self.tile(tile, Place::Strip, narrow, cx)));
         }
         let main_tile = focused
             .first()
-            .map(|tile| self.tile(tile, true, narrow, cx).into_any_element());
-        // The web's stage is a size container: the focused picture takes the biggest 16:9 box
-        // that fits either way. GPUI has no container queries, so the wrapper measures it.
-        let main = container_query(move |room, _, _| {
-            let width = (f32::from(room.width) - 2. * SPACE_XS)
-                .min(((f32::from(room.height) - 2. * SPACE_XS) * TILE_RATIO).max(0.))
-                .max(0.);
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(width))
-                        .h(px(width / TILE_RATIO))
-                        .children(main_tile),
-                )
-        });
+            .map(|tile| self.tile(tile, Place::Main, narrow, cx).into_any_element());
+        let main = biggest_box(main_tile);
         let mut stage = div()
             .size_full()
             .flex()
@@ -479,6 +711,131 @@ impl VoiceStage {
             stage = stage.child(strip);
         }
         stage
+    }
+
+    /// One tile alone, as large as the room allows.
+    fn spotlight(
+        &self,
+        tile: Option<&Tile>,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tile = tile.map(|tile| self.tile(tile, Place::Alone, narrow, cx).into_any_element());
+        div()
+            .id("voice-spotlight")
+            .size_full()
+            .p(px(SPACE_XS))
+            .child(biggest_box(tile))
+    }
+
+    /// The picture filling the whole window, over everything, until Esc or its button.
+    fn fill(&self, tile: &Tile, viewport: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let sem = cx.sem().clone();
+        let tile = self.tile(tile, Place::Fill, false, cx).into_any_element();
+        let layer = div()
+            .id("voice-fill")
+            .test_support()
+            .track_focus(&self.fill_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.leave_fill(cx);
+                }
+            }))
+            .occlude()
+            .w(viewport.width)
+            .h(viewport.height)
+            .bg(sem.role.surface)
+            .p(px(SPACE_SM))
+            .child(biggest_box(Some(tile)));
+        deferred(
+            anchored()
+                .position(point(px(0.), px(0.)))
+                .child(SurfaceScope::new(Surface::Surface, layer)),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    /// The row over the tiles: the layout buttons (not on a phone, as the web), and the way to
+    /// collapse your own screen's preview or bring it back.
+    fn toolbar(
+        &self,
+        layouts: bool,
+        own_screen: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !layouts && !own_screen {
+            return None;
+        }
+        let entity = cx.entity().downgrade();
+        let mut row = div()
+            .id("voice-toolbar")
+            .flex()
+            .flex_shrink_0()
+            .justify_end()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .px(px(SPACE_SM))
+            .pt(px(SPACE_SM));
+        if own_screen {
+            let hidden = self.view.hide_screen;
+            let (label, icon) = if hidden {
+                ("Show your screen preview", LoungeIcon::Eye)
+            } else {
+                ("Hide your screen preview", LoungeIcon::EyeOff)
+            };
+            let stage = entity.clone();
+            row = row.child(
+                IconButton::new("voice-self-share-hide", icon, label)
+                    .small()
+                    .selected(hidden)
+                    .on_click(move |_, _, cx| {
+                        stage
+                            .update(cx, |stage, cx| {
+                                stage.update_view(cx, |view| view.hide_screen = !hidden)
+                            })
+                            .ok();
+                    }),
+            );
+        }
+        if layouts {
+            for (mode, id, icon, label) in [
+                (
+                    StageMode::Grid,
+                    "voice-layout-grid",
+                    LoungeIcon::LayoutGrid,
+                    "Grid layout",
+                ),
+                (
+                    StageMode::Sidebar,
+                    "voice-layout-sidebar",
+                    LoungeIcon::LayoutDashboard,
+                    "Sidebar layout",
+                ),
+                (
+                    StageMode::Spotlight,
+                    "voice-layout-spotlight",
+                    LoungeIcon::Monitor,
+                    "Spotlight layout",
+                ),
+            ] {
+                let stage = entity.clone();
+                row = row.child(
+                    IconButton::new(id, icon, label)
+                        .small()
+                        .selected(self.view.mode == mode)
+                        .on_click(move |_, _, cx| {
+                            stage
+                                .update(cx, |stage, cx| {
+                                    stage.update_view(cx, |view| view.set_mode(mode))
+                                })
+                                .ok();
+                        }),
+                );
+            }
+        }
+        Some(row)
     }
 
     fn solo(&self, tile: Option<&Tile>, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -534,7 +891,7 @@ impl VoiceStage {
                     .right(px(inset))
                     .bottom(px(inset))
                     .w(px(w))
-                    .child(self.tile(tile, false, true, cx))
+                    .child(self.tile(tile, Place::Grid, true, cx))
             }))
     }
 
@@ -637,6 +994,22 @@ impl VoiceStage {
     }
 }
 
+/// The web's stage is a size container: the focused picture takes the biggest 16:9 box that fits
+/// either way. GPUI has no container queries, so the wrapper measures it.
+fn biggest_box(tile: Option<AnyElement>) -> impl IntoElement {
+    container_query(move |room, _, _| {
+        let width = (f32::from(room.width) - 2. * SPACE_XS)
+            .min(((f32::from(room.height) - 2. * SPACE_XS) * TILE_RATIO).max(0.))
+            .max(0.);
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(px(width)).h(px(width / TILE_RATIO)).children(tile))
+    })
+}
+
 fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
     let tint = hsla(tile_hue(&tile.participant.identity) / 360., 0.65, 0.45, 1.0);
     let speaking = tile.participant.speaking;
@@ -729,6 +1102,17 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
 }
 
 fn tile_label(tile: &Tile) -> String {
+    if let TileContent::Placeholder(kind) = tile.content {
+        let what = match kind {
+            StreamKind::Camera => "camera",
+            StreamKind::Screen => "screen share",
+        };
+        return if tile.participant.is_self {
+            format!("Show your {what}")
+        } else {
+            format!("Watch {} {what}", display_name(&tile.participant))
+        };
+    }
     let mut name = display_name(&tile.participant).to_owned();
     if tile.participant.is_self {
         name.push_str(" (You)");
@@ -835,7 +1219,7 @@ impl Render for VoiceStage {
         let viewport = window.viewport_size();
         let narrow = f32::from(viewport.width) < NARROW_WIDTH;
         let portrait = viewport.height > viewport.width;
-        let mut tiles = build_tiles(&self.model.voice);
+        let mut tiles = build_tiles(&self.model.voice, &self.model.watched, &self.view);
         // Our own screen is the small preview tile, not part of the grid or stage, as the web
         // keeps the local share out of everyone else's stage.
         let own_screen = tiles
@@ -845,20 +1229,37 @@ impl Render for VoiceStage {
         if own_screen.is_some() {
             tiles.retain(|tile| !(tile.participant.is_self && tile.is_screen()));
         }
-        let layout = choose_layout(&tiles, self.pinned.as_deref());
+        let layout = choose_layout(&tiles, &self.view);
+        let filling = self.view.fill.as_deref().and_then(|key| {
+            tiles
+                .iter()
+                .find(|tile| tile.key == key && tile.track_sid().is_some())
+        });
+        let fill = filling.map(|tile| self.fill(tile, viewport, cx));
+        let toolbar = self.toolbar(
+            !narrow && !matches!(layout, StageLayout::Empty | StageLayout::Solo),
+            own_screen.is_some(),
+            cx,
+        );
         let body = match layout {
+            // The picture filling the window is drawn there alone, not twice.
+            _ if fill.is_some() => div().into_any_element(),
             StageLayout::Empty => self.empty(&sem).into_any_element(),
             StageLayout::Solo => self.solo(tiles.first(), narrow, cx).into_any_element(),
             StageLayout::Grid if narrow && tiles.len() > PHONE_COMPACT_THRESHOLD => self
                 .compact_grid(&tiles, f32::from(viewport.width) - 8., cx)
                 .into_any_element(),
             StageLayout::Grid => self.grid(&tiles, narrow, portrait, cx).into_any_element(),
-            StageLayout::Stage { main } => self
-                .stage(&tiles, &main, narrow, portrait, cx)
+            StageLayout::Sidebar { main } => self
+                .sidebar(&tiles, &main, narrow, portrait, cx)
+                .into_any_element(),
+            StageLayout::Spotlight { main } => self
+                .spotlight(tiles.iter().find(|tile| tile.key == main), narrow, cx)
                 .into_any_element(),
         };
         let preview = own_screen
             .as_ref()
+            .filter(|_| !self.view.hide_screen)
             .map(|tile| self.self_share_preview(tile, narrow, &sem));
         let visible = self.visible.clone();
         let demands = self.demands.clone();
@@ -873,6 +1274,7 @@ impl Render for VoiceStage {
             .flex()
             .flex_col()
             .bg(sem.role.surface)
+            .children(toolbar)
             .child(
                 // Toasts sit at the foot of the tiles, above the bar (its Capture and Leave).
                 div()
@@ -884,6 +1286,7 @@ impl Render for VoiceStage {
                     .children(preview)
                     .child(ToastAnchor::new()),
             )
+            .children(fill)
             .children(in_call.then(|| {
                 voice_bar(
                     &self.model,

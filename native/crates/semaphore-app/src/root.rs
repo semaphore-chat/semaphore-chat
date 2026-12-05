@@ -541,6 +541,7 @@ impl AppRoot {
             local_quality,
             ptt,
             always_show_overlays: false,
+            watched: self.watched_streams(),
         }
     }
 
@@ -1519,6 +1520,10 @@ impl AppRoot {
             }
             VoiceRequest::OpenMore => self.more_open = true,
             VoiceRequest::OpenCallView => self.open_call_view(cx),
+            VoiceRequest::Watching { watch, on } => self.set_watching(watch, on, cx),
+            VoiceRequest::ScreenShareVolume { identity, percent } => {
+                self.set_screen_share_volume(identity, percent)
+            }
             VoiceRequest::OpenShareDialog(kind) => {
                 let saved = self.settings.get().voice.screen_share;
                 let audio_supported = self

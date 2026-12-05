@@ -8,13 +8,13 @@
 
 use super::VideoPath;
 use super::frames::VideoFrames;
-use super::model::{TileDemand, VoiceController, VoiceStageModel};
+use super::model::{StageMode, StreamKind, TileDemand, VoiceController, VoiceStageModel, Watch};
 use super::stage::VoiceStage;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, IntoElement, Nv12Frame,
-    ParentElement as _, Point, Render, Styled as _, TestAppContext, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, Nv12Frame,
+    ParentElement as _, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    WindowBounds, WindowOptions, div, px, size,
 };
 use semaphore_core::model::{ParticipantView, VideoTrackView, VoiceStatus};
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ use std::time::Duration;
 const SHARE: &str = "TR_share";
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Vec<TileDemand>>>);
+struct Recorder(Mutex<Vec<Vec<TileDemand>>>, Mutex<Vec<(Watch, bool)>>);
 
 impl Recorder {
     fn last(&self) -> Option<Vec<TileDemand>> {
@@ -41,6 +41,9 @@ impl VoiceController for Recorder {
     fn leave(&self) {}
     fn set_video_demands(&self, demands: Vec<TileDemand>) {
         self.0.lock().unwrap().push(demands);
+    }
+    fn set_watching(&self, watch: Watch, on: bool) {
+        self.1.lock().unwrap().push((watch, on));
     }
 }
 
@@ -91,10 +94,15 @@ fn sharing() -> VoiceStageModel {
         screen_share_volume_percent: 100,
         ..Default::default()
     }];
+    model.watched.insert(Watch::new("pri", StreamKind::Screen));
     model
 }
 
 fn open(cx: &mut TestAppContext) -> Open {
+    open_with(cx, sharing())
+}
+
+fn open_with(cx: &mut TestAppContext, model: VoiceStageModel) -> Open {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::init(cx);
@@ -113,8 +121,7 @@ fn open(cx: &mut TestAppContext) -> Open {
         let mut made = None;
         let handle = gpui_kit::open_window(options, cx, |window, cx| {
             let frames = VideoFrames::with_path(window, VideoPath::RgbaFallback);
-            let stage =
-                cx.new(|cx| VoiceStage::new(sharing(), frames.clone(), controller, window, cx));
+            let stage = cx.new(|cx| VoiceStage::new(model, frames.clone(), controller, window, cx));
             let host = cx.new(|_| Host { stage, shown: true });
             made = Some((host.clone(), frames));
             host
@@ -271,4 +278,101 @@ fn watch_reads_the_window(cx: &mut TestAppContext) {
     cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
     cx.run_until_parked();
     assert_eq!(watch(cx, true), Some(Vec::new()));
+}
+
+fn click(cx: &mut TestAppContext, open: &Open, id: &'static str) {
+    let at = cx
+        .update_window(open.window, |_, window, _| {
+            window.find(id).bounds().center()
+        })
+        .expect("window");
+    let mut vcx = VisualTestContext::from_window(open.window, cx);
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    draw(cx, open.window);
+}
+
+fn stage_of(open: &Open, cx: &mut TestAppContext) -> Entity<VoiceStage> {
+    cx.update(|cx| open.host.read(cx).stage.clone())
+}
+
+/// The web's `autoSubscribe: false`: a share nobody watched is a Watch tile, never asked for;
+/// pressing it asks the app to watch it.
+#[gpui_kit::test]
+fn an_unwatched_share_is_never_asked_for_and_pressing_it_watches(cx: &mut TestAppContext) {
+    let mut model = sharing();
+    model.watched.clear();
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    frame_arrives(&open.frames);
+    tick(cx, open.window);
+    assert!(
+        open.recorder.all().iter().all(|d| !asks_for_the_share(d)),
+        "nothing asked for: {:?}",
+        open.recorder.all()
+    );
+    click(cx, &open, "tile-pri-screen");
+    assert_eq!(
+        open.recorder.1.lock().unwrap().clone(),
+        [(Watch::new("pri", StreamKind::Screen), true)]
+    );
+}
+
+/// A watched share stays on the grid (a share forces no layout); a click spotlights it, another
+/// goes back to the grid.
+#[gpui_kit::test]
+fn a_click_spotlights_and_a_second_goes_back_to_the_grid(cx: &mut TestAppContext) {
+    let open = open(cx);
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    assert_eq!(cx.update(|cx| stage.read(cx).view().mode), StageMode::Grid);
+    click(cx, &open, "tile-pri-screen");
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().mode),
+        StageMode::Spotlight
+    );
+    click(cx, &open, "tile-pri-screen");
+    assert_eq!(cx.update(|cx| stage.read(cx).view().mode), StageMode::Grid);
+}
+
+/// Stop watching on the tile asks the app to stop; Fill covers the window and Esc leaves it.
+#[gpui_kit::test]
+fn stop_watching_and_fill_then_escape(cx: &mut TestAppContext) {
+    let open = open(cx);
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("pri-screen".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    click(cx, &open, "tile-pri-screen-unwatch");
+    assert_eq!(
+        open.recorder.1.lock().unwrap().clone(),
+        [(Watch::new("pri", StreamKind::Screen), false)]
+    );
+    assert_eq!(
+        {
+            let stage = stage_of(&open, cx);
+            cx.update(|cx| stage.read(cx).view().mode)
+        },
+        StageMode::Grid,
+        "the button's click isn't the tile's"
+    );
+    click(cx, &open, "tile-pri-screen-fill");
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().fill.clone()),
+        Some("pri-screen".into())
+    );
+    let bounds = cx
+        .update_window(open.window, |_, window, _| {
+            window.find("voice-fill").bounds()
+        })
+        .expect("window");
+    assert_eq!(bounds.size, size(px(1000.), px(700.)), "the whole window");
+    let mut vcx = VisualTestContext::from_window(open.window, cx);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(cx.update(|cx| stage.read(cx).view().fill.clone()), None);
 }
