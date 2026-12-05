@@ -1,8 +1,10 @@
 # WP: the voice pre-join in the real app, against semaphore-fake-server minting real tokens for
-# lk-stack's LiveKit (run by `slice-e2e.sh --voice`). Choosing a voice channel shows who's here
-# and the joins instead of joining; Join muted joins muted; another user's join shows in the list
-# before we join (`voice_join_as`, a second client's presence); a voice channel chosen while in a
-# call says joining moves you, and moving works; a timed-out member joins listen-only.
+# lk-stack's LiveKit (run by `slice-e2e.sh --voice`). Navigating to a voice channel shows who's
+# here and the joins instead of joining (a press on its sidebar row joins; voice.steps covers
+# that); Join muted joins muted; another user's join shows in the list before we join
+# (`voice_join_as`, a second client's presence); a voice channel navigated to while in a call says
+# joining moves you, and moving works; a sidebar row press while in a call moves it straight away;
+# a timed-out member joins listen-only.
 # Snaps named *-live-* carry a live call and aren't compared; 01-prejoin and 04-left are.
 
 app 1280 800
@@ -19,8 +21,9 @@ wait core session signed-in
 wait core channel $ID(cc-general)
 wait core connection connected
 
-# 1. Squad Up chosen from the sidebar: its pre-join, with who's here, and no join.
-click channel-$ID(vc-squad)
+# 1. Squad Up navigated to (a link, not the sidebar row, which joins): its pre-join, with who's
+# here, and no join.
+navigate /community/$ID(c-couch)/channel/$ID(vc-squad)
 wait core element voice-prejoin
 wait core w9v prejoin users 2
 wait core w9v prejoin user "dropbear"
@@ -49,8 +52,8 @@ wait core requests VoicePresenceController_joinPresence >= 1
 tick 100
 snap 02-live-joined-muted
 
-# 3. AFK chosen while in Squad Up: "joining moves you here"; Join moves the call.
-click channel-$ID(vc-afk)
+# 3. AFK navigated to while in Squad Up: "joining moves you here"; Join moves the call.
+navigate /community/$ID(c-couch)/channel/$ID(vc-afk)
 wait core element voice-prejoin-elsewhere
 wait core w9v prejoin user "kwam3"
 # The call bar in the frame's call slot shows the call, with demo-peer's camera offered above it.
@@ -65,6 +68,16 @@ wait core voice connected within 30
 wait core w9v prejoin gone
 wait core requests VoicePresenceController_leavePresence >= 1
 expect core w9v join-failed gone
+# 3b. Squad Up's sidebar row while in AFK: the press moves the call there, no pre-join.
+click channel-$ID(vc-squad)
+wait core voice room channel $ID(vc-squad) within 30
+wait core voice connected within 30
+expect core no-element voice-prejoin-elsewhere
+wait core requests VoicePresenceController_leavePresence >= 2
+# Back to AFK for the leave below (the row again: the call moves back).
+click channel-$ID(vc-afk)
+wait core voice room channel $ID(vc-afk) within 30
+wait core voice connected within 30
 click voice-leave
 wait core voice disconnected
 # Left: the channel's pre-join again, without us.
@@ -78,6 +91,8 @@ server moderate_as "{\"moderatorId\": \"$ID(u-marcus)\", \"action\": \"timeout\"
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 click auth-username

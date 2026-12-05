@@ -113,7 +113,7 @@ fn people(names: &[(&str, &str)]) -> Vec<RoomPerson> {
         .map(|(id, name)| RoomPerson {
             id: (*id).into(),
             name: (*name).into(),
-            file: None,
+            ..RoomPerson::default()
         })
         .collect()
 }
@@ -395,18 +395,29 @@ fn a_members_line_is_their_status_then_their_room() {
 
 #[test]
 fn the_sheets_foot_has_notifications_at_every_width_and_the_account_on_a_phone() {
-    assert_eq!(foot_rows(false, false), [FootRow::Notifications]);
+    assert_eq!(foot_rows(false, false, true), [FootRow::Notifications]);
     assert_eq!(
-        foot_rows(true, false),
+        foot_rows(true, false, true),
         [FootRow::Create, FootRow::Notifications]
     );
     assert_eq!(
-        foot_rows(true, true),
+        foot_rows(true, true, false),
         [
             FootRow::Create,
             FootRow::Notifications,
             FootRow::Settings,
             FootRow::Profile,
+            FootRow::SignOut
+        ]
+    );
+    // Admin only for someone allowed in: the phone has no account menu to hold it.
+    assert_eq!(
+        foot_rows(false, true, true),
+        [
+            FootRow::Notifications,
+            FootRow::Settings,
+            FootRow::Profile,
+            FootRow::Admin,
             FootRow::SignOut
         ]
     );
@@ -631,14 +642,24 @@ fn left_island(log: &Log) -> CommunityLeft {
     let channels = ChannelSection::new(items(), Face::Ready)
         .selected(Some("ch-general".into()))
         .on_channel(move |id, _, _| on_channel.borrow_mut().push(id.to_owned()));
-    let (join, leave, open) = (logs(log, "join"), logs(log, "leave"), logs(log, "open"));
-    let squad = VoiceRoomCard::new("vc-squad", "Squad Up", Vec::new())
-        .on_join(move |window, cx| join(window, cx))
-        .on_open(move |window, cx| open(window, cx));
+    let (join, open, open_here) = (logs(log, "join"), logs(log, "open"), logs(log, "open-here"));
+    let squad = VoiceRoomCard::new(
+        "vc-squad",
+        "Squad Up",
+        people(&[("u-pri", "pri"), ("u-kwam3", "kwam3")]),
+    )
+    .on_join(move |window, cx| join(window, cx))
+    .on_open(move |window, cx| open(window, cx));
+    // Still connecting: the row shows a spinner, and a press still opens the room.
     let here = VoiceRoomCard::new("vc-afk", "AFK", Vec::new())
         .you_are_here(true)
-        .on_leave(move |window, cx| leave(window, cx));
-    let closed = VoiceRoomCard::new("vc-mods", "Mods", Vec::new()).can_join(false);
+        .joining(true)
+        .on_open(move |window, cx| open_here(window, cx));
+    let (closed_join, closed_open) = (logs(log, "closed-join"), logs(log, "closed-open"));
+    let closed = VoiceRoomCard::new("vc-mods", "Mods", Vec::new())
+        .can_join(false)
+        .on_join(move |window, cx| closed_join(window, cx))
+        .on_open(move |window, cx| closed_open(window, cx));
     CommunityLeft::new(header, channels).rooms(vec![squad, here, closed])
 }
 
@@ -648,20 +669,32 @@ fn the_left_island_reports_channels_rooms_and_the_menu(cx: &mut TestAppContext) 
         left_island(log).into_any_element()
     });
     rig.click(cx, "channel-ch-clips");
-    rig.click(cx, "room-join-vc-squad");
+    // A room you aren't in: the row joins, then opens the room.
     rig.click(cx, "channel-vc-squad");
-    rig.click(cx, "room-leave-vc-afk");
+    // The room you are in (still connecting): the row only opens it.
+    assert!(
+        rig.has(cx, "channel-vc-afk-busy"),
+        "connecting shows a spinner"
+    );
+    rig.click(cx, "channel-vc-afk");
+    // No CONNECT: the row only opens the room, never joins.
+    rig.click(cx, "channel-vc-mods");
     rig.click(cx, "community-menu");
     rig.click(cx, "community-settings");
     assert_eq!(
         entries(&log),
-        ["ch-clips", "join", "open", "leave", "menu", "settings"]
+        [
+            "ch-clips",
+            "join",
+            "open",
+            "open-here",
+            "closed-open",
+            "menu",
+            "settings"
+        ]
     );
-    assert!(
-        !rig.has(cx, "room-join-vc-afk"),
-        "the room you are in offers Leave"
-    );
-    assert!(!rig.has(cx, "room-join-vc-mods"), "no Join without CONNECT");
+    assert!(rig.has(cx, "room-person-vc-squad-u-pri"));
+    assert!(rig.has(cx, "room-person-vc-squad-u-kwam3"));
 }
 
 #[gpui_kit::test]
@@ -856,17 +889,21 @@ fn the_members_button_is_named_as_an_action(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn join_and_leave_name_their_room(cx: &mut TestAppContext) {
+fn a_room_row_says_what_a_press_does(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, 1280., |log, _, _, _| {
         left_island(log).into_any_element()
     });
     assert_eq!(
-        label_of(&rig, cx, "room-join-vc-squad").as_deref(),
+        label_of(&rig, cx, "channel-vc-squad").as_deref(),
         Some("Join Squad Up")
     );
     assert_eq!(
-        label_of(&rig, cx, "room-leave-vc-afk").as_deref(),
-        Some("Leave AFK")
+        label_of(&rig, cx, "channel-vc-afk").as_deref(),
+        Some("AFK, open the room")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "channel-vc-mods").as_deref(),
+        Some("Mods, you can't join this room")
     );
 }
 

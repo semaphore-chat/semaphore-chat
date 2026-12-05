@@ -1,4 +1,5 @@
-//! The update notice: the card the shell shows over its bottom-left corner, in the states
+//! The update notice: the card the shell shows at the foot of the left island (above your own
+//! card; a strip over the layout on a phone), in the states
 //! electron-updater's events put the Electron app in (`components/Electron/AutoUpdater.tsx`), and
 //! the wording the settings row uses.
 //!
@@ -17,11 +18,13 @@
 //!
 //! Dismissing is per version: the app remembers the version and stops showing the card for it.
 
-use crate::kit::{Alert, Button, ButtonSize, LinearProgress, Severity, Variant, text};
+use crate::kit::{Button, ButtonSize, Icon, LinearProgress, Severity, Variant, text};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
+use semaphore_design::lounge::{ICON_MD, RADIUS_MD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS};
 
 /// Where a downloaded update goes next.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +194,65 @@ impl UpdateBanner {
     }
 }
 
+/// What the card says in a state: its mark, a short title and a one-line detail.
+struct Words {
+    severity: Severity,
+    icon: LoungeIcon,
+    title: &'static str,
+    detail: String,
+}
+
+impl UpdateBanner {
+    fn words(&self, status: &UpdateStatus) -> Option<Words> {
+        let words = match status {
+            UpdateStatus::Available { version, .. } => Words {
+                severity: Severity::Info,
+                icon: LoungeIcon::Download,
+                title: "Update available",
+                detail: if self.manual {
+                    format!("Version {version} is on the release page.")
+                } else {
+                    format!("Version {version} is available.")
+                },
+            },
+            UpdateStatus::Downloading { .. } => Words {
+                severity: Severity::Info,
+                icon: LoungeIcon::Download,
+                title: "Downloading update",
+                detail: format!("{}% done", status.percent().unwrap_or(0)),
+            },
+            UpdateStatus::Ready {
+                version,
+                how: ReadyHow::Restart,
+            } => Words {
+                severity: Severity::Success,
+                icon: LoungeIcon::CircleCheck,
+                title: "Update ready",
+                detail: format!("Restart to install version {version}."),
+            },
+            UpdateStatus::Ready {
+                version,
+                how: ReadyHow::Package { .. },
+            } => Words {
+                severity: Severity::Success,
+                icon: LoungeIcon::CircleCheck,
+                title: "Update downloaded",
+                detail: format!("Install version {version} with your package manager:"),
+            },
+            UpdateStatus::Failed { message, .. } => Words {
+                severity: Severity::Danger,
+                icon: LoungeIcon::CircleAlert,
+                title: "Update failed",
+                detail: message.clone(),
+            },
+            UpdateStatus::Unknown | UpdateStatus::Checking | UpdateStatus::UpToDate => {
+                return None;
+            }
+        };
+        Some(words)
+    }
+}
+
 impl Render for UpdateBanner {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(status) = self.status.clone() else {
@@ -198,51 +260,58 @@ impl Render for UpdateBanner {
             // way.
             return div().id("update-banner-empty").into_any_element();
         };
-        let sem = cx.sem().clone();
-        let (severity, message) = match &status {
-            UpdateStatus::Available { version, .. } => {
-                (Severity::Info, format!("Version {version} is available."))
-            }
-            UpdateStatus::Downloading { .. } => (
-                Severity::Info,
-                format!("Downloading update... {}%", status.percent().unwrap_or(0)),
-            ),
-            UpdateStatus::Ready {
-                version,
-                how: ReadyHow::Restart,
-            } => (
-                Severity::Success,
-                format!("Update downloaded! Version {version} is ready to install."),
-            ),
-            UpdateStatus::Ready {
-                version,
-                how: ReadyHow::Package { .. },
-            } => (
-                Severity::Success,
-                format!("Version {version} is downloaded."),
-            ),
-            UpdateStatus::Failed { message, .. } => (Severity::Danger, message.clone()),
-            UpdateStatus::Unknown | UpdateStatus::Checking | UpdateStatus::UpToDate => {
-                return div().id("update-banner-empty").into_any_element();
-            }
+        let Some(words) = self.words(&status) else {
+            return div().id("update-banner-empty").into_any_element();
         };
+        let sem = cx.sem().clone();
+        let mark = match words.severity {
+            Severity::Success => sem.role.positive,
+            Severity::Danger => sem.role.danger,
+            Severity::Warning => sem.role.warning,
+            Severity::Info => sem.role.accent_text,
+        };
+        let name = format!("{}. {}", words.title, words.detail);
+        // One surface: the mark beside a title and a one-line detail, then what the state needs
+        // (progress, the install command), then the buttons, right-aligned.
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(px(SPACE_SM))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .pt(px(2.))
+                    .child(Icon::new(words.icon).size(ICON_MD).color(mark)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(text(Variant::Subtitle2, words.title).text_color(sem.role.text))
+                    .child(text(Variant::Body2, words.detail).text_color(sem.role.text_secondary)),
+            );
         let mut card = div()
             .id("update-banner")
             .test_support()
-            .role(Role::Status)
-            .aria_label(message.clone())
-            .w(px(420.))
-            .max_w_full()
-            .p(px(12.))
-            .rounded(px(8.))
+            .role(if words.severity == Severity::Danger {
+                Role::Alert
+            } else {
+                Role::Status
+            })
+            .aria_label(name)
+            .w_full()
+            .p(px(SPACE_MD))
+            .rounded(px(RADIUS_MD))
             .bg(sem.role.surface)
             .border_1()
             .border_color(sem.role.hairline)
-            .shadow_lg()
+            .shadow_md()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(Alert::new("update-alert", severity, message));
+            .gap(px(SPACE_SM))
+            .child(head);
         match &status {
             UpdateStatus::Downloading { .. } => {
                 card = card.child(LinearProgress::new(
@@ -252,46 +321,34 @@ impl Render for UpdateBanner {
                 ));
             }
             UpdateStatus::Ready {
-                how: ReadyHow::Restart,
-                ..
-            } => {
-                card = card.child(
-                    text(
-                        Variant::Caption,
-                        "The app will restart to apply the update.",
-                    )
-                    .text_color(sem.role.text_secondary),
-                );
-            }
-            UpdateStatus::Ready {
                 how: ReadyHow::Package { command },
                 ..
             } => {
-                card = card
-                    .child(
-                        text(Variant::Caption, "Install it with your package manager:")
-                            .text_color(sem.role.text_secondary),
-                    )
-                    .child(
-                        div()
-                            .id("update-command")
-                            .test_support()
-                            .role(Role::Note)
-                            .aria_label(SharedString::from(command.clone()))
-                            .w_full()
-                            .p(px(8.))
-                            .rounded(px(4.))
-                            .bg(sem.role.ground)
-                            .child(
-                                text(Variant::Body2, command.clone())
-                                    .font_family("monospace")
-                                    .text_color(sem.role.text),
-                            ),
-                    );
+                card = card.child(
+                    div()
+                        .id("update-command")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(SharedString::from(command.clone()))
+                        .w_full()
+                        .px(px(SPACE_SM))
+                        .py(px(SPACE_XS))
+                        .rounded(px(RADIUS_SM))
+                        .bg(sem.role.ground)
+                        .child(
+                            text(Variant::Body2, command.clone())
+                                .font_family("monospace")
+                                .text_color(sem.role.text),
+                        ),
+                );
             }
             _ => {}
         }
-        card.child(self.buttons(&status, cx)).into_any_element()
+        // A download has nothing to press: no empty row under the bar.
+        if !matches!(status, UpdateStatus::Downloading { .. }) {
+            card = card.child(self.buttons(&status, cx));
+        }
+        card.into_any_element()
     }
 }
 
@@ -302,7 +359,19 @@ impl UpdateBanner {
             .flex_wrap()
             .items_center()
             .justify_end()
-            .gap(px(8.));
+            .gap(px(SPACE_XS));
+        // Nothing to dismiss while a transfer runs (it would hide the progress without stopping
+        // it); everywhere else the card can be put away until the next version. Dismiss first,
+        // so the state's own action ends the row.
+        if !matches!(status, UpdateStatus::Downloading { .. }) {
+            row = row.child(Self::button(
+                "update-dismiss",
+                "Dismiss",
+                false,
+                UpdateBannerEvent::Dismiss,
+                cx,
+            ));
+        }
         match status {
             UpdateStatus::Available { .. } => {
                 if self.notes_url.is_some() {
@@ -365,17 +434,6 @@ impl UpdateBanner {
                 }
             }
             UpdateStatus::Unknown | UpdateStatus::Checking | UpdateStatus::UpToDate => {}
-        }
-        // Nothing to dismiss while a transfer runs (it would hide the progress without stopping
-        // it); everywhere else the card can be put away until the next version.
-        if !matches!(status, UpdateStatus::Downloading { .. }) {
-            row = row.child(Self::button(
-                "update-dismiss",
-                "Dismiss",
-                false,
-                UpdateBannerEvent::Dismiss,
-                cx,
-            ));
         }
         row
     }

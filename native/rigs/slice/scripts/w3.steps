@@ -27,6 +27,8 @@ wait core sent "before signing out"
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 click auth-username
@@ -172,7 +174,8 @@ click user-card-menu
 wait core label "Sign out"
 wait idle
 shot 14-appearance-light-dialog
-click account-cancel
+press escape
+wait core no-element account-menu
 
 # 8. A restart keeps it all: the theme from the first frame, the voice settings in the engine and
 # in the tab.
@@ -234,6 +237,8 @@ click home-invite-quick
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 click auth-username
@@ -261,6 +266,8 @@ server reset_token "{\"token\": \"w3-reset-token\"}"
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core element auth-forgot
 click auth-forgot
@@ -310,6 +317,8 @@ server reset_token "{\"email\": \"newcomer@example.com\", \"token\": \"w3-newcom
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 link "semaphore://reset-password?token=nobody-issued-this"
 wait core element reset-password-submit
@@ -357,6 +366,8 @@ shot 21e-reset-signed-in
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core element auth-browser
 click auth-browser

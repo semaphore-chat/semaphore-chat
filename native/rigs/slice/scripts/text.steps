@@ -233,6 +233,8 @@ wait core label "Sign out"
 wait idle
 shot 14-account
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 wait core requests AuthController_logout >= 1

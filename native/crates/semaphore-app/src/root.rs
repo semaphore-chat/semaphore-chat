@@ -106,7 +106,6 @@ pub struct AppRoot {
     shown: Option<SessionState>,
     /// Signed-in sessions go to their first community once, as the web's last route would.
     landed: bool,
-    account_open: bool,
     /// About Semaphore Chat, while it is open (the menu's item or the account menu).
     about: Option<Entity<semaphore_ui::about::AboutDialog>>,
     about_subscription: Option<Subscription>,
@@ -297,7 +296,6 @@ impl AppRoot {
             pane_subscription: None,
             shown: None,
             landed: false,
-            account_open: false,
             about: None,
             about_subscription: None,
             restore: Restore::Idle,
@@ -1110,7 +1108,6 @@ impl AppRoot {
                 for id in [replay::REPLAY_TOAST, account::INVITE_NOTICE] {
                     toasts.dismiss(id, cx);
                 }
-                self.account_open = false;
                 let notice = (matches!(session, SessionState::SignedOut)
                     && core.last_sign_out() == Some(SignOutReason::Expired))
                 .then(|| EXPIRED_NOTICE.to_owned());
@@ -1438,10 +1435,8 @@ impl AppRoot {
         };
         match event {
             ShellEvent::Retry => core.retry_failed(),
-            ShellEvent::OpenAccountMenu => {
-                self.account_open = true;
-                cx.notify();
-            }
+            ShellEvent::SignOut => self.sign_out(cx),
+            ShellEvent::OpenAbout => self.open_about(window, cx),
             ShellEvent::Navigated(route) => {
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
@@ -1472,15 +1467,10 @@ impl AppRoot {
             ShellEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
-            // A voice room card's Join joins from where you are (design PA-2); its name opens
-            // the room's pre-join or call view.
+            // A voice room row's press, for a room you aren't in: join it; the row opens its
+            // route as well, so the call view follows.
             ShellEvent::JoinVoice { channel_id } => {
                 self.join_from_card(channel_id.clone(), window, cx)
-            }
-            ShellEvent::LeaveVoice => {
-                if let Some(voice) = &self.voice {
-                    voice.leave();
-                }
             }
             ShellEvent::OpenPins => {
                 if let Some(pane) = &self.pane {
@@ -1503,7 +1493,6 @@ impl AppRoot {
     }
 
     fn sign_out(&mut self, cx: &mut Context<Self>) {
-        self.account_open = false;
         if let Some(services) = &self.services {
             let core = services.core.clone();
             services.exec.fire(async move {
@@ -1513,105 +1502,6 @@ impl AppRoot {
             });
         }
         cx.notify();
-    }
-
-    fn account_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let name = match self.core().map(|core| core.session()) {
-            Some(SessionState::SignedIn { me }) => me
-                .display_name
-                .filter(|name| !name.is_empty())
-                .unwrap_or(me.username),
-            _ => String::new(),
-        };
-        let close = cx.entity().downgrade();
-        let cancel = close.clone();
-        let sign_out = close.clone();
-        let profile = close.clone();
-        let settings = close.clone();
-        let about = close.clone();
-        let dialog = Dialog::new("signed-in-as-dialog", format!("Signed in as {name}"))
-            .body(text(
-                Variant::Body2,
-                "Signing out forgets this session on this computer.",
-            ))
-            // Cancel first: focus starts on the first action, so a stray Enter is safe.
-            .action(
-                Button::new("account-cancel", "Cancel")
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        cancel
-                            .update(cx, |this, cx| {
-                                this.account_open = false;
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
-            )
-            .action(
-                Button::new("account-profile", "Profile")
-                    .text()
-                    .on_click(move |_, _, cx| {
-                        profile
-                            .update(cx, |this, cx| {
-                                this.account_open = false;
-                                if let Some(me) =
-                                    this.core().and_then(|core| match core.session() {
-                                        SessionState::SignedIn { me } => Some(me.id),
-                                        _ => None,
-                                    })
-                                {
-                                    this.shell_navigate(Route::Profile { user_id: me }, cx);
-                                }
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
-            )
-            .action(Button::new("account-settings", "Settings").text().on_click(
-                move |_, _, cx| {
-                    settings
-                        .update(cx, |this, cx| {
-                            this.account_open = false;
-                            this.open_settings(semaphore_ui::settings::SettingsTab::default(), cx);
-                            cx.notify();
-                        })
-                        .ok();
-                },
-            ));
-        // UI freeze: WA's "Admin" entry (`InstanceAdminCaps::show_admin`).
-        let dialog = match self.admin_account_action(cx) {
-            Some(admin) => dialog.action(admin),
-            None => dialog,
-        };
-        dialog
-            .action(
-                Button::new("account-about", "About Semaphore Chat")
-                    .text()
-                    .on_click(move |_, window, cx| {
-                        about
-                            .update(cx, |this, cx| {
-                                this.account_open = false;
-                                this.open_about(window, cx);
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
-            )
-            .action(
-                Button::new("account-sign-out", "Sign out")
-                    .primary()
-                    .on_click(move |_, _, cx| {
-                        sign_out.update(cx, |this, cx| this.sign_out(cx)).ok();
-                    }),
-            )
-            .on_close(move |_, cx| {
-                close
-                    .update(cx, |this, cx| {
-                        this.account_open = false;
-                        cx.notify();
-                    })
-                    .ok();
-            })
     }
 }
 
@@ -2187,9 +2077,6 @@ impl AppRoot {
             return root
                 .child(shell.clone())
                 .children(overlays)
-                .when(self.account_open, |root| {
-                    root.child(self.account_dialog(cx))
-                })
                 .when(self.more_open, |root| root.child(self.more_dialog(cx)))
                 .when_some(share_overlay, |root, share| root.child(share))
                 .children(self.viewer_overlay(cx))

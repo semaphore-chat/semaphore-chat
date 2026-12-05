@@ -62,6 +62,8 @@ wait core no-element timeout-confirm
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 
@@ -230,6 +232,8 @@ wait core route channel/$ID(cc-general)
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 
@@ -255,6 +259,8 @@ shot m-moderator-can-ban
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 

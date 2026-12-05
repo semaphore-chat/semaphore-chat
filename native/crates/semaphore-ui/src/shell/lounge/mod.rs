@@ -34,7 +34,7 @@ pub use inbox::{
     inbox_time, mention_item, tab_load,
 };
 pub use members_island::MembersIsland;
-pub use user_card::UserCard;
+pub use user_card::{ACCOUNT_MENU_LABEL, UserCard};
 pub use voice_room::VoiceRoomCard;
 
 use crate::kit::list_focus::{ListFocusHost, ListKeys, ListOrientation, list_key};
@@ -112,12 +112,17 @@ impl Face {
     }
 }
 
-/// One person in a voice room.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One person in a voice room. The marks are known only for the room you are in (the call's
+/// participants); other rooms' people come from voice presence, without them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RoomPerson {
     pub id: String,
     pub name: String,
     pub file: Option<String>,
+    pub muted: bool,
+    pub deafened: bool,
+    /// Sharing their screen.
+    pub streaming: bool,
 }
 
 /// One member in the members island.

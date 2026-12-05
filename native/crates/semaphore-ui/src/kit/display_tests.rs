@@ -13,7 +13,7 @@ use crate::dms::rig::{Rig, rig};
 use crate::theme::color::token_of;
 use crate::theme::{Sem, ThemeInput};
 use core::prelude::v1::test;
-use gpui_kit::test::TestQueryExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_design::colour_params::PEOPLE;
 use semaphore_design::derive::contrast_ratio;
@@ -264,6 +264,44 @@ fn a_stack_is_one_image_with_the_groups_name(cx: &mut TestAppContext) {
         labels(&rig, cx, Role::Image),
         ["pri, dropbear, aiko and 1 more, dropbear and kwam3 are talking"]
     );
+}
+
+#[gpui_kit::test]
+fn speaking_never_moves_a_face_in_the_stack(cx: &mut TestAppContext) {
+    fn crew(speaking: bool) -> AnyElement {
+        AvatarStack::new(
+            if speaking { "loud" } else { "quiet" },
+            ["pri", "dropbear", "aiko"]
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    StackPerson::new(*name)
+                        .id(format!(
+                            "{}-{name}",
+                            if speaking { "loud" } else { "quiet" }
+                        ))
+                        .speaking(speaking && index < 2)
+                })
+                .collect(),
+        )
+        .into_any_element()
+    }
+    let rig = host(cx, || {
+        div()
+            .flex()
+            .flex_col()
+            .child(crew(false))
+            .child(crew(true))
+            .into_any_element()
+    });
+    let x_of = |id: &'static str, cx: &mut TestAppContext| {
+        rig.with(cx, move |_, window, _| window.find(id).bounds().origin.x)
+    };
+    for name in ["pri", "dropbear", "aiko"] {
+        let quiet: &'static str = Box::leak(format!("quiet-{name}").into_boxed_str());
+        let loud: &'static str = Box::leak(format!("loud-{name}").into_boxed_str());
+        assert_eq!(x_of(quiet, cx), x_of(loud, cx), "{name} moved");
+    }
 }
 
 #[gpui_kit::test]

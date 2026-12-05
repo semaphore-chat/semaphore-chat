@@ -65,13 +65,12 @@ navigate /community/$ID(c-couch)/channel/$ID(cc-general)
 wait core channel $ID(cc-general)
 wait idle
 
-# 4. The card's Join fails (no LiveKit here): the voice notice in the call slot (B11), with Retry,
-# and still on #general.
-click room-join-$ID(vc-squad)
+# 4. The room row's join fails (no LiveKit here): the voice notice in the call slot (B11), with
+# Retry. The row opens the room as it joins.
+click channel-$ID(vc-squad)
 wait core w9v join-failed shown
 wait core element voice-notice
 wait core element voice-notice-action
-wait core channel $ID(cc-general)
 wait idle
 shot 03-join-failed-notice
 # Dismiss takes it away.

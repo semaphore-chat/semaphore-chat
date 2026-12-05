@@ -93,6 +93,33 @@ impl ShellSource for Couch {
     }
 }
 
+/// [`Couch`] for someone allowed into the instance admin.
+struct AdminCouch;
+
+impl ShellSource for AdminCouch {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        Couch.channels(community_id)
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn show_instance_admin(&self) -> bool {
+        true
+    }
+}
+
 type Events = Rc<RefCell<Vec<ShellEvent>>>;
 type Asked = Rc<RefCell<Vec<bool>>>;
 
@@ -261,6 +288,166 @@ fn the_sheets_foot_has_notifications_everywhere_and_the_account_on_a_phone(
         );
         assert!(!has(cx, "sheet-notifications"), "the row closes the sheet");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The account menu
+
+#[gpui_kit::test]
+fn the_account_menu_opens_over_the_card_and_sign_out_is_asked_first(cx: &mut TestAppContext) {
+    let (view, cx, events, _) = shell(cx, 1280., general());
+    assert!(!has(cx, "account-menu"));
+    click(cx, "user-card-menu");
+    assert!(has(cx, "account-menu"));
+    for item in [
+        "account-profile",
+        "account-settings",
+        "account-about",
+        "account-sign-out",
+    ] {
+        assert!(has(cx, item), "{item}");
+    }
+    assert!(
+        !has(cx, "account-admin"),
+        "no admin entry without the permission"
+    );
+    assert!(
+        !has(cx, "account-cancel"),
+        "a menu, not a dialog with Cancel"
+    );
+    click(cx, "account-settings");
+    assert!(!has(cx, "account-menu"), "a choice closes the menu");
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert!(matches!(route, Route::Settings { .. }));
+
+    click(cx, "user-card-menu");
+    click(cx, "account-sign-out");
+    assert!(!has(cx, "account-menu"));
+    assert!(has(cx, "confirm-run"), "Sign out asks first");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        0
+    );
+    click(cx, "confirm-run");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        1
+    );
+}
+
+/// Admin is in the account menu, and in the phone sheet's foot (no account menu there), only for
+/// someone allowed in; either opens the dashboard.
+#[gpui_kit::test]
+fn admin_shows_with_the_permission_and_opens_the_dashboard(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell_on(cx, 1280., general(), Rc::new(AdminCouch));
+    click(cx, "user-card-menu");
+    assert!(has(cx, "account-admin"));
+    click(cx, "account-admin");
+    assert!(!has(cx, "account-menu"));
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert!(matches!(route, Route::Admin { .. }), "{route:?}");
+}
+
+#[gpui_kit::test]
+fn the_phone_sheet_has_admin_only_with_the_permission(cx: &mut TestAppContext) {
+    let (_, cx, _, _) = shell(cx, 390., general());
+    click(cx, "dock-all");
+    assert!(has(cx, "sheet-sign-out"));
+    assert!(!has(cx, "sheet-admin"), "no permission, no Admin");
+
+    let (view, cx, _, _) = shell_on(cx, 390., general(), Rc::new(AdminCouch));
+    click(cx, "dock-all");
+    click(cx, "sheet-admin");
+    assert!(!has(cx, "sheet-admin"), "the row closes the sheet");
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert!(matches!(route, Route::Admin { .. }), "{route:?}");
+}
+
+/// Escape closes the account menu and gives focus back to your card's ⋯, as More's menu does.
+#[gpui_kit::test]
+fn the_account_menu_closed_by_escape_gives_focus_back_to_its_button(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    click(cx, "user-card-menu");
+    assert!(has(cx, "account-menu"));
+    cx.update(|window, cx| window.press("escape", cx));
+    draw(cx);
+    assert!(!has(cx, "account-menu"), "Escape closes the menu");
+    assert!(
+        cx.update(|window, cx| view.read(cx).account_focus.is_focused(window)),
+        "focus back on the ⋯"
+    );
+}
+
+/// A double-click on a room's row asks to join once: the second press lands before core has
+/// the first join. Once core reports a voice change, a press may ask again.
+#[gpui_kit::test]
+fn a_double_click_on_a_room_row_joins_once(cx: &mut TestAppContext) {
+    let (view, cx, events, _) = shell(cx, 1280., general());
+    let joins = |events: &Events| {
+        count(events, |event| {
+            matches!(event, ShellEvent::JoinVoice { .. })
+        })
+    };
+    click(cx, "channel-squad");
+    click(cx, "channel-squad");
+    assert_eq!(joins(&events), 1);
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert_eq!(route.channel_id(), Some("squad"), "the row opens the room");
+    // What core's voice change does.
+    view.update(cx, |shell, _| shell.join_pending = None);
+    click(cx, "channel-squad");
+    assert_eq!(joins(&events), 2);
+}
+
+#[gpui_kit::test]
+fn the_update_card_sits_under_the_left_islands_list_not_over_it(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    cx.update(|_, cx| {
+        let banner = cx.new(|cx| {
+            let mut banner = crate::update::UpdateBanner::new(cx);
+            banner.set_status(
+                Some(crate::update::UpdateStatus::Ready {
+                    version: "1.4.0".into(),
+                    how: crate::update::ReadyHow::Restart,
+                }),
+                cx,
+            );
+            banner
+        });
+        view.update(cx, |shell, _| {
+            shell.update_banner = Some(Rc::new(move |_: &mut Window, _: &mut App| {
+                Some(banner.clone().into_any_element())
+            }));
+        });
+    });
+    draw(cx);
+    let card = bounds_of(cx, "update-banner");
+    // The left island's scrolling list: the left scroll handle's viewport.
+    let body = view.read_with(cx, |shell, _| shell.left_scroll.bounds());
+    let user = bounds_of(cx, "user-card");
+    assert!(body.size.height > px(100.), "the list keeps room: {body:?}");
+    assert!(
+        body.bottom() <= card.top(),
+        "the list ends above the card: {body:?} / {card:?}"
+    );
+    assert!(
+        card.bottom() <= user.top(),
+        "the card is above your own card"
+    );
+}
+
+#[gpui_kit::test]
+fn the_phone_sheets_sign_out_is_asked_first_too(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell(cx, 390., general());
+    click(cx, "dock-all");
+    click(cx, "sheet-sign-out");
+    assert!(has(cx, "confirm-run"));
+    click(cx, "confirm-cancel");
+    assert!(!has(cx, "confirm-run"));
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        0
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -153,7 +153,7 @@ fn person(id: &str, name: &str) -> RoomPerson {
     RoomPerson {
         id: id.into(),
         name: name.into(),
-        file: None,
+        ..RoomPerson::default()
     }
 }
 
@@ -612,6 +612,7 @@ impl Render for Demo {
                 VoiceRoomCard::new(room.id, room.name.clone(), room.people.clone())
                     .you(Some(YOU.into()))
                     .you_are_here(room.here)
+                    .open(s.selected == Some(room.id))
                     .can_join(room.can_join)
                     .speaking(
                         room.speaking
@@ -856,6 +857,38 @@ pub fn stories() -> Vec<Story> {
                     ..squad_here()
                 },
                 afk()
+            ],
+            ..left()
+        }),
+        // Discord-style rows: everyone in every room, with your room's mic, ears and screen marks.
+        story!("community-left-voice-people", || Scene {
+            rooms: vec![
+                Room {
+                    people: vec![
+                        RoomPerson {
+                            streaming: true,
+                            ..person("u-dropbear", "dropbear")
+                        },
+                        RoomPerson {
+                            muted: true,
+                            ..person("u-pri", "pri")
+                        },
+                        RoomPerson {
+                            muted: true,
+                            deafened: true,
+                            ..person("u-gracie", "gracie")
+                        },
+                        person(YOU, "alexk"),
+                    ],
+                    ..squad_here()
+                },
+                room(
+                    "vc-lfg",
+                    "LFG",
+                    vec![person("u-aiko", "aiko"), person("u-tomatillo", "tomatillo")]
+                ),
+                afk(),
+                room("vc-empty", "Quiet room", Vec::new()),
             ],
             ..left()
         }),

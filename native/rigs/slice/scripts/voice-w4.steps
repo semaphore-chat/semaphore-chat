@@ -82,8 +82,9 @@ expect core no-element voice-notice
 server dm_call_leave "{\"dmGroupId\": \"$ID(dm-priya)\", \"userId\": \"$ID(u-priya)\"}"
 
 # 3. Squad Up: the soundboard. Rimshot (Ogg Opus, decoded built in) goes out on the published
-# `soundboard` track LiveKit lists, and we hear it too. The row shows the pre-join (WP).
-click channel-$ID(vc-squad)
+# `soundboard` track LiveKit lists, and we hear it too. Navigated to, the channel shows its
+# pre-join (WP); the sidebar row would join straight away.
+navigate /community/$ID(c-couch)/channel/$ID(vc-squad)
 wait core element voice-prejoin-join
 click voice-prejoin-join
 wait core voice connected within 30
