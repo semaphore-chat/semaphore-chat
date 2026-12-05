@@ -20,6 +20,7 @@ use crate::theme::Sem;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use semaphore_core::model::{LocalShare, ParticipantView, VoiceStatus};
 use semaphore_design::lounge::{
@@ -99,6 +100,20 @@ pub(crate) fn snap_volume(value: f32) -> u32 {
     } else {
         percent
     }
+}
+
+/// The volume control's keys, while its speaker has the focus: arrows step 10%, Home and End go to
+/// 0% and 200%, then the slider's snap. `None` for any other key. Pure.
+pub(crate) fn key_volume(percent: u32, key: &str) -> Option<u32> {
+    let percent = percent.min(MAX_SHARE_VOLUME) as f32;
+    let next = match key {
+        "left" | "down" => percent - 10.,
+        "right" | "up" => percent + 10.,
+        "home" => 0.,
+        "end" => MAX_SHARE_VOLUME as f32,
+        _ => return None,
+    };
+    Some(snap_volume(next))
 }
 
 /// What a screen-share tile's volume control shows.
@@ -182,8 +197,14 @@ pub struct VoiceStage {
     /// The one whose control is open this draw: hovered, or holding the focus.
     volume_open: Option<String>,
     volume_slider: Option<VolumeSlider>,
-    /// Each volume control's focus, by identity, so a keyboard focus opens it too.
+    /// Each volume control's speaker's focus, by identity: a Tab stop even while it isn't drawn,
+    /// and its focus opens the control.
     volume_focus: HashMap<String, FocusHandle>,
+    /// Volumes the tile sent that core hasn't echoed back yet, by identity, so `set_model` can
+    /// tell an echo of ours from a change made elsewhere (the participant menu).
+    volume_sent: HashMap<String, Vec<u32>>,
+    /// Your own screen preview's Hide: a Tab stop, shown while it has the focus.
+    self_share_focus: FocusHandle,
     /// Takes the focus while a picture fills the window, so Esc is its.
     fill_focus: FocusHandle,
     /// While a picture fills the window: what had the focus before (`None` inside: nothing did),
@@ -243,6 +264,8 @@ impl VoiceStage {
             volume_open: None,
             volume_slider: None,
             volume_focus: HashMap::new(),
+            volume_sent: HashMap::new(),
+            self_share_focus: cx.focus_handle(),
             fill_focus: cx.focus_handle(),
             focus_before: None,
             soundboard: SoundboardBar::default(),
@@ -265,6 +288,9 @@ impl VoiceStage {
             self.volume_hover = None;
             self.volume_slider = None;
             self.volume_focus.clear();
+            self.volume_sent.clear();
+        } else {
+            self.forget_stale_unmutes(&model);
         }
         if self.model != model {
             self.model = model;
@@ -383,23 +409,119 @@ impl VoiceStage {
         }
     }
 
+    /// A volume changed somewhere other than this tile (the participant menu): the volume its
+    /// speaker would bring back is no longer the one before the mute, so it goes. An echo of what
+    /// the tile sent itself is only crossed off.
+    fn forget_stale_unmutes(&mut self, model: &VoiceStageModel) {
+        for participant in &model.voice.participants {
+            let identity = &participant.identity;
+            let percent = participant.screen_share_volume_percent;
+            let before = self
+                .model
+                .voice
+                .participants
+                .iter()
+                .find(|p| &p.identity == identity)
+                .map(|p| p.screen_share_volume_percent);
+            if before == Some(percent) {
+                continue;
+            }
+            let sent = self.volume_sent.entry(identity.clone()).or_default();
+            if let Some(at) = sent.iter().position(|v| *v == percent) {
+                sent.drain(..=at);
+            } else if percent > 0 {
+                self.muted_from.remove(identity);
+            }
+        }
+    }
+
+    /// Hands a screen share's volume to the controller, noting it as the tile's own.
+    fn send_volume(&mut self, identity: &str, percent: u32) {
+        let sent = self.volume_sent.entry(identity.to_owned()).or_default();
+        sent.push(percent);
+        if sent.len() > 32 {
+            sent.remove(0);
+        }
+        self.controller
+            .set_screen_share_volume(identity.to_owned(), percent);
+    }
+
     /// The screen-share tile's speaker: mute, or back to the volume before.
-    fn toggle_share_audio(&mut self, identity: &str, percent: u32) {
+    pub(super) fn toggle_share_audio(&mut self, identity: &str, percent: u32) {
         if percent > 0 {
             self.muted_from.insert(identity.to_owned(), percent);
-            self.controller
-                .set_screen_share_volume(identity.to_owned(), 0);
+            self.send_volume(identity, 0);
         } else {
             let back = unmuted_volume(self.muted_from.remove(identity));
-            self.controller
-                .set_screen_share_volume(identity.to_owned(), back);
+            self.send_volume(identity, back);
         }
+    }
+
+    /// An arrow, Home or End on the speaker: the new volume, through the slider's snap, and a step
+    /// down to 0 mutes from the volume before, as a drag does.
+    fn key_step(
+        &mut self,
+        identity: &str,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(before) = self
+            .model
+            .voice
+            .participants
+            .iter()
+            .find(|p| p.identity == identity)
+            .map(|p| p.screen_share_volume_percent)
+        else {
+            return false;
+        };
+        let Some(next) = key_volume(before, key) else {
+            return false;
+        };
+        if next != before {
+            if next == 0 {
+                self.muted_from.insert(identity.to_owned(), before);
+            } else {
+                self.muted_from.remove(identity);
+            }
+            self.send_volume(identity, next);
+            if let Some(slider) = self
+                .volume_slider
+                .as_mut()
+                .filter(|slider| slider.identity == identity)
+            {
+                slider.sent = next;
+                slider
+                    .state
+                    .update(cx, |state, cx| state.set_value(next as f32, window, cx));
+            }
+            cx.notify();
+        }
+        true
     }
 
     /// The control to open this draw, and its slider ready: the one under the pointer, else one
     /// holding the focus. A slider follows the volume set elsewhere (the participant menu), except
     /// mid-drag.
-    fn open_volume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `live`: the screen shares with a volume control drawn now. A control whose tile went (the
+    /// share stopped, it was unwatched) under the pointer or mid-drag forgets both, so it doesn't
+    /// open by itself when the tile comes back.
+    fn open_volume(&mut self, live: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .volume_hover
+            .as_ref()
+            .is_some_and(|identity| !live.contains(identity))
+        {
+            self.volume_hover = None;
+        }
+        if self
+            .volume_slider
+            .as_ref()
+            .is_some_and(|slider| !live.contains(&slider.identity))
+        {
+            self.volume_slider = None;
+        }
         let focused = self
             .volume_focus
             .iter()
@@ -479,11 +601,8 @@ impl VoiceStage {
         }
         let identity = slider.identity.clone();
         let from = *slider.drag_from.get_or_insert(slider.sent);
-        if percent != slider.sent {
-            slider.sent = percent;
-            self.controller
-                .set_screen_share_volume(identity.clone(), percent);
-        }
+        let changed = percent != slider.sent;
+        slider.sent = percent;
         if released {
             slider.drag_from = None;
             if slider.close_after_drag {
@@ -493,12 +612,29 @@ impl VoiceStage {
                 }
             }
         }
+        if changed {
+            self.send_volume(&identity, percent);
+        }
         if percent > 0 {
             self.muted_from.remove(&identity);
         } else if released && from > 0 {
             self.muted_from.insert(identity, from);
         }
         cx.notify();
+    }
+
+    /// The open slider, for tests that drive it.
+    #[cfg(test)]
+    pub(super) fn volume_slider_state(&self) -> Option<Entity<SliderState>> {
+        self.volume_slider
+            .as_ref()
+            .map(|slider| slider.state.clone())
+    }
+
+    /// A screen share's speaker's focus, for tests.
+    #[cfg(test)]
+    pub(super) fn volume_focus_of(&self, identity: &str) -> Option<FocusHandle> {
+        self.volume_focus.get(identity).cloned()
     }
 
     fn has_video(&self) -> bool {
@@ -691,13 +827,13 @@ impl VoiceStage {
             || self.hovered.as_deref() == Some(tile.key.as_str());
         let open = self.volume_open.as_deref() == Some(identity.as_str());
         let chrome = volume_chrome(percent, hovered, open, place != Place::Strip);
-        if !chrome.button && !chrome.percent {
-            return None;
-        }
+        // Always there, so the speaker is a Tab stop; drawn only when `chrome` says so.
+        let drawn = chrome.button || chrome.percent;
         let sem = cx.sem().clone();
         let key = &tile.key;
         let name = display_name(participant).to_owned();
         let hover_identity = identity.clone();
+        let key_identity = identity.clone();
         let mut control = div()
             .id(SharedString::from(format!("tile-{key}-volume-control")))
             .test_support()
@@ -706,8 +842,13 @@ impl VoiceStage {
             .gap(px(SPACE_XS))
             .p(px(SPACE_XS))
             .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
+            .when(drawn, |control| control.bg(sem.role.surface))
             .cursor(CursorStyle::Arrow)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if this.key_step(&key_identity, &event.keystroke.key, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // Its presses are its own, not the tile's (which would spotlight it).
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -727,9 +868,6 @@ impl VoiceStage {
                 }
                 cx.notify();
             }));
-        if let Some(focus) = self.volume_focus.get(&identity) {
-            control = control.track_focus(focus);
-        }
         let slider = self
             .volume_slider
             .as_ref()
@@ -752,40 +890,45 @@ impl VoiceStage {
                     .child(type_text(TEXT_META, format!("{percent}%")).text_color(sem.role.text)),
             );
         }
-        if chrome.button {
-            let (label, icon, variant) = if percent == 0 {
-                (
-                    "Unmute screen share",
-                    LoungeIcon::VolumeX,
-                    IconButtonVariant::Danger,
-                )
-            } else {
-                (
-                    "Mute screen share",
-                    LoungeIcon::Volume2,
-                    IconButtonVariant::Soft,
-                )
-            };
-            let stage = cx.entity().downgrade();
-            control = control.child(
-                IconButton::new(
-                    SharedString::from(format!("tile-{key}-volume")),
-                    icon,
-                    label,
-                )
-                .small()
-                .variant(variant)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    stage
-                        .update(cx, |stage, cx| {
-                            stage.toggle_share_audio(&identity, percent);
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-            );
+        // Its name carries the value, for a screen reader: arrows, Home and End change it.
+        let (label, icon, variant) = if percent == 0 {
+            (
+                "Screen volume, muted. Unmute".to_owned(),
+                LoungeIcon::VolumeX,
+                IconButtonVariant::Danger,
+            )
+        } else {
+            (
+                format!("Screen volume, {percent}%. Mute"),
+                LoungeIcon::Volume2,
+                IconButtonVariant::Soft,
+            )
+        };
+        let stage = cx.entity().downgrade();
+        let mut speaker = IconButton::new(
+            SharedString::from(format!("tile-{key}-volume")),
+            icon,
+            label,
+        )
+        .small()
+        .variant(variant)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            stage
+                .update(cx, |stage, cx| {
+                    stage.toggle_share_audio(&identity, percent);
+                    cx.notify();
+                })
+                .ok();
+        });
+        if let Some(focus) = self.volume_focus.get(&participant.identity) {
+            speaker = speaker.track_focus(focus);
         }
+        control = control.child(
+            div()
+                .when(!chrome.button, |hidden| hidden.opacity(0.))
+                .child(speaker),
+        );
         Some(control.into_any_element())
     }
 
@@ -1251,6 +1394,7 @@ impl VoiceStage {
         tile: &Tile,
         narrow: bool,
         sem: &Sem,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(sid) = tile.track_sid().map(str::to_owned) else {
@@ -1339,8 +1483,13 @@ impl VoiceStage {
             );
         // Hide, where every tile has its buttons: over the picture's top-left.
         let stage = cx.entity().downgrade();
-        let hide = (self.hovered.as_deref() == Some(SELF_SHARE_KEY)).then(|| {
+        // Always there, so it's a Tab stop; drawn while hovered or holding the focus.
+        let shown = self.hovered.as_deref() == Some(SELF_SHARE_KEY)
+            || self.self_share_focus.is_focused(window);
+        let focus = self.self_share_focus.clone();
+        let hide = Some({
             div()
+                .when(!shown, |hidden| hidden.opacity(0.))
                 .absolute()
                 .top(px(2. * SPACE_SM))
                 .left(px(2. * SPACE_SM))
@@ -1348,6 +1497,7 @@ impl VoiceStage {
                     IconButton::new("voice-self-share-hide", LoungeIcon::EyeOff, "Hide")
                         .small()
                         .variant(IconButtonVariant::Soft)
+                        .track_focus(&focus)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             stage
@@ -1615,7 +1765,6 @@ impl Render for VoiceStage {
                 .entry(identity)
                 .or_insert_with(|| cx.focus_handle());
         }
-        self.open_volume(window, cx);
         let sem = cx.sem().clone();
         let viewport = window.viewport_size();
         let narrow = f32::from(viewport.width) < NARROW_WIDTH;
@@ -1630,6 +1779,14 @@ impl Render for VoiceStage {
         if own_screen.is_some() {
             tiles.retain(|tile| !(tile.participant.is_self && tile.is_screen()));
         }
+        let live: Vec<String> = tiles
+            .iter()
+            .filter(|tile| {
+                tile.is_screen() && !tile.participant.is_self && tile.participant.screen_share_audio
+            })
+            .map(|tile| tile.participant.identity.clone())
+            .collect();
+        self.open_volume(&live, window, cx);
         let layout = stage_layout(&self.model.voice, &tiles, &self.view);
         let filling = self.view.fill.as_deref().and_then(|key| {
             tiles
@@ -1677,7 +1834,7 @@ impl Render for VoiceStage {
         let preview = own_screen
             .as_ref()
             .filter(|_| !self.view.hide_screen)
-            .map(|tile| self.self_share_preview(tile, narrow, &sem, cx));
+            .map(|tile| self.self_share_preview(tile, narrow, &sem, window, cx));
         let visible = self.visible.clone();
         let demands = self.demands.clone();
         let controller = self.controller.clone();
@@ -1837,6 +1994,20 @@ mod badge_tests {
             volume_chrome(100, true, true, false),
             chrome(true, false, false)
         );
+    }
+
+    #[test]
+    fn keys_step_the_volume_through_the_snap() {
+        assert_eq!(key_volume(140, "right"), Some(150));
+        assert_eq!(key_volume(140, "up"), Some(150));
+        assert_eq!(key_volume(140, "left"), Some(130));
+        assert_eq!(key_volume(140, "down"), Some(130));
+        assert_eq!(key_volume(95, "right"), Some(100), "near 100 lands on it");
+        assert_eq!(key_volume(5, "left"), Some(0));
+        assert_eq!(key_volume(195, "right"), Some(200));
+        assert_eq!(key_volume(140, "home"), Some(0));
+        assert_eq!(key_volume(40, "end"), Some(200));
+        assert_eq!(key_volume(140, "a"), None);
     }
 
     #[test]

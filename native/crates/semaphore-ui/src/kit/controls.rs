@@ -1497,8 +1497,10 @@ pub(crate) fn field_label(label: impl Into<SharedString>, p: &Palette) -> Div {
 /// How tall a [`Slider::tick`] is.
 const TICK_HEIGHT: f32 = 12.;
 
-/// A number in a range by dragging (`Slider`), on gpui-kit's own: dragging, keys and the role come
-/// with it. Hold a `kit_slider::SliderState` entity in your view. The label row (the label, and
+/// A number in a range by dragging (`Slider`), on gpui-kit's own: dragging and the role come with
+/// it, keys don't. It has no focus or key handling, and assistive technology's increment and
+/// decrement move the thumb without a `SliderEvent`, so a view that needs keys handles them itself
+/// and sets the value (as the call view's screen-share volume does). Hold a `kit_slider::SliderState` entity in your view. The label row (the label, and
 /// the formatted value at the right) shows unless `label_hidden`.
 #[derive(IntoElement)]
 pub struct Slider {
