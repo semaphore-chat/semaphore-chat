@@ -6,6 +6,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import {
+  Friendship,
+  FriendshipStatus,
   InstanceInvite,
   InstanceRole,
   RegistrationMode,
@@ -17,6 +19,7 @@ import {
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { escapeLikePattern } from '@/common/utils/escape-like.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { lockUserPair } from '@/common/utils/user-pair-lock.util';
 import { AdminUserEntity } from './dto/admin-user-response.dto';
 import * as bcrypt from 'bcrypt';
 import { DatabaseService } from '../database/database.service';
@@ -46,6 +49,23 @@ const SEARCH_MAX_LIMIT = 50;
 
 /** A password hashed for storing (UserService.hashPassword). */
 export type HashedPassword = string & { readonly __hashedPassword: true };
+
+/**
+ * The event a friendship's own remove path emits, for a row a block deleted: an
+ * accepted friendship was removed; a pending request the blocker sent was
+ * cancelled, one they received was declined.
+ */
+function friendshipRemovedEvent(
+  friendship: Pick<Friendship, 'status' | 'userAId'>,
+  blockerId: string,
+): RoomEvents {
+  if (friendship.status === FriendshipStatus.ACCEPTED) {
+    return RoomEvents.FRIEND_REMOVED;
+  }
+  return friendship.userAId === blockerId
+    ? RoomEvents.FRIEND_REQUEST_CANCELLED
+    : RoomEvents.FRIEND_REQUEST_DECLINED;
+}
 
 @Injectable()
 export class UserService {
@@ -772,7 +792,11 @@ export class UserService {
   // ============================================
 
   /**
-   * Block a user
+   * Block a user. As Discord does, blocking also ends any friendship and
+   * clears any pending friend request between the two, in either direction,
+   * in the same transaction as the block. Each removed row is announced with
+   * the event its own remove path emits (removed, cancelled, declined), so
+   * both people's friends lists refetch.
    */
   async blockUser(blockerId: string, blockedId: string): Promise<void> {
     if (blockerId === blockedId) {
@@ -784,20 +808,39 @@ export class UserService {
       throw new NotFoundException('User to block not found');
     }
 
-    // Check if already blocked
-    const existingBlock = await this.databaseService.userBlock.findUnique({
-      where: {
-        blockerId_blockedId: { blockerId, blockedId },
-      },
+    // One transaction under the pair's lock (the same lock a friend request takes): the block and the cleanup are
+    // atomic, and no request between the two can slip in between them. Blocking again is a no-op for the block row
+    // (skipDuplicates, so concurrent blocks don't hit P2002) but still clears any friendship left over from before
+    // blocking ended friendships.
+    const removed = await this.databaseService.$transaction(async (tx) => {
+      await lockUserPair(tx, blockerId, blockedId);
+      await tx.userBlock.createMany({
+        data: [{ blockerId, blockedId }],
+        skipDuplicates: true,
+      });
+      const between = {
+        OR: [
+          { userAId: blockerId, userBId: blockedId },
+          { userAId: blockedId, userBId: blockerId },
+        ],
+      };
+      const friendships = await tx.friendship.findMany({ where: between });
+      if (friendships.length > 0) {
+        await tx.friendship.deleteMany({
+          where: { id: { in: friendships.map((friendship) => friendship.id) } },
+        });
+      }
+      return friendships;
     });
 
-    if (existingBlock) {
-      return; // Already blocked, no-op
+    for (const friendship of removed) {
+      this.eventEmitter.emit(friendshipRemovedEvent(friendship, blockerId), {
+        friendshipId: friendship.id,
+        userAId: friendship.userAId,
+        userBId: friendship.userBId,
+        actorId: blockerId,
+      });
     }
-
-    await this.databaseService.userBlock.create({
-      data: { blockerId, blockedId },
-    });
   }
 
   /**

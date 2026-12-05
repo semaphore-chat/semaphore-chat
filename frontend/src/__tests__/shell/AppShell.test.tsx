@@ -413,7 +413,7 @@ describe('with the new design off', () => {
   ] as const)('shows the old shell at %d px, on the marker and the community fixture too, and never loads the new shell', async (width, marker) => {
     createViewport(width);
     lounge.loaded = 0;
-    for (const route of ['/', '/__lounge', loungeCommunityFixturePath('c-1'), '/friends']) {
+    for (const route of ['/', '/__lounge', loungeCommunityFixturePath('c-1'), '/profile/edit']) {
       const { container, unmount } = renderShell({ route, inCall: false });
       await flush();
       expect(screen.getByTestId(marker)).toBeInTheDocument();
@@ -438,7 +438,7 @@ describe('with the new design on', () => {
   it('an unconverted route is still the old shell', async () => {
     createViewport(1440);
     setNewDesignStored(true);
-    const { container } = renderShell({ route: '/friends', inCall: false });
+    const { container } = renderShell({ route: '/profile/edit', inCall: false });
     await flush();
     expect(screen.getByTestId('rail')).toBeInTheDocument();
     expect(loungeShell(container)).toBeNull();
@@ -478,7 +478,7 @@ describe('with the new design on', () => {
     off.unmount();
 
     setNewDesignStored(true);
-    const unconverted = renderShell({ route: '/friends', inCall: false });
+    const unconverted = renderShell({ route: '/profile/edit', inCall: false });
     await flush();
     expect(load).not.toHaveBeenCalled();
     act(() => handles.navigate!('/__lounge'));
@@ -491,7 +491,7 @@ describe('with the new design on', () => {
     createViewport(1440);
     lounge.loaded = 0;
     setNewDesignStored(true);
-    renderShell({ route: '/friends', inCall: false });
+    renderShell({ route: '/profile/edit', inCall: false });
     await flush();
     expect(lounge.loaded).toBeGreaterThan(0);
   });
@@ -687,11 +687,11 @@ describe('the call across a change of shell', () => {
     }
 
     // Navigation away, to a page the new shell does not have: old shell.
-    act(() => handles.navigate!('/friends'));
+    act(() => handles.navigate!('/profile/edit'));
     await flush();
     expect(loungeShell(container)).toBeNull();
     expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expectCallUntouched('to the friends page');
+    expectCallUntouched('to the profile editor');
 
     // The account setting, with no preview.
     act(() => clearDesignPreview());
@@ -737,7 +737,7 @@ describe('the call across a change of shell', () => {
       ['a text channel chat', '/community/c-1/channel/ch-1', CHANNEL_CHAT_PATH],
       ['the voice channel stage', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
       ['settings', USER_SETTINGS_PATH, USER_SETTINGS_PATH],
-      ['a classic page', '/friends', null],
+      ['a classic page', '/profile/edit', null],
       ['the stage again', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
     ];
     for (const [step, path, route] of steps) {
@@ -927,7 +927,7 @@ describe('history POP across the two shells (the phone Back, design risk 3)', ()
     renewSlowPage();
     setDesignPreview('lounge');
     // The user was on the marker, tapped into an old-shell page (a lazy chunk), and goes Back.
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/__lounge', '/friends'] });
+    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/__lounge', '/profile/edit'] });
     expect(await screen.findByTestId('page')).toBeInTheDocument();
     await flush();
     const audio = container.querySelector('audio');
@@ -952,7 +952,7 @@ describe('history POP across the two shells (the phone Back, design risk 3)', ()
     createViewport(1440);
     renewSlowPage();
     setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/friends', '/__lounge'] });
+    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/profile/edit', '/__lounge'] });
     await flush();
     expect(loungeShell(container)).not.toBeNull();
     const audio = container.querySelector('audio');

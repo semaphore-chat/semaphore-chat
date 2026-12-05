@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### ⚠️ Breaking changes / upgrade checklist
 
 - **One database migration for appearance settings.** `20261119014603_add_load_remote_content` adds `loadRemoteContent` (true/false, default true) to `UserAppearanceSettings`. Every existing user keeps today's behaviour (pictures load). No other data changes.
+- **A data migration ends friendships between blocked users.** `20261204235653_remove_friendships_between_blocked_users` deletes every friendship and every pending friend request between two users where either has blocked the other, matching what blocking now does (see Changed). These rows are deleted for good, and unblocking does not bring them back. No schema change.
 
 ### Added
 
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Blocking someone also ends your friendship with them**, as Discord does: `POST /users/block/:userId` now deletes any friendship and any pending friend request between the two of you, in either direction, in the same transaction as the block, and both sides' friends lists update live. Blocking someone you had already blocked now also removes a friendship left over from before this release. A friend request sent while the block is being made can no longer slip past it. Unblocking does not bring the friendship back. Every client (web, desktop, Android) gets the same behaviour from the server.
 - **Message links show the address they open.** A link in a message now reads as the address it goes to (a trailing slash on a bare domain, a lower-case host, a non-ASCII host as punycode, a non-ASCII path as `%xx`), in the current and the new design. An address with a user name or password is shown as text, not a link. Link labels and mentions draw in their own left-to-right isolate, and file names and notification text drop bidi control characters. (#911)
 
 ### Fixed
@@ -28,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Upgrade notes
 
+- **Friendships between blocked users are deleted when the migration runs.** There is nothing to configure. If you want to keep those rows, take a database backup first: they cannot be restored from the app.
 - **Replay buffers and clips get larger.** At 1080p expect about 945 MB per 12-minute buffer and 790 MB per 10-minute clip; at 1440p about 1.67 GB and 1.39 GB. Check the free space on the egress volume, and the per-user storage quota. (#868)
 - **Desktop app: the old "third-party media" switch is replaced by the synced Privacy setting.** The native desktop app's local switch for pictures from other sites (Settings > Desktop app, off by default) is gone. The app now follows Settings > Privacy, "Load pictures and previews from other sites", which is stored on the server, synced with the web, and on by default, so pictures from other sites start loading for desktop users who had left the old switch off. The old local value is not copied to the server: anyone who wants them off turns the Privacy setting off once. Until the app has the server's answer it loads nothing from other sites. Against a server older than this setting (before v0.11.0), the Privacy switch is kept on the device only and starts from the old local value. (#1041)
 

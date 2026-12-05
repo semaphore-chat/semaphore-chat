@@ -118,3 +118,15 @@ export const LongNames = () => <Inbox tab="messages" rows={(tab) => rowsFor(tab,
 
 /** Sixty conversations: the island scrolls. */
 export const ManyConversations = () => <Inbox tab="messages" rows={(tab) => rowsFor(tab, manyDms(60), [])} />;
+
+/** The Friends entry above the tabs (C4 I3): friends online and a badge for the requests waiting on you. */
+export const WithFriends = () => <Inbox view={{ friends: { online: 7, incoming: 2, current: false } }} />;
+
+/** The Friends page is open: the entry is the current row (the accent pill). */
+export const WithFriendsCurrent = () => <Inbox view={{ friends: { online: 7, incoming: 2, current: true } }} />;
+
+/** The same, light. */
+export const WithFriendsCurrentLight = () => <Inbox mode="light" view={{ friends: { online: 7, incoming: 2, current: true } }} />;
+
+/** No requests and nobody online: no badge. */
+export const WithFriendsQuiet = () => <Inbox view={{ friends: { online: 0, incoming: 0, current: false } }} />;

@@ -109,6 +109,12 @@ function serve({ dms = [dmGracie, dmSquad], notifications = [mentionAiko, dmNoti
       ),
     ),
     http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: { 'u-gracie': true } })),
+    http.get(`${BASE}/api/friends`, () =>
+      HttpResponse.json([{ id: 'u-gracie', username: 'gracie', displayName: null, avatarUrl: null, friendshipId: 'f-1' }]),
+    ),
+    http.get(`${BASE}/api/friends/requests`, () =>
+      HttpResponse.json({ sent: [], received: [{ id: 'r-1', userAId: 'u-x', userBId: 'me', status: 'PENDING', createdAt: ago(5), userA: { id: 'u-x', username: 'x' }, userB: { id: 'me', username: 'alexk' } }] }),
+    ),
     http.post(`${BASE}/api/notifications/:id/read`, ({ params }) => {
       calls.markRead.push(String(params.id));
       return HttpResponse.json({ success: true });
@@ -159,6 +165,16 @@ function renderInbox(path = '/direct-messages') {
 }
 
 const inbox = () => screen.getByRole('navigation', { name: 'Inbox' });
+/** The list's rows: every link but the Friends entry above the tabs. */
+const rows = () => within(inbox()).getAllByRole('link').filter((link) => link.getAttribute('href') !== '#/friends');
+const rowLinks = async () => {
+  let found: HTMLElement[] = [];
+  await waitFor(() => {
+    found = rows();
+    expect(found.length).toBeGreaterThan(0);
+  });
+  return found;
+};
 const tab = (name: RegExp) => within(inbox()).getByRole('tab', { name });
 
 beforeEach(() => {
@@ -172,7 +188,7 @@ describe('InboxLeft', () => {
   it('All: the tabs with the inbox counts, and conversations and mentions newest first', async () => {
     serve();
     renderInbox();
-    const links = await within(inbox()).findAllByRole('link');
+    const links = await rowLinks();
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '#/direct-messages/dm-gracie',
       '#/community/c-1/channel/ch-general?highlight=msg-1',
@@ -197,7 +213,7 @@ describe('InboxLeft', () => {
   it('the conversation open beside the list is the current row', async () => {
     serve();
     renderInbox('/direct-messages/dm-squad');
-    const links = await within(inbox()).findAllByRole('link');
+    const links = await rowLinks();
     const squad = links.find((link) => link.getAttribute('href') === '#/direct-messages/dm-squad');
     const gracie = links.find((link) => link.getAttribute('href') === '#/direct-messages/dm-gracie');
     expect(squad).toHaveAttribute('aria-current', 'page');
@@ -207,14 +223,14 @@ describe('InboxLeft', () => {
   it('a tab is in the URL: Messages is ?tab=messages, Mentions is /notifications, both replacing the entry', async () => {
     serve();
     const { user } = renderInbox();
-    await within(inbox()).findAllByRole('link');
+    await rowLinks();
     await user.click(tab(/^Messages/));
     await waitFor(() => expect(location).toBe('/direct-messages?tab=messages'));
-    await waitFor(() => expect(within(inbox()).getAllByRole('link')).toHaveLength(2));
+    await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(tab(/^Mentions/));
     await waitFor(() => expect(location).toBe('/notifications'));
-    await waitFor(() => expect(within(inbox()).getAllByRole('link')).toHaveLength(1));
-    expect(within(inbox()).getByRole('link')).toHaveAccessibleName(/aiko in #general/);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveAccessibleName(/aiko in #general/);
     await user.click(tab(/^All/));
     await waitFor(() => expect(location).toBe('/direct-messages'));
   });
@@ -222,7 +238,7 @@ describe('InboxLeft', () => {
   it('/notifications opens on Mentions; opening a mention marks it read; Mark all read', async () => {
     serve({ notifications: [mentionAiko, { ...mentionAiko, id: 'n-2', read: true, createdAt: ago(60) }] });
     const { user } = renderInbox('/notifications');
-    const [first] = await within(inbox()).findAllByRole('link');
+    const [first] = await rowLinks();
     expect(tab(/^Mentions/)).toHaveAttribute('aria-selected', 'true');
     await user.click(first);
     await waitFor(() => expect(calls.markRead).toEqual(['n-aiko']));
@@ -233,7 +249,7 @@ describe('InboxLeft', () => {
   it('a read mention is not marked again; Mark all read is off with nothing unread', async () => {
     serve({ notifications: [{ ...mentionAiko, read: true }] });
     const { user } = renderInbox('/notifications');
-    const [row] = await within(inbox()).findAllByRole('link');
+    const [row] = await rowLinks();
     expect(row).not.toHaveAccessibleName(/unread/);
     await user.click(row);
     expect(calls.markRead).toEqual([]);
@@ -244,7 +260,7 @@ describe('InboxLeft', () => {
     mocks.voiceState = { isConnected: true, contextType: 'dm', currentDmGroupId: 'dm-squad' };
     serve();
     renderInbox('/direct-messages?tab=messages');
-    const links = await within(inbox()).findAllByRole('link');
+    const links = await rowLinks();
     expect(links[1]).toHaveAccessibleName(/in call/);
   });
 
@@ -263,7 +279,7 @@ describe('InboxLeft', () => {
   it('the header has a New message button that opens the picker; Escape returns focus to it', async () => {
     serve();
     const { user } = renderInbox();
-    await within(inbox()).findAllByRole('link');
+    await rowLinks();
     const opener = within(inbox()).getByRole('button', { name: 'New message' });
     await user.click(opener);
     expect(await screen.findByRole('dialog', { name: 'New message' })).toBeInTheDocument();
@@ -278,7 +294,25 @@ describe('InboxLeft', () => {
     expect(await within(inbox()).findByText("Couldn't load mentions", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(within(inbox()).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     await user.click(tab(/^Messages/));
-    expect(await within(inbox()).findAllByRole('link')).toHaveLength(2);
+    expect(await rowLinks()).toHaveLength(2);
+  });
+});
+
+describe('InboxLeft Friends entry', () => {
+  it('above the tabs: friends online and the requests waiting on you; it leads to /friends', async () => {
+    serve();
+    renderInbox();
+    const entry = await within(inbox()).findByRole('link', { name: /^Friends/ });
+    expect(entry).toHaveAttribute('href', '#/friends');
+    await waitFor(() => expect(entry).toHaveAccessibleName(/1 online, 1 friend request/));
+    expect(entry).not.toHaveAttribute('aria-current');
+  });
+
+  it('is the current row on the Friends page', async () => {
+    serve();
+    renderInbox('/friends');
+    const entry = await within(inbox()).findByRole('link', { name: /^Friends/ });
+    expect(entry).toHaveAttribute('aria-current');
   });
 });
 

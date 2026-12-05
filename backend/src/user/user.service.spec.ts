@@ -23,6 +23,9 @@ import {
   RegistrationMode,
 } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { RoomEvents } from '@/rooms/room-subscription.events';
+import { userPairLockKey } from '@/common/utils/user-pair-lock.util';
 import * as bcrypt from 'bcrypt';
 import { instanceToPlain } from 'class-transformer';
 import {
@@ -1378,6 +1381,188 @@ describe('UserService', () => {
         target.id,
         'ACCOUNT_DELETED',
       );
+    });
+  });
+
+  describe('blockUser', () => {
+    const BLOCKER = 'user-blocker';
+    const BLOCKED = 'user-blocked';
+    let eventEmitter: Mocked<EventEmitter2>;
+    // The transaction's own client: every write must go through it, none through the service's client.
+    let tx: ReturnType<typeof createMockDatabase>;
+
+    const friendship = (
+      id: string,
+      userAId: string,
+      userBId: string,
+      status: 'PENDING' | 'ACCEPTED',
+    ) => ({ id, userAId, userBId, status, createdAt: new Date() });
+
+    beforeEach(async () => {
+      const { unit, unitRef } = await TestBed.solitary(UserService)
+        .mock(DatabaseService)
+        .final(mockDatabase)
+        .compile();
+      service = unit;
+      eventEmitter = unitRef.get(EventEmitter2);
+      tx = createMockDatabase();
+      mockDatabase.$transaction.mockImplementation(
+        (callback: (client: typeof tx) => unknown) => callback(tx),
+      );
+      mockDatabase.user.findUnique.mockResolvedValue({ id: BLOCKED });
+      tx.$executeRaw.mockResolvedValue(1);
+      tx.userBlock.createMany.mockResolvedValue({ count: 1 });
+      tx.friendship.findMany.mockResolvedValue([]);
+      tx.friendship.deleteMany.mockResolvedValue({ count: 1 });
+    });
+
+    const friendEvents = () =>
+      eventEmitter.emit.mock.calls.filter(([event]) =>
+        String(event).startsWith('friendship.'),
+      );
+
+    const expectNoWritesOutsideTheTransaction = () => {
+      expect(mockDatabase.userBlock.create).not.toHaveBeenCalled();
+      expect(mockDatabase.userBlock.createMany).not.toHaveBeenCalled();
+      expect(mockDatabase.friendship.findMany).not.toHaveBeenCalled();
+      expect(mockDatabase.friendship.deleteMany).not.toHaveBeenCalled();
+    };
+
+    it('takes the pair lock, then blocks and removes the friendship in the transaction, and announces it as removed', async () => {
+      tx.friendship.findMany.mockResolvedValue([
+        friendship('f-1', BLOCKED, BLOCKER, 'ACCEPTED'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.$transaction).toHaveBeenCalledTimes(1);
+      const [lockSql, lockKey] = tx.$executeRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        string,
+      ];
+      expect(lockSql.join('?')).toContain('pg_advisory_xact_lock');
+      expect(lockKey).toBe(userPairLockKey(BLOCKER, BLOCKED));
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.userBlock.createMany.mock.invocationCallOrder[0],
+      );
+      expect(tx.userBlock.createMany).toHaveBeenCalledWith({
+        data: [{ blockerId: BLOCKER, blockedId: BLOCKED }],
+        skipDuplicates: true,
+      });
+      expect(tx.friendship.findMany).toHaveBeenCalledWith({
+        where: {
+          OR: [
+            { userAId: BLOCKER, userBId: BLOCKED },
+            { userAId: BLOCKED, userBId: BLOCKER },
+          ],
+        },
+      });
+      expect(tx.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-1'] } },
+      });
+      expectNoWritesOutsideTheTransaction();
+      expect(friendEvents()).toEqual([
+        [
+          RoomEvents.FRIEND_REMOVED,
+          {
+            friendshipId: 'f-1',
+            userAId: BLOCKED,
+            userBId: BLOCKER,
+            actorId: BLOCKER,
+          },
+        ],
+      ]);
+    });
+
+    it('clears a request the blocker sent, announced as cancelled', async () => {
+      tx.friendship.findMany.mockResolvedValue([
+        friendship('f-sent', BLOCKER, BLOCKED, 'PENDING'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(tx.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-sent'] } },
+      });
+      expect(friendEvents().map(([event]) => event)).toEqual([
+        RoomEvents.FRIEND_REQUEST_CANCELLED,
+      ]);
+    });
+
+    it('clears a request the blocker received, announced as declined', async () => {
+      tx.friendship.findMany.mockResolvedValue([
+        friendship('f-received', BLOCKED, BLOCKER, 'PENDING'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(tx.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-received'] } },
+      });
+      expect(friendEvents().map(([event]) => event)).toEqual([
+        RoomEvents.FRIEND_REQUEST_DECLINED,
+      ]);
+    });
+
+    it('blocks a stranger as before: no friendship deleted, no friend event', async () => {
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(tx.userBlock.createMany).toHaveBeenCalledTimes(1);
+      expect(tx.friendship.deleteMany).not.toHaveBeenCalled();
+      expect(friendEvents()).toEqual([]);
+    });
+
+    it('announces nothing when the transaction fails', async () => {
+      tx.friendship.findMany.mockResolvedValue([
+        friendship('f-1', BLOCKED, BLOCKER, 'ACCEPTED'),
+      ]);
+      tx.friendship.deleteMany.mockRejectedValue(new Error('db down'));
+
+      await expect(service.blockUser(BLOCKER, BLOCKED)).rejects.toThrow(
+        'db down',
+      );
+      expect(friendEvents()).toEqual([]);
+    });
+
+    it('blocking again keeps the one block row and still ends a friendship left from before', async () => {
+      // The block exists (from before blocking ended friendships): skipDuplicates inserts nothing.
+      tx.userBlock.createMany.mockResolvedValue({ count: 0 });
+      tx.friendship.findMany.mockResolvedValue([
+        friendship('f-old', BLOCKER, BLOCKED, 'ACCEPTED'),
+      ]);
+
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(tx.friendship.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['f-old'] } },
+      });
+      expect(friendEvents().map(([event]) => event)).toEqual([
+        RoomEvents.FRIEND_REMOVED,
+      ]);
+    });
+
+    it('two blocks at once: the second inserts nothing instead of failing on the unique key (no P2002)', async () => {
+      tx.userBlock.createMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        Promise.all([
+          service.blockUser(BLOCKER, BLOCKED),
+          service.blockUser(BLOCKER, BLOCKED),
+        ]),
+      ).resolves.toEqual([undefined, undefined]);
+      expect(tx.userBlock.create).not.toHaveBeenCalled();
+      for (const [args] of tx.userBlock.createMany.mock.calls) {
+        expect(args).toMatchObject({ skipDuplicates: true });
+      }
+    });
+
+    it('refuses to block yourself', async () => {
+      await expect(service.blockUser(BLOCKER, BLOCKER)).rejects.toThrow(
+        'Cannot block yourself',
+      );
+      expect(mockDatabase.$transaction).not.toHaveBeenCalled();
     });
   });
 });

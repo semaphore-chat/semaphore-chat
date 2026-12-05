@@ -9,6 +9,7 @@ import { Friendship, FriendshipStatus, User } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
+import { lockUserPair } from '@/common/utils/user-pair-lock.util';
 
 export interface FriendshipWithUsers extends Friendship {
   userA: Partial<User>;
@@ -72,57 +73,70 @@ export class FriendsService {
       throw new NotFoundException('User not found');
     }
 
-    // Check if either user has blocked the other
-    const blocked = await this.databaseService.userBlock.findFirst({
-      where: {
-        OR: [
-          { blockerId: senderId, blockedId: receiverId },
-          { blockerId: receiverId, blockedId: senderId },
-        ],
-      },
-    });
-    if (blocked) {
-      throw new ForbiddenException('Cannot send friend request to this user');
-    }
+    // The block check and the write happen under the pair's lock (the one blockUser takes), so a block made at the
+    // same moment either lands first (and this request is refused) or after (and clears it).
+    const { friendship, event } = await this.databaseService.$transaction(
+      async (tx) => {
+        await lockUserPair(tx, senderId, receiverId);
 
-    // Check for existing friendship (in either direction)
-    const existing = await this.databaseService.friendship.findFirst({
-      where: {
-        OR: [
-          { userAId: senderId, userBId: receiverId },
-          { userAId: receiverId, userBId: senderId },
-        ],
-      },
-    });
-
-    if (existing) {
-      if (existing.status === FriendshipStatus.ACCEPTED) {
-        throw new ConflictException('Already friends with this user');
-      }
-      if (existing.status === FriendshipStatus.PENDING) {
-        // If they sent us a request, auto-accept it
-        if (existing.userAId === receiverId) {
-          const accepted = await this.databaseService.friendship.update({
-            where: { id: existing.id },
-            data: { status: FriendshipStatus.ACCEPTED },
-          });
-          // A mutual request is an acceptance: both sides gain a friend.
-          this.announce(RoomEvents.FRIEND_REQUEST_ACCEPTED, accepted, senderId);
-          return accepted;
+        // Check if either user has blocked the other
+        const blocked = await tx.userBlock.findFirst({
+          where: {
+            OR: [
+              { blockerId: senderId, blockedId: receiverId },
+              { blockerId: receiverId, blockedId: senderId },
+            ],
+          },
+        });
+        if (blocked) {
+          throw new ForbiddenException(
+            'Cannot send friend request to this user',
+          );
         }
-        throw new ConflictException('Friend request already sent');
-      }
-    }
 
-    // Create new friend request
-    const friendship = await this.databaseService.friendship.create({
-      data: {
-        userAId: senderId,
-        userBId: receiverId,
-        status: FriendshipStatus.PENDING,
+        // Check for existing friendship (in either direction)
+        const existing = await tx.friendship.findFirst({
+          where: {
+            OR: [
+              { userAId: senderId, userBId: receiverId },
+              { userAId: receiverId, userBId: senderId },
+            ],
+          },
+        });
+
+        if (existing) {
+          if (existing.status === FriendshipStatus.ACCEPTED) {
+            throw new ConflictException('Already friends with this user');
+          }
+          if (existing.status === FriendshipStatus.PENDING) {
+            // If they sent us a request, auto-accept it
+            if (existing.userAId === receiverId) {
+              const accepted = await tx.friendship.update({
+                where: { id: existing.id },
+                data: { status: FriendshipStatus.ACCEPTED },
+              });
+              // A mutual request is an acceptance: both sides gain a friend.
+              return {
+                friendship: accepted,
+                event: RoomEvents.FRIEND_REQUEST_ACCEPTED,
+              };
+            }
+            throw new ConflictException('Friend request already sent');
+          }
+        }
+
+        // Create new friend request
+        const created = await tx.friendship.create({
+          data: {
+            userAId: senderId,
+            userBId: receiverId,
+            status: FriendshipStatus.PENDING,
+          },
+        });
+        return { friendship: created, event: RoomEvents.FRIEND_REQUEST_SENT };
       },
-    });
-    this.announce(RoomEvents.FRIEND_REQUEST_SENT, friendship, senderId);
+    );
+    this.announce(event, friendship, senderId);
     return friendship;
   }
 
@@ -147,13 +161,23 @@ export class FriendsService {
       throw new ForbiddenException('Cannot accept this friend request');
     }
 
-    if (friendship.status !== FriendshipStatus.PENDING) {
-      throw new ConflictException('Friend request is not pending');
-    }
-
-    const accepted = await this.databaseService.friendship.update({
-      where: { id: friendshipId },
-      data: { status: FriendshipStatus.ACCEPTED },
+    // Under the pair's lock: a block made meanwhile has deleted the request (so the re-read finds nothing) or comes
+    // after the accept (and removes the friendship).
+    const accepted = await this.databaseService.$transaction(async (tx) => {
+      await lockUserPair(tx, friendship.userAId, friendship.userBId);
+      const current = await tx.friendship.findUnique({
+        where: { id: friendshipId },
+      });
+      if (!current) {
+        throw new NotFoundException('Friend request not found');
+      }
+      if (current.status !== FriendshipStatus.PENDING) {
+        throw new ConflictException('Friend request is not pending');
+      }
+      return tx.friendship.update({
+        where: { id: friendshipId },
+        data: { status: FriendshipStatus.ACCEPTED },
+      });
     });
     this.announce(RoomEvents.FRIEND_REQUEST_ACCEPTED, accepted, userId);
     return accepted;

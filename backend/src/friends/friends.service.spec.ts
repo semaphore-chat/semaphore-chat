@@ -11,6 +11,7 @@ import { RoomEvents } from '@/rooms/room-subscription.events';
 import { DatabaseService } from '@/database/database.service';
 import { createMockDatabase, UserFactory } from '@/test-utils';
 import { FriendshipStatus } from '@prisma/client';
+import { userPairLockKey } from '@/common/utils/user-pair-lock.util';
 
 describe('FriendsService', () => {
   let service: FriendsService;
@@ -706,6 +707,107 @@ describe('FriendsService', () => {
 
         expect(eventEmitter.emit).not.toHaveBeenCalled();
       });
+    });
+  });
+  describe('the pair lock', () => {
+    const lockKeys = () =>
+      mockDatabase.$executeRaw.mock.calls.map(
+        ([sql, key]: [TemplateStringsArray, string]) => [
+          sql.join('?').includes('pg_advisory_xact_lock'),
+          key,
+        ],
+      );
+
+    it('sending a request checks the block and creates it inside one transaction, after taking the lock', async () => {
+      mockDatabase.user.findUnique.mockResolvedValue({ id: 'u-b' });
+      mockDatabase.userBlock.findFirst.mockResolvedValue(null);
+      mockDatabase.friendship.findFirst.mockResolvedValue(null);
+      mockDatabase.friendship.create.mockResolvedValue({
+        id: 'f-1',
+        userAId: 'u-a',
+        userBId: 'u-b',
+        status: FriendshipStatus.PENDING,
+      });
+      const tx = createMockDatabase();
+      tx.$executeRaw.mockResolvedValue(1);
+      tx.userBlock.findFirst.mockResolvedValue(null);
+      tx.friendship.findFirst.mockResolvedValue(null);
+      tx.friendship.create.mockResolvedValue({
+        id: 'f-1',
+        userAId: 'u-a',
+        userBId: 'u-b',
+        status: FriendshipStatus.PENDING,
+      });
+      mockDatabase.$transaction.mockImplementationOnce(
+        (callback: (client: typeof tx) => unknown) => callback(tx),
+      );
+
+      await service.sendFriendRequest('u-a', 'u-b');
+
+      const [lockSql, key] = tx.$executeRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        string,
+      ];
+      expect(lockSql.join('?')).toContain('pg_advisory_xact_lock');
+      expect(key).toBe(userPairLockKey('u-a', 'u-b'));
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.userBlock.findFirst.mock.invocationCallOrder[0],
+      );
+      expect(tx.friendship.create).toHaveBeenCalledTimes(1);
+      expect(mockDatabase.userBlock.findFirst).not.toHaveBeenCalled();
+      expect(mockDatabase.friendship.create).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.FRIEND_REQUEST_SENT,
+        expect.objectContaining({ friendshipId: 'f-1' }),
+      );
+    });
+
+    it('a refused request announces nothing', async () => {
+      mockDatabase.user.findUnique.mockResolvedValue({ id: 'u-b' });
+      mockDatabase.userBlock.findFirst.mockResolvedValue({ id: 'blk' });
+
+      await expect(service.sendFriendRequest('u-a', 'u-b')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockDatabase.friendship.create).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('accepting takes the same lock (either order of the pair) and re-reads the request under it', async () => {
+      const pending = {
+        id: 'f-1',
+        userAId: 'u-a',
+        userBId: 'u-b',
+        status: FriendshipStatus.PENDING,
+      };
+      mockDatabase.friendship.findUnique.mockResolvedValue(pending);
+      mockDatabase.friendship.update.mockResolvedValue({
+        ...pending,
+        status: FriendshipStatus.ACCEPTED,
+      });
+
+      await service.acceptFriendRequest('u-b', 'f-1');
+
+      expect(lockKeys()).toEqual([[true, userPairLockKey('u-b', 'u-a')]]);
+      expect(mockDatabase.friendship.findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it('accepting a request a block deleted meanwhile is not found, and announces nothing', async () => {
+      const pending = {
+        id: 'f-1',
+        userAId: 'u-a',
+        userBId: 'u-b',
+        status: FriendshipStatus.PENDING,
+      };
+      mockDatabase.friendship.findUnique
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValueOnce(null);
+
+      await expect(service.acceptFriendRequest('u-b', 'f-1')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockDatabase.friendship.update).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
   });
 });

@@ -19,6 +19,7 @@ import {
   CREATE_COMMUNITY_PATH,
   DM_CONVERSATION_PATH,
   INBOX_PATH,
+  FRIENDS_PATH,
   MENTIONS_PATH,
   LOUNGE_CHAT_FIXTURE_PATH,
   LOUNGE_SETTINGS_FIXTURE_PATH,
@@ -90,6 +91,7 @@ describe('chooseShell', () => {
     COMMUNITIES_PATH,
     INBOX_PATH,
     MENTIONS_PATH,
+    '/friends',
     '/direct-messages/x-dmGroupId',
     '/settings',
     '/settings/x-section',
@@ -112,6 +114,11 @@ describe('chooseShell', () => {
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
     }
+  });
+
+  it.each(WIDTHS)('with the new design on, the friends page is the new shell at %s width, and the old one in the desktop app', (width) => {
+    expect(chooseShell({ pathname: '/friends', enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: '/friends' } });
+    expect(chooseShell({ pathname: '/friends', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
   });
 
   it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is too, its call live or not', (width) => {
@@ -357,7 +364,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
-  it('registers the fixtures, the community home, the channel chat and search, the user settings, the inbox, a community\'s settings, create, every admin page, the communities list and the not-found fallback', () => {
+  it('registers the fixtures, the community home, the channel chat and search, the user settings, the inbox, the friends page, a community\'s settings, create, every admin page, the communities list and the not-found fallback', () => {
     expect(LOUNGE_ROUTES.map((route) => route.path)).toEqual([
       LOUNGE_MARKER_PATH,
       LOUNGE_COMMUNITY_FIXTURE_PATH,
@@ -373,6 +380,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       INBOX_PATH,
       DM_CONVERSATION_PATH,
       MENTIONS_PATH,
+      FRIENDS_PATH,
       COMMUNITY_SETTINGS_PATH,
       COMMUNITY_SETTINGS_SECTION_PATH,
       CREATE_COMMUNITY_PATH,
@@ -513,7 +521,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
 
   it('the not-found fallback never takes a known old-shell route, a fixture, or a path in Electron', () => {
     for (const width of WIDTHS) {
-      for (const pathname of ['/friends', '/login', '/community/x-1/edit']) {
+      for (const pathname of ['/profile/edit', '/login', '/community/x-1/edit']) {
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
       const admin = chooseShell({ pathname: '/admin/users', enabled: true, width });
