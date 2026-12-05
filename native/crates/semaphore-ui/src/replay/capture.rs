@@ -497,6 +497,21 @@ impl Render for CaptureReplayDialog {
                 self.status_line(cx)
                     .map(|line| div().mb(px(16.)).child(line)),
             )
+            .when(self.processing, |body| {
+                body.child(
+                    div()
+                        .id("capture-processing")
+                        .test_support()
+                        .mb(px(16.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(Spinner::new("capture-processing-spinner"))
+                        .child(
+                            text(Variant::Body2, PROCESSING).text_color(sem.role.text_secondary),
+                        ),
+                )
+            })
             .child(heading("How much time would you like to capture?"))
             .child(self.presets(phone, cx))
             .child(div().mt(px(8.)).child(trim_button))
@@ -535,21 +550,6 @@ impl Render for CaptureReplayDialog {
             .children(download_note)
             .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
             .children(note)
-            .when(self.processing, |body| {
-                body.child(
-                    div()
-                        .id("capture-processing")
-                        .test_support()
-                        .mt(px(16.))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(Spinner::new("capture-processing-spinner"))
-                        .child(
-                            text(Variant::Body2, PROCESSING).text_color(sem.role.text_secondary),
-                        ),
-                )
-            })
             .children(self.failed.clone().map(|message| {
                 div().mt(px(16.)).child(Alert::new(
                     "replay-capture-alert-4",
