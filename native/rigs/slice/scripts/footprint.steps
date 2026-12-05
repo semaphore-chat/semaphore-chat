@@ -4,7 +4,7 @@
 # 300. Then `expect rust-heap` reads the live bytes Rust code holds (rig-slice's counting
 # allocator: the app's caches, GPUI, the SDK's Rust side; not Mesa or libwebrtc).
 #
-# The native-footprint measurements (native/footprint-trims) found 45 MiB live after a session
+# The native-footprint measurements (#1085) found 45 MiB live after a session
 # like this in a release build, most of it the image caches: FileStore's encoded bytes and the
 # decoded frames. The ceiling sits above that with room for debug builds and ordinary growth; a
 # cache that stops evicting, or a budget raised by accident, goes well past it.

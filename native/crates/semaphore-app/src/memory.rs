@@ -6,7 +6,7 @@
 //!   keeps what a thread freed in that thread's arena; `malloc_trim` hands the free pages back.
 //! - **After a minute with nothing from core** ([`trim_when_idle`]): once per quiet spell.
 //!
-//! The footprint numbers behind each are in the PR that added this (native/footprint-trims).
+//! The footprint numbers behind each are in #1085, the PR that added this.
 
 use crate::runtime::Activity;
 use gpui_kit::App;
