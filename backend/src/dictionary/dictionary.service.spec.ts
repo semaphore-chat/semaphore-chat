@@ -55,12 +55,42 @@ describe('DictionaryService', () => {
     });
   });
 
-  it('adds a new word in NFC under the user row lock', async () => {
-    await service.addWord('user-1', 'café');
-    expect(tx.$queryRaw).toHaveBeenCalled();
+  it('adds a new word in NFC under a no-key-update lock on the user row', async () => {
+    // Decomposed in, composed out.
+    await service.addWord('user-1', 'cafe\u0301');
+    const lock = (tx.$queryRaw.mock.calls[0] as [TemplateStringsArray])[0].join(
+      '?',
+    );
+    expect(lock).toContain('FOR NO KEY UPDATE');
     expect(tx.userDictionaryWord.create).toHaveBeenCalledWith({
-      data: { userId: 'user-1', word: 'café' },
+      data: { userId: 'user-1', word: 'caf\u00e9' },
     });
+  });
+
+  it('checks the length after normalising', async () => {
+    // U+0958 is a composition exclusion: NFC turns each into two characters.
+    const word = '\u0958'.repeat(64);
+    expect([...word].length).toBe(64);
+    await expect(service.addWord('user-1', word)).rejects.toThrow(
+      BadRequestException,
+    );
+    // 64 characters once composed, 125 before.
+    await expect(
+      service.addWord('user-1', 'caf' + 'e\u0301'.repeat(61)),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses words made only of dots', async () => {
+    for (const word of ['.', '..', '...']) {
+      await expect(service.addWord('user-1', word)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(service.removeWord('user-1', word)).rejects.toThrow(
+        BadRequestException,
+      );
+    }
+    expect(tx.userDictionaryWord.create).not.toHaveBeenCalled();
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it('adding a word that is there changes nothing', async () => {
@@ -98,10 +128,10 @@ describe('DictionaryService', () => {
     });
   });
 
-  it("removes only the user's word", async () => {
-    await service.removeWord('user-1', 'dropbear');
+  it("removes only the user's word, in NFC", async () => {
+    await service.removeWord('user-1', 'cafe\u0301');
     expect(deleteMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', word: 'dropbear' },
+      where: { userId: 'user-1', word: 'caf\u00e9' },
     });
   });
 });

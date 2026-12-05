@@ -67,15 +67,39 @@ describe('Dictionary (e2e)', () => {
   });
 
   it('keeps apostrophes and accents', async () => {
-    const res = await put(pri, "aiko's").expect(200);
-    expect(body(res).words).toContain("aiko's");
+    await put(pri, "aiko's").expect(200);
+    const res = await put(pri, 'cr\u00e8me').expect(200);
+    expect(body(res).words).toEqual(
+      expect.arrayContaining(["aiko's", 'cr\u00e8me']),
+    );
     await del(pri, "aiko's").expect(200);
+    await del(pri, 'cr\u00e8me').expect(200);
   });
 
-  it('refuses whitespace and over-long words', async () => {
+  it('stores one NFC entry for both forms of a word, and either form removes it', async () => {
+    const nfd = 'cafe\u0301';
+    const nfc = 'caf\u00e9';
+    await put(pri, nfd).expect(200);
+    const res = await put(pri, nfc).expect(200);
+    expect(body(res).words.filter((w) => w.normalize('NFC') === nfc)).toEqual([
+      nfc,
+    ]);
+    const gone = await del(pri, nfd).expect(200);
+    expect(body(gone).words).not.toContain(nfc);
+  });
+
+  it('refuses whitespace, over-long words and words made only of dots', async () => {
     await put(pri, 'two words').expect(400);
     await put(pri, 'x'.repeat(65)).expect(400);
+    await put(pri, '\u0958'.repeat(64)).expect(400);
     await put(pri, 'bell\u0007').expect(400);
+    // Percent-encoded, so the dots reach the route instead of being resolved away.
+    for (const path of ['%2E', '%2E%2E', '%2E%2E%2E']) {
+      await request(app.getHttpServer())
+        .put(`/api/dictionary/words/${path}`)
+        .set('Authorization', `Bearer ${pri}`)
+        .expect(400);
+    }
   });
 
   it("never shows or changes another user's words", async () => {
