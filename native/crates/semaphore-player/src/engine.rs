@@ -979,9 +979,13 @@ impl Engine {
             self.pending.extend(std::iter::repeat_n(0, silence));
         }
         let kept = total - start;
-        self.audio_next = Some(
-            first.unwrap_or(expected) + Duration::from_secs_f64(kept as f64 / f64::from(rate)),
-        );
+        // A frame dropped whole (before a seek's target, or inside the overlap) moves nothing:
+        // what is queued still ends where it did, and the next frame is trimmed against that.
+        if kept > 0 {
+            self.audio_next = Some(
+                first.unwrap_or(expected) + Duration::from_secs_f64(kept as f64 / f64::from(rate)),
+            );
+        }
         let mut picked = Vec::with_capacity(kept * out);
         for frame in samples.chunks_exact(channels).skip(start) {
             if out == 1 {
