@@ -12,6 +12,8 @@
 //!
 //! - Wayland: `visibility()` reads `Hidden` while hidden and `Visible` once shown, the report
 //!   `set_visible` defers to an idle turn of the event loop.
+//! - Both: 200 video frames of 720p uploaded while hidden grow the process by under 64 MB
+//!   (`WINDOW_HIDE_VIDEO growth=...`): they park until the window draws again, one per surface.
 //!
 //!   RIG_CLOSE_CMD='swaymsg ... kill' rig-window-hide close-request <hide|quit>
 //!
@@ -32,6 +34,12 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(15);
 /// How long a hidden window is watched for frames that shouldn't come.
 const HIDDEN_FOR: Duration = Duration::from_millis(600);
+/// Video that keeps coming while the window is hidden: 200 frames of 720p, as a share or a camera
+/// sends. Parked, they cost one frame; written to the GPU, 264 MB of staging until the next draw,
+/// which a hidden window never makes.
+const HIDDEN_FRAMES: usize = 200;
+const HIDDEN_FRAME_SIZE: (u32, u32) = (1280, 720);
+const HIDDEN_GROWTH_LIMIT_MB: u64 = 64;
 
 struct Frames(Rc<Cell<u32>>);
 
@@ -40,6 +48,71 @@ impl Render for Frames {
         self.0.set(self.0.get() + 1);
         window.request_animation_frame();
         div().size_full().bg(rgb(0x2f6fdf))
+    }
+}
+
+/// The process's resident memory, in MB.
+fn resident_mb() -> Option<u64> {
+    let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
+    let kb: u64 = rollup
+        .lines()
+        .find_map(|line| line.strip_prefix("Rss:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb / 1024)
+}
+
+/// Uploads [`HIDDEN_FRAMES`] video frames through the hidden window's renderer and says how much
+/// the process grew: an error past [`HIDDEN_GROWTH_LIMIT_MB`]. On Linux, where the renderer has an
+/// uploader and the process's memory can be read, not testing it is an error too.
+fn video_while_hidden(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<String, String> {
+    let Some(uploader) = window
+        .update(cx, |_, window, _| window.video_uploader())
+        .ok()
+        .flatten()
+    else {
+        return untested("the window's renderer has no video uploader");
+    };
+    let (width, height) = HIDDEN_FRAME_SIZE;
+    let y = vec![81u8; (width * height) as usize];
+    let uv = [90u8, 240].repeat((width * height / 4) as usize);
+    let frame = Nv12Frame {
+        width,
+        height,
+        y: &y,
+        y_stride: width,
+        uv: &uv,
+        uv_stride: width,
+    };
+    let surface = VideoSurfaceId::next();
+    uploader.upload(surface, &frame);
+    let before = resident_mb();
+    for _ in 0..HIDDEN_FRAMES {
+        uploader.upload(surface, &frame);
+    }
+    let growth = before
+        .zip(resident_mb())
+        .map(|(before, after)| after.saturating_sub(before));
+    uploader.remove(surface);
+    match growth {
+        Some(growth) if growth > HIDDEN_GROWTH_LIMIT_MB => Err(format!(
+            "{HIDDEN_FRAMES} video frames of {width}x{height} while hidden grew the process by \
+             {growth} MB (limit {HIDDEN_GROWTH_LIMIT_MB} MB): they're kept until a draw"
+        )),
+        Some(growth) => Ok(format!("{growth}MB")),
+        None => untested("the process's resident memory couldn't be read"),
+    }
+}
+
+/// The video check couldn't run: a failure on Linux, a note elsewhere.
+fn untested(why: &str) -> Result<String, String> {
+    if cfg!(target_os = "linux") {
+        Err(format!("video while hidden not tested: {why}"))
+    } else {
+        Ok(format!("untested ({why})"))
     }
 }
 
@@ -358,6 +431,9 @@ async fn run(
             return Err(format!("{during} frames drew while hidden"));
         }
     }
+    // A share or a camera goes on arriving while the window is in the tray.
+    let growth = video_while_hidden(cx, window)?;
+    println!("WINDOW_HIDE_VIDEO growth={growth}");
     let hidden_at = frames.get();
     if !with(cx, &mut |window| window.set_window_visible(true)) {
         return Err("set_window_visible(true) refused".into());

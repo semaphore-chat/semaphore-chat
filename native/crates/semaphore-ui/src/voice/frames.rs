@@ -13,6 +13,18 @@ struct Slot {
     size: (u32, u32),
     /// The RGBA path's current frame, and the ones to free once nothing draws them.
     image: Option<Arc<RenderImage>>,
+    /// Whether `image` went to `paint`, so it may be in the window's atlas and needs `drop_image`.
+    painted: bool,
+    /// Painted frames a newer one replaced: at most one, however long nothing paints, because a
+    /// frame that never reached `paint` is dropped as soon as the next one replaces it.
+    retired: Vec<Arc<RenderImage>>,
+}
+
+/// What `paint` needs from a slot, taken under its lock.
+struct ForPaint {
+    surface: VideoSurfaceId,
+    size: (u32, u32),
+    image: Option<Arc<RenderImage>>,
     retired: Vec<Arc<RenderImage>>,
 }
 
@@ -66,10 +78,15 @@ impl VideoFrames {
                 let image = nv12_to_render_image(frame);
                 self.ensure_slot(track_sid, frame);
                 let mut slots = self.slots.write().unwrap_or_else(|p| p.into_inner());
-                if let Some(slot) = slots.get_mut(track_sid)
-                    && let Some(old) = slot.image.replace(image)
-                {
-                    slot.retired.push(old);
+                if let Some(slot) = slots.get_mut(track_sid) {
+                    let painted = std::mem::replace(&mut slot.painted, false);
+                    // Only a painted frame can be in the atlas. One that never was goes now, so
+                    // frames that arrive while nothing paints (a hidden window) hold one frame.
+                    if let Some(old) = slot.image.replace(image)
+                        && painted
+                    {
+                        slot.retired.push(old);
+                    }
                 }
             }
         }
@@ -92,6 +109,7 @@ impl VideoFrames {
             surface: VideoSurfaceId::next(),
             size,
             image: None,
+            painted: false,
             retired: Vec::new(),
         });
         slot.size = size;
@@ -130,6 +148,20 @@ impl VideoFrames {
         self.dirty.swap(false, Ordering::AcqRel)
     }
 
+    /// The slot's picture for a paint, marking its frame painted, and the painted frames since
+    /// replaced, for the paint to `drop_image`.
+    fn take_for_paint(&self, track_sid: &str) -> Option<ForPaint> {
+        let mut slots = self.slots.write().unwrap_or_else(|p| p.into_inner());
+        let slot = slots.get_mut(track_sid)?;
+        slot.painted = slot.image.is_some();
+        Some(ForPaint {
+            surface: slot.surface,
+            size: slot.size,
+            image: slot.image.clone(),
+            retired: std::mem::take(&mut slot.retired),
+        })
+    }
+
     /// Paints inside `bounds`, rounded. Does nothing before the first frame, so whatever is behind
     /// it stays visible.
     pub(crate) fn paint(
@@ -141,14 +173,14 @@ impl VideoFrames {
         window: &mut Window,
         cx: &App,
     ) {
-        let mut retired = Vec::new();
-        let (surface, frame_size, image) = {
-            let mut slots = self.slots.write().unwrap_or_else(|p| p.into_inner());
-            let Some(slot) = slots.get_mut(track_sid) else {
-                return;
-            };
-            std::mem::swap(&mut retired, &mut slot.retired);
-            (slot.surface, slot.size, slot.image.clone())
+        let Some(ForPaint {
+            surface,
+            size: frame_size,
+            image,
+            retired,
+        }) = self.take_for_paint(track_sid)
+        else {
+            return;
         };
         let draw = |rect: Bounds<Pixels>, radii: Corners<Pixels>, window: &mut Window| match &image
         {
@@ -395,6 +427,47 @@ mod failover_tests {
         push(&frames);
         assert_eq!(uploader.uploads.load(Ordering::SeqCst), 0);
         assert!(holds_image(&frames));
+    }
+
+    fn retired(frames: &VideoFrames) -> usize {
+        frames.slots.read().unwrap()["track"].retired.len()
+    }
+
+    #[test]
+    fn the_rgba_path_holds_one_frame_while_nothing_paints() {
+        // A hidden window (in the tray, on another workspace) paints nothing while a share comes in:
+        // each frame is a full RGBA image, so keeping them until a paint grew without bound.
+        let frames = VideoFrames::with_uploader(VideoPath::RgbaFallback, None);
+        for _ in 0..50 {
+            push(&frames);
+        }
+        assert_eq!(
+            retired(&frames),
+            0,
+            "no frame was painted, so none can be in the atlas"
+        );
+        assert!(holds_image(&frames));
+    }
+
+    #[test]
+    fn a_painted_frame_waits_for_drop_image_and_only_that_one() {
+        let frames = VideoFrames::with_uploader(VideoPath::RgbaFallback, None);
+        push(&frames);
+        let first = frames.take_for_paint("track").unwrap();
+        assert!(first.image.is_some() && first.retired.is_empty());
+        // Then the window stops painting while frames keep coming.
+        for _ in 0..50 {
+            push(&frames);
+        }
+        assert_eq!(
+            retired(&frames),
+            1,
+            "only the painted frame needs drop_image"
+        );
+        let next = frames.take_for_paint("track").unwrap();
+        assert_eq!(next.retired.len(), 1);
+        assert!(!Arc::ptr_eq(next.image.as_ref().unwrap(), &next.retired[0]));
+        assert_eq!(retired(&frames), 0);
     }
 
     #[test]

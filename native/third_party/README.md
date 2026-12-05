@@ -7,7 +7,7 @@
 |---|---|
 | `series` | Each vendored crate: version, sha256 of its `.crate`, its patch |
 | `patches/gpui-pre.patch` | `VideoSurfaceId`, `Nv12Frame`, `VideoUploader`, `Window::video_uploader`, `Window::paint_video_surface`; `image` formats cut to what the app can receive, see below |
-| `patches/gpui-pre-wgpu.patch` | Linux: NV12 textures updated in place, drawn in z-order with rounded corners; device-lost handling; images (polychrome sprites) filtered from tile-local coordinates; emoji to the colour emoji font, see below |
+| `patches/gpui-pre-wgpu.patch` | Linux: NV12 textures updated in place from the latest parked frame before each draw, drawn in z-order with rounded corners; device-lost handling; images (polychrome sprites) filtered from tile-local coordinates; emoji to the colour emoji font, see below |
 | `patches/gpui-pre-windows.patch` | Windows: the same over D3D11: a `Surface` shader, dynamic R8 and R8G8 textures, parked frames flushed before each draw |
 | `patches/gpui-pre-linux.patch` | Ours, not the video agent's: close to tray and activation tokens on X11 and Wayland, see below; and the window appearance starts dark, and the Settings portal's "no preference" reads as dark, so "Match system" on a desktop without the portal (bare Hyprland or sway) gives the design default rather than light |
 | `patches/webrtc-sys.patch`, `patches/libwebrtc.patch` | Capture options libwebrtc has but doesn't expose (frame rate cap, PipeWire target size, WGC off) and a camera binding over its `VideoCaptureModule`. Each change and why: [PATCHES.md](PATCHES.md) |
@@ -27,7 +27,7 @@ uploader.failed();                             // a surface failed: stop using t
 ```
 
 - **The window must keep drawing** for frames to appear, for example with `window.request_animation_frame()`.
-- **`upload` differs by platform:** wgpu writes to the GPU directly. On Windows it copies into a parked buffer, and the render thread writes the latest frame before each draw.
+- **`upload` only parks the frame, on both platforms:** it copies it into the surface's parked buffer (one per surface, reused), and the render thread writes the latest one into the textures before each draw. Never write to the GPU from `upload`: wgpu keeps each write's staging buffer until the next submit, so a window that wasn't drawing (in the tray, on a hidden workspace) kept every frame since its last draw, 44 GB in 52 minutes on NVIDIA. `rig-surface-smoke` checks that 200 frames with no draw cost under 64 MB.
 - **After a lost device** a surface draws nothing until its next upload.
 - **A failed surface** on Windows goes dark without costing the window its frame, and `uploader.failed()` turns true for good. `VideoFrames` then moves to RGBA. Wgpu never reports this.
 - **Limits:** frames are read as BT.601 limited range, with no colour-space argument, and no mipmaps, so tiles far below source size can alias. macOS has none of this API.
