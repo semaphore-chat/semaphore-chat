@@ -7,6 +7,7 @@
 import type { JSX } from 'react';
 import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { ColourField, RadioGroup, Stack, Switch } from '../../../../kit';
+import { useElectronAPI } from '../../../../contexts/ElectronContext';
 import { useAppearanceSettings, type AppearanceSettings } from '../../../../hooks/useAppearance';
 import { SectionHeading, SettingsGroup } from './parts';
 
@@ -28,6 +29,8 @@ const INTENSITY_OPTIONS = [
 
 export function AppearanceSection(): JSX.Element {
   const appearance = useAppearanceSettings();
+  // The desktop app does not show real screens in the new shell yet, so it has no choice to offer.
+  const showDesign = useElectronAPI() === null;
   return (
     <Stack gap="lg">
       <SectionHeading title="Appearance" description="Pick a colour and the app works out the rest. Changes apply as you go." />
@@ -67,6 +70,16 @@ export function AppearanceSection(): JSX.Element {
           options={INTENSITY_OPTIONS}
         />
       </SettingsGroup>
+      {showDesign && (
+        <SettingsGroup title="Design">
+          <Switch
+            checked={appearance.newDesign}
+            onChange={appearance.setNewDesign}
+            label="New design"
+            description="Try the redesigned app. Synced to your account."
+          />
+        </SettingsGroup>
+      )}
     </Stack>
   );
 }

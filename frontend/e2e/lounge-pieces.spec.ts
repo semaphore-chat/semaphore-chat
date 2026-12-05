@@ -94,6 +94,8 @@ test.describe('The Lounge pieces on the community fixture', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, WIDE);
     try {
+      // The banner's kit card is the one way the old shell loads kit code: this test is about people who are not offered it.
+      await context.addInitScript(() => localStorage.setItem('semaphore-new-design-banner-dismissed', 'true'));
       const urls: string[] = [];
       page.on('request', (req: Request) => urls.push(req.url()));
       await page.goto('/#/');

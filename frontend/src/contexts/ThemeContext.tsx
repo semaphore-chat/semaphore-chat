@@ -68,6 +68,12 @@ export interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 /**
+ * True once the account's appearance settings have been applied (`applyServerSettings`); false again after a local
+ * forget (sign-out). Its own context, so the one flip never re-renders every `useTheme()` consumer.
+ */
+const ServerSettingsAppliedContext = createContext(false);
+
+/**
  * Stored JSON into current settings. An object written before `baseColor`
  * existed gets the primary of its stored accent, so the first paint matches.
  * Unknown or malformed values fall back to the defaults one field at a time
@@ -167,6 +173,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const onChangeCallbacksRef = useRef<Set<OnSettingsChangeCallback>>(new Set());
   const isApplyingServerSettingsRef = useRef(false);
   const unsyncedSettingsRef = useRef<ThemeSettings | null>(null);
+  const [serverSettingsApplied, setServerSettingsApplied] = useState(false);
 
   // Save to localStorage whenever settings change
   useEffect(() => {
@@ -222,6 +229,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   // Apply settings from server (doesn't trigger onChange callbacks)
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
     isApplyingServerSettingsRef.current = true;
+    setServerSettingsApplied(true);
     setSettings((previous) => sanitizeSettings(serverSettings, previous));
     // Reset flag after state update
     setTimeout(() => {
@@ -235,6 +243,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   latestSettingsRef.current = settings;
   useEffect(() => {
     const forget = () => {
+      setServerSettingsApplied(false);
       const current = latestSettingsRef.current;
       if (!current.newDesign) return;
       const next = { ...current, newDesign: false };
@@ -300,7 +309,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
 
   return (
     <ThemeContext.Provider value={contextValue}>
-      <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      <ServerSettingsAppliedContext.Provider value={serverSettingsApplied}>
+        <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      </ServerSettingsAppliedContext.Provider>
     </ThemeContext.Provider>
   );
 }
@@ -322,4 +333,19 @@ export function useTheme(): ThemeContextValue {
 // eslint-disable-next-line react-refresh/only-export-components
 export function useNewDesignSetting(): boolean {
   return useContext(ThemeContext)?.newDesign ?? false;
+}
+
+/**
+ * The "new design" setting and its setter, or null outside a ThemeProvider: for the classic shell's
+ * opt-in banner, which must never break a tree rendered without the app's theme (it just stays away).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useNewDesignSwitch(): {
+  newDesign: boolean;
+  setNewDesign: (newDesign: boolean) => void;
+  serverSettingsApplied: boolean;
+} | null {
+  const context = useContext(ThemeContext);
+  const serverSettingsApplied = useContext(ServerSettingsAppliedContext);
+  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied } : null;
 }

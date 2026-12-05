@@ -2,6 +2,8 @@ import React from 'react';
 import { MobileLayout } from '../components/Mobile/MobileLayout';
 import { TabletLayout } from '../components/Mobile/Tablet/TabletLayout';
 import { DesktopLayout } from '../components/Desktop/DesktopLayout';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { NewDesignBanner } from '../components/PWA/NewDesignBanner';
 import { useResponsive } from '../hooks/useResponsive';
 import type { User } from '../types/auth.type';
 
@@ -12,5 +14,13 @@ interface ClassicShellProps {
 /** The old shell: the phone, tablet or desktop layout, picked by the old breakpoints. */
 export const ClassicShell: React.FC<ClassicShellProps> = ({ userData }) => {
   const { isMobile, isTablet } = useResponsive();
-  return isMobile ? <MobileLayout /> : isTablet ? <TabletLayout /> : <DesktopLayout userData={userData} />;
+  return (
+    <>
+      {isMobile ? <MobileLayout /> : isTablet ? <TabletLayout /> : <DesktopLayout userData={userData} />}
+      {/* Non-essential: a crash here just drops the offer. */}
+      <ErrorBoundary fallback={() => null}>
+        <NewDesignBanner />
+      </ErrorBoundary>
+    </>
+  );
 };

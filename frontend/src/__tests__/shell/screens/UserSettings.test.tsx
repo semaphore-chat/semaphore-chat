@@ -160,7 +160,13 @@ function Settings({ section }: { section: boolean }): React.JSX.Element {
 function ClassicProbe(): React.JSX.Element {
   useThemeSync();
   const { settings, matchSystem } = useTheme();
-  return <p data-testid="classic">{`${settings.accentColor} ${settings.baseColor} ${matchSystem ? 'system' : settings.mode}`}</p>;
+  const { newDesign } = useTheme();
+  return (
+    <>
+      <p data-testid="classic">{`${settings.accentColor} ${settings.baseColor} ${matchSystem ? 'system' : settings.mode}`}</p>
+      <p data-testid="new-design">{String(newDesign)}</p>
+    </>
+  );
 }
 
 function renderAt(path: string) {
@@ -434,6 +440,18 @@ describe('User settings: Appearance', () => {
     await user.click(screen.getByRole('switch', { name: /Match system/ }));
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked());
     expect(screen.getByRole('radio', { name: 'Light' })).not.toBeChecked();
+  });
+
+  it('the New design switch flips the account setting both ways', async () => {
+    const { user } = renderAt('/settings/appearance');
+    const toggle = await screen.findByRole('switch', { name: /New design/ });
+    expect(toggle).toHaveAccessibleDescription('Try the redesigned app. Synced to your account.');
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(screen.getByTestId('new-design')).toHaveTextContent('true'));
+    expect(screen.getByRole('switch', { name: /New design/ })).toBeChecked();
+    await user.click(screen.getByRole('switch', { name: /New design/ }));
+    await waitFor(() => expect(screen.getByTestId('new-design')).toHaveTextContent('false'));
   });
 
   it('intensity keeps the app’s words', async () => {

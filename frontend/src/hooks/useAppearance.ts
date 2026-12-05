@@ -42,6 +42,9 @@ export interface AppearanceSettings {
    */
   setBaseColor(hex: string): boolean;
   setIntensity(intensity: IntensityName): void;
+  /** Whether the new design is on (the account setting), and its switch. */
+  newDesign: boolean;
+  setNewDesign(newDesign: boolean): void;
 }
 
 /**
@@ -49,7 +52,7 @@ export interface AppearanceSettings {
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server and both shells see one set of settings.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
+  const { settings, baseColor, effectiveMode, matchSystem, newDesign, setNewDesign, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
     useTheme();
   return {
     mode: settings.mode,
@@ -69,5 +72,7 @@ export function useAppearanceSettings(): AppearanceSettings {
       return setBaseColor(lower);
     },
     setIntensity,
+    newDesign,
+    setNewDesign,
   };
 }
