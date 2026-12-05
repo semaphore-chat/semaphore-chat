@@ -507,9 +507,9 @@ impl Render for CaptureReplayDialog {
                         .items_center()
                         .gap(px(12.))
                         .child(Spinner::new("capture-processing-spinner"))
-                        .child(
+                        .child(div().flex_1().min_w_0().child(
                             text(Variant::Body2, PROCESSING).text_color(sem.role.text_secondary),
-                        ),
+                        )),
                 )
             })
             .child(heading("How much time would you like to capture?"))
