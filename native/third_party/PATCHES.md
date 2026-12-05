@@ -1,4 +1,4 @@
-# Our patches to `webrtc-sys` 0.3.53 and `libwebrtc` 0.4.0
+# Our patches to `webrtc-sys` 0.3.53, `libwebrtc` 0.4.0 and `livekit` 0.10.1
 
 Both are LiveKit's crates (Apache-2.0), vendored from crates.io through `series` and `vendor.sh`
 like the GPUI crates (see [README.md](README.md)). The patches add only what screen and camera
@@ -6,7 +6,7 @@ publishing need and the crates don't expose, and drop the software encoders we n
 already contains all of it: everything here is glue compiled by `webrtc-sys`'s own build script
 against the prebuilt's headers, so no libwebrtc rebuild is involved.
 
-Every change is marked `Semaphore patch` in the source.
+Every change to `webrtc-sys` and `libwebrtc` is marked `Semaphore patch` in the source.
 
 ## `patches/webrtc-sys.patch`
 
@@ -25,6 +25,22 @@ Every change is marked `Semaphore patch` in the source.
 |---|---|---|
 | `src/desktop_capturer.rs`, `src/native/desktop_capturer.rs` | `DesktopCapturerOptions::set_allow_wgc`, `set_target_size`; `DesktopCapturer::set_max_frame_rate` | The safe API over the `webrtc-sys` additions above |
 | `src/native/camera_capturer.rs` (new), `src/native/mod.rs`, `src/lib.rs` | `libwebrtc::native::camera_capturer`: `CameraCapturer::new(CameraBackend, timeout)`, `devices()`, `start(id, mode, on_frame)`, `stop()` | The safe API over the camera bridge. `CameraBackend::PipeWire { fd }` takes an fd that libwebrtc then owns (it passes it to `pw_context_connect_fd`); `None` asks the xdg camera portal, which a sandbox needs |
+
+## `patches/livekit.patch`
+
+**A backport of upstream's fix in `livekit` 0.11.0. Drop it when `livekit` is bumped to 0.11 or
+later: [#1092](https://github.com/semaphore-chat/semaphore-chat/issues/1092).** It is upstream's
+code, not ours, so it carries no `Semaphore patch` markers; the patch header says what it is.
+
+| File | Change | Why |
+|---|---|---|
+| `src/room/mod.rs` | 0.11.0's `RoomSession::release_remote_participants`, called first in `close` before anything can suspend, and the `closing` flag it sets under the participant map's write lock; `create_participant` returns `None` once it's set, and its two callers skip such a participant | Each remote publication's handlers hold its participant and the participant holds the publication, so closing a room with anyone else still in it leaked both. The participant holds the RTC engine and that holds `LkRuntime`, so the `PeerConnectionFactory`, its threads (`signaling_thread`, `network_thread`, `SyntheticAudioDevice`) and their memory outlived every call. Releasing first also covers a close that is cancelled or hangs (a lost room's background close) |
+| `src/room/participant/remote_participant.rs`, `src/room/participant/mod.rs` | 0.11.0's files verbatim: `RemoteParticipant::teardown` (unregisters each publication's callbacks, silently) and the `closed` flag that rejects updates and pending `add_subscribed_media_track` calls after it; publications are added and removed only under that flag's lock, so `Participant` no longer dispatches `add_publication`/`remove_publication` | The other half of the same fix |
+
+`tests/teardown.rs` in `semaphore-media-livekit` (run by `proof/test-teardown.sh`) proves the runtime
+goes. A single participant alone in a room never leaked, which is why 0.10.1's own lifecycle tests
+didn't see it. At the bump, `libwebrtc` 0.4.1 and `webrtc-sys` 0.3.54 come with it, so the two
+patches above need rebasing too (see below).
 
 ## Things learned while writing them
 

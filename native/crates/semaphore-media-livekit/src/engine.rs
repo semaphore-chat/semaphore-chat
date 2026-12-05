@@ -41,6 +41,7 @@ use futures_util::StreamExt;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::participant::ConnectionQuality;
 use livekit::prelude::*;
+use livekit::rtc_engine::lk_runtime::LkRuntime;
 use livekit::track::{
     LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteAudioTrack, RemoteTrack, TrackDimension,
     TrackSource, VideoQuality,
@@ -421,6 +422,12 @@ struct Inner {
     camera_starting: AtomicUsize,
     /// What we last asked of the mic's publication: muted or not.
     mic_asked_muted: AtomicBool,
+    /// LiveKit's WebRTC runtime (its `PeerConnectionFactory` and threads), as of our last room.
+    /// Never a strong reference: the runtime lives exactly as long as some room's engine holds it,
+    /// and must go when the call does.
+    webrtc: Mutex<Weak<LkRuntime>>,
+    /// Allocator trims run after a call's runtime went (`release_after`), for tests.
+    allocator_trims: AtomicU64,
 }
 
 struct PlayingSound {
@@ -558,8 +565,22 @@ impl LiveKitEngine {
                 camera_test: Mutex::new(None),
                 camera_starting: AtomicUsize::new(0),
                 mic_asked_muted: AtomicBool::new(false),
+                webrtc: Mutex::new(Weak::new()),
+                allocator_trims: AtomicU64::new(0),
             }),
         }
+    }
+
+    /// Whether LiveKit's WebRTC runtime from our last call is still alive. Never makes one.
+    pub fn webrtc_alive(&self) -> bool {
+        self.inner.webrtc_alive()
+    }
+
+    /// How many times the engine has trimmed the allocator after a call's WebRTC runtime went.
+    /// For tests.
+    #[doc(hidden)]
+    pub fn allocator_trims(&self) -> u64 {
+        self.inner.allocator_trims.load(Ordering::Relaxed)
     }
 
     /// Set this before `connect`. Frames only flow to a track that is also demanded.
@@ -1159,7 +1180,74 @@ impl Inner {
     }
 
     fn set_room(&self, room: Option<Arc<Room>>) {
+        if room.is_some() {
+            // A connected room holds the runtime, so this finds it rather than making one.
+            *lock(&self.webrtc) = Arc::downgrade(&LkRuntime::instance());
+        }
         *self.room.write().unwrap_or_else(|p| p.into_inner()) = room;
+    }
+
+    fn webrtc_alive(&self) -> bool {
+        lock(&self.webrtc).strong_count() > 0
+    }
+
+    /// After `call` ended: waits for the WebRTC runtime to go, then gives the freed memory back to
+    /// the OS. Trimming earlier would miss it: a lost room's close can still be running in the
+    /// background (`close_lost`), holding the runtime until it finishes. Stops as soon as another
+    /// call begins, which has the runtime and its memory now.
+    fn release_after(&self, call: u64) {
+        // A call ran on the media runtime, so it has started; never start one just for this.
+        let Some(runtime) = self.runtime.started() else {
+            return;
+        };
+        // Weak: the watch must not keep the engine (its sources, audio device and sockets) alive
+        // for the two minutes it may run.
+        let me = self.me.clone();
+        runtime.spawn(async move {
+            let started = tokio::time::Instant::now();
+            loop {
+                let Some(inner) = me.upgrade() else {
+                    return;
+                };
+                if !inner.idle_since(call) {
+                    log::debug!("call {call}: another call began; not trimming");
+                    return;
+                }
+                if !inner.webrtc_alive() {
+                    break;
+                }
+                if started.elapsed() >= RELEASE_WATCH {
+                    log::info!(
+                        "call {call}: the WebRTC runtime is still alive {RELEASE_WATCH:?} after \
+                         the call ended; not trimming"
+                    );
+                    return;
+                }
+                drop(inner);
+                tokio::time::sleep(RELEASE_POLL).await;
+            }
+            log::info!(
+                "call {call}: the WebRTC runtime is gone {} ms after the call ended",
+                started.elapsed().as_millis()
+            );
+            if tokio::task::spawn_blocking(trim_allocator)
+                .await
+                .unwrap_or(false)
+                && let Some(inner) = me.upgrade()
+            {
+                inner.allocator_trims.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// Whether `call` is still the last one and nothing is connected or connecting: a join reports
+    /// `Connecting` under its own number before it connects.
+    fn idle_since(&self, call: u64) -> bool {
+        let last = {
+            let snapshot = self.snapshot.borrow();
+            snapshot.call == call && snapshot.voice.status == VoiceStatus::Disconnected
+        };
+        last && self.current_room().is_none()
     }
 
     fn input_stream_open(&self) -> bool {
@@ -1256,6 +1344,7 @@ impl Inner {
         self.stop_audio();
         lock(&self.applied_quality).clear();
         self.set_status(call, VoiceStatus::Disconnected, None);
+        self.release_after(call);
     }
 
     /// Publishes our mic and subscribes to what's there. Run for each new `Room`.
@@ -1392,6 +1481,7 @@ impl Inner {
         self.set_room(None);
         self.stop_audio();
         self.set_status(call, VoiceStatus::Disconnected, Some(reason));
+        self.release_after(call);
     }
 
     /// Joins the room again with backoff, until it works, the user leaves, or it's hopeless.
@@ -2160,6 +2250,27 @@ async fn close_lost(room: &Arc<Room>, leave: &mut watch::Receiver<bool>) -> Room
         }
         _ = leave.changed() => RoomEnd::Left,
     }
+}
+
+/// How long after a call ends the engine keeps watching for the WebRTC runtime to go. Past a
+/// lost room's background close, it goes within a second.
+const RELEASE_WATCH: Duration = Duration::from_secs(120);
+/// How often it looks.
+const RELEASE_POLL: Duration = Duration::from_secs(1);
+
+/// Hands what the call freed back to the OS: glibc keeps a thread's freed memory in its arena, and
+/// a call's WebRTC threads are gone by now. A few milliseconds. Whether there was a trim to do
+/// (glibc only).
+fn trim_allocator() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: `malloc_trim` takes each arena's lock itself and only releases free pages.
+        let released = unsafe { libc::malloc_trim(0) } == 1;
+        log::info!("allocator trim after a call: released {released}");
+        true
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    false
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -3036,6 +3147,30 @@ mod tests {
             .find(|(call, ..)| *call == 2)
             .unwrap_or_else(|| panic!("no report for call 2: {seen:?}"));
         assert_eq!(first.1, VoiceStatus::Connecting, "{seen:?}");
+    }
+
+    /// The probe only looks: a fresh engine has never seen a runtime, and asking makes none.
+    #[test]
+    fn a_fresh_engine_has_no_webrtc_runtime() {
+        let (engine, _) = engine();
+        assert!(!engine.webrtc_alive());
+        assert!(Weak::ptr_eq(&lock(&engine.inner.webrtc), &Weak::new()));
+    }
+
+    /// The trim after a call never runs once another call has begun, even before it connects.
+    #[test]
+    fn a_call_that_ended_is_idle_until_the_next_one_begins() {
+        let (engine, _) = engine();
+        let inner = &engine.inner;
+        inner.set_status(1, VoiceStatus::Connected, None);
+        assert!(!inner.idle_since(1), "a live call isn't idle");
+        inner.set_status(1, VoiceStatus::Disconnected, None);
+        assert!(inner.idle_since(1));
+        inner.set_status(2, VoiceStatus::Connecting, None);
+        assert!(!inner.idle_since(1), "the next call is connecting");
+        inner.set_status(2, VoiceStatus::Disconnected, None);
+        assert!(!inner.idle_since(1), "call 1's trim is stale");
+        assert!(inner.idle_since(2));
     }
 
     /// Only a decision someone made ends the call; a failure rejoins. The web's list exactly.
