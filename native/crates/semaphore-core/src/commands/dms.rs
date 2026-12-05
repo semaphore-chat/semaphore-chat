@@ -9,7 +9,7 @@
 
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
-use crate::model::{DmList, DmPreview, DmRow, UserView};
+use crate::model::{DmList, DmPreview, DmRow, MentionCandidate, MentionKind, UserView};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::store::span_input;
@@ -233,6 +233,42 @@ impl Core {
                 .iter()
                 .find(|group| group.id == dm_id)?;
             Some(state.dm_row(group))
+        })
+    }
+
+    /// Completions for what's typed after `@` in a DM or group DM: its members whose display name
+    /// or username contains the query, as the web's `useDmMentionList` filters them. Each is
+    /// inserted as `@username`. Empty until the list has the group; `ViewKey::DirectMessages` says
+    /// when to read again.
+    pub fn dm_mention_candidates(&self, dm_id: String, query: String) -> Vec<MentionCandidate> {
+        self.write(|state, _| {
+            state.ensure_dms();
+            let needle = query.strip_prefix('@').unwrap_or(&query).to_lowercase();
+            let Some(group) = state
+                .cache
+                .dm_groups(&keys::op(keys::DMS))
+                .and_then(|groups| groups.iter().find(|group| group.id == dm_id))
+            else {
+                return Vec::new();
+            };
+            group
+                .members
+                .iter()
+                .filter_map(|member| {
+                    let user = &member.user;
+                    let display = user.display_name.as_deref().unwrap_or(&user.username);
+                    let matches = needle.is_empty()
+                        || user.username.to_lowercase().contains(&needle)
+                        || display.to_lowercase().contains(&needle);
+                    matches.then(|| MentionCandidate {
+                        kind: MentionKind::User,
+                        id: user.id.clone(),
+                        label: display.to_owned(),
+                        insert_text: format!("@{}", user.username),
+                        avatar_file_id: user.avatar_url.clone(),
+                    })
+                })
+                .collect()
         })
     }
 

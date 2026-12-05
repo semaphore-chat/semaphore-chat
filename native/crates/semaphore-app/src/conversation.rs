@@ -98,15 +98,20 @@ pub enum Which {
 /// The web sends `typingStart` at most this often while keys keep coming.
 const TYPING_EVERY: Duration = Duration::from_secs(3);
 
-/// `Core::mention_candidates` for the community on screen. The composer asks with the query alone
-/// and keeps the candidates whose trigger matches, so this asks for both kinds.
+/// `Core::mention_candidates` for the community on screen, or `Core::dm_mention_candidates` for a
+/// DM or group DM. The composer asks with the query alone and keeps the candidates whose trigger
+/// matches, so for a community this asks for both kinds.
 struct CoreMentions {
     core: Arc<Core>,
     community_id: RefCell<Option<String>>,
+    dm_id: RefCell<Option<String>>,
 }
 
 impl MentionSource for CoreMentions {
     fn candidates(&self, query: &str) -> Vec<MentionCandidate> {
+        if let Some(dm_id) = self.dm_id.borrow().clone() {
+            return self.core.dm_mention_candidates(dm_id, query.to_owned());
+        }
         let Some(community_id) = self.community_id.borrow().clone() else {
             return Vec::new();
         };
@@ -206,6 +211,7 @@ impl ConversationPane {
             mentions: Rc::new(CoreMentions {
                 core: core.clone(),
                 community_id: RefCell::new(None),
+                dm_id: RefCell::new(None),
             }),
             core,
             exec,
@@ -304,6 +310,10 @@ impl ConversationPane {
     ) {
         let changed = self.conversation.as_ref() != Some(&conversation);
         let for_thread = conversation.clone();
+        let dm_id = match &conversation {
+            Conversation::DirectMessage { id } => Some(id.clone()),
+            _ => None,
+        };
         let unhidden = std::mem::replace(&mut self.hidden, false);
         let permissions_changed = self.channel.as_ref().map(|row| &row.permissions)
             != channel.as_ref().map(|row| &row.permissions)
@@ -311,6 +321,7 @@ impl ConversationPane {
                 != channel.as_ref().map(|row| row.slowmode_seconds);
         self.channel = channel;
         *self.mentions.community_id.borrow_mut() = community_id.clone();
+        *self.mentions.dm_id.borrow_mut() = dm_id;
         *self.media.community.borrow_mut() = community_id.clone();
         self.community_id = community_id;
         if changed {
@@ -718,6 +729,14 @@ impl ConversationPane {
                     }
                 }
             }
+            // A community's mention groups arrived, or a DM's members: suggestions the composer
+            // asked for and found missing.
+            CoreEvent::ViewChanged {
+                view: ViewKey::AliasGroups { .. },
+            } => self.refresh_composer(cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::DirectMessages,
+            } if self.mentions.dm_id.borrow().is_some() => self.refresh_composer(cx),
             _ => {}
         }
         self.seen_on_core(event, cx);
