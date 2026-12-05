@@ -1,6 +1,8 @@
 import {
   PlanChunk,
+  PlanPacket,
   buildRecordingPlan,
+  findJoin,
   clipEncodeArgs,
   encoderArgs,
   planInputArgs,
@@ -53,6 +55,29 @@ describe('buildRecordingPlan', () => {
     expect(plan.startWallMs).toBe(Number(T0 / 1_000_000n));
     expect(plan.audioPath).toBeNull();
     expect(plan.audioOffsetSeconds).toBeNull();
+  });
+
+  it('splices at the shared frame when the join is known', () => {
+    const three = chunks(3);
+    three[0].joinSeconds = 29.967;
+    const plan = buildRecordingPlan({
+      chunks: three,
+      audio: null,
+      windowSeconds: 600,
+      avOffsetMs: 0,
+    });
+    expect(plan.concat).toContain(
+      ["file '/r/v-0.webm'", 'inpoint 0.000000', 'outpoint 29.967000'].join(
+        '\n',
+      ),
+    );
+    // v-1 has no join: wall times
+    expect(plan.concat).toContain(
+      ["file '/r/v-1.webm'", 'inpoint 0.000000', 'outpoint 30.000000'].join(
+        '\n',
+      ),
+    );
+    expect(plan.durationSeconds).toBeCloseTo(90.267, 6);
   });
 
   it('starts on the chunk boundary that covers the window', () => {
@@ -152,6 +177,38 @@ describe('buildRecordingPlan', () => {
         avOffsetMs: 0,
       }),
     ).toThrow();
+  });
+});
+
+describe('findJoin', () => {
+  const packets = (hashes: string, from = 0): PlanPacket[] =>
+    [...hashes].map((h, i) => ({
+      ptsSeconds: from + i / 30,
+      key: h === h.toUpperCase(),
+      hash: h,
+    }));
+
+  it("finds the next chunk's first keyframe near the end of the previous one", () => {
+    // K: a keyframe; the next chunk starts on the second K, then x, y
+    const prev = packets('Kabcdefgh' + 'Kxyz' + 'ab');
+    const next = packets('Kxyzab');
+    expect(findJoin(prev, next)).toBeCloseTo(9 / 30, 9);
+  });
+
+  it('needs the frames after the keyframe to match too', () => {
+    const prev = packets('KxyzabcKxq');
+    const next = packets('Kxyz');
+    expect(findJoin(prev, next)).toBe(0);
+  });
+
+  it('is null without an overlap or a leading keyframe', () => {
+    expect(findJoin(packets('Kabc'), packets('Kxyz'))).toBeNull();
+    expect(findJoin(packets('Kabc'), packets('abc'))).toBeNull();
+    expect(findJoin(packets('Kabc'), [])).toBeNull();
+  });
+
+  it('accepts a match cut short by the end of the previous chunk', () => {
+    expect(findJoin(packets('abcKx'), packets('Kxyz'))).toBeCloseTo(3 / 30, 9);
   });
 });
 

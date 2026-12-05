@@ -252,6 +252,16 @@ async def main():
                                              "-of", "csv=p=0", f], capture_output=True, text=True).stdout.strip()
         for f in sorted(glob.glob("/out/*/v-*.webm"))}
 
+    # Keep the chunk files (and their egress sidecars) for boundary analysis; the stop deletes them
+    import shutil
+    os.makedirs(f"{OUT}/chunks", exist_ok=True)
+    for f in sorted(glob.glob("/out/*/v-*.webm*")):
+        shutil.copy(f, f"{OUT}/chunks/")
+    results["chunk_egress"] = [
+        {"id": i.egress_id, "started_at": i.started_at, "file_started_at": [r.started_at for r in i.file_results],
+         "file": [r.filename for r in i.file_results]}
+        for i in eg.items if i.track.track_id == PUB["video"]]
+
     await truth_task
     st, stopped = http("POST", "/api/livekit/replay/stop", {}, token)
     log("replay/stop", st)
@@ -260,8 +270,8 @@ async def main():
     p = probe(f"{OUT}/clip.mp4")
     results["clip_probe"] = p
     v = next(s for s in p["streams"] if s["codec_type"] == "video")
-    a = next(s for s in p["streams"] if s["codec_type"] == "audio")
-    ok &= v["codec_name"] == "h264" and v["profile"] == "High" and a["codec_name"] == "aac" and a["profile"] == "LC"
+    a = next((s for s in p["streams"] if s["codec_type"] == "audio"), {})
+    ok &= v["codec_name"] == "h264" and v["profile"] == "High" and a.get("codec_name") == "aac" and a.get("profile") == "LC"
     ok &= abs(float(p["format"]["duration"]) - CLIP_SECONDS) < 1.0
 
     truth = av_offsets(TRUTH["path"])

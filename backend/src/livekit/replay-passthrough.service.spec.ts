@@ -230,7 +230,7 @@ describe('ReplayPassthroughService', () => {
           audioTrackId: 'TR_a',
         }),
       ).rejects.toThrow('video egress did not start');
-      expect(egress.startTrackEgress).toHaveBeenCalledTimes(4); // audio + 3 video attempts
+      expect(egress.startTrackEgress).toHaveBeenCalledTimes(6); // audio + 5 video attempts
       expect(egress.stopEgress).toHaveBeenCalledWith('egress-a');
       expect(egress.stopEgress).toHaveBeenCalledWith('egress-v0');
       expect(db.egressSession.create).not.toHaveBeenCalled();
@@ -380,6 +380,7 @@ describe('ReplayPassthroughService', () => {
         },
       ]);
       db.replayChunk.findFirst.mockResolvedValue({
+        egressId: 'EG_audio',
         filename: 'audio.ogg',
         startedAtNs: NS,
       });
@@ -391,23 +392,90 @@ describe('ReplayPassthroughService', () => {
       });
       jest.mocked(ffmpegExec.runFfmpeg).mockResolvedValue('');
       jest.mocked(ffmpegExec.probeStartSeconds).mockResolvedValue(0);
+      // Chunk 1 starts on a keyframe that chunk 0 has at 29.9 s
+      jest.mocked(ffmpegExec.probePackets).mockImplementation((file: string) =>
+        Promise.resolve(
+          file.endsWith(chunkFilename(0))
+            ? [
+                { ptsSeconds: 0, key: true, hash: 'k0' },
+                { ptsSeconds: 29.9, key: true, hash: 'k1' },
+                { ptsSeconds: 29.933, key: false, hash: 'p1' },
+              ]
+            : [
+                { ptsSeconds: 0, key: true, hash: 'k1' },
+                { ptsSeconds: 0.033, key: false, hash: 'p1' },
+              ],
+        ),
+      );
 
       const snapshot = await service.createSnapshot('user-1', session);
 
-      expect(snapshot.plan.durationSeconds).toBeCloseTo(60.2, 6);
+      expect(snapshot.plan.concat).toContain('outpoint 29.900000');
+      expect(snapshot.plan.durationSeconds).toBeCloseTo(60.1, 6);
       expect(snapshot.plan.audioOffsetSeconds).toBeCloseTo(-0.05, 6);
       expect(snapshot).toMatchObject({ width: 3440, height: 1440 });
-      expect(snapshot.path).toBe(
-        path.join(dir, 'snapshots', `${snapshot.snapshotId}.webm`),
-      );
+      const own = path.join(dir, 'snapshots', snapshot.snapshotId);
+      expect(snapshot.path).toBe(path.join(own, 'preview.webm'));
+      expect(snapshot.sessionDir).toBe(dir);
       const args = jest.mocked(ffmpegExec.runFfmpeg).mock.calls[0][0];
       expect(args).toContain('copy');
+      // The plan reads the snapshot's own links, which outlive the segment
+      // cleanup removing the chunks from the session directory.
+      expect(snapshot.plan.concat).toContain(path.join(own, chunkFilename(0)));
+      await fs.rm(path.join(dir, chunkFilename(0)));
+      await expect(
+        fs.access(path.join(own, chunkFilename(0))),
+      ).resolves.toBeUndefined();
+      await expect(
+        fs.readFile(path.join(own, 'plan.ffconcat'), 'utf8'),
+      ).resolves.toBe(snapshot.plan.concat);
       expect(redis.set).toHaveBeenCalledWith(
         `replay:snapshot:${snapshot.snapshotId}`,
         expect.any(String),
         'EX',
         3600,
       );
+    });
+
+    it("prunes earlier snapshots' previews, and their links once unused", async () => {
+      const { service, db, storage } = setup();
+      storage.resolveSegmentPath.mockReturnValue(dir);
+      storage.ensureDirectory.mockImplementation((d: string) =>
+        fs.mkdir(d, { recursive: true }),
+      );
+      jest.spyOn(service, 'rollover').mockResolvedValue('rolled');
+      await fs.writeFile(path.join(dir, chunkFilename(0)), '');
+      db.egressSession.findUnique.mockResolvedValue(session);
+      db.replayChunk.findMany.mockResolvedValue([
+        { seq: 0, filename: chunkFilename(0), startedAtNs: NS },
+      ]);
+      db.replayChunk.findFirst.mockResolvedValue(null);
+      jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
+        durationSeconds: 30,
+        startSeconds: 0,
+        width: 1920,
+        height: 1080,
+      });
+      jest
+        .mocked(ffmpegExec.runFfmpeg)
+        .mockImplementation((args) =>
+          fs.writeFile(args[args.length - 1], 'webm').then(() => ''),
+        );
+
+      const first = await service.createSnapshot('user-1', session);
+      const aged = await service.createSnapshot('user-1', session);
+      const agedDir = path.dirname(aged.path);
+      const longAgo = new Date(Date.now() - 3 * 3600 * 1000);
+      await fs.utimes(path.join(agedDir, 'plan.ffconcat'), longAgo, longAgo);
+      const latest = await service.createSnapshot('user-1', session);
+
+      const firstDir = path.dirname(first.path);
+      await expect(fs.access(first.path)).rejects.toThrow();
+      await expect(
+        fs.access(path.join(firstDir, chunkFilename(0))),
+      ).resolves.toBeUndefined();
+      await expect(fs.access(agedDir)).rejects.toThrow();
+      await expect(fs.access(latest.path)).resolves.toBeUndefined();
     });
 
     it('is still warming up before any chunk is complete', async () => {
@@ -425,7 +493,8 @@ describe('ReplayPassthroughService', () => {
       snapshotId: 'snap-1',
       userId: 'user-1',
       sessionId: 'session-1',
-      path: '/segments/seg-1/snapshots/snap-1.webm',
+      sessionDir: '/segments/seg-1',
+      path: '/segments/seg-1/snapshots/snap-1/preview.webm',
       plan: {
         concat: 'ffconcat version 1.0\n',
         durationSeconds: 300,

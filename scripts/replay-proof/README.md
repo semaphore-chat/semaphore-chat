@@ -32,3 +32,12 @@ Known limits of the check: the synthetic publisher drops or repeats a frame now 
 load it can fall to about half its frame rate, which shows up as steps of 2 everywhere. The splice
 check looks only at the frames within 200 ms of each splice, so a splice that coincides with a flash
 or with a degraded stretch is judged on few frames.
+
+`EGRESS_IMAGE=livekit/egress:<tag>` runs the proof on another egress version (default v1.8.4). The
+chunk files are copied to `out/proof/chunks/` before the stop deletes them.
+
+## Start rate
+
+`startrate.sh <egress image> <n>` starts `n` video TrackEgresses on the synthetic share, every other
+one right after the publisher (re)publishes, and counts the ones that never start writing (12 s
+limit). Same host ports as `proof.sh`; don't run both at once.

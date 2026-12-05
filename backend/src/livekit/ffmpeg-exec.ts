@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import type { PlanPacket } from './replay-media';
 
 /**
  * Runs ffmpeg (or ffprobe) with exact arguments, no shell. Resolves with
@@ -93,4 +94,37 @@ export async function probeStartSeconds(
   );
   const parsed = JSON.parse(json) as { format?: { start_time?: string } };
   return Number(parsed.format?.start_time ?? 0) || 0;
+}
+
+/** The first video stream's packets: timestamp, keyframe flag, MD5 of the bytes. */
+export async function probePackets(
+  path: string,
+  timeoutMs = 30_000,
+): Promise<PlanPacket[]> {
+  const json = await runFfmpeg(
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_data_hash',
+      'md5',
+      '-show_entries',
+      'packet=pts_time,flags,data_hash',
+      '-of',
+      'json',
+      path,
+    ],
+    { timeoutMs, binary: 'ffprobe' },
+  );
+  const parsed = JSON.parse(json) as {
+    packets?: { pts_time?: string; flags?: string; data_hash?: string }[];
+  };
+  return (parsed.packets ?? [])
+    .filter((p) => p.pts_time !== undefined && p.data_hash)
+    .map((p) => ({
+      ptsSeconds: Number(p.pts_time),
+      key: (p.flags ?? '').startsWith('K'),
+      hash: p.data_hash!,
+    }));
 }

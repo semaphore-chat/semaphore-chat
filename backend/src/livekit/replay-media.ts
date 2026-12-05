@@ -12,9 +12,12 @@
  * (`startedAtNs`): wall time of a packet = startedAtNs + pts. A file's first
  * packet can come after 0 (`startSeconds`, e.g. when the first keyframe was
  * late). The timeline built here starts at the first chunk's first frame:
- * - chunk i plays from its first frame (`inpoint`) until the wall time of the
- *   next chunk's first frame (`outpoint`), so the splice lands on that frame,
- *   a keyframe;
+ * - chunk i plays from its first frame (`inpoint`) until the next chunk's
+ *   first frame (`outpoint`), so the splice lands on that frame, a keyframe.
+ *   Neighbours record the same track, so that frame is in both files byte for
+ *   byte: its timestamp in chunk i (`joinSeconds`, see findJoin) gives an
+ *   exact splice. The wall times are only the fallback: they are off by a
+ *   frame or two, which shows as a repeated or skipped frame;
  * - the audio is cut so that its sample at time t is the one recorded at the
  *   same wall time as the video frame at t, after moving the video by
  *   avOffsetMs (separate egresses put video about 50 ms late).
@@ -29,6 +32,41 @@ export interface PlanChunk {
   durationSeconds: number;
   /** Timestamp of the file's first packet (ffprobe start_time); default 0 */
   startSeconds?: number;
+  /** Timestamp in this file of the next chunk's first frame (findJoin) */
+  joinSeconds?: number | null;
+}
+
+/** A video packet: its timestamp, whether it is a keyframe, a hash of its bytes. */
+export interface PlanPacket {
+  ptsSeconds: number;
+  key: boolean;
+  hash: string;
+}
+
+/**
+ * Where the next chunk takes over from this one: the timestamp in `prev` of
+ * the next chunk's first frame (a keyframe), matched by its bytes and those
+ * of the frames after it. The last match wins (the overlap is at the end).
+ * Null when the chunks don't overlap.
+ */
+export function findJoin(
+  prev: PlanPacket[],
+  next: PlanPacket[],
+  confirmFrames = 3,
+): number | null {
+  if (next.length === 0 || !next[0].key) return null;
+  for (let i = prev.length - 1; i >= 0; i--) {
+    if (!prev[i].key || prev[i].hash !== next[0].hash) continue;
+    let same = true;
+    for (let k = 1; k < confirmFrames && i + k < prev.length; k++) {
+      if (k >= next.length || prev[i + k].hash !== next[k].hash) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return prev[i].ptsSeconds;
+  }
+  return null;
 }
 
 export interface PlanAudio {
@@ -86,7 +124,7 @@ export function buildRecordingPlan(params: {
   }
 
   // Each chunk's span in its own timestamps: from its first packet until the
-  // wall time of the next chunk's first packet (or its end, for the last).
+  // next chunk's first packet (or its end, for the last).
   const inpoints = chunks.map((chunk) => chunk.startSeconds ?? 0);
   const outpoints = chunks.map((chunk, i) => {
     // ffprobe's duration counts from the first packet
@@ -94,6 +132,7 @@ export function buildRecordingPlan(params: {
     const next = chunks[i + 1];
     if (!next) return end;
     const nextFirst =
+      chunk.joinSeconds ??
       seconds(next.startedAtNs - chunk.startedAtNs) + inpoints[i + 1];
     return Math.max(inpoints[i], Math.min(end, nextFirst));
   });

@@ -152,5 +152,5 @@ log "worker log:"
 docker logs $P-worker 2>&1 | grep -E 'Encoded clip|ERROR' | tee -a "$OUT/proof/result.txt" >&2 || true
 log "backend log (replay):"
 docker logs $P-backend 2>&1 | grep -E 'Passthrough|Rollover|Snapshot|ERROR' | tail -20 | tee -a "$OUT/proof/result.txt" >&2 || true
-log "chunks: $(ls "$OUT/replay"/*/ | tr '\n' ' ')"
+log "exit $status"
 exit $status

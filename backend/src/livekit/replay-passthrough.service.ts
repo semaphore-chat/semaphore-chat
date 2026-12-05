@@ -17,7 +17,7 @@ import {
   EgressStatus,
 } from 'livekit-server-sdk';
 import { randomUUID } from 'crypto';
-import { promises as fs } from 'fs';
+import { Dirent, promises as fs } from 'fs';
 import * as path from 'path';
 import type { Redis } from 'ioredis';
 import { EgressSession, ReplayChunk } from '@prisma/client';
@@ -48,9 +48,15 @@ import {
   PlanChunk,
   RecordingPlan,
   buildRecordingPlan,
+  findJoin,
   snapshotArgs,
 } from './replay-media';
-import { probeStartSeconds, probeVideo, runFfmpeg } from './ffmpeg-exec';
+import {
+  probePackets,
+  probeStartSeconds,
+  probeVideo,
+  runFfmpeg,
+} from './ffmpeg-exec';
 
 /** The longest stretch a snapshot covers: the longest clip (10 minutes). */
 export const SNAPSHOT_MAX_SECONDS = 600;
@@ -58,20 +64,34 @@ export const SNAPSHOT_MAX_SECONDS = 600;
 const SNAPSHOT_TTL_SECONDS = 3600;
 const EGRESS_WAIT_MS = 15_000;
 /**
- * A video TrackEgress now and then never receives its first keyframe and
- * stays "starting". A new egress (a new subscriber, a new keyframe request)
- * nearly always records within a second, so the first chunk is retried.
+ * On egress v1.8 a video TrackEgress often (about 9 starts in 20, measured
+ * with scripts/replay-proof/startrate.sh) never starts writing: its pipeline
+ * waits for a keyframe that doesn't come. A new egress is a new subscriber,
+ * which gets a keyframe, so the first chunk is retried (a failed rollover
+ * keeps the current chunk recording and is retried too). Egress v1.14 had
+ * none in 20.
  */
-const FIRST_CHUNK_ATTEMPTS = 3;
+const FIRST_CHUNK_ATTEMPTS = 5;
 /** How long a new video chunk may take to record (a failed rollover is retried). */
-const START_WAIT_MS = 8_000;
+const START_WAIT_MS = 5_000;
 const LOCK_TTL_MS = 45_000;
+/**
+ * How long a snapshot's own links to its chunks are kept after its last use
+ * (twice its record's lifetime, so a clip queued just before it expires can
+ * still be encoded).
+ */
+const SNAPSHOT_KEEP_MS = 2 * SNAPSHOT_TTL_SECONDS * 1000;
+/** A snapshot's files: its concat list (its age) and its preview. */
+const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
+const SNAPSHOT_PREVIEW_FILE = 'preview.webm';
 
 export interface ReplaySnapshot {
   snapshotId: string;
   userId: string;
   sessionId: string;
-  /** Absolute path of the .webm */
+  /** Absolute path of the session's directory */
+  sessionDir: string;
+  /** Absolute path of the preview .webm */
   path: string;
   plan: RecordingPlan;
   width: number;
@@ -107,6 +127,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   private readonly chunkSeconds: number;
   private readonly egressOutputPath: string;
   private queueEvents: QueueEvents | null = null;
+  /** findJoin results by "<egress id>><egress id>" (finished chunks don't change) */
+  private readonly joins = new Map<string, number | null>();
 
   constructor(
     @Inject(EGRESS_CLIENT)
@@ -493,13 +515,56 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       orderBy: { seq: 'asc' },
     });
     const present = await this.presentChunks(session.id, chunks);
-    const probed: (PlanChunk & { width: number; height: number })[] = [];
-    for (const chunk of present.slice(-Math.ceil(SNAPSHOT_MAX_SECONDS / 10))) {
-      const file = this.chunkPath(session, chunk.filename);
+    if (present.length === 0) throw warmingUp();
+    const sessionDir = this.sessionDir(session);
+    const snapshotsDir = path.join(sessionDir, 'snapshots');
+    await this.storageService.ensureDirectory(snapshotsDir);
+    await this.pruneSnapshots(snapshotsDir);
+    const snapshotId = randomUUID();
+    const dir = path.join(snapshotsDir, snapshotId);
+    await this.storageService.ensureDirectory(dir);
+    try {
+      return await this.buildSnapshot({
+        userId,
+        session,
+        snapshotId,
+        dir,
+        sessionDir,
+        chunks: present,
+      });
+    } catch (error) {
+      await fs.rm(dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  private async buildSnapshot(params: {
+    userId: string;
+    session: EgressSession;
+    snapshotId: string;
+    dir: string;
+    sessionDir: string;
+    chunks: ReplayChunk[];
+  }): Promise<ReplaySnapshot> {
+    const { userId, session, snapshotId, dir, sessionDir } = params;
+    const probed: (PlanChunk & {
+      egressId: string;
+      width: number;
+      height: number;
+    })[] = [];
+    for (const chunk of params.chunks.slice(
+      -Math.ceil(SNAPSHOT_MAX_SECONDS / 10),
+    )) {
+      let file = this.chunkPath(session, chunk.filename);
       try {
+        // The snapshot keeps its own link to each chunk: the segment cleanup
+        // removes chunks from the session directory after
+        // REPLAY_SEGMENT_CLEANUP_AGE_MINUTES, and a trim can stay open longer.
+        file = await keepFile(file, dir);
         const probe = await probeVideo(file);
         if (probe.durationSeconds > 0) {
           probed.push({
+            egressId: chunk.egressId,
             path: file,
             startedAtNs: chunk.startedAtNs!,
             durationSeconds: probe.durationSeconds,
@@ -514,10 +579,9 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         );
       }
     }
-    if (probed.length === 0) {
-      throw new BadRequestException(
-        'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
-      );
+    if (probed.length === 0) throw warmingUp();
+    for (let i = 0; i + 1 < probed.length; i++) {
+      probed[i].joinSeconds = await this.joinOf(probed[i], probed[i + 1]);
     }
 
     const audioChunk = await this.databaseService.replayChunk.findFirst({
@@ -545,25 +609,18 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       avOffsetMs: this.avOffsetMs,
     });
 
-    const snapshotId = randomUUID();
-    const dir = path.join(this.sessionDir(session), 'snapshots');
-    await this.storageService.ensureDirectory(dir);
-    await this.pruneSnapshots(dir);
-    const concatPath = path.join(dir, `${snapshotId}.ffconcat`);
-    const output = path.join(dir, `${snapshotId}.webm`);
+    const concatPath = path.join(dir, SNAPSHOT_PLAN_FILE);
+    const output = path.join(dir, SNAPSHOT_PREVIEW_FILE);
     await fs.writeFile(concatPath, plan.concat);
-    try {
-      await runFfmpeg(snapshotArgs(plan, concatPath, output), {
-        timeoutMs: 120_000,
-      });
-    } finally {
-      await fs.rm(concatPath, { force: true });
-    }
+    await runFfmpeg(snapshotArgs(plan, concatPath, output), {
+      timeoutMs: 120_000,
+    });
 
     const snapshot: ReplaySnapshot = {
       snapshotId,
       userId,
       sessionId: session.id,
+      sessionDir,
       path: output,
       plan,
       width: Math.max(...probed.map((c) => c.width)),
@@ -659,7 +716,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }): Promise<string> {
     const { snapshot, range, finalize } = params;
     const jobId = randomUUID();
-    const dir = path.join(path.dirname(path.dirname(snapshot.path)), 'clips');
+    const dir = path.join(snapshot.sessionDir, 'clips');
     await this.storageService.ensureDirectory(dir);
     const encode: ReplayClipEncodeJobData = {
       source: {
@@ -705,6 +762,15 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       snapshotKey(snapshot.snapshotId),
       SNAPSHOT_TTL_SECONDS,
     );
+    // Restart the snapshot's keep time: its chunk links feed this encode.
+    const now = new Date();
+    await fs
+      .utimes(
+        path.join(path.dirname(snapshot.path), SNAPSHOT_PLAN_FILE),
+        now,
+        now,
+      )
+      .catch(() => undefined);
     return jobId;
   }
 
@@ -725,18 +791,66 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   // ---------------------------------------------------------------------------
 
   /**
-   * Remove the session's earlier snapshot files: one share has one preview
-   * open at a time, and a clip needs only the snapshot's record, not its file.
+   * Tidy the session's earlier snapshots: their previews go (one share has
+   * one preview open at a time), their chunk links stay until
+   * SNAPSHOT_KEEP_MS after their last use, for the clips cut from them.
    */
-  private async pruneSnapshots(dir: string): Promise<void> {
-    const names = await fs.readdir(dir).catch(() => [] as string[]);
+  private async pruneSnapshots(snapshotsDir: string): Promise<void> {
+    const entries = await fs
+      .readdir(snapshotsDir, { withFileTypes: true })
+      .catch((): Dirent[] => []);
+    const cutoff = Date.now() - SNAPSHOT_KEEP_MS;
     await Promise.all(
-      names.map((name) => fs.rm(path.join(dir, name), { force: true })),
+      entries.map(async (entry) => {
+        const dir = path.join(snapshotsDir, entry.name);
+        if (!entry.isDirectory()) {
+          await fs.rm(dir, { force: true });
+          return;
+        }
+        const usedAt = await fs
+          .stat(path.join(dir, SNAPSHOT_PLAN_FILE))
+          .then((s) => s.mtimeMs)
+          .catch(() => 0);
+        await (usedAt < cutoff
+          ? fs.rm(dir, { recursive: true, force: true })
+          : fs.rm(path.join(dir, SNAPSHOT_PREVIEW_FILE), { force: true }));
+      }),
     );
   }
 
   private sessionDir(session: EgressSession): string {
     return this.storageService.resolveSegmentPath(session.segmentPath);
+  }
+
+  /** Where `next` takes over from `prev` (see findJoin); null to fall back to wall times. */
+  private async joinOf(
+    prev: PlanChunk & { egressId: string },
+    next: PlanChunk & { egressId: string },
+  ): Promise<number | null> {
+    const key = `${prev.egressId}>${next.egressId}`;
+    if (this.joins.has(key)) return this.joins.get(key)!;
+    let join: number | null = null;
+    try {
+      join = findJoin(
+        await probePackets(prev.path),
+        await probePackets(next.path),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not match ${next.path} to ${prev.path}: ${getErrorMessage(error)}`,
+      );
+    }
+    if (join === null) {
+      this.logger.warn(
+        `No shared frame between ${prev.path} and ${next.path}: splicing by wall time`,
+      );
+    }
+    if (this.joins.size >= 1000) {
+      const oldest = this.joins.keys().next();
+      if (!oldest.done) this.joins.delete(oldest.value);
+    }
+    this.joins.set(key, join);
+    return join;
   }
 
   private chunkPath(session: EgressSession, filename: string): string {
@@ -861,6 +975,28 @@ export class ReplayPassthroughService implements OnModuleDestroy {
 
 export function chunkFilename(seq: number): string {
   return `v-${String(seq).padStart(6, '0')}.webm`;
+}
+
+/**
+ * A hard link to `file` in `dir` (a copy where links aren't supported), so
+ * the file outlives its deletion from where it was. Returns the new path.
+ */
+async function keepFile(file: string, dir: string): Promise<string> {
+  const target = path.join(dir, path.basename(file));
+  try {
+    await fs.link(file, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw error;
+    if (code !== 'EEXIST') await fs.copyFile(file, target);
+  }
+  return target;
+}
+
+function warmingUp(): BadRequestException {
+  return new BadRequestException(
+    'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
+  );
 }
 
 function snapshotKey(snapshotId: string): string {
