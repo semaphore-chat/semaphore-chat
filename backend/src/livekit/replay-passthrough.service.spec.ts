@@ -10,6 +10,7 @@ import * as path from 'path';
 import {
   ReplayPassthroughService,
   ReplaySnapshot,
+  audioChunkFilename,
   chunkFilename,
 } from './replay-passthrough.service';
 import * as ffmpegExec from './ffmpeg-exec';
@@ -142,7 +143,7 @@ describe('ReplayPassthroughService', () => {
 
       const [, audioOut, audioTrack] = egress.startTrackEgress.mock.calls[0];
       expect(audioTrack).toBe('TR_a');
-      expect(audioOut.filepath).toMatch(/^\/out\/[0-9a-f-]+\/audio\.ogg$/);
+      expect(audioOut.filepath).toMatch(/^\/out\/[0-9a-f-]+\/a-000000\.ogg$/);
       const [, videoOut] = egress.startTrackEgress.mock.calls[1];
       expect(videoOut.filepath).toMatch(/\/v-000000\.webm$/);
 
@@ -240,15 +241,33 @@ describe('ReplayPassthroughService', () => {
   describe('rollover', () => {
     const current = {
       id: 'chunk-0',
+      kind: 'video',
       seq: 0,
       egressId: 'egress-v0',
       trackId: 'TR_v',
     };
+    const currentAudio = {
+      id: 'chunk-a0',
+      kind: 'audio',
+      seq: 0,
+      egressId: 'egress-a0',
+      trackId: 'TR_a',
+    };
+    /** findFirst answers by kind: the current video chunk, and the audio one (or none) */
+    const chunks = (
+      db: ReturnType<typeof setup>['db'],
+      video: object,
+      audio: object | null = null,
+    ) =>
+      db.replayChunk.findFirst.mockImplementation(
+        ({ where }: { where: { kind: string } }) =>
+          Promise.resolve(where.kind === 'audio' ? audio : video),
+      );
 
     it('starts the next chunk, moves the anchor, then stops the old one', async () => {
       const { service, egress, db } = setup();
       db.egressSession.findUnique.mockResolvedValue(session);
-      db.replayChunk.findFirst.mockResolvedValue(current);
+      chunks(db, current);
       db.replayChunk.create.mockResolvedValue({ id: 'chunk-1' });
       egress.startTrackEgress.mockResolvedValue({ egressId: 'egress-v1' });
       egress.listEgress.mockImplementation(({ egressId }) =>
@@ -285,7 +304,7 @@ describe('ReplayPassthroughService', () => {
     it('keeps the current chunk when the next one never records', async () => {
       const { service, egress, db } = setup();
       db.egressSession.findUnique.mockResolvedValue(session);
-      db.replayChunk.findFirst.mockResolvedValue(current);
+      chunks(db, current);
       db.replayChunk.create.mockResolvedValue({ id: 'chunk-1' });
       egress.startTrackEgress.mockResolvedValue({ egressId: 'egress-v1' });
       egress.listEgress.mockResolvedValue([
@@ -298,10 +317,132 @@ describe('ReplayPassthroughService', () => {
       expect(db.egressSession.update).not.toHaveBeenCalled();
     });
 
+    it('rolls the audio with the video, overlapping', async () => {
+      const { service, egress, db } = setup();
+      db.egressSession.findUnique.mockResolvedValue(session);
+      chunks(db, current, currentAudio);
+      db.replayChunk.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...data, id: `row-${data.kind}` }),
+      );
+      egress.startTrackEgress.mockImplementation(
+        (_room: string, output: { filepath: string }) =>
+          Promise.resolve({
+            egressId: output.filepath.endsWith('.ogg')
+              ? 'egress-a1'
+              : 'egress-v1',
+          }),
+      );
+      egress.listEgress.mockImplementation(({ egressId }) =>
+        Promise.resolve([
+          egressId === 'egress-v1' || egressId === 'egress-a1'
+            ? active(egressId, NS + 30n)
+            : { egressId, status: EgressStatus.EGRESS_COMPLETE },
+        ]),
+      );
+
+      await expect(service.rollover('session-1', 0)).resolves.toBe('rolled');
+
+      expect(
+        egress.startTrackEgress.mock.calls.map((c) => c[1].filepath),
+      ).toEqual([
+        `/out/seg-1/${chunkFilename(1)}`,
+        `/out/seg-1/${audioChunkFilename(1)}`,
+      ]);
+      expect(db.replayChunk.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          kind: 'audio',
+          seq: 1,
+          trackId: 'TR_a',
+        }),
+      });
+      expect(db.replayChunk.update).toHaveBeenCalledWith({
+        where: { id: 'row-audio' },
+        data: { status: 'active', startedAtNs: NS + 30n },
+      });
+      // Both old chunks stop only after both new ones record
+      const lastStart = Math.max(
+        ...egress.startTrackEgress.mock.invocationCallOrder,
+      );
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-v0');
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-a0');
+      for (const order of egress.stopEgress.mock.invocationCallOrder) {
+        expect(order).toBeGreaterThan(lastStart);
+      }
+      expect(db.replayChunk.update).toHaveBeenCalledWith({
+        where: { id: 'chunk-a0' },
+        data: { status: 'complete', endedAt: expect.any(Date) },
+      });
+    });
+
+    it('keeps the current audio chunk when only the new audio never records', async () => {
+      const { service, egress, db } = setup();
+      db.egressSession.findUnique.mockResolvedValue(session);
+      chunks(db, current, currentAudio);
+      db.replayChunk.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...data, id: `row-${data.kind}` }),
+      );
+      egress.startTrackEgress.mockImplementation(
+        (_room: string, output: { filepath: string }) =>
+          Promise.resolve({
+            egressId: output.filepath.endsWith('.ogg')
+              ? 'egress-a1'
+              : 'egress-v1',
+          }),
+      );
+      egress.listEgress.mockImplementation(({ egressId }) =>
+        Promise.resolve([
+          egressId === 'egress-v1'
+            ? active(egressId, NS + 30n)
+            : egressId === 'egress-a1'
+              ? { egressId, status: EgressStatus.EGRESS_ABORTED }
+              : { egressId, status: EgressStatus.EGRESS_COMPLETE },
+        ]),
+      );
+
+      await expect(service.rollover('session-1', 0)).resolves.toBe('rolled');
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-a1');
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-v0');
+      expect(egress.stopEgress).not.toHaveBeenCalledWith('egress-a0');
+      expect(db.replayChunk.update).toHaveBeenCalledWith({
+        where: { id: 'row-audio' },
+        data: { status: 'failed', endedAt: expect.any(Date) },
+      });
+    });
+
+    it('stops the new audio too when the new video never records', async () => {
+      const { service, egress, db } = setup();
+      db.egressSession.findUnique.mockResolvedValue(session);
+      chunks(db, current, currentAudio);
+      db.replayChunk.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...data, id: `row-${data.kind}` }),
+      );
+      egress.startTrackEgress.mockImplementation(
+        (_room: string, output: { filepath: string }) =>
+          Promise.resolve({
+            egressId: output.filepath.endsWith('.ogg')
+              ? 'egress-a1'
+              : 'egress-v1',
+          }),
+      );
+      egress.listEgress.mockImplementation(({ egressId }) =>
+        Promise.resolve([
+          egressId === 'egress-a1'
+            ? active(egressId, NS + 30n)
+            : { egressId, status: EgressStatus.EGRESS_ABORTED },
+        ]),
+      );
+
+      await expect(service.rollover('session-1', 0)).resolves.toBe('failed');
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-v1');
+      expect(egress.stopEgress).toHaveBeenCalledWith('egress-a1');
+      expect(egress.stopEgress).not.toHaveBeenCalledWith('egress-v0');
+      expect(egress.stopEgress).not.toHaveBeenCalledWith('egress-a0');
+    });
+
     it('is stale when another step already rolled, unless forced', async () => {
       const { service, db, egress } = setup();
       db.egressSession.findUnique.mockResolvedValue(session);
-      db.replayChunk.findFirst.mockResolvedValue({ ...current, seq: 3 });
+      chunks(db, { ...current, seq: 3 });
       await expect(service.rollover('session-1', 2)).resolves.toBe('stale');
       expect(egress.startTrackEgress).not.toHaveBeenCalled();
     });
@@ -367,23 +508,49 @@ describe('ReplayPassthroughService', () => {
         fs.mkdir(d, { recursive: true }),
       );
       jest.spyOn(service, 'rollover').mockResolvedValue('rolled');
-      for (const name of [chunkFilename(0), chunkFilename(1)]) {
+      for (const name of [
+        chunkFilename(0),
+        chunkFilename(1),
+        audioChunkFilename(0),
+        audioChunkFilename(1),
+      ]) {
         await fs.writeFile(path.join(dir, name), '');
       }
       db.egressSession.findUnique.mockResolvedValue(session);
-      db.replayChunk.findMany.mockResolvedValue([
-        { seq: 0, filename: chunkFilename(0), startedAtNs: NS },
-        {
-          seq: 1,
-          filename: chunkFilename(1),
-          startedAtNs: NS + 30_000_000_000n,
-        },
-      ]);
-      db.replayChunk.findFirst.mockResolvedValue({
-        egressId: 'EG_audio',
-        filename: 'audio.ogg',
-        startedAtNs: NS,
-      });
+      db.replayChunk.findMany.mockImplementation(
+        ({ where }: { where: { kind: string } }) =>
+          Promise.resolve(
+            where.kind === 'audio'
+              ? [
+                  {
+                    seq: 0,
+                    egressId: 'EG_a0',
+                    filename: audioChunkFilename(0),
+                    startedAtNs: NS,
+                  },
+                  {
+                    seq: 1,
+                    egressId: 'EG_a1',
+                    filename: audioChunkFilename(1),
+                    startedAtNs: NS + 30_000_000_000n,
+                  },
+                ]
+              : [
+                  {
+                    seq: 0,
+                    egressId: 'EG_v0',
+                    filename: chunkFilename(0),
+                    startedAtNs: NS,
+                  },
+                  {
+                    seq: 1,
+                    egressId: 'EG_v1',
+                    filename: chunkFilename(1),
+                    startedAtNs: NS + 30_000_000_000n,
+                  },
+                ],
+          ),
+      );
       jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
         durationSeconds: 30.2,
         startSeconds: 0,
@@ -391,8 +558,21 @@ describe('ReplayPassthroughService', () => {
         height: 1440,
       });
       jest.mocked(ffmpegExec.runFfmpeg).mockResolvedValue('');
-      jest.mocked(ffmpegExec.probeStartSeconds).mockResolvedValue(0);
-      // Chunk 1 starts on a keyframe that chunk 0 has at 29.9 s
+      // The same sound in both audio chunks: chunk 1's 0 is sample 21000 of
+      // chunk 0's excerpt
+      const sound = (from: number, n: number) =>
+        Int16Array.from({ length: n }, (_, i) => {
+          const k = from + i;
+          let x = Math.imul(k ^ 0x9e3779b9, 0x85ebca6b);
+          x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+          return (((x ^ (x >>> 16)) >>> 0) % 2001) - 1000;
+        });
+      jest
+        .mocked(ffmpegExec.decodePcm)
+        .mockImplementation((file: string, from: number) =>
+          Promise.resolve(from > 0 ? sound(0, 62400) : sound(21000, 14400)),
+        );
+      // Video chunk 1 starts on a keyframe that chunk 0 has at 29.9 s
       jest.mocked(ffmpegExec.probePackets).mockImplementation((file: string) =>
         Promise.resolve(
           file.endsWith(chunkFilename(0))
@@ -413,6 +593,27 @@ describe('ReplayPassthroughService', () => {
       expect(snapshot.plan.concat).toContain('outpoint 29.900000');
       expect(snapshot.plan.durationSeconds).toBeCloseTo(60.1, 6);
       expect(snapshot.plan.audioOffsetSeconds).toBeCloseTo(-0.05, 6);
+      // Audio chunk 1's start, found in chunk 0's samples (decoded from
+      // 29.5 s: the wall-time estimate 30 s less the search margin)
+      const own0 = path.join(dir, 'snapshots', snapshot.snapshotId);
+      expect(ffmpegExec.decodePcm).toHaveBeenCalledWith(
+        path.join(own0, audioChunkFilename(0)),
+        29.5,
+        expect.any(Number),
+      );
+      expect(snapshot.plan.audioParts).toEqual([
+        {
+          path: path.join(own0, audioChunkFilename(0)),
+          inSeconds: 0,
+          // spliced 0.1 s into the overlap, past the new stream's start
+          outSeconds: expect.closeTo(29.5 + 21000 / 48000 + 0.1, 6),
+        },
+        {
+          path: path.join(own0, audioChunkFilename(1)),
+          inSeconds: expect.closeTo(0.1, 6),
+          outSeconds: null,
+        },
+      ]);
       expect(snapshot).toMatchObject({ width: 3440, height: 1440 });
       const own = path.join(dir, 'snapshots', snapshot.snapshotId);
       expect(snapshot.path).toBe(path.join(own, 'preview.webm'));
@@ -500,7 +701,13 @@ describe('ReplayPassthroughService', () => {
         durationSeconds: 300,
         startWallMs: 1,
         audioOffsetSeconds: 0.5,
-        audioPath: '/segments/seg-1/audio.ogg',
+        audioParts: [
+          {
+            path: '/segments/seg-1/a-000000.ogg',
+            inSeconds: 0,
+            outSeconds: null,
+          },
+        ],
       },
       width: 1920,
       height: 1080,

@@ -2,7 +2,9 @@
 
 Publishes a VP8 simulcast screen share (default 3440x1440@30, libwebrtc encoder, answers PLIs like a
 real client) plus a screen-share audio track. Every FLASH_EVERY seconds the video shows white frames and
-the audio plays a 1 kHz beep, both starting at the same capture instant: the clap/flash test.
+the audio plays a 1 kHz beep, both starting at the same capture instant: the clap/flash test. Under
+the beeps the audio is a continuous TONE_HZ tone (phase from the sample count), so a gap or a repeat
+anywhere in a recording shows as a phase jump, plus noise, so no stretch of the sound repeats.
 Writes track sids to $PUB_JSON (default /out/pub.json). Joins room $ROOM as $IDENTITY.
 """
 import asyncio, json, os, time
@@ -18,6 +20,7 @@ FPS = 30
 FLASH_EVERY = float(os.environ.get("FLASH_EVERY", 5))
 FLASH_FRAMES = 3
 SR = 48000
+TONE_HZ = 440
 
 
 def token():
@@ -83,7 +86,9 @@ async def main():
             await asyncio.sleep(max(0, t - time.monotonic()))
             s0 = n * spf
             pos = (s0 / SR) % FLASH_EVERY
-            buf = rng.integers(-300, 300, spf).astype(np.int16)  # quiet noise floor, never digital silence
+            # tone (continuity check) + noise (so the sound never repeats: chunk joins are found by it)
+            buf = (900 * np.sin(2 * np.pi * TONE_HZ * (s0 + k) / SR)).astype(np.int16) + \
+                rng.integers(-1000, 1000, spf).astype(np.int16)
             if pos < 0.1 - 1e-9:
                 buf = buf + (12000 * np.sin(2 * np.pi * 1000 * (s0 + k) / SR)).astype(np.int16)
             fr = rtc.AudioFrame.create(SR, 1, spf)

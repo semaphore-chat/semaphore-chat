@@ -44,19 +44,15 @@ import {
   replayRecordingMode,
 } from './replay-recording.config';
 import {
-  PlanAudio,
   PlanChunk,
   RecordingPlan,
   buildRecordingPlan,
+  findAudioJoin,
   findJoin,
   snapshotArgs,
+  wallJoinSeconds,
 } from './replay-media';
-import {
-  probePackets,
-  probeStartSeconds,
-  probeVideo,
-  runFfmpeg,
-} from './ffmpeg-exec';
+import { decodePcm, probePackets, probeVideo, runFfmpeg } from './ffmpeg-exec';
 
 /** The longest stretch a snapshot covers: the longest clip (10 minutes). */
 export const SNAPSHOT_MAX_SECONDS = 600;
@@ -84,6 +80,12 @@ const SNAPSHOT_KEEP_MS = 2 * SNAPSHOT_TTL_SECONDS * 1000;
 /** A snapshot's files: its concat list (its age) and its preview. */
 const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
 const SNAPSHOT_PREVIEW_FILE = 'preview.webm';
+/** Video packets after a chunk's first that must match too. */
+const JOIN_CONFIRM = 3;
+/** How far into the overlap an audio splice goes (see setAudioJoins). */
+const AUDIO_SPLICE_LEAD_SECONDS = 0.1;
+/** How far a matched splice may be from the wall-time estimate. */
+const JOIN_MAX_OFFSET_SECONDS = 0.5;
 
 export interface ReplaySnapshot {
   snapshotId: string;
@@ -176,7 +178,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   // ---------------------------------------------------------------------------
 
   /**
-   * Start recording a share: audio (if any) and the first video chunk. Creates
+   * Start recording a share: the first audio chunk (if any) and the first video chunk. Creates
    * the session row once the video records; on failure stops whatever started.
    */
   async start(params: {
@@ -195,7 +197,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         audio = await this.startTrack(
           roomName,
           sessionId,
-          'audio.ogg',
+          audioChunkFilename(0),
           audioTrackId,
         );
         started.push(audio.egressId);
@@ -262,7 +264,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
                       seq: 0,
                       egressId: audio.egressId,
                       trackId: audioTrackId,
-                      filename: 'audio.ogg',
+                      filename: audioChunkFilename(0),
                       status: 'active',
                       startedAtNs: audioActive.startedAt,
                     },
@@ -328,9 +330,12 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 
   /**
-   * Roll the video over to a new chunk. `seq` is the chunk the caller expects
-   * to be current; `force` rolls whatever is current (a snapshot wants the
-   * newest frames in a finished file).
+   * Roll the video and the audio over to new chunks: the new ones start,
+   * then the old ones stop (they overlap). `seq` is the video chunk the
+   * caller expects to be current; `force` rolls whatever is current (a
+   * snapshot wants the newest media in finished files). When the new video
+   * doesn't record, both keep their current chunks; when only the new audio
+   * doesn't, the audio keeps its current chunk until the next rollover.
    */
   async rollover(
     sessionId: string,
@@ -391,17 +396,24 @@ export class ReplayPassthroughService implements OnModuleDestroy {
           status: 'starting',
         },
       });
+      const currentAudio = await this.databaseService.replayChunk.findFirst({
+        where: { sessionId, kind: 'audio', status: 'active' },
+        orderBy: { seq: 'desc' },
+      });
+      const nextAudio = currentAudio
+        ? await this.startChunkRow(session, currentAudio, nextSeq)
+        : null;
+
       const active = await this.waitForStatus(
         next.egressId,
         'active',
         START_WAIT_MS,
       );
       if (!active) {
-        await this.stopEgressQuietly(next.egressId);
-        await this.databaseService.replayChunk.update({
-          where: { id: row.id },
-          data: { status: 'failed', endedAt: new Date() },
-        });
+        await this.failChunk(next.egressId, row.id);
+        if (nextAudio) {
+          await this.failChunk(nextAudio.egressId, nextAudio.id);
+        }
         this.logger.warn(
           `Rollover of ${sessionId}: chunk ${nextSeq} never recorded; keeping chunk ${current.seq}`,
         );
@@ -411,22 +423,90 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         where: { id: row.id },
         data: { status: 'active', startedAtNs: active.startedAt },
       });
+      let audioRolled = false;
+      if (nextAudio) {
+        const audioActive = await this.waitForStatus(
+          nextAudio.egressId,
+          'active',
+          START_WAIT_MS,
+        );
+        if (audioActive) {
+          await this.databaseService.replayChunk.update({
+            where: { id: nextAudio.id },
+            data: { status: 'active', startedAtNs: audioActive.startedAt },
+          });
+          audioRolled = true;
+        } else {
+          await this.failChunk(nextAudio.egressId, nextAudio.id);
+          this.logger.warn(
+            `Rollover of ${sessionId}: audio chunk ${nextSeq} never recorded; keeping audio chunk ${currentAudio!.seq}`,
+          );
+        }
+      }
       // Move the anchor before stopping the old chunk, so its egress_ended
       // isn't taken for the end of the recording.
       await this.databaseService.egressSession.update({
         where: { id: sessionId },
         data: { egressId: next.egressId },
       });
-      await this.stopEgressQuietly(current.egressId);
-      await this.waitForStatus(current.egressId, 'ended');
-      await this.databaseService.replayChunk.update({
-        where: { id: current.id },
-        data: { status: 'complete', endedAt: new Date() },
-      });
+      const ending = [current, ...(audioRolled ? [currentAudio!] : [])];
+      for (const chunk of ending) {
+        await this.stopEgressQuietly(chunk.egressId);
+      }
+      // Egress v1.14 moves a file in place only when it has ended
+      for (const chunk of ending) {
+        await this.waitForStatus(chunk.egressId, 'ended');
+        await this.databaseService.replayChunk.update({
+          where: { id: chunk.id },
+          data: { status: 'complete', endedAt: new Date() },
+        });
+      }
       return 'rolled';
     } finally {
       await this.unlock(sessionId, lock);
     }
+  }
+
+  /** Start the chunk after `current` (same kind and track) as `seq`; null if it didn't start. */
+  private async startChunkRow(
+    session: EgressSession,
+    current: ReplayChunk,
+    seq: number,
+  ): Promise<ReplayChunk | null> {
+    const filename =
+      current.kind === 'audio' ? audioChunkFilename(seq) : chunkFilename(seq);
+    try {
+      const started = await this.startTrack(
+        session.roomName,
+        session.segmentPath,
+        filename,
+        current.trackId,
+      );
+      return await this.databaseService.replayChunk.create({
+        data: {
+          sessionId: session.id,
+          kind: current.kind,
+          seq,
+          egressId: started.egressId,
+          trackId: current.trackId,
+          filename,
+          status: 'starting',
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Rollover of ${session.id}: next ${current.kind} chunk did not start: ${getErrorMessage(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private async failChunk(egressId: string, rowId: string): Promise<void> {
+    await this.stopEgressQuietly(egressId);
+    await this.databaseService.replayChunk.update({
+      where: { id: rowId },
+      data: { status: 'failed', endedAt: new Date() },
+    });
   }
 
   /** Queue the rollover step for chunk `seq` after `delayMs`. */
@@ -580,28 +660,43 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       }
     }
     if (probed.length === 0) throw warmingUp();
-    for (let i = 0; i + 1 < probed.length; i++) {
-      probed[i].joinSeconds = await this.joinOf(probed[i], probed[i + 1]);
-    }
+    await this.setJoins(probed);
 
-    const audioChunk = await this.databaseService.replayChunk.findFirst({
-      where: { sessionId: session.id, kind: 'audio' },
-    });
-    let audio: PlanAudio | null = null;
-    if (audioChunk?.startedAtNs != null) {
-      const audioPath = this.chunkPath(session, audioChunk.filename);
+    // The audio chunks that cover the video (one more than the video's
+    // count: an audio chunk can start just after its video chunk)
+    const audioChunks = await this.presentChunks(
+      session.id,
+      await this.databaseService.replayChunk.findMany({
+        where: { sessionId: session.id, kind: 'audio', status: 'complete' },
+        orderBy: { seq: 'asc' },
+      }),
+    );
+    const audio: (PlanChunk & { egressId: string })[] = [];
+    for (const chunk of audioChunks.slice(-(probed.length + 1))) {
+      let file = this.chunkPath(session, chunk.filename);
       try {
-        audio = {
-          path: audioPath,
-          startedAtNs: audioChunk.startedAtNs,
-          startSeconds: await probeStartSeconds(audioPath),
-        };
+        file = await keepFile(file, dir);
+        const probe = await probeVideo(file);
+        if (probe.durationSeconds > 0) {
+          audio.push({
+            egressId: chunk.egressId,
+            path: file,
+            startedAtNs: chunk.startedAtNs!,
+            durationSeconds: probe.durationSeconds,
+            startSeconds: probe.startSeconds,
+          });
+        }
       } catch (error) {
         this.logger.warn(
-          `Snapshot without audio: ${audioPath} unreadable: ${getErrorMessage(error)}`,
+          `Skipping unreadable audio chunk ${file}: ${getErrorMessage(error)}`,
         );
       }
     }
+    if (audio.length === 0 && audioChunks.length > 0) {
+      this.logger.warn(`Snapshot of ${session.id} without audio`);
+    }
+    await this.setAudioJoins(audio);
+
     const plan = buildRecordingPlan({
       chunks: probed,
       audio,
@@ -724,7 +819,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         durationSeconds: snapshot.plan.durationSeconds,
         startWallMs: snapshot.plan.startWallMs,
         audioOffsetSeconds: snapshot.plan.audioOffsetSeconds,
-        audioPath: snapshot.plan.audioPath,
+        audioParts: snapshot.plan.audioParts,
         width: snapshot.width,
         height: snapshot.height,
       },
@@ -822,19 +917,77 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     return this.storageService.resolveSegmentPath(session.segmentPath);
   }
 
-  /** Where `next` takes over from `prev` (see findJoin); null to fall back to wall times. */
+  /** Set each video chunk's join with the next (see findJoin). */
+  private async setJoins(
+    chunks: (PlanChunk & { egressId: string })[],
+  ): Promise<void> {
+    for (let i = 0; i + 1 < chunks.length; i++) {
+      chunks[i].joinSeconds = await this.joinOf(chunks[i], chunks[i + 1], () =>
+        this.videoJoin(chunks[i], chunks[i + 1]),
+      );
+    }
+  }
+
+  /**
+   * Set each audio chunk's join with the next (see findAudioJoin). The
+   * splice goes AUDIO_SPLICE_LEAD_SECONDS into the overlap rather than at
+   * the next chunk's start: a new Opus stream's first frames are quieter
+   * while its encoder settles, which shows as a dip at the join.
+   */
+  private async setAudioJoins(
+    chunks: (PlanChunk & { egressId: string })[],
+  ): Promise<void> {
+    // ffprobe's duration counts from the first packet
+    const ends = chunks.map((c) => (c.startSeconds ?? 0) + c.durationSeconds);
+    for (let i = 0; i + 1 < chunks.length; i++) {
+      const prev = chunks[i];
+      const next = chunks[i + 1];
+      const join =
+        (await this.joinOf(prev, next, () => this.audioJoin(prev, next))) ??
+        wallJoinSeconds(prev, next);
+      const prevEnd = ends[i];
+      const lead = Math.min(
+        AUDIO_SPLICE_LEAD_SECONDS,
+        Math.max(0, (prevEnd - join) / 2),
+      );
+      prev.joinSeconds = join + lead;
+      next.startSeconds = (next.startSeconds ?? 0) + lead;
+    }
+  }
+
+  private async videoJoin(prev: PlanChunk, next: PlanChunk) {
+    return findJoin(
+      await probePackets(prev.path),
+      await probePackets(next.path),
+      {
+        confirm: JOIN_CONFIRM,
+        expectedSeconds: wallJoinSeconds(prev, next),
+        maxOffsetSeconds: JOIN_MAX_OFFSET_SECONDS,
+      },
+    );
+  }
+
+  private async audioJoin(prev: PlanChunk, next: PlanChunk) {
+    const expected = wallJoinSeconds(prev, next);
+    const from = Math.max(0, expected - JOIN_MAX_OFFSET_SECONDS);
+    return findAudioJoin(
+      await decodePcm(prev.path, from, 2 * JOIN_MAX_OFFSET_SECONDS + 0.3),
+      from,
+      await decodePcm(next.path, 0, 0.3),
+    );
+  }
+
+  /** Where `next` takes over from `prev`, cached; null to fall back to wall times. */
   private async joinOf(
     prev: PlanChunk & { egressId: string },
     next: PlanChunk & { egressId: string },
+    find: () => Promise<number | null>,
   ): Promise<number | null> {
     const key = `${prev.egressId}>${next.egressId}`;
     if (this.joins.has(key)) return this.joins.get(key)!;
     let join: number | null = null;
     try {
-      join = findJoin(
-        await probePackets(prev.path),
-        await probePackets(next.path),
-      );
+      join = await find();
     } catch (error) {
       this.logger.warn(
         `Could not match ${next.path} to ${prev.path}: ${getErrorMessage(error)}`,
@@ -842,7 +995,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     }
     if (join === null) {
       this.logger.warn(
-        `No shared frame between ${prev.path} and ${next.path}: splicing by wall time`,
+        `No match for the start of ${next.path} in ${prev.path}: splicing by wall time`,
       );
     }
     if (this.joins.size >= 1000) {
@@ -857,7 +1010,11 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     return path.join(this.sessionDir(session), filename);
   }
 
-  /** Chunks that have a start time and whose file still exists (cleanup removes old ones). */
+  /**
+   * Chunks that have a start time and whose file still exists (cleanup
+   * removes old ones). A chunk still recording counts without its file
+   * (egress v1.14 writes it elsewhere until it ends).
+   */
   private async presentChunks(
     sessionId: string,
     chunks: ReplayChunk[],
@@ -870,6 +1027,10 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const present: ReplayChunk[] = [];
     for (const chunk of chunks) {
       if (chunk.startedAtNs === null) continue;
+      if (chunk.status === 'active') {
+        present.push(chunk);
+        continue;
+      }
       try {
         await fs.access(this.chunkPath(session, chunk.filename));
         present.push(chunk);
@@ -975,6 +1136,11 @@ export class ReplayPassthroughService implements OnModuleDestroy {
 
 export function chunkFilename(seq: number): string {
   return `v-${String(seq).padStart(6, '0')}.webm`;
+}
+
+/** File name of audio chunk `seq` in a session's directory */
+export function audioChunkFilename(seq: number): string {
+  return `a-${String(seq).padStart(6, '0')}.ogg`;
 }
 
 /**

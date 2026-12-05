@@ -21,7 +21,10 @@ What it does:
    TrackComposite of the same tracks as the A/V ground truth.
 5. Checks on the async clip, printed as JSON (`out/proof/result.txt`):
    - H.264 High + AAC-LC MP4 of the requested length;
-   - A/V: the flash-to-beep offset in the clip against the TrackComposite's (within 40 ms);
+   - A/V: the flash-to-beep offset in the clip against the TrackComposite's (within 40 ms, and
+     spread by at most one frame across the clip);
+   - audio joins: the publisher's audio is a continuous 440 Hz tone (plus noise) under the beeps; its phase,
+     measured every 20 ms, must not jump within 0.5 s of an audio chunk join (no gap, repeat or click);
    - boundaries: every frame-to-frame step of the box is exactly one frame (no gap, no repeat) across
      the chunk splices.
 
@@ -33,7 +36,7 @@ load it can fall to about half its frame rate, which shows up as steps of 2 ever
 check looks only at the frames within 200 ms of each splice, so a splice that coincides with a flash
 or with a degraded stretch is judged on few frames.
 
-`EGRESS_IMAGE=livekit/egress:<tag>` runs the proof on another egress version (default v1.8.4). The
+`EGRESS_IMAGE=livekit/egress:<tag>` runs the proof on another egress version (default v1.14.1). The
 chunk files are copied to `out/proof/chunks/` before the stop deletes them.
 
 ## Start rate

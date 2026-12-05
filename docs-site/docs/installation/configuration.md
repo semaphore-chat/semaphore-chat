@@ -111,13 +111,13 @@ Configuration for the replay buffer / screen recording feature. Requires LiveKit
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
 | `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them (no live encode) and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
 | `REPLAY_AV_OFFSET_MS` | `passthrough`: moves the video against the audio when a clip is made (separate egress files start their timelines about 50 ms apart) | `-50` |
-| `REPLAY_CHUNK_SECONDS` | `passthrough`: the video is recorded in files of this length (10-300). Each new file starts on a keyframe | `30` |
+| `REPLAY_CHUNK_SECONDS` | `passthrough`: the video and audio are recorded in files of this length (10-300). Each new video file starts on a keyframe; a snapshot also finishes the current files | `30` |
 
 #### Replay worker (`REPLAY_RECORDING=passthrough`)
 
 With `passthrough`, clips are encoded by a separate process that runs the backend image with `node dist/src/worker.js` (set `SKIP_PRISMA_MIGRATE=true`). It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. Give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-40 s on 4 cores with the default x264 settings. Without a running worker, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`.
 
-**Egress version.** `passthrough` reads the share's audio file while the egress is still writing it. LiveKit egress v1.8 writes track recordings in place; v1.14 writes them into its own temporary directory and moves them in place only when the recording ends, so with v1.14 clips have no audio. Use egress v1.8 for `passthrough` for now. (On v1.8 a video recording sometimes doesn't start; the backend retries it.)
+**Egress version.** `passthrough` is tested with LiveKit egress v1.14.1 (the version in `docker-compose.yml`). It also works with v1.8, where a video recording now and then doesn't start writing; the backend retries it. Both audio and video are recorded in chunks and only finished chunks are read, because v1.14 keeps a recording in its own temporary directory until it ends. Known limitation on v1.14: a few seconds into each video chunk the egress shifts that chunk's video timestamps once (it lines them up with the sender's RTCP reports; audio is not shifted), so audio and video can move apart by about a frame at each chunk join.
 
 | Variable | Description | Default |
 |----------|------------|---------|

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end proof of passthrough replay recording (REPLAY_RECORDING=passthrough):
 # a synthetic 3440x1440 screen share is recorded by the production backend image
-# with LiveKit egress v1.8.4 (TrackEgress chunks + audio), previewed through a
+# with LiveKit egress (default v1.14.1) (TrackEgress chunks + audio), previewed through a
 # snapshot, and clipped by the replay worker (same image, `node dist/src/worker.js`).
 # drive.py checks the clip: H.264 High + AAC-LC, its length, the A/V offset
 # against a concurrent TrackComposite, and frame continuity across the chunk
@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 OUT="$HERE/out"
 P=replay-proof
-EGRESS_IMAGE=${EGRESS_IMAGE:-livekit/egress:v1.8.4}
+EGRESS_IMAGE=${EGRESS_IMAGE:-livekit/egress:v1.14.1}
 LIVEKIT_IMAGE=livekit/livekit-server:v1.13.7
 KEY=proofkey
 SECRET=$(openssl rand -hex 32) # the backend refuses published placeholder secrets

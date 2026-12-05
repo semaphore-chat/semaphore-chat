@@ -9,7 +9,10 @@ replay/capture-async and one through the synchronous replay/capture, and checks 
 - chunk boundaries: the publisher's moving box advances 12 px per frame, so every frame-to-frame
   step around each chunk splice in the clip must be exactly one frame (no gap, no repeat). Steps
   elsewhere are reported too: the synthetic publisher itself now and then repeats or skips a frame
-  (the stream-copied snapshot shows the same), so they are not held against the splices.
+  (the stream-copied snapshot shows the same), so they are not held against the splices;
+- audio joins: under the beeps the publisher plays a continuous 440 Hz tone, so its phase, measured
+  every 20 ms, must not jump (no gap, repeat or click) within 0.5 s of each audio chunk join;
+- A/V flat: the clip's flash-to-beep offsets may spread by at most one frame.
 Prints a JSON summary; exits non-zero when a check fails.
 """
 import asyncio, json, os, subprocess, sys, time, urllib.request
@@ -81,6 +84,35 @@ def beeps(path):
             on.append(start + i / 48000)
         last = i
     return on
+
+
+def pcm(path):
+    return np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le",
+                                         "-ac", "1", "-ar", "48000", "-"], capture_output=True, check=True).stdout,
+                         np.int16).astype(np.float64)
+
+
+def tone_jumps(path, tone=440.0, block=960):
+    """Phase jumps (rad) of the continuous tone between 20 ms blocks, with the block time; beeps skipped."""
+    x = pcm(path)
+    n = len(x) // block * block
+    t = np.arange(n) / 48000
+    z = (x[:n] * np.exp(-2j * np.pi * tone * t)).reshape(-1, block).mean(axis=1)
+    start = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                  "stream=start_time", "-of", "csv=p=0", path],
+                                 capture_output=True, text=True).stdout.strip() or 0)
+    times = start + (np.arange(len(z)) + 1) * block / 48000
+    beep = [b for b in beeps(path)]
+    level = np.median(np.abs(z))
+    out = []
+    for k in range(len(z) - 1):
+        tk = times[k]
+        if any(-0.05 < tk - b < 0.2 for b in beep):
+            continue
+        jump = float(np.angle(z[k + 1] / z[k])) if abs(z[k]) > 0 and abs(z[k + 1]) > 0 else np.pi
+        dip = min(abs(z[k]), abs(z[k + 1])) < 0.7 * level
+        out.append((round(abs(jump), 3), round(float(tk), 3), bool(dip)))
+    return out
 
 
 def av_offsets(path):
@@ -244,6 +276,10 @@ async def main():
     clip_from = end - CLIP_SECONDS
     splices = [round((s - snap_start_ns) / 1e9 - clip_from, 3) for s in starts]
     splices = [s for s in splices if 0.5 < s < CLIP_SECONDS - 0.5]
+    audio_starts = sorted(i.started_at for i in eg.items
+                          if i.status == api.EgressStatus.EGRESS_COMPLETE and i.track.track_id == PUB["audio"])
+    audio_joins = [round((s - snap_start_ns) / 1e9 - clip_from, 3) for s in audio_starts]
+    audio_joins = [s for s in audio_joins if 0.5 < s < CLIP_SECONDS - 0.5]
 
     # Timestamp of each chunk file's first packet (the plan splices there); the stop deletes them
     import glob
@@ -255,12 +291,12 @@ async def main():
     # Keep the chunk files (and their egress sidecars) for boundary analysis; the stop deletes them
     import shutil
     os.makedirs(f"{OUT}/chunks", exist_ok=True)
-    for f in sorted(glob.glob("/out/*/v-*.webm*")):
+    for f in sorted(glob.glob("/out/*/v-*.webm*") + glob.glob("/out/*/a-*.ogg*")):
         shutil.copy(f, f"{OUT}/chunks/")
     results["chunk_egress"] = [
         {"id": i.egress_id, "started_at": i.started_at, "file_started_at": [r.started_at for r in i.file_results],
          "file": [r.filename for r in i.file_results]}
-        for i in eg.items if i.track.track_id == PUB["video"]]
+        for i in eg.items if i.track.track_id in (PUB["video"], PUB["audio"])]
 
     await truth_task
     st, stopped = http("POST", "/api/livekit/replay/stop", {}, token)
@@ -282,7 +318,25 @@ async def main():
         "error_ms": [round(c - float(np.median(truth)), 1) for c in clip_offsets] if truth else None,
     }
     if truth and clip_offsets:
-        ok &= max(abs(e) for e in results["av"]["error_ms"]) <= 40
+        errors = results["av"]["error_ms"]
+        results["av"]["spread_ms"] = round(max(errors) - min(errors), 1)
+        ok &= max(abs(e) for e in errors) <= 40 and max(errors) - min(errors) <= 1000 / 30 + 1
+    else:
+        ok = False
+
+    jumps = tone_jumps(f"{OUT}/clip.mp4")
+    bad = [(j, t, d) for j, t, d in jumps if j > 0.3 or d]
+    near = {str(b): [(j, t) for j, t, d in jumps if abs(t - b) <= 0.5 and (j > 0.3 or d)] for b in audio_joins}
+    results["audio_joins"] = {
+        "joins_in_clip_s": audio_joins,
+        "blocks_checked": len(jumps),
+        "max_phase_jump_rad_within_500ms_of_each_join": {
+            str(b): max([j for j, t, d in jumps if abs(t - b) <= 0.5], default=None) for b in audio_joins},
+        "discontinuities_near_joins": near,
+        "discontinuities_whole_clip": bad[:20],
+    }
+    ok &= len(audio_joins) >= 2 and not any(near.values()) and all(
+        v is not None for v in results["audio_joins"]["max_phase_jump_rad_within_500ms_of_each_join"].values())
 
     steps = box_steps(f"{OUT}/clip.mp4")
     values = [s for s, _ in steps]

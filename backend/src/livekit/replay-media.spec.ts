@@ -5,7 +5,8 @@ import {
   findJoin,
   clipEncodeArgs,
   encoderArgs,
-  planInputArgs,
+  findAudioJoin,
+  planArgs,
   snapshotArgs,
 } from './replay-media';
 import type { ReplayEncoderSettings } from './replay-recording.config';
@@ -33,7 +34,7 @@ describe('buildRecordingPlan', () => {
   it('cuts each chunk where the next one starts and keeps the last whole', () => {
     const plan = buildRecordingPlan({
       chunks: chunks(3),
-      audio: null,
+      audio: [],
       windowSeconds: 600,
       avOffsetMs: -50,
     });
@@ -53,7 +54,7 @@ describe('buildRecordingPlan', () => {
     );
     expect(plan.durationSeconds).toBeCloseTo(90.3, 6);
     expect(plan.startWallMs).toBe(Number(T0 / 1_000_000n));
-    expect(plan.audioPath).toBeNull();
+    expect(plan.audioParts).toBeNull();
     expect(plan.audioOffsetSeconds).toBeNull();
   });
 
@@ -62,7 +63,7 @@ describe('buildRecordingPlan', () => {
     three[0].joinSeconds = 29.967;
     const plan = buildRecordingPlan({
       chunks: three,
-      audio: null,
+      audio: [],
       windowSeconds: 600,
       avOffsetMs: 0,
     });
@@ -83,7 +84,7 @@ describe('buildRecordingPlan', () => {
   it('starts on the chunk boundary that covers the window', () => {
     const plan = buildRecordingPlan({
       chunks: chunks(10),
-      audio: null,
+      audio: [],
       windowSeconds: 70,
       avOffsetMs: 0,
     });
@@ -99,7 +100,7 @@ describe('buildRecordingPlan', () => {
     c[0].durationSeconds = 25;
     const plan = buildRecordingPlan({
       chunks: c,
-      audio: null,
+      audio: [],
       windowSeconds: 600,
       avOffsetMs: 0,
     });
@@ -112,7 +113,14 @@ describe('buildRecordingPlan', () => {
     c[1].startSeconds = 1.2; // chunk 1's first keyframe came 1.2 s in
     const plan = buildRecordingPlan({
       chunks: c,
-      audio: { path: '/r/audio.ogg', startedAtNs: T0, startSeconds: 0.02 },
+      audio: [
+        {
+          path: '/r/a-0.ogg',
+          startedAtNs: T0,
+          durationSeconds: 100,
+          startSeconds: 0.02,
+        },
+      ],
       windowSeconds: 600,
       avOffsetMs: 0,
     });
@@ -131,13 +139,13 @@ describe('buildRecordingPlan', () => {
       ].join('\n'),
     );
     expect(plan.durationSeconds).toBeCloseTo(30.3 + 28.8 + 30.3, 6);
-    // timeline 0 = chunk 0's first packet; the audio's first packet is 0.02 s
-    // into its file, which -ss counts from
+    // timeline 0 = chunk 0's first packet; the audio timeline starts at its
+    // first packet, 0.02 s after
     expect(plan.audioOffsetSeconds).toBeCloseTo(-0.02, 6);
 
     const late = buildRecordingPlan({
       chunks: c.slice(1),
-      audio: { path: '/r/audio.ogg', startedAtNs: T0, startSeconds: 0 },
+      audio: [{ path: '/r/a-0.ogg', startedAtNs: T0, durationSeconds: 100 }],
       windowSeconds: 600,
       avOffsetMs: 0,
     });
@@ -149,19 +157,44 @@ describe('buildRecordingPlan', () => {
   it('lines the audio up by wall time, moved by the A/V offset', () => {
     const plan = buildRecordingPlan({
       chunks: chunks(12).slice(10),
-      audio: { path: '/r/audio.ogg', startedAtNs: T0 - s(0.4) },
+      audio: [
+        { path: '/r/a.ogg', startedAtNs: T0 - s(0.4), durationSeconds: 400 },
+      ],
       windowSeconds: 600,
       avOffsetMs: -50,
     });
     // timeline 0 = T0 + 300 s; audio started at T0 - 0.4 s
     expect(plan.audioOffsetSeconds).toBeCloseTo(300.4 - 0.05, 6);
-    expect(plan.audioPath).toBe('/r/audio.ogg');
+  });
+
+  it('splices the audio chunks like the video, from the one covering the start', () => {
+    // Audio chunks every 30 s, 0.1 s after the video ones, 30.4 s long
+    const audio: PlanChunk[] = Array.from({ length: 4 }, (_, i) => ({
+      path: `/r/a-${i}.ogg`,
+      startedAtNs: T0 + s(i * 30 + 0.1),
+      durationSeconds: 30.4,
+    }));
+    audio[2].joinSeconds = 29.98; // matched by packet
+    const plan = buildRecordingPlan({
+      chunks: chunks(4).slice(2), // video from T0 + 60 s
+      audio,
+      windowSeconds: 600,
+      avOffsetMs: 0,
+    });
+    expect(plan.audioParts).toEqual([
+      // a-2 starts 0.1 s after the video: a-1 covers its start
+      { path: '/r/a-1.ogg', inSeconds: 0, outSeconds: 30 },
+      { path: '/r/a-2.ogg', inSeconds: 0, outSeconds: 29.98 },
+      { path: '/r/a-3.ogg', inSeconds: 0, outSeconds: null },
+    ]);
+    // a-1 started at T0 + 30.1 s, the video at T0 + 60 s
+    expect(plan.audioOffsetSeconds).toBeCloseTo(29.9, 6);
   });
 
   it('quotes paths for ffconcat', () => {
     const plan = buildRecordingPlan({
       chunks: [{ path: "/r/it's.webm", startedAtNs: T0, durationSeconds: 1 }],
-      audio: null,
+      audio: [],
       windowSeconds: 600,
       avOffsetMs: 0,
     });
@@ -172,7 +205,7 @@ describe('buildRecordingPlan', () => {
     expect(() =>
       buildRecordingPlan({
         chunks: [],
-        audio: null,
+        audio: [],
         windowSeconds: 600,
         avOffsetMs: 0,
       }),
@@ -195,10 +228,11 @@ describe('findJoin', () => {
     expect(findJoin(prev, next)).toBeCloseTo(9 / 30, 9);
   });
 
-  it('needs the frames after the keyframe to match too', () => {
+  it('needs the packets after the first to match too', () => {
     const prev = packets('KxyzabcKxq');
     const next = packets('Kxyz');
     expect(findJoin(prev, next)).toBe(0);
+    expect(findJoin(packets('KxyzabcKxyq'), next, { confirm: 4 })).toBe(0);
   });
 
   it('is null without an overlap or a leading keyframe', () => {
@@ -210,57 +244,127 @@ describe('findJoin', () => {
   it('accepts a match cut short by the end of the previous chunk', () => {
     expect(findJoin(packets('abcKx'), packets('Kxyz'))).toBeCloseTo(3 / 30, 9);
   });
+
+  it('takes the repeat nearest the wall-time estimate, within the limit', () => {
+    // Audio: every packet a "keyframe"; a repeated stretch (silence) S S S
+    const audio = (hashes: string): PlanPacket[] =>
+      [...hashes].map((h, i) => ({ ptsSeconds: i * 0.02, key: true, hash: h }));
+    const prev = audio('SSabSSSSSS');
+    const next = audio('SSSS');
+    expect(findJoin(prev, next, { confirm: 3 })).toBeCloseTo(0.18, 9); // last
+    expect(
+      findJoin(prev, next, { confirm: 3, expectedSeconds: 0.085 }),
+    ).toBeCloseTo(0.08, 9);
+    expect(
+      findJoin(prev, next, {
+        confirm: 3,
+        expectedSeconds: 1,
+        maxOffsetSeconds: 0.5,
+      }),
+    ).toBeNull();
+  });
 });
 
-describe('planInputArgs', () => {
-  const plan = (audioOffsetSeconds: number | null) => ({
-    concat: '',
-    durationSeconds: 60,
-    startWallMs: 0,
-    audioOffsetSeconds,
-    audioPath: audioOffsetSeconds === null ? null : '/r/audio.ogg',
+/** White noise in [-1000, 1000] from a sample index (a hash, so no pattern) */
+function hashNoise(k: number): number {
+  let x = Math.imul(k ^ 0x9e3779b9, 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return (((x ^ (x >>> 16)) >>> 0) % 2001) - 1000;
+}
+
+describe('findAudioJoin', () => {
+  // Deterministic noise plus a tone: what two encodings of the same sound share
+  const sound = (from: number, n: number) =>
+    Int16Array.from({ length: n }, (_, i) => {
+      const k = from + i;
+      const noise = hashNoise(k);
+      return Math.round(
+        noise + 800 * Math.sin((2 * Math.PI * 440 * k) / 48000),
+      );
+    });
+
+  it("finds the next chunk's start in the previous one, to the sample", () => {
+    // prev decoded from 20.0 s of its timestamps; the next chunk's 0 is
+    // prev's 20.4123 s (sample 19790 of the excerpt)
+    const prev = sound(0, 48000);
+    const next = sound(19790, 14400);
+    const join = findAudioJoin(prev, 20, next);
+    expect(join).not.toBeNull();
+    expect(Math.round((join! - 20) * 48000)).toBe(19790);
   });
 
-  it('seeks the audio to its offset plus the start', () => {
-    expect(planInputArgs(plan(12.5), '/c', 10)).toEqual([
+  it('is null for silence or no match', () => {
+    expect(findAudioJoin(sound(0, 48000), 0, new Int16Array(14400))).toBeNull();
+    expect(findAudioJoin(sound(0, 48000), 0, sound(500000, 14400))).toBeNull();
+  });
+});
+
+describe('planArgs', () => {
+  const plan = (audioOffsetSeconds: number | null) => ({
+    concat: '',
+    durationSeconds: 90,
+    startWallMs: 0,
+    audioOffsetSeconds,
+    audioParts:
+      audioOffsetSeconds === null
+        ? null
+        : [
+            { path: '/r/a-0.ogg', inSeconds: 0, outSeconds: 30 },
+            { path: '/r/a-1.ogg', inSeconds: 0, outSeconds: 29.98 },
+            { path: '/r/a-2.ogg', inSeconds: 0, outSeconds: null },
+          ],
+  });
+
+  it('joins only the audio parts the stretch needs, then cuts to line up', () => {
+    // audio timeline 0.5 s ahead; [40, 50) needs audio [40.5, 50.5): part 1
+    const args = planArgs(plan(0.5), '/c', 40, 10);
+    expect(args.slice(0, 8)).toEqual([
       '-f',
       'concat',
       '-safe',
       '0',
       '-ss',
-      '10.000',
+      '40.000',
       '-i',
       '/c',
-      '-ss',
-      '22.500',
-      '-i',
-      '/r/audio.ogg',
     ]);
+    expect(args.slice(8)).toEqual([
+      '-i',
+      '/r/a-1.ogg',
+      '-filter_complex',
+      '[1:a:0]atrim=start=0.000000:end=29.980000,asetpts=PTS-STARTPTS[p0];' +
+        '[p0]anull[joined];' +
+        '[joined]atrim=start=10.500000,asetpts=PTS-STARTPTS[aud]',
+      '-map',
+      '0:v:0',
+      '-map',
+      '[aud]',
+    ]);
+  });
+
+  it('spans parts across a join', () => {
+    const args = planArgs(plan(0), '/c', 25, 40).join(' ');
+    expect(args).toContain('-i /r/a-0.ogg -i /r/a-1.ogg -i /r/a-2.ogg');
+    expect(args).toContain('[p0][p1][p2]concat=n=3:v=0:a=1[joined]');
+    expect(args).toContain('[joined]atrim=start=25.000000');
   });
 
   it('delays audio that starts after the timeline', () => {
-    expect(planInputArgs(plan(-0.3), '/c')).toEqual([
-      '-f',
-      'concat',
-      '-safe',
-      '0',
-      '-i',
-      '/c',
-      '-itsoffset',
-      '0.300',
-      '-i',
-      '/r/audio.ogg',
-    ]);
+    const args = planArgs(plan(-0.3), '/c', 0, 10).join(' ');
+    expect(args).toContain('-i /r/a-0.ogg -filter_complex');
+    expect(args).toContain('[joined]adelay=delays=300:all=1[aud]');
   });
 
-  it('has no audio input without audio', () => {
-    expect(planInputArgs(plan(null), '/c')).toEqual([
+  it('maps only the video without audio', () => {
+    expect(planArgs(plan(null), '/c', 0, 10)).toEqual([
       '-f',
       'concat',
       '-safe',
       '0',
       '-i',
       '/c',
+      '-map',
+      '0:v:0',
     ]);
   });
 });
@@ -273,13 +377,13 @@ describe('snapshotArgs', () => {
         durationSeconds: 90.3,
         startWallMs: 0,
         audioOffsetSeconds: 1,
-        audioPath: '/r/audio.ogg',
+        audioParts: [{ path: '/r/a-0.ogg', inSeconds: 0, outSeconds: null }],
       },
       '/c',
       '/o.webm',
     );
     expect(args.join(' ')).toContain(
-      '-map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -b:a 160k -t 90.300',
+      '-map 0:v:0 -map [aud] -c:v copy -c:a libopus -b:a 160k -t 90.300',
     );
     expect(args.slice(-3)).toEqual(['-f', 'webm', '/o.webm']);
   });
@@ -313,7 +417,7 @@ describe('encoderArgs and clipEncodeArgs', () => {
         durationSeconds: 600,
         startWallMs: 0,
         audioOffsetSeconds: 5,
-        audioPath: '/r/audio.ogg',
+        audioParts: [{ path: '/r/a-0.ogg', inSeconds: 0, outSeconds: null }],
       },
       concatPath: '/c',
       startSeconds: 100,
@@ -324,7 +428,9 @@ describe('encoderArgs and clipEncodeArgs', () => {
       outputPath: '/o.mp4',
     });
     const line = args.join(' ');
-    expect(line).toContain('-ss 100.000 -i /c -ss 105.000 -i /r/audio.ogg');
+    expect(line).toContain(
+      '-ss 100.000 -i /c -i /r/a-0.ogg -filter_complex [1:a:0]atrim=start=0.000000,asetpts=PTS-STARTPTS[p0];[p0]anull[joined];[joined]atrim=start=105.000000',
+    );
     expect(line).toContain(
       'scale=3440:1438:force_original_aspect_ratio=decrease,pad=3440:1438:(ow-iw)/2:(oh-ih)/2,format=yuv420p',
     );

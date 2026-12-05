@@ -49,6 +49,13 @@ export interface ReplayRolloverJobData {
   seq: number;
 }
 
+/** One audio chunk's span (livekit/replay-media.ts). */
+export interface AudioPart {
+  path: string;
+  inSeconds: number;
+  outSeconds: number | null;
+}
+
 /**
  * What a passthrough clip is cut from: the recording plan (see
  * livekit/replay-media.ts) as plain JSON, written to disk by the worker.
@@ -58,7 +65,7 @@ export interface ReplayClipSource {
   durationSeconds: number;
   startWallMs: number;
   audioOffsetSeconds: number | null;
-  audioPath: string | null;
+  audioParts: AudioPart[] | null;
   width: number;
   height: number;
 }
