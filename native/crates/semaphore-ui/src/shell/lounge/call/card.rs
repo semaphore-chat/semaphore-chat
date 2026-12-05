@@ -462,7 +462,7 @@ impl CallCard {
         self.placed(next, window, cx);
     }
 
-    fn controls(&self, label: &str, cx: &mut Context<Self>) -> Div {
+    fn controls(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let mute = self.model.stream.audio_muted.map(|muted| {
             let (icon, words) = if muted {
                 (LoungeIcon::VolumeX, format!("Unmute {label}"))
@@ -479,8 +479,11 @@ impl CallCard {
                 }))
         });
         div()
+            .id("call-card-controls")
             .absolute()
             .top(px(CARD_PAD + SPACE_XS))
+            // A press on a button is the button's, never the start of a drag.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .right(px(CARD_PAD + SPACE_XS))
             .flex()
             .gap(px(SPACE_XS))
@@ -615,8 +618,9 @@ impl Render for CallCard {
                     }
                 });
                 let released = this.clone();
+                // In the capture phase: a button's click stops the bubble, and the drag must end.
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble {
+                    if phase == DispatchPhase::Capture {
                         released
                             .update(cx, |card, cx| card.end_drag(window, cx))
                             .ok();

@@ -362,3 +362,33 @@ fn a_saved_place_is_where_it_draws(cx: &mut TestAppContext) {
         AREA.0 - CARD_MARGIN - CARD_MAX_WIDTH
     );
 }
+
+/// A button's press is no drag, and a drag that a button's click ends still ends: after Open, the
+/// next press on Stop watching works (it didn't once: the click stopped the drag's release).
+#[gpui_kit::test]
+fn the_buttons_keep_working_after_a_move(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Camera, None, false),
+        CardPlace::default(),
+    );
+    let from = bounds(&rig, cx, "call-card").center();
+    rig.with(cx, move |_, window, cx| {
+        window.drag(from, point(px(300.), px(200.)), cx)
+    });
+    rig.with(cx, |_, window, cx| window.hover("call-card", cx));
+    rig.click(cx, "call-card-open");
+    rig.with(cx, |_, window, cx| window.hover("call-card", cx));
+    rig.click(cx, "call-card-stop");
+    assert_eq!(
+        rig.events(),
+        [
+            CallCardEvent::Placed(CardPlace {
+                corner: CardCorner::TopLeft,
+                width: CARD_DEFAULT_WIDTH,
+            }),
+            CallCardEvent::Open,
+            CallCardEvent::StopWatching,
+        ]
+    );
+}
