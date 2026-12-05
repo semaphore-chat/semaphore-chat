@@ -5,16 +5,15 @@
 #
 # `expect image-cache` adds up what every decoded image cache alive holds (`LruImageCache::bytes`)
 # and prints it. The rig draws at scale 2, so an avatar decodes at 220 px (88 x 1.25 x 2), the
-# attachment at 600 x 600 (fitted inside 320 x 240 x 1.25 x 2) and the square banner at
-# 2000 x 1000: cropped to the 2:1 that the narrowest banner box can show, and still under the
-# 2250 px the page's 900 px column needs at scale 2 with the margin.
+# attachment at 600 x 600 (fitted inside 320 x 240 x 1.25 x 2) and the square banner, which is
+# never cropped (its box can be any shape), at about 1449 x 1449: the 2 Mpx cap on one picture.
 #
 #   check            main (full-size decodes)   with W28
 #   01-general       351.0 MiB                  5.4 MiB
-#   02-profile-page  289.9 MiB                  13.1 MiB (7.6 MiB of it the banner)
+#   02-profile-page  289.9 MiB                  13.4 MiB (8 MiB of it the banner)
 #
 # One 2000 px still decoded at full size is 15.3 MiB, so each ceiling is below what it holds now
-# plus one such decode coming back (20.7 and 28.4 MiB), with room for small changes.
+# plus one such decode coming back (20.7 and 28.7 MiB), with room for small changes.
 
 app 1280 800
 server large_images "{\"side\": 2000}"

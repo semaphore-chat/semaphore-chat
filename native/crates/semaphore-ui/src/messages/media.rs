@@ -19,7 +19,7 @@ pub const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// Emoji and avatars, which are small and come back constantly, so the attachments' churn must not
 /// evict them. Decoded at about their drawn size ([`SizeHint::AVATAR`], [`SizeHint::EMOJI`]): an
 /// avatar is 48 KB at scale 1, 190 KB at scale 2, whatever was uploaded. `AvatarImages` uses this
-/// budget too and also holds banners, cropped to what a box can show and capped at 8 MiB
+/// budget too and also holds banners, shrunk whole and capped at 8 MiB
 /// (`MAX_SIZED_PIXELS`), so no one picture can push the cache over and evict what is on screen
 /// (which reloads at once and redraws forever: W28 hung so while a banner could be 16 MB in a
 /// 16 MiB cache). Not lowered: a banner and a screen of avatars at scale 2 come near 16 MiB.
@@ -54,13 +54,14 @@ pub enum Fit {
     /// Whole, inside the box (`ObjectFit::Contain`): attachments, emoji.
     Contain,
     /// Cropped to fill the box, centred (`ObjectFit::Cover`), in boxes no wider and no taller than
-    /// the hint's and at least `min_aspect` times as wide as tall: rows of a taller picture beyond
-    /// that never show anywhere, so they are cropped away before the shrink.
-    Cover { min_aspect: u32 },
+    /// the hint's. With `min_aspect`, every such box is at least that many times as wide as tall:
+    /// rows of a taller picture beyond that never show anywhere, so they are cropped away before
+    /// the shrink. Without, the whole picture is kept (only shrunk).
+    Cover { min_aspect: Option<u32> },
 }
 
 /// The largest box a picture is drawn in, in logical pixels, and how it is drawn there. It rides
-/// on its resource's path (`#WxH` to contain, `#WxHcN` to cover), so the size travels with the
+/// on its resource's path (`#WxH` to contain, `#WxHc` to cover, `#WxHcN` to cover cropped to N:1), so the size travels with the
 /// request: one cache (`AvatarImages`) holds avatars and banners, each at about its own drawn
 /// size. [`LruImageCache`] adds the window's scale to the key (`@S`), decodes the file as GPUI
 /// always does, and shrinks a still picture bigger than needed before it is cached; the full-size
@@ -78,8 +79,8 @@ pub struct SizeHint {
 const SHRINK_MARGIN: f32 = 1.25;
 
 /// The most pixels a sized picture keeps: 8 MiB decoded, a quarter of the small cache, so one
-/// picture can never push the cache over its budget and evict what is on screen. Only a banner at
-/// scale 3 or more comes near it; it then draws a little scaled up.
+/// picture can never push the cache over its budget and evict what is on screen. Banners (never
+/// cropped) reach it at scale 2 unless they are wide; such a banner then draws a little scaled up.
 const MAX_SIZED_PIXELS: f32 = (2 * 1024 * 1024) as f32;
 
 /// What to do to a decoded picture: keep the `crop` (x, y, width, height), then resize it to
@@ -94,7 +95,7 @@ impl SizeHint {
     /// Avatars everywhere, drawn in squares: `Avatar` tops out at `AVATAR_XL` (64), the community
     /// settings picture is 88. One size for all of them, so a person's avatar is one entry
     /// whatever draws it.
-    pub const AVATAR: Self = Self::cover(88, 88, 1);
+    pub const AVATAR: Self = Self::cover(88, 88, Some(1));
     /// Custom emoji: in text and reactions (about a line high) and the picker (24 at most).
     pub const EMOJI: Self = Self::contain(48, 48);
     /// An attachment in the list: fitted inside `IMAGE_MAX`.
@@ -103,8 +104,11 @@ impl SizeHint {
         semaphore_design::chat::IMAGE_MAX.height as u32,
     );
     /// A profile or community banner, cropped to fill: at most the profile page's 900 px column
-    /// and 200 tall; never narrower than 2:1 (the narrowest, a phone's profile card, is about 3:1).
-    pub const BANNER: Self = Self::cover(900, 200, 2);
+    /// and 200 tall. Not cropped: its box's shape depends on the column it is in (a page squeezed
+    /// by docked panels can be narrower than any fixed ratio), so the whole picture is kept and
+    /// [`MAX_SIZED_PIXELS`] bounds it; a square or tall banner on the page at scale 2 then draws a
+    /// little scaled up.
+    pub const BANNER: Self = Self::cover(900, 200, None);
 
     pub const fn contain(width: u32, height: u32) -> Self {
         Self {
@@ -114,7 +118,7 @@ impl SizeHint {
         }
     }
 
-    pub const fn cover(width: u32, height: u32, min_aspect: u32) -> Self {
+    pub const fn cover(width: u32, height: u32, min_aspect: Option<u32>) -> Self {
         Self {
             width,
             height,
@@ -129,7 +133,10 @@ impl SizeHint {
             Resource::Embedded(path) if split_hint(&path).is_none() => {
                 let fit = match self.fit {
                     Fit::Contain => String::new(),
-                    Fit::Cover { min_aspect } => format!("c{min_aspect}"),
+                    Fit::Cover { min_aspect: None } => "c".to_owned(),
+                    Fit::Cover {
+                        min_aspect: Some(min_aspect),
+                    } => format!("c{min_aspect}"),
                 };
                 Resource::Embedded(format!("{path}#{}x{}{fit}", self.width, self.height).into())
             }
@@ -139,14 +146,16 @@ impl SizeHint {
 
     /// What to do to a `width` x `height` picture for this box at `scale`: `None` to keep it as it
     /// is. Never upscaled, and never below its drawn size (rounded up, plus the margin) unless
-    /// it would pass [`MAX_SIZED_PIXELS`]. Contained, it fits inside the box; covering, the rows
-    /// no box shows are cropped and the rest covers the box.
+    /// it would pass [`MAX_SIZED_PIXELS`]. Contained, it fits inside the box; covering, it covers
+    /// the box, after the rows no box shows are cropped when the hint has a `min_aspect`.
     pub fn plan(self, width: u32, height: u32, scale: f32) -> Option<Shrink> {
         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0. {
             return None;
         }
         let crop = match self.fit {
-            Fit::Cover { min_aspect } if min_aspect > 0 => {
+            Fit::Cover {
+                min_aspect: Some(min_aspect),
+            } if min_aspect > 0 => {
                 let tallest = width.div_ceil(min_aspect);
                 if height > tallest {
                     (0, (height - tallest) / 2, width, tallest)
@@ -198,7 +207,11 @@ fn split_hint(path: &str) -> Option<(&str, SizeHint, Option<f32>)> {
         Some((height, min_aspect)) => (
             height,
             Fit::Cover {
-                min_aspect: number(min_aspect)?,
+                min_aspect: if min_aspect.is_empty() {
+                    None
+                } else {
+                    Some(number(min_aspect)?)
+                },
             },
         ),
         None => (rest, Fit::Contain),
@@ -797,7 +810,7 @@ mod tests {
             MediaRef::Resource(embedded("x"))
                 .sized(SizeHint::BANNER)
                 .resource(),
-            Some(embedded("x#900x200c2"))
+            Some(embedded("x#900x200c"))
         );
     }
 
@@ -826,7 +839,11 @@ mod tests {
         );
         assert_eq!(
             split_hint("a#12x34c3@2"),
-            Some(("a", SizeHint::cover(12, 34, 3), Some(2.)))
+            Some(("a", SizeHint::cover(12, 34, Some(3)), Some(2.)))
+        );
+        assert_eq!(
+            split_hint("a#12x34c"),
+            Some(("a", SizeHint::cover(12, 34, None), None))
         );
         assert_eq!(split_hint("a#b#5x6").map(|(base, ..)| base), Some("a#b"));
         for path in [
@@ -839,7 +856,7 @@ mod tests {
             "a#+5x5",
             "a#5x-1",
             "a#5x5x5",
-            "a#5x5c",
+            "a#5x5cc",
             "a#5x5c0",
             "a#5x5@",
             "a#5x5@0",
@@ -886,33 +903,27 @@ mod tests {
             SizeHint::AVATAR.plan(1000, 3000, 1.),
             plan((0, 1000, 1000, 1000), (110, 110))
         );
-        // A phone photo as a banner: cropped to 2:1, then covering 900 x 200 x 2.5 = 2250 x 500
-        // would be 2250 x 1125, over the pixel cap, so about 2048 x 1024 (still over the 1800 px
-        // the page draws).
-        let photo = SizeHint::BANNER.plan(3024, 4032, 2.).unwrap();
-        assert_eq!(photo.crop, (0, 1260, 3024, 1512));
-        let (w, h) = photo.size;
-        assert!(
-            (2040..=2050).contains(&w) && (1020..=1025).contains(&h),
-            "{w}x{h}"
-        );
-        // A square banner is cropped, not shrunk: 2000 is under 2250.
+        // Banners are never cropped (their box can be any shape): covering 900 x 200 x 2.5 at
+        // scale 2 a phone photo would be 2250 x 3000, so the pixel cap shrinks it, whole.
+        for (width, height) in [(3024, 4032), (2000, 2000), (2000, 8000), (3000, 9000)] {
+            let banner = SizeHint::BANNER.plan(width, height, 2.).unwrap();
+            assert_eq!(banner.crop, (0, 0, width, height), "{width}x{height}");
+            let (w, h) = banner.size;
+            assert!(
+                (w as f32) * (h as f32) <= MAX_SIZED_PIXELS * 1.01,
+                "{width}x{height} -> {w}x{h}"
+            );
+            let (shape, kept) = (width as f32 / height as f32, w as f32 / h as f32);
+            assert!(
+                (kept / shape - 1.).abs() < 0.01,
+                "{width}x{height} -> {w}x{h}"
+            );
+        }
+        // A wide one under the cap covers the box: 2250 x 500, rounded up.
         assert_eq!(
-            SizeHint::BANNER.plan(2000, 2000, 2.),
-            plan((0, 500, 2000, 1000), (2000, 1000))
+            SizeHint::BANNER.plan(4500, 1500, 2.),
+            plan((0, 0, 4500, 1500), (2250, 750))
         );
-        // A 2000 x 8000 strip, kept whole before (61 MiB), is 8 MB at most now.
-        assert_eq!(
-            SizeHint::BANNER.plan(2000, 8000, 2.),
-            plan((0, 3500, 2000, 1000), (2000, 1000))
-        );
-        let tall = SizeHint::BANNER.plan(3000, 9000, 4.).unwrap();
-        let (w, h) = tall.size;
-        assert!(
-            (w as f32) * (h as f32) <= MAX_SIZED_PIXELS * 1.01,
-            "{w}x{h}"
-        );
-        assert_eq!(w / h, 2, "keeps the crop's shape");
     }
 
     #[test]
