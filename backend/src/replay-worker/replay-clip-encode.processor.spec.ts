@@ -81,8 +81,9 @@ describe('ReplayClipEncodeProcessor', () => {
       settings: settings(),
       ffmpegVersion: '8.1.4',
     });
+    // the configured encoder, with the fallback flagged
     await expect(processor.process(job(dir))).resolves.toMatchObject({
-      encoder: 'libx264',
+      encoder: 'h264_nvenc',
       fallback: true,
     });
     expect(encoderOf(0)).toBe('h264_nvenc');
@@ -101,7 +102,10 @@ describe('ReplayClipEncodeProcessor', () => {
         settings: s,
         ffmpegVersion: '8.1.4',
       });
-      await expect(processor.process(job(dir))).rejects.toThrow('broken');
+      // the message names the configured encoder, for the API's metric
+      await expect(processor.process(job(dir))).rejects.toThrow(
+        `${s.encoder} encode failed: ffmpeg exited with 1: broken`,
+      );
       expect(run).toHaveBeenCalledTimes(1);
       // no partial output left behind
       await expect(fs.stat(join(dir, 'clip.mp4'))).rejects.toThrow();

@@ -22,8 +22,7 @@ import {
   type ReplayEncoderSettings,
 } from '../livekit/replay-recording.config';
 import { describeEncoder, prepareEncoder } from './encoder-check';
-
-const DEFAULT_SAMPLE = '/app/replay-bench/sample.webm';
+import { DEFAULT_SAMPLE, streams } from './bench-sample';
 
 export interface BenchOptions {
   encoder?: string;
@@ -65,40 +64,6 @@ export function parseBenchArgs(
     } else throw new Error(`unknown option ${arg}`);
   }
   return options;
-}
-
-interface Stream {
-  codec_type?: string;
-  width?: number;
-  height?: number;
-  start_time?: string;
-  duration?: string;
-}
-
-async function streams(path: string): Promise<{
-  streams: Stream[];
-  duration: number;
-}> {
-  const json = await runFfmpeg(
-    [
-      '-v',
-      'error',
-      '-show_entries',
-      'stream=codec_type,width,height,start_time,duration:format=duration',
-      '-of',
-      'json',
-      path,
-    ],
-    { timeoutMs: 30_000, binary: 'ffprobe' },
-  );
-  const parsed = JSON.parse(json) as {
-    streams?: Stream[];
-    format?: { duration?: string };
-  };
-  return {
-    streams: parsed.streams ?? [],
-    duration: Number(parsed.format?.duration ?? 0),
-  };
 }
 
 /** SSIM (All) of the clip against the sample, scaled the way the clip was. */

@@ -110,11 +110,16 @@ jobs:
   # outputs are empty and they run: a broken filter builds and scans rather
   # than skipping, which would count as passing. `!cancelled()` lets them
   # start after a skipped or failed `changes`.
+  #
+  # The backend waits for the replay worker image and runs only if it was
+  # scanned, checked and pushed: the chart runs the worker image at the
+  # backend's tag, so a release must never publish the backend's tag without
+  # the worker's (a worker tag without its backend is harmless).
   build-backend:
     name: Build Backend Image
     runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    needs: [changes, build-replay-worker]
+    if: ${{ !cancelled() && needs.build-replay-worker.result == 'success' && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
     # packages: write is only used by the GHCR push (non-PR runs; job-level
     # permissions can't vary by event). No step creates GitHub attestations
     # or uses OIDC, so attestations/id-token are not requested.
@@ -315,8 +320,10 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore
 
-      # No GPU here: every encoder and driver is present, a real libx264 clip
-      # encode works read-only, and the hardware encoders fail with a reason
+      # No GPU here: every encoder and driver is present, the GPL sources and
+      # the bundled npm licenses ship, a libx264 clip encode works read-only,
+      # the hardware encoders fail with a reason, and a worker takes one clip
+      # job through a Redis container (sharing its network namespace)
       - name: Check the replay worker image
         run: scripts/replay-worker-image-check.sh scan-target-replay-worker:latest
 

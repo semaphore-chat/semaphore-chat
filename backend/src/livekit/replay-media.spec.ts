@@ -6,10 +6,16 @@ import {
   concatList,
   continues,
   encoderArgs,
+  ENCODER_TIERS,
+  encodeFailureMessage,
+  failedEncoder,
   silenceArgs,
   snapshotArgs,
 } from './replay-media';
-import type { ReplayEncoderSettings } from './replay-recording.config';
+import type {
+  EncoderTier,
+  ReplayEncoderSettings,
+} from './replay-recording.config';
 
 const x264: ReplayEncoderSettings = {
   encoder: 'libx264',
@@ -234,7 +240,7 @@ describe('encoderArgs and clipEncodeArgs', () => {
     const cqp = encoderArgs({
       ...x264,
       encoder: 'h264_vaapi',
-      vaapiRateControl: 'CQP',
+      tier: 'cqp',
     });
     expect(cqp.video.join(' ')).toContain('-rc_mode CQP -qp 25');
     const qsv = encoderArgs({
@@ -252,6 +258,47 @@ describe('encoderArgs and clipEncodeArgs', () => {
     ]);
     expect(qsv.filter).toBe('format=nv12');
     expect(qsv.video.join(' ')).toContain('-c:v h264_qsv -global_quality 25');
+    const qsvCqp = encoderArgs({ ...x264, encoder: 'h264_qsv', tier: 'cqp' });
+    expect(qsvCqp.video.join(' ')).toBe(
+      '-c:v h264_qsv -q:v 25 -profile:v high',
+    );
+  });
+
+  it('drops what older NVENC generations lack, tier by tier', () => {
+    const nvenc = (tier?: EncoderTier) =>
+      encoderArgs({ ...x264, encoder: 'h264_nvenc', tier }).video.join(' ');
+    const common =
+      '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 25 -b:v 0 -spatial-aq 1';
+    expect(nvenc()).toBe(nvenc('full'));
+    expect(nvenc('full')).toBe(
+      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 3 -b_ref_mode middle -profile:v high`,
+    );
+    expect(nvenc('no-bref')).toBe(
+      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 3 -profile:v high`,
+    );
+    expect(nvenc('no-bframes')).toBe(
+      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 0 -profile:v high`,
+    );
+    expect(nvenc('no-temporal-aq')).toBe(
+      `${common} -rc-lookahead 20 -bf 0 -profile:v high`,
+    );
+    expect(ENCODER_TIERS.h264_nvenc).toEqual([
+      'full',
+      'no-bref',
+      'no-bframes',
+      'no-temporal-aq',
+    ]);
+  });
+
+  it('names the configured encoder in a failure message, and reads it back', () => {
+    const message = encodeFailureMessage('h264_qsv', 'ffmpeg exited with 1');
+    expect(message).toBe('h264_qsv encode failed: ffmpeg exited with 1');
+    expect(failedEncoder(message)).toBe('h264_qsv');
+    expect(failedEncoder('job stalled more than allowable limit')).toBe(
+      undefined,
+    );
+    expect(failedEncoder('rm -rf encode failed: x')).toBe(undefined);
+    expect(failedEncoder(undefined)).toBe(undefined);
   });
 
   it('limits the clip size to what the encoder can do', () => {

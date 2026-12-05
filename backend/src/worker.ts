@@ -31,6 +31,9 @@ async function bootstrap(): Promise<void> {
   logger.log(
     `Replay worker encoding clips with ${describeEncoder(result.prepared)}`,
   );
+  for (const skipped of result.prepared.skippedTiers ?? []) {
+    logger.warn(`Encoder tier not available, skipped: ${skipped}`);
+  }
 }
 
 bootstrap().catch((error: unknown) => {

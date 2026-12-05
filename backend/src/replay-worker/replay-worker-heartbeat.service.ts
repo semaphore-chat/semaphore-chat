@@ -20,7 +20,7 @@ const BEAT_TTL_SECONDS = 30;
 /**
  * The replay worker's heartbeat (`replay:worker:<host>-<pid>`, TTL 30 s):
  * the API refuses clips (503) while no worker has one. Its value says what
- * the worker encodes with (`{at, encoder, device, ffmpeg}`), for the API's
+ * the worker encodes with (`{at, encoder, device, tier, ffmpeg}`), for the API's
  * semaphore_replay_workers metric. BullMQ's own worker
  * count reads CLIENT LIST, which managed Redis services often refuse.
  */
@@ -56,6 +56,7 @@ export class ReplayWorkerHeartbeatService
           at: Date.now(),
           encoder: this.encoder.settings.encoder,
           device: this.encoder.settings.device || undefined,
+          tier: this.encoder.settings.tier,
           ffmpeg: this.encoder.ffmpegVersion,
         }),
         'EX',

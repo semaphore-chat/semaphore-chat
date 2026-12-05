@@ -19,7 +19,12 @@
  * are off by the sender's clock offset). Segments are played back to back:
  * the gap collapses, and each chunk stays in sync by itself.
  */
-import type { ReplayEncoderSettings } from './replay-recording.config';
+import {
+  REPLAY_ENCODERS,
+  type EncoderTier,
+  type ReplayEncoder,
+  type ReplayEncoderSettings,
+} from './replay-recording.config';
 
 /** One finished chunk, as reported by the recorder. */
 export interface PlanChunk {
@@ -242,6 +247,33 @@ export function snapshotArgs(
  * (hardware encoders spend more bits for the same quality). NVENC preset p4
  * matched p5's SSIM and size there and encoded about 1.65x faster.
  */
+/**
+ * A failed encode job's message: it names the worker's configured encoder, so
+ * the API (which sees only the message) can label the failure metric.
+ */
+export function encodeFailureMessage(
+  encoder: ReplayEncoder,
+  message: string,
+): string {
+  return `${encoder} encode failed: ${message}`;
+}
+
+/** The configured encoder an encode failure message names, if any. */
+export function failedEncoder(
+  reason: string | undefined,
+): ReplayEncoder | undefined {
+  const name = /^(\S+) encode failed: /.exec(reason ?? '')?.[1];
+  return REPLAY_ENCODERS.find((encoder) => encoder === name);
+}
+
+/** The hardware encoders' settings tiers, best first (see EncoderTier). */
+export const ENCODER_TIERS: Record<ReplayEncoder, readonly EncoderTier[]> = {
+  libx264: [],
+  h264_nvenc: ['full', 'no-bref', 'no-bframes', 'no-temporal-aq'],
+  h264_vaapi: ['icq', 'cqp'],
+  h264_qsv: ['icq', 'cqp'],
+};
+
 export function encoderArgs(settings: ReplayEncoderSettings): {
   global: string[];
   video: string[];
@@ -249,7 +281,10 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
 } {
   const q = String(settings.hwQuality);
   switch (settings.encoder) {
-    case 'h264_nvenc':
+    case 'h264_nvenc': {
+      // Each tier drops what an older NVENC lacks (ffmpeg refuses to open
+      // the encoder when a requested feature is missing)
+      const tier = settings.tier ?? 'full';
       return {
         global: [],
         filter: 'format=yuv420p',
@@ -268,18 +303,17 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
           '0',
           '-spatial-aq',
           '1',
-          '-temporal-aq',
-          '1',
+          ...(tier === 'no-temporal-aq' ? [] : ['-temporal-aq', '1']),
           '-rc-lookahead',
           '20',
           '-bf',
-          '3',
-          '-b_ref_mode',
-          'middle',
+          tier === 'full' || tier === 'no-bref' ? '3' : '0',
+          ...(tier === 'full' ? ['-b_ref_mode', 'middle'] : []),
           '-profile:v',
           'high',
         ],
       };
+    }
     case 'h264_vaapi':
       return {
         global: ['-vaapi_device', settings.device],
@@ -287,7 +321,7 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
         video: [
           '-c:v',
           'h264_vaapi',
-          ...(settings.vaapiRateControl === 'CQP'
+          ...(settings.tier === 'cqp'
             ? ['-rc_mode', 'CQP', '-qp', q]
             : ['-rc_mode', 'ICQ', '-global_quality', q]),
           '-profile:v',
@@ -307,7 +341,14 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
           'qs',
         ],
         filter: 'format=nv12',
-        video: ['-c:v', 'h264_qsv', '-global_quality', q, '-profile:v', 'high'],
+        video: [
+          '-c:v',
+          'h264_qsv',
+          // -q:v selects constant QP; -global_quality alone selects ICQ
+          ...(settings.tier === 'cqp' ? ['-q:v', q] : ['-global_quality', q]),
+          '-profile:v',
+          'high',
+        ],
       };
     case 'libx264':
     default:

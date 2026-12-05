@@ -1,5 +1,5 @@
 import type { ReplayEncoderSettings } from '../livekit/replay-recording.config';
-import { encoderTestArgs } from '../livekit/replay-media';
+import { ENCODER_TIERS, encoderTestArgs } from '../livekit/replay-media';
 import { findRenderNode } from './render-node';
 
 type RunFfmpeg = (
@@ -8,10 +8,12 @@ type RunFfmpeg = (
 ) => Promise<string>;
 
 export interface PreparedEncoder {
-  /** The settings to encode with: the render node and rate control resolved */
+  /** The settings to encode with: the render node and tier resolved */
   settings: ReplayEncoderSettings;
   /** e.g. "8.1.4" */
   ffmpegVersion: string;
+  /** Better tiers the test encode failed on, and why ("full: …") */
+  skippedTiers?: string[];
 }
 
 /** ffmpeg's noise around a failed encode: not the reason */
@@ -49,8 +51,10 @@ function hint(settings: ReplayEncoderSettings): string {
  * Checks at worker start that the clip encoder works, and resolves what it
  * needs: this ffmpeg has the encoder; VAAPI/QSV have a render node (found
  * under /dev/dri unless REPLAY_ENCODER_DEVICE names one); and a one-frame
- * test encode with the final arguments succeeds (VAAPI: with ICQ, else
- * constant QP). Returns the settings to use, or why the encoder can't work:
+ * test encode with the final arguments succeeds, trying the encoder's tiers
+ * best first (ENCODER_TIERS: NVENC drops the features older GPUs lack;
+ * VAAPI/QSV fall back from ICQ to constant QP) and keeping the first that
+ * works. Returns the settings to use, or why the encoder can't work:
  * a worker that can't encode must not start, or it would heartbeat, take
  * clip jobs and fail every one.
  */
@@ -88,26 +92,35 @@ export async function prepareEncoder(
     settings.device = node;
   }
   const where = needsNode ? ` on ${settings.device}` : '';
-  const attempts: ReplayEncoderSettings[] =
-    encoder === 'h264_vaapi'
-      ? [
-          { ...settings, vaapiRateControl: 'ICQ' },
-          { ...settings, vaapiRateControl: 'CQP' },
-        ]
-      : [settings];
-  let reason = '';
+  const tiers = ENCODER_TIERS[encoder];
+  const attempts: ReplayEncoderSettings[] = tiers.length
+    ? tiers.map((tier) => ({ ...settings, tier }))
+    : [settings];
+  const failures: { tier?: string; reason: string }[] = [];
+  const skippedTiers = () =>
+    failures.map(({ tier, reason }) => (tier ? `${tier}: ${reason}` : reason));
   for (const attempt of attempts) {
     try {
       await run(encoderTestArgs(attempt), { timeoutMs: 30_000 });
-      return { ok: true, prepared: { settings: attempt, ffmpegVersion } };
+      return {
+        ok: true,
+        prepared: {
+          settings: attempt,
+          ffmpegVersion,
+          ...(failures.length ? { skippedTiers: skippedTiers() } : {}),
+        },
+      };
     } catch (error) {
-      reason ||= ffmpegReason(error);
+      failures.push({ tier: attempt.tier, reason: ffmpegReason(error) });
     }
   }
+  // One reason when every tier failed the same way (e.g. no GPU at all)
+  const reasons = new Set(failures.map(({ reason }) => reason));
+  const why = reasons.size === 1 ? [...reasons][0] : skippedTiers().join('; ');
   return {
     ok: false,
     problem:
-      `REPLAY_ENCODER=${encoder}: a test encode${where} failed: ${reason}. ${hint(settings)}`.trim(),
+      `REPLAY_ENCODER=${encoder}: a test encode${where} failed: ${why}. ${hint(settings)}`.trim(),
   };
 }
 
@@ -116,7 +129,7 @@ export function describeEncoder(prepared: PreparedEncoder): string {
   const { settings } = prepared;
   const parts: string[] = [settings.encoder];
   if (settings.device) parts.push(`on ${settings.device}`);
-  if (settings.vaapiRateControl) parts.push(`(${settings.vaapiRateControl})`);
+  if (settings.tier) parts.push(`(tier ${settings.tier})`);
   if (settings.encoder === 'libx264') {
     parts.push(`(preset ${settings.x264Preset}, crf ${settings.x264Crf})`);
   } else {

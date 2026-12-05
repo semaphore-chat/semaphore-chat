@@ -158,12 +158,20 @@ While no worker is running, clip requests fail with 503. See
 #### Hardware clip encoding
 
 Set `replay.encoder` and give the worker pod the GPU; the image has the rest.
-The worker finds the render node for QSV/VAAPI, encodes one test frame at
-start and exits with the reason if that fails, and logs what it encodes with
-(`Replay worker encoding clips with h264_nvenc (quality 25, libx264 fallback
-on), ffmpeg 8.1.4`). With `metrics.enabled`, the backend exports
+The worker finds the render node for QSV/VAAPI and test-encodes one frame at
+start, trying the encoder's settings tiers best first and keeping the first
+that works: NVENC `full` (B-frames as references and temporal AQ, which
+NVIDIA's Turing generation and newer have), then `no-bref`, `no-bframes` and
+`no-temporal-aq` for older GPUs; VAAPI and QSV `icq`, then `cqp` (constant
+QP) where the driver has no ICQ. It exits with the reason if no tier works,
+and logs what it encodes with (`Replay worker encoding clips with h264_nvenc
+(tier full) (quality 25, libx264 fallback on), ffmpeg 8.1.4`, plus a warning
+per tier it skipped). The heartbeat carries the encoder, tier, device and
+FFmpeg version. With `metrics.enabled`, the backend exports
 `semaphore_replay_workers{encoder}` and
-`semaphore_replay_clip_encodes_total{encoder,result,fallback}`.
+`semaphore_replay_clip_encodes_total{encoder,result,fallback}` (by the
+worker's configured encoder, failures included; `fallback="true"` when
+libx264 made the clip).
 
 - **An NVIDIA GPU** (`h264_nvenc`): the NVIDIA device plugin's
   `nvidia.com/gpu` resource, or `runtimeClassName: nvidia`. The image sets
@@ -187,9 +195,10 @@ on), ffmpeg 8.1.4`). With `metrics.enabled`, the backend exports
   USER nestjs
   ```
 
-Verified on hardware: NVENC. QSV and VAAPI are built and checked in CI
+Verified on hardware: NVENC at tier `full`. The lower NVENC tiers (for GPUs
+before Turing), QSV and VAAPI are built, unit-tested and checked in CI
 without a GPU (the encoders, drivers and libraries are present), but not yet
-verified on an Intel or AMD GPU.
+verified on such a GPU.
 
 To check a GPU and compare quality, run the encoder benchmark in the image:
 it encodes a bundled 15-second 3440x1440 screen-share sample with the
@@ -205,6 +214,17 @@ kubectl run replay-bench --rm -i --restart=Never \
   --image=ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version> \
   --overrides='{"spec":{"containers":[{"name":"replay-bench","image":"ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version>","command":["node","dist/src/encode-bench.js","--encoder","h264_qsv","--compare"],"resources":{"limits":{"gpu.intel.com/i915":"1"}}}],"securityContext":{"supplementalGroups":[<render gid>]}}}'
 ```
+
+To check a running worker end to end, queue one clip job through its Redis:
+`node dist/src/queue-check.js` (in the worker image, with the worker's
+`REDIS_*` settings) encodes 10 seconds of the bundled sample and prints the
+result, e.g. `{"outputPath":"/tmp/queue-check-….mp4","encoder":"h264_nvenc","fallback":false,…}`.
+The clip lands in the worker's `/tmp`.
+
+The image ships the corresponding source of its GPL parts in
+`/usr/share/doc/ffmpeg/source/` (FFmpeg with its signature, nv-codec-headers,
+Debian's x264 source package) and the license texts of the npm packages
+bundled into the worker in `/usr/share/licenses/semaphore-replay-worker/`.
 
 ### Secrets Configuration
 

@@ -5,6 +5,7 @@ import { REDIS_CLIENT } from '@/redis/redis.constants';
 import type { ReplayClipEncodeResult } from '@/jobs/jobs.types';
 import { getErrorMessage } from '@/common/utils/error.utils';
 import { REPLAY_WORKER_KEY_PREFIX } from './replay-recording.config';
+import { failedEncoder } from './replay-media';
 
 export const REPLAY_WORKERS_METRIC = 'semaphore_replay_workers';
 export const REPLAY_CLIP_ENCODES_METRIC = 'semaphore_replay_clip_encodes_total';
@@ -15,8 +16,10 @@ export const REPLAY_CLIP_ENCODES_METRIC = 'semaphore_replay_clip_encodes_total';
  * - semaphore_replay_workers{encoder}: live workers (heartbeat keys) by the
  *   encoder they checked at start.
  * - semaphore_replay_clip_encodes_total{encoder,result,fallback}: finished
- *   clip encodes (result ok|failed; fallback "true" when the hardware encoder
- *   failed and libx264 made the clip).
+ *   clip encodes by the worker's configured encoder (result ok|failed;
+ *   fallback "true" when the hardware encoder failed and libx264 made the
+ *   clip). A failure the worker didn't report (a crashed worker's stalled
+ *   job) is encoder "unknown".
  */
 @Injectable()
 export class ReplayWorkerMetricsService {
@@ -29,7 +32,7 @@ export class ReplayWorkerMetricsService {
         Counter<'encoder' | 'result' | 'fallback'> | undefined) ??
       new Counter({
         name: REPLAY_CLIP_ENCODES_METRIC,
-        help: 'Finished replay clip encodes, by encoder, result (ok|failed) and whether libx264 stood in for a failed hardware encode.',
+        help: "Finished replay clip encodes, by the worker's configured encoder, result (ok|failed) and whether libx264 stood in for a failed hardware encode.",
         labelNames: ['encoder', 'result', 'fallback'],
       });
     if (!register.getSingleMetric(REPLAY_WORKERS_METRIC)) {
@@ -48,10 +51,16 @@ export class ReplayWorkerMetricsService {
     }
   }
 
-  /** Counts a finished encode: its result, or undefined when it failed. */
-  recordEncode(result: ReplayClipEncodeResult | undefined): void {
+  /**
+   * Counts a finished encode: its result, or undefined and the failure
+   * message when it failed.
+   */
+  recordEncode(
+    result: ReplayClipEncodeResult | undefined,
+    failure?: string,
+  ): void {
     this.encodes.inc({
-      encoder: result?.encoder ?? 'unknown',
+      encoder: result?.encoder ?? failedEncoder(failure) ?? 'unknown',
       result: result ? 'ok' : 'failed',
       fallback: String(result?.fallback ?? false),
     });

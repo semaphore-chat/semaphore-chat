@@ -95,7 +95,118 @@ describe('prepareEncoder', () => {
     );
     expect(testArgs(run, 2)).toContain('-rc_mode ICQ -global_quality 23');
     expect(testArgs(run, 3)).toContain('-rc_mode CQP -qp 23');
-    expect(result.ok && result.prepared.settings.vaapiRateControl).toBe('CQP');
+    expect(result.ok && result.prepared.settings.tier).toBe('cqp');
+    expect(result.ok && result.prepared.skippedTiers).toEqual([
+      'icq: rc mode not supported',
+    ]);
+  });
+
+  it('falls back to constant QP when QSV has no ICQ', async () => {
+    const run = ffmpeg(
+      new Error(
+        'ffmpeg exited with 1: Selected ratecontrol mode is unsupported',
+      ),
+      null,
+    );
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_qsv', device: '/dev/dri/renderD128' }),
+      run,
+    );
+    expect(testArgs(run, 2)).toContain('-c:v h264_qsv -global_quality 23');
+    expect(testArgs(run, 3)).toContain('-c:v h264_qsv -q:v 23');
+    expect(result.ok && result.prepared.settings.tier).toBe('cqp');
+  });
+
+  it('uses the full NVENC settings where the GPU has every feature', async () => {
+    const run = ffmpeg(null);
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_nvenc' }),
+      run,
+    );
+    expect(result.ok && result.prepared.settings.tier).toBe('full');
+    expect(result.ok && result.prepared.skippedTiers).toBeUndefined();
+    expect(testArgs(run, 2)).toContain('-bf 3 -b_ref_mode middle');
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['no-bref', 1, ['B frames as references are not supported']],
+    [
+      'no-bframes',
+      2,
+      ['B frames as references are not supported', 'Max B-frames 3 exceed 0'],
+    ],
+    [
+      'no-temporal-aq',
+      3,
+      [
+        'B frames as references are not supported',
+        'Max B-frames 3 exceed 0',
+        'Temporal AQ not supported',
+      ],
+    ],
+  ])(
+    'steps NVENC down to %s on an older GPU',
+    async (tier, failed, reasons: string[]) => {
+      const run = ffmpeg(
+        ...reasons.map(
+          (reason) => new Error(`ffmpeg exited with 1: ${reason}`),
+        ),
+        null,
+      );
+      const result = await prepareEncoder(
+        settings({ encoder: 'h264_nvenc' }),
+        run,
+      );
+      expect(result.ok && result.prepared.settings.tier).toBe(tier);
+      const tiers = ['full', 'no-bref', 'no-bframes', 'no-temporal-aq'];
+      expect(result.ok && result.prepared.skippedTiers).toEqual(
+        reasons.map((reason, i) => `${tiers[i]}: ${reason}`),
+      );
+      // the tier that worked is the last test encode
+      expect(run).toHaveBeenCalledTimes(3 + failed);
+      expect(testArgs(run, 2 + failed)).toContain(
+        tier === 'no-temporal-aq' ? '-spatial-aq 1 -rc-lookahead 20 -bf 0' : '',
+      );
+    },
+  );
+
+  it('gives one reason when every NVENC tier fails the same way', async () => {
+    const noGpu = () =>
+      new Error('ffmpeg exited with 1: Cannot load libnvidia-encode.so.1');
+    const run = ffmpeg(noGpu(), noGpu(), noGpu(), noGpu());
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_nvenc' }),
+      run,
+    );
+    expect(!result.ok && result.problem).toMatch(
+      /^REPLAY_ENCODER=h264_nvenc: a test encode failed: Cannot load libnvidia-encode\.so\.1\. NVENC needs/,
+    );
+    expect(run).toHaveBeenCalledTimes(6);
+  });
+
+  it('lists each tier when they fail differently', async () => {
+    const run = ffmpeg(
+      new Error(
+        'ffmpeg exited with 1: B frames as references are not supported',
+      ),
+      new Error(
+        'ffmpeg exited with 1: OpenEncodeSessionEx failed: out of memory',
+      ),
+      new Error(
+        'ffmpeg exited with 1: OpenEncodeSessionEx failed: out of memory',
+      ),
+      new Error(
+        'ffmpeg exited with 1: OpenEncodeSessionEx failed: out of memory',
+      ),
+    );
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_nvenc' }),
+      run,
+    );
+    expect(!result.ok && result.problem).toContain(
+      'failed: full: B frames as references are not supported; no-bref: OpenEncodeSessionEx failed: out of memory;',
+    );
   });
 
   it('fails without a render node', async () => {
@@ -128,7 +239,7 @@ describe('prepareEncoder', () => {
   });
 
   it('names the reason, not the noise, when the test encode fails', async () => {
-    const run = ffmpeg(
+    const noCuda = () =>
       new Error(
         [
           'ffmpeg exited with 255: [h264_nvenc @ 0x1] Cannot load libcuda.so.1',
@@ -137,8 +248,9 @@ describe('prepareEncoder', () => {
           '[vost#0:0/h264_nvenc @ 0x2] Terminating thread with return code -22 (Invalid argument)',
           '[out#0/null @ 0x3] Nothing was written into output file, because at least one of its streams received no packets.',
         ].join('\n'),
-      ),
-    );
+      );
+    // every NVENC tier fails the same way
+    const run = ffmpeg(noCuda(), noCuda(), noCuda(), noCuda());
     const result = await prepareEncoder(
       settings({ encoder: 'h264_nvenc' }),
       run,
@@ -181,12 +293,12 @@ describe('describeEncoder', () => {
         settings: settings({
           encoder: 'h264_vaapi',
           device: '/dev/dri/renderD128',
-          vaapiRateControl: 'ICQ',
+          tier: 'icq',
         }),
         ffmpegVersion: '8.1.4',
       }),
     ).toBe(
-      'h264_vaapi on /dev/dri/renderD128 (ICQ) (quality 23, libx264 fallback on), ffmpeg 8.1.4',
+      'h264_vaapi on /dev/dri/renderD128 (tier icq) (quality 23, libx264 fallback on), ffmpeg 8.1.4',
     );
   });
 });

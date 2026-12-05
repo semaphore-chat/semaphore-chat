@@ -49,6 +49,6 @@ jobs:
           fi
           gh issue create --title "$title" --body "FFmpeg $latest is out (the replay worker image pins $current, \`FFMPEG_VERSION\` in \`backend/Dockerfile.prod\`).
 
-          To bump: download \`https://ffmpeg.org/releases/ffmpeg-$latest.tar.xz\` and its \`.asc\`, check the signature against https://ffmpeg.org/ffmpeg-devel.asc, then set \`FFMPEG_VERSION=$latest\` and \`FFMPEG_SHA256\` to its sha256sum. The image check in docker-publish runs on the PR.
+          To bump: set \`FFMPEG_VERSION=$latest\` and \`FFMPEG_SHA256\` to the sha256sum of \`https://ffmpeg.org/releases/ffmpeg-$latest.tar.xz\`. The build checks the tarball's \`.asc\` signature against the checked-in release key (\`backend/docker/ffmpeg-release-key.asc\`, pinned by fingerprint FCF986EA15E6E293A5644F10B4322F04D67658D8 in \`FFMPEG_KEY_FINGERPRINT\`), so don't replace that key without checking a new one out of band. The image check in docker-publish runs on the PR.
 
           Release notes: https://ffmpeg.org/download.html#releases"

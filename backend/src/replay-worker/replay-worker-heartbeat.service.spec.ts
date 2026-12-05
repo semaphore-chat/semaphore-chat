@@ -17,6 +17,7 @@ describe('ReplayWorkerHeartbeatService', () => {
         x264Crf: 18,
         hwQuality: 23,
         fallback: true,
+        tier: 'cqp',
       },
       ffmpegVersion: '8.1.4',
     });
@@ -31,6 +32,7 @@ describe('ReplayWorkerHeartbeatService', () => {
       at: expect.any(Number),
       encoder: 'h264_qsv',
       device: '/dev/dri/renderD128',
+      tier: 'cqp',
       ffmpeg: '8.1.4',
     });
     jest.advanceTimersByTime(20_000);

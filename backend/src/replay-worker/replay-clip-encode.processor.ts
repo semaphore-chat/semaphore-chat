@@ -7,7 +7,7 @@ import {
   ReplayClipEncodeJobData,
   ReplayClipEncodeResult,
 } from '@/jobs/jobs.types';
-import { clipEncodeArgs } from '@/livekit/replay-media';
+import { clipEncodeArgs, encodeFailureMessage } from '@/livekit/replay-media';
 import { runFfmpeg } from '@/livekit/ffmpeg-exec';
 import type { ReplayEncoderSettings } from '@/livekit/replay-recording.config';
 import { getErrorMessage } from '@/common/utils/error.utils';
@@ -69,14 +69,19 @@ export class ReplayClipEncodeProcessor extends WorkerHost {
       }
     } catch (error) {
       await fs.rm(outputPath, { force: true });
-      throw error;
+      // The API sees only the message: name the configured encoder in it
+      throw new Error(
+        encodeFailureMessage(this.settings.encoder, getErrorMessage(error)),
+        { cause: error },
+      );
     } finally {
       await fs.rm(concatPath, { force: true });
     }
     this.logger.log(
       `Encoded clip ${clipId} (${(endSeconds - startSeconds).toFixed(1)}s, ${source.width}x${source.height}, ${settings.encoder}${fallback ? ' after a fallback' : ''}) in ${((Date.now() - started) / 1000).toFixed(1)}s`,
     );
-    return { outputPath, encoder: settings.encoder, fallback };
+    // The configured encoder; `fallback` says libx264 made this clip instead
+    return { outputPath, encoder: this.settings.encoder, fallback };
   }
 
   private async encode(

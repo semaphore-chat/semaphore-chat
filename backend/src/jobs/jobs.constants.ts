@@ -8,6 +8,9 @@ export const LINK_PREVIEWS_QUEUE = 'link-previews';
 export const TIMEOUT_EXPIRY_QUEUE = 'timeout-expiry';
 /** Passthrough replay: clip encodes, consumed only by the replay worker process. */
 export const REPLAY_CLIP_ENCODE_QUEUE = 'replay-clip-encode';
+
+/** Redis key prefix of every BullMQ queue (JobsModule) */
+export const JOBS_QUEUE_PREFIX = 'semaphore:jobs';
 /** Passthrough replay: parent of each encode, turns the encoded file into a clip (API). */
 export const REPLAY_CLIP_FINALIZE_QUEUE = 'replay-clip-finalize';
 

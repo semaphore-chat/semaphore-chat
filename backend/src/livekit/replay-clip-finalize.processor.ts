@@ -54,15 +54,17 @@ export class ReplayClipFinalizeProcessor extends WorkerHost {
   ): Promise<CaptureReplayResponseDto | ReplayClipEncodeResult> {
     const values = await job.getChildrenValues<ReplayClipEncodeResult>();
     const encoded = Object.values(values)[0];
-    this.metrics.recordEncode(encoded);
+    const failure = encoded
+      ? undefined
+      : Object.values(await job.getIgnoredChildrenFailures())[0];
+    this.metrics.recordEncode(encoded, failure);
     if (!(await this.passthrough.claimClipOutcome(job.id!))) {
       if (encoded) await fs.rm(encoded.outputPath, { force: true });
       this.logger.log(`Clip ${job.id} discarded: its request gave up on it`);
       throw new Error('the request waiting for this clip gave up on it');
     }
     if (!encoded) {
-      const failures = await job.getIgnoredChildrenFailures();
-      const reason = Object.values(failures)[0] ?? 'the encode failed';
+      const reason = failure ?? 'the encode failed';
       this.logger.warn(`Clip ${job.id} was not encoded: ${reason}`);
       return this.fail(job, 'The clip could not be encoded. Please try again.');
     }

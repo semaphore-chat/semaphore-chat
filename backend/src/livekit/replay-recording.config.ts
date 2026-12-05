@@ -11,8 +11,9 @@
  * - REPLAY_ENCODER (default libx264): the clip encoder. h264_nvenc (NVIDIA),
  *   h264_qsv (Intel) and h264_vaapi (Intel or AMD) use a hardware encoder; the
  *   replay worker image has the drivers for all but AMD (derive an image that
- *   adds mesa-va-drivers). The worker refuses to
- *   start unless a one-frame test encode with it works.
+ *   adds mesa-va-drivers). The worker picks the best settings tier the GPU
+ *   can do (EncoderTier) and refuses to start unless a one-frame test encode
+ *   with one works.
  * - REPLAY_ENCODER_DEVICE: the render node for VAAPI/QSV. Empty (default) =
  *   the first Intel (QSV) or Intel/AMD (VAAPI) one under /dev/dri.
  * - REPLAY_HW_QUALITY (default 25): the hardware encoders' constant quality
@@ -42,11 +43,21 @@ export interface ReplayEncoderSettings {
   hwQuality: number;
   fallback: boolean;
   /**
-   * VAAPI rate control: ICQ where the driver has it, else constant QP. The
-   * worker's startup test encode picks it.
+   * The hardware encoder's settings tier (ENCODER_TIERS in replay-media.ts):
+   * the worker's startup test encode picks the first one the GPU and driver
+   * can do. Unset = the first tier.
    */
-  vaapiRateControl?: 'ICQ' | 'CQP';
+  tier?: EncoderTier;
 }
+
+/**
+ * Hardware encoder tiers, best first. NVENC: `full` (B-frames as references,
+ * temporal AQ: Turing and newer), `no-bref` (B-frames, not as references),
+ * `no-bframes`, `no-temporal-aq` (older GPUs). VAAPI/QSV: `icq` (intelligent
+ * constant quality), `cqp` (constant QP) where the driver has no ICQ.
+ */
+export type EncoderTier =
+  'full' | 'no-bref' | 'no-bframes' | 'no-temporal-aq' | 'icq' | 'cqp';
 
 type Env = Record<string, string | undefined>;
 

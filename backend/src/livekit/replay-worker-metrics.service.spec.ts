@@ -52,10 +52,13 @@ describe('ReplayWorkerMetricsService', () => {
     });
     service.recordEncode({
       outputPath: '/b',
-      encoder: 'libx264',
+      encoder: 'h264_nvenc',
       fallback: true,
     });
-    service.recordEncode(undefined);
+    service.recordEncode(undefined, 'h264_vaapi encode failed: ffmpeg exited');
+    // a failure the worker didn't report (a stalled job), or a forged name
+    service.recordEncode(undefined, 'job stalled more than allowable limit');
+    service.recordEncode(undefined, 'evil encode failed: x');
     const text = await register.getSingleMetricAsString(
       REPLAY_CLIP_ENCODES_METRIC,
     );
@@ -63,10 +66,13 @@ describe('ReplayWorkerMetricsService', () => {
       `${REPLAY_CLIP_ENCODES_METRIC}{encoder="h264_qsv",result="ok",fallback="false"} 1`,
     );
     expect(text).toContain(
-      `${REPLAY_CLIP_ENCODES_METRIC}{encoder="libx264",result="ok",fallback="true"} 1`,
+      `${REPLAY_CLIP_ENCODES_METRIC}{encoder="h264_nvenc",result="ok",fallback="true"} 1`,
     );
     expect(text).toContain(
-      `${REPLAY_CLIP_ENCODES_METRIC}{encoder="unknown",result="failed",fallback="false"} 1`,
+      `${REPLAY_CLIP_ENCODES_METRIC}{encoder="h264_vaapi",result="failed",fallback="false"} 1`,
+    );
+    expect(text).toContain(
+      `${REPLAY_CLIP_ENCODES_METRIC}{encoder="unknown",result="failed",fallback="false"} 2`,
     );
   });
 });

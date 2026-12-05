@@ -7,6 +7,7 @@ import {
   TIMEOUT_EXPIRY_QUEUE,
   REPLAY_CLIP_ENCODE_QUEUE,
   REPLAY_CLIP_FINALIZE_QUEUE,
+  JOBS_QUEUE_PREFIX,
 } from './jobs.constants';
 
 /**
@@ -65,7 +66,7 @@ import {
           // behavior for commands that time out mid-flight.
           maxRetriesPerRequest: null,
         },
-        prefix: 'semaphore:jobs',
+        prefix: JOBS_QUEUE_PREFIX,
       }),
     }),
     BullModule.registerQueue(
