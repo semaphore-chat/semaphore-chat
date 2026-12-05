@@ -13,6 +13,7 @@ import {
   useToastPlacement,
   useToastQueue,
 } from '../../contexts/BottomChromeContext';
+import { parseDesignParam, useDesignPreview } from '../../shell/designPreview';
 import { chooseShell } from '../../shell/chooseShell';
 import { INBOX_PATH } from '../../shell/loungeRoutes';
 import { useShellWidthRange } from '../../shell/widthRange';
@@ -28,11 +29,15 @@ import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shel
 export const NewDesignBanner: React.FC = () => {
   const design = useNewDesignSwitch();
   const isElectron = useElectronAPI() !== null;
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const preview = useDesignPreview();
+  const hasParam = parseDesignParam(search) !== null;
   const navigate = useNavigate();
   const width = useShellWidthRange();
   const [dismissed, setDismissed] = useState(readNewDesignBannerDismissed);
-  const wanted = design !== null && !design.newDesign && !isElectron && !dismissed;
+  // Only once the account's settings are in (the cached value may be stale), and not while a ?design= preview rules this tab.
+  const wanted =
+    design !== null && design.serverSettingsApplied && !design.newDesign && !isElectron && !dismissed && preview === null && !hasParam;
   const isMyTurn = useToastQueue('new-design', TOAST_PRIORITY.NEW_DESIGN, wanted);
   const placement = useToastPlacement();
   const offset = useBottomChromeOffset(BOTTOM_CHROME_ORDER.TOAST, { skipOrders: placement.skipOrders });
@@ -93,6 +98,8 @@ export const NewDesignBanner: React.FC = () => {
             No thanks
           </Button>
           <Button size="small" variant="contained" onClick={() => {
+              // Any choice is remembered: the offer never returns here, even after switching back.
+              dismissNewDesignBanner();
               design.setNewDesign(true);
               // A page the new shell does not show yet (Home) would stay as it is: land on the inbox instead,
               // so "Try it" visibly does what it says.

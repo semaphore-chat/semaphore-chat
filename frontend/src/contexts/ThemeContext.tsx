@@ -50,6 +50,8 @@ export interface ThemeContextValue {
   matchSystem: boolean;
   /** Whether the new design is on. */
   newDesign: boolean;
+  /** True once the account's appearance settings have been applied (`applyServerSettings`); false again after a local forget (sign-out). */
+  serverSettingsApplied: boolean;
   /** `mode`, unless `matchSystem` is on, in which case the OS preference wins. */
   effectiveMode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
@@ -167,6 +169,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const onChangeCallbacksRef = useRef<Set<OnSettingsChangeCallback>>(new Set());
   const isApplyingServerSettingsRef = useRef(false);
   const unsyncedSettingsRef = useRef<ThemeSettings | null>(null);
+  const [serverSettingsApplied, setServerSettingsApplied] = useState(false);
 
   // Save to localStorage whenever settings change
   useEffect(() => {
@@ -222,6 +225,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   // Apply settings from server (doesn't trigger onChange callbacks)
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
     isApplyingServerSettingsRef.current = true;
+    setServerSettingsApplied(true);
     setSettings((previous) => sanitizeSettings(serverSettings, previous));
     // Reset flag after state update
     setTimeout(() => {
@@ -235,6 +239,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   latestSettingsRef.current = settings;
   useEffect(() => {
     const forget = () => {
+      setServerSettingsApplied(false);
       const current = latestSettingsRef.current;
       if (!current.newDesign) return;
       const next = { ...current, newDesign: false };
@@ -272,6 +277,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       baseColor: settings.baseColor,
       matchSystem: settings.matchSystem,
       newDesign: settings.newDesign,
+      serverSettingsApplied,
       effectiveMode,
       setMode,
       setAccentColor,
@@ -285,6 +291,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     }),
     [
       settings,
+      serverSettingsApplied,
       effectiveMode,
       setMode,
       setAccentColor,
@@ -329,7 +336,13 @@ export function useNewDesignSetting(): boolean {
  * opt-in banner, which must never break a tree rendered without the app's theme (it just stays away).
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useNewDesignSwitch(): { newDesign: boolean; setNewDesign: (newDesign: boolean) => void } | null {
+export function useNewDesignSwitch(): {
+  newDesign: boolean;
+  setNewDesign: (newDesign: boolean) => void;
+  serverSettingsApplied: boolean;
+} | null {
   const context = useContext(ThemeContext);
-  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign } : null;
+  return context
+    ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied: context.serverSettingsApplied }
+    : null;
 }

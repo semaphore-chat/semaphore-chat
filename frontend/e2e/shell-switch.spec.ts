@@ -205,6 +205,25 @@ test.describe('Shell switch', () => {
       await fresh.page.getByRole('button', { name: 'Try it' }).click();
       expect((await saved).ok()).toBe(true);
       await expect(lounge(fresh.page)).toBeAttached(eventually);
+
+      // Switching back from the new shell's Appearance: the offer does not return ("Try it" was a choice too).
+      await fresh.page.goto('/#/settings/appearance');
+      const back = fresh.page.getByRole('switch', { name: 'New design' });
+      await expect(back).toBeChecked(eventually);
+      const savedOff = fresh.page.waitForResponse(
+        (response) => response.url().includes('/api/appearance-settings') && response.request().method() === 'PATCH',
+      );
+      await back.click();
+      expect((await savedOff).ok()).toBe(true);
+      await expect(lounge(fresh.page)).toHaveCount(0, eventually);
+      await fresh.page.goto('/#/');
+      const loaded = fresh.page.waitForResponse(
+        (response) => response.url().includes('/api/appearance-settings') && response.request().method() === 'GET',
+      );
+      await fresh.page.reload();
+      await loaded;
+      await expect(oldShell(fresh.page)).toBeAttached();
+      await expect(fresh.page.getByText('Try the new design?')).toHaveCount(0);
     } finally {
       await setAccountNewDesign(fresh.page, fresh.token, false).catch(() => {});
       await fresh.context.close();
