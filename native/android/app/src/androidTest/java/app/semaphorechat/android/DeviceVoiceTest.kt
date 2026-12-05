@@ -367,6 +367,10 @@ class DeviceVoiceTest {
             compose.onNode(hasContentDescription("Stop sharing your screen")).whenStill(compose).performClick()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.screen == LocalShare.Off }
             assertNull("LiveKit no longer lists our SCREEN_SHARE track", awaitScreenTrack(present = false))
+            // Core shows the share off as soon as it is asked to stop; the sids go with the engine's
+            // next report, after the SDK has unpublished, which can land after the server dropped
+            // the track. Waited for, not read once.
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.screenTracks == null }
             assertNull("core's share tracks are gone", core.voice().local.screenTracks)
         } finally {
             shell("appops set $packageName PROJECT_MEDIA default")

@@ -357,7 +357,10 @@ impl State {
             }
             keys::SESSIONS => self.view_changed(ViewKey::Sessions),
             keys::APPEARANCE => self.view_changed(ViewKey::Appearance),
-            keys::DICTIONARY => self.view_changed(ViewKey::Dictionary),
+            keys::DICTIONARY => {
+                self.view_changed(ViewKey::Dictionary);
+                self.upload_device_words();
+            }
             keys::INSTANCE_ROLES => self.view_changed(ViewKey::InstancePermissions),
             keys::DM_VOICE_PRESENCE => {
                 self.view_changed(ViewKey::Voice);

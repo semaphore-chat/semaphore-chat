@@ -331,6 +331,10 @@ pub struct DictionaryView {
     pub saving: bool,
     /// The last change failed and was taken back.
     pub save_failed: bool,
+    /// Words the host handed back with `Core::set_device_dictionary` are still on their way to a
+    /// server that has gained the dictionary. Once false on a `synced` view, the host may forget
+    /// the copy it kept.
+    pub device_words_left: bool,
 }
 
 #[cfg(test)]

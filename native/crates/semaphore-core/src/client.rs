@@ -49,6 +49,9 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// Send the words kept on the device to a server that has gained the dictionary, in this
+    /// session (`commands::dictionary`).
+    UploadDeviceDictionary(u64),
     ResyncWindow(Conversation),
     ResetWindow(Conversation),
     Send(String),
@@ -734,6 +737,7 @@ impl Core {
     async fn run_effect(&self, effect: Effect) {
         match effect {
             Effect::FetchQuery(key) => self.fetch_query(key).await,
+            Effect::UploadDeviceDictionary(epoch) => self.upload_device_dictionary(epoch).await,
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,
             Effect::ResetWindow(conversation) => self.reset_window(conversation).await,
             Effect::Send(nonce) => self.run_send(nonce).await,

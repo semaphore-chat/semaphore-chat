@@ -3110,8 +3110,8 @@ pub mod types {
     impl ::std::str::FromStr for DictionaryControllerAddWordWord {
         type Err = self::error::ConversionError;
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 64usize {
-                return Err("longer than 64 characters".into());
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
             }
             if value.chars().count() < 1usize {
                 return Err("shorter than 1 characters".into());
@@ -3168,8 +3168,8 @@ pub mod types {
     impl ::std::str::FromStr for DictionaryControllerRemoveWordWord {
         type Err = self::error::ConversionError;
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 64usize {
-                return Err("longer than 64 characters".into());
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
             }
             if value.chars().count() < 1usize {
                 return Err("shorter than 1 characters".into());

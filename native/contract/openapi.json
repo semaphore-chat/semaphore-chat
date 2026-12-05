@@ -9618,7 +9618,7 @@
             "in": "path",
             "schema": {
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 256,
               "pattern": "^\\S+$",
               "type": "string"
             }
@@ -9660,7 +9660,7 @@
             "in": "path",
             "schema": {
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 256,
               "pattern": "^\\S+$",
               "type": "string"
             }
