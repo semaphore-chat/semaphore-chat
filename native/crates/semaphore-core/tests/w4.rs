@@ -8,10 +8,11 @@ use common::w4::{clip_json, sound_json};
 use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
-    AttachmentKind, CaptureRequest, ClipDestination, JoinFailureClass, LoadState, LocalMediaView,
-    LocalShare, NotificationKind, PushedCallRing, RING_MS, ReplayMinutes, ReplayState, ReplayTrim,
-    ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus,
-    VoiceView,
+    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
+    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
+    ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayState, ReplayTrim, ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -958,6 +959,7 @@ async fn a_capture_is_checked_then_posted() {
             end_seconds: 20,
         }),
         destination: ClipDestination::Library,
+        snapshot_id: None,
     };
     assert!(rig.core.capture_replay(bad).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 0);
@@ -979,6 +981,7 @@ async fn a_capture_is_checked_then_posted() {
             destination: ClipDestination::Channel {
                 channel_id: VOICE.into(),
             },
+            snapshot_id: None,
         })
         .await
         .unwrap();
@@ -2075,6 +2078,7 @@ fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
             end_seconds,
         }),
         destination: ClipDestination::Library,
+        snapshot_id: None,
     }
 }
 
@@ -2119,6 +2123,7 @@ async fn a_preset_capture_sends_its_minutes_only() {
             minutes: ReplayMinutes::Ten,
             trim: None,
             destination: ClipDestination::Library,
+            snapshot_id: None,
         })
         .await
         .unwrap();
@@ -2236,4 +2241,296 @@ async fn a_late_leave_of_the_previous_call_does_not_end_the_next_ring() {
     rig.core.ingest(dm_joined(DM, "bob"));
     rig.settle().await;
     assert!(rig.core.incoming_call().is_some());
+}
+
+// ----- Passthrough recording: the snapshot preview and queued clips -----------------------------
+
+const SNAPSHOT_ID: &str = "0b5c8f0e-2a63-4f43-9d1b-5e1f6a0c7d11";
+
+fn passthrough_session(rig: &Rig) {
+    rig.backend.w4.answer(
+        "session_info",
+        json!({
+            "hasActiveSession": true, "sessionId": "sess", "totalSegments": 3,
+            "totalDurationSeconds": 95, "recording": "passthrough",
+        }),
+    );
+}
+
+fn clip_events(events: &[CoreEvent]) -> Vec<(String, ReplayClipResult)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::ReplayClipFinished { job_id, result } => {
+                Some((job_id.clone(), result.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready(job: &str) -> Value {
+    json!({
+        "jobId": job, "clipId": "c9", "fileId": "f9", "durationSeconds": 29.6,
+        "requestedDurationSeconds": 30, "sizeBytes": 1234, "downloadUrl": "/file/f9",
+        "messageId": null,
+    })
+}
+
+#[tokio::test]
+async fn the_session_says_which_preview_it_has() {
+    let mut rig = signed_in().await;
+    passthrough_session(&rig);
+    rig.core.replay_session();
+    rig.settle().await;
+    assert_eq!(
+        rig.core.replay_session().preview,
+        ReplayPreviewKind::Snapshot
+    );
+
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer(
+        "session_info",
+        json!({ "hasActiveSession": true, "sessionId": "sess", "totalSegments": 3, "totalDurationSeconds": 30 }),
+    );
+    rig.core.replay_session();
+    rig.settle().await;
+    assert_eq!(rig.core.replay_session().preview, ReplayPreviewKind::Hls);
+}
+
+#[tokio::test]
+async fn a_snapshot_is_its_id_whole_seconds_and_start() {
+    let rig = signed_in().await;
+    rig.backend.w4.answer(
+        "snapshot",
+        json!({ "snapshotId": SNAPSHOT_ID, "durationSeconds": 61.9, "bufferStartTime": "2026-11-01T00:00:00Z" }),
+    );
+    let snapshot = rig.core.replay_snapshot().await.unwrap();
+    assert_eq!(
+        snapshot,
+        ReplaySnapshotResult::Ready {
+            snapshot: ReplaySnapshot {
+                snapshot_id: SNAPSHOT_ID.into(),
+                duration_seconds: 61,
+                start_ms: 1_793_491_200_000,
+            }
+        }
+    );
+    rig.backend.w4.fail_next("snapshot", {
+        let mut error = refusal(429, "TOO_MANY_REQUESTS");
+        error.message = "A replay preview is already being made.".into();
+        error
+    });
+    // One is being made (an earlier dialog's): busy, for the UI to ask again shortly.
+    assert_eq!(
+        rig.core.replay_snapshot().await.unwrap(),
+        ReplaySnapshotResult::Busy {
+            message: "A replay preview is already being made.".into()
+        }
+    );
+    rig.backend.w4.fail_next("snapshot", {
+        let mut error = refusal(400, "BAD_REQUEST");
+        error.message = "Your replay is still warming up.".into();
+        error
+    });
+    let error = rig.core.replay_snapshot().await.unwrap_err();
+    assert!(error.to_string().contains("warming up"), "{error}");
+}
+
+fn refused_with(status: u16, message: &str) -> semaphore_core::backend::BackendError {
+    let mut error = refusal(status, "REFUSED");
+    error.message = message.into();
+    error
+}
+
+#[tokio::test]
+async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
+    let rig = signed_in().await;
+    let with_snapshot = || CaptureRequest {
+        snapshot_id: Some(SNAPSHOT_ID.into()),
+        ..trim(10, 40)
+    };
+    let expired = "This replay preview has expired. Open the preview again.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, expired));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: expired.into()
+        }
+    );
+    let earlier = "This replay preview belongs to an earlier screen share. Open the preview again.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(400, earlier));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: earlier.into()
+        }
+    );
+    // Any other 400 is the capture's failure, and so is a 404 without a snapshot.
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(400, "That part of the replay is no longer available."),
+    );
+    assert!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .is_err()
+    );
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, "Channel not found"));
+    assert!(rig.core.queue_replay_capture(trim(10, 40)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
+    let mut rig = signed_in().await;
+    passthrough_session(&rig);
+    rig.core.replay_session();
+    rig.settle().await;
+    rig.backend
+        .w4
+        .answer("capture_async", json!({ "jobId": "job-1" }));
+    // A trim past the session's 95 s is the snapshot's business, not core's.
+    let job = rig
+        .core
+        .queue_replay_capture(CaptureRequest {
+            snapshot_id: Some(SNAPSHOT_ID.into()),
+            ..trim(80, 120)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        job,
+        QueuedCapture::Queued {
+            job_id: "job-1".into()
+        }
+    );
+    let call = rig
+        .backend
+        .w4
+        .calls()
+        .into_iter()
+        .find(|c| c.starts_with("capture_async"))
+        .unwrap();
+    let body: Value = serde_json::from_str(call.trim_start_matches("capture_async ")).unwrap();
+    assert_eq!(body["snapshotId"], json!(SNAPSHOT_ID));
+    assert_eq!(body["startSeconds"], json!(80));
+    assert_eq!(body["endSeconds"], json!(120));
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+    rig.events.take();
+
+    rig.core.ingest(event("replayClipReady", ready("job-1")));
+    let ended = clip_events(&rig.settle().await);
+    assert_eq!(
+        ended,
+        [(
+            "job-1".to_owned(),
+            ReplayClipResult::Saved {
+                clip: CapturedClip {
+                    clip_id: "c9".into(),
+                    file_id: "f9".into(),
+                    duration_seconds: 30,
+                    size_bytes: 1234,
+                    download_url: "/file/f9".into(),
+                    message_id: None,
+                }
+            }
+        )]
+    );
+    // Once.
+    rig.core.ingest(event("replayClipReady", ready("job-1")));
+    assert!(clip_events(&rig.settle().await).is_empty());
+}
+
+#[tokio::test]
+async fn a_preset_queued_sends_no_snapshot_and_a_failure_says_why() {
+    let mut rig = signed_in().await;
+    rig.backend
+        .w4
+        .answer("capture_async", json!({ "jobId": "job-2" }));
+    rig.core
+        .queue_replay_capture(CaptureRequest {
+            minutes: ReplayMinutes::Two,
+            trim: None,
+            destination: ClipDestination::Library,
+            snapshot_id: Some(SNAPSHOT_ID.into()),
+        })
+        .await
+        .unwrap();
+    let call = rig
+        .backend
+        .w4
+        .calls()
+        .into_iter()
+        .find(|c| c.starts_with("capture_async"))
+        .unwrap();
+    let body: Value = serde_json::from_str(call.trim_start_matches("capture_async ")).unwrap();
+    assert_eq!(body.get("snapshotId"), None);
+    assert_eq!(body["durationMinutes"], json!(2));
+    rig.events.take();
+    rig.core.ingest(event(
+        "replayClipFailed",
+        json!({ "jobId": "job-2", "error": "Encoding failed" }),
+    ));
+    assert_eq!(
+        clip_events(&rig.settle().await),
+        [(
+            "job-2".to_owned(),
+            ReplayClipResult::Failed {
+                message: "Encoding failed".into()
+            }
+        )]
+    );
+}
+
+#[tokio::test]
+async fn an_end_that_beats_the_202_home_is_kept_for_it() {
+    let mut rig = signed_in().await;
+    let hold = rig.backend.w4.hold("capture_async");
+    rig.backend
+        .w4
+        .answer("capture_async", json!({ "jobId": "job-3" }));
+    let core = rig.core.clone();
+    let queued = tokio::spawn(async move { core.queue_replay_capture(trim(0, 10)).await });
+    rig.settle().await;
+    rig.core.ingest(event("replayClipReady", ready("job-3")));
+    rig.core
+        .ingest(event("replayClipReady", ready("someone-elses")));
+    assert!(clip_events(&rig.settle().await).is_empty(), "not ours yet");
+    hold.send(()).unwrap();
+    assert_eq!(
+        queued.await.unwrap().unwrap(),
+        QueuedCapture::Queued {
+            job_id: "job-3".into()
+        }
+    );
+    let ended = clip_events(&rig.settle().await);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].0, "job-3");
+}
+
+#[tokio::test]
+async fn a_queued_trim_must_still_end_after_it_starts() {
+    let rig = signed_in().await;
+    let refused = rig
+        .core
+        .queue_replay_capture(CaptureRequest {
+            snapshot_id: Some(SNAPSHOT_ID.into()),
+            ..trim(30, 30)
+        })
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(rig.backend.w4.count("capture_async"), 0);
 }

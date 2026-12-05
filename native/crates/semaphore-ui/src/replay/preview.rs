@@ -1,6 +1,5 @@
 //! The trim preview, after `TrimPreview.tsx`: the replay buffer's video, played through the
-//! window's [`Players`] (`PlaybackSource::ReplayBuffer`; the app's engine reads the HLS segments),
-//! and the web's controls under it: jump to the selection's start, play or pause, play the
+//! window's [`Players`], and the web's controls under it: jump to the selection's start, play or pause, play the
 //! selection from its start, jump to its end (end less 1 s), Loop (off at first) and Refresh.
 //!
 //! - **Opens paused** at the selection's start, as the web seeks there once the playlist loads.
@@ -12,6 +11,10 @@
 //!   said under the controls.
 //! - **Refresh** is the timeline's: it takes the buffer's new length and reopens here, at the
 //!   playhead, so the newest segments are listed.
+//! - **The source** is the session's preview kind ([`PreviewSource`]): a composite recording's
+//!   HLS segments (`PlaybackSource::ReplayBuffer`), or a passthrough recording's snapshot, one
+//!   WebM read in ranges (`PlaybackSource::ReplaySnapshot`). A snapshot is fixed: Refresh and
+//!   Retry ask the timeline for a fresh one, and while it comes the spinner shows.
 
 use crate::kit::IconButtonVariant;
 use crate::kit::{
@@ -43,12 +46,37 @@ const BEFORE_END: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewEvent {
     /// Refresh segments: the timeline takes the buffer's new length, then reopens the preview.
+    /// For a snapshot, Retry asks this too: a snapshot that failed is not opened again.
     Refresh,
+}
+
+/// What the preview plays: the session's HLS buffer, or a snapshot of a passthrough one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewSource {
+    /// `ReplayState::Recording`'s session, read as HLS segments.
+    Buffer { session_id: String },
+    /// `Core::replay_snapshot`'s id: its WebM, by range.
+    Snapshot { snapshot_id: String },
+}
+
+impl PreviewSource {
+    fn at(&self, at: Duration) -> PlaybackSource {
+        match self {
+            Self::Buffer { session_id } => PlaybackSource::replay_buffer(session_id.clone(), at),
+            Self::Snapshot { snapshot_id } => {
+                PlaybackSource::replay_snapshot(snapshot_id.clone(), at)
+            }
+        }
+    }
 }
 
 pub struct TrimPreview {
     playback: Playback,
-    session_id: String,
+    source: PreviewSource,
+    /// A fresh snapshot is on its way: the spinner, whatever the player says.
+    fetching: bool,
+    /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
+    snapshot_error: Option<String>,
     start: Duration,
     end: Duration,
     looping: bool,
@@ -62,19 +90,16 @@ pub struct TrimPreview {
 impl EventEmitter<PreviewEvent> for TrimPreview {}
 
 impl TrimPreview {
-    /// Opens the buffer of session `session_id` paused at `start`, the selection `start..end`.
+    /// Opens `source` paused at `start`, the selection `start..end`.
     pub fn new(
         players: &Players,
-        session_id: String,
+        source: PreviewSource,
         start: Duration,
         end: Duration,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut playback = Playback::new(
-            PlaybackSource::replay_buffer(session_id.clone(), start),
-            players.opener(),
-            Some(players.frames()),
-        );
+        let mut playback =
+            Playback::new(source.at(start), players.opener(), Some(players.frames()));
         playback.autoplay = false;
         let inbox = playback.inbox.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -88,7 +113,9 @@ impl TrimPreview {
         playback.open();
         let mut preview = Self {
             playback,
-            session_id,
+            source,
+            fetching: false,
+            snapshot_error: None,
             start,
             end,
             looping: false,
@@ -102,6 +129,48 @@ impl TrimPreview {
 
     pub fn phase(&self) -> &Phase {
         &self.playback.phase
+    }
+
+    pub fn source(&self) -> &PreviewSource {
+        &self.source
+    }
+
+    /// A fresh snapshot is on its way.
+    pub fn set_fetching(&mut self, fetching: bool, cx: &mut Context<Self>) {
+        self.fetching = fetching;
+        if fetching {
+            self.snapshot_error = None;
+            self.playback.pause();
+        }
+        cx.notify();
+    }
+
+    /// The fresh snapshot couldn't be made: the failure, with `message`.
+    pub fn set_snapshot_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.fetching = false;
+        self.snapshot_error = Some(message);
+        cx.notify();
+    }
+
+    /// A fresh snapshot came: play it from `at`, as the playhead was (paused unless playing).
+    pub fn set_snapshot(&mut self, snapshot_id: String, at: Duration, cx: &mut Context<Self>) {
+        self.fetching = false;
+        self.snapshot_error = None;
+        self.source = PreviewSource::Snapshot { snapshot_id };
+        self.playback.phase = Phase::Idle;
+        self.reopen(at, cx);
+    }
+
+    /// Failed: the player's error, or the snapshot's.
+    pub fn failure(&self) -> Option<&str> {
+        if self.fetching {
+            return None;
+        }
+        match (&self.snapshot_error, &self.playback.phase) {
+            (Some(message), _) => Some(message),
+            (None, Phase::Failed(_)) => Some(PREVIEW_ERROR),
+            _ => None,
+        }
     }
 
     /// The playhead, on the buffer's timeline.
@@ -186,8 +255,7 @@ impl TrimPreview {
     /// Opens the buffer again at `at`, listing its segments anew; plays on if it was playing.
     pub fn reopen(&mut self, at: Duration, cx: &mut Context<Self>) {
         self.playback.autoplay = self.playback.phase.is_playing();
-        self.playback
-            .set_source(PlaybackSource::replay_buffer(self.session_id.clone(), at));
+        self.playback.set_source(self.source.at(at));
         self.wrapping = false;
         self.playback.open();
         self.commanded(cx);
@@ -199,8 +267,13 @@ impl TrimPreview {
         self.reopen(at, cx);
     }
 
-    /// After a failure: open again at the selection's start, paused.
+    /// After a failure: open again at the selection's start, paused. A snapshot asks the
+    /// timeline for a fresh one, as the web does.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.source, PreviewSource::Snapshot { .. }) {
+            cx.emit(PreviewEvent::Refresh);
+            return;
+        }
         self.playback.phase = Phase::Idle;
         let start = self.start;
         self.reopen(start, cx);
@@ -346,11 +419,13 @@ impl TrimPreview {
         )
         .absolute()
         .size_full();
-        let loading = matches!(
-            self.playback.phase,
-            Phase::Idle | Phase::Loading | Phase::Buffering
-        );
-        let failed = matches!(self.playback.phase, Phase::Failed(_));
+        let failure = self.failure().map(str::to_owned);
+        let failed = failure.is_some();
+        let loading = self.fetching
+            || matches!(
+                self.playback.phase,
+                Phase::Idle | Phase::Loading | Phase::Buffering
+            );
         // As wide as the dialog, a third of the window tall (the picture letterboxed in it), so
         // the controls and the timeline stay on screen under it.
         let viewport = f32::from(window.viewport_size().height);
@@ -384,7 +459,7 @@ impl TrimPreview {
                         ),
                 )
             })
-            .when(failed, |el| {
+            .when_some(failure, |el, failure| {
                 el.child(
                     div()
                         .id("trim-preview-error")
@@ -401,7 +476,7 @@ impl TrimPreview {
                         .child(div().flex_1().min_w(px(200.)).child(Alert::new(
                             "replay-preview-alert",
                             Severity::Danger,
-                            PREVIEW_ERROR,
+                            failure,
                         )))
                         .child(
                             Button::new("trim-preview-retry", "Retry")

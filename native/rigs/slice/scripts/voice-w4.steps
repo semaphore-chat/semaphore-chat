@@ -308,6 +308,58 @@ click channel-$ID(vc-squad)
 wait core element voice-share
 wait core no-element voice-capture
 
+# A passthrough recording (the server's stream copy of the share): the trim previews a snapshot of
+# the buffer (one WebM, read in ranges with the session's token), and the clip is made after the
+# capture returns: the dialog says so until the socket's end. The first is held and fails (the
+# server's words in the dialog); the second is saved ("Recording saved").
+server replay_recording "{\"mode\": \"passthrough\"}"
+click voice-share
+wait core label "Screen 1"
+click share-source-screen-1
+click share-confirm
+wait core voice screen on within 15
+wait core replay recording within 20
+server emit_segments_ready "{\"segments\": 6}"
+click voice-capture
+wait core dialog capture open
+click capture-trim
+wait core requests LivekitController_createPreviewSnapshot >= 1
+wait core preview paused within 30
+wait core preview-frames within 15
+expect core preview-players 1
+click trim-play-selection
+wait core preview playing within 15
+wait core preview-at above 0.5 within 15
+tick 100
+snap 07b-live-snapshot-preview
+server hold_clip_jobs "{\"on\": true}"
+click capture-go
+wait core requests LivekitController_captureReplayAsync >= 1
+wait core element capture-processing
+snap 07c-live-clip-processing
+server finish_clip_jobs "{\"error\": \"Encoding failed\"}"
+wait core label "Encoding failed"
+wait core no-element capture-processing
+wait core dialog capture open
+click capture-go
+wait core requests LivekitController_captureReplayAsync >= 2
+wait core element capture-processing
+server finish_clip_jobs "{}"
+wait core dialog capture closed
+wait core label "Recording saved"
+wait core preview none
+wait core preview-players 0
+server hold_clip_jobs "{\"on\": false}"
+server replay_recording "{\"mode\": \"composite\"}"
+click channel-$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core element call-stop-sharing
+click call-stop-sharing
+wait core voice screen off within 15
+wait core replay off within 15
+click channel-$ID(vc-squad)
+wait core element voice-share
+
 # 8. Leaving.
 click voice-leave
 wait core voice disconnected within 15
@@ -328,4 +380,5 @@ click-row message/name "ptt picture"
 wait core profile-open $ID(me)
 click profile-view-page
 wait core route profile/$ID(me)
-wait core clips 1
+# The composite capture of step 7 and the passthrough one.
+wait core clips 2

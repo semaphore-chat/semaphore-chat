@@ -20,6 +20,10 @@ const REPLAY_SEGMENTS: [&[u8]; 3] = [
     include_bytes!("../fixtures/replay/seg2.ts"),
 ];
 
+/// A passthrough buffer's preview snapshot: the player's `vp8-opus-snapshot.webm` (60 s of 64x64
+/// VP8 and Opus, its timeline starting 2.5 s in, as a stream copy of egress chunks does).
+pub(crate) const SNAPSHOT_WEBM: &[u8] = include_bytes!("../fixtures/replay/snapshot.webm");
+
 /// `LivekitReplayService.STALE_NOTIFY_MAX_AGE_MS`: a session that ended longer ago than this
 /// gets no "missed" stop or fail event.
 const STALE_NOTIFY_MAX_AGE: SignedDuration = SignedDuration::from_hours(24);
@@ -59,6 +63,28 @@ pub(crate) struct ReplaySession {
     pub egress_ended_at: Option<Timestamp>,
 }
 
+/// A passthrough preview snapshot (`ReplayPassthroughService.createSnapshot`): the buffer as it
+/// was, served as [`SNAPSHOT_WEBM`].
+#[derive(Clone, Debug)]
+pub(crate) struct Snapshot {
+    pub id: String,
+    pub session_id: String,
+    pub duration_seconds: i64,
+    pub start: Timestamp,
+}
+
+/// A queued passthrough clip (`replay/capture-async`) held by `hold_clip_jobs`.
+#[derive(Clone, Debug)]
+pub(crate) struct ClipJob {
+    pub id: String,
+    pub channel_id: String,
+    pub duration_seconds: i64,
+    pub requested_seconds: i64,
+    pub destination: String,
+    pub target_channel_id: Option<String>,
+    pub target_dm_id: Option<String>,
+}
+
 /// One `ReplayClip` row, with its file.
 #[derive(Clone, Debug)]
 pub(crate) struct Clip {
@@ -89,6 +115,17 @@ pub(crate) struct Calls {
     /// The `replay_egress_ending` control: replay stops and restarts answer as servers before
     /// #876 do once LiveKit's egress is ending (see [`stop_replay`]).
     pub egress_ending: bool,
+    /// The `replay_recording` control: new sessions record `passthrough` (WebM snapshots,
+    /// clips in the background), not `composite` (HLS).
+    pub passthrough: bool,
+    /// Which way each session records: the sessions started while `passthrough` was on.
+    pub passthrough_sessions: BTreeSet<String>,
+    pub snapshots: Vec<Snapshot>,
+    /// The `snapshot_busy` control: a snapshot is being made, so another answers 429.
+    pub snapshot_busy: bool,
+    /// The `hold_clip_jobs` control: queued clips wait for `finish_clip_jobs`.
+    pub hold_clip_jobs: bool,
+    pub held_jobs: Vec<ClipJob>,
     pub clips: Vec<Clip>,
     /// Valid join-failure reports, as the backend logs them.
     pub join_failures: Vec<Value>,
@@ -552,6 +589,9 @@ pub(crate) fn start_replay(inner: &Inner, channel_id: &str) -> Result<Value, Ref
         segments: 0,
         egress_ended_at: None,
     });
+    if calls.passthrough {
+        calls.passthrough_sessions.insert(id.clone());
+    }
     Ok(json!({ "sessionId": id, "egressId": egress_id, "status": "active" }))
 }
 
@@ -655,6 +695,21 @@ pub(crate) fn session_info(inner: &Inner) -> Value {
         let _ = recover_stale(inner);
         return json!({ "hasActiveSession": false });
     };
+    if is_passthrough(inner, &session) {
+        // `bufferedSeconds`: the chunks so far, and their times once there are any.
+        let mut info = json!({
+            "hasActiveSession": true,
+            "sessionId": session.id,
+            "totalSegments": session.segments,
+            "totalDurationSeconds": session.segments * 10,
+            "recording": "passthrough",
+        });
+        if session.segments > 0 {
+            info["bufferStartTime"] = json!(session.started_at);
+            info["bufferEndTime"] = json!(inner.now());
+        }
+        return info;
+    }
     if session.segments == 0 {
         return json!({
             "hasActiveSession": true,
@@ -693,6 +748,9 @@ pub(crate) fn playlist(inner: &Inner) -> Result<String, Refusal> {
             "No active replay found. Start screen sharing first.",
         ));
     };
+    if is_passthrough(inner, &session) {
+        return Err(no_hls_preview());
+    }
     if session.segments == 0 {
         return Err(refuse(
             400,
@@ -729,6 +787,9 @@ pub(crate) fn segment(inner: &Inner, file: &str) -> Result<Vec<u8>, Refusal> {
             "No active replay found. Start screen sharing first.",
         ));
     };
+    if is_passthrough(inner, &session) {
+        return Err(no_hls_preview());
+    }
     let valid = file.ends_with(".ts")
         && file.len() > 3
         && file[..file.len() - 3]
@@ -760,6 +821,8 @@ pub(crate) struct Capture {
     pub destination: String,
     pub target_channel_id: Option<String>,
     pub target_dm_id: Option<String>,
+    /// Passthrough only: the preview snapshot the range is cut from.
+    pub snapshot_id: Option<String>,
 }
 
 /// Validates a capture body as `CaptureReplayDto`'s decorators do. A `durationMinutes` is only
@@ -840,6 +903,14 @@ pub(crate) fn parse_capture(body: &Value) -> Result<Capture, String> {
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
+    // `@ValidateIf(isGiven) @IsUUID()`.
+    let snapshot_id = match present("snapshotId") {
+        None => None,
+        Some(value) => match value.as_str() {
+            Some(id) if uuid::Uuid::parse_str(id).is_ok() && id.len() == 36 => Some(id.to_owned()),
+            _ => return Err("snapshotId must be a UUID".to_owned()),
+        },
+    };
     Ok(Capture {
         duration_minutes,
         start_seconds,
@@ -847,6 +918,7 @@ pub(crate) fn parse_capture(body: &Value) -> Result<Capture, String> {
         destination,
         target_channel_id,
         target_dm_id,
+        snapshot_id,
     })
 }
 
@@ -1111,6 +1183,240 @@ pub(crate) fn end_replay(inner: &Inner, error: Option<String>) -> bool {
         None => inner.emit_to_user(&me, "replayBufferStopped", payload),
     }
     true
+}
+
+// ----- Passthrough recording --------------------------------------------------------------------
+
+/// Whether `session` records passthrough (`EgressSession.recording`).
+fn is_passthrough(inner: &Inner, session: &ReplaySession) -> bool {
+    lock(&inner.calls)
+        .passthrough_sessions
+        .contains(&session.id)
+}
+
+/// What the HLS routes answer for a passthrough session.
+fn no_hls_preview() -> Refusal {
+    refuse(
+        409,
+        "CONFLICT",
+        "This replay buffer has no HLS preview. Update the app to preview it.",
+    )
+}
+
+/// `activeSessionForCapture`: the active session, or the heal's 404.
+fn session_for_capture(inner: &Inner) -> Result<ReplaySession, Refusal> {
+    let active = lock(&inner.calls).active_session().cloned();
+    active.ok_or_else(|| recover_stale(inner))
+}
+
+/// `createPreviewSnapshot`: a passthrough session (409 for composite), one snapshot at a time
+/// (429 while `snapshot_busy`), and something recorded (400 while warming up). The snapshot is
+/// the buffer's length now.
+pub(crate) fn create_snapshot(inner: &Inner) -> Result<Value, Refusal> {
+    let session = session_for_capture(inner)?;
+    if !is_passthrough(inner, &session) {
+        return Err(refuse(
+            409,
+            "CONFLICT",
+            "This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).",
+        ));
+    }
+    let mut calls = lock(&inner.calls);
+    if calls.snapshot_busy {
+        return Err(refuse(
+            429,
+            "TOO_MANY_REQUESTS",
+            "A replay preview is already being made. Wait for it to finish.",
+        ));
+    }
+    if session.segments == 0 {
+        return Err(warming_up());
+    }
+    let id = calls.new_id("replay-snapshot");
+    let snapshot = Snapshot {
+        id: id.clone(),
+        session_id: session.id.clone(),
+        duration_seconds: session.segments as i64 * 10,
+        start: session.started_at,
+    };
+    calls.snapshots.push(snapshot.clone());
+    Ok(json!({
+        "snapshotId": snapshot.id,
+        "durationSeconds": snapshot.duration_seconds,
+        "bufferStartTime": snapshot.start,
+    }))
+}
+
+fn warming_up() -> Refusal {
+    refuse(
+        400,
+        "BAD_REQUEST",
+        "Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.",
+    )
+}
+
+fn snapshot_expired() -> Refusal {
+    refuse(
+        404,
+        "NOT_FOUND",
+        "This replay preview has expired. Open the preview again.",
+    )
+}
+
+/// `getSnapshot`: one of mine (the fake's sessions are all the signed-in user's), else 404.
+fn find_snapshot(inner: &Inner, snapshot_id: &str) -> Result<Snapshot, Refusal> {
+    lock(&inner.calls)
+        .snapshots
+        .iter()
+        .find(|snapshot| snapshot.id == snapshot_id)
+        .cloned()
+        .ok_or_else(snapshot_expired)
+}
+
+/// `getPreviewSnapshot`'s bytes: the snapshot's WebM, the same fixture for every snapshot.
+pub(crate) fn snapshot_bytes(inner: &Inner, snapshot_id: &str) -> Result<&'static [u8], Refusal> {
+    find_snapshot(inner, snapshot_id).map(|_| SNAPSHOT_WEBM)
+}
+
+/// `captureReplayAsync`: a passthrough session (409 for composite), the destination's checks,
+/// the snapshot (the one named, which must be this share's, or a new one), its range
+/// (`resolveRange`), then the job. Unless `hold_clip_jobs` is on, the clip is made at once and
+/// `replayClipReady` (or `replayClipFailed`) goes out before the 202 does, the order a fast
+/// encode gives; held jobs end on `finish_clip_jobs`.
+pub(crate) fn capture_async(inner: &Inner, capture: Capture) -> Result<Value, Refusal> {
+    let session = session_for_capture(inner)?;
+    if !is_passthrough(inner, &session) {
+        return Err(refuse(
+            409,
+            "CONFLICT",
+            "This replay buffer records with composite: use replay/capture.",
+        ));
+    }
+    check_destination(
+        inner,
+        &capture.destination,
+        capture.target_channel_id.as_deref(),
+        capture.target_dm_id.as_deref(),
+        (
+            "That channel could not be found.",
+            "You don't have permission to post in that conversation.",
+        ),
+    )?;
+    let length = match &capture.snapshot_id {
+        Some(id) => {
+            let snapshot = find_snapshot(inner, id)?;
+            if snapshot.session_id != session.id {
+                return Err(refuse(
+                    400,
+                    "BAD_REQUEST",
+                    "This replay preview belongs to an earlier screen share. Open the preview again.",
+                ));
+            }
+            snapshot.duration_seconds
+        }
+        None if session.segments == 0 => return Err(warming_up()),
+        None => session.segments as i64 * 10,
+    };
+    let (start, end, requested) = match (capture.start_seconds, capture.end_seconds) {
+        (Some(start), Some(end)) => {
+            if start >= end {
+                return Err(refuse(
+                    400,
+                    "BAD_REQUEST",
+                    "Start time must be before end time",
+                ));
+            }
+            if start >= length {
+                return Err(refuse(
+                    400,
+                    "BAD_REQUEST",
+                    "That part of the replay is no longer available. Try a more recent time range.",
+                ));
+            }
+            (start, end.min(length), end - start)
+        }
+        _ => {
+            let wanted = capture.duration_minutes.filter(|m| *m != 0).unwrap_or(1) * 60;
+            ((length - wanted).max(0), length, wanted)
+        }
+    };
+    let job = {
+        let mut calls = lock(&inner.calls);
+        ClipJob {
+            id: calls.new_id("clip-job"),
+            channel_id: session.channel_id.clone(),
+            duration_seconds: end - start,
+            requested_seconds: requested,
+            destination: capture.destination.clone(),
+            target_channel_id: capture.target_channel_id.clone(),
+            target_dm_id: capture.target_dm_id.clone(),
+        }
+    };
+    let job_id = job.id.clone();
+    let held = {
+        let mut calls = lock(&inner.calls);
+        if calls.hold_clip_jobs {
+            calls.held_jobs.push(job.clone());
+        }
+        calls.hold_clip_jobs
+    };
+    if !held {
+        finish_clip_job(inner, job, None);
+    }
+    Ok(json!({ "jobId": job_id }))
+}
+
+/// The finalize (`ReplayClipFinalizeProcessor`): the clip into my library, posted where asked,
+/// and `replayClipReady`; or, with `error`, `replayClipFailed` and nothing stored.
+fn finish_clip_job(inner: &Inner, job: ClipJob, error: Option<String>) {
+    let me = inner.scenario.me.id.clone();
+    if let Some(error) = error {
+        inner.emit_to_user(
+            &me,
+            "replayClipFailed",
+            json!({ "jobId": job.id, "error": error }),
+        );
+        return;
+    }
+    let clip = store_clip(
+        inner,
+        &me,
+        Some(job.channel_id.clone()),
+        job.duration_seconds,
+        false,
+        None,
+    );
+    let message_id = post_clip_message(
+        inner,
+        &clip,
+        &job.destination,
+        job.target_channel_id.as_deref(),
+        job.target_dm_id.as_deref(),
+    );
+    inner.emit_to_user(
+        &me,
+        "replayClipReady",
+        json!({
+            "jobId": job.id,
+            "clipId": clip.id,
+            "fileId": clip.file_id,
+            "durationSeconds": clip.duration_seconds,
+            "requestedDurationSeconds": job.requested_seconds,
+            "sizeBytes": clip.size,
+            "downloadUrl": format!("/file/{}", clip.file_id),
+            "messageId": message_id,
+        }),
+    );
+}
+
+/// The `finish_clip_jobs` control: every held job ends, made, or failed with `error`. How many.
+pub(crate) fn finish_clip_jobs(inner: &Inner, error: Option<String>) -> usize {
+    let jobs = std::mem::take(&mut lock(&inner.calls).held_jobs);
+    let count = jobs.len();
+    for job in jobs {
+        finish_clip_job(inner, job, error.clone());
+    }
+    count
 }
 
 /// Segments reaching the disk: the active session now has `segments` complete ones, and its

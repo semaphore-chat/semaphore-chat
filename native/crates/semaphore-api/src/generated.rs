@@ -4869,6 +4869,116 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Passthrough recording: snapshot the replay buffer into one WebM for the
+    trim preview (stream copy, no encode). See session-info's `recording`.
+    Each copies the whole buffer: 10 a minute, one at a time per user (429)
+
+    Sends a `POST` request to `/api/livekit/replay/preview/snapshot`
+
+    */
+    pub async fn livekit_controller_create_preview_snapshot<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::ReplaySnapshotResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/preview/snapshot", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_create_preview_snapshot",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**A preview snapshot's WebM (VP8/Opus), with range requests
+
+    Sends a `GET` request to `/api/livekit/replay/preview/snapshot/{snapshotId}`
+
+    */
+    pub async fn livekit_controller_get_preview_snapshot<'a>(
+        &'a self,
+        snapshot_id: &'a str,
+    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/replay/preview/snapshot/{}",
+            self.baseurl,
+            encode_path(&snapshot_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self.client.get(url).headers(header_map).build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_preview_snapshot",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => Ok(ResponseValue::stream(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Passthrough recording: queue a clip and answer at once. The clip arrives
+    as replayClipReady (or replayClipFailed) on the user's socket
+
+    Sends a `POST` request to `/api/livekit/replay/capture-async`
+
+    */
+    pub async fn livekit_controller_capture_replay_async<'a>(
+        &'a self,
+        body: &'a types::CaptureReplayDto,
+    ) -> Result<ResponseValue<types::CaptureReplayJobResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/capture-async", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_capture_replay_async",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            202u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Capture a replay clip from the buffer and post to channel or DM
     Rate limited: 3 per minute, 15 per hour to prevent abuse
 

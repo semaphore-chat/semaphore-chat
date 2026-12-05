@@ -6,7 +6,8 @@ use semaphore_core::CoreError;
 use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
     JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, PushedCallRing,
-    ReplayMinutes, ReplaySessionView, ReplayState, ReplayTrim, ShareTracks, SoundCue,
+    QueuedCapture, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ShareTracks, SoundCue,
     SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView,
     VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
 };
@@ -155,6 +156,7 @@ pub struct CaptureRequest {
     pub minutes: ReplayMinutes,
     pub trim: Option<ReplayTrim>,
     pub destination: ClipDestination,
+    pub snapshot_id: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -198,6 +200,38 @@ pub struct ReplaySessionView {
     pub total_seconds: u32,
     pub start_ms: Option<i64>,
     pub end_ms: Option<i64>,
+    pub preview: ReplayPreviewKind,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReplayPreviewKind {
+    Hls,
+    Snapshot,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplaySnapshot {
+    pub snapshot_id: String,
+    pub duration_seconds: u32,
+    pub start_ms: i64,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReplaySnapshotResult {
+    Ready { snapshot: ReplaySnapshot },
+    Busy { message: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum QueuedCapture {
+    Queued { job_id: String },
+    SnapshotGone { message: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReplayClipResult {
+    Saved { clip: CapturedClip },
+    Failed { message: String },
 }
 
 #[uniffi::remote(Record)]
@@ -372,6 +406,19 @@ impl SemaphoreCore {
 
     pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {
         self.run(move |core| async move { core.capture_replay(request).await })
+            .await
+    }
+
+    pub async fn queue_replay_capture(
+        &self,
+        request: CaptureRequest,
+    ) -> Result<QueuedCapture, CoreError> {
+        self.run(move |core| async move { core.queue_replay_capture(request).await })
+            .await
+    }
+
+    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshotResult, CoreError> {
+        self.run(move |core| async move { core.replay_snapshot().await })
             .await
     }
 

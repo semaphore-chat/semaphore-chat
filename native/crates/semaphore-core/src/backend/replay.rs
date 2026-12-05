@@ -49,6 +49,20 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<wire::CaptureReplayResponseDto> {
         Err(unsupported("capturing a replay"))
     }
+    /// Passthrough recording: a preview snapshot of the buffer (`POST replay/preview/snapshot`).
+    async fn livekit_controller_create_preview_snapshot(
+        &self,
+    ) -> BackendResult<wire::ReplaySnapshotResponseDto> {
+        Err(unsupported("the replay preview"))
+    }
+    /// Passthrough recording: queue a clip (`POST replay/capture-async`, 202). Its end comes as
+    /// `replayClipReady` or `replayClipFailed`.
+    async fn livekit_controller_capture_replay_async(
+        &self,
+        _body: wire::CaptureReplayDto,
+    ) -> BackendResult<wire::CaptureReplayJobResponseDto> {
+        Err(unsupported("capturing a replay"))
+    }
     async fn livekit_controller_get_my_clips(&self) -> BackendResult<Vec<wire::ClipResponseDto>> {
         Err(unsupported("the clip library"))
     }

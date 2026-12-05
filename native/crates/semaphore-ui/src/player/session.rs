@@ -255,7 +255,7 @@ impl Playback {
     }
 
     /// Opens (again), dropping any earlier player, and plays once the headers are read unless
-    /// [`Self::autoplay`] is off. Starts at the replay buffer's `start`, else at 0.
+    /// [`Self::autoplay`] is off. Starts at the replay's `start`, else at 0.
     pub fn open(&mut self) {
         self.player = None;
         self.generation += 1;
@@ -265,10 +265,7 @@ impl Playback {
             frames.end(&self.key());
         }
         self.phase = Phase::Loading;
-        self.position = match &self.source {
-            PlaybackSource::ReplayBuffer { start, .. } => *start,
-            PlaybackSource::Attachment(_) => Duration::ZERO,
-        };
+        self.position = self.source.start();
         self.buffered.clear();
         let inbox = self.inbox.clone();
         let events: PlayerEvents = Arc::new(move |event| inbox.push(generation, event));
@@ -284,6 +281,13 @@ impl Playback {
         }
         if self.muted {
             player.set_muted(true);
+        }
+        // A snapshot's bytes open at their start: seek on, as the web does once the metadata is
+        // read (the engine takes commands only once the file is open). Segments open at theirs.
+        if let PlaybackSource::ReplaySnapshot { start, .. } = &self.source
+            && !start.is_zero()
+        {
+            player.seek(*start);
         }
         if self.autoplay {
             player.play();

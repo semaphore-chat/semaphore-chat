@@ -1,6 +1,7 @@
-//! `GET /api/file/{id}` with a `Range` header, by hand: the contract has no way to describe a
-//! 206 body, so the generated call reads the whole file. The backend's `FileController.getFile`
-//! answers a range with 206 and `Content-Range: bytes start-end/size`.
+//! `GET /api/file/{id}` and `GET /api/livekit/replay/preview/snapshot/{id}` with a `Range`
+//! header, by hand: the contract has no way to describe a 206 body, so the generated calls read
+//! the whole file. The backend's `FileController.getFile` and Express's `sendFile` (the snapshot)
+//! answer a range with 206 and `Content-Range: bytes start-end/size`.
 
 use crate::Client;
 use progenitor_client::{ClientInfo, Error, ResponseValue, encode_path};
@@ -36,6 +37,33 @@ impl Client {
         end: u64,
     ) -> Result<ResponseValue<FileRange>, Error<()>> {
         let url = format!("{}/api/file/{}", self.baseurl(), encode_path(id));
+        self.get_range(url, start, end).await
+    }
+
+    /// Bytes `start..=end` of a passthrough replay's preview snapshot (its WebM), as
+    /// [`Self::file_controller_get_file_range`] reads a file.
+    #[allow(clippy::result_large_err)]
+    pub async fn livekit_controller_get_preview_snapshot_range(
+        &self,
+        snapshot_id: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<ResponseValue<FileRange>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/replay/preview/snapshot/{}",
+            self.baseurl(),
+            encode_path(snapshot_id)
+        );
+        self.get_range(url, start, end).await
+    }
+
+    #[allow(clippy::result_large_err)]
+    async fn get_range(
+        &self,
+        url: String,
+        start: u64,
+        end: u64,
+    ) -> Result<ResponseValue<FileRange>, Error<()>> {
         let response = self
             .client()
             .get(url)

@@ -66,6 +66,18 @@ impl ReplayBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w4.run("capture", &[&body]).await
     }
+    async fn livekit_controller_create_preview_snapshot(
+        &self,
+    ) -> BackendResult<wire::ReplaySnapshotResponseDto> {
+        self.w4.run("snapshot", &[]).await
+    }
+    async fn livekit_controller_capture_replay_async(
+        &self,
+        body: wire::CaptureReplayDto,
+    ) -> BackendResult<wire::CaptureReplayJobResponseDto> {
+        let body = serde_json::to_string(&body).unwrap();
+        self.w4.run("capture_async", &[&body]).await
+    }
     async fn livekit_controller_get_my_clips(&self) -> BackendResult<Vec<wire::ClipResponseDto>> {
         self.w4.run("clips", &[]).await
     }

@@ -236,6 +236,16 @@
         "$ref": "./openapi.json#/components/schemas/ReplayBufferStoppedPayloadDto"
       }
     },
+    "replayClipFailed": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/ReplayClipFailedPayloadDto"
+      }
+    },
+    "replayClipReady": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/ReplayClipReadyPayloadDto"
+      }
+    },
     "roleAssigned": {
       "payload": {
         "$ref": "./openapi.json#/components/schemas/RoleAssignedPayloadDto"

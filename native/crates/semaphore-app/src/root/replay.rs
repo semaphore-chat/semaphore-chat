@@ -6,6 +6,10 @@
 //!   player feature); the destinations from the call's community's text channels or my DMs;
 //!   `Core::capture_replay`, or `Core::download_replay` saved where the user chooses
 //!   (`files::ask_save_path`: the config's save dialog, the system's or the rig's queue).
+//! - **Passthrough recordings** (`ReplayPreviewKind::Snapshot`): the trim's snapshot from
+//!   `Core::replay_snapshot`, and the clip queued (`Core::queue_replay_capture`). The dialog says
+//!   it's being made until `CoreEvent::ReplayClipFinished`: "Recording saved" and closed, or the
+//!   failure in it. Closed before then, the end comes as a toast, as the web's snackbar does.
 //! - **Clip libraries** (`ClipLibrary`) on profile pages: mine (`Core::clips`) on my page, the
 //!   user's public ones (`Core::user_clips`) on theirs, played by the window's `Players`.
 //! - **Sharing** a clip (`ShareClipDialog`) to a channel of one of my communities or a DM.
@@ -19,12 +23,16 @@
 //! - **Sessions**: everything here is the session's. Results that land after a sign-out find their
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
+mod jobs;
+
 use super::AppRoot;
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
-    ChannelKind, ClipDestination, LoadState, ReplayMinutes, ViewKey, VoiceRoom,
+    ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
+    ReplayPreviewKind, ViewKey, VoiceRoom,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -56,6 +64,8 @@ pub(super) struct Replay {
     audio_wait: Option<(u64, Task<()>)>,
     /// The start retry the timer is for, and the timer.
     retry: Option<(u64, Task<()>)>,
+    /// Queued clips (`Core::queue_replay_capture`) and ends that beat their 202 here.
+    jobs: ClipJobs,
 }
 
 struct Capture {
@@ -63,6 +73,8 @@ struct Capture {
     /// Asked for the call's channels or my DMs: kept fresh as they load.
     wants_channels: bool,
     wants_dms: bool,
+    /// The queued clip this dialog waits for.
+    job: Option<String>,
     _subscription: Subscription,
 }
 
@@ -138,6 +150,9 @@ fn community_choices(core: &Core) -> Choices {
 
 impl AppRoot {
     pub(super) fn replay_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        if let CoreEvent::ReplayClipFinished { job_id, result } = event {
+            return self.clip_finished(job_id, result.clone(), cx);
+        }
         let CoreEvent::ViewChanged { view } = event else {
             return;
         };
@@ -279,6 +294,7 @@ impl AppRoot {
             dialog,
             wants_channels: false,
             wants_dms: false,
+            job: None,
             _subscription: subscription,
         });
         cx.notify();
@@ -366,6 +382,31 @@ impl AppRoot {
                 let choices = dm_choices(&core);
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
             }
+            CaptureEvent::NeedSnapshot(generation) => {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                    return;
+                };
+                let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.replay_snapshot().await },
+                    move |_, result, _, cx| {
+                        if session.upgrade().is_none() {
+                            return;
+                        }
+                        let result = result
+                            .map_err(|error| refusal(semaphore_ui::replay::PREVIEW_ERROR, &error));
+                        weak.update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx))
+                            .ok();
+                    },
+                );
+            }
+            CaptureEvent::Capture(request)
+                if core.replay_session().preview == ReplayPreviewKind::Snapshot =>
+            {
+                self.queue_capture(dialog, request, window, cx);
+            }
             CaptureEvent::Capture(request) => {
                 let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
@@ -420,7 +461,124 @@ impl AppRoot {
                 .detach();
             }
             CaptureEvent::Retry => core.retry_failed(),
-            CaptureEvent::Close => self.close_capture(&dialog.downgrade(), cx),
+            CaptureEvent::Close => {
+                // Closed while a queued clip is made: it still is, and its end comes as a toast.
+                if let Some(line) = jobs::closing_toast(dialog.read(cx).processing()) {
+                    self.show_toast(line, cx);
+                }
+                self.close_capture(&dialog.downgrade(), cx)
+            }
+        }
+    }
+
+    /// A passthrough recording's capture: queued, then the dialog waits for its end.
+    fn queue_capture(
+        &mut self,
+        dialog: &Entity<CaptureReplayDialog>,
+        request: semaphore_core::model::CaptureRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_failed(None, cx);
+            dialog.set_busy(true, cx);
+        });
+        let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
+        exec.run(
+            window,
+            cx,
+            async move { core.queue_replay_capture(request).await },
+            move |root, result, _, cx| {
+                if session.upgrade().is_none() {
+                    return;
+                }
+                match result {
+                    Ok(QueuedCapture::Queued { job_id }) => root.clip_queued(&weak, job_id, cx),
+                    Ok(QueuedCapture::SnapshotGone { message }) => {
+                        log::info!("the trim's snapshot is gone ({message}): taking a fresh one");
+                        weak.update(cx, |dialog, cx| dialog.snapshot_gone(cx)).ok();
+                    }
+                    Err(error) => {
+                        let message = refusal("Failed to capture replay", &error);
+                        weak.update(cx, |dialog, cx| {
+                            dialog.set_busy(false, cx);
+                            dialog.set_failed(Some(message), cx);
+                        })
+                        .ok();
+                    }
+                }
+            },
+        );
+    }
+
+    /// The server took the clip: the dialog (if still open) waits for its end, unless that came.
+    fn clip_queued(
+        &mut self,
+        dialog: &WeakEntity<CaptureReplayDialog>,
+        job_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(capture) = self
+            .replay
+            .capture
+            .as_mut()
+            .filter(|capture| capture.dialog.entity_id() == dialog.entity_id())
+        {
+            capture.job = Some(job_id.clone());
+            capture
+                .dialog
+                .update(cx, |dialog, cx| dialog.set_processing(true, cx));
+        }
+        if let Some(result) = self.replay.jobs.queued(&job_id) {
+            self.end_clip(&job_id, result, cx);
+        }
+    }
+
+    /// `CoreEvent::ReplayClipFinished`: a queued clip was saved or failed.
+    fn clip_finished(&mut self, job_id: &str, result: ReplayClipResult, cx: &mut Context<Self>) {
+        if let Some(result) = self.replay.jobs.finished(job_id, result) {
+            self.end_clip(job_id, result, cx);
+        }
+    }
+
+    /// A queued clip's end: in its dialog if that's open and waits for it, else as a toast.
+    fn end_clip(&mut self, job_id: &str, result: ReplayClipResult, cx: &mut Context<Self>) {
+        let waiting = self
+            .replay
+            .capture
+            .as_ref()
+            .and_then(|capture| capture.job.clone());
+        let dialog = self
+            .replay
+            .capture
+            .as_ref()
+            .map(|capture| capture.dialog.clone());
+        match (jobs::route(job_id, result, waiting.as_deref()), dialog) {
+            (ClipEnd::CloseSaved, Some(dialog)) => {
+                self.close_capture(&dialog.downgrade(), cx);
+                self.show_toast("Recording saved", cx);
+            }
+            (ClipEnd::DialogFailed(message), Some(dialog)) => {
+                if let Some(capture) = &mut self.replay.capture {
+                    capture.job = None;
+                }
+                dialog.update(cx, |dialog, cx| {
+                    dialog.set_processing(false, cx);
+                    dialog.set_failed(Some(message), cx);
+                });
+            }
+            (ClipEnd::CloseSaved | ClipEnd::SavedToast, _) => {
+                self.show_toast("Recording saved", cx)
+            }
+            (ClipEnd::DialogFailed(message) | ClipEnd::FailureToast(message), _) => {
+                self.show_failure_toast(&message, cx)
+            }
         }
     }
 

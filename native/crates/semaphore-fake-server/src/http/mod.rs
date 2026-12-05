@@ -657,6 +657,37 @@ async fn control(
         "drop_connections" => {
             inner.close_connections();
         }
+        // `{ "mode": "passthrough" | "composite" }`: how replay buffers started from now on
+        // record (REPLAY_RECORDING). Passthrough: WebM preview snapshots, clips queued
+        // (`replay/capture-async`), and the HLS routes answer 409.
+        "replay_recording" => {
+            let passthrough = match request.get("mode").and_then(Value::as_str) {
+                Some("passthrough") => true,
+                Some("composite") | None => false,
+                Some(_) => return invalid("mode must be passthrough or composite"),
+            };
+            lock(&inner.calls).passthrough = passthrough;
+        }
+        // `{ "on": bool }`: a preview snapshot is being made, so another answers 429.
+        "snapshot_busy" => {
+            lock(&inner.calls).snapshot_busy =
+                request.get("on").and_then(Value::as_bool).unwrap_or(true);
+        }
+        // `{ "on": bool }`: queued clips wait for `finish_clip_jobs` instead of ending at once.
+        "hold_clip_jobs" => {
+            lock(&inner.calls).hold_clip_jobs =
+                request.get("on").and_then(Value::as_bool).unwrap_or(true);
+        }
+        // `{ "error"?: string }`: every held clip ends, made (`replayClipReady`) or failed with
+        // `error` (`replayClipFailed`). Answers how many.
+        "finish_clip_jobs" => {
+            let error = request
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let finished = crate::calls::finish_clip_jobs(&inner, error);
+            return json_response(StatusCode::OK, json!({ "finished": finished }));
+        }
         // `{ "on": bool }`: replay stops and restarts answer as servers before #876 do once the
         // egress is ending (`calls::stop_replay`).
         "replay_egress_ending" => {

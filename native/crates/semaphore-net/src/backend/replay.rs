@@ -7,6 +7,20 @@ use semaphore_wire::types as wire;
 
 use super::*;
 
+impl HttpBackend {
+    /// Bytes `start..=end` of preview snapshot `snapshot_id` (`GET
+    /// /api/livekit/replay/preview/snapshot/{id}` with `Range`), for the player's range reader,
+    /// as [`HttpBackend::file_range`] reads a file: bearer token, retried once after a refresh.
+    pub async fn snapshot_range(
+        &self,
+        snapshot_id: &str,
+        start: u64,
+        end: u64,
+    ) -> BackendResult<semaphore_api::FileRange> {
+        rpc!(self, c => c.livekit_controller_get_preview_snapshot_range(snapshot_id, start, end))
+    }
+}
+
 #[async_trait]
 impl ReplayBackend for HttpBackend {
     async fn livekit_controller_start_replay_buffer(
@@ -56,6 +70,20 @@ impl ReplayBackend for HttpBackend {
     ) -> BackendResult<wire::CaptureReplayResponseDto> {
         let body = &body;
         rpc!(self, c => c.livekit_controller_capture_replay(body))
+    }
+
+    async fn livekit_controller_create_preview_snapshot(
+        &self,
+    ) -> BackendResult<wire::ReplaySnapshotResponseDto> {
+        rpc!(self, c => c.livekit_controller_create_preview_snapshot())
+    }
+
+    async fn livekit_controller_capture_replay_async(
+        &self,
+        body: wire::CaptureReplayDto,
+    ) -> BackendResult<wire::CaptureReplayJobResponseDto> {
+        let body = &body;
+        rpc!(self, c => c.livekit_controller_capture_replay_async(body))
     }
 
     async fn livekit_controller_get_my_clips(&self) -> BackendResult<Vec<wire::ClipResponseDto>> {

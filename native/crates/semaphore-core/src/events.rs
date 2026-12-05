@@ -847,6 +847,39 @@ impl State {
             ServerEvent::ReplayBufferFailed(event) => {
                 self.w4_replay_ended(&event.session_id, Some(event.error));
             }
+            // A passthrough clip queued by `queue_replay_capture` was made, or wasn't.
+            ServerEvent::ReplayClipReady(event) => {
+                let whole = |n: f64| {
+                    if n.is_finite() {
+                        n.max(0.0).round()
+                    } else {
+                        0.0
+                    }
+                };
+                let clip = crate::model::CapturedClip {
+                    clip_id: event.clip_id,
+                    file_id: event.file_id,
+                    duration_seconds: whole(event.duration_seconds).min(f64::from(u32::MAX)) as u32,
+                    size_bytes: whole(event.size_bytes) as u64,
+                    download_url: event.download_url,
+                    message_id: event.message_id,
+                };
+                self.w4_clip_finished(
+                    &event.job_id,
+                    crate::model::ReplayClipResult::Saved { clip },
+                );
+            }
+            ServerEvent::ReplayClipFailed(event) => {
+                let message = if event.error.trim().is_empty() {
+                    "Failed to capture replay".to_owned()
+                } else {
+                    event.error
+                };
+                self.w4_clip_finished(
+                    &event.job_id,
+                    crate::model::ReplayClipResult::Failed { message },
+                );
+            }
             // "Your account signed in on a desktop app": a warning, and a new row in the sessions.
             ServerEvent::DesktopSignIn(event) => {
                 self.push_event(crate::platform::CoreEvent::DesktopSignedIn {

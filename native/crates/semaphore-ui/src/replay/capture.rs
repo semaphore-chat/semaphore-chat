@@ -1,11 +1,15 @@
 //! The capture dialog, after `CaptureReplayModal.tsx`: how much (a preset or a custom trim),
 //! where it goes (library, a channel, a DM, or a download only), and the buffer's state.
+//!
+//! A passthrough recording's clip is made after the request returns (`capture-async`): the
+//! dialog then says so ([`CaptureReplayDialog::set_processing`]) until the clip's ready or failed
+//! event, and Cancel closes it while the clip is still made (the owner says when it's saved).
 
 use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
 use super::picker::{Picker, confirmed};
 use super::trim::{TrimEvent, TrimTimeline};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
-use crate::kit::{Alert, Button, Dialog, Radio, Severity, Variant, text};
+use crate::kit::{Alert, Button, Dialog, Radio, Severity, Spinner, Variant, text};
 use crate::panel::common::is_phone;
 use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
@@ -14,6 +18,13 @@ use semaphore_core::model::{
     CaptureRequest, ClipDestination, ReplayMinutes, ReplaySessionView, ReplayState,
 };
 use semaphore_design::LoungeIcon;
+
+/// After a capture found its snapshot expired or of an earlier share, and a fresh one was asked.
+pub const SNAPSHOT_RENEWED: &str =
+    "The replay preview was out of date, so it was made again. Check the trim and capture again.";
+
+/// While a queued clip is made, as the web's snackbar says it.
+pub const PROCESSING: &str = "Making your clip. We'll let you know when it's saved.";
 
 pub struct CaptureReplayDialog {
     state: ReplayState,
@@ -25,7 +36,11 @@ pub struct CaptureReplayDialog {
     channels: Picker,
     dms: Picker,
     busy: bool,
+    /// A queued clip is being made: the dialog waits for its event.
+    processing: bool,
     failed: Option<String>,
+    /// Said, not failed: the snapshot was made again ([`SNAPSHOT_RENEWED`]).
+    notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -41,6 +56,9 @@ impl CaptureReplayDialog {
             cx.subscribe(&trim, |_, _, event: &TrimEvent, cx| match event {
                 TrimEvent::Changed(_) => cx.notify(),
                 TrimEvent::Retry => cx.emit(CaptureEvent::Retry),
+                TrimEvent::NeedSnapshot(generation) => {
+                    cx.emit(CaptureEvent::NeedSnapshot(*generation))
+                }
             }),
             cx.subscribe(&channels.state, |dialog, _, event, cx| {
                 if confirmed(&mut dialog.channels, event, cx) {
@@ -65,7 +83,9 @@ impl CaptureReplayDialog {
             channels,
             dms,
             busy: false,
+            processing: false,
             failed: None,
+            notice: None,
             _subscriptions: subscriptions,
         }
     }
@@ -112,6 +132,47 @@ impl CaptureReplayDialog {
     pub fn set_failed(&mut self, message: Option<String>, cx: &mut Context<Self>) {
         self.failed = message;
         cx.notify();
+    }
+
+    /// A queued clip (`Core::queue_replay_capture`) is being made: the dialog says so and waits;
+    /// `false` when its failure came back (with `set_failed`).
+    pub fn set_processing(&mut self, processing: bool, cx: &mut Context<Self>) {
+        self.processing = processing;
+        if processing {
+            self.busy = false;
+            self.failed = None;
+        }
+        cx.notify();
+    }
+
+    pub fn processing(&self) -> bool {
+        self.processing
+    }
+
+    /// The trim's snapshot came, or failed (`CaptureEvent::NeedSnapshot` of `generation`).
+    pub fn set_snapshot(
+        &mut self,
+        generation: u64,
+        result: Result<semaphore_core::model::ReplaySnapshotResult, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.trim
+            .update(cx, |trim, cx| trim.set_snapshot(generation, result, cx));
+    }
+
+    /// The capture found its snapshot gone (`QueuedCapture::SnapshotGone`): the trim takes a fresh
+    /// one, and the dialog says to capture again.
+    pub fn snapshot_gone(&mut self, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.failed = None;
+        self.notice = Some(SNAPSHOT_RENEWED.to_owned());
+        self.trim.update(cx, |trim, cx| trim.renew_snapshot(cx));
+        cx.notify();
+    }
+
+    /// The controls wait: a capture on its way or a clip being made.
+    fn waiting(&self) -> bool {
+        self.busy || self.processing
     }
 
     pub fn trim(&self) -> &Entity<TrimTimeline> {
@@ -169,9 +230,10 @@ impl CaptureReplayDialog {
 
     /// Capture: what the choices ask for, or why not.
     pub fn capture(&mut self, cx: &mut Context<Self>) {
-        if self.busy || !self.status().can_capture() {
+        if self.waiting() || !self.status().can_capture() {
             return;
         }
+        self.notice = None;
         let destination = match self.target {
             CaptureTarget::Download => {
                 // The stream endpoint takes a preset only (`/livekit/replay/stream`), as on the web.
@@ -194,18 +256,27 @@ impl CaptureReplayDialog {
                 None => return self.refuse("Please select a DM conversation", cx),
             },
         };
-        let trim = if self.trim_on {
-            match self.trim.read(cx).range() {
-                Some(range) => Some(range.trim()),
+        let (trim, snapshot_id) = if self.trim_on {
+            let timeline = self.trim.read(cx);
+            if timeline.snapshot_mode() && timeline.snapshot_id().is_none() {
+                return self.refuse("The replay preview is still loading", cx);
+            }
+            match timeline.range() {
+                // A snapshot's range counts from the snapshot's start: its id goes with it.
+                Some(range) => (
+                    Some(range.trim()),
+                    timeline.snapshot_id().map(str::to_owned),
+                ),
                 None => return self.refuse("There's nothing to trim yet", cx),
             }
         } else {
-            None
+            (None, None)
         };
         cx.emit(CaptureEvent::Capture(CaptureRequest {
             minutes: self.minutes,
             trim,
             destination,
+            snapshot_id,
         }));
     }
 
@@ -244,7 +315,7 @@ impl CaptureReplayDialog {
                 .border_color(border)
                 .bg(bg)
                 .text_color(fg)
-                .when(!self.busy, |tile| {
+                .when(!self.waiting(), |tile| {
                     tile.cursor_pointer()
                         .hover(|style| {
                             style.bg(if selected {
@@ -289,7 +360,7 @@ impl CaptureReplayDialog {
                 self.target == target,
             )
             .description(caption)
-            .disabled(self.busy)
+            .disabled(self.waiting())
             .on_select({
                 let view = cx.weak_entity();
                 move |_, cx| {
@@ -381,7 +452,7 @@ impl Render for CaptureReplayDialog {
         .text()
         .start_icon(LoungeIcon::Scissors)
         .full_width()
-        .disabled(self.busy)
+        .disabled(self.waiting())
         .on_click(cx.listener(|dialog, _, _, cx| {
             let on = !dialog.trim_on;
             dialog.set_trim_on(on, cx);
@@ -396,14 +467,14 @@ impl Render for CaptureReplayDialog {
                 "capture-channel",
                 "Select Channel",
                 "This community has no text channels.",
-                self.busy,
+                self.waiting(),
                 cx,
             )),
             CaptureTarget::Dm => Some(self.dms.field(
                 "capture-dm",
                 "Select DM",
                 "You have no conversations yet.",
-                self.busy,
+                self.waiting(),
                 cx,
             )),
             _ => None,
@@ -450,6 +521,21 @@ impl Render for CaptureReplayDialog {
                 self.status_line(cx)
                     .map(|line| div().mb(px(16.)).child(line)),
             )
+            .when(self.processing, |body| {
+                body.child(
+                    div()
+                        .id("capture-processing")
+                        .test_support()
+                        .mb(px(16.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(Spinner::new("capture-processing-spinner"))
+                        .child(div().flex_1().min_w_0().child(
+                            text(Variant::Body2, PROCESSING).text_color(sem.role.text_secondary),
+                        )),
+                )
+            })
             .child(heading("How much time would you like to capture?"))
             .child(self.presets(phone, cx))
             .child(div().mt(px(8.)).child(trim_button))
@@ -488,6 +574,17 @@ impl Render for CaptureReplayDialog {
             .children(download_note)
             .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
             .children(note)
+            .children(self.notice.clone().map(|message| {
+                div()
+                    .id("capture-notice")
+                    .test_support()
+                    .mt(px(16.))
+                    .child(Alert::new(
+                        "replay-capture-alert-5",
+                        Severity::Info,
+                        message,
+                    ))
+            }))
             .children(self.failed.clone().map(|message| {
                 div().mt(px(16.)).child(Alert::new(
                     "replay-capture-alert-4",
@@ -496,6 +593,7 @@ impl Render for CaptureReplayDialog {
                 ))
             }));
         let label = match (self.busy, self.target) {
+            _ if self.processing => "Making clip...",
             (true, CaptureTarget::Download) => "Downloading...",
             (true, _) => "Capturing...",
             _ => "Capture",
@@ -521,7 +619,7 @@ impl Render for CaptureReplayDialog {
                         .primary()
                         .start_icon(LoungeIcon::Video)
                         .disabled(!can_capture)
-                        .loading(self.busy)
+                        .loading(self.waiting())
                         .on_click(move |_, _, cx| {
                             view.update(cx, |dialog, cx| dialog.capture(cx)).ok();
                         }),

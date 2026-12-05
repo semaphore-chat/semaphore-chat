@@ -253,6 +253,35 @@ async fn get_file(
     response
 }
 
+/// `bytes` answered as Express's `sendFile` answers `Range` (the snapshot route): no or an
+/// unreadable `Range` is the whole file (200); `bytes=start-end` or `bytes=start-` is 206 with
+/// `Content-Range`, the end clamped; a start past the end is 416. `Accept-Ranges: bytes` always.
+pub(super) fn ranged(bytes: &'static [u8], range: Option<&str>) -> Response {
+    let size = bytes.len() as u64;
+    let mut response = Response::new(axum::body::Body::empty());
+    response
+        .headers_mut()
+        .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    let Some((start, end)) = range.and_then(parse_range) else {
+        *response.body_mut() = axum::body::Body::from(bytes);
+        return response;
+    };
+    if start >= size || end.is_some_and(|end| start > end) {
+        *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+        if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
+            response.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+        return response;
+    }
+    let end = end.unwrap_or(size - 1).min(size - 1);
+    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+        response.headers_mut().insert(header::CONTENT_RANGE, value);
+    }
+    *response.body_mut() = axum::body::Body::from(&bytes[start as usize..=end as usize]);
+    response
+}
+
 /// `bytes=start-end` or `bytes=start-`, as the backend's regex `bytes=(\d+)-(\d*)` reads it.
 fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
     let spec = value.trim().strip_prefix("bytes=")?;
