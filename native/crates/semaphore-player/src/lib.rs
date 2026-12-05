@@ -429,7 +429,13 @@ impl FfmpegMedia {
 
     fn duration(&self) -> Option<Duration> {
         // SAFETY: an open media.
-        let us = unsafe { ffi::sp_duration_us(self.raw.as_ptr()) };
+        let mut us = unsafe { ffi::sp_duration_us(self.raw.as_ptr()) };
+        // Matroska's and Ogg's durations are where the file ends on its timeline, a late start
+        // included; MP4's and the others' are their own length already. Frames count from the
+        // start, so the duration does too.
+        if us > 0 && matches!(self.container().as_str(), "matroska,webm" | "ogg") {
+            us = (us - self.start_us).max(0);
+        }
         u64::try_from(us).ok().map(Duration::from_micros)
     }
 

@@ -804,3 +804,50 @@ fn a_failed_fetch_is_a_network_error() {
         *e == PlayerEvent::State(PlaybackState::Failed(PlayerError::Network))
     });
 }
+
+/// Played through the engine, the 440 to 660 Hz change lands at 10 s, with the colour, as in the
+/// source. Segment 1's audio starts 0.187 s before its video (ffmpeg's HLS cut), carrying the
+/// last of the 440 Hz tone, and follows segment 0's (which ends at 9.792 s) with no gap to fill
+/// and no overlap to trim.
+#[cfg(feature = "aac")]
+#[test]
+fn the_engine_plays_across_a_segment_boundary_with_the_tone_change_in_place() {
+    let start = Duration::from_millis(9_300);
+    let (players, speaker) = players(Segments::fixtures(), start);
+    let (events, rx) = events();
+    let player = players.open_with_sink(source(), events, None);
+    until(&rx, "paused", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    player.play();
+    until(
+        &rx,
+        "a position past the boundary",
+        |e| matches!(e, PlayerEvent::Position(p) if *p >= Duration::from_millis(10_300)),
+    );
+    player.pause();
+    until(&rx, "paused again", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    // The left channel from the first sound (the start, 9.3 s) on.
+    let all = speaker.lock().unwrap().clone();
+    let first = all.iter().position(|s| *s != 0).expect("a sound") / 2 * 2;
+    let left: Vec<i16> = all[first..].iter().step_by(2).copied().collect();
+    // Zero crossings in 40 ms windows every 5 ms: 35 for 440 Hz, 53 for 660 Hz.
+    let (window, step) = (1_920, 240);
+    let change = (0..left.len().saturating_sub(window))
+        .step_by(step)
+        .find(|&at| {
+            let crossings = left[at..at + window]
+                .windows(2)
+                .filter(|w| (w[0] < 0) != (w[1] < 0))
+                .count();
+            crossings > 44
+        })
+        .expect("the tone changes");
+    let at = start.as_secs_f64() + (change + window / 2) as f64 / 48_000.0;
+    assert!(
+        (at - 10.0).abs() <= 0.05,
+        "the tone changes at {at:.3} s, want 10 s"
+    );
+}

@@ -112,6 +112,75 @@ impl AudioIo for DeadOutput {
     }
 }
 
+/// The virtual device, reporting a fixed output delay (a Bluetooth sink's, say): the clock is
+/// the samples played less that delay.
+struct Delayed(VirtualIo, u32);
+
+impl AudioIo for Delayed {
+    fn devices(&self) -> Result<AudioDevices, String> {
+        self.0.devices()
+    }
+
+    fn open_input(
+        &self,
+        device: Option<&str>,
+        on_audio: InputCallback,
+        on_error: ErrorCallback,
+    ) -> Result<AudioStream, String> {
+        self.0.open_input(device, on_audio, on_error)
+    }
+
+    fn open_output(
+        &self,
+        device: Option<&str>,
+        mut on_audio: OutputCallback,
+        on_error: ErrorCallback,
+    ) -> Result<AudioStream, String> {
+        let delay = self.1;
+        self.0.open_output(
+            device,
+            Box::new(move |buffer, _| on_audio(buffer, delay)),
+            on_error,
+        )
+    }
+
+    fn open_output_channels(
+        &self,
+        device: Option<&str>,
+        channels: u16,
+        mut on_audio: OutputCallback,
+        on_error: ErrorCallback,
+    ) -> Result<AudioStream, String> {
+        let delay = self.1;
+        self.0.open_output_channels(
+            device,
+            channels,
+            Box::new(move |buffer, _| on_audio(buffer, delay)),
+            on_error,
+        )
+    }
+}
+
+/// The sound from the first to the last non-silent sample has no silence inside it (5 ms of
+/// zeros in a 440 Hz tone is silence put there), and starts within `lead` of the device opening.
+fn assert_sound_in_step(what: &str, played: &[i16], channels: usize, lead: Duration) {
+    let first = played.iter().position(|s| *s != 0).expect("a sound");
+    let at = Duration::from_secs_f64((first / channels) as f64 / 48_000.0);
+    assert!(at <= lead, "{what}: the sound starts {at:?} in");
+    let last = played.iter().rposition(|s| *s != 0).unwrap_or(first);
+    let mut run = 0;
+    let mut longest = 0;
+    for sample in &played[first..=last] {
+        run = if *sample == 0 { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let longest = Duration::from_secs_f64((longest / channels) as f64 / 48_000.0);
+    assert!(
+        longest < Duration::from_millis(5),
+        "{what}: {longest:?} of silence inside the sound"
+    );
+}
+
 impl Rig {
     fn new() -> Self {
         let io = VirtualIo::new();
@@ -209,11 +278,19 @@ fn crossings_per_second(samples: &[i16], rate: f64) -> f64 {
     c as f64 / (samples.len() as f64 / rate)
 }
 
-fn plays_to_the_end(file: &str) {
-    let rig = Rig::new();
+/// Plays `file` to the end and checks it; returns the duration it reported and where it ended.
+fn plays_to_the_end(file: &str) -> (Option<Duration>, Duration) {
+    plays_to_the_end_on(&Rig::new(), file)
+}
+
+fn plays_to_the_end_on(rig: &Rig, file: &str) -> (Option<Duration>, Duration) {
     let surface = Arc::new(Surface::default());
     let (player, rx) = rig.open(file, Some(surface.clone()));
     let opening = until(&rx, "paused with the poster", state(PlaybackState::Paused));
+    let duration = opening.iter().find_map(|e| match e {
+        PlayerEvent::Metadata(m) => Some(m.duration),
+        _ => None,
+    });
     assert_eq!(
         opening
             .iter()
@@ -264,22 +341,23 @@ fn plays_to_the_end(file: &str) {
         "{file}: {rate} crossings a second"
     );
     drop(player);
+    (duration.flatten(), end)
 }
 
 #[test]
 fn vp9_and_opus_play_through_the_real_pipeline() {
-    plays_to_the_end("vp9-opus.webm");
+    let _ = plays_to_the_end("vp9-opus.webm");
 }
 
 #[test]
 fn av1_and_opus_play_through_the_real_pipeline() {
-    plays_to_the_end("av1-opus.mkv");
+    let _ = plays_to_the_end("av1-opus.mkv");
 }
 
 #[cfg(feature = "aac")]
 #[test]
 fn h264_and_aac_play_through_the_real_pipeline() {
-    plays_to_the_end("h264-aac.mp4");
+    let _ = plays_to_the_end("h264-aac.mp4");
 }
 
 /// A replay clip's timeline starts at 1.66 s: counted from zero, it plays (it used to buffer
@@ -287,7 +365,71 @@ fn h264_and_aac_play_through_the_real_pipeline() {
 #[cfg(feature = "aac")]
 #[test]
 fn a_file_whose_timeline_starts_late_plays_through_the_real_pipeline() {
-    plays_to_the_end("h264-aac-late-start.mp4");
+    let _ = plays_to_the_end("h264-aac-late-start.mp4");
+}
+
+/// Matroska's duration is the end of its timeline: a late start is subtracted, so the position
+/// bar ends at the end (it stopped at 55% when the frames counted from zero and it didn't).
+#[test]
+fn a_late_start_webm_reports_its_own_length_and_ends_there() {
+    let (duration, end) = plays_to_the_end("vp9-opus-late-start.webm");
+    let duration = duration.expect("a duration");
+    assert!(
+        duration.as_millis().abs_diff(2008) <= 20,
+        "duration {duration:?}"
+    );
+    assert!(
+        end <= duration + Duration::from_millis(50)
+            && duration.saturating_sub(end) <= Duration::from_millis(250),
+        "ended at {end:?} of {duration:?}"
+    );
+}
+
+/// Each second's audio stored after its 10 video frames, more than the 8-frame video cap: with no
+/// audio queued, video decodes on until the audio comes, so nothing is filled in and the sound
+/// plays on its own timestamps from the start.
+#[cfg(feature = "aac")]
+#[test]
+fn audio_stored_more_than_eight_frames_behind_the_video_stays_in_step() {
+    let rig = Rig::new();
+    let _ = plays_to_the_end_on(&rig, "h264-aac-audio-behind.mp4");
+    let played = rig.speaker.lock().unwrap().clone();
+    assert_sound_in_step("audio behind", &played, 1, Duration::from_millis(60));
+}
+
+/// A device whose delay (900 ms) is longer than the 8-frame video queue (800 ms at 10 fps): the
+/// clock is 900 ms behind the samples taken, so with only 8 frames decoded the ring would run dry
+/// while the clock waits. Video decodes on while no audio is queued, so the sound neither stops
+/// nor gets silence put in.
+#[cfg(feature = "aac")]
+#[test]
+fn a_long_device_delay_neither_starves_nor_shifts_the_sound() {
+    let io = VirtualIo::new();
+    let speaker = Arc::new(Mutex::new(Vec::new()));
+    let heard = speaker.clone();
+    io.set_speaker(Box::new(move |frame| {
+        heard.lock().unwrap().extend_from_slice(frame);
+    }));
+    let rig = Rig::with_audio(Arc::new(Delayed(io, 900)), speaker);
+    let (player, rx) = rig.open("h264-aac.mp4", Some(Arc::new(Surface::default())));
+    until(&rx, "paused with the poster", state(PlaybackState::Paused));
+    player.play();
+    // The clock reaches 1 s once 1.9 s of the 2 s of sound has been taken.
+    let events = until(
+        &rx,
+        "a second played",
+        |e| matches!(e, PlayerEvent::Position(p) if *p >= Duration::from_secs(1)),
+    );
+    assert!(
+        !events.contains(&PlayerEvent::State(PlaybackState::Buffering)),
+        "{events:?}"
+    );
+    player.pause();
+    until(&rx, "paused", state(PlaybackState::Paused));
+    let played = rig.speaker.lock().unwrap().clone();
+    assert_sound_in_step("900 ms delay", &played, 1, Duration::from_millis(60));
+    let seconds = rig.heard().len() as f64 / 48_000.0;
+    assert!(seconds >= 1.8, "heard {seconds} s");
 }
 
 /// Audio starting a second after the video gets silence before it, so the clock runs from zero

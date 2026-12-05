@@ -9,11 +9,15 @@
 //!   stream runs ahead of the other in the file.
 //! - **Clock.** Audio is the master: samples the device has taken since the last seek or
 //!   resume, less its reported delay. Video waits for it, shows, or drops a frame more than one
-//!   frame late. Video with no audio runs on the wall clock. Audio that starts later than the
-//!   clock expects (a track that begins after the video, or a hole in it) is preceded by as much
-//!   silence, up to [`MAX_SILENCE`]; and when the video queue is full (so nothing more is
-//!   decoded) while no audio is left, silence runs the clock to the next frame. Without either
-//!   the clock would stop short of the next video frame and the player would buffer forever.
+//!   frame late. Video with no audio runs on the wall clock.
+//! - **Audio that isn't where the video is.** With no audio queued, video decodes past its cap
+//!   (up to [`STARVED_VIDEO_SPAN`] or [`STARVED_VIDEO_BYTES`]): the audio may sit further on in
+//!   the file, or a device's delay may be longer than 8 frames. Only past that bound is the
+//!   audio taken as missing, and silence runs the clock to the next frame. With video, audio
+//!   that comes later than the queued audio ends (a track starting after the video, a hole)
+//!   gets silence before it, and audio that comes earlier (overlapping that silence) loses the
+//!   overlap, so the sound always plays at its own timestamps. Audio-only media plays straight
+//!   through, as before.
 //! - **Seek.** Each seek has a generation. The decoder goes to the keyframe before the target
 //!   and frames before it are dropped; the ring is flushed by the audio callback, which
 //!   acknowledges the generation, and nothing new is queued until it has. The first frame at the
@@ -117,6 +121,13 @@ const DEFAULT_FRAME: Duration = Duration::from_millis(40);
 const AUDIO_GAP: Duration = Duration::from_millis(50);
 /// The most silence one gap gets (60 s of 48 kHz stereo is 11 MB).
 const MAX_SILENCE: Duration = Duration::from_secs(60);
+/// Audio overlapping what is queued by up to this much loses the overlap; a bigger step back is a
+/// discontinuity (a timeline that restarts), played as it comes.
+const MAX_OVERLAP: Duration = Duration::from_secs(2);
+/// With no audio queued, video decodes past [`VIDEO_CAP`] until its queue spans this long...
+const STARVED_VIDEO_SPAN: Duration = Duration::from_secs(2);
+/// ...or holds this many bytes (17 frames of 3440x1440, 42 of 1080p).
+const STARVED_VIDEO_BYTES: usize = 128 << 20;
 /// How long a pause waits for the output to confirm it is silent. A device chunk is 10 to 20 ms;
 /// 500 ms leaves room for a descheduled audio thread on a loaded machine. Past it the pause is
 /// reported anyway (a device that never calls back gets no sample out either).
@@ -727,8 +738,30 @@ impl Engine {
         let audio_short = self.audio.is_some() && audio_queued < Self::frames_for(AUDIO_TARGET);
         let video_short = self.video.is_some() && self.queue.len() < VIDEO_TARGET;
         let audio_full = audio_queued >= Self::frames_for(AUDIO_CAP);
-        let video_full = self.queue.len() >= VIDEO_CAP;
-        (audio_short || video_short) && !audio_full && !video_full
+        (audio_short || video_short) && !audio_full && !self.video_full()
+    }
+
+    /// No more video is decoded until some is shown: [`VIDEO_CAP`] frames, or while the audio
+    /// queued is short of its target, the starved bound (the audio may be further on in the
+    /// file, or the device's delay longer than the queue).
+    fn video_full(&self) -> bool {
+        if self.queue.len() < VIDEO_CAP {
+            return false;
+        }
+        let audio_short =
+            self.audio.is_some() && self.audio_queued() < Self::frames_for(AUDIO_TARGET);
+        !audio_short || self.video_past_starved_bound()
+    }
+
+    fn video_past_starved_bound(&self) -> bool {
+        let span = match (self.queue.front(), self.queue.back()) {
+            (Some(front), Some(back)) => pts(back.pts_us)
+                .unwrap_or_default()
+                .saturating_sub(pts(front.pts_us).unwrap_or_default()),
+            _ => Duration::ZERO,
+        };
+        let bytes: usize = self.queue.iter().map(|f| f.y.len() + f.uv.len()).sum();
+        span >= STARVED_VIDEO_SPAN || bytes >= STARVED_VIDEO_BYTES
     }
 
     fn wait(&self) -> Duration {
@@ -904,21 +937,34 @@ impl Engine {
         if channels == 0 || rate == 0 {
             return;
         }
+        let total = samples.len() / channels;
+        let skip_to = |from: Duration, to: Duration| {
+            (((to - from).as_secs_f64() * f64::from(rate)) as usize).min(total)
+        };
+        let expected = self.audio_next.unwrap_or(self.base);
         let mut start = 0;
         if let (Some(seek), Some(at)) = (&self.seek, at)
             && at < seek.target
         {
-            let skip = ((seek.target - at).as_secs_f64() * f64::from(rate)) as usize;
-            start = skip.min(samples.len() / channels);
+            start = skip_to(at, seek.target);
+        }
+        // Audio that overlaps what is queued (silence filled for it while it was missing): the
+        // overlap goes, so it plays at its own time. A step back beyond MAX_OVERLAP is a
+        // discontinuity and plays as it comes.
+        if let Some(at) = at
+            && self.video.is_some()
+            && at + AUDIO_GAP < expected
+            && expected - at <= MAX_OVERLAP
+        {
+            start = start.max(skip_to(at, expected));
         }
         let out = self.channels;
-        // Where this frame's first kept sample belongs; before a seek's target is the target.
-        let first = at.map(|at| match &self.seek {
-            Some(seek) if at < seek.target => seek.target,
-            _ => at,
-        });
-        let expected = self.audio_next.unwrap_or(self.base);
+        // Where this frame's first kept sample belongs.
+        let first = at.map(|at| at + Duration::from_secs_f64(start as f64 / f64::from(rate)));
+        // Audio later than what is queued, with video to keep in step with: silence first.
+        // Audio-only media has nothing to keep in step with and plays straight through.
         if let Some(first) = first
+            && self.video.is_some()
             && first > expected + AUDIO_GAP
         {
             let gap = first - expected;
@@ -932,7 +978,7 @@ impl Engine {
             let silence = Self::frames_for(gap.min(MAX_SILENCE)) * out;
             self.pending.extend(std::iter::repeat_n(0, silence));
         }
-        let kept = samples.len() / channels - start;
+        let kept = total - start;
         self.audio_next = Some(
             first.unwrap_or(expected) + Duration::from_secs_f64(kept as f64 / f64::from(rate)),
         );
@@ -965,18 +1011,20 @@ impl Engine {
         }
     }
 
-    /// Playing, the video queue full (so nothing more is decoded) and no audio left to play: the
-    /// audio isn't there, as in a track that starts after the video. The clock is the audio's,
-    /// so it would stop short of the next frame for good; silence up to a frame past that frame
-    /// keeps it running (repeated, a frame at a time, while the gap lasts).
+    /// Playing, no audio left to play, and the video queue past its starved bound (so nothing
+    /// more is decoded): the audio isn't there, as in a track that starts after the video. The
+    /// clock is the audio's, so it would stop short of the next frame for good; silence up to a
+    /// frame past that frame keeps it running (repeated, a frame at a time, while the gap
+    /// lasts). Audio that turns up inside that silence loses the overlap ([`Self::take_audio`]).
     fn fill_blocked_audio(&mut self) {
         if !self.playing
             || self.eof
             || self.audio.is_none()
             || self.output.is_none()
             || !self.flushed()
-            || self.queue.len() < VIDEO_CAP
             || self.audio_queued() > 0
+            || self.queue.len() < VIDEO_CAP
+            || !self.video_past_starved_bound()
         {
             return;
         }

@@ -200,12 +200,20 @@ crate isn't linked at all. Bytes, MB = 10^6:
   paused.
 - **Timelines that don't start at zero**: a file is timed from its first timestamp (FFmpeg's
   `start_time`, the earliest of any stream, when it is after zero): frames come out and seeks go
-  in relative to it. The backend's replay clips, cut by stream copy, start at about 1.66 s; timed
-  from zero by the clock but from 1.66 s by the frames, the player buffered forever. Audio that
-  starts later than the clock expects (a track that begins after the video, or a hole in it) gets
-  silence before it, and when the video queue is full with no audio left, silence runs the clock
-  to the next frame, so it never waits on audio that is not there. Fixtures
-  `h264-aac-late-start.mp4` and `h264-aac-audio-late.mp4`.
+  in relative to it, and a Matroska or Ogg duration (where the file ends on its timeline) has the
+  start taken off. The backend's replay clips, cut by stream copy, start at about 1.66 s; timed
+  from zero by the clock but from 1.66 s by the frames, the player buffered forever. Fixtures
+  `h264-aac-late-start.mp4`, `vp9-opus-late-start.webm`.
+- **Audio that isn't where the video is**: while the audio queued is short of its target, video
+  decodes past its 8-frame cap, up to 2 s of video or 128 MiB, since the audio may be further on
+  in the file (`h264-aac-audio-behind.mp4` stores each second's audio after its 10 frames) or the
+  device's delay longer than 8 frames. Only past that bound, with no audio left, is the audio
+  taken as missing: silence then runs the clock a frame at a time. With video, audio later than
+  the queued audio ends (a track starting after the video, a hole: `h264-aac-audio-late.mp4`)
+  gets silence before it, and audio earlier than that, by up to 2 s, loses the overlap, so the
+  sound plays at its own timestamps. A bigger step back is a discontinuity, played as it comes;
+  audio-only media plays straight through. Known limit: once the file has ended, the clock stops
+  where the device's delay leaves it, so with a long delay the last frames wait.
 - **Corrupt data**: a packet a decoder rejects is skipped and counted (64 in a row is an error);
   an empty packet is ignored (dav1d refuses them).
 - **FFmpeg logging is left alone**: `av_log_set_callback` and `av_log_set_level` are one

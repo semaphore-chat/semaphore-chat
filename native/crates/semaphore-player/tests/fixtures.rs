@@ -56,6 +56,22 @@ const PLAYABLE: &[Playable] = &[
         Some(Codec::H264),
         Some((Codec::Aac, 48_000, 2.0 + 1024.0 / 48_000.0)),
     ),
+    // Fragmented, each second's audio stored after its 10 video frames. No edit list: the
+    // audio's priming stays in.
+    file(
+        "h264-aac-audio-behind.mp4",
+        MP4,
+        2021,
+        Some(Codec::H264),
+        Some((Codec::Aac, 48_000, 2.0 + 1024.0 / 48_000.0)),
+    ),
+    file(
+        "vp9-opus-late-start.webm",
+        MKV,
+        2008,
+        Some(Codec::Vp9),
+        Some((Codec::Opus, 48_000, 2.0)),
+    ),
     // The audio starts 1 s after the video and ends with it: 47 AAC frames, priming untrimmed.
     file(
         "h264-aac-audio-late.mp4",
@@ -464,6 +480,18 @@ fn a_file_whose_timeline_starts_late_is_timed_from_its_start() {
     if cfg!(feature = "aac") {
         assert!(audio.abs() <= 1_000, "first audio frame at {audio} us");
     }
+    // Matroska, whose duration FFmpeg gives as the end of its timeline (3.669 s).
+    let (video, audio) = first_timestamps("vp9-opus-late-start.webm");
+    assert!(video.abs() <= 30_000, "first video frame at {video} us");
+    assert!(audio.abs() <= 30_000, "first audio frame at {audio} us");
+    let duration = open("vp9-opus-late-start.webm")
+        .expect("opens")
+        .duration()
+        .expect("a duration");
+    assert!(
+        duration.as_millis().abs_diff(2008) <= 20,
+        "duration {duration:?}"
+    );
     // A file starting at zero is unchanged: its audio still starts a second in.
     let (video, audio) = first_timestamps("h264-aac-audio-late.mp4");
     assert!(video.abs() <= 1_000, "first video frame at {video} us");
@@ -480,6 +508,7 @@ fn seeking_lands_on_the_keyframe_before_and_decodes_to_the_target() {
     for file in [
         "h264-aac.mp4",
         "h264-aac-late-start.mp4",
+        "vp9-opus-late-start.webm",
         "vp8-vorbis.webm",
         "vp9-opus.webm",
         "av1-opus.mkv",
