@@ -10,6 +10,7 @@ pub mod keep_awake;
 pub mod lifecycle;
 pub mod links;
 pub mod loopback;
+pub mod memory;
 pub mod notify;
 pub mod tray;
 pub mod update;

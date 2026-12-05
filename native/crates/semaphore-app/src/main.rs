@@ -113,6 +113,8 @@ fn register_scheme(data_dir: &std::path::Path) {
 }
 
 fn main() -> ExitCode {
+    // Before anything allocates on another thread: the arena cap applies to arenas made later.
+    semaphore_app::memory::tune_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // These load the binary and its libraries and exit before any window, keyring or socket:
     // `scripts/test-packages.sh` uses `--version` as the package smoke test.
