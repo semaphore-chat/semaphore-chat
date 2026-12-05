@@ -230,28 +230,123 @@ fn online_keeps_the_online_ones_and_search_matches_name_or_username_in_any_case(
 #[test]
 fn each_match_offers_what_fits_where_this_user_stands() {
     let view = view();
-    assert_eq!(match_state(&view, "u-ava", false), MatchState::Friends);
     assert_eq!(
-        match_state(&view, "u-cleo", false),
+        match_state(&view, "u-ava", false, false),
+        MatchState::Friends
+    );
+    assert_eq!(
+        match_state(&view, "u-cleo", false, false),
         MatchState::RequestReceived {
             friendship_id: "r-cleo".into()
         }
     );
     assert_eq!(
-        match_state(&view, "u-emma", false),
+        match_state(&view, "u-emma", false, false),
         MatchState::RequestSent {
-            friendship_id: "r-emma".into()
+            friendship_id: Some("r-emma".into())
         }
     );
-    assert_eq!(match_state(&view, "u-zed", false), MatchState::None);
-    assert_eq!(match_state(&view, "u-zed", true), MatchState::Sending);
+    assert_eq!(match_state(&view, "u-zed", false, false), MatchState::None);
     assert_eq!(
-        match_state(&view, "u-emma", true),
+        match_state(&view, "u-zed", true, false),
+        MatchState::Sending
+    );
+    assert_eq!(
+        match_state(&view, "u-zed", false, true),
         MatchState::RequestSent {
-            friendship_id: "r-emma".into()
+            friendship_id: None
+        },
+        "taken by the server, not read again yet"
+    );
+    assert_eq!(
+        match_state(&view, "u-emma", true, false),
+        MatchState::RequestSent {
+            friendship_id: Some("r-emma".into())
         },
         "the server's answer wins over a send on its way"
     );
+    assert_eq!(
+        match_state(&view, "u-troll", false, false),
+        MatchState::Blocked { busy: false }
+    );
+    assert_eq!(
+        match_state(&view, "u-spam", false, false),
+        MatchState::Blocked { busy: true },
+        "unblocking"
+    );
+}
+
+#[test]
+fn a_blocked_pairs_refusal_is_said_plainly() {
+    assert_eq!(
+        friendly_error(&error("Cannot send friend request to this user")),
+        "You can't send this person a friend request."
+    );
+}
+
+#[test]
+fn a_failed_friend_action_is_said_with_their_name() {
+    let view = view();
+    let says = |event: FriendsEvent| failure_message(&event, &view);
+    assert_eq!(
+        says(FriendsEvent::Block {
+            user_id: "u-ava".into()
+        })
+        .as_deref(),
+        Some("Couldn't block ava. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Unblock {
+            user_id: "u-troll".into()
+        })
+        .as_deref(),
+        Some("Couldn't unblock troll. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Remove {
+            friendship_id: "f-gus".into()
+        })
+        .as_deref(),
+        Some("Couldn't remove Gus Grey from your friends. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Accept {
+            friendship_id: "r-cleo".into()
+        })
+        .as_deref(),
+        Some("Couldn't accept cleo's friend request. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Decline {
+            friendship_id: "r-dev".into()
+        })
+        .as_deref(),
+        Some("Couldn't decline dev's friend request. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Cancel {
+            friendship_id: "r-emma".into()
+        })
+        .as_deref(),
+        Some("Couldn't cancel your friend request to emma. Try again.")
+    );
+    assert_eq!(
+        says(FriendsEvent::Block {
+            user_id: "u-gone".into()
+        })
+        .as_deref(),
+        Some("Couldn't block this person. Try again."),
+        "someone the view no longer has"
+    );
+    for quiet in [
+        FriendsEvent::Message {
+            user_id: "u-ava".into(),
+        },
+        FriendsEvent::Retry,
+        FriendsEvent::AddFriend,
+    ] {
+        assert_eq!(says(quiet.clone()), None, "{quiet:?}");
+    }
 }
 
 #[test]
@@ -610,6 +705,76 @@ fn the_add_search_debounces_and_each_match_acts_by_its_state(cx: &mut TestAppCon
     assert_eq!(
         message.as_deref(),
         Some("You have already sent a friend request to this user.")
+    );
+}
+
+/// The add search with `found` shown for "a".
+fn add_search(
+    cx: &mut TestAppContext,
+    found: Vec<UserView>,
+) -> (
+    crate::dms::rig::Rig<FriendsPanel, FriendsEvent>,
+    Entity<AddFriendForm>,
+) {
+    let rig = panel(cx);
+    rig.click(cx, "friends-add");
+    let form = rig.with(cx, |panel, window, cx| {
+        panel.update(cx, |panel, cx| panel.add_form(window, cx))
+    });
+    rig.with(cx, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.preset("a", Found::Ready(found), window, cx)
+        })
+    });
+    rig.clear();
+    (rig, form)
+}
+
+#[gpui_kit::test]
+fn a_sent_request_stays_sent_until_the_requests_are_read_again(cx: &mut TestAppContext) {
+    let (rig, form) = add_search(cx, vec![user("zed")]);
+    let outcome = |cx: &mut TestAppContext, outcome: AddOutcome| {
+        rig.with(cx, |panel, _, cx| {
+            panel.update(cx, |panel, cx| panel.set_add_outcome("u-zed", outcome, cx))
+        })
+    };
+    outcome(cx, AddOutcome::Sending);
+    outcome(cx, AddOutcome::Sent);
+    assert!(rig.has(cx, "add-friend-sent-u-zed"), "the server took it");
+    assert!(!rig.has(cx, "add-friend-send-u-zed"), "no second send");
+    // The read that follows fails, or hasn't landed: still sent.
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| panel.set_view(view(), cx))
+    });
+    assert!(rig.has(cx, "add-friend-sent-u-zed"));
+    // The requests read again, with zed: the view says it from here on.
+    let mut read = view();
+    read.outgoing.push(request("zed", false));
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| panel.set_view(read, cx))
+    });
+    assert!(rig.has(cx, "add-friend-sent-u-zed"));
+    // Cancelled since: Send request again.
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| panel.set_view(view(), cx))
+    });
+    assert!(rig.has(cx, "add-friend-send-u-zed"));
+    let _ = form;
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_blocked_match_offers_unblock_not_a_request(cx: &mut TestAppContext) {
+    let (rig, _form) = add_search(cx, vec![user("troll"), user("spam")]);
+    assert!(!rig.has(cx, "add-friend-send-u-troll"));
+    rig.click(cx, "add-friend-unblock-u-troll");
+    rig.click(cx, "add-friend-unblock-u-spam");
+    assert_eq!(
+        rig.events(),
+        [FriendsEvent::Unblock {
+            user_id: "u-troll".into()
+        }],
+        "one already unblocking does nothing"
     );
 }
 

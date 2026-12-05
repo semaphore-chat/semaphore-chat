@@ -148,6 +148,8 @@ pub struct AddFriendForm {
     instance: SharedString,
     /// Users a request is on its way to.
     sending: HashSet<String>,
+    /// Users the server took a request to, until the requests are read again.
+    sent: HashSet<String>,
     /// The last request's refusal, said as the web says it.
     error: Option<String>,
     clock: PanelClock,
@@ -373,6 +375,60 @@ impl FriendsPanel {
             cx,
         );
     }
+}
+
+/// The toast a failed friend action shows, named from `view` as it was when the user asked (the
+/// change may have taken the row away since): "Couldn't block aiko. Try again." `None` for
+/// events that change nothing on the server, or whose screens say it themselves (Add friend).
+pub fn failure_message(event: &FriendsEvent, view: &FriendsView) -> Option<String> {
+    use crate::dms::names::user_name;
+    let by_user = |user_id: &str| {
+        view.friends
+            .iter()
+            .map(|row| &row.user)
+            .chain(view.blocked.iter().map(|row| &row.user))
+            .chain(view.incoming.iter().map(|row| &row.user))
+            .chain(view.outgoing.iter().map(|row| &row.user))
+            .find(|user| user.id == user_id)
+            .map(user_name)
+    };
+    let by_friendship = |friendship_id: &str| {
+        view.friends
+            .iter()
+            .find(|row| row.friendship_id == friendship_id)
+            .map(|row| &row.user)
+            .or_else(|| {
+                view.incoming
+                    .iter()
+                    .chain(view.outgoing.iter())
+                    .find(|row| row.friendship_id == friendship_id)
+                    .map(|row| &row.user)
+            })
+            .map(user_name)
+    };
+    let someone = |name: Option<String>| name.unwrap_or_else(|| "this person".to_owned());
+    let what = match event {
+        FriendsEvent::Block { user_id } => format!("block {}", someone(by_user(user_id))),
+        FriendsEvent::Unblock { user_id } => format!("unblock {}", someone(by_user(user_id))),
+        FriendsEvent::Remove { friendship_id } => format!(
+            "remove {} from your friends",
+            someone(by_friendship(friendship_id))
+        ),
+        FriendsEvent::Accept { friendship_id } => format!(
+            "accept {}'s friend request",
+            someone(by_friendship(friendship_id))
+        ),
+        FriendsEvent::Decline { friendship_id } => format!(
+            "decline {}'s friend request",
+            someone(by_friendship(friendship_id))
+        ),
+        FriendsEvent::Cancel { friendship_id } => format!(
+            "cancel your friend request to {}",
+            someone(by_friendship(friendship_id))
+        ),
+        _ => return None,
+    };
+    Some(format!("Couldn't {what}. Try again."))
 }
 
 #[cfg(feature = "stories")]

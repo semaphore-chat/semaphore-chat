@@ -401,6 +401,24 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        // Just sent (before the requests are read again) and someone this user blocked.
+        Story::new("friends-add-sent-and-blocked", |env, window, cx| {
+            let found = Found::Ready(vec![
+                person("tombraider", "tomb.raider", None),
+                person("troll", "troll_account", None),
+                person("spam", "spammy", Some("Totally Real Giveaways")),
+                person("tomoko", "tomoko", None),
+            ]);
+            adding(
+                tom_view(),
+                "t",
+                found,
+                vec![("u-tombraider", AddOutcome::Sent)],
+                env,
+                window,
+                cx,
+            )
+        }),
         Story::new("friends-add-searching", |env, window, cx| {
             adding(
                 page_view(),

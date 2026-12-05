@@ -38,10 +38,15 @@ use semaphore_ui::auth::{InviteJoinState, InviteScreen};
 use semaphore_ui::dms::names::dm_title;
 use semaphore_ui::dms::picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 use semaphore_ui::dms::{DmHeader, DmHeaderEvent};
-use semaphore_ui::friends::{AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel};
-use semaphore_ui::kit::{Alert, Button, Dialog, Severity, Speaker, spacing};
+use semaphore_ui::friends::{
+    AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel, failure_message,
+};
+use semaphore_ui::kit::{Alert, Button, Dialog, Severity, Speaker, ToastRequest, spacing};
 use semaphore_ui::nav::Route;
 use semaphore_ui::shortcuts::{ShortcutSheet, ShortcutSheetEvent};
+
+/// The toast a failed friend action shows: one at a time, the latest replacing the last.
+const FRIENDS_TOAST: &str = "friends-failed";
 
 actions!(
     u9,
@@ -432,6 +437,12 @@ impl AppRoot {
         ) else {
             return;
         };
+        // Named from what the page showed when the user asked: the change may take the row away.
+        let failed = self
+            .u9
+            .friends
+            .as_ref()
+            .and_then(|page| failure_message(event, page.view.read(cx).view()));
         match event.clone() {
             FriendsEvent::Message { user_id } => exec.run(
                 window,
@@ -444,36 +455,49 @@ impl AppRoot {
                     Err(error) => log::warn!("opening the DM failed: {error}"),
                 },
             ),
-            FriendsEvent::Accept { friendship_id } => exec.fire(async move {
-                log_failure(
-                    "accepting a friend request",
-                    core.accept_friend_request(friendship_id).await,
-                )
-            }),
-            FriendsEvent::Decline { friendship_id } => exec.fire(async move {
-                log_failure(
-                    "declining a friend request",
-                    core.decline_friend_request(friendship_id).await,
-                )
-            }),
-            FriendsEvent::Cancel { friendship_id } => exec.fire(async move {
-                log_failure(
-                    "cancelling a friend request",
-                    core.cancel_friend_request(friendship_id).await,
-                )
-            }),
-            FriendsEvent::Remove { friendship_id } => exec.fire(async move {
-                log_failure("removing a friend", core.remove_friend(friendship_id).await)
-            }),
+            FriendsEvent::Accept { friendship_id } => self.u9_friend_change(
+                failed,
+                "accepting a friend request",
+                async move { core.accept_friend_request(friendship_id).await },
+                window,
+                cx,
+            ),
+            FriendsEvent::Decline { friendship_id } => self.u9_friend_change(
+                failed,
+                "declining a friend request",
+                async move { core.decline_friend_request(friendship_id).await },
+                window,
+                cx,
+            ),
+            FriendsEvent::Cancel { friendship_id } => self.u9_friend_change(
+                failed,
+                "cancelling a friend request",
+                async move { core.cancel_friend_request(friendship_id).await },
+                window,
+                cx,
+            ),
+            FriendsEvent::Remove { friendship_id } => self.u9_friend_change(
+                failed,
+                "removing a friend",
+                async move { core.remove_friend(friendship_id).await },
+                window,
+                cx,
+            ),
             // One call: the server ends the friendship and any request with the block.
-            FriendsEvent::Block { user_id } => {
-                exec.fire(
-                    async move { log_failure("blocking a user", core.block_user(user_id).await) },
-                )
-            }
-            FriendsEvent::Unblock { user_id } => exec.fire(async move {
-                log_failure("unblocking a user", core.unblock_user(user_id).await)
-            }),
+            FriendsEvent::Block { user_id } => self.u9_friend_change(
+                failed,
+                "blocking a user",
+                async move { core.block_user(user_id).await },
+                window,
+                cx,
+            ),
+            FriendsEvent::Unblock { user_id } => self.u9_friend_change(
+                failed,
+                "unblocking a user",
+                async move { core.unblock_user(user_id).await },
+                window,
+                cx,
+            ),
             FriendsEvent::AddFriend => {}
             FriendsEvent::Add(AddFriendEvent::Search { query }) => {
                 let Some(panel) = self.u9.friends.as_ref().map(|page| page.view.clone()) else {
@@ -519,6 +543,31 @@ impl AppRoot {
             FriendsEvent::OpenProfile { user_id } => self.open_profile(user_id, window, cx),
             FriendsEvent::Retry => core.retry_failed(),
         }
+    }
+
+    /// Runs a friend change; a failure is logged and toasted (`failed`, from `failure_message`).
+    fn u9_friend_change(
+        &mut self,
+        failed: Option<String>,
+        what: &'static str,
+        work: impl std::future::Future<Output = Result<(), semaphore_core::platform::CoreError>>
+        + Send
+        + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(exec) = self.services.as_ref().map(|services| services.exec.clone()) else {
+            return;
+        };
+        exec.run(window, cx, work, move |this, result, _, cx| {
+            if let Err(error) = result {
+                log::warn!("{what}: {error}");
+                if let Some(message) = failed {
+                    let request = ToastRequest::new(message).id(FRIENDS_TOAST).danger();
+                    this.toasts().show(request, cx);
+                }
+            }
+        });
     }
 
     // ---- A DM group: "Add people" and "Leave group". ----
@@ -956,13 +1005,6 @@ fn add_people_dialog(add: &AddPeople, cx: &mut Context<AppRoot>) -> AnyElement {
                 .ok();
         })
         .into_any_element()
-}
-
-/// A message a failed change is logged with: the screens show their own.
-fn log_failure(what: &str, result: Result<(), semaphore_core::platform::CoreError>) {
-    if let Err(error) = result {
-        log::warn!("{what}: {error}");
-    }
 }
 
 /// A failed change as the screens' `AddOutcome::Failed` takes it.

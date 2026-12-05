@@ -27,7 +27,8 @@ pub enum AddOutcome {
     #[default]
     Idle,
     Sending,
-    /// The server took it: the match shows "Request sent" once the friends are read again.
+    /// The server took it: the match says "Request sent" from now on, before the friends are
+    /// read again.
     Sent,
     Failed(ErrorView),
 }
@@ -38,6 +39,10 @@ pub fn friendly_error(error: &ErrorView) -> String {
         "Already friends with this user" => "You are already friends with this user.".to_owned(),
         "Friend request already sent" => {
             "You have already sent a friend request to this user.".to_owned()
+        }
+        // Either of them blocked the other (`sendFriendRequest`'s 403).
+        "Cannot send friend request to this user" => {
+            "You can't send this person a friend request.".to_owned()
         }
         "" => "Failed to send friend request".to_owned(),
         message => message.to_owned(),
@@ -52,9 +57,14 @@ pub enum MatchState {
     /// A request is on its way.
     Sending,
     Friends,
-    /// "Request sent".
+    /// "Request sent". No friendship id yet while the server took it but the requests are
+    /// still to be read again.
     RequestSent {
-        friendship_id: String,
+        friendship_id: Option<String>,
+    },
+    /// This user blocked them: "Blocked" and Unblock, busy while unblocking.
+    Blocked {
+        busy: bool,
     },
     /// They asked first: "Accept".
     RequestReceived {
@@ -62,9 +72,13 @@ pub enum MatchState {
     },
 }
 
-/// What `user_id`'s row offers, from the friends and requests (`relationshipMap`), with a request
-/// on its way first.
-pub fn match_state(view: &FriendsView, user_id: &str, sending: bool) -> MatchState {
+/// What `user_id`'s row offers, from the blocked list, the friends and requests
+/// (`relationshipMap`), then a request the server took (`sent`, until the requests are read again)
+/// and one on its way (`sending`).
+pub fn match_state(view: &FriendsView, user_id: &str, sending: bool, sent: bool) -> MatchState {
+    if let Some(row) = view.blocked.iter().find(|row| row.user.id == user_id) {
+        return MatchState::Blocked { busy: row.busy };
+    }
     if view.friends.iter().any(|row| row.user.id == user_id) {
         return MatchState::Friends;
     }
@@ -75,7 +89,12 @@ pub fn match_state(view: &FriendsView, user_id: &str, sending: bool) -> MatchSta
     }
     if let Some(row) = view.outgoing.iter().find(|row| row.user.id == user_id) {
         return MatchState::RequestSent {
-            friendship_id: row.friendship_id.clone(),
+            friendship_id: Some(row.friendship_id.clone()),
+        };
+    }
+    if sent {
+        return MatchState::RequestSent {
+            friendship_id: None,
         };
     }
     if sending {
@@ -129,6 +148,7 @@ impl AddFriendForm {
             view: FriendsView::default(),
             instance: SharedString::default(),
             sending: Default::default(),
+            sent: Default::default(),
             error: None,
             clock: Default::default(),
             time: Default::default(),
@@ -170,6 +190,11 @@ impl AddFriendForm {
     }
 
     pub(crate) fn set_view(&mut self, view: FriendsView, cx: &mut Context<Self>) {
+        // A sent request the view now holds (or that became a friendship) needs no mark.
+        self.sent.retain(|user_id| {
+            !view.outgoing.iter().any(|row| &row.user.id == user_id)
+                && !view.friends.iter().any(|row| &row.user.id == user_id)
+        });
         self.view = view;
         cx.notify();
     }
@@ -203,8 +228,15 @@ impl AddFriendForm {
                 self.sending.insert(user_id.to_owned());
                 self.error = None;
             }
-            AddOutcome::Idle | AddOutcome::Sent => {
+            AddOutcome::Idle => {
                 self.sending.remove(user_id);
+            }
+            AddOutcome::Sent => {
+                self.sending.remove(user_id);
+                // "Request sent" until the requests are read again, even if that read fails.
+                if !self.view.outgoing.iter().any(|row| row.user.id == user_id) {
+                    self.sent.insert(user_id.to_owned());
+                }
             }
             AddOutcome::Failed(error) => {
                 self.sending.remove(user_id);
@@ -244,7 +276,7 @@ impl AddFriendForm {
     }
 
     fn send(&mut self, user_id: String, cx: &mut Context<Self>) {
-        if self.sending.contains(&user_id) {
+        if self.sending.contains(&user_id) || self.sent.contains(&user_id) {
             return;
         }
         cx.emit(FriendsEvent::Add(AddFriendEvent::Send { user_id }));
@@ -257,7 +289,12 @@ impl AddFriendForm {
         } else {
             ControlSize::Sm
         };
-        let state = match_state(&self.view, &user.id, self.sending.contains(&user.id));
+        let state = match_state(
+            &self.view,
+            &user.id,
+            self.sending.contains(&user.id),
+            self.sent.contains(&user.id),
+        );
         let name = user_name(user);
         match state {
             MatchState::None | MatchState::Sending => {
@@ -305,6 +342,23 @@ impl AddFriendForm {
                 )
                 .child(text(Variant::Body2, "Request sent").font_weight(FontWeight(600.)))
                 .into_any_element(),
+            MatchState::Blocked { busy } => {
+                let user_id = user.id.clone();
+                Button::new(
+                    SharedString::from(format!("add-friend-unblock-{}", user.id)),
+                    "Unblock",
+                )
+                .accessibility_label(format!("Unblock {name}"))
+                .soft()
+                .size(size)
+                .loading(busy)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(FriendsEvent::Unblock {
+                        user_id: user_id.clone(),
+                    })
+                }))
+                .into_any_element()
+            }
             MatchState::Friends => div()
                 .id(SharedString::from(format!(
                     "add-friend-friends-{}",
@@ -374,8 +428,9 @@ impl AddFriendForm {
                     .into_any_element(),
                 ];
                 for user in &options {
-                    let secondary = match match_state(&self.view, &user.id, false) {
+                    let secondary = match match_state(&self.view, &user.id, false, false) {
                         MatchState::RequestReceived { .. } => "Sent you a request".to_owned(),
+                        MatchState::Blocked { .. } => "Blocked".to_owned(),
                         _ => format!("@{}", user.username),
                     };
                     let action = self.match_action(user, touch, cx);
