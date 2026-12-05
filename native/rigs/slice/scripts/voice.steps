@@ -168,15 +168,29 @@ wait core watching 0
 expect core voice connected
 tick 100
 snap 05-live-bar-elsewhere
+# Watch opens the call view with the camera alone (Spotlight), as Discord's Watch Stream does.
 click call-watch-0
 wait core watching 1
+wait core element voice-camera
+wait core surface hidden
+wait core spotlit camera demo-peer
+# Back elsewhere, the watched picture; a click on it returns to the call view, spotlit.
+click channel-$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core surface shown
 wait core element call-stop-watching
 wait core surface-frames within 30
 tick 100
 snap 05b-live-watching
+click call-surface-open
+wait core element voice-camera
+wait core surface hidden
+wait core spotlit camera demo-peer
+# Its X stops it; the room's name opens the call view.
+click channel-$ID(cc-general)
+wait core surface shown
 click call-stop-watching
 wait core watching 0
-# The room's name opens the call view.
 click call-bar-open
 wait core element voice-camera
 wait core surface hidden

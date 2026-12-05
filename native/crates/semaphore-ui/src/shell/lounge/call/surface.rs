@@ -3,17 +3,24 @@
 //! of the call you are in, in the call slot above the call bar, while you are away from the call
 //! view. The kit's CallStack bounds it (two fifths of the height) and it scrolls inside itself.
 //!
-//! - A share or camera you do not watch is a row with Watch: nothing is received until you choose
-//!   it, as on the web (and as Discord asks you to click to watch a stream). Beyond
-//!   [`OFFERED_ROWS`] of them a summary row counts them all and offers the call view.
-//! - A watched one is a kit MediaTile with its video; shares first, then cameras. On a phone (the
-//!   slot spans the window) two to a row; in the 288 px left column, one under the other.
-//! - Stop watching stops every picture you watch, so no stream stays received with nothing on
-//!   screen.
+//! Everything here leads to the call view, as Discord's mini stream does: the surface is a way
+//! back to the stream, not a place to watch it.
+//!
+//! - A share or camera you do not watch is a row, the name over what it is, with Watch: Watch
+//!   watches it and opens the call view with it alone (Spotlight). Nothing is received until
+//!   then. Beyond [`OFFERED_ROWS`] of them a summary row counts them all and offers the call view.
+//! - The first watched one (shares first) is a kit MediaTile with its video: a click, or its
+//!   Open button, opens the call view with it alone; its X stops watching it. More watched ones
+//!   are a row that counts them and opens the call view on the grid, where they all are. On a
+//!   phone there is no picture at all, only rows: tapping a watched one (or its Open) opens the
+//!   full-screen call view with it alone.
 //! - Your own share: a row with Stop sharing.
 
 use super::super::Act;
-use crate::kit::{Button, ButtonSize, Card, Icon, ListRow, MediaKind, MediaTile, Padding};
+use crate::kit::{
+    Button, ButtonSize, Card, Icon, IconButton, IconButtonVariant, ListRow, MediaKind, MediaTile,
+    Padding,
+};
 use crate::theme::SemTheme;
 use crate::voice::{Fit, TileDemand, VideoFrames, display_name};
 use gpui_kit::base::TestSupportExt as _;
@@ -21,7 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::VoiceView;
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{SPACE_SM, SPACE_XS};
+use semaphore_design::lounge::SPACE_XS;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -81,6 +88,19 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+/// What a row says under the name: "Sharing screen" or "Camera on".
+pub fn offer_status(tile: &SurfaceTile) -> &'static str {
+    match tile.kind {
+        TileKind::Screen => "Sharing screen",
+        TileKind::Camera => "Camera on",
+    }
+}
+
+/// "Watching 2 more": the watched streams past the one the surface shows.
+pub fn watching_more(count: usize) -> String {
+    format!("Watching {count} more")
+}
+
 /// "2 screens shared · 8 cameras on": what is published, by kind. Empty for none.
 pub fn offered_summary(tiles: &[SurfaceTile]) -> String {
     let screens = tiles
@@ -103,16 +123,22 @@ pub fn shows_surface(tiles: &[SurfaceTile], sharing_screen: bool) -> bool {
     !tiles.is_empty() || sharing_screen
 }
 
-/// Watch, with the track's sid.
+/// Watch, Open or Stop watching, with the track's sid.
 pub type WatchAct = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What the surface's buttons do.
 #[derive(Clone)]
 pub struct SurfaceActions {
+    /// Watch on a row: watch it and open the call view with it alone.
     pub watch: WatchAct,
-    pub stop_watching: Act,
+    /// The watched picture (or, on a phone, its row): the call view with it alone.
+    pub open_stream: WatchAct,
+    /// The watched picture's X: stop watching that one.
+    pub stop_watching: WatchAct,
     pub stop_sharing: Act,
     pub open_call_view: Act,
+    /// "Watching N more": the call view on the grid, every watched stream on screen.
+    pub open_watched: Act,
     /// The watched tiles on screen and their sizes, every frame the surface paints.
     pub demands: Rc<dyn Fn(Vec<TileDemand>)>,
 }
@@ -194,45 +220,127 @@ fn video_tile(
 impl RenderOnce for CallSurface {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
-        let pairs = crate::kit::WidthRange::current(window).is_phone();
+        let phone = crate::kit::WidthRange::current(window).is_phone();
         let (watched, offered): (Vec<_>, Vec<_>) =
             self.tiles.iter().cloned().partition(|tile| tile.watched);
         let visible: Rc<RefCell<Vec<TileDemand>>> = Rc::default();
 
-        let per_row = if pairs { 2 } else { 1 };
-        let tiles = (!watched.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_SM))
-                .children(watched.chunks(per_row).map(|row| {
-                    div()
-                        .flex()
-                        .gap(px(SPACE_SM))
-                        .children(row.iter().map(|tile| {
-                            div().flex_1().min_w_0().child(video_tile(
-                                tile,
-                                self.frames.clone(),
-                                visible.clone(),
-                            ))
-                        }))
-                }))
-        });
-        let watching = (!watched.is_empty()).then(|| {
+        // The first watched stream (shares come first): its picture, which opens the call view.
+        // On a phone, no picture: the call view is a tap away and fills the screen.
+        let shown = (!phone).then(|| watched.first()).flatten().map(|tile| {
+            let sid = tile.id.clone();
+            let open = self.actions.open_stream.clone();
+            let open_button = self.actions.open_stream.clone();
             let stop = self.actions.stop_watching.clone();
-            ListRow::new(
-                "call-watching",
-                if watched.len() == 1 {
-                    format!("Watching {}", tile_label(&watched[0]))
-                } else {
-                    format!("Watching {}", watched.len())
-                },
-            )
-            .trailing(
-                Button::new("call-stop-watching", "Stop watching")
-                    .soft()
+            let (open_sid, stop_sid) = (sid.clone(), sid.clone());
+            let label = tile_label(tile);
+            div()
+                .id("call-surface-open")
+                .test_support()
+                .role(Role::Button)
+                .aria_label(format!("Open {label} in the call view"))
+                .relative()
+                .cursor(CursorStyle::PointingHand)
+                .on_click(move |_, window, cx| open(&sid, window, cx))
+                .child(video_tile(tile, self.frames.clone(), visible.clone()))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(SPACE_XS))
+                        .right(px(SPACE_XS))
+                        .flex()
+                        .gap(px(SPACE_XS))
+                        .child(
+                            IconButton::new(
+                                "call-open-stream",
+                                LoungeIcon::Maximize,
+                                format!("Open {label} in the call view"),
+                            )
+                            .small()
+                            .variant(IconButtonVariant::Soft)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                open_button(&open_sid, window, cx);
+                            }),
+                        )
+                        .child(
+                            IconButton::new(
+                                "call-stop-watching",
+                                LoungeIcon::X,
+                                format!("Stop watching {label}"),
+                            )
+                            .small()
+                            .variant(IconButtonVariant::Soft)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                stop(&stop_sid, window, cx);
+                            }),
+                        ),
+                )
+        });
+        // A phone's watched streams: a row each, a tap opening the call view, X stopping it.
+        let watched_rows = phone.then(|| {
+            watched
+                .iter()
+                .enumerate()
+                .map(|(index, tile)| {
+                    let (open, stop) = (
+                        self.actions.open_stream.clone(),
+                        self.actions.stop_watching.clone(),
+                    );
+                    let row_open = self.actions.open_stream.clone();
+                    let (open_sid, stop_sid, row_sid) =
+                        (tile.id.clone(), tile.id.clone(), tile.id.clone());
+                    let label = tile_label(tile);
+                    let stop_id = if index == 0 {
+                        SharedString::from("call-stop-watching")
+                    } else {
+                        SharedString::from(format!("call-stop-watching-{index}"))
+                    };
+                    ListRow::new(
+                        SharedString::from(format!("call-watched-{}", tile.id)),
+                        tile.name.clone(),
+                    )
+                    .secondary(format!("Watching \u{b7} {}", offer_status(tile)))
+                    .label(format!("Open {label} in the call view"))
+                    .leading(Icon::new(LoungeIcon::Eye).color(sem.role.accent))
+                    .on_click(move |window, cx| row_open(&row_sid, window, cx))
+                    .trailing(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS))
+                            .child(
+                                Button::new(
+                                    SharedString::from(format!("call-open-{index}")),
+                                    "Open",
+                                )
+                                .accessibility_label(format!("Open {label} in the call view"))
+                                .soft()
+                                .size(ButtonSize::Sm)
+                                .on_click(move |_, window, cx| open(&open_sid, window, cx)),
+                            )
+                            .child(
+                                IconButton::new(
+                                    stop_id,
+                                    LoungeIcon::X,
+                                    format!("Stop watching {label}"),
+                                )
+                                .small()
+                                .on_click(move |_, window, cx| stop(&stop_sid, window, cx)),
+                            ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let more = (!phone && watched.len() > 1).then(|| {
+            let open = self.actions.open_watched.clone();
+            ListRow::new("call-watching-more", watching_more(watched.len() - 1)).trailing(
+                Button::new("call-watching-open", "Open")
+                    .accessibility_label("Open every watched stream in the call view")
+                    .ghost()
                     .size(ButtonSize::Sm)
-                    .on_click(move |_, window, cx| stop(window, cx)),
+                    .on_click(move |_, window, cx| open(window, cx)),
             )
         });
         let many = offered.len() > OFFERED_ROWS;
@@ -254,24 +362,23 @@ impl RenderOnce for CallSurface {
             .map(|(index, tile)| {
                 let watch = self.actions.watch.clone();
                 let sid = tile.id.clone();
-                let (icon, words) = match tile.kind {
-                    TileKind::Screen => (
-                        LoungeIcon::ScreenShare,
-                        format!("{} is sharing their screen", tile.name),
-                    ),
-                    TileKind::Camera => {
-                        (LoungeIcon::Video, format!("{}'s camera is on", tile.name))
-                    }
+                let icon = match tile.kind {
+                    TileKind::Screen => LoungeIcon::ScreenShare,
+                    TileKind::Camera => LoungeIcon::Video,
                 };
-                ListRow::new(SharedString::from(format!("call-offer-{}", tile.id)), words)
-                    .leading(Icon::new(icon).color(sem.role.text_secondary))
-                    .trailing(
-                        Button::new(SharedString::from(format!("call-watch-{index}")), "Watch")
-                            .accessibility_label(format!("Watch {}", tile_label(tile)))
-                            .soft()
-                            .size(ButtonSize::Sm)
-                            .on_click(move |_, window, cx| watch(&sid, window, cx)),
-                    )
+                ListRow::new(
+                    SharedString::from(format!("call-offer-{}", tile.id)),
+                    tile.name.clone(),
+                )
+                .secondary(offer_status(tile))
+                .leading(Icon::new(icon).color(sem.role.text_secondary))
+                .trailing(
+                    Button::new(SharedString::from(format!("call-watch-{index}")), "Watch")
+                        .accessibility_label(format!("Watch {}", tile_label(tile)))
+                        .soft()
+                        .size(ButtonSize::Sm)
+                        .on_click(move |_, window, cx| watch(&sid, window, cx)),
+                )
             });
         let offered_rows = (!offered.is_empty()).then(|| {
             div()
@@ -293,7 +400,8 @@ impl RenderOnce for CallSurface {
                 )
         });
 
-        // Last in paint order: every watched tile has said where it is by now.
+        // Last in paint order: the watched picture has said where it is by now. Nothing painted
+        // (a phone, or nothing watched) asks for nothing.
         let demands = self.actions.demands.clone();
         let reported = visible.clone();
         let report = canvas(
@@ -316,8 +424,9 @@ impl RenderOnce for CallSurface {
             .child(
                 Card::new("call-surface-card")
                     .padding(Padding::Md)
-                    .children(tiles)
-                    .children(watching)
+                    .children(shown)
+                    .children(watched_rows.into_iter().flatten())
+                    .children(more)
                     .children(offered_rows)
                     .children(own),
             )

@@ -229,6 +229,20 @@ fn the_surface_offers_others_shares_first_then_cameras() {
 }
 
 #[test]
+fn rows_say_the_name_over_what_it_is() {
+    let tile = |kind| SurfaceTile {
+        id: "x".into(),
+        name: "wombat_of_the_eternal_couch".into(),
+        kind,
+        watched: false,
+        speaking: false,
+    };
+    assert_eq!(offer_status(&tile(TileKind::Screen)), "Sharing screen");
+    assert_eq!(offer_status(&tile(TileKind::Camera)), "Camera on");
+    assert_eq!(watching_more(2), "Watching 2 more");
+}
+
+#[test]
 fn the_summary_counts_by_kind_shares_first() {
     let tile = |kind| SurfaceTile {
         id: String::new(),
@@ -424,9 +438,19 @@ fn surface_rig(
     tiles: Vec<SurfaceTile>,
     sharing: bool,
 ) -> (Rig<Host, ()>, Log) {
+    surface_rig_at(cx, 900., tiles, sharing)
+}
+
+/// The surface in a `width`-wide window: under the phone breakpoint, the phone's surface.
+fn surface_rig_at(
+    cx: &mut TestAppContext,
+    width: f32,
+    tiles: Vec<SurfaceTile>,
+    sharing: bool,
+) -> (Rig<Host, ()>, Log) {
     let log: Log = Rc::default();
     let shared = log.clone();
-    let rig = rig(cx, 900., move |_, _| {
+    let rig = rig(cx, width, move |_, _| {
         let log = shared.clone();
         Host(Box::new(move |_, _| {
             let (watch, stop, share, open, demands) = (
@@ -436,15 +460,23 @@ fn surface_rig(
                 log.clone(),
                 log.clone(),
             );
+            let stream = log.clone();
+            let all = log.clone();
             CallSurface::new(
                 tiles.clone(),
                 sharing,
                 None,
                 SurfaceActions {
                     watch: Rc::new(move |id, _, _| watch.borrow_mut().push(format!("watch {id}"))),
-                    stop_watching: Rc::new(move |_, _| stop.borrow_mut().push("stop".into())),
+                    open_stream: Rc::new(move |id, _, _| {
+                        stream.borrow_mut().push(format!("open-stream {id}"))
+                    }),
+                    stop_watching: Rc::new(move |id, _, _| {
+                        stop.borrow_mut().push(format!("stop {id}"))
+                    }),
                     stop_sharing: Rc::new(move |_, _| share.borrow_mut().push("unshare".into())),
                     open_call_view: Rc::new(move |_, _| open.borrow_mut().push("open".into())),
+                    open_watched: Rc::new(move |_, _| all.borrow_mut().push("open-all".into())),
                     demands: Rc::new(move |list: Vec<TileDemand>| {
                         let ids: Vec<String> =
                             list.into_iter().map(|demand| demand.track_sid).collect();
@@ -505,7 +537,77 @@ fn nothing_is_received_until_watch_and_stop_watching_stops_it(cx: &mut TestAppCo
         "a watched tile asks for its video"
     );
     rig.click(cx, "call-stop-watching");
-    assert_eq!(actions(&log), ["stop"]);
+    assert_eq!(actions(&log), ["stop s1"]);
+}
+
+/// The watched picture leads to the call view: a click on it, or its Open button, opens that
+/// stream; its X only stops it.
+#[gpui_kit::test]
+fn the_picture_opens_its_stream_in_the_call_view(cx: &mut TestAppContext) {
+    let (rig, log) = surface_rig(cx, vec![offered("s1", TileKind::Screen, true)], false);
+    rig.click(cx, "call-surface-open");
+    rig.click(cx, "call-open-stream");
+    rig.click(cx, "call-stop-watching");
+    assert_eq!(
+        actions(&log),
+        ["open-stream s1", "open-stream s1", "stop s1"],
+        "the buttons on the picture don't also open it"
+    );
+}
+
+/// The 288 px column shows one picture: more watched streams are a row that counts them and
+/// opens the call view on the grid (not the plain call view, which may be on one picture alone),
+/// and only the shown one is received here.
+#[gpui_kit::test]
+fn one_picture_at_most_and_a_row_for_the_rest(cx: &mut TestAppContext) {
+    let (rig, log) = surface_rig(
+        cx,
+        vec![
+            offered("screen", TileKind::Screen, true),
+            offered("camera", TileKind::Camera, true),
+            offered("other", TileKind::Camera, true),
+        ],
+        false,
+    );
+    assert_eq!(
+        asked(&log),
+        ["demands screen"],
+        "the share is the one shown"
+    );
+    assert!(rig.has(cx, "call-watching-more"));
+    rig.click(cx, "call-watching-open");
+    assert_eq!(actions(&log), ["open-all"]);
+}
+
+/// A phone shows no picture: a row per watched stream, the row or its Open taking it to the call
+/// view, X stopping it, and nothing received for the surface.
+#[gpui_kit::test]
+fn a_phone_shows_rows_and_no_picture(cx: &mut TestAppContext) {
+    let (rig, log) = surface_rig_at(
+        cx,
+        390.,
+        vec![
+            offered("screen", TileKind::Screen, true),
+            offered("camera", TileKind::Camera, false),
+        ],
+        false,
+    );
+    assert!(!rig.has(cx, "call-surface-open"));
+    assert_eq!(asked(&log), ["demands "], "no picture, no video");
+    rig.click(cx, "call-watched-screen");
+    rig.click(cx, "call-open-0");
+    rig.click(cx, "call-watch-0");
+    rig.click(cx, "call-stop-watching");
+    assert_eq!(
+        actions(&log),
+        [
+            "open-stream screen",
+            "open-stream screen",
+            "watch camera",
+            "stop screen"
+        ],
+        "the row itself opens it too; its X only stops it"
+    );
 }
 
 #[gpui_kit::test]
