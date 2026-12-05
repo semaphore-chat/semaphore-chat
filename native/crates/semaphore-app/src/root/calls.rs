@@ -10,8 +10,8 @@
 //!   loop until core stops it.
 //! - **The call slot.** Away from the call view, the call bar, with the call surface above it while
 //!   someone shares or has a camera on (or you share). Nothing is received until Watch: the
-//!   watched tracks are this session's (`Calls::watched`), and the surface asks core for exactly
-//!   those. Out of a call, the voice notice: a failed join (set here) or `VoiceView::ended`.
+//!   watched streams are this session's (`Calls::watched`, by person and kind, so a rejoin keeps
+//!   them), shared with the call view's Watch tiles, and the surface asks core for exactly those. Out of a call, the voice notice: a failed join (set here) or `VoiceView::ended`.
 //! - **What's kept:** the DM stage's split, in the settings; volumes per user (`Settings::user_volumes`, and `screen_share_volumes` for the
 //!   audio of their screen shares), applied on every join.
 
@@ -33,10 +33,11 @@ use semaphore_ui::shell::lounge::call::{
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
-    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
-    demands, incoming_call_banner, voice_debug_panel,
+    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController, Watch,
+    WatchSet, demands, drop_unpublished, incoming_call_banner, published, voice_debug_panel,
 };
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,8 +89,13 @@ pub(super) struct Calls {
     incoming_error: Option<String>,
     menu: Option<(Entity<ParticipantMenu>, Subscription)>,
     soundboard_open: bool,
-    /// The tracks the call surface shows (Watch), by sid. Cleared when the call ends.
-    watched: std::collections::BTreeSet<String>,
+    /// The streams watched, here and in the call view (the web's `watchingCameras` and
+    /// `watchingScreenShares`). Cleared when the call ends.
+    watched: WatchSet,
+    /// The room the watches belong to.
+    room: Option<VoiceRoom>,
+    /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
+    published: Option<WatchSet>,
     /// What the surface last asked core for, so a frame that asks the same sends nothing, given
     /// back while the surface doesn't draw.
     surface_demands: Rc<std::cell::RefCell<DemandKeeper>>,
@@ -166,32 +172,52 @@ impl SlotNotice {
 }
 
 impl Calls {
-    /// Watch: the surface shows this track, and the frame redraws as its frames come in from here.
-    fn watch(&mut self, sid: String, generation: u64) {
+    /// Watch: this stream is shown, and the frame redraws as its frames come in from here.
+    fn watch(&mut self, watch: Watch, generation: u64) {
         self.watch_generation = generation;
-        self.watched.insert(sid);
+        self.watched.insert(watch);
     }
 
-    /// Stop watching: nothing is received until Watch again.
+    /// The call view's Stop watching on one tile.
+    fn unwatch(&mut self, watch: &Watch) {
+        self.watched.remove(watch);
+    }
+
+    /// The surface's Stop watching: nothing is received until Watch again.
     fn stop_watching(&mut self) {
         self.watched.clear();
     }
 
-    /// `ViewChanged { Voice }`: a leave forgets everything watched; otherwise the tracks that
-    /// went stop being watched, a join clears the notice, and an ending shows it.
+    /// The tracks the watched streams are now.
+    fn watched_sids(&self, voice: &semaphore_core::model::VoiceView) -> BTreeSet<String> {
+        self.watched
+            .iter()
+            .filter_map(|watch| watch.track_sid(voice))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// `ViewChanged { Voice }`: a leave, or a move straight to another room (core's `join_room`
+    /// goes A to B without a disconnect), forgets everything watched. Otherwise a stream that
+    /// goes away between two connected views stops being watched; a rejoin (nobody listed for a
+    /// moment, then people before their tracks) keeps them. A join clears the notice, and an
+    /// ending shows it.
     fn on_voice(&mut self, voice: &semaphore_core::model::VoiceView) {
-        if voice.room.is_none() {
+        if voice.room.is_none() || voice.room != self.room {
+            self.room = voice.room.clone();
             self.watched.clear();
+            self.published = None;
             self.surface_demands.borrow_mut().forget();
-        } else {
-            let present: std::collections::BTreeSet<String> = voice
-                .participants
-                .iter()
-                .flat_map(|person| [&person.camera, &person.screen_share])
-                .flatten()
-                .map(|track| track.track_sid.clone())
-                .collect();
-            self.watched.retain(|sid| present.contains(sid));
+        }
+        if voice.room.is_some() {
+            if voice.status == VoiceStatus::Connected {
+                let now = published(voice);
+                drop_unpublished(&mut self.watched, self.published.as_ref(), &now);
+                self.published = Some(now);
+            } else {
+                // A rejoin breaks the chain: what it lists in between is no unpublish.
+                self.published = None;
+            }
             // A join (or a call) replaces the notice.
             self.notice = None;
         }
@@ -714,9 +740,43 @@ impl AppRoot {
         self.calls.watch_generation
     }
 
-    /// The tracks the surface shows, for the rig.
+    /// The tracks watched, for the rig.
     pub fn watched_tracks(&self) -> Vec<String> {
-        self.calls.watched.iter().cloned().collect()
+        let voice = self.core().map(|core| core.voice()).unwrap_or_default();
+        self.calls.watched_sids(&voice).into_iter().collect()
+    }
+
+    /// The streams watched, for the stage's model.
+    pub(super) fn watched_streams(&self) -> WatchSet {
+        self.calls.watched.clone()
+    }
+
+    /// The call view's Watch or Stop watching on one tile.
+    pub(super) fn set_watching(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
+        if on {
+            let generation = self.frames.as_ref().map_or(0, |frames| frames.generation());
+            self.calls.watch(watch, generation);
+        } else {
+            self.calls.unwatch(&watch);
+        }
+        self.refresh_stage(cx);
+        cx.notify();
+    }
+
+    /// A screen share's volume from its tile's speaker, kept like the participant menu's slider.
+    pub(super) fn set_screen_share_volume(&mut self, identity: String, percent: u32) {
+        let Some(core) = self.core() else {
+            return;
+        };
+        core.set_screen_share_volume(identity.clone(), percent);
+        let percent = percent.min(200) as u8;
+        self.update_settings(|settings| {
+            if percent == 100 {
+                settings.screen_share_volumes.remove(&identity);
+            } else {
+                settings.screen_share_volumes.insert(identity, percent);
+            }
+        });
     }
 
     /// What the frame's call slot shows now. `stage_shown`: the call view is on screen, with its
@@ -758,7 +818,7 @@ impl AppRoot {
             )));
         };
         let controller: Arc<dyn VoiceController> = self.voice.clone()?;
-        let tiles = surface_tiles(&model.voice, &self.calls.watched);
+        let tiles = surface_tiles(&model.voice, &self.calls.watched_sids(&model.voice));
         let joining = bar.phase == CallPhase::Connecting;
         let sharing = bar.sharing_screen;
         let mut stack = CallStack::new(CallBar::new(bar, controller.clone()));
@@ -778,10 +838,12 @@ impl AppRoot {
                         let sid = sid.to_owned();
                         watch_root
                             .update(cx, |root, cx| {
-                                let generation =
-                                    root.frames.as_ref().map_or(0, |frames| frames.generation());
-                                root.calls.watch(sid, generation);
-                                cx.notify();
+                                let voice = root.core().map(|core| core.voice());
+                                if let Some(watch) =
+                                    voice.and_then(|voice| Watch::of_track(&voice, &sid))
+                                {
+                                    root.set_watching(watch, true, cx);
+                                }
                             })
                             .ok();
                     }),
@@ -789,6 +851,7 @@ impl AppRoot {
                         stop_root
                             .update(cx, |root, cx| {
                                 root.calls.stop_watching();
+                                root.refresh_stage(cx);
                                 cx.notify();
                             })
                             .ok();
@@ -1199,33 +1262,91 @@ mod tests {
     #[test]
     fn watch_adds_and_stop_watching_and_a_leave_clear_the_watched_set() {
         let mut calls = Calls::default();
-        calls.watch("s1".into(), 4);
-        calls.watch("s2".into(), 9);
+        calls.watch(cam("a"), 4);
+        calls.watch(cam("b"), 9);
         assert_eq!(
             calls.watched.iter().cloned().collect::<Vec<_>>(),
-            ["s1", "s2"]
+            [cam("a"), cam("b")]
         );
         assert_eq!(calls.watch_generation, 9);
+        calls.unwatch(&cam("a"));
+        assert_eq!(calls.watched.len(), 1, "the call view stops one");
         calls.stop_watching();
         assert!(calls.watched.is_empty());
-        calls.watch("s1".into(), 1);
+        calls.watch(cam("a"), 1);
         calls.on_voice(&VoiceView::default());
         assert!(calls.watched.is_empty(), "a leave forgets every picture");
         assert!(calls.surface_demands.borrow().sent().is_none());
     }
 
-    /// A track that goes stops being watched, so nothing is received for it.
-    #[test]
-    fn a_voice_change_drops_the_tracks_that_went() {
-        let mut calls = Calls::default();
-        calls.watch("cam".into(), 0);
-        calls.watch("gone".into(), 0);
-        calls.on_voice(&VoiceView {
+    fn cam(identity: &str) -> Watch {
+        Watch::new(identity, semaphore_ui::voice::StreamKind::Camera)
+    }
+
+    fn connected(participants: Vec<ParticipantView>) -> VoiceView {
+        VoiceView {
             room: Some(channel_room()),
-            participants: vec![person("pri", Some("cam"), None)],
+            status: VoiceStatus::Connected,
+            participants,
+            ..VoiceView::default()
+        }
+    }
+
+    /// A stream that stops stops being watched, so nothing is received for it; a full rejoin
+    /// (Reconnecting, then a connected view listing nobody, then people before their tracks)
+    /// keeps every watch.
+    #[test]
+    fn a_voice_change_drops_the_streams_that_stopped_and_a_rejoin_keeps_them() {
+        let mut calls = Calls::default();
+        calls.on_voice(&connected(vec![
+            person("pri", Some("cam"), None),
+            person("ben", Some("cam-b"), None),
+        ]));
+        calls.watch(cam("pri"), 0);
+        calls.watch(cam("ben"), 0);
+        for view in [
+            VoiceView {
+                room: Some(channel_room()),
+                status: VoiceStatus::Reconnecting,
+                ..VoiceView::default()
+            },
+            connected(vec![]),
+            connected(vec![person("pri", None, None), person("ben", None, None)]),
+            connected(vec![
+                person("pri", Some("cam-2"), None),
+                person("ben", Some("cam-b2"), None),
+            ]),
+        ] {
+            calls.on_voice(&view);
+        }
+        assert_eq!(calls.watched.len(), 2, "the rejoin kept them");
+        calls.on_voice(&connected(vec![
+            person("pri", Some("cam-2"), None),
+            person("ben", None, None),
+        ]));
+        assert_eq!(
+            calls.watched.iter().cloned().collect::<Vec<_>>(),
+            [cam("pri")],
+            "ben turned his camera off"
+        );
+    }
+
+    /// Core's `join_room` moves straight from room A to room B: nothing watched in A carries over,
+    /// even for someone who came along.
+    #[test]
+    fn moving_to_another_room_forgets_the_watches() {
+        let mut calls = Calls::default();
+        calls.on_voice(&connected(vec![person("pri", Some("cam"), None)]));
+        calls.watch(cam("pri"), 0);
+        calls.on_voice(&VoiceView {
+            room: Some(VoiceRoom::Dm {
+                dm_group_id: "dm-1".into(),
+            }),
+            status: VoiceStatus::Connected,
+            participants: vec![person("pri", Some("cam-in-b"), None)],
             ..VoiceView::default()
         });
-        assert_eq!(calls.watched.iter().cloned().collect::<Vec<_>>(), ["cam"]);
+        assert!(calls.watched.is_empty());
     }
 
     /// The surface is handed watched flags for exactly the watched tracks: its demands are those
@@ -1233,13 +1354,13 @@ mod tests {
     #[test]
     fn demands_cover_the_watched_tiles_only() {
         let mut calls = Calls::default();
-        calls.watch("cam".into(), 0);
+        calls.watch(cam("pri"), 0);
         let voice = VoiceView {
             room: Some(channel_room()),
             participants: vec![person("pri", Some("cam"), Some("screen"))],
             ..VoiceView::default()
         };
-        let tiles = surface_tiles(&voice, &calls.watched);
+        let tiles = surface_tiles(&voice, &calls.watched_sids(&voice));
         let demanded: Vec<&str> = tiles
             .iter()
             .filter(|tile| tile.watched)

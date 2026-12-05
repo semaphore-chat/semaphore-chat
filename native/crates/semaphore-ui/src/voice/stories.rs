@@ -2,7 +2,10 @@
 //! the real thing is in `semaphore-media-livekit`'s voice rig, whose screenshots show live tracks.
 
 use super::frames::VideoFrames;
-use super::model::{NoController, PttState, QualityLevel, VoiceStageModel};
+use super::model::{
+    NoController, PttState, QualityLevel, StageMode, StageView, StreamKind, VoiceStageModel, Watch,
+    WatchSet,
+};
 use super::picker::{
     PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, thumbnail_image,
 };
@@ -82,6 +85,23 @@ pub(super) fn model(people: Vec<ParticipantView>) -> VoiceStageModel {
         reconnect_attempt: None,
         ptt: None,
         always_show_overlays: true,
+        watched: WatchSet::new(),
+    }
+}
+
+/// Everyone's streams watched, as most stories show them: a picture rather than a Watch tile.
+pub(super) fn watch_everyone(model: &mut VoiceStageModel) {
+    for person in model.voice.participants.iter().filter(|p| !p.is_self) {
+        if person.camera.is_some() {
+            model
+                .watched
+                .insert(Watch::new(&person.identity, StreamKind::Camera));
+        }
+        if person.screen_share.is_some() {
+            model
+                .watched
+                .insert(Watch::new(&person.identity, StreamKind::Screen));
+        }
     }
 }
 
@@ -139,6 +159,16 @@ pub(super) fn push_cards(frames: &VideoFrames, model: &VoiceStageModel) {
 }
 
 pub(super) fn stage_entity(
+    mut model: VoiceStageModel,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<VoiceStage> {
+    watch_everyone(&mut model);
+    stage_entity_as_is(model, window, cx)
+}
+
+/// The stage with only what `model` says is watched.
+fn stage_entity_as_is(
     model: VoiceStageModel,
     window: &mut Window,
     cx: &mut App,
@@ -673,6 +703,95 @@ fn ptt_idle(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage(m, window, cx)
 }
 
+/// Nine on camera, Priya sharing her screen with its audio: the call as it opens on the grid.
+fn sharing_call() -> VoiceStageModel {
+    let mut people = cameras(5);
+    people[2].screen_share = Some(VideoTrackView {
+        track_sid: "TR_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    people[2].screen_share_audio = true;
+    people[2].screen_share_volume_percent = 100;
+    model(people)
+}
+
+const SHARE_KEY: &str = "priya.raman-screen";
+
+fn stage_with_view(
+    model: VoiceStageModel,
+    view: StageView,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let stage = stage_entity(model, window, cx);
+    stage.update(cx, |stage, cx| stage.set_view(view, cx));
+    stage.into()
+}
+
+/// A share doesn't take the stage: the grid stays until the layout buttons say otherwise. The
+/// pointer is over the share: Stop watching, its audio's speaker, Fill.
+fn share_grid(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage_entity(sharing_call(), window, cx);
+    stage.update(cx, |stage, cx| {
+        stage.set_hovered(Some(SHARE_KEY.into()), cx)
+    });
+    stage.into()
+}
+
+fn sidebar(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = StageView::default();
+    view.pin(SHARE_KEY);
+    let stage = stage_with_view(sharing_call(), view, window, cx);
+    // The pointer over a camera in the strip: Stop watching and Fill.
+    let stage: Entity<VoiceStage> = stage.downcast().expect("the stage");
+    stage.update(cx, |stage, cx| {
+        stage.set_hovered(Some("tobias.weber-camera".into()), cx)
+    });
+    stage.into()
+}
+
+/// The share alone, its audio muted from the tile.
+fn spotlight(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.voice.participants[2].screen_share_volume_percent = 0;
+    let mut view = StageView::default();
+    view.toggle_spotlight(SHARE_KEY);
+    assert_eq!(view.mode, StageMode::Spotlight);
+    stage_with_view(call, view, window, cx)
+}
+
+/// Nothing watched yet: every camera and the share are Watch tiles, and nothing is asked for.
+fn share_unwatched(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity_as_is(sharing_call(), window, cx).into()
+}
+
+fn fill(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = StageView {
+        fill: Some(SHARE_KEY.into()),
+        ..StageView::default()
+    };
+    stage_with_view(sharing_call(), view, window, cx)
+}
+
+/// Your own camera hidden (a Show tile) and your screen's preview collapsed.
+fn self_hidden(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(cameras(3));
+    call.voice.participants[0].screen_share = Some(VideoTrackView {
+        track_sid: "TR_own_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    call.voice.local.screen = LocalShare::On;
+    call.voice.local.camera = LocalShare::On;
+    let view = StageView {
+        hide_camera: true,
+        hide_screen: true,
+        ..StageView::default()
+    };
+    stage_with_view(call, view, window, cx)
+}
+
 fn crowd(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..12).map(person).collect();
     people[1].speaking = true;
@@ -755,5 +874,11 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-ptt-idle", ptt_idle),
         Story::new("voice-crowd", crowd),
         Story::new("voice-long-names", long_names),
+        Story::new("voice-share-grid", share_grid),
+        Story::new("voice-sidebar", sidebar),
+        Story::new("voice-spotlight", spotlight),
+        Story::new("voice-share-unwatched", share_unwatched),
+        Story::new("voice-fill", fill),
+        Story::new("voice-self-hidden", self_hidden),
     ]
 }

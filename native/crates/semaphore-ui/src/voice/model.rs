@@ -2,7 +2,7 @@
 //! it's the app's (quality and rejoin from the engine, push-to-talk).
 
 use semaphore_core::model::{LocalShare, ParticipantView, VideoTrackView, VoiceView};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum QualityLevel {
@@ -50,6 +50,157 @@ pub struct VoiceStageModel {
     pub ptt: Option<PttState>,
     /// Name strips stay up, for touch screens, which never hover, and for review screenshots.
     pub always_show_overlays: bool,
+    /// The streams this session chose to receive (Watch), the stage's and the call surface's alike.
+    /// Nothing else is drawn or asked for, as on the web (`autoSubscribe: false`).
+    pub watched: WatchSet,
+}
+
+/// Which of someone's streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StreamKind {
+    Camera,
+    Screen,
+}
+
+/// One stream someone chose to watch: by person and kind rather than track, as the web keys
+/// `watchingCameras` / `watchingScreenShares`, so a rejoin (new tracks, same people) keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Watch {
+    pub identity: String,
+    pub kind: StreamKind,
+}
+
+impl Watch {
+    pub fn new(identity: impl Into<String>, kind: StreamKind) -> Self {
+        Self {
+            identity: identity.into(),
+            kind,
+        }
+    }
+
+    /// The track it is now, if that stream is still published.
+    pub fn track_sid<'a>(&self, voice: &'a VoiceView) -> Option<&'a str> {
+        let person = voice
+            .participants
+            .iter()
+            .find(|person| person.identity == self.identity)?;
+        let track = match self.kind {
+            StreamKind::Camera => person.camera.as_ref(),
+            StreamKind::Screen => person.screen_share.as_ref(),
+        }?;
+        Some(&track.track_sid)
+    }
+
+    /// The watch for a track the view lists, by its sid.
+    pub fn of_track(voice: &VoiceView, sid: &str) -> Option<Self> {
+        voice.participants.iter().find_map(|person| {
+            let is = |track: &Option<VideoTrackView>| {
+                track.as_ref().is_some_and(|track| track.track_sid == sid)
+            };
+            if is(&person.camera) {
+                Some(Self::new(&person.identity, StreamKind::Camera))
+            } else if is(&person.screen_share) {
+                Some(Self::new(&person.identity, StreamKind::Screen))
+            } else {
+                None
+            }
+        })
+    }
+}
+
+pub type WatchSet = BTreeSet<Watch>;
+
+/// Every stream the view lists as published, by person and kind.
+pub fn published(voice: &VoiceView) -> WatchSet {
+    let mut streams = WatchSet::new();
+    for person in &voice.participants {
+        if person.camera.is_some() {
+            streams.insert(Watch::new(&person.identity, StreamKind::Camera));
+        }
+        if person.screen_share.is_some() {
+            streams.insert(Watch::new(&person.identity, StreamKind::Screen));
+        }
+    }
+    streams
+}
+
+/// The web's `TrackUnpublished` (and a participant leaving): a watched stream stops being watched
+/// when it goes away between two connected views of the same call. Only an actual disappearance
+/// counts, never absence: a full rejoin lists nobody for a moment, then people before their
+/// tracks, and their watches must survive it. `before` is what the previous connected view
+/// published (`None` across a rejoin, which breaks the chain).
+pub fn drop_unpublished(watched: &mut WatchSet, before: Option<&WatchSet>, now: &WatchSet) {
+    if let Some(before) = before {
+        watched.retain(|watch| !before.contains(watch) || now.contains(watch));
+    }
+}
+
+/// The call view's layout buttons (the web's `VideoLayoutMode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StageMode {
+    /// Everyone the same size. The default; a share never changes it.
+    #[default]
+    Grid,
+    /// One picture large, the rest in a strip.
+    Sidebar,
+    /// One picture alone.
+    Spotlight,
+}
+
+/// What the call view shows that is the view's own, not the call's: the layout, which tile is
+/// large, the picture filling the window, and which of your own pictures you hid. All of it lasts
+/// for the call (the web resets it on leaving, `SetDisconnected`). The transitions are the web's
+/// reducer (`VoiceProvider.tsx` `SetLayoutMode`, `TogglePinTile`, `ToggleSpotlightTile`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StageView {
+    pub mode: StageMode,
+    /// The large tile in Sidebar.
+    pub pinned: Option<String>,
+    /// The tile alone in Spotlight.
+    pub spotlit: Option<String>,
+    /// A picture filling the whole window, until Esc.
+    pub fill: Option<String>,
+    /// Your own camera, hidden: a "Show your camera" tile instead.
+    pub hide_camera: bool,
+    /// Your own screen's preview, collapsed.
+    pub hide_screen: bool,
+}
+
+impl StageView {
+    pub fn set_mode(&mut self, mode: StageMode) {
+        self.mode = mode;
+        if mode != StageMode::Spotlight {
+            self.spotlit = None;
+        }
+    }
+
+    /// A click on a tile in Sidebar's strip: it goes large, or, if it is already, the pin goes
+    /// (Sidebar stays, on the first picture).
+    pub fn toggle_pin(&mut self, key: &str) {
+        if self.pinned.as_deref() == Some(key) {
+            self.pinned = None;
+        } else {
+            self.pinned = Some(key.to_owned());
+            self.mode = StageMode::Sidebar;
+        }
+    }
+
+    /// Watching a stream from Sidebar's strip: it goes large (never toggled off).
+    pub fn pin(&mut self, key: &str) {
+        self.pinned = Some(key.to_owned());
+        self.mode = StageMode::Sidebar;
+    }
+
+    /// A click on a picture in Grid (or the large one): it alone; again, back to Grid.
+    pub fn toggle_spotlight(&mut self, key: &str) {
+        if self.mode == StageMode::Spotlight && self.spotlit.as_deref() == Some(key) {
+            self.spotlit = None;
+            self.mode = StageMode::Grid;
+        } else {
+            self.spotlit = Some(key.to_owned());
+            self.mode = StageMode::Spotlight;
+        }
+    }
 }
 
 impl QualityLevel {
@@ -97,6 +248,12 @@ pub trait VoiceController: Send + Sync {
     fn open_capture(&self) {}
     /// B11: the call bar's room name: show the call view (the room's route).
     fn open_call_view(&self) {}
+    /// Watch someone's camera or screen (`on`), or stop: the app keeps the one watch list the call
+    /// view and the call surface share, and hands it back in [`VoiceStageModel::watched`].
+    fn set_watching(&self, _watch: Watch, _on: bool) {}
+    /// The volume button on a screen-share tile: the audio of `identity`'s screen share, 0 to 200
+    /// percent, kept like the participant menu's slider.
+    fn set_screen_share_volume(&self, _identity: String, _percent: u32) {}
     /// W4: a right-click (or long press) on someone's tile, at `position` in the window: the owner
     /// opens a `ParticipantMenu` there.
     fn open_participant_menu(
@@ -208,6 +365,9 @@ pub enum TileContent {
     Avatar,
     Camera(VideoTrackView),
     Screen(VideoTrackView),
+    /// A stream not received: someone's you haven't watched ("Watch …"), or your own you hid
+    /// ("Show your …"). Never drawn as video, never asked for.
+    Placeholder(StreamKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +380,7 @@ pub struct Tile {
 impl Tile {
     pub fn track_sid(&self) -> Option<&str> {
         match &self.content {
-            TileContent::Avatar => None,
+            TileContent::Avatar | TileContent::Placeholder(_) => None,
             TileContent::Camera(track) | TileContent::Screen(track) => Some(&track.track_sid),
         }
     }
@@ -228,25 +388,63 @@ impl Tile {
     pub fn is_screen(&self) -> bool {
         matches!(self.content, TileContent::Screen(_))
     }
+
+    /// A picture or an avatar: what the large and alone layouts may show (the web's
+    /// `watchedTiles`, placeholders left out).
+    pub fn is_shown(&self) -> bool {
+        !matches!(self.content, TileContent::Placeholder(_))
+    }
+
+    /// The stream this tile is, watched or not.
+    pub fn stream(&self) -> Option<StreamKind> {
+        match &self.content {
+            TileContent::Avatar => None,
+            TileContent::Camera(_) => Some(StreamKind::Camera),
+            TileContent::Screen(_) => Some(StreamKind::Screen),
+            TileContent::Placeholder(kind) => Some(*kind),
+        }
+    }
+
+    pub fn watch(&self) -> Option<Watch> {
+        Some(Watch::new(&self.participant.identity, self.stream()?))
+    }
+}
+
+/// The key of someone's tile for a stream, the same whether it's watched or not, so a pin or the
+/// rig's id survives Watch.
+fn stream_key(identity: &str, kind: StreamKind) -> String {
+    match kind {
+        StreamKind::Camera => format!("{identity}-camera"),
+        StreamKind::Screen => format!("{identity}-screen"),
+    }
 }
 
 /// One tile per stream, and an avatar for anyone with none, in the order the view lists people.
-pub fn build_tiles(voice: &VoiceView) -> Vec<Tile> {
+/// Someone else's stream is a picture only while watched; your own, unless you hid it.
+pub fn build_tiles(voice: &VoiceView, watched: &WatchSet, view: &StageView) -> Vec<Tile> {
     let mut tiles = Vec::new();
     for participant in &voice.participants {
         let before = tiles.len();
-        if let Some(track) = &participant.camera {
+        let streams = [
+            (StreamKind::Camera, &participant.camera),
+            (StreamKind::Screen, &participant.screen_share),
+        ];
+        for (kind, track) in streams {
+            let Some(track) = track else { continue };
+            let shown = if participant.is_self {
+                !(kind == StreamKind::Camera && view.hide_camera)
+            } else {
+                watched.contains(&Watch::new(&participant.identity, kind))
+            };
+            let content = match (shown, kind) {
+                (false, _) => TileContent::Placeholder(kind),
+                (true, StreamKind::Camera) => TileContent::Camera(track.clone()),
+                (true, StreamKind::Screen) => TileContent::Screen(track.clone()),
+            };
             tiles.push(Tile {
-                key: format!("{}-camera", participant.identity),
+                key: stream_key(&participant.identity, kind),
                 participant: participant.clone(),
-                content: TileContent::Camera(track.clone()),
-            });
-        }
-        if let Some(track) = &participant.screen_share {
-            tiles.push(Tile {
-                key: format!("{}-screen", participant.identity),
-                participant: participant.clone(),
-                content: TileContent::Screen(track.clone()),
+                content,
             });
         }
         if tiles.len() == before {
@@ -267,32 +465,39 @@ pub enum StageLayout {
     /// Alone with nothing shared: says so, with your own tile in the corner.
     Solo,
     Grid,
-    /// One tile large, the rest in a strip. A screen share goes here by default, as it needs the
-    /// room to be readable.
-    Stage {
+    /// One tile large, the rest (placeholders too) in a strip.
+    Sidebar {
+        main: String,
+    },
+    /// One tile alone.
+    Spotlight {
         main: String,
     },
 }
 
-pub fn choose_layout(tiles: &[Tile], pinned: Option<&str>) -> StageLayout {
+/// The web's layout choice (`VideoTiles.tsx`): the mode the buttons chose, never one a share
+/// forces. Sidebar and Spotlight show the chosen tile, else the first one shown (a placeholder
+/// never goes large), else fall back to Grid.
+pub fn choose_layout(tiles: &[Tile], view: &StageView) -> StageLayout {
     if tiles.is_empty() {
         return StageLayout::Empty;
     }
     if tiles.len() == 1 && tiles[0].participant.is_self && !tiles[0].is_screen() {
         return StageLayout::Solo;
     }
-    if let Some(key) = pinned
-        && tiles.iter().any(|tile| tile.key == key)
-    {
-        return StageLayout::Stage {
-            main: key.to_owned(),
-        };
-    }
-    match tiles.iter().find(|tile| tile.is_screen()) {
-        Some(screen) => StageLayout::Stage {
-            main: screen.key.clone(),
-        },
-        None => StageLayout::Grid,
+    let main = |chosen: Option<&str>| {
+        let shown = || tiles.iter().filter(|tile| tile.is_shown());
+        chosen
+            .and_then(|key| shown().find(|tile| tile.key == key))
+            .or_else(|| shown().next())
+            .map(|tile| tile.key.clone())
+    };
+    match view.mode {
+        StageMode::Grid => StageLayout::Grid,
+        StageMode::Sidebar => main(view.pinned.as_deref())
+            .map_or(StageLayout::Grid, |main| StageLayout::Sidebar { main }),
+        StageMode::Spotlight => main(view.spotlit.as_deref())
+            .map_or(StageLayout::Grid, |main| StageLayout::Spotlight { main }),
     }
 }
 
@@ -366,6 +571,17 @@ mod tests {
         }
     }
 
+    fn watch(id: &str, kind: StreamKind) -> Watch {
+        Watch::new(id, kind)
+    }
+
+    fn keys(tiles: &[Tile]) -> Vec<(&str, bool)> {
+        tiles
+            .iter()
+            .map(|tile| (tile.key.as_str(), tile.is_shown()))
+            .collect()
+    }
+
     #[test]
     fn a_camera_and_a_share_are_two_tiles_and_no_stream_is_an_avatar() {
         let mut a = person("a", true);
@@ -375,54 +591,264 @@ mod tests {
             participants: vec![a, person("b", false)],
             ..Default::default()
         };
-        let tiles = build_tiles(&voice);
+        let tiles = build_tiles(&voice, &WatchSet::new(), &StageView::default());
         let keys: Vec<_> = tiles.iter().map(|t| t.key.as_str()).collect();
         assert_eq!(keys, ["a-camera", "a-screen", "b-avatar"]);
         assert_eq!(tiles[1].track_sid(), Some("scr"));
         assert_eq!(tiles[2].track_sid(), None);
     }
 
+    /// The web's `autoSubscribe: false`: cameras and screens alike wait for Watch.
     #[test]
-    fn layouts_follow_what_is_on_screen() {
-        assert_eq!(choose_layout(&[], None), StageLayout::Empty);
-        let solo = build_tiles(&VoiceView {
-            participants: vec![person("me", true)],
-            ..Default::default()
-        });
-        assert_eq!(choose_layout(&solo, None), StageLayout::Solo);
-
-        let mut sharer = person("b", false);
-        sharer.screen_share = Some(track("scr"));
+    fn someone_elses_streams_are_placeholders_until_watched() {
+        let mut b = person("b", false);
+        b.camera = Some(track("cam-b"));
+        b.screen_share = Some(track("scr-b"));
         let voice = VoiceView {
-            participants: vec![person("me", true), sharer, person("c", false)],
+            participants: vec![person("me", true), b],
             ..Default::default()
         };
-        let tiles = build_tiles(&voice);
+        let view = StageView::default();
+        let none = build_tiles(&voice, &WatchSet::new(), &view);
         assert_eq!(
-            choose_layout(&tiles, None),
-            StageLayout::Stage {
+            keys(&none),
+            [
+                ("me-avatar", true),
+                ("b-camera", false),
+                ("b-screen", false)
+            ]
+        );
+        assert!(
+            none.iter()
+                .all(|tile| tile.key == "me-avatar" || tile.track_sid().is_none())
+        );
+        let watched = WatchSet::from([watch("b", StreamKind::Screen)]);
+        let some = build_tiles(&voice, &watched, &view);
+        assert_eq!(
+            keys(&some),
+            [("me-avatar", true), ("b-camera", false), ("b-screen", true)]
+        );
+        assert_eq!(some[2].track_sid(), Some("scr-b"));
+    }
+
+    #[test]
+    fn your_own_hidden_camera_is_a_show_tile() {
+        let mut me = person("me", true);
+        me.camera = Some(track("cam"));
+        let voice = VoiceView {
+            participants: vec![me, person("b", false)],
+            ..Default::default()
+        };
+        let view = StageView {
+            hide_camera: true,
+            ..Default::default()
+        };
+        let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+        assert_eq!(
+            tiles[0].content,
+            TileContent::Placeholder(StreamKind::Camera)
+        );
+        assert_eq!(tiles[0].watch(), Some(watch("me", StreamKind::Camera)));
+    }
+
+    #[test]
+    fn a_watch_follows_the_person_not_the_track() {
+        let mut b = person("b", false);
+        b.screen_share = Some(track("scr-1"));
+        let mut voice = VoiceView {
+            participants: vec![b],
+            ..Default::default()
+        };
+        let w = watch("b", StreamKind::Screen);
+        assert_eq!(Watch::of_track(&voice, "scr-1"), Some(w.clone()));
+        voice.participants[0].screen_share = Some(track("scr-2"));
+        assert_eq!(w.track_sid(&voice), Some("scr-2"), "a rejoin's new track");
+    }
+
+    /// Only a stream that goes away between two connected views stops being watched; a rejoin's
+    /// empty and half-filled views in between never drop anything.
+    #[test]
+    fn only_an_unpublish_drops_a_watch() {
+        let mut b = person("b", false);
+        b.screen_share = Some(track("scr"));
+        b.camera = Some(track("cam"));
+        let full = VoiceView {
+            participants: vec![b.clone()],
+            ..Default::default()
+        };
+        let both = WatchSet::from([
+            watch("b", StreamKind::Screen),
+            watch("b", StreamKind::Camera),
+        ]);
+        // A rejoin: nobody, then b without tracks yet, then b with them.
+        let empty = VoiceView::default();
+        let mut bare = full.clone();
+        bare.participants[0].screen_share = None;
+        bare.participants[0].camera = None;
+        let mut watched = both.clone();
+        let mut before = None;
+        for view in [&empty, &bare, &full] {
+            let now = published(view);
+            drop_unpublished(&mut watched, before.as_ref(), &now);
+            before = Some(now);
+        }
+        assert_eq!(watched, both, "the rejoin kept every watch");
+        // b stops sharing.
+        let mut stopped = full.clone();
+        stopped.participants[0].screen_share = None;
+        drop_unpublished(&mut watched, before.as_ref(), &published(&stopped));
+        assert_eq!(watched, WatchSet::from([watch("b", StreamKind::Camera)]));
+    }
+
+    fn sharing_call() -> Vec<Tile> {
+        let mut sharer = person("b", false);
+        sharer.screen_share = Some(track("scr"));
+        let mut c = person("c", false);
+        c.camera = Some(track("cam-c"));
+        let voice = VoiceView {
+            participants: vec![person("me", true), sharer, c],
+            ..Default::default()
+        };
+        build_tiles(
+            &voice,
+            &WatchSet::from([watch("b", StreamKind::Screen)]),
+            &StageView::default(),
+        )
+    }
+
+    #[test]
+    fn layouts_follow_the_buttons_not_the_shares() {
+        assert_eq!(
+            choose_layout(&[], &StageView::default()),
+            StageLayout::Empty
+        );
+        let solo = build_tiles(
+            &VoiceView {
+                participants: vec![person("me", true)],
+                ..Default::default()
+            },
+            &WatchSet::new(),
+            &StageView::default(),
+        );
+        assert_eq!(
+            choose_layout(&solo, &StageView::default()),
+            StageLayout::Solo
+        );
+
+        let tiles = sharing_call();
+        assert_eq!(
+            choose_layout(&tiles, &StageView::default()),
+            StageLayout::Grid,
+            "a watched share doesn't take over"
+        );
+        let mut view = StageView::default();
+        view.set_mode(StageMode::Sidebar);
+        assert_eq!(
+            choose_layout(&tiles, &view),
+            StageLayout::Sidebar {
+                main: "me-avatar".into()
+            },
+            "nothing pinned: the first tile shown"
+        );
+        view.toggle_pin("b-screen");
+        assert_eq!(
+            choose_layout(&tiles, &view),
+            StageLayout::Sidebar {
                 main: "b-screen".into()
             }
         );
+        view.pinned = Some("c-camera".into());
         assert_eq!(
-            choose_layout(&tiles, Some("c-avatar")),
-            StageLayout::Stage {
-                main: "c-avatar".into()
-            }
+            choose_layout(&tiles, &view),
+            StageLayout::Sidebar {
+                main: "me-avatar".into()
+            },
+            "a placeholder never goes large"
         );
+        view.pinned = Some("someone-who-left".into());
         assert_eq!(
-            choose_layout(&tiles, Some("someone-who-left")),
-            StageLayout::Stage {
-                main: "b-screen".into()
+            choose_layout(&tiles, &view),
+            StageLayout::Sidebar {
+                main: "me-avatar".into()
             },
             "a stale pin falls back"
         );
+        view.toggle_spotlight("b-screen");
+        assert_eq!(
+            choose_layout(&tiles, &view),
+            StageLayout::Spotlight {
+                main: "b-screen".into()
+            }
+        );
+    }
 
-        let plain = build_tiles(&VoiceView {
-            participants: vec![person("me", true), person("c", false)],
-            ..Default::default()
-        });
-        assert_eq!(choose_layout(&plain, None), StageLayout::Grid);
+    #[test]
+    fn nothing_shown_falls_back_to_the_grid() {
+        let mut b = person("b", false);
+        b.screen_share = Some(track("scr"));
+        let mut c = person("c", false);
+        c.camera = Some(track("cam"));
+        let tiles = build_tiles(
+            &VoiceView {
+                participants: vec![b, c],
+                ..Default::default()
+            },
+            &WatchSet::new(),
+            &StageView::default(),
+        );
+        for mode in [StageMode::Sidebar, StageMode::Spotlight] {
+            let mut view = StageView::default();
+            view.set_mode(mode);
+            assert_eq!(choose_layout(&tiles, &view), StageLayout::Grid);
+        }
+    }
+
+    /// `VoiceProvider.tsx`'s reducer, case by case.
+    #[test]
+    fn the_view_moves_as_the_webs_reducer() {
+        let mut view = StageView::default();
+        assert_eq!(view.mode, StageMode::Grid);
+        view.toggle_spotlight("a");
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref()),
+            (StageMode::Spotlight, Some("a"))
+        );
+        view.toggle_spotlight("b");
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref()),
+            (StageMode::Spotlight, Some("b"))
+        );
+        view.toggle_spotlight("b");
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref()),
+            (StageMode::Grid, None)
+        );
+
+        view.toggle_pin("a");
+        assert_eq!(
+            (view.mode, view.pinned.as_deref()),
+            (StageMode::Sidebar, Some("a"))
+        );
+        view.toggle_pin("a");
+        assert_eq!(
+            (view.mode, view.pinned.as_deref()),
+            (StageMode::Sidebar, None),
+            "unpinning stays in Sidebar"
+        );
+        view.pin("c");
+        view.pin("c");
+        assert_eq!(
+            view.pinned.as_deref(),
+            Some("c"),
+            "watch-and-pin never unpins"
+        );
+
+        view.toggle_spotlight("a");
+        view.set_mode(StageMode::Sidebar);
+        assert_eq!(view.spotlit, None, "leaving Spotlight forgets it");
+        assert_eq!(view.pinned.as_deref(), Some("c"), "the pin stays");
+        view.set_mode(StageMode::Spotlight);
+        assert_eq!(view.mode, StageMode::Spotlight);
     }
 
     #[test]
@@ -447,33 +873,6 @@ mod tests {
 
     const TILE_HUE_ALICE: f32 = 0.0;
     const TILE_HUE_BEN: f32 = 72.0;
-
-    #[test]
-    fn your_own_screen_share_takes_the_stage() {
-        let mut me = person("me", true);
-        me.screen_share = Some(track("own-screen"));
-        let alone = build_tiles(&VoiceView {
-            participants: vec![me.clone()],
-            ..Default::default()
-        });
-        assert_eq!(
-            choose_layout(&alone, None),
-            StageLayout::Stage {
-                main: "me-screen".into()
-            },
-            "not the solo card"
-        );
-        let with_others = build_tiles(&VoiceView {
-            participants: vec![me, person("b", false)],
-            ..Default::default()
-        });
-        assert_eq!(
-            choose_layout(&with_others, None),
-            StageLayout::Stage {
-                main: "me-screen".into()
-            }
-        );
-    }
 
     #[test]
     fn buttons_follow_the_share_and_the_permission() {

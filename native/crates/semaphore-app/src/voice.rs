@@ -146,6 +146,16 @@ pub enum VoiceRequest {
     OpenMore,
     /// B11: the call bar's room name: the call view.
     OpenCallView,
+    /// The call view's Watch or Stop watching on someone's tile.
+    Watching {
+        watch: semaphore_ui::voice::Watch,
+        on: bool,
+    },
+    /// A screen-share tile's speaker: that share's audio volume.
+    ScreenShareVolume {
+        identity: String,
+        percent: u32,
+    },
     /// The share dialog: the portal's pick, or our grid while the sources are listed.
     OpenShareDialog(PickerKind),
     /// The sources for the grid, or why they couldn't be listed.
@@ -274,6 +284,16 @@ impl VoiceController for AppVoice {
 
     fn open_call_view(&self) {
         let _ = self.requests.try_send(VoiceRequest::OpenCallView);
+    }
+
+    fn set_watching(&self, watch: semaphore_ui::voice::Watch, on: bool) {
+        let _ = self.requests.try_send(VoiceRequest::Watching { watch, on });
+    }
+
+    fn set_screen_share_volume(&self, identity: String, percent: u32) {
+        let _ = self
+            .requests
+            .try_send(VoiceRequest::ScreenShareVolume { identity, percent });
     }
 
     fn open_participant_menu(&self, identity: String, position: gpui_kit::Point<gpui_kit::Pixels>) {

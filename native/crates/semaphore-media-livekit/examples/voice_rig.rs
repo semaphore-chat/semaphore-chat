@@ -33,8 +33,8 @@ use semaphore_media_livekit::{
     VideoSink,
 };
 use semaphore_ui::voice::{
-    QualityLevel, TileDemand, VideoFrames, VideoPath, VoiceController, VoiceStage, VoiceStageModel,
-    video_window_options,
+    QualityLevel, StreamKind, TileDemand, VideoFrames, VideoPath, VoiceController, VoiceStage,
+    VoiceStageModel, Watch, video_window_options,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -758,6 +758,22 @@ fn to_model(snapshot: &MediaSnapshot, channel: &str) -> VoiceStageModel {
         reconnect_attempt: snapshot.rejoin_attempt,
         ptt: None,
         always_show_overlays: true,
+        // The rig shows every live track: everyone's streams watched.
+        watched: snapshot
+            .voice
+            .participants
+            .iter()
+            .filter(|person| !person.is_self)
+            .flat_map(|person| {
+                [
+                    person.camera.as_ref().map(|_| StreamKind::Camera),
+                    person.screen_share.as_ref().map(|_| StreamKind::Screen),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|kind| Watch::new(&person.identity, kind))
+            })
+            .collect(),
     }
 }
 

@@ -38,8 +38,9 @@ pub use incoming::{
 };
 pub use menu::{ParticipantMenu, ParticipantMenuEvent, ParticipantMenuModel, toggled_volume};
 pub use model::{
-    NoController, PttState, QualityLevel, ShareLook, TileDemand, VoiceController, VoiceStageModel,
-    bar_subtitle, build_tiles, camera_label, display_name, grid_columns, mic_blocked_reason,
+    NoController, PttState, QualityLevel, ShareLook, StageLayout, StageMode, StageView, StreamKind,
+    TileDemand, VoiceController, VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles,
+    camera_label, display_name, drop_unpublished, grid_columns, mic_blocked_reason, published,
     screen_label,
 };
 pub use picker::{

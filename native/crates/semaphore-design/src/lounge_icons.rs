@@ -83,6 +83,7 @@ pub enum LoungeIcon {
     MonitorSmartphone,
     Scissors,
     LayoutDashboard,
+    PanelRight,
     History,
     Keyboard,
     Laptop,
@@ -117,7 +118,7 @@ pub enum LoungeIcon {
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 104] = [
+    pub const ALL: [LoungeIcon; 105] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
@@ -192,6 +193,7 @@ impl LoungeIcon {
         LoungeIcon::MonitorSmartphone,
         LoungeIcon::Scissors,
         LoungeIcon::LayoutDashboard,
+        LoungeIcon::PanelRight,
         LoungeIcon::History,
         LoungeIcon::Keyboard,
         LoungeIcon::Laptop,
@@ -301,6 +303,7 @@ impl LoungeIcon {
             Self::MonitorSmartphone => "MonitorSmartphone",
             Self::Scissors => "Scissors",
             Self::LayoutDashboard => "LayoutDashboard",
+            Self::PanelRight => "PanelRight",
             Self::History => "History",
             Self::Keyboard => "Keyboard",
             Self::Laptop => "Laptop",
@@ -411,6 +414,7 @@ impl LoungeIcon {
             Self::MonitorSmartphone => "lucide/monitor-smartphone.svg",
             Self::Scissors => "lucide/scissors.svg",
             Self::LayoutDashboard => "lucide/layout-dashboard.svg",
+            Self::PanelRight => "lucide/panel-right.svg",
             Self::History => "lucide/history.svg",
             Self::Keyboard => "lucide/keyboard.svg",
             Self::Laptop => "lucide/laptop.svg",
@@ -521,6 +525,7 @@ impl LoungeIcon {
             Self::MonitorSmartphone => include_bytes!("../assets/lucide/monitor-smartphone.svg"),
             Self::Scissors => include_bytes!("../assets/lucide/scissors.svg"),
             Self::LayoutDashboard => include_bytes!("../assets/lucide/layout-dashboard.svg"),
+            Self::PanelRight => include_bytes!("../assets/lucide/panel-right.svg"),
             Self::History => include_bytes!("../assets/lucide/history.svg"),
             Self::Keyboard => include_bytes!("../assets/lucide/keyboard.svg"),
             Self::Laptop => include_bytes!("../assets/lucide/laptop.svg"),
