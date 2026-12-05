@@ -88,4 +88,4 @@ jobs:
         run: go test -count=1 ./...
 
       - name: go build
-        run: go build -o /dev/null ./cmd/recorder
+        run: go build -buildvcs=false -o /dev/null ./cmd/recorder
