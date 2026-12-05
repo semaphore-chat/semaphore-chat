@@ -23,7 +23,7 @@ mod stories;
 mod tests;
 
 use crate::kit::{Variant, spacing, text};
-use crate::messages::{CacheKind, Media, MediaSource, MediaState};
+use crate::messages::{CacheKind, Media, MediaSource, MediaState, SizeHint};
 use crate::panel::common::{design_icon, icon_button, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base;
@@ -374,7 +374,7 @@ impl EmojiPicker {
             ),
             Cell::Custom(emoji) => {
                 let size = px(if touch { 24. } else { 18. });
-                let media = self.images.source.emoji(&emoji.id);
+                let media = self.images.source.emoji(&emoji.id).sized(SizeHint::EMOJI);
                 let image = match self.images.resolve(media, CacheKind::Small, window, cx) {
                     MediaState::Ready(image) => img(image)
                         .size(size)

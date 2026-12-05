@@ -428,9 +428,14 @@ pub(crate) fn preview_of(file: &DraftFile) -> Option<ImageSource> {
 }
 
 /// A stored file through the app's image resolver (`AvatarImages`), when it has the bytes.
-pub(crate) fn stored_image(file_id: Option<&str>, cx: &App) -> Option<Img> {
+/// Decoded at about `hint`'s size.
+pub(crate) fn stored_image(
+    file_id: Option<&str>,
+    hint: crate::messages::SizeHint,
+    cx: &App,
+) -> Option<Img> {
     let file_id = file_id?;
     let images = cx.try_global::<crate::kit::AvatarImages>()?;
-    let resource = (images.resolve)(file_id)?;
+    let resource = hint.apply((images.resolve)(file_id)?);
     Some(img(ImageSource::Resource(resource)).image_cache(&images.cache))
 }

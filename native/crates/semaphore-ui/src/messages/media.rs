@@ -7,13 +7,21 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Decoded attachments. T2 held a 100k-row fling at about 370 MB with this much, and 642 MB without
-/// the allocator setting below.
+/// the allocator setting below. Attachments decode at about their drawn size
+/// ([`SizeHint::ATTACHMENT`]: at most 400 x 300 device pixels at scale 1, 470 KB), so stills alone
+/// stay far below this; the ceiling stays for GIFs, which keep every frame at full size: the
+/// store's `ANIMATED_IMAGE_BUDGET` (32 MiB) must fit four times over.
 pub const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// Emoji and avatars, which are small and come back constantly, so the attachments' churn must not
-/// evict them.
+/// evict them. Decoded at about their drawn size ([`SizeHint::AVATAR`], [`SizeHint::EMOJI`]), so
+/// each is tens of KB whatever was uploaded. Not lower: `AvatarImages` uses this budget and also
+/// holds banners, which a page draws 900 px wide and cropped to fill, so a square 2000 px banner is
+/// needed whole at scale 2 (16 MB). With 16 MiB that banner pushed the cache over budget and it
+/// evicted pictures on screen, which reload at once: W28 hung redrawing.
 pub const SMALL_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 /// A cap on entries, because a failed or pending load holds no bytes but does hold an entry.
 const MAX_ENTRIES: usize = 4096;
@@ -39,6 +47,153 @@ pub trait MediaSource: 'static {
     }
 }
 
+/// The box a picture is drawn in, in logical pixels, carried on its resource's path as `#WxH` so
+/// the size travels with the request: one cache (`AvatarImages`) holds avatars and banners, each at
+/// about its own drawn size. [`LruImageCache`] reads it, decodes the file as GPUI always does, and
+/// shrinks a still picture larger than the box (at the window's scale, with a margin) before it is
+/// cached; the full-size decode is dropped at once. GIFs and the viewer ask without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeHint {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// How much bigger than its drawn size a shrunk picture stays. GPUI then always scales it down a
+/// little, never up: an image GPUI scales up can sample its atlas neighbour's edge (the fake
+/// server's `png.rs`), and a little extra keeps a resized row or a fractional scale sharp.
+const SHRINK_MARGIN: f32 = 1.25;
+
+impl SizeHint {
+    /// Avatars everywhere: `Avatar` tops out at `AVATAR_XL` (64), the community settings picture
+    /// is 88. One size for all of them, so a person's avatar is one entry whatever draws it.
+    pub const AVATAR: Self = Self::square(88);
+    /// Custom emoji: in text and reactions (about a line high) and the picker (24 at most).
+    pub const EMOJI: Self = Self::square(48);
+    /// An attachment in the list: `IMAGE_MAX`.
+    pub const ATTACHMENT: Self = Self {
+        width: semaphore_design::chat::IMAGE_MAX.width as u32,
+        height: semaphore_design::chat::IMAGE_MAX.height as u32,
+    };
+    /// A profile or community banner: the profile page's 900 px column, 200 tall at most.
+    pub const BANNER: Self = Self {
+        width: 900,
+        height: 200,
+    };
+
+    pub const fn square(side: u32) -> Self {
+        Self {
+            width: side,
+            height: side,
+        }
+    }
+
+    /// `resource` asking to be decoded at about this size. Only embedded (stored) files carry a
+    /// hint; a path or URL is left alone, and so is one already sized.
+    pub fn apply(self, resource: Resource) -> Resource {
+        match resource {
+            Resource::Embedded(path) if split_hint(&path).is_none() => {
+                Resource::Embedded(format!("{path}#{}x{}", self.width, self.height).into())
+            }
+            other => other,
+        }
+    }
+
+    /// The size, in device pixels, to shrink a `width` x `height` picture to for this box at
+    /// `scale`: `None` when it is no bigger than that already (never upscaled). The picture keeps
+    /// its shape and covers the box (times the margin), so it is never below its drawn size
+    /// whether it is drawn contained (attachments) or cropped to fill (avatars, banners).
+    pub fn target(self, width: u32, height: u32, scale: f32) -> Option<(u32, u32)> {
+        if width == 0 || height == 0 || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
+        let factor = SHRINK_MARGIN * scale;
+        let ratio = (self.width as f32 * factor / width as f32)
+            .max(self.height as f32 * factor / height as f32);
+        if ratio >= 1. {
+            return None;
+        }
+        // Rounded up: never a pixel under the drawn size.
+        let side = |side: u32| ((side as f32 * ratio).ceil() as u32).clamp(1, side);
+        let (new_width, new_height) = (side(width), side(height));
+        (new_width < width || new_height < height).then_some((new_width, new_height))
+    }
+}
+
+/// A path's `#WxH` hint, and the path without it.
+fn split_hint(path: &str) -> Option<(&str, SizeHint)> {
+    let (base, hint) = path.rsplit_once('#')?;
+    let (width, height) = hint.split_once('x')?;
+    let parse = |side: &str| {
+        side.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| side.parse::<u32>().ok())
+            .flatten()
+            .filter(|side| *side > 0)
+    };
+    Some((
+        base,
+        SizeHint {
+            width: parse(width)?,
+            height: parse(height)?,
+        },
+    ))
+}
+
+/// A sized resource's hint, and the resource GPUI loads (the path without it).
+fn sized(resource: &Resource) -> Option<(Resource, SizeHint)> {
+    let Resource::Embedded(path) = resource else {
+        return None;
+    };
+    let (base, hint) = split_hint(path)?;
+    Some((
+        Resource::Embedded(SharedString::from(base.to_owned())),
+        hint,
+    ))
+}
+
+/// A still picture shrunk to `hint`'s box at `scale`, or the same picture when it is animated or
+/// small enough already. Runs in the load, on GPUI's background executor.
+fn shrink(image: Arc<RenderImage>, hint: SizeHint, scale: f32) -> Arc<RenderImage> {
+    if image.frame_count() != 1 {
+        return image;
+    }
+    let size = image.size(0);
+    let (width, height) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
+    let Some((new_width, new_height)) = hint.target(width, height, scale) else {
+        return image;
+    };
+    match shrink_frame(image.as_bytes(0), width, height, new_width, new_height) {
+        Some(frame) => Arc::new(RenderImage::new(vec![frame])),
+        None => image,
+    }
+}
+
+/// One frame of 4-byte pixels (GPUI's BGRA: the resize treats each channel alike) resized.
+fn shrink_frame(
+    bytes: Option<&[u8]>,
+    width: u32,
+    height: u32,
+    new_width: u32,
+    new_height: u32,
+) -> Option<image::Frame> {
+    let view = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(width, height, bytes?)?;
+    let small = image::imageops::resize(
+        &view,
+        new_width,
+        new_height,
+        image::imageops::FilterType::Triangle,
+    );
+    Some(image::Frame::new(small))
+}
+
+/// Decoded bytes held by every [`LruImageCache`] alive, for the rig's `expect image-cache` check.
+static DECODED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// What every image cache holds decoded right now, in bytes.
+pub fn decoded_image_bytes() -> usize {
+    DECODED_BYTES.load(Ordering::Relaxed)
+}
+
 #[derive(Clone)]
 pub enum MediaRef {
     /// Already decoded, and not counted against the budget.
@@ -49,6 +204,24 @@ pub enum MediaRef {
     Pending,
     /// This source has nothing for it, or won't decode it.
     Missing,
+}
+
+impl MediaRef {
+    #[cfg(test)]
+    fn resource(&self) -> Option<Resource> {
+        match self {
+            MediaRef::Resource(resource) => Some(resource.clone()),
+            _ => None,
+        }
+    }
+
+    /// The same picture, decoded at about `hint`'s size once it is a resource.
+    pub fn sized(self, hint: SizeHint) -> Self {
+        match self {
+            MediaRef::Resource(resource) => MediaRef::Resource(hint.apply(resource)),
+            other => other,
+        }
+    }
 }
 
 /// No images: every attachment stays a placeholder.
@@ -224,9 +397,20 @@ impl ImageCache for LruImageCache {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let held = self.ledger.bytes();
         if !self.items.contains_key(resource) {
-            self.items
-                .insert(resource.clone(), ImageCacheItem::new(resource, cx));
+            let item = match sized(resource) {
+                Some((source, hint)) => {
+                    let scale = window.scale_factor();
+                    let load = AssetLogger::<ImageAssetLoader>::load(source, cx);
+                    ImageCacheItem::from_future(
+                        async move { load.await.map(|image| shrink(image, hint, scale)) },
+                        cx,
+                    )
+                }
+                None => ImageCacheItem::new(resource, cx),
+            };
+            self.items.insert(resource.clone(), item);
         }
         self.ledger.touch(resource);
         let result = self.items.get(resource)?.use_image(window);
@@ -241,7 +425,19 @@ impl ImageCache for LruImageCache {
                 cx.drop_image(image, Some(window));
             }
         }
+        let now = self.ledger.bytes();
+        if now >= held {
+            DECODED_BYTES.fetch_add(now - held, Ordering::Relaxed);
+        } else {
+            DECODED_BYTES.fetch_sub(held - now, Ordering::Relaxed);
+        }
         result
+    }
+}
+
+impl Drop for LruImageCache {
+    fn drop(&mut self) {
+        DECODED_BYTES.fetch_sub(self.ledger.bytes(), Ordering::Relaxed);
     }
 }
 
@@ -425,5 +621,127 @@ mod tests {
         let fitted = contain(bounds, size(DevicePixels(200), DevicePixels(100)));
         assert_eq!(fitted.size, size(px(100.), px(50.)));
         assert_eq!(fitted.origin, point(px(10.), px(35.)));
+    }
+
+    fn embedded(path: &str) -> Resource {
+        Resource::Embedded(SharedString::from(path.to_owned()))
+    }
+
+    #[test]
+    fn a_hint_rides_on_an_embedded_path_and_comes_off_again() {
+        let sized_avatar = SizeHint::AVATAR.apply(embedded("semaphore-file/file/a1"));
+        assert_eq!(sized_avatar, embedded("semaphore-file/file/a1#88x88"));
+        assert_eq!(
+            sized(&sized_avatar),
+            Some((embedded("semaphore-file/file/a1"), SizeHint::AVATAR))
+        );
+        // Once only: a second hint doesn't stack.
+        assert_eq!(SizeHint::EMOJI.apply(sized_avatar.clone()), sized_avatar);
+        // Paths and URLs, which GPUI reads itself, are left alone.
+        let uri = Resource::Uri(SharedUri::from("https://example.com/a.png#frag".to_owned()));
+        assert_eq!(SizeHint::AVATAR.apply(uri.clone()), uri);
+        assert_eq!(sized(&uri), None);
+        assert_eq!(sized(&embedded("semaphore-file/file/a1")), None);
+        assert_eq!(
+            MediaRef::Resource(embedded("x"))
+                .sized(SizeHint::ATTACHMENT)
+                .resource(),
+            Some(embedded("x#320x240"))
+        );
+    }
+
+    #[test]
+    fn only_a_well_formed_hint_is_read() {
+        assert_eq!(
+            split_hint("a#12x34"),
+            Some((
+                "a",
+                SizeHint {
+                    width: 12,
+                    height: 34
+                }
+            ))
+        );
+        assert_eq!(split_hint("a#b#5x6").map(|(base, _)| base), Some("a#b"));
+        for path in [
+            "a", "a#", "a#12", "a#x34", "a#12x", "a#0x5", "a#+5x5", "a#5x-1", "a#5x5x5",
+        ] {
+            assert_eq!(split_hint(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_target_covers_the_box_at_the_window_scale_with_a_margin() {
+        // 88 x 1.25 = 110 at scale 1, 220 at scale 2.
+        assert_eq!(SizeHint::AVATAR.target(2000, 2000, 1.), Some((110, 110)));
+        assert_eq!(SizeHint::AVATAR.target(2000, 2000, 2.), Some((220, 220)));
+        // Keeps the shape, covering the box: the short side meets it.
+        assert_eq!(SizeHint::AVATAR.target(4000, 2000, 1.), Some((220, 110)));
+        assert_eq!(
+            SizeHint::ATTACHMENT.target(2000, 2000, 1.),
+            Some((400, 400))
+        );
+        assert_eq!(
+            SizeHint::ATTACHMENT.target(4000, 1000, 1.),
+            Some((1200, 300))
+        );
+        // Rounded up, never under the drawn size: 1000 x (110 / 999) = 110.11.
+        assert_eq!(SizeHint::AVATAR.target(999, 1000, 1.), Some((110, 111)));
+        // Fractional scales round up too: 88 x 1.25 x 1.5 = 165.
+        assert_eq!(SizeHint::AVATAR.target(1000, 1000, 1.5), Some((165, 165)));
+    }
+
+    #[test]
+    fn a_picture_no_bigger_than_its_box_is_never_upscaled() {
+        assert_eq!(SizeHint::AVATAR.target(110, 110, 1.), None);
+        assert_eq!(SizeHint::AVATAR.target(64, 64, 1.), None);
+        assert_eq!(SizeHint::AVATAR.target(200, 200, 2.), None);
+        // A strip whose short side is under the box keeps its size.
+        assert_eq!(SizeHint::ATTACHMENT.target(4000, 10, 1.), None);
+        assert_eq!(SizeHint::AVATAR.target(0, 10, 1.), None);
+        assert_eq!(SizeHint::AVATAR.target(1000, 1000, 0.), None);
+        assert_eq!(SizeHint::AVATAR.target(1000, 1000, f32::NAN), None);
+    }
+
+    fn solid(width: u32, height: u32, pixel: [u8; 4]) -> image::Frame {
+        image::Frame::new(image::RgbaImage::from_pixel(
+            width,
+            height,
+            image::Rgba(pixel),
+        ))
+    }
+
+    #[test]
+    fn a_large_still_is_shrunk_keeping_its_pixels() {
+        let big = Arc::new(RenderImage::new(vec![solid(1000, 500, [10, 20, 30, 255])]));
+        let small = shrink(big, SizeHint::AVATAR, 1.);
+        assert_eq!(small.frame_count(), 1);
+        assert_eq!(small.size(0), size(DevicePixels(220), DevicePixels(110)));
+        let bytes = small.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 220 * 110 * 4);
+        // Channel for channel (BGRA stays BGRA): a flat colour stays that colour.
+        let (pixels, rest) = bytes.as_chunks::<4>();
+        assert!(rest.is_empty());
+        assert!(pixels.iter().all(|pixel| *pixel == [10, 20, 30, 255]));
+        assert_eq!(image_bytes(&small), 220 * 110 * 4);
+    }
+
+    #[test]
+    fn small_and_animated_pictures_are_kept_as_they_are() {
+        let little = Arc::new(RenderImage::new(vec![solid(50, 50, [1, 2, 3, 255])]));
+        let kept = shrink(little.clone(), SizeHint::AVATAR, 2.);
+        assert!(Arc::ptr_eq(&kept, &little));
+        let animated = Arc::new(RenderImage::new(vec![
+            solid(1000, 1000, [1, 2, 3, 255]),
+            solid(1000, 1000, [4, 5, 6, 255]),
+        ]));
+        let kept = shrink(animated.clone(), SizeHint::AVATAR, 1.);
+        assert!(Arc::ptr_eq(&kept, &animated));
+    }
+
+    #[test]
+    fn a_frame_that_does_not_match_its_size_is_not_resized() {
+        assert!(shrink_frame(Some(&[0; 12]), 2, 2, 1, 1).is_none());
+        assert!(shrink_frame(None, 2, 2, 1, 1).is_none());
     }
 }

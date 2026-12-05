@@ -181,6 +181,18 @@ impl ImageCacheItem {
         Self(CachedLoad::new(future, cx))
     }
 
+    /// Semaphore patch: starts a cache entry from a load the caller built, on the background
+    /// executor like [`ImageCacheItem::new`], so a cache can post-process `ImageAssetLoader`'s
+    /// result (shrink it to its drawn size) off the UI thread.
+    pub fn from_future(
+        future: impl std::future::Future<Output = Result<Arc<RenderImage>, ImageCacheError>>
+        + Send
+        + 'static,
+        cx: &mut App,
+    ) -> Self {
+        Self(CachedLoad::new(future, cx))
+    }
+
     /// Returns the cached result without subscribing to completion notifications.
     pub fn get(&self) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         self.0.get()

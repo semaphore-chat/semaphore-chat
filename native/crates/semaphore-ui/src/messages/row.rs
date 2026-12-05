@@ -7,7 +7,7 @@ use super::actions::{
 };
 use super::fonts::Fonts;
 use super::format::TimeFormat;
-use super::media::{CacheKind, Media, MediaRef, MediaState, contain};
+use super::media::{CacheKind, Media, MediaRef, MediaState, SizeHint, contain};
 use super::seen::{self, SeenState};
 use super::segments::{DrawnMap, RowText, row_text};
 use super::selection::Selection;
@@ -674,7 +674,11 @@ fn render_image(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let media = shared.media.source.attachment(attachment);
+    let media = shared
+        .media
+        .source
+        .attachment(attachment)
+        .sized(SizeHint::ATTACHMENT);
     let state = shared.media.resolve(media, CacheKind::Images, window, cx);
     let mut tile = AttachmentTile::new(
         ("image", part_key(seq, index)),
@@ -1135,7 +1139,7 @@ fn render_reactions(
             .strip_prefix("custom:")
         {
             Some(emoji_id) => {
-                let media = shared.media.source.emoji(emoji_id);
+                let media = shared.media.source.emoji(emoji_id).sized(SizeHint::EMOJI);
                 let state = shared.media.resolve(media, CacheKind::Small, window, cx);
                 match state {
                     MediaState::Ready(image) => (
@@ -1342,7 +1346,7 @@ pub(crate) fn render_row(
         .author
         .avatar_file_id
         .as_deref()
-        .map(|file_id| shared.media.source.avatar(file_id))
+        .map(|file_id| shared.media.source.avatar(file_id).sized(SizeHint::AVATAR))
         .map(|media| shared.media.resolve(media, CacheKind::Small, window, cx))
         .and_then(|state| match state {
             MediaState::Ready(image) => Some(shared.still(image, window, cx)),
@@ -1614,7 +1618,7 @@ fn render_words(
         .iter()
         .map(|id| {
             id.as_ref().map(|emoji_id| {
-                let media: MediaRef = shared.media.source.emoji(emoji_id);
+                let media: MediaRef = shared.media.source.emoji(emoji_id).sized(SizeHint::EMOJI);
                 shared.media.resolve(media, CacheKind::Small, window, cx)
             })
         })

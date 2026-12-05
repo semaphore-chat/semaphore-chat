@@ -15,6 +15,7 @@
 //! server post_as {"channelId": "$ID(cc-general)", "authorId": "pri", "text": "hi"}
 //! expect requests typingStart >= 1    # what the fake server saw, by operation or socket event
 //! expect clipboard "some text"        # what the last copy put there contains this
+//! expect image-cache <= 24 MiB        # every decoded image cache together (printed), at most this
 //! os suspend                          # also resume, network-down, network-up
 //! restart                             # quit as closing the window does, start again
 //! tick 100                            # move GPUI's headless clock: the stage redraws on a timer
@@ -556,6 +557,11 @@ enum Step {
         name: String,
         at_least: usize,
     },
+    /// `expect image-cache <= N MiB`: what every decoded image cache holds, printed, and at most
+    /// this.
+    ExpectImageCache {
+        at_most_mib: f64,
+    },
     ExpectClipboard(String),
     /// Clicks a row's control, `("retry", seq)` and the like, on the newest row containing the text.
     /// With an index, the control is one of several on the row: `(name, seq << 8 | index)`.
@@ -937,6 +943,13 @@ fn parse(source: &str) -> Result<Vec<Step>> {
             ["expect", "requests", name, ">=", count] => Step::ExpectRequests {
                 name: (*name).into(),
                 at_least: count.parse().map_err(|_| at(anyhow!("count")))?,
+            },
+            ["expect", "image-cache", "<=", mib, "MiB"] => Step::ExpectImageCache {
+                at_most_mib: mib
+                    .parse()
+                    .ok()
+                    .filter(|mib: &f64| mib.is_finite() && *mib >= 0.)
+                    .ok_or_else(|| at(anyhow!("MiB")))?,
             },
             ["expect", "clipboard", text] => Step::ExpectClipboard((*text).into()),
             ["os", "suspend"] => Step::Os(OsEvent::Suspending),
@@ -2805,6 +2818,18 @@ impl Rig {
                     } else {
                         Err(anyhow!(
                             "expected {name} at least {at_least} times, saw {seen}"
+                        ))
+                    }
+                }
+                Step::ExpectImageCache { at_most_mib } => {
+                    let mib =
+                        semaphore_ui::messages::decoded_image_bytes() as f64 / (1024. * 1024.);
+                    println!("image-cache: {mib:.1} MiB decoded (ceiling {at_most_mib} MiB)");
+                    if mib <= *at_most_mib {
+                        Ok(())
+                    } else {
+                        Err(anyhow!(
+                            "image caches hold {mib:.1} MiB decoded, over {at_most_mib} MiB"
                         ))
                     }
                 }

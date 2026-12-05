@@ -53,7 +53,8 @@ pub(crate) fn banner(
     let sem = cx.sem();
     let file = file_id.and_then(|file_id| {
         let images = cx.try_global::<AvatarImages>()?;
-        Some(((images.resolve)(file_id)?, images.cache.clone()))
+        let resource = crate::messages::SizeHint::BANNER.apply((images.resolve)(file_id)?);
+        Some((resource, images.cache.clone()))
     });
     let banner = div()
         .id(id)

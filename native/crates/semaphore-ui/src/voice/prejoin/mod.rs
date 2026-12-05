@@ -13,7 +13,7 @@
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
 use crate::kit::{Button, ButtonSize, Icon, Skeleton, Variant, spacing, text};
-use crate::messages::{CacheKind, Media, MediaSource, MediaState, TimeFormat};
+use crate::messages::{CacheKind, Media, MediaSource, MediaState, SizeHint, TimeFormat};
 use crate::panel::common::is_phone;
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
@@ -253,7 +253,8 @@ impl PreJoinPanel {
             .as_ref()
             .zip(user.avatar_file_id.as_deref())
             .and_then(|(media, file_id)| {
-                match media.resolve(media.source.avatar(file_id), CacheKind::Small, window, cx) {
+                let avatar = media.source.avatar(file_id).sized(SizeHint::AVATAR);
+                match media.resolve(avatar, CacheKind::Small, window, cx) {
                     MediaState::Ready(image) => Some(image),
                     MediaState::Loading | MediaState::Failed => None,
                 }

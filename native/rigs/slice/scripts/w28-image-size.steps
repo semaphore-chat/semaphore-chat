@@ -1,0 +1,50 @@
+# W28: pictures decode at about their drawn size, not their file's. The fake server serves every
+# full file as a 2000 px original (`large_images`): avatars and community icons (drawn 20 to 88
+# px), my profile banner, and the showcase's deep-rift-pit.png attachment, which has no thumbnail
+# (drawn 320 x 240 at most). Each 2000 px still is 16 MB decoded at full size.
+#
+# `expect image-cache` adds up what every decoded image cache alive holds (`LruImageCache::bytes`)
+# and prints it. The rig draws at scale 2, so an avatar decodes at 220 px (88 x 1.25 x 2) and the
+# attachment at 800 x 800 (it covers 320 x 240 x 1.25 x 2). The banner stays whole: the page draws
+# it 900 px wide at scale 2, cropped to fill, so a square 2000 px banner is needed at 1800 px.
+#
+#   check            main (full-size decodes)   with W28
+#   01-general       351.0 MiB                  6.5 MiB
+#   02-profile-page  289.9 MiB                  21.8 MiB (16 MB of it the banner)
+#
+# The ceilings leave room over what it holds now and none for a full-size decode coming back.
+
+app 1280 800
+server large_images "{\"side\": 2000}"
+wait idle
+click auth-connect
+wait core label "Username" within 5
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait core file-ready sc-img-pit within 15
+wait idle
+shot 01-general
+expect image-cache <= 16 MiB
+
+# My own profile page: the banner, drawn across the page's column, and the large avatar.
+type "my profile"
+press enter
+wait core sent "my profile"
+wait idle
+click-row message/name "my profile"
+wait core profile-open $ID(me)
+wait core element profile-modal
+click profile-view-page
+wait core route profile/$ID(me)
+wait core element profile-edit
+wait core file-ready sc-banner-me within 15
+wait idle
+shot 02-profile-page
+expect image-cache <= 40 MiB
