@@ -112,6 +112,27 @@ class PushServiceRobolectricTest {
     }
 
     @Test
+    fun theBackendsTestPushPostsTheTestNotificationAndRecordsItsArrival() = kotlinx.coroutines.runBlocking {
+        val since = System.currentTimeMillis()
+        val test = """{"title":"Test Push Notification","body":"Push notifications are working!","tag":"test-1","data":{"type":"TEST"}}"""
+        service().onMessage(PushMessage(test.toByteArray(), true), INSTANCE_DEFAULT)
+        val shown = checkNotNull(posted(TestNotification.TAG)) { "the test push was dropped" }
+        assertEquals(NotifyChannels.MENTIONS, shown.channelId)
+        assertEquals("Test Push Notification", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue("the troubleshooter sees it arrive", PushTestProbe.await(since, 1_000))
+    }
+
+    @Test
+    fun theLocalTestNotificationIsRefusedWhenNotificationsAreOff() {
+        assertTrue(TestNotification.post(app))
+        assertTrue(posted(TestNotification.TAG) != null)
+        manager.cancelAll()
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(TestNotification.post(app))
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
     fun soundOffPostsTheSameNotificationSilently() {
         val store = PrefsPushStore(app)
         store.playSound = false

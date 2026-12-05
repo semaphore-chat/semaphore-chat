@@ -39,6 +39,10 @@ sealed interface Route {
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
     data class Settings(val section: SettingsSection? = null) : Route
+    /** Settings > Notifications > Set up push notifications. */
+    data object PushSetup : Route
+    /** Settings > Notifications > Troubleshoot notifications. */
+    data object PushTroubleshoot : Route
 }
 
 /**

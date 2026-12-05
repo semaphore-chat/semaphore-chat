@@ -13,8 +13,10 @@ use common::until;
 use ring::rand::SecureRandom as _;
 use ring::{aead, agreement, hmac, rand};
 use semaphore_core::lifecycle::ConnectionState;
-use semaphore_core::model::{Conversation, NotificationKind, NotifySound, SessionState};
-use semaphore_core::notify::from_push_payload;
+use semaphore_core::model::{
+    Conversation, NotificationKind, NotifySound, PushPayload, PushTestResult, SessionState,
+};
+use semaphore_core::notify::{from_push_payload, parse_push};
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::{Core, Services};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
@@ -537,4 +539,47 @@ async fn the_push_commands_need_a_signed_in_session() {
             .await
             .expect_err("signed out"),
     );
+}
+
+#[tokio::test]
+async fn the_test_push_reaches_the_subscription_and_parses_as_a_test() {
+    let server = server().await;
+    let client = signed_in(&server, "me").await;
+
+    // No subscription yet: the server sends nothing, and says so with `sent: 0`.
+    let outcome = client.core.push_test().await.expect("the server answers");
+    assert_eq!(outcome, PushTestResult { sent: 0, failed: 0 });
+
+    let (p256dh, auth, private) = subscription_keys();
+    let ua_public = private
+        .compute_public_key()
+        .expect("a generated key has a public key");
+    let auth_secret = URL_SAFE_NO_PAD.decode(&auth).expect("base64url");
+    client
+        .core
+        .push_subscribe(ENDPOINT.into(), p256dh, auth, None)
+        .await
+        .expect("the fake accepts the subscription");
+
+    let outcome = client.core.push_test().await.expect("the server answers");
+    assert_eq!(outcome, PushTestResult { sent: 1, failed: 0 });
+    assert_eq!(
+        answered(
+            &server,
+            "PushNotificationsController_sendTestPushToSelf",
+            200
+        ),
+        2
+    );
+
+    let (status, message) = control(&server, "push_last", json!({ "endpoint": ENDPOINT })).await;
+    assert_eq!(status, 200, "{message}");
+    let ciphertext = URL_SAFE_NO_PAD
+        .decode(message["ciphertext"].as_str().expect("ciphertext"))
+        .expect("base64url");
+    let plaintext = decrypt_push(private, ua_public.as_ref(), &auth_secret, &ciphertext);
+    let Some(PushPayload::Test { title, .. }) = parse_push(&plaintext) else {
+        panic!("the test push parses as a test payload");
+    };
+    assert_eq!(title, "Test Push Notification");
 }

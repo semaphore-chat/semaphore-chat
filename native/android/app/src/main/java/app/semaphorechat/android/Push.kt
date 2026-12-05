@@ -72,6 +72,9 @@ enum class PushMode {
 /** The endpoint a distributor handed us: the URL its push service posts to, and the keys. */
 data class PushEndpointKeys(val url: String, val pubKey: String, val auth: String)
 
+/** A subscription the server may still hold for an endpoint this app no longer uses. */
+data class PushStale(val server: String, val endpoint: String)
+
 /** Who the accepted subscription belongs to: the server origin and the signed-in user. */
 data class PushOwner(val server: String, val userId: String)
 
@@ -101,6 +104,13 @@ interface PushStore {
 
     /** Core's `notification_settings().play_sound`, cached for a push that finds no session. */
     var playSound: Boolean
+
+    /**
+     * Endpoints retired (a switch of distributor, "Register again") whose server subscription has
+     * not been removed yet: a register, a subscribe and a sign-out each try again. [clear] keeps
+     * them, so a failed unsubscribe is never forgotten.
+     */
+    var stale: List<PushStale>
 
     /** Whether the server at [server] accepted the stored endpoint's subscription. */
     fun acceptedFor(server: String): Boolean =
@@ -186,6 +196,18 @@ class PrefsPushStore(context: Context) : PushStore {
             }
         }
 
+    override var stale: List<PushStale>
+        get() = synchronized(lock) {
+            prefs.getStringSet(STALE, emptySet()).orEmpty().mapNotNull { entry ->
+                val server = entry.substringBefore('\n', "")
+                val endpoint = entry.substringAfter('\n', "")
+                if (server.isEmpty() || endpoint.isEmpty()) null else PushStale(server, endpoint)
+            }.sortedBy { it.endpoint }
+        }
+        set(value) = synchronized(lock) {
+            prefs.edit().putStringSet(STALE, value.map { "${it.server}\n${it.endpoint}" }.toSet()).apply()
+        }
+
     override fun clear(): Unit = synchronized(lock) {
         prefs.edit()
             .remove(ENDPOINT)
@@ -212,6 +234,7 @@ class PrefsPushStore(context: Context) : PushStore {
         private const val PENDING_PUB_KEY = "pending_pub_key"
         private const val PENDING_AUTH = "pending_auth"
         private const val PLAY_SOUND = "play_sound"
+        private const val STALE = "stale_endpoints"
 
         /** One write order for every PrefsPushStore in this process. */
         private val lock = Any()
@@ -303,6 +326,7 @@ class PushRegistrar(
             log("no VAPID key: ${failed.javaClass.simpleName}")
             null
         } ?: return@withLock
+        flushStale(core, server, keep = store.endpoint)
         if (distributors.saved() == null) {
             val installed = distributors.installed()
             val distributor = distributorToSave(installed)
@@ -347,6 +371,9 @@ class PushRegistrar(
                 log("unsubscribe failed at ${endpointHost(endpoint)}: ${failed.javaClass.simpleName}")
             }
         }
+        // Retired endpoints too, whichever server they were on: the session still exists here.
+        // One that fails stays recorded for the next signed-in session to try.
+        store.stale = store.stale.filterNot { tryUnsubscribe(core, it.endpoint) }
         try {
             distributors.unregister()
         } catch (failed: RuntimeException) {
@@ -368,6 +395,49 @@ class PushRegistrar(
         }
         store.clear()
         log("session ended: push cleared")
+    }
+
+    /**
+     * "Register again" or a switch of distributor: the accepted endpoint is retired. It moves to
+     * [PushStore.stale] and the server is told to forget it now (with [core]); a failure leaves it
+     * there for the next register, subscribe or sign-out. The next registration then subscribes
+     * an endpoint as if it were new; the same URL coming back is simply accepted again.
+     */
+    suspend fun retire(core: PushCore?, server: String?) = lock.withLock {
+        val endpoint = store.endpoint
+        val endpointServer = store.endpointServer
+        if (endpoint != null && endpointServer != null) {
+            store.stale = (store.stale + PushStale(endpointServer, endpoint)).distinct().takeLast(MAX_STALE)
+        }
+        clearAccepted()
+        log("retired the accepted endpoint")
+        if (core != null && server != null) flushStale(core, server, keep = null)
+    }
+
+    /**
+     * Tells the server at [server] to forget each retired endpoint on it; [keep], the endpoint the
+     * server just accepted again, is no longer stale. One on another server waits for a session
+     * there (or a sign-out).
+     */
+    private suspend fun flushStale(core: PushCore, server: String, keep: String?) {
+        val before = store.stale
+        if (before.isEmpty()) return
+        store.stale = before.filter { stale ->
+            when {
+                stale.endpoint == keep -> false
+                stale.server.trimEnd('/') != server.trimEnd('/') -> true
+                else -> !tryUnsubscribe(core, stale.endpoint)
+            }
+        }
+    }
+
+    private suspend fun tryUnsubscribe(core: PushCore, endpoint: String): Boolean = try {
+        core.unsubscribe(endpoint)
+        log("unsubscribed a retired endpoint at ${endpointHost(endpoint)}")
+        true
+    } catch (failed: Exception) {
+        log("unsubscribe failed at ${endpointHost(endpoint)}: ${failed.javaClass.simpleName}")
+        false
     }
 
     /** The distributor unregistered this app: the socket is the fallback at the next foreground. */
@@ -436,6 +506,7 @@ class PushRegistrar(
         store.endpointAuth = pending.auth
         log("subscribed at ${endpointHost(pending.url)}")
         onAccepted()
+        flushStale(core, server, keep = pending.url)
         // The old endpoint is another topic on the same server; one on another server cannot be
         // reached from this session and is left to expire (the server drops it at its next send).
         if (previous != null && previous != pending.url &&
@@ -453,6 +524,9 @@ class PushRegistrar(
     companion object {
         /** Shown by the distributor's UI to identify this registration. */
         const val MESSAGE_FOR_DISTRIBUTOR = "Semaphore Chat"
+
+        /** The most retired endpoints kept; older ones are left to the server's own cleanup. */
+        const val MAX_STALE = 8
 
         /** One registration per process, so a foreground and a cold endpoint cannot race. */
         private val lock = Mutex()
@@ -541,6 +615,44 @@ object PushController {
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
 
+    /**
+     * The troubleshooter's "Register again": forgets that the server accepted the endpoint, so the
+     * next registration posts it afresh (the distributor hands the endpoint over again on
+     * register), and runs the decision now. The socket delivers until the server accepts it.
+     */
+    fun registerAgain(context: Context) = retireThen(context) {}
+
+    /**
+     * Uses [packageName] as the distributor: the old endpoint is retired (the server is told
+     * first), the old distributor's registration goes, and registration runs for the new one.
+     */
+    fun switchDistributor(context: Context, packageName: String) {
+        val distributors = UnifiedPushDistributor(context)
+        if (runCatching { distributors.saved() }.getOrNull() == packageName) {
+            refresh(context)
+            return
+        }
+        retireThen(context) {
+            if (runCatching { distributors.saved() }.getOrNull() != null) {
+                runCatching { distributors.unregister() }
+            }
+            distributors.save(packageName)
+        }
+    }
+
+    private fun retireThen(context: Context, then: () -> Unit) {
+        val session = SemaphoreHost.current()
+        val work: suspend () -> Unit = {
+            lock.withLock {
+                val core = session?.host?.core()?.takeIf { it.session() is SessionState.SignedIn }
+                registrar(context).retire(core?.let(::SemaphorePushCore), session?.model?.server)
+                then()
+            }
+            refresh(context)
+        }
+        if (session != null) session.scope.launch { work() } else runBlocking { work() }
+    }
+
     /** Signs out: the server forgets the endpoint before the session does. */
     suspend fun signOut(context: Context, core: SemaphoreCore) {
         lock.withLock { registrar(context).signOut(SemaphorePushCore(core)) }
@@ -553,18 +665,11 @@ object PushController {
             return
         }
         val push = SemaphorePushCore(core)
-        val distributor = UnifiedPushDistributor(context)
-        val installed = runCatching { distributor.installed() }.getOrDefault(emptyList())
-        val savedInstalled = runCatching { distributor.saved() != null }.getOrDefault(false)
-        val pushEnabled = runCatching { push.vapidKey() }.getOrNull() != null
-        val mode = PushMode.decide(
-            signedIn = true,
-            notificationsAllowed = true,
-            savedDistributorInstalled = savedInstalled,
-            anyDistributorInstalled = installed.isNotEmpty(),
-            registrationAccepted = PrefsPushStore(context).acceptedFor(server),
-            pushEnabled = pushEnabled,
-        )
+        // The same facts the notification screens show: one gatherer, so they cannot disagree.
+        val facts = gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null))
+        val pushEnabled = facts.pushEnabled == true
+        val installed = facts.installed
+        val mode = facts.mode
         when (mode) {
             PushMode.Push -> {
                 // Accepted already: there is no gap to bridge.
@@ -648,6 +753,13 @@ class SemaphorePushService : PushService() {
             }
             is PushPayload.CallRing -> ring(payload.ring)
             is PushPayload.CallCancel -> cancel(payload.cancel)
+            // The troubleshooter's test (`POST /api/push/test`): shown on the mention channel,
+            // and its arrival recorded for the screen waiting on it.
+            is PushPayload.Test -> {
+                TestNotification.post(this, payload.title, payload.body)
+                PushTestProbe.arrived()
+                Log.i(TAG, "a test push arrived")
+            }
         }
     }
 

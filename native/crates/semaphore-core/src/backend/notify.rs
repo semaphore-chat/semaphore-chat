@@ -90,4 +90,11 @@ pub trait NotifyBackend: Send + Sync {
     ) -> BackendResult<wire::SuccessMessageDto> {
         Err(unsupported("unsubscribing from push"))
     }
+    /// `POST /api/push/test`: a test push to every one of the user's subscriptions. `sent` is 0
+    /// when the user has none; a 404 means the instance has no push configured.
+    async fn push_notifications_controller_send_test_push_to_self(
+        &self,
+    ) -> BackendResult<wire::TestPushResponseDto> {
+        Err(unsupported("sending a test push"))
+    }
 }

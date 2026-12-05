@@ -234,6 +234,26 @@ encrypts each notification to the connector's P-256 key (`aes128gcm`, RFC 8291).
   `PushController` re-evaluates delivery at once (which starts `ConnectionService`), and from the
   background the socket starts at the next foreground. A failed registration also forgets the
   saved distributor, so another one can be chosen next time.
+- Settings > Notifications says how notifications arrive, in Element X's shape: "Push notifications
+  are on (via ntfy)", "Using a background connection" and why (no distributor, no push key on the
+  server, several distributors and none chosen, setup not finished), or "Notifications are off for
+  this app". All of it comes from `PushFacts` (`PushDiagnostics.kt`), whose mode is
+  `PushMode.decide`'s, so the words can never disagree with the delivery.
+- "Set up push notifications" is a guide: get ntfy (an installed F-Droid client, else any app store,
+  else F-Droid's web page), open it once, come back. It re-reads on every resume and every 2 s while
+  registration runs, and shows done by itself. With several distributors it lists them to pick from;
+  picking one unregisters the old one and registers again.
+- "Troubleshoot notifications" runs the checks in order (permission, message channels, battery
+  optimisation for the background connection only, a distributor installed and chosen, the server's
+  VAPID key, the server accepted this phone), each with a Fix where one exists. Battery optimisation
+  is a warning, never a failure; its fix is the system's exemption dialog
+  (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`: the app ships through GitHub releases, with no store
+  listing to object). "Send test" calls core's `push_test` (`POST /api/push/test`) and waits up to
+  30 s for the push to come back through the distributor (`PushTestProbe`, set by
+  `SemaphorePushService` for a `PushPayload::Test`); the backend sends it to every subscription the
+  user has, so their other devices get it too. On the background connection the server cannot send
+  a test over the socket, so the app posts a local notification on the same channel instead and
+  says so.
 - There is no sign-out screen in this build yet. `PushController.signOut` (and
   `PushRegistrar.signOut`) is the path a sign-out will call before `core.signOut()`; the JVM test
   covers it against the fake server.

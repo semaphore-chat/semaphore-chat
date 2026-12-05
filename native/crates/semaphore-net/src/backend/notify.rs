@@ -157,4 +157,10 @@ impl NotifyBackend for HttpBackend {
         let body = &body;
         rpc!(self, c => c.push_notifications_controller_unsubscribe(body))
     }
+
+    async fn push_notifications_controller_send_test_push_to_self(
+        &self,
+    ) -> BackendResult<wire::TestPushResponseDto> {
+        rpc!(self, c => c.push_notifications_controller_send_test_push_to_self())
+    }
 }

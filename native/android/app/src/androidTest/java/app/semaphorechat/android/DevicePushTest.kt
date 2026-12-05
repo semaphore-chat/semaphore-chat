@@ -18,6 +18,9 @@ import android.util.Base64
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -30,6 +33,11 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.INSECURE_WARNING
+import app.semaphorechat.android.screens.LoungeTags
+import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.PushCheckId
+import app.semaphorechat.android.screens.PushHelpTags
+import app.semaphorechat.android.screens.PushHelpText
 import app.semaphorechat.android.screens.SignInText
 import java.io.File
 import java.net.InetSocketAddress
@@ -179,10 +187,14 @@ class DevicePushTest {
 
     private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
 
-    @Test
-    fun aDistributorPushNotifiesAndTheSocketServiceIsNotRunning() {
+    /**
+     * Signs in with the fake distributor answering, waits until push is the delivery, then runs
+     * [block] with the server and the connector's token; cleans everything up after. With
+     * [respond] false the distributor stays silent: the app has asked it to register, nothing
+     * came back, and the background connection delivers.
+     */
+    private fun withPush(respond: Boolean = true, block: (server: String, token: String) -> Unit) {
         val server = argument("server")
-        val channel = argument("channel")
         runBlocking { SemaphoreHost.shutdownForTest() }
         // A previous test's service, if any, goes before this test's state does.
         ConnectionService.stop(context)
@@ -198,7 +210,7 @@ class DevicePushTest {
 
         // The only distributor on the device is the one in this test APK; the marker makes it
         // answer this test's registration only.
-        setRespond(true)
+        setRespond(respond)
         assertTrue("the fake distributor is installed", UnifiedPush.getDistributors(context).contains(fakePackage))
         UnifiedPush.saveDistributor(context, fakePackage)
 
@@ -219,6 +231,11 @@ class DevicePushTest {
             // Signed in with notifications allowed: the app registered with the distributor.
             until("the connector's registration") { connectorToken() != null }
             val token = checkNotNull(connectorToken())
+            if (!respond) {
+                until("the background connection") { ConnectionService.running }
+                block(server, token)
+                return
+            }
             // If that broadcast could not start a stopped test package, ask again in the same form.
             requestRegistration(token)
 
@@ -231,6 +248,31 @@ class DevicePushTest {
             until("the connection service stopped") { !ConnectionService.running }
             until("core no longer kept connected") { !SemaphoreHost.keepsConnected }
 
+            block(server, token)
+        } finally {
+            ConnectionService.stop(context)
+            until("the service stopped") { !ConnectionService.running }
+            // A tapped activity is one ActivityScenario no longer tracks: closing it may refuse.
+            runCatching { scenario.close() }
+            instrumentation.runOnMainSync {
+                val registry = ActivityLifecycleMonitorRegistry.getInstance()
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
+                    .flatMap { registry.getActivitiesInStage(it) }
+                    .forEach { it.finish() }
+            }
+            until("every activity gone", 30_000) {
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
+            }
+            manager.cancelAll()
+            runBlocking { SemaphoreHost.shutdownForTest() }
+            runCatching { UnifiedPush.unregister(context) }
+        }
+    }
+
+    @Test
+    fun aDistributorPushNotifiesAndTheSocketServiceIsNotRunning() {
+        val channel = argument("channel")
+        withPush { server, token ->
             // The fake server encrypts a real push to the keys the connector gave it.
             val body = controlFor(
                 server,
@@ -257,23 +299,100 @@ class DevicePushTest {
             assertEquals("New mention", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             // Push mode: no foreground service is keeping a socket open.
             assertFalse("the connection service is not running in push mode", ConnectionService.running)
-        } finally {
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
-            // A tapped activity is one ActivityScenario no longer tracks: closing it may refuse.
-            runCatching { scenario.close() }
-            instrumentation.runOnMainSync {
-                val registry = ActivityLifecycleMonitorRegistry.getInstance()
-                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
-                    .flatMap { registry.getActivitiesInStage(it) }
-                    .forEach { it.finish() }
-            }
-            until("every activity gone", 30_000) {
-                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
-            }
+        }
+    }
+
+    /**
+     * The troubleshooter on push: Settings > Notifications says push is on, every check passes,
+     * and "Send test" asks the server (POST /api/push/test), whose encrypted test push comes back
+     * through the distributor and shows as "Received".
+     */
+    @Test
+    fun theTroubleshootersTestPushArrivesThroughTheDistributor() {
+        withPush { server, token ->
+            openNotifications()
+            // The status card: push through the distributor in this test APK.
+            waitFor(hasText(PushHelpText.PUSH_ON_LINE))
+            compose.onNode(hasTestTag(PushHelpTags.TROUBLESHOOT_ROW)).whenStill(compose).performClick()
+            waitFor(hasText(PushHelpText.REGISTERED))
+            waitFor(hasText(PushHelpText.SERVER_PUSH_OK))
             manager.cancelAll()
-            runBlocking { SemaphoreHost.shutdownForTest() }
-            runCatching { UnifiedPush.unregister(context) }
+
+            compose.onNode(hasTestTag(PushHelpTags.fix(PushCheckId.Test))).performScrollTo()
+            compose.onNode(hasTestTag(PushHelpTags.fix(PushCheckId.Test))).whenStill(compose).performClick()
+            waitFor(hasText(PushHelpText.TEST_WAITING))
+            // The server encrypted the test push to this phone's subscription: deliver it as the
+            // distributor's push service would.
+            var body = ""
+            until("the server's test push") {
+                body = runCatching { controlFor(server, "push_last", """{"endpoint":"${FakeDistributor.ENDPOINT}"}""") }.getOrDefault("")
+                // The newest kept message, once it is the test push (an earlier test's mention
+                // may be kept for the same endpoint).
+                body.isNotEmpty() && String(
+                    Base64.decode(JSONObject(body).getString("plaintext"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+                ).contains("\"TEST\"")
+            }
+            val ciphertext = Base64.decode(
+                JSONObject(body).getString("ciphertext"),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+            )
+            deliverMessage(token, ciphertext)
+
+            waitFor(hasText("Received through", substring = true))
+            val shown = checkNotNull(posted(TestNotification.TAG)) { "the test notification was not posted" }
+            assertEquals(NotifyChannels.MENTIONS, shown.channelId)
+            assertEquals("Test Push Notification", shown.extras.getString(Notification.EXTRA_TITLE))
+        }
+    }
+
+    /** The "All communities" sheet, Settings, then Notifications. */
+    private fun openNotifications() {
+        waitFor(hasContentDescription(LoungeText.ALL) and hasClickAction())
+        compose.onNode(hasContentDescription(LoungeText.ALL) and hasClickAction()).whenStill(compose).performClick()
+        waitFor(hasTestTag(LoungeTags.SETTINGS))
+        compose.onNode(hasTestTag(LoungeTags.SETTINGS)).whenStill(compose).performClick()
+        waitFor(hasTestTag("settings-row-Notifications"))
+        compose.onNode(hasTestTag("settings-row-Notifications")).whenStill(compose).performClick()
+    }
+
+    /**
+     * The setup guide re-checks by itself: with the distributor silent it says it is connecting;
+     * once the distributor answers, the server accepts the endpoint and the guide shows done.
+     */
+    @Test
+    fun theSetupGuideMovesToDoneOnceTheDistributorAnswers() {
+        withPush(respond = false) { _, token ->
+            openNotifications()
+            waitFor(hasText(PushHelpText.NOT_FINISHED_LINE))
+            compose.onNode(hasTestTag(PushHelpTags.SET_UP_ROW)).whenStill(compose).performClick()
+            waitFor(hasText("Connecting to", substring = true))
+
+            setRespond(true)
+            requestRegistration(token)
+            waitFor(hasTestTag(PushHelpTags.SETUP_DONE))
+            until("the connection service stopped") { !ConnectionService.running }
+        }
+    }
+
+    /**
+     * The troubleshooter on the background connection: the distributor never registered, so the
+     * registration check fails with "Register again", and the test notification is posted locally
+     * on the mention channel (the server cannot send a test over the socket).
+     */
+    @Test
+    fun theTroubleshooterTestsTheBackgroundConnectionLocally() {
+        withPush(respond = false) { _, _ ->
+            openNotifications()
+            compose.onNode(hasTestTag(PushHelpTags.TROUBLESHOOT_ROW)).whenStill(compose).performClick()
+            waitFor(hasText(PushHelpText.NOT_REGISTERED))
+            manager.cancelAll()
+
+            compose.onNode(hasTestTag(PushHelpTags.fix(PushCheckId.Test))).performScrollTo()
+            compose.onNode(hasTestTag(PushHelpTags.fix(PushCheckId.Test))).whenStill(compose).performClick()
+            waitFor(hasText(PushHelpText.TEST_LOCAL))
+            val shown = checkNotNull(posted(TestNotification.TAG)) { "the local test notification was not posted" }
+            assertEquals(NotifyChannels.MENTIONS, shown.channelId)
+            assertEquals(PushHelpText.TEST_NOTIFICATION_TITLE, shown.extras.getString(Notification.EXTRA_TITLE))
         }
     }
 }

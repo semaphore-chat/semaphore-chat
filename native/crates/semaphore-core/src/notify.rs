@@ -118,6 +118,9 @@ pub const DM_CALL_PUSH_VERSION: u64 = 1;
 ///           "reason": "ended" | "declined" | "answered", "callerName"}}
 /// ```
 ///
+/// The test push (`POST /api/push/test`) is `{"title", "body", "tag": "test-<ms>",
+/// "data": {"type": "TEST"}}` and becomes [`PushPayload::Test`].
+///
 /// Compatibility: a call payload with a `v` above [`DM_CALL_PUSH_VERSION`] (or none) is dropped,
 /// as is an unknown `type` with no notification id. An unknown cancel `reason` still stops the
 /// ring. The same [`MAX_PUSH_PAYLOAD_BYTES`] cap applies, and nothing is logged.
@@ -132,6 +135,14 @@ pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
         Some("DM_CALL_CANCEL") => {
             call_cancel(data).map(|cancel| PushPayload::CallCancel { cancel })
         }
+        Some("TEST") => Some(PushPayload::Test {
+            title: payload.get("title").and_then(Value::as_str)?.to_owned(),
+            body: payload
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        }),
         _ => from_push_payload(bytes).map(|notification| PushPayload::Message { notification }),
     }
 }
@@ -1005,6 +1016,44 @@ mod tests {
             parse_push(&call_payload("x", cancel)).is_none(),
             "empty DM id"
         );
+    }
+
+    #[test]
+    fn the_backends_test_push_is_a_test_payload() {
+        // `push-notifications.controller.ts::sendTestPushToSelf`, byte for byte in shape.
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "title": "Test Push Notification",
+            "body": "Push notifications are working! You will receive notifications for mentions and messages.",
+            "tag": "test-1733300000000",
+            "data": {"type": "TEST"},
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_push(&bytes),
+            Some(PushPayload::Test {
+                title: "Test Push Notification".into(),
+                body: "Push notifications are working! You will receive notifications for mentions and messages.".into(),
+            })
+        );
+        // Not a message: from_push_payload alone still refuses it (no id, no conversation).
+        assert!(from_push_payload(&bytes).is_none());
+
+        let no_body = br#"{"title":"T","data":{"type":"TEST"}}"#;
+        assert_eq!(
+            parse_push(no_body),
+            Some(PushPayload::Test {
+                title: "T".into(),
+                body: String::new()
+            })
+        );
+        assert!(
+            parse_push(br#"{"body":"b","data":{"type":"TEST"}}"#).is_none(),
+            "no title"
+        );
+        let mut huge = br#"{"title":"T","data":{"type":"TEST"},"body":""#.to_vec();
+        huge.extend(std::iter::repeat_n(b'x', MAX_PUSH_PAYLOAD_BYTES));
+        huge.extend(br#""}"#);
+        assert!(parse_push(&huge).is_none(), "over the cap");
     }
 
     #[test]

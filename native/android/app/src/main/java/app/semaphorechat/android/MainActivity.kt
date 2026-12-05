@@ -437,6 +437,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 )
             }
             is Route.Settings -> SettingsHost(model, route)
+            Route.PushSetup -> PushSetupHost(model)
+            Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()
@@ -661,7 +663,7 @@ private fun Context.voicePermissionState(): VoicePermissionState {
     return VoicePermissionState(mic, bluetooth, !mic && denial.permanent)
 }
 
-private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+internal tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
     is android.app.Activity -> this
     is android.content.ContextWrapper -> baseContext.findActivity()
     else -> null

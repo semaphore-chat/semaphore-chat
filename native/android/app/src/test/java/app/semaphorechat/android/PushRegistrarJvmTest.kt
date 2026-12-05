@@ -64,6 +64,7 @@ class PushRegistrarJvmTest {
         override var owner: PushOwner? = null
         override var pending: PushEndpointKeys? = null
         override var playSound: Boolean = true
+        override var stale: List<PushStale> = emptyList()
 
         override fun clear() {
             endpoint = null
@@ -245,6 +246,113 @@ class PushRegistrarJvmTest {
             pipe.close()
             host.shutdown()
         }
+    }
+
+    /** A signed-in core over the fake server, for [block]; shut down after. */
+    private fun withCore(block: (SemaphorePushCore) -> Unit) {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(
+                    dataDir = Files.createTempDirectory("semaphore-push").toFile().path,
+                    userAgent = "Semaphore-Android/0.0.0 (JVM push test)",
+                    deviceName = "JVM push test",
+                    appVersion = "0.0.0",
+                ),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        try {
+            val core = host.core()
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("sign-in") { core.session() is SessionState.SignedIn }
+            block(SemaphorePushCore(core))
+        } finally {
+            pipe.close()
+            host.shutdown()
+        }
+    }
+
+    /** [PushCore] whose unsubscribe fails while [failing] is set, as a dropped connection would. */
+    private class FlakyUnsubscribe(private val real: PushCore) : PushCore by real {
+        var failing = false
+        override suspend fun unsubscribe(endpoint: String) {
+            if (failing) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            real.unsubscribe(endpoint)
+        }
+    }
+
+    @Test
+    fun switchingDistributorUnsubscribesTheOldEndpointAndSignOutLeavesNothing() = withCore { push ->
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a", "org.example.b")), "test")
+        val first = keys()
+        runBlocking { registrar.onEndpoint(first, push, server!!) }
+        assertTrue(subscribed(first.url))
+
+        // The switch: the old endpoint is retired and the server told at once.
+        runBlocking { registrar.retire(push, server!!) }
+        assertNull(store.endpoint)
+        assertFalse("the old distributor's endpoint left the server", subscribed(first.url))
+        assertTrue(store.stale.isEmpty())
+
+        // The new distributor's endpoint, then sign-out: nothing is left on the server.
+        val second = keys()
+        runBlocking { registrar.onEndpoint(second, push, server!!) }
+        assertTrue(subscribed(second.url))
+        runBlocking { registrar.signOut(push) }
+        assertFalse(subscribed(second.url))
+        assertFalse(subscribed(first.url))
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun aRetiredEndpointWhoseUnsubscribeFailedIsTriedAgain() = withCore { real ->
+        val push = FlakyUnsubscribe(real)
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
+        val first = keys()
+        runBlocking { registrar.onEndpoint(first, push, server!!) }
+
+        // The unsubscribe fails: the endpoint is kept as stale, not forgotten.
+        push.failing = true
+        runBlocking { registrar.retire(push, server!!) }
+        assertEquals(listOf(PushStale(server!!, first.url)), store.stale)
+        assertTrue("still on the server", subscribed(first.url))
+
+        // The next subscribe (the new distributor's endpoint) tries it again and succeeds.
+        push.failing = false
+        val second = keys()
+        runBlocking { registrar.onEndpoint(second, push, server!!) }
+        assertFalse("the retired endpoint left the server", subscribed(first.url))
+        assertTrue(store.stale.isEmpty())
+
+        // Failing again, then a sign-out: the sign-out retries the retired one too.
+        push.failing = true
+        runBlocking { registrar.retire(push, server!!) }
+        assertEquals(listOf(PushStale(server!!, second.url)), store.stale)
+        push.failing = false
+        runBlocking { registrar.signOut(push) }
+        assertFalse(subscribed(second.url))
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun registerAgainWithTheSameEndpointKeepsItSubscribed() = withCore { push ->
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
+        val endpoint = keys()
+        runBlocking { registrar.onEndpoint(endpoint, push, server!!) }
+        runBlocking { registrar.retire(push, server!!) }
+        // The distributor hands the same endpoint over again: accepted again, not stale.
+        runBlocking { registrar.onEndpoint(endpoint, push, server!!) }
+        assertEquals(endpoint.url, store.endpoint)
+        assertTrue(subscribed(endpoint.url))
+        assertTrue(store.stale.isEmpty())
     }
 
     @Test
