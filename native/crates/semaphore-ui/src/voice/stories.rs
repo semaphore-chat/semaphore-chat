@@ -525,7 +525,11 @@ fn grid_share(tab: Option<CaptureKind>, selected: Option<&str>) -> ShareDialogMo
         true,
         ShareMode::Listed(picker),
     );
-    model.upload = Some(UPLOAD_1080P30);
+    model.upload = Some(UploadEstimate {
+        // Nothing picked yet: the 1080p box is a ceiling.
+        at_most: selected.is_none(),
+        ..UPLOAD_1080P30
+    });
     model
 }
 
@@ -534,6 +538,7 @@ const UPLOAD_1080P30: UploadEstimate = UploadEstimate {
     bits_per_second: 7_700_000,
     width: 1920,
     height: 1080,
+    at_most: false,
 };
 
 fn portal_share(audio_supported: bool) -> ShareDialogModel {
@@ -544,7 +549,11 @@ fn portal_share(audio_supported: bool) -> ShareDialogModel {
         audio_supported,
         ShareMode::Portal,
     );
-    model.upload = Some(UPLOAD_1080P30);
+    // The portal picks later: the 1080p box is a ceiling.
+    model.upload = Some(UploadEstimate {
+        at_most: true,
+        ..UPLOAD_1080P30
+    });
     model
 }
 
@@ -557,6 +566,7 @@ fn share_dialog_presets(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyV
         bits_per_second: 17_400_000,
         width: 2560,
         height: 1440,
+        at_most: false,
     });
     share_story(model, window, cx)
 }

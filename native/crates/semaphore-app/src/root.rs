@@ -84,7 +84,8 @@ fn server_label(url: &str) -> String {
 /// ceiling added up. `None` for Source with no size to go by (Wayland, or nothing picked yet).
 fn upload_estimate(model: &ShareDialogModel) -> Option<UploadEstimate> {
     use semaphore_media_livekit::publish::{ScreenSharePublish, bounds, fit_capture};
-    let resolution = model.resolution.to_core();
+    let resolution = model.shown_resolution().to_core();
+    let at_most = model.source_size().is_none();
     let (width, height) = match (model.source_size(), bounds(resolution)) {
         (Some((width, height)), _) => fit_capture(width, height, resolution),
         (None, Some(size)) => size,
@@ -101,6 +102,7 @@ fn upload_estimate(model: &ShareDialogModel) -> Option<UploadEstimate> {
         bits_per_second,
         width,
         height,
+        at_most,
     })
 }
 
@@ -2243,8 +2245,13 @@ mod share_tests {
         // 1080p30 (the stories' figure): 5.4 + 1.6 (540p30) + 0.7 (270p15) Mbps.
         let unknown = model(ShareResolution::P1080, 30, None);
         assert_eq!(figures(&unknown), Some((7_700_000, 1920, 1080)));
+        assert!(
+            upload_estimate(&unknown).is_some_and(|e| e.at_most),
+            "a ceiling"
+        );
         let qhd = model(ShareResolution::P1440, 60, Some((2560, 1440)));
         assert_eq!(figures(&qhd), Some((17_400_000, 2560, 1440)));
+        assert!(upload_estimate(&qhd).is_some_and(|e| !e.at_most));
         // Scaled down to the box, never up.
         let down = model(ShareResolution::P1080, 30, Some((2560, 1440)));
         assert_eq!(figures(&down), Some((7_700_000, 1920, 1080)));

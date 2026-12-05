@@ -222,6 +222,8 @@ pub struct UploadEstimate {
     pub bits_per_second: u64,
     pub width: u32,
     pub height: u32,
+    /// Worked out from the preset's box, with no source size to go by: a ceiling, said "Up to".
+    pub at_most: bool,
 }
 
 /// Where the source comes from: our grid, or the Wayland portal's own dialog after Share.
@@ -309,20 +311,34 @@ impl ShareDialogModel {
         picker.shown().into_iter().find(|s| s.id == id)?.size
     }
 
-    /// A preset bigger than the selected source both ways: it would send the source as it is, so
-    /// it isn't offered. Nothing is, with no source size to go by.
+    /// A preset whose box holds the selected source both ways (`fit_capture` then sends the
+    /// source as it is, as Source does), so it isn't offered. A box the source's exact size stays:
+    /// 1080p on a 1080p screen. Nothing is, with no source size to go by.
     pub fn too_big(&self, choice: ShareResolutionChoice) -> bool {
         match (self.source_size(), choice.bounds()) {
-            (Some((width, height)), Some((box_w, box_h))) => box_w > width && box_h > height,
+            (Some(size), Some(bounds)) => {
+                bounds.0 >= size.0 && bounds.1 >= size.1 && bounds != size
+            }
             _ => false,
         }
     }
 
-    /// "About 5.9 Mbps upload at 1920×1080, 30 fps".
+    /// The choice the dialog shows and sends: the saved one, or Source while that one is too big
+    /// for the picked source. The saved choice is kept, for a bigger source next time.
+    pub fn shown_resolution(&self) -> ShareResolutionChoice {
+        if self.too_big(self.resolution) {
+            ShareResolutionChoice::Source
+        } else {
+            self.resolution
+        }
+    }
+
+    /// "About 7.7 Mbps upload at 1920×1080, 30 fps", or "Up to …" from a preset's box alone.
     pub fn upload_line(&self) -> String {
         match self.upload {
             Some(estimate) => format!(
-                "About {:.1} Mbps upload at {}\u{d7}{}, {} fps",
+                "{} {:.1} Mbps upload at {}\u{d7}{}, {} fps",
+                if estimate.at_most { "Up to" } else { "About" },
                 estimate.bits_per_second as f64 / 1_000_000.,
                 estimate.width,
                 estimate.height,
@@ -344,7 +360,7 @@ impl ShareDialogModel {
     pub fn request(&self) -> ScreenShareRequest {
         ScreenShareRequest {
             source_id: self.source_id(),
-            resolution: self.resolution.to_core(),
+            resolution: self.shown_resolution().to_core(),
             fps: self.fps,
             audio: self.audio && self.audio_supported,
         }
@@ -590,7 +606,7 @@ pub fn share_dialog(
                         .tip(too_big.then_some("Bigger than the source you picked"))
                 })
                 .collect(),
-            Some(model.resolution.index()),
+            Some(model.shown_resolution().index()),
         )
         .orientation(Orientation::Horizontal)
         .on_change(move |index, window, cx| {
@@ -813,6 +829,8 @@ mod tests {
             ShareMode::Listed(PickerModel::ready(vec![
                 sized("qhd", (2560, 1440)),
                 sized("tall", (1080, 1920)),
+                sized("wide", (2560, 1080)),
+                sized("fhd", (1920, 1080)),
                 source("unknown", CaptureKind::Screen),
             ])),
         );
@@ -841,6 +859,12 @@ mod tests {
             offered(&model),
             ["480p", "720p", "1080p", "1440p", "Source"]
         );
+        // Ultrawide: 1440p's box ties on width and holds it, so it would send it as it is.
+        pick(&mut model, "wide");
+        assert_eq!(offered(&model), ["480p", "720p", "1080p", "Source"]);
+        // Exactly a box: that preset stays.
+        pick(&mut model, "fhd");
+        assert_eq!(offered(&model), ["480p", "720p", "1080p", "Source"]);
         pick(&mut model, "unknown");
         assert_eq!(offered(&model).len(), 6, "no size to go by");
         assert!(
@@ -855,15 +879,42 @@ mod tests {
             model.upload_line(),
             "The upload depends on the size of what you share, at 60 fps."
         );
-        model.upload = Some(UploadEstimate {
+        let mut estimate = UploadEstimate {
             bits_per_second: 11_100_000,
             width: 1920,
             height: 1080,
-        });
+            at_most: false,
+        };
+        model.upload = Some(estimate);
         assert_eq!(
             model.upload_line(),
             "About 11.1 Mbps upload at 1920\u{d7}1080, 60 fps"
         );
+        estimate.at_most = true;
+        model.upload = Some(estimate);
+        assert_eq!(
+            model.upload_line(),
+            "Up to 11.1 Mbps upload at 1920\u{d7}1080, 60 fps"
+        );
+    }
+
+    #[test]
+    fn a_saved_preset_too_big_for_the_source_shows_and_sends_as_source() {
+        let mut picker = PickerModel::ready(vec![PickerSource {
+            size: Some((2560, 1440)),
+            ..source("qhd", CaptureKind::Screen)
+        }]);
+        picker.select("qhd");
+        let model = ShareDialogModel::new(
+            ShareResolution::P2160,
+            30,
+            false,
+            false,
+            ShareMode::Listed(picker),
+        );
+        assert_eq!(model.resolution, ShareResolutionChoice::P2160, "kept");
+        assert_eq!(model.shown_resolution(), ShareResolutionChoice::Source);
+        assert_eq!(model.request().resolution, ShareResolution::Native);
     }
 
     #[test]
