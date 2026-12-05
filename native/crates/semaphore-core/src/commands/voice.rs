@@ -88,6 +88,64 @@ fn log_message(message: &str) -> String {
     crate::redact::redact(message).chars().take(500).collect()
 }
 
+impl State {
+    /// The call ended and the user didn't ask: the engine lost it, or core learned it can't come
+    /// back. What Retry needs is kept in `ended`, and the server hears we left the channel.
+    pub(crate) fn voice_lost(&mut self, error: Option<String>) {
+        let channel_id = self.voice.channel_id.take();
+        let room = self.voice.room.take();
+        let was = self.voice.status;
+        let status = status_name(was);
+        // Retry joins the room again as the call was left, never with a mic the user had turned off
+        // (see `VoiceJoinOptions`: deafened means muted).
+        let options = VoiceJoinOptions {
+            muted: self.voice.muted || self.voice.deafened,
+            deafened: self.voice.deafened,
+        };
+        self.voice = VoiceView {
+            error: error.clone(),
+            ended: room.clone().map(|room| VoiceEnded {
+                room,
+                while_reconnecting: was == VoiceStatus::Reconnecting,
+                error: error.clone(),
+                options,
+            }),
+            ..VoiceView::default()
+        };
+        self.media = None;
+        if let Some(channel_id) = channel_id {
+            self.push_effect(Effect::LeavePresence(channel_id));
+        }
+        self.view_changed(ViewKey::Voice);
+        if let Some(room) = &room {
+            log::warn!(
+                target: "voice",
+                "call-ended target={} from={} message=\"{}\"",
+                room_kind(room),
+                status,
+                log_message(error.as_deref().unwrap_or(""))
+            );
+        }
+    }
+}
+
+/// A token refusal no retry can change: access to the room is gone (403: banned, removed, the
+/// channel made private) or the room is (404). The web ends the call at once on these too
+/// (`definitiveRejoinFailure`). A 401 has already ended the whole session (`backend_failed`).
+///
+/// Only an answer the API itself wrote counts, as the web counts only a parsed NestJS body
+/// (`httpStatusOf`): a proxy's own 404 or 403 is passing. Traefik with no ready backend (a
+/// single-replica backend restarting, the very blip a rejoin rides out) answers
+/// `404 page not found`. `semaphore_api`'s `unparsed()` keeps such a body's status with the code
+/// `UNKNOWN`, which the API never sends for these: its filter gives them `FORBIDDEN`, `NOT_FOUND`
+/// or a more specific code.
+fn token_refused_for_good(error: &BackendError) -> bool {
+    matches!(error.status, 403 | 404) && error.code.as_str() != UNPARSED_CODE
+}
+
+/// The code `semaphore_api` gives a body that isn't the API's `ErrorResponseDto`.
+const UNPARSED_CODE: &str = "UNKNOWN";
+
 fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto {
     wire::CreateTokenDto {
         identity: me.id.clone(),
@@ -706,7 +764,7 @@ impl Core {
             return Err(unavailable("a voice token outside a call"));
         };
         let request = voice_token_request(&me, room.id());
-        let token = match room {
+        let token = match room.clone() {
             VoiceRoom::Channel { .. } => {
                 services
                     .backend
@@ -720,8 +778,37 @@ impl Core {
                     .await
             }
         }
-        .map_err(|error| self.backend_failed(error))?;
+        .map_err(|error| {
+            if token_refused_for_good(&error) {
+                self.end_refused_call(&room, &error);
+            }
+            let failure = self.backend_failed(error);
+            // Refused for good, or a 401 that ended the session: the call is gone, and
+            // `Unavailable` stops the engine's rejoin before it connects again with the old token.
+            if self.read(|state| state.voice.room.is_none()) {
+                unavailable("voice: the server won't let this call back in")
+            } else {
+                failure
+            }
+        })?;
         Ok(token.token)
+    }
+
+    /// The server won't let this call back in: end it here, and stop the engine's rejoin, rather
+    /// than leave it "Reconnecting" for minutes against a refusal that can't change.
+    fn end_refused_call(&self, room: &VoiceRoom, error: &BackendError) {
+        self.write(|state, _| {
+            if state.voice.room.as_ref() != Some(room)
+                || !matches!(
+                    state.voice.status,
+                    VoiceStatus::Connected | VoiceStatus::Reconnecting
+                )
+            {
+                return;
+            }
+            state.voice_lost(Some(error.message.clone()));
+            state.push_effect(Effect::EndCall);
+        });
     }
 
     /// Keeps this client on the channel's roster. The server forgets it 90 s after the last one, so a
@@ -779,40 +866,7 @@ impl Core {
                     return;
                 }
                 (VoiceStatus::Disconnected, _) => {
-                    let channel_id = state.voice.channel_id.take();
-                    let room = state.voice.room.take();
-                    let was = state.voice.status;
-                    let status = status_name(was);
-                    // Retry joins the room again as the call was left, never with a mic the user
-                    // had turned off (see `VoiceJoinOptions`: deafened means muted).
-                    let options = VoiceJoinOptions {
-                        muted: state.voice.muted || state.voice.deafened,
-                        deafened: state.voice.deafened,
-                    };
-                    state.voice = VoiceView {
-                        error: media.error.clone(),
-                        ended: room.clone().map(|room| VoiceEnded {
-                            room,
-                            while_reconnecting: was == VoiceStatus::Reconnecting,
-                            error: media.error.clone(),
-                            options,
-                        }),
-                        ..VoiceView::default()
-                    };
-                    state.media = None;
-                    if let Some(channel_id) = channel_id {
-                        state.push_effect(Effect::LeavePresence(channel_id));
-                    }
-                    state.view_changed(ViewKey::Voice);
-                    if let Some(room) = &room {
-                        log::warn!(
-                            target: "voice",
-                            "call-ended target={} from={} message=\"{}\"",
-                            room_kind(room),
-                            status,
-                            log_message(media.error.as_deref().unwrap_or(""))
-                        );
-                    }
+                    state.voice_lost(media.error.clone());
                     return;
                 }
                 (

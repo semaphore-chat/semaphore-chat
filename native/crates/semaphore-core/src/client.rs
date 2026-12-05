@@ -825,6 +825,8 @@ impl Core {
             }
         });
         self.tell_transport(&plan);
+        // A call that dropped while asleep tries again now, not after what's left of its backoff.
+        self.tell_media();
         plan
     }
 
@@ -873,7 +875,17 @@ impl Core {
                 services.realtime.resume(false);
             }
         }
+        self.tell_media();
         plan
+    }
+
+    /// The media engine hears the network as core knows it: a rejoin waits while it's down and
+    /// tries at once when it comes back (the web's rejoin listens to `online` and to waking).
+    fn tell_media(&self) {
+        let available = self.read(|state| state.network == NetworkState::Available);
+        if let Some(media) = self.services().and_then(|services| services.media.clone()) {
+            media.connectivity_changed(available);
+        }
     }
 
     fn tell_transport(&self, plan: &ResyncPlan) {

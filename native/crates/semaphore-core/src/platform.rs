@@ -192,6 +192,11 @@ pub trait MediaEngine: Send + Sync {
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);
 
+    /// The network came or went, or the machine woke from sleep; `available` is the network as core
+    /// knows it. An engine that is rejoining a dropped call waits for the network without using up
+    /// attempts, and tries at once when it's back. Called whether or not a call is on.
+    fn connectivity_changed(&self, _available: bool) {}
+
     /// Sends the camera, or stops it. Returns once it's published (or stopped). Only during a call:
     /// unlike the setters above, it isn't remembered for the next one. A rejoin republishes it.
     async fn set_camera(&self, _on: bool) -> Result<(), CoreError> {
