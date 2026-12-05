@@ -5625,7 +5625,7 @@
             }
           }
         },
-        "summary": "Passthrough recording: snapshot the replay buffer into one WebM for the\ntrim preview (stream copy, no encode). See session-info's `recording`.",
+        "summary": "Passthrough recording: snapshot the replay buffer into one WebM for the\ntrim preview (stream copy, no encode). See session-info's `recording`.\nEach copies the whole buffer: 10 a minute, one at a time per user (429).",
         "tags": [
           "Livekit"
         ]
