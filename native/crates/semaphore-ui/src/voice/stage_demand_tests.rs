@@ -137,6 +137,15 @@ fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
+/// The platform's frame for the window: its next-frame callbacks, then a draw.
+fn tick(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| {
+        window.simulate_next_frame(cx);
+    })
+    .expect("window");
+    draw(cx, window);
+}
+
 fn frame_arrives(frames: &VideoFrames) {
     let (y, uv) = ([90u8; 64], [128u8; 32]);
     frames.push(
@@ -166,17 +175,28 @@ fn a_stage_that_stops_drawing_gives_its_pictures_back(cx: &mut TestAppContext) {
         open.recorder.all()
     );
 
-    // The stage stops drawing: frames keep coming at 30 a second, and nothing paints them.
+    // The stage leaves the window: frames keep coming at 30 a second, and nothing paints them.
     open.show_stage(cx, false);
+    // 1.5 s with no frame from the platform is no evidence: a window can be late.
     for _ in 0..45 {
         frame_arrives(&open.frames);
         cx.executor().advance_clock(Duration::from_millis(33));
         cx.run_until_parked();
     }
+    assert!(
+        open.recorder.last().is_some_and(|d| asks_for_the_share(&d)),
+        "a late window keeps its pictures: {:?}",
+        open.recorder.all()
+    );
+    // The window draws a frame, and the stage isn't in it.
+    tick(cx, open.window);
+    frame_arrives(&open.frames);
+    cx.executor().advance_clock(Duration::from_millis(33));
+    cx.run_until_parked();
     assert_eq!(
         open.recorder.last(),
         Some(Vec::new()),
-        "a stage that hasn't drawn for over a second while frames came in asks for nothing"
+        "a stage left out of the window's frame asks for nothing"
     );
 
     // Shown again: its next draw asks for the share again.
@@ -195,11 +215,60 @@ fn a_stage_that_draws_its_frames_keeps_them(cx: &mut TestAppContext) {
     for _ in 0..90 {
         frame_arrives(&open.frames);
         cx.executor().advance_clock(Duration::from_millis(33));
-        draw(cx, open.window);
+        tick(cx, open.window);
     }
     assert!(
         open.recorder.all().iter().all(|d| asks_for_the_share(d)),
         "a drawing stage never gives its pictures back: {:?}",
         open.recorder.all()
     );
+}
+
+/// The wiring every view's loop goes through, on a real (test) window: the window's visibility, and
+/// its next frame.
+#[gpui_kit::test]
+fn watch_reads_the_window(cx: &mut TestAppContext) {
+    use super::demands::{self, DemandKeeper};
+    use gpui_kit::WindowVisibility;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Empty;
+    impl Render for Empty {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+    let share = TileDemand {
+        track_sid: SHARE.into(),
+        width_px: 640,
+        height_px: 360,
+        focused: true,
+    };
+    let window = cx
+        .update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Empty)))
+        .expect("window")
+        .0;
+    let keeper: Rc<RefCell<DemandKeeper>> = Rc::default();
+    let now = cx.executor().now();
+    let watch = |cx: &mut TestAppContext, arrived: bool| {
+        cx.update_window(window, |_, window, _| {
+            demands::watch(&keeper, arrived, now, window)
+        })
+        .expect("window")
+    };
+
+    // Visible, no frame yet: kept.
+    keeper.borrow_mut().painted(vec![share.clone()]);
+    assert_eq!(watch(cx, true), None);
+    // The window's next frame comes, and the view isn't in it: given back.
+    cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx))
+        .expect("window");
+    assert_eq!(watch(cx, false), Some(Vec::new()));
+
+    // A hidden window gives them back at once.
+    keeper.borrow_mut().painted(vec![share]);
+    cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
+    cx.run_until_parked();
+    assert_eq!(watch(cx, true), Some(Vec::new()));
 }

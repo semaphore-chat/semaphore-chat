@@ -231,7 +231,7 @@ diff --color -ruN a/src/shaders.wgsl b/src/shaders.wgsl
 diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
 --- a/src/wgpu_atlas.rs
 +++ b/src/wgpu_atlas.rs
-@@ -21,7 +21,220 @@
+@@ -21,7 +21,223 @@
      }
  }
  
@@ -262,10 +262,9 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
 +    removed: Vec<gpui::VideoSurfaceId>,
 +    /// Buffers a flush wrote, for the next uploads to reuse.
 +    spare: Vec<ParkedFrame>,
++    /// Surfaces uploaded to and not removed since: the pool keeps one spare buffer for each.
++    live: collections::FxHashSet<gpui::VideoSurfaceId>,
 +}
-+
-+/// More than this many spare buffers only keeps memory for surfaces that went away.
-+const MAX_SPARE_FRAMES: usize = 4;
 +
 +#[derive(Default)]
 +struct ParkedFrame {
@@ -278,8 +277,10 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
 +}
 +
 +impl ParkedFrames {
++    /// Keeps a written or superseded buffer for an upload to reuse: one per live surface, so a grid
++    /// of cameras reuses its buffers every frame, and surfaces that went away keep none.
 +    fn recycle(&mut self, frame: ParkedFrame) {
-+        if self.spare.len() < MAX_SPARE_FRAMES {
++        if self.spare.len() < self.live.len() {
 +            self.spare.push(frame);
 +        }
 +    }
@@ -437,6 +438,7 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
 +        parked.uv.clear();
 +        parked.uv.extend_from_slice(&frame.uv[..frame.uv_stride as usize * chroma_height]);
 +        let mut state = self.parked.lock();
++        state.live.insert(id);
 +        if let Some(superseded) = state.pending.insert(id, parked) {
 +            state.recycle(superseded);
 +        }
@@ -444,16 +446,17 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
 +
 +    fn remove(&self, id: gpui::VideoSurfaceId) {
 +        let mut state = self.parked.lock();
-+        if let Some(pending) = state.pending.remove(&id) {
-+            state.recycle(pending);
-+        }
++        state.live.remove(&id);
++        state.pending.remove(&id);
++        let keep = state.live.len();
++        state.spare.truncate(keep);
 +        state.removed.push(id);
 +    }
 +}
  
  struct PendingUpload {
      id: AtlasTextureId,
-@@ -52,6 +265,7 @@
+@@ -52,6 +268,7 @@
          color_texture_format: wgpu::TextureFormat,
      ) -> Self {
          let max_texture_size = device.limits().max_texture_dimension_2d;
@@ -461,7 +464,7 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
          WgpuAtlas(Mutex::new(AtlasState::new(WgpuAtlasTextures {
              device,
              queue,
-@@ -60,7 +274,11 @@
+@@ -60,7 +277,11 @@
              storage: WgpuAtlasStorage::default(),
              pending_uploads: Vec::new(),
              next_texture_generation: 0,
@@ -474,7 +477,7 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
      }
  
      pub fn from_context(context: &WgpuContext) -> Self {
-@@ -72,8 +290,11 @@
+@@ -72,8 +293,11 @@
      }
  
      pub fn before_frame(&self) {
@@ -488,7 +491,7 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
      }
  
      /// Returns the view backing `id`, or `None` once every tile in it has been
-@@ -101,6 +322,7 @@
+@@ -101,6 +325,7 @@
      /// Handles device lost by clearing all textures and cached tiles.
      /// The atlas will lazily recreate textures as needed on subsequent frames.
      pub fn handle_device_lost(&self, context: &WgpuContext) {
@@ -496,7 +499,7 @@ diff --color -ruN a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
          self.0.lock().clear(|textures| {
              textures.device = context.device.clone();
              textures.queue = context.queue.clone();
-@@ -112,6 +334,10 @@
+@@ -112,6 +337,10 @@
  }
  
  impl PlatformAtlas for WgpuAtlas {

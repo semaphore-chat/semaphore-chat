@@ -2,7 +2,7 @@
 //! with a strip when someone shares a screen.
 
 use super::bar::voice_bar;
-use super::demands::DemandKeeper;
+use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
     QualityLevel, StageLayout, Tile, TileContent, TileDemand, VoiceController, VoiceStageModel,
@@ -112,15 +112,14 @@ impl VoiceStage {
                 };
                 cx.background_executor().timer(poll).await;
                 let now = cx.background_executor().now();
-                if watched.take_dirty() {
-                    keeper.borrow_mut().frames_arrived(now);
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        return;
-                    }
+                let arrived = watched.take_dirty();
+                if arrived && this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
                 }
-                let stalled = keeper.borrow_mut().check(now);
-                if let Some(nothing) = stalled {
-                    give_back.set_video_demands(nothing);
+                match cx.update(|window, _| demands::watch(&keeper, arrived, now, window)) {
+                    Err(_) => return,
+                    Ok(Some(nothing)) => give_back.set_video_demands(nothing),
+                    Ok(None) => {}
                 }
             }
         });

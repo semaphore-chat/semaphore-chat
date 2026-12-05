@@ -47,10 +47,9 @@ struct ParkedFrames {
     removed: Vec<gpui::VideoSurfaceId>,
     /// Buffers a flush wrote, for the next uploads to reuse.
     spare: Vec<ParkedFrame>,
+    /// Surfaces uploaded to and not removed since: the pool keeps one spare buffer for each.
+    live: collections::FxHashSet<gpui::VideoSurfaceId>,
 }
-
-/// More than this many spare buffers only keeps memory for surfaces that went away.
-const MAX_SPARE_FRAMES: usize = 4;
 
 #[derive(Default)]
 struct ParkedFrame {
@@ -63,8 +62,10 @@ struct ParkedFrame {
 }
 
 impl ParkedFrames {
+    /// Keeps a written or superseded buffer for an upload to reuse: one per live surface, so a grid
+    /// of cameras reuses its buffers every frame, and surfaces that went away keep none.
     fn recycle(&mut self, frame: ParkedFrame) {
-        if self.spare.len() < MAX_SPARE_FRAMES {
+        if self.spare.len() < self.live.len() {
             self.spare.push(frame);
         }
     }
@@ -222,6 +223,7 @@ impl gpui::VideoUploader for WgpuVideoStore {
         parked.uv.clear();
         parked.uv.extend_from_slice(&frame.uv[..frame.uv_stride as usize * chroma_height]);
         let mut state = self.parked.lock();
+        state.live.insert(id);
         if let Some(superseded) = state.pending.insert(id, parked) {
             state.recycle(superseded);
         }
@@ -229,9 +231,10 @@ impl gpui::VideoUploader for WgpuVideoStore {
 
     fn remove(&self, id: gpui::VideoSurfaceId) {
         let mut state = self.parked.lock();
-        if let Some(pending) = state.pending.remove(&id) {
-            state.recycle(pending);
-        }
+        state.live.remove(&id);
+        state.pending.remove(&id);
+        let keep = state.live.len();
+        state.spare.truncate(keep);
         state.removed.push(id);
     }
 }

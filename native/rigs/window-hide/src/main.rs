@@ -66,14 +66,15 @@ fn resident_mb() -> Option<u64> {
 }
 
 /// Uploads [`HIDDEN_FRAMES`] video frames through the hidden window's renderer and says how much
-/// the process grew: an error past [`HIDDEN_GROWTH_LIMIT_MB`].
+/// the process grew: an error past [`HIDDEN_GROWTH_LIMIT_MB`]. On Linux, where the renderer has an
+/// uploader and the process's memory can be read, not testing it is an error too.
 fn video_while_hidden(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<String, String> {
     let Some(uploader) = window
         .update(cx, |_, window, _| window.video_uploader())
         .ok()
         .flatten()
     else {
-        return Ok("no-uploader".into());
+        return untested("the window's renderer has no video uploader");
     };
     let (width, height) = HIDDEN_FRAME_SIZE;
     let y = vec![81u8; (width * height) as usize];
@@ -102,7 +103,16 @@ fn video_while_hidden(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<Stri
              {growth} MB (limit {HIDDEN_GROWTH_LIMIT_MB} MB): they're kept until a draw"
         )),
         Some(growth) => Ok(format!("{growth}MB")),
-        None => Ok("unmeasured".into()),
+        None => untested("the process's resident memory couldn't be read"),
+    }
+}
+
+/// The video check couldn't run: a failure on Linux, a note elsewhere.
+fn untested(why: &str) -> Result<String, String> {
+    if cfg!(target_os = "linux") {
+        Err(format!("video while hidden not tested: {why}"))
+    } else {
+        Ok(format!("untested ({why})"))
     }
 }
 

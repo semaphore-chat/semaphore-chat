@@ -34,7 +34,7 @@ use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
     ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
-    incoming_call_banner, voice_debug_panel,
+    demands, incoming_call_banner, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -837,18 +837,15 @@ impl AppRoot {
                 seen = generation;
                 // Frames for what the surface asked for: it must draw them, or give them back
                 // (the window hidden, or the surface gone from the frame).
-                let stalled = this.update(cx, |root, cx| {
+                let stalled = this.update_in(cx, |root, window, cx| {
                     let keeper = root.calls.surface_demands.clone();
-                    if arrived {
-                        keeper.borrow_mut().frames_arrived(now);
-                        if !root.calls.watched.is_empty()
-                            && let Some(shell) = &root.shell
-                        {
-                            shell.update(cx, |_, cx| cx.notify());
-                        }
+                    if arrived
+                        && !root.calls.watched.is_empty()
+                        && let Some(shell) = &root.shell
+                    {
+                        shell.update(cx, |_, cx| cx.notify());
                     }
-                    let stalled = keeper.borrow_mut().check(now);
-                    stalled.zip(root.voice.clone())
+                    demands::watch(&keeper, arrived, now, window).zip(root.voice.clone())
                 });
                 match stalled {
                     Err(_) => return,
