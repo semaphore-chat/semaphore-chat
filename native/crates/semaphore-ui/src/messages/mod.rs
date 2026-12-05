@@ -55,8 +55,8 @@ pub use actions::{
 pub use fonts::Fonts;
 pub use format::TimeFormat;
 pub use media::{
-    CacheKind, IMAGE_BUDGET_BYTES, LruImageCache, Media, MediaRef, MediaSource, MediaState,
-    NoMedia, SMALL_BUDGET_BYTES, tune_allocator,
+    ARENA_MAX, CacheKind, IMAGE_BUDGET_BYTES, LruImageCache, Media, MediaRef, MediaSource,
+    MediaState, NoMedia, SMALL_BUDGET_BYTES, trim_allocator, tune_allocator,
 };
 pub use row::ReplyPreview;
 pub(crate) use row::author_name;

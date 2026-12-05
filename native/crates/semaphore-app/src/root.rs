@@ -210,6 +210,7 @@ impl AppRoot {
         })
         .detach();
         on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        crate::memory::trim_when_idle(activity.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             if let Some(core) = this.core() {
@@ -691,7 +692,9 @@ impl AppRoot {
         if model.voice.room.is_none() {
             self.share = None;
             self.more_open = false;
-            self.call_ended();
+            self.call_ended(cx);
+        } else {
+            self.call_in_room();
         }
         self.apply_server_mute(model.voice.server_muted);
         // The call sending the camera ends the test: the engine let go of the camera when it

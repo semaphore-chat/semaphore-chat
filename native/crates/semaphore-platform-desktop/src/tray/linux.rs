@@ -8,7 +8,7 @@ use super::{
     CHECK_FOR_UPDATES, CLOSE_TO_TRAY, Command, QUIT, SHOW_HIDE, Shared, TrayOptions, TrayStatus,
     tooltip,
 };
-use crate::icon::{Rgba, app_icon, with_dot};
+use crate::icon::{Rgba, app_icons, with_dot};
 use crate::links::APP_ID;
 use crate::{DesktopEvent, DesktopEventSink};
 use ksni::blocking::TrayMethods as _;
@@ -39,7 +39,7 @@ fn sni_icon(icon: &Rgba) -> ksni::Icon {
 fn icons() -> &'static Icons {
     static ICONS: OnceLock<Icons> = OnceLock::new();
     ICONS.get_or_init(|| {
-        let plain: Vec<Rgba> = SIZES.iter().map(|&size| app_icon(size)).collect();
+        let plain: Vec<Rgba> = app_icons(&SIZES);
         Icons {
             dotted: plain.iter().map(|icon| sni_icon(&with_dot(icon))).collect(),
             plain: plain.iter().map(sni_icon).collect(),

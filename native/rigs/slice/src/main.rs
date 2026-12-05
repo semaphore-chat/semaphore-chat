@@ -111,6 +111,7 @@
 //! `composer-placeholder S` (exactly), `search-hits >= N`, `element ID`, `no-element ID`,
 //! `from-result none|set` (a search result's jump, waiting to mark the thread it opens).
 
+mod heap;
 mod thumbs;
 mod w13;
 mod w5;
@@ -544,6 +545,13 @@ enum Step {
         control: String,
         body: String,
     },
+    /// `server <control> times N <body>`: the same control N times, `{n}` in the body numbered
+    /// from 1. For volume (`footprint.steps` posts 300 messages).
+    ServerTimes {
+        control: String,
+        times: usize,
+        body: String,
+    },
     ExpectRequests {
         name: String,
         at_least: usize,
@@ -587,6 +595,11 @@ enum Step {
     /// A shell command, for what the server is told by someone else (`real-api.py`). Fails the
     /// script on a non-zero exit. Only `slice-real.sh`'s script uses it.
     Exec(String),
+    /// `expect rust-heap <= N MiB`: live bytes on Rust's heap (`heap.rs`), after the window
+    /// settles, at most this. The footprint check (`footprint.steps`).
+    ExpectRustHeap {
+        max_mib: u64,
+    },
     /// Moves GPUI's headless clock on: the stage redraws on a timer.
     Tick(u64),
     /// Plays or pauses the inline player of the newest file with this name.
@@ -912,6 +925,11 @@ fn parse(source: &str) -> Result<Vec<Step>> {
                 control: (*control).into(),
                 body: String::new(),
             },
+            ["server", control, "times", times, body] => Step::ServerTimes {
+                control: (*control).into(),
+                times: times.parse().map_err(|_| at(anyhow!("times")))?,
+                body: (*body).into(),
+            },
             ["server", control, body] => Step::Server {
                 control: (*control).into(),
                 body: (*body).into(),
@@ -949,6 +967,9 @@ fn parse(source: &str) -> Result<Vec<Step>> {
             ["expect", "stored-session", "rotated"] => Step::ExpectStoredSessionRotated,
             ["expect", "old-refresh-token", "refused"] => Step::ExpectOldRefreshRefused,
             ["exec", command] => Step::Exec((*command).into()),
+            ["expect", "rust-heap", "<=", max, "MiB"] => Step::ExpectRustHeap {
+                max_mib: max.parse().map_err(|_| at(anyhow!("rust-heap MiB")))?,
+            },
             ["notification", "click", tag] => Step::NotificationClick((*tag).into()),
             ["link", url] => Step::Link((*url).into()),
             ["navigate", path] => Step::Navigate(message_ids(path)),
@@ -1373,6 +1394,20 @@ impl Rig {
             .iter()
             .find(|(key, _)| key.starts_with("refresh-token:"))
             .map(|(_, token)| token.clone())
+    }
+
+    /// The footprint check: what Rust code holds now, against a ceiling. The number is printed
+    /// either way, so a CI log shows the trend before the ceiling trips.
+    fn expect_rust_heap(&self, max_mib: u64) -> Result<()> {
+        let live = heap::live_bytes() as f64 / (1024. * 1024.);
+        eprintln!("rust-heap: {live:.1} MiB live (ceiling {max_mib} MiB)");
+        if live <= max_mib as f64 {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "rust-heap: {live:.1} MiB live, over the {max_mib} MiB ceiling"
+            ))
+        }
     }
 
     fn replay_old_refresh(&self) -> Result<()> {
@@ -2749,6 +2784,20 @@ impl Rig {
                 Step::Server { control, body } => {
                     http(&self.server, "POST", &format!("/__control/{control}"), body).map(|_| ())
                 }
+                Step::ServerTimes {
+                    control,
+                    times,
+                    body,
+                } => (1..=*times).try_for_each(|n| {
+                    let body = body.replace("{n}", &n.to_string());
+                    http(
+                        &self.server,
+                        "POST",
+                        &format!("/__control/{control}"),
+                        &body,
+                    )
+                    .map(|_| ())
+                }),
                 Step::ExpectRequests { name, at_least } => {
                     let seen = self.requests(name)?;
                     if seen >= *at_least {
@@ -2865,6 +2914,7 @@ impl Rig {
                 }
                 Step::ExpectOldRefreshRefused => self.replay_old_refresh(),
                 Step::Exec(command) => exec(command),
+                Step::ExpectRustHeap { max_mib } => self.expect_rust_heap(*max_mib),
                 Step::NotificationClick(tag) => {
                     let app = self.app()?.clone();
                     self.driver.update(|window, cx| {
@@ -3058,6 +3108,10 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> Result<String> {
     args.remove(index);
     Ok(args.remove(index))
 }
+
+/// Counts live Rust heap bytes for `expect rust-heap` (`heap.rs`).
+#[global_allocator]
+static ALLOCATOR: heap::Counting = heap::Counting;
 
 fn main() -> Result<()> {
     let level = std::env::var("SEMAPHORE_LOG")

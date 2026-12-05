@@ -65,7 +65,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -73,6 +73,58 @@ use tokio::task::JoinHandle;
 fn failed(message: impl ToString) -> CoreError {
     CoreError::Failed {
         message: message.to_string(),
+    }
+}
+
+/// The runtime the SDK and our call tasks run on, started by the first thing that needs it (a join,
+/// a camera, a soundboard sound, a share). A session that never calls doesn't pay for its four
+/// threads. Setters that only matter inside a call ([`MediaRuntime::enter_started`]) and the ones
+/// with nothing to stop outside one ([`MediaRuntime::started`]) don't start it.
+struct MediaRuntime {
+    handle: OnceLock<tokio::runtime::Handle>,
+    runtime: Mutex<Option<tokio::runtime::Runtime>>,
+}
+
+impl MediaRuntime {
+    fn new() -> Self {
+        Self {
+            handle: OnceLock::new(),
+            runtime: Mutex::new(None),
+        }
+    }
+
+    /// The runtime's handle, starting it if it hasn't.
+    fn handle(&self) -> &tokio::runtime::Handle {
+        self.handle.get_or_init(|| {
+            // The SDK spawns on the ambient tokio runtime from its callbacks, and GPUI doesn't run
+            // one.
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .thread_name("semaphore-media")
+                .enable_all()
+                .build()
+                .expect("the media runtime starts");
+            let handle = runtime.handle().clone();
+            *lock(&self.runtime) = Some(runtime);
+            handle
+        })
+    }
+
+    /// The handle if it runs, without starting it.
+    fn started(&self) -> Option<&tokio::runtime::Handle> {
+        self.handle.get()
+    }
+
+    /// Enters the runtime if it runs. Without one there's no room, so nothing spawns.
+    fn enter_started(&self) -> Option<tokio::runtime::EnterGuard<'_>> {
+        self.started().map(tokio::runtime::Handle::enter)
+    }
+
+    /// In the background, so dropping the engine from async code doesn't panic.
+    fn shut_down(&self) {
+        if let Some(runtime) = lock(&self.runtime).take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
@@ -281,7 +333,7 @@ struct Session {
 }
 
 struct Inner {
-    runtime: tokio::runtime::Handle,
+    runtime: MediaRuntime,
     io: Arc<dyn AudioIo>,
     processing: Mutex<AudioProcessing>,
     apm: Mutex<Option<Arc<Apm>>>,
@@ -427,9 +479,6 @@ const FIRST_FRAME_AFTER_PICKER: Duration = Duration::from_secs(300);
 
 pub struct LiveKitEngine {
     inner: Arc<Inner>,
-    // Declared after `inner`, and shut down in the background so dropping the engine from async
-    // code doesn't panic.
-    runtime: Option<tokio::runtime::Runtime>,
 }
 
 impl Default for LiveKitEngine {
@@ -440,21 +489,12 @@ impl Default for LiveKitEngine {
 
 impl Drop for LiveKitEngine {
     fn drop(&mut self) {
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
-        }
+        self.inner.runtime.shut_down();
     }
 }
 
 impl LiveKitEngine {
     pub fn new(options: EngineOptions) -> Self {
-        // The SDK spawns on the ambient tokio runtime from its callbacks, and GPUI doesn't run one.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .thread_name("semaphore-media")
-            .enable_all()
-            .build()
-            .expect("the media runtime starts");
         let (snapshot, _) = watch::channel(MediaSnapshot::default());
         let wanted = Wanted {
             preset: options.mic_preset,
@@ -462,7 +502,7 @@ impl LiveKitEngine {
         };
         Self {
             inner: Arc::new_cyclic(|me| Inner {
-                runtime: runtime.handle().clone(),
+                runtime: MediaRuntime::new(),
                 io: options.audio_io,
                 processing: Mutex::new(options.processing),
                 apm: Mutex::new(None),
@@ -519,7 +559,6 @@ impl LiveKitEngine {
                 camera_starting: AtomicUsize::new(0),
                 mic_asked_muted: AtomicBool::new(false),
             }),
-            runtime: Some(runtime),
         }
     }
 
@@ -560,7 +599,7 @@ impl LiveKitEngine {
     /// The user's mute. Unmuting is also how a lifted server mute ends here (`set_server_muted`):
     /// as on the web, the user unmutes themselves once the server lets them.
     pub fn set_muted(&self, muted: bool) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         let unmuting = {
             let mut wanted = lock(&self.inner.wanted);
             let unmuting = wanted.muted && !muted;
@@ -578,13 +617,13 @@ impl LiveKitEngine {
     /// event isn't seen. On, the mic is muted and stays so whatever else is set; off, it stays
     /// muted until the user unmutes, as on the web.
     pub fn set_server_muted(&self, server_muted: bool) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         self.inner.apply_server_mute(server_muted);
     }
 
     /// Deafening mutes the mic too, and undeafening restores what it was, like the web client.
     pub fn set_deafened(&self, deafened: bool) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         {
             let mut wanted = lock(&self.inner.wanted);
             if wanted.deafened == deafened {
@@ -607,14 +646,14 @@ impl LiveKitEngine {
     /// With push-to-talk on, the mic only opens while `set_ptt_pressed(true)` holds. Catching the
     /// key press while the app is in the background is the platform layer's job.
     pub fn set_ptt_mode(&self, enabled: bool) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         lock(&self.inner.wanted).ptt_mode = enabled;
         self.inner.apply_mic_state();
         self.inner.publish_snapshot();
     }
 
     pub fn set_ptt_pressed(&self, pressed: bool) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         lock(&self.inner.wanted).ptt_pressed = pressed;
         self.inner.apply_mic_state();
         self.inner.publish_snapshot();
@@ -629,7 +668,7 @@ impl LiveKitEngine {
     /// sends nothing. 0, the default, is no gate. Push-to-talk mode ignores it. Remembered across
     /// calls, and a live call follows at once.
     pub fn set_vad_threshold(&self, threshold: u8) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         lock(&self.inner.wanted).vad_threshold = threshold.min(100);
         self.inner.apply_mic_state();
     }
@@ -842,7 +881,7 @@ impl LiveKitEngine {
 
     /// The video tiles on screen right now. Everything else is paused at the SFU.
     pub fn set_video_demands(&self, demands: Vec<VideoDemand>) {
-        let _enter = self.inner.runtime.enter();
+        let _enter = self.inner.runtime.enter_started();
         lock(&self.inner.wanted).demands = demands
             .into_iter()
             .map(|demand| (demand.track_sid.clone(), demand))
@@ -867,7 +906,7 @@ impl LiveKitEngine {
     /// Inbound bytes per video track from WebRTC's stats, so a rig can check what really arrived.
     pub async fn inbound_video_bytes(&self) -> HashMap<String, u64> {
         let inner = self.inner.clone();
-        let task = self.inner.runtime.spawn(async move {
+        let task = self.inner.runtime.handle().spawn(async move {
             let Some(room) = inner.current_room() else {
                 return HashMap::new();
             };
@@ -905,18 +944,19 @@ impl MediaEngine for LiveKitEngine {
         let inner = self.inner.clone();
         self.inner
             .runtime
+            .handle()
             .spawn(async move { inner.join(url, token, call).await })
             .await
             .map_err(failed)?
     }
 
     async fn disconnect(&self) {
+        // Never started: never joined.
+        let Some(runtime) = self.inner.runtime.started() else {
+            return;
+        };
         let inner = self.inner.clone();
-        let _ = self
-            .inner
-            .runtime
-            .spawn(async move { inner.leave().await })
-            .await;
+        let _ = runtime.spawn(async move { inner.leave().await }).await;
     }
 
     fn set_muted(&self, muted: bool) {
@@ -939,6 +979,7 @@ impl MediaEngine for LiveKitEngine {
         let inner = self.inner.clone();
         self.inner
             .runtime
+            .handle()
             .spawn(async move { inner.set_camera(on).await })
             .await
             .map_err(failed)?
@@ -952,6 +993,7 @@ impl MediaEngine for LiveKitEngine {
         let inner = self.inner.clone();
         self.inner
             .runtime
+            .handle()
             .spawn(async move { inner.start_screen_share(request).await })
             .await
             .map_err(failed)?
@@ -959,10 +1001,11 @@ impl MediaEngine for LiveKitEngine {
     }
 
     async fn stop_screen_share(&self) {
+        let Some(runtime) = self.inner.runtime.started() else {
+            return;
+        };
         let inner = self.inner.clone();
-        let _ = self
-            .inner
-            .runtime
+        let _ = runtime
             .spawn(async move { inner.stop_screen_share().await })
             .await;
     }
@@ -973,6 +1016,7 @@ impl MediaEngine for LiveKitEngine {
         let generation = self.inner.soundboard_generation();
         self.inner
             .runtime
+            .handle()
             .spawn(async move { inner.play_soundboard(generation, sound_id, bytes).await })
             .await
             .map_err(failed)?
@@ -992,9 +1036,9 @@ impl MediaEngine for LiveKitEngine {
     }
 
     async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+        let runtime = self.inner.runtime.started()?;
         let inner = self.inner.clone();
-        self.inner
-            .runtime
+        runtime
             .spawn(async move { inner.diagnostics().await })
             .await
             .ok()
@@ -1041,6 +1085,7 @@ impl Inner {
         let capture = capture.start(CaptureScope::EverythingExceptOurs, on_audio, on_error)?;
         let pump = self
             .runtime
+            .handle()
             .spawn(pump_system_audio(source.clone(), frames_rx));
         let sid = Arc::new(Mutex::new(None));
         let id = self.next_capture.fetch_add(1, Ordering::Relaxed);
@@ -1054,7 +1099,7 @@ impl Inner {
         *lock(&self.screen_audio_failed) = None;
         if let Some(room) = self.current_room() {
             let weak = self.me.clone();
-            self.runtime.spawn(async move {
+            self.runtime.handle().spawn(async move {
                 let published = publish_system_audio(&room, source, &sid).await;
                 if let Some(inner) = weak.upgrade() {
                     inner.system_audio_published(id, &room, published).await;
@@ -1102,7 +1147,7 @@ impl Inner {
         };
         share.pump.abort();
         if let Some(room) = self.current_room() {
-            self.runtime.spawn(async move {
+            self.runtime.handle().spawn(async move {
                 unpublish_system_audio(&room).await;
             });
         }
@@ -1630,7 +1675,7 @@ impl Inner {
     /// the gate stays shut: only the server's own unmute lifts it.
     fn apply_mic_state(&self) {
         // The SDK's mute and unmute spawn on the ambient runtime, and callers can be UI threads.
-        let _enter = self.runtime.enter();
+        let _enter = self.runtime.enter_started();
         let server_muted = self.server_muted.load(Ordering::SeqCst);
         let (open, threshold, ring) = {
             let wanted = lock(&self.wanted);
@@ -1713,7 +1758,7 @@ impl Inner {
             serde_json::from_str(&local.metadata()).unwrap_or_default();
         metadata.insert("isDeafened".into(), deafened.into());
         let text = serde_json::Value::Object(metadata).to_string();
-        self.runtime.spawn(async move {
+        self.runtime.handle().spawn(async move {
             if let Err(error) = local.set_metadata(text).await {
                 // Tokens without `canUpdateOwnMetadata` land here. Only other people's badges suffer.
                 log::warn!("couldn't publish deafen state: {error}");
@@ -2418,7 +2463,7 @@ impl Inner {
                 AudioSource::Microphone,
             );
             let weak = self.me.clone();
-            let task = self.runtime.spawn(async move {
+            let task = self.runtime.handle().spawn(async move {
                 soundboard::play(source, sound, monitor).await;
                 if let Some(inner) = weak.upgrade() {
                     inner.sound_ended(id);
@@ -2596,7 +2641,7 @@ impl Inner {
         let mut pipeline: Option<FramePipeline> = None;
         let frame_first = first.clone();
         let frame_sid = sid.clone();
-        let frame_runtime = self.runtime.clone();
+        let frame_runtime = self.runtime.handle().clone();
         let on_frame = Box::new(move |frame: crate::video::local::SourceFrame<'_>| {
             let pipeline = pipeline.get_or_insert_with(|| {
                 // The source spawns its keepalive on the ambient runtime; this is a capture thread.
@@ -2621,7 +2666,7 @@ impl Inner {
             pipeline.push(frame);
         });
         let weak = Arc::downgrade(&self);
-        let runtime = self.runtime.clone();
+        let runtime = self.runtime.handle().clone();
         let on_ended = Box::new(move |why: String| {
             // Before the first frame, the start fails with why (a cancelled picker).
             if let Some(first) = lock(&first).take() {
@@ -2899,6 +2944,47 @@ mod tests {
         let reports = Reports::new(&engine);
         engine.set_event_sink(reports.clone());
         (engine, reports)
+    }
+
+    /// A session that never calls doesn't start the media runtime's four threads: the settings
+    /// the app pushes at sign-in (mute, deafen, push-to-talk, voice activity, volumes, demands)
+    /// and a leave with nothing joined all work without it. The first join starts it.
+    #[test]
+    fn the_media_runtime_starts_at_the_first_join_and_not_before() {
+        let (engine, _reports) = engine();
+        engine.set_muted(true);
+        engine.set_deafened(true);
+        engine.set_deafened(false);
+        engine.set_server_muted(true);
+        engine.set_ptt_mode(true);
+        engine.set_ptt_pressed(true);
+        engine.set_vad_threshold(40);
+        engine.set_participant_volume("priya", 150);
+        engine.set_video_demands(Vec::new());
+        // The test's own runtime, as core's would be: not the engine's.
+        let test_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        test_runtime.block_on(MediaEngine::disconnect(&engine));
+        test_runtime.block_on(MediaEngine::stop_screen_share(&engine));
+        assert!(
+            test_runtime
+                .block_on(MediaEngine::diagnostics(&engine))
+                .is_none()
+        );
+        assert!(engine.inner.runtime.started().is_none());
+        assert!(engine.snapshot().voice.channel_id.is_none());
+
+        // Nothing answers there; the join fails, but on the runtime it started.
+        let joined = test_runtime.block_on(MediaEngine::connect(
+            &engine,
+            "ws://127.0.0.1:1".into(),
+            "token".into(),
+            1,
+        ));
+        assert!(joined.is_err());
+        assert!(engine.inner.runtime.started().is_some());
     }
 
     /// A live call has a session; the next `connect` ends it before it joins.

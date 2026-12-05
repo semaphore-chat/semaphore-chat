@@ -251,17 +251,44 @@ impl ImageCache for LruImageCache {
 /// T2's soak with the bounded cache alone reached 642 MB: the cache held 126 MB, and glibc kept the
 /// rest in its arenas. Any allocation this big now gets its own mapping, returned on free. The
 /// setting also turns off glibc's dynamic threshold, which is what lets the arenas fill up.
+///
+/// It also caps glibc at [`ARENA_MAX`] arenas. By default every thread that allocates gets its own,
+/// up to eight per CPU, and each keeps what its thread freed: a 0.1.0 app that had been in a call
+/// held 230 MB across 56 of them. A thread's arena is picked at its first allocation, so the app
+/// calls this before it starts any (`semaphore-app`'s `main`), and the list's `init` again for rigs.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn tune_allocator() -> bool {
     const MMAP_THRESHOLD: i32 = 256 * 1024;
     // SAFETY: `mallopt` only changes allocator parameters. It's safe to call at any time on glibc,
     // which takes the arena lock itself.
-    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD) == 1 }
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD) == 1
+            && libc::mallopt(libc::M_ARENA_MAX, ARENA_MAX) == 1
+    }
 }
 
 /// Other allocators have no such setting, and T2 only measured glibc.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn tune_allocator() -> bool {
+    false
+}
+
+/// glibc arenas at most (`M_ARENA_MAX`). Four kept the list's decode throughput in the footprint
+/// measurements and took 6 MB off a fresh session; the gain is in long ones.
+pub const ARENA_MAX: i32 = 4;
+
+/// Hands freed memory in every arena back to the OS (`malloc_trim(0)`): glibc only returns the top
+/// of an arena by itself. For quiet moments (a call ended, the window hid, a minute idle): it walks
+/// every arena under its lock, a few milliseconds. Returns whether anything was released.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn trim_allocator() -> bool {
+    // SAFETY: `malloc_trim` takes each arena's lock itself and only releases free pages.
+    unsafe { libc::malloc_trim(0) == 1 }
+}
+
+/// Other allocators return memory on their own terms.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn trim_allocator() -> bool {
     false
 }
 
@@ -378,6 +405,18 @@ mod tests {
     #[test]
     fn the_allocator_accepts_the_setting() {
         assert!(tune_allocator());
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_trim_after_freeing_a_lot_releases_memory() {
+        // Small blocks (under the mmap threshold) freed below a live one stay in the arena: glibc
+        // only gives back the top by itself. A trim releases their pages.
+        let blocks: Vec<Vec<u8>> = (0..4096).map(|i| vec![i as u8; 16 * 1024]).collect();
+        let fence = vec![1u8; 1024];
+        drop(blocks);
+        assert!(trim_allocator(), "64 MiB freed in the middle of an arena");
+        drop(fence);
     }
 
     #[test]

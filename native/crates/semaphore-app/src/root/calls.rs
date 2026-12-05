@@ -96,6 +96,8 @@ pub(super) struct Calls {
     room: Option<VoiceRoom>,
     /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
     published: Option<WatchSet>,
+    /// A room was in the last voice view: the next one without is the call ending.
+    in_room: bool,
     /// What the surface last asked core for, so a frame that asks the same sends nothing, given
     /// back while the surface doesn't draw.
     surface_demands: Rc<std::cell::RefCell<DemandKeeper>>,
@@ -699,9 +701,19 @@ impl AppRoot {
     }
 
     /// The call ended: the popover and the menu go with it.
-    pub(super) fn call_ended(&mut self) {
+    pub(super) fn call_ended(&mut self, cx: &App) {
         self.calls.soundboard_open = false;
         self.calls.menu = None;
+        // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
+        // or in a moment, and glibc would keep it in the arenas of the threads that used it.
+        if std::mem::take(&mut self.calls.in_room) {
+            crate::memory::trim_soon(cx);
+        }
+    }
+
+    /// The voice view has a room: the next one without is a call ending.
+    pub(super) fn call_in_room(&mut self) {
+        self.calls.in_room = true;
     }
 
     // ---- The call slot (B11). ----

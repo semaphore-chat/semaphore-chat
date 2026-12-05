@@ -1,0 +1,97 @@
+# Footprint: what the app holds on Rust's heap after a busy session, against a ceiling. A session
+# here signs in, has 300 messages arrive in Couch Co-op's #general (30 of them GIFs, with pictures
+# from other sites on), browses every channel with messages and a DM, and scrolls back up the
+# 300. Then `expect rust-heap` reads the live bytes Rust code holds (rig-slice's counting
+# allocator: the app's caches, GPUI, the SDK's Rust side; not Mesa or libwebrtc).
+#
+# The native-footprint measurements (native/footprint-trims) found 45 MiB live after a session
+# like this in a release build, most of it the image caches: FileStore's encoded bytes and the
+# decoded frames. The ceiling sits above that with room for debug builds and ordinary growth; a
+# cache that stops evicting, or a budget raised by accident, goes well past it.
+#
+# - Message N of a run (`times`, numbered per step) is seq (14 + its place) * 1048576 in
+#   #general, as in w25-gif-history.steps: the 135 "a" texts are 1-135, the "a" GIFs 136-150, the
+#   "b" texts 151-285 and the "b" GIFs 286-300. Every GIF URL is its own fixture download.
+# - The one static shot is taken after the check, so its readback isn't counted.
+
+app 1280 800
+window activate
+wait idle
+click auth-connect
+wait core label "Username" within 10
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait idle
+w7 set-third-party on
+wait core w7 third-party on
+w7 mark
+
+# 1. 300 messages arrive while #general is open at its bottom.
+server post_as times 135 "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"a {n}: lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore\"}"
+server post_as times 15 "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"http://127.0.0.1:3999/__fixtures/fp-a-{n}.gif\"}"
+server post_as times 135 "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"b {n}: ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo\"}"
+server post_as times 15 "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"http://127.0.0.1:3999/__fixtures/fp-b-{n}.gif\"}"
+wait core text "b 135" within 30
+# Message 300, the last GIF.
+wait core element message-gif-329252864 within 15
+wait idle
+expect core w7 new-requests Fixture_image >= 3
+
+# 2. Every channel with messages, and a DM.
+navigate /community/$ID(c-couch)/channel/$ID(cc-clips)
+wait core channel $ID(cc-clips)
+wait idle
+navigate /community/$ID(c-couch)/channel/$ID(cc-lfg)
+wait core channel $ID(cc-lfg)
+wait idle
+navigate /community/$ID(c-couch)/channel/$ID(cc-memes)
+wait core channel $ID(cc-memes)
+wait idle
+navigate /community/$ID(c-lumen)/channel/$ID(ch-announcements)
+wait core channel $ID(ch-announcements)
+wait idle
+navigate /community/$ID(c-lumen)/channel/$ID(ch-design)
+wait core channel $ID(ch-design)
+wait idle
+navigate /community/$ID(c-lumen)/channel/$ID(ch-dev)
+wait core channel $ID(ch-dev)
+wait idle
+navigate /community/$ID(c-lumen)/channel/$ID(ch-general)
+wait core channel $ID(ch-general)
+wait idle
+navigate /community/$ID(c-lumen)/channel/$ID(ch-random)
+wait core channel $ID(ch-random)
+wait idle
+navigate /community/$ID(c-trail)/channel/$ID(tr-general)
+wait core channel $ID(tr-general)
+wait idle
+navigate /community/$ID(c-synth)/channel/$ID(sy-general)
+wait core channel $ID(sy-general)
+wait idle
+navigate /direct-messages
+click dm-row-$ID(dm-priya)
+wait idle
+
+# 3. Back to #general, and up the 300 past the first GIFs (message 136).
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait idle
+scroll-to-seq 220200960 0
+wait idle
+scroll-to-seq 157286400 0
+wait idle
+tick 250
+wait idle
+
+# 4. More GIFs fetched on the way up, the check, then the shot.
+expect core w7 new-requests Fixture_image >= 6
+expect rust-heap <= 60 MiB
+shot 01-browsed

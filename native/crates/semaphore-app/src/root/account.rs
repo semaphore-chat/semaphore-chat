@@ -693,6 +693,8 @@ impl AppRoot {
     pub fn window_hidden(&mut self, cx: &mut Context<Self>) {
         self.stop_mic_test(cx);
         self.stop_camera_test(cx);
+        // Nothing draws while it's hidden: a good moment to give freed memory back.
+        crate::memory::trim_soon(cx);
     }
 
     /// Stops the mic test, if one runs: its mic closes, its meter goes.

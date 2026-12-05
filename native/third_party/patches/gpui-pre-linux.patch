@@ -1,3 +1,41 @@
+diff --color -ruN a/src/linux/dispatcher.rs b/src/linux/dispatcher.rs
+--- a/src/linux/dispatcher.rs	2026-12-04 18:37:31.319984200 -0800
++++ b/src/linux/dispatcher.rs	2026-12-04 18:37:31.321568592 -0800
+@@ -26,12 +26,19 @@
+ }
+ 
+ const MIN_THREADS: usize = 2;
++/// Semaphore patch: at most this many background threads, whatever the CPU count. GPUI started
++/// one per logical CPU (32 on a 16-core desktop); a chat app's background work (image decodes,
++/// text shaping, file reads) never keeps that many busy, and every thread that allocates holds a
++/// glibc arena of what it freed.
++const MAX_THREADS: usize = 8;
+ 
+ impl LinuxDispatcher {
+     pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
+         let (background_sender, background_receiver) = PriorityQueueReceiver::new();
+         let thread_count =
+-            std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
++            std::thread::available_parallelism().map_or(MIN_THREADS, |i| {
++                i.get().clamp(MIN_THREADS, MAX_THREADS)
++            });
+ 
+         let mut background_threads = (0..thread_count)
+             .map(|i| {
+diff --color -ruN a/src/linux/platform.rs b/src/linux/platform.rs
+--- a/src/linux/platform.rs	2026-11-20 20:47:00.741856520 -0800
++++ b/src/linux/platform.rs	2026-11-20 20:47:00.757670686 -0800
+@@ -141,7 +141,9 @@
+             background_executor,
+             foreground_executor: ForegroundExecutor::new(dispatcher),
+             text_system,
+-            appearance: WindowAppearance::Light,
++            // Semaphore: dark until the Settings portal says otherwise. Without the portal (a bare
++            // Hyprland or sway) nothing ever reports a scheme, and dark is the design default.
++            appearance: WindowAppearance::Dark,
+             auto_hide_scrollbars: false,
+             button_layout: WindowButtonLayout::linux_default(),
+             callbacks,
 diff --color -ruN a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
 --- a/src/linux/wayland/client.rs	2006-07-23 18:21:28.000000000 -0700
 +++ b/src/linux/wayland/client.rs	2026-11-14 11:44:35.698339437 -0800
@@ -431,20 +469,6 @@ diff --color -ruN a/src/linux/x11/window.rs b/src/linux/x11/window.rs
          }
      }
  
-diff --color -ruN a/src/linux/platform.rs b/src/linux/platform.rs
---- a/src/linux/platform.rs	2026-11-20 20:47:00.741856520 -0800
-+++ b/src/linux/platform.rs	2026-11-20 20:47:00.757670686 -0800
-@@ -141,7 +141,9 @@
-             background_executor,
-             foreground_executor: ForegroundExecutor::new(dispatcher),
-             text_system,
--            appearance: WindowAppearance::Light,
-+            // Semaphore: dark until the Settings portal says otherwise. Without the portal (a bare
-+            // Hyprland or sway) nothing ever reports a scheme, and dark is the design default.
-+            appearance: WindowAppearance::Dark,
-             auto_hide_scrollbars: false,
-             button_layout: WindowButtonLayout::linux_default(),
-             callbacks,
 diff --color -ruN a/src/linux/xdg_desktop_portal.rs b/src/linux/xdg_desktop_portal.rs
 --- a/src/linux/xdg_desktop_portal.rs	2026-11-20 20:47:00.742426858 -0800
 +++ b/src/linux/xdg_desktop_portal.rs	2026-11-20 20:47:00.758337347 -0800

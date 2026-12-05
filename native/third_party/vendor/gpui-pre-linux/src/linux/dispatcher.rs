@@ -26,12 +26,19 @@ pub(crate) struct LinuxDispatcher {
 }
 
 const MIN_THREADS: usize = 2;
+/// Semaphore patch: at most this many background threads, whatever the CPU count. GPUI started
+/// one per logical CPU (32 on a 16-core desktop); a chat app's background work (image decodes,
+/// text shaping, file reads) never keeps that many busy, and every thread that allocates holds a
+/// glibc arena of what it freed.
+const MAX_THREADS: usize = 8;
 
 impl LinuxDispatcher {
     pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
         let (background_sender, background_receiver) = PriorityQueueReceiver::new();
         let thread_count =
-            std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
+            std::thread::available_parallelism().map_or(MIN_THREADS, |i| {
+                i.get().clamp(MIN_THREADS, MAX_THREADS)
+            });
 
         let mut background_threads = (0..thread_count)
             .map(|i| {

@@ -65,11 +65,10 @@ diff -ruN a/src/platform.rs b/src/platform.rs
      /// The builder runs with the atlas locked and must not re-enter the same atlas.
      fn get_or_insert_with<'a>(
          &self,
-@@ -1808,6 +1828,48 @@
-         false
+@@ -1809,6 +1829,48 @@
      }
  }
-+
+ 
 +/// Identifies one in-place updated video surface.
 +#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 +pub struct VideoSurfaceId(pub u64);
@@ -111,9 +110,21 @@ diff -ruN a/src/platform.rs b/src/platform.rs
 +        false
 +    }
 +}
- 
++
  #[doc(hidden)]
  pub trait AtlasBackend {
+     fn insert(
+@@ -3384,7 +3446,9 @@
+         pixel.swap(0, 2);
+     }
+ 
+-    Ok(SmallVec::from_elem(Frame::new(data), 1))
++    // Semaphore patch: `SmallVec::from_elem(frame, 1)` clones the frame (the whole decode) and
++    // drops the original, which doubled every decode's peak memory.
++    Ok(smallvec::smallvec![Frame::new(data)])
+ }
+ 
+ impl Hash for Image {
 diff -ruN a/src/scene.rs b/src/scene.rs
 --- a/src/scene.rs
 +++ b/src/scene.rs

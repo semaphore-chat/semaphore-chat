@@ -1,10 +1,9 @@
 //! The tray's pictures: the app icon at tray sizes, and the same with the unread dot.
 //!
-//! One 512 px PNG is decoded once and box-filtered down, so there's a single source of truth for
-//! the artwork. The dot is drawn here, anti-aliased, in the top-right corner, with a ring of
-//! transparency around it so it reads on any panel colour.
-
-use std::sync::OnceLock;
+//! One 512 px PNG is box-filtered down, so there's a single source of truth for the artwork. The
+//! decode is not kept: 512 px of RGBA is 1 MiB, and the tray only ever wants 64 px or less. The
+//! dot is drawn here, anti-aliased, in the top-right corner, with a ring of transparency around it
+//! so it reads on any panel colour.
 
 /// The app icon, as the desktop entry installs it.
 pub const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -19,9 +18,8 @@ pub struct Rgba {
 /// The dot's colour: the web's error red.
 const DOT: [u8; 3] = [0xe5, 0x39, 0x35];
 
-fn decoded() -> &'static Rgba {
-    static ICON: OnceLock<Rgba> = OnceLock::new();
-    ICON.get_or_init(|| decode(ICON_PNG).expect("the bundled icon is a square RGBA PNG"))
+fn decoded() -> Rgba {
+    decode(ICON_PNG).expect("the bundled icon is a square RGBA PNG")
 }
 
 fn decode(bytes: &[u8]) -> Option<Rgba> {
@@ -89,7 +87,13 @@ fn scaled(source: &Rgba, size: u32) -> Rgba {
 
 /// The app icon at `size` px.
 pub fn app_icon(size: u32) -> Rgba {
-    scaled(decoded(), size)
+    scaled(&decoded(), size)
+}
+
+/// The app icon at each of `sizes`, from one decode that is dropped before this returns.
+pub fn app_icons(sizes: &[u32]) -> Vec<Rgba> {
+    let source = decoded();
+    sizes.iter().map(|&size| scaled(&source, size)).collect()
 }
 
 /// How much of the pixel at (`x`, `y`) a circle covers, 4x4 supersampled.
@@ -188,6 +192,16 @@ mod tests {
                 "{size}: {:?}",
                 icon.pixel(size / 2, size / 2)
             );
+        }
+    }
+
+    #[test]
+    fn app_icons_match_app_icon_at_each_size() {
+        let sizes = [22, 32, 64];
+        let icons = app_icons(&sizes);
+        assert_eq!(icons.len(), 3);
+        for (icon, size) in icons.iter().zip(sizes) {
+            assert_eq!(icon, &app_icon(size));
         }
     }
 

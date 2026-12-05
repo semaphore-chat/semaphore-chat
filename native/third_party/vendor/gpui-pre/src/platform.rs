@@ -3446,7 +3446,9 @@ pub(crate) fn decode_static_image_from_decoder(
         pixel.swap(0, 2);
     }
 
-    Ok(SmallVec::from_elem(Frame::new(data), 1))
+    // Semaphore patch: `SmallVec::from_elem(frame, 1)` clones the frame (the whole decode) and
+    // drops the original, which doubled every decode's peak memory.
+    Ok(smallvec::smallvec![Frame::new(data)])
 }
 
 impl Hash for Image {
