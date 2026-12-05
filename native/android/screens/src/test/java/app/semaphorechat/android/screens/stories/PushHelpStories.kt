@@ -83,8 +83,8 @@ private fun troubleshoot(checks: List<PushCheck>, running: Boolean = false) = @a
     PushTroubleshootScreen(TroubleshootModel(checks, running), TroubleshootActions(), back)
 }
 
-private fun setup(stage: Load<SetupStage>) = @androidx.compose.runtime.Composable {
-    PushSetupScreen(stage, SetupActions(), back)
+private fun setup(stage: Load<SetupStage>, stalled: Boolean = false) = @androidx.compose.runtime.Composable {
+    PushSetupScreen(stage, SetupActions(), back, stalled = stalled)
 }
 
 val PUSH_HELP_STORIES: List<Story> = listOf(
@@ -99,6 +99,7 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story("push-setup-choose", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), null)))),
     Story("push-setup-choose-chosen", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), NTFY.packageName)))),
     Story("push-setup-connecting", content = setup(Load.Ready(SetupStage.Connecting("ntfy")))),
+    Story("push-setup-connecting-stalled", content = setup(Load.Ready(SetupStage.Connecting("ntfy")), stalled = true)),
     Story("push-setup-done", content = setup(Load.Ready(SetupStage.Done("ntfy")))),
     Story("push-setup-no-server-push", content = setup(Load.Ready(SetupStage.NoServerPush))),
     Story("push-setup-loading", content = setup(Load.Loading)),
@@ -118,6 +119,10 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story(
         "push-troubleshoot-test-not-arrived",
         content = troubleshoot(withTest(PUSH_OK, check(PushCheckId.Test, CheckStatus.Failed, PushHelpText.TEST_NOT_ARRIVED, CheckFix.RegisterAgain))),
+    ),
+    Story(
+        "push-troubleshoot-test-push-service-down",
+        content = troubleshoot(withTest(PUSH_OK, check(PushCheckId.Test, CheckStatus.Failed, PushHelpText.TEST_PUSH_SERVICE_DOWN, CheckFix.SendTest))),
     ),
     Story(
         "push-troubleshoot-test-throttled",

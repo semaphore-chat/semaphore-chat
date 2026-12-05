@@ -38,26 +38,33 @@ import app.semaphorechat.android.screens.SetupStage
 import app.semaphorechat.android.screens.TroubleshootActions
 import app.semaphorechat.android.screens.TroubleshootModel
 import app.semaphorechat.android.screens.deliveryCard
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** How often a screen waiting for push to finish setting up reads the facts again. */
-private const val POLL_MS = 2_000L
+/** The waits between reads while registration runs: 2 s, doubling, at most 30 s. */
+internal fun pollDelays(): Sequence<Long> = generateSequence(2_000L) { (it * 2).coerceAtMost(30_000L) }
+
+/** How long a screen follows a registration before it stops and offers "Check again". */
+internal const val POLL_FOR_MS = 120_000L
 
 /** How long the checks wait for the server to accept a registration they just started. */
 private const val ACCEPT_WAIT_MS = 6_000L
 
 /**
- * [PushFacts], read when the screen resumes (back from the system settings, a store or ntfy) and,
- * while [poll] says so, every [POLL_MS]. [reload] reads them again now.
+ * [PushFacts], read when the screen resumes (back from the system settings, a store or ntfy)
+ * and, while [poll] says so, again with a backing-off wait ([pollDelays]) for at most
+ * [POLL_FOR_MS]; then [stalled] until the next resume or [reload]. Nothing is read while the
+ * screen is not resumed.
  */
-private class FactsState(val facts: PushFacts?, val reload: () -> Unit)
+private class FactsState(val facts: PushFacts?, val stalled: Boolean, val reload: () -> Unit)
 
 @Composable
-private fun rememberPushFacts(poll: (PushFacts?) -> Boolean = { false }): FactsState {
+private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsState {
     val context = LocalContext.current
     var facts by remember { mutableStateOf<PushFacts?>(null) }
+    var stalled by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var resumed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -67,13 +74,24 @@ private fun rememberPushFacts(poll: (PushFacts?) -> Boolean = { false }): FactsS
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
     LaunchedEffect(generation, resumed) {
         if (!resumed) return@LaunchedEffect
-        facts = AndroidPushFacts.read(context, context.findActivity())
-        while (isActive && poll(facts)) {
-            delay(POLL_MS)
-            facts = AndroidPushFacts.read(context, context.findActivity())
+        stalled = false
+        var current = AndroidPushFacts.read(context, context.findActivity())
+        facts = current
+        var waited = 0L
+        val delays = pollDelays().iterator()
+        while (isActive && poll(current)) {
+            if (waited >= POLL_FOR_MS) {
+                stalled = true
+                return@LaunchedEffect
+            }
+            val wait = delays.next()
+            delay(wait)
+            waited += wait
+            current = AndroidPushFacts.read(context, context.findActivity())
+            facts = current
         }
     }
-    return FactsState(facts) { generation++ }
+    return FactsState(facts, stalled) { generation++ }
 }
 
 /** The status card's state and actions for Settings > Notifications. */
@@ -83,7 +101,7 @@ internal fun rememberDelivery(model: AppModel): Pair<Load<DeliveryCard>, Deliver
     // Registration finishes a moment after the screen opens: follow it until push is on or
     // nothing is left to wait for.
     val state = rememberPushFacts { facts ->
-        facts != null && facts.mode == PushMode.Socket && facts.saved != null && facts.pushEnabled == true
+        facts.mode == PushMode.Socket && facts.saved != null && facts.pushEnabled == true
     }
     val facts = state.facts
     val card = if (facts == null) Load.Loading else Load.Ready(deliveryCard(deliveryStatus(facts)))
@@ -107,7 +125,8 @@ internal fun rememberDelivery(model: AppModel): Pair<Load<DeliveryCard>, Deliver
 @Composable
 fun PushSetupHost(model: AppModel) {
     val context = LocalContext.current
-    val state = rememberPushFacts { facts -> facts == null || setupStage(facts) is SetupStage.Connecting || setupStage(facts) is SetupStage.Choose }
+    // Only while a registration is under way: nothing is pending in Choose until a pick.
+    val state = rememberPushFacts { facts -> setupStage(facts) is SetupStage.Connecting }
     // Back from installing or opening a distributor: run the decision so it registers now.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { PushController.refresh(context) }
     val stage = state.facts?.let { Load.Ready(setupStage(it)) } ?: Load.Loading
@@ -120,9 +139,10 @@ fun PushSetupHost(model: AppModel) {
             },
             onTroubleshoot = { model.navigator.push(Route.PushTroubleshoot) },
             onDone = { model.back() },
+            onCheckAgain = { state.reload() },
         )
     }
-    PushSetupScreen(stage, actions, onBack = { model.back() })
+    PushSetupScreen(stage, actions, onBack = { model.back() }, stalled = state.stalled)
 }
 
 /** "Troubleshoot notifications": runs the checks on open, on resume and on "Run checks again". */
@@ -134,6 +154,15 @@ fun PushTroubleshootHost(model: AppModel) {
     var running by remember { mutableStateOf(false) }
     var test by remember { mutableStateOf<TestOutcome?>(null) }
     var generation by remember { mutableIntStateOf(0) }
+    // The test in flight: one at a time, and a result only counts for the run that started it.
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    var testRun by remember { mutableIntStateOf(0) }
+    fun dropTest() {
+        testJob?.cancel()
+        testJob = null
+        testRun++
+        test = null
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { generation++ }
     LaunchedEffect(generation) {
@@ -157,7 +186,7 @@ fun PushTroubleshootHost(model: AppModel) {
     }
     val actions = TroubleshootActions(
         onRunAgain = {
-            test = null
+            dropTest()
             generation++
         },
         onFix = { fix ->
@@ -174,15 +203,21 @@ fun PushTroubleshootHost(model: AppModel) {
                 CheckFix.OpenBatterySettings -> PushIntents.openBattery(context)
                 CheckFix.OpenSetup, CheckFix.ChooseDistributor -> model.navigator.push(Route.PushSetup)
                 CheckFix.RegisterAgain -> {
-                    test = null
+                    dropTest()
                     PushController.registerAgain(context)
                     generation++
                 }
                 CheckFix.SendTest -> {
                     val now = current ?: return@TroubleshootActions
                     val core = SemaphoreHost.current()?.host?.core() ?: return@TroubleshootActions
+                    if (test == TestOutcome.Waiting) return@TroubleshootActions
+                    dropTest()
+                    val run = testRun
                     test = TestOutcome.Waiting
-                    scope.launch(UiDispatcher) { test = runPushTest(now.mode, AndroidPushTester(context, core)) }
+                    testJob = scope.launch(UiDispatcher) {
+                        val outcome = runPushTest(now.mode, AndroidPushTester(context, core))
+                        if (run == testRun) test = outcome
+                    }
                 }
             }
         },
@@ -199,9 +234,11 @@ private suspend fun runChecks(context: Context): PushFacts {
     PushController.refresh(context)
     var facts = AndroidPushFacts.read(context, context.findActivity())
     var waited = 0L
+    var wait = 1_000L
     while (!facts.accepted && facts.saved != null && facts.pushEnabled == true && waited < ACCEPT_WAIT_MS) {
-        delay(500)
-        waited += 500
+        delay(wait)
+        waited += wait
+        wait += 1_000L
         facts = AndroidPushFacts.read(context, context.findActivity())
     }
     return facts

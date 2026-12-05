@@ -4,6 +4,10 @@ package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -112,5 +116,35 @@ class PushHelpScreensTest {
         val checks = listOf(PushCheck(PushCheckId.Test, CheckStatus.Running, PushHelpText.TEST_WAITING, CheckFix.SendTest))
         themed { PushTroubleshootScreen(TroubleshootModel(checks), TroubleshootActions(), onBack = {}) }
         rule.onNodeWithTag(PushHelpTags.fix(PushCheckId.Test)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theTestResultIsAPoliteLiveRegionAndOtherDetailsAreNot() {
+        val checks = listOf(
+            PushCheck(PushCheckId.Permission, CheckStatus.Passed, PushHelpText.PERMISSION_OK),
+            PushCheck(PushCheckId.Test, CheckStatus.Passed, PushHelpText.testReceived("ntfy"), CheckFix.SendTest),
+        )
+        themed { PushTroubleshootScreen(TroubleshootModel(checks), TroubleshootActions(), onBack = {}) }
+        rule.onNodeWithTag(PushHelpTags.TEST_RESULT)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        rule.onNodeWithText(PushHelpText.PERMISSION_OK)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
+    fun aStalledConnectionOffersCheckAgain() {
+        var again = 0
+        themed {
+            PushSetupScreen(Load.Ready(SetupStage.Connecting("ntfy")), SetupActions(onCheckAgain = { again++ }), onBack = {}, stalled = true)
+        }
+        rule.onNodeWithText(PushHelpText.STALLED).assertExists()
+        rule.onNodeWithTag(PushHelpTags.CHECK_AGAIN).performClick()
+        assertEquals(1, again)
+    }
+
+    @Test
+    fun whileConnectingThereIsNoCheckAgain() {
+        themed { PushSetupScreen(Load.Ready(SetupStage.Connecting("ntfy")), SetupActions(), onBack = {}) }
+        rule.onNodeWithTag(PushHelpTags.CHECK_AGAIN).assertDoesNotExist()
     }
 }

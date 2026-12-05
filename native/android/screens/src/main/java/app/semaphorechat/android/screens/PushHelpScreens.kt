@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
@@ -47,6 +49,8 @@ object PushHelpTags {
     const val GET_APP = "push-get-app"
     const val SETUP_DONE = "push-setup-done"
     const val RUN_AGAIN = "push-run-again"
+    const val CHECK_AGAIN = "push-check-again"
+    const val TEST_RESULT = "push-test-result"
     fun check(id: PushCheckId) = "push-check-${id.name}"
     fun fix(id: PushCheckId) = "push-fix-${id.name}"
 }
@@ -112,7 +116,7 @@ private fun DeliveryStatusCard(card: DeliveryCard, actions: DeliveryActions) {
 
 /** "Set up push": install a distributor, pick one when there are several, then done. */
 @Composable
-fun PushSetupScreen(stage: Load<SetupStage>, actions: SetupActions, onBack: () -> Unit) {
+fun PushSetupScreen(stage: Load<SetupStage>, actions: SetupActions, onBack: () -> Unit, stalled: Boolean = false) {
     SettingsFrame(PushHelpText.SETUP_TITLE, onBack) {
         when (stage) {
             is Load.Ready -> when (val value = stage.value) {
@@ -120,11 +124,31 @@ fun PushSetupScreen(stage: Load<SetupStage>, actions: SetupActions, onBack: () -
                 is SetupStage.Choose -> ChooseDistributor(value, actions)
                 is SetupStage.Connecting -> Card {
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
-                        Spinner()
+                        if (stalled) {
+                            Icon(Icons.TriangleAlert, size = IconSize.Md, colour = Kit.palette.warning)
+                        } else {
+                            Spinner()
+                        }
                         Text(PushHelpText.connecting(value.distributor), variant = TextVariant.Name)
                     }
-                    Text(PushHelpText.CONNECTING_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
-                    Button(PushHelpText.TROUBLESHOOT_BUTTON, onClick = actions.onTroubleshoot, size = ButtonSize.Sm)
+                    Text(
+                        if (stalled) PushHelpText.STALLED else PushHelpText.CONNECTING_HINT,
+                        variant = TextVariant.Meta,
+                        tone = TextTone.Secondary,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                        if (stalled) {
+                            Button(
+                                PushHelpText.CHECK_AGAIN,
+                                onClick = actions.onCheckAgain,
+                                variant = ButtonVariant.Primary,
+                                size = ButtonSize.Sm,
+                                modifier = Modifier.testTag(PushHelpTags.CHECK_AGAIN),
+                            )
+                        }
+                        Button(PushHelpText.TROUBLESHOOT_BUTTON, onClick = actions.onTroubleshoot, size = ButtonSize.Sm)
+                    }
                 }
                 is SetupStage.Done -> Card(modifier = Modifier.testTag(PushHelpTags.SETUP_DONE)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
@@ -222,7 +246,15 @@ private fun CheckRow(check: PushCheck, actions: TroubleshootActions) {
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 Text(check.id.title, variant = TextVariant.Name)
-                if (check.detail.isNotEmpty()) Text(check.detail, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                if (check.detail.isNotEmpty()) {
+                    // The test's result replaces "Waiting" up to 30 s later: TalkBack says it.
+                    val live = if (check.id == PushCheckId.Test) {
+                        Modifier.testTag(PushHelpTags.TEST_RESULT).semantics { liveRegion = LiveRegionMode.Polite }
+                    } else {
+                        Modifier
+                    }
+                    Text(check.detail, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = live)
+                }
                 check.fix?.let { fix ->
                     Button(
                         fix.label,

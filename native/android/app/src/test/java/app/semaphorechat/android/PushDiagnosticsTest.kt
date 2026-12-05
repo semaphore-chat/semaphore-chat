@@ -84,26 +84,75 @@ class PushDiagnosticsTest {
         assertEquals(DeliveryStatus.Off, deliveryStatus(pushOn.copy(notificationsAllowed = false)))
     }
 
+    /** [PushFactSources] with every fact settable; the key read can fail like the server. */
+    private class FakeSources(
+        var signedIn: Boolean = true,
+        var allowed: Boolean = true,
+        var installed: List<DistributorOption> = emptyList(),
+        var saved: String? = null,
+        var key: () -> String? = { "BKey" },
+        var accepted: Boolean = false,
+    ) : PushFactSources {
+        var keyReads = 0
+        override fun signedIn() = signedIn
+        override fun notificationsAllowed() = allowed
+        override fun canAskPermission() = false
+        override fun channels() = emptyList<ChannelState>()
+        override fun ignoringBatteryOptimizations() = true
+        override fun installed() = installed
+        override fun saved() = saved
+        override suspend fun vapidKey(): String? {
+            keyReads++
+            return key()
+        }
+        override fun accepted() = accepted
+    }
+
     @Test
-    fun theStatusNeverDisagreesWithTheDecisionThatAppliesIt() {
-        val bools = listOf(true, false)
-        for (allowed in bools) for (accepted in bools) for (enabled in listOf(true, false, null))
-            for (installed in listOf(emptyList(), listOf(ntfy), listOf(ntfy, sunup)))
-                for (saved in listOf(null, ntfy.packageName)) {
-                    val facts = PushFacts(
-                        notificationsAllowed = allowed,
-                        installed = installed,
-                        saved = saved.takeIf { installed.isNotEmpty() },
-                        pushEnabled = enabled,
-                        accepted = accepted,
-                    )
-                    val status = deliveryStatus(facts)
-                    when (facts.mode) {
-                        PushMode.Push -> assertTrue("$facts", status is DeliveryStatus.Push)
-                        PushMode.Socket -> assertTrue("$facts", status is DeliveryStatus.Background)
-                        PushMode.Off -> assertEquals("$facts", DeliveryStatus.Off, status)
-                    }
-                }
+    fun theGathererIsWhatTheDecisionAndTheCardBothRead() = runBlocking {
+        val sources = FakeSources(installed = listOf(ntfy), saved = ntfy.packageName, accepted = true)
+        val facts = gatherPushFacts(sources)
+        assertEquals(PushMode.Push, facts.mode)
+        assertEquals(DeliveryStatus.Push("ntfy"), deliveryStatus(facts))
+
+        // A saved distributor that was uninstalled: the decision and the card both see none.
+        sources.installed = listOf(sunup)
+        val uninstalled = gatherPushFacts(sources)
+        assertNull(uninstalled.saved)
+        assertEquals(PushMode.Socket, uninstalled.mode)
+        assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(uninstalled))
+
+        // Signed out: the server is not asked, and nothing is delivered.
+        val reads = sources.keyReads
+        sources.signedIn = false
+        val signedOut = gatherPushFacts(sources)
+        assertEquals(reads, sources.keyReads)
+        assertEquals(PushMode.Off, signedOut.mode)
+        assertEquals(DeliveryStatus.Off, deliveryStatus(signedOut))
+    }
+
+    @Test
+    fun aKeyReadThatFailedIsCouldNotCheckNotNoPush() = runBlocking {
+        val sources = FakeSources(installed = listOf(ntfy), saved = ntfy.packageName, accepted = true)
+        sources.key = { throw CoreException.Failed("BAD_GATEWAY (502): proxy") }
+        val gateway = gatherPushFacts(sources)
+        assertNull(gateway.pushEnabled)
+        assertEquals(PushMode.Socket, gateway.mode)
+        assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(gateway))
+        assertTrue(pushChecks(gateway, null).of(PushCheckId.ServerPush).detail.startsWith("Couldn't reach"))
+
+        sources.key = { throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline") }
+        assertNull(gatherPushFacts(sources).pushEnabled)
+
+        sources.key = { throw CoreException.Failed("NOT_FOUND (404): no push") }
+        val notFound = gatherPushFacts(sources)
+        assertEquals(false, notFound.pushEnabled)
+        assertEquals(DeliveryStatus.Background(BackgroundReason.NoServerPush), deliveryStatus(notFound))
+
+        sources.key = { null }
+        assertEquals(false, gatherPushFacts(sources).pushEnabled)
+        sources.key = { "" }
+        assertEquals(false, gatherPushFacts(sources).pushEnabled)
     }
 
     // ----- the setup guide --------------------------------------------------------------------
@@ -227,6 +276,7 @@ class PushDiagnosticsTest {
 
     private class FakeTester(
         val sent: Int = 1,
+        val failed: Int = 0,
         val failure: Exception? = null,
         val arrives: Boolean = true,
         val local: Boolean = true,
@@ -235,10 +285,10 @@ class PushDiagnosticsTest {
         var waitedFor: Pair<Long, Long>? = null
         var posts = 0
 
-        override suspend fun sendTest(): Int {
+        override suspend fun sendTest(): TestSend {
             sends++
             failure?.let { throw it }
-            return sent
+            return TestSend(sent, failed)
         }
 
         override suspend fun awaitArrival(sinceMs: Long, timeoutMs: Long): Boolean {
@@ -269,6 +319,19 @@ class PushDiagnosticsTest {
         val tester = FakeTester(sent = 0)
         assertEquals(TestOutcome.NoSubscription, runPushTest(PushMode.Push, tester))
         assertNull(tester.waitedFor)
+    }
+
+    @Test
+    fun aPushServiceTheServerCouldNotReachIsNotAMissingRegistration() = runBlocking {
+        val tester = FakeTester(sent = 0, failed = 1)
+        assertEquals(TestOutcome.PushServiceUnreachable, runPushTest(PushMode.Push, tester))
+        assertNull("nothing was sent, so nothing to wait for", tester.waitedFor)
+        val row = pushChecks(pushOn, TestOutcome.PushServiceUnreachable).of(PushCheckId.Test)
+        assertEquals(CheckStatus.Failed, row.status)
+        assertTrue(row.detail, row.detail.startsWith("The server found this phone but couldn't reach your push app's server"))
+        assertEquals(CheckFix.SendTest, row.fix)
+        // Some sent, some failed: this phone may well be among the sent; wait for it.
+        assertEquals(TestOutcome.Received, runPushTest(PushMode.Push, FakeTester(sent = 1, failed = 2)))
     }
 
     @Test

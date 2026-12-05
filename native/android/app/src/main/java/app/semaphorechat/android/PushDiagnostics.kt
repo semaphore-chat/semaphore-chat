@@ -58,6 +58,60 @@ data class PushFacts(
         get() = saved?.let { pkg -> installed.firstOrNull { it.packageName == pkg }?.label ?: pkg }
 }
 
+/** Where [gatherPushFacts] reads each fact; the Android one is `AndroidPushSources`. */
+interface PushFactSources {
+    fun signedIn(): Boolean
+    fun notificationsAllowed(): Boolean
+    fun canAskPermission(): Boolean
+    fun channels(): List<ChannelState>
+    fun ignoringBatteryOptimizations(): Boolean
+    fun installed(): List<DistributorOption>
+
+    /** The connector's saved distributor, installed or not. */
+    fun saved(): String?
+
+    /** `GET /api/push/vapid-public-key`; throws when the server could not answer. */
+    suspend fun vapidKey(): String?
+
+    /** The server accepted the stored endpoint (for this session's server). */
+    fun accepted(): Boolean
+}
+
+/**
+ * The one place the facts are gathered: the status card, the setup guide, the troubleshooter
+ * and [PushController]'s delivery decision all read [PushFacts] from here.
+ */
+suspend fun gatherPushFacts(sources: PushFactSources): PushFacts {
+    val signedIn = sources.signedIn()
+    val installed = sources.installed()
+    val pushEnabled = if (signedIn) pushKeyState(runCatching { sources.vapidKey() }) else null
+    return PushFacts(
+        signedIn = signedIn,
+        notificationsAllowed = sources.notificationsAllowed(),
+        canAskPermission = sources.canAskPermission(),
+        channels = sources.channels(),
+        ignoringBatteryOptimizations = sources.ignoringBatteryOptimizations(),
+        installed = installed,
+        // A saved distributor that was uninstalled counts as none: register again first.
+        saved = sources.saved()?.takeIf { pkg -> installed.any { it.packageName == pkg } },
+        pushEnabled = pushEnabled,
+        accepted = sources.accepted(),
+    )
+}
+
+/**
+ * Whether the server has push, from its VAPID key read: a key is yes; no key or a 404 is no;
+ * anything else (a 5xx from a proxy mid-restart, no answer at all) is "couldn't check" (null),
+ * never "your server has no push key".
+ */
+fun pushKeyState(result: Result<String?>): Boolean? = result.fold(
+    onSuccess = { key -> !key.isNullOrBlank() },
+    onFailure = { failed -> if (httpStatus(failed) == 404) false else null },
+)
+
+/** What `POST /api/push/test` answered: subscriptions sent to, and ones it could not reach. */
+data class TestSend(val sent: Int, val failed: Int)
+
 /** What the test notification did. */
 sealed interface TestOutcome {
     /** Sent, waiting up to [PUSH_TEST_WAIT_MS] for it. */
@@ -69,8 +123,11 @@ sealed interface TestOutcome {
     /** The server sent it, and nothing came within the wait. */
     data object NotArrived : TestOutcome
 
-    /** `sent == 0`: the server has no subscription for this user. */
+    /** `sent == 0`, `failed == 0`: the server has no subscription for this user. */
     data object NoSubscription : TestOutcome
+
+    /** `sent == 0`, `failed > 0`: the server has this phone, but its push service refused or was down. */
+    data object PushServiceUnreachable : TestOutcome
 
     /** 429: the server allows 3 a minute. */
     data object Throttled : TestOutcome
@@ -188,6 +245,7 @@ private fun testRow(test: TestOutcome?, facts: PushFacts): PushCheck {
         TestOutcome.LocalShown -> PushCheck(id, CheckStatus.Passed, PushHelpText.TEST_LOCAL, CheckFix.SendTest)
         TestOutcome.NotArrived -> PushCheck(id, CheckStatus.Failed, PushHelpText.TEST_NOT_ARRIVED, CheckFix.RegisterAgain)
         TestOutcome.NoSubscription -> PushCheck(id, CheckStatus.Failed, PushHelpText.TEST_NO_SUBSCRIPTION, CheckFix.RegisterAgain)
+        TestOutcome.PushServiceUnreachable -> PushCheck(id, CheckStatus.Failed, PushHelpText.TEST_PUSH_SERVICE_DOWN, CheckFix.SendTest)
         TestOutcome.Throttled -> PushCheck(id, CheckStatus.Warning, PushHelpText.TEST_THROTTLED, CheckFix.SendTest)
         TestOutcome.NotConfigured -> PushCheck(id, CheckStatus.Failed, PushHelpText.SERVER_NO_PUSH)
         TestOutcome.LocalBlocked -> PushCheck(id, CheckStatus.Failed, PushHelpText.TEST_LOCAL_BLOCKED, CheckFix.SendTest)
@@ -197,8 +255,8 @@ private fun testRow(test: TestOutcome?, facts: PushFacts): PushCheck {
 
 /** The calls the test notification makes, behind an interface so its flow is a JVM test. */
 interface PushTester {
-    /** `POST /api/push/test`: how many subscriptions the server sent it to. Throws on failure. */
-    suspend fun sendTest(): Int
+    /** `POST /api/push/test`: what the server sent and could not send. Throws on failure. */
+    suspend fun sendTest(): TestSend
 
     /** Waits up to [timeoutMs] for a test push that arrived after [sinceMs]; whether one did. */
     suspend fun awaitArrival(sinceMs: Long, timeoutMs: Long): Boolean
@@ -229,7 +287,7 @@ suspend fun runPushTest(mode: PushMode, tester: PushTester): TestOutcome {
             }
         }
     }
-    if (sent == 0) return TestOutcome.NoSubscription
+    if (sent.sent == 0) return if (sent.failed > 0) TestOutcome.PushServiceUnreachable else TestOutcome.NoSubscription
     return if (tester.awaitArrival(since, PUSH_TEST_WAIT_MS)) TestOutcome.Received else TestOutcome.NotArrived
 }
 

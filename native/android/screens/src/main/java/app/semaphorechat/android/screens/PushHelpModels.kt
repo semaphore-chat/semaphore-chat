@@ -100,6 +100,8 @@ class SetupActions(
     val onChoose: (String) -> Unit = {},
     val onTroubleshoot: () -> Unit = {},
     val onDone: () -> Unit = {},
+    /** Read again after the guide stopped following a registration that didn't finish. */
+    val onCheckAgain: () -> Unit = {},
 )
 
 // ----- the troubleshooter --------------------------------------------------------------------------
@@ -179,6 +181,8 @@ object PushHelpText {
     const val CHOOSE_TITLE = "Choose a push app"
     const val CHOOSE_HINT = "Notifications come through the app you pick."
     fun connecting(distributor: String) = "Connecting to $distributor…"
+    const val STALLED = "Still not connected. Open your push app and check it's running, then check again."
+    const val CHECK_AGAIN = "Check again"
     const val CONNECTING_HINT = "This takes a few seconds. If it doesn't finish, run the troubleshooter."
     fun done(distributor: String) = "Done: push notifications are on (via $distributor)."
     const val DONE_BUTTON = "Back to settings"
@@ -216,6 +220,7 @@ object PushHelpText {
     const val TEST_LOCAL = "Shown. This phone uses the background connection, which the server can't send a test over, so this checks the app can show notifications."
     const val TEST_NOT_ARRIVED = "Didn't arrive within 30 seconds. Open your push app and check it's connected, turn off battery optimisation for it, then register again."
     const val TEST_NO_SUBSCRIPTION = "The server has no push registration for this phone, so nothing was sent."
+    const val TEST_PUSH_SERVICE_DOWN = "The server found this phone but couldn't reach your push app's server. Open your push app and check it's connected, then send another test."
     const val TEST_THROTTLED = "Too many tests. Wait a minute and try again."
     const val TEST_LOCAL_BLOCKED = "The notification couldn't be shown. Check the checks above."
     fun testFailed(reason: String) = "Couldn't send the test: $reason"

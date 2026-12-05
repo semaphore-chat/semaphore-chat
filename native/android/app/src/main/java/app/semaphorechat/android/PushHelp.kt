@@ -27,8 +27,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.unifiedpush.android.connector.INSTANCE_DEFAULT
-import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SessionState
 
@@ -95,44 +93,12 @@ private val MESSAGE_CHANNELS = listOf(
 
 /** Reads [PushFacts] from the device, the push store and the server. */
 object AndroidPushFacts {
+    /**
+     * The facts, as both the screens and [PushController]'s decision read them
+     * ([gatherPushFacts] over [AndroidPushSources]), so the card cannot disagree with delivery.
+     */
     suspend fun read(context: Context, activity: Activity?): PushFacts = withContext(Dispatchers.IO) {
-        val app = context.applicationContext
-        AndroidNotifier.createChannels(app)
-        val manager = app.getSystemService(NotificationManager::class.java)
-        val allowed = manager?.areNotificationsEnabled() == true
-        val session = SemaphoreHost.current()
-        val core = session?.host?.core()
-        val signedIn = core?.session() is SessionState.SignedIn
-        val server = session?.model?.server
-        val distributor = UnifiedPushDistributor(app)
-        val installed = runCatching { distributor.installed() }.getOrDefault(emptyList())
-            .map { DistributorOption(it, appLabel(app, it)) }
-        val saved = runCatching { distributor.saved() }.getOrNull()?.takeIf { pkg -> installed.any { it.packageName == pkg } }
-        val pushEnabled = if (core == null || !signedIn) {
-            null
-        } else {
-            try {
-                core.pushVapidKey() != null
-            } catch (failed: Exception) {
-                // A 404 or an empty key is "no push"; no answer at all is "couldn't ask".
-                if (httpStatus(failed) != null) false else null
-            }
-        }
-        PushFacts(
-            signedIn = signedIn,
-            notificationsAllowed = allowed,
-            canAskPermission = canAskPermission(app, activity),
-            channels = MESSAGE_CHANNELS.map { (id, name) ->
-                val channel = manager?.getNotificationChannel(id)
-                ChannelState(id, name, channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE)
-            },
-            ignoringBatteryOptimizations = app.getSystemService(PowerManager::class.java)
-                ?.isIgnoringBatteryOptimizations(app.packageName) != false,
-            installed = installed,
-            saved = saved,
-            pushEnabled = pushEnabled,
-            accepted = server != null && PrefsPushStore(app).acceptedFor(server),
-        )
+        gatherPushFacts(AndroidPushSources(context.applicationContext, activity))
     }
 
     /** A distributor's app name ("ntfy"), or its package when it has none we can see. */
@@ -145,7 +111,7 @@ object AndroidPushFacts {
      * Whether the system prompt can still be shown: API 33+, not granted, and either never asked
      * or refused once (the rationale case). After a second refusal only the settings can fix it.
      */
-    private fun canAskPermission(context: Context, activity: Activity?): Boolean {
+    internal fun canAskPermission(context: Context, activity: Activity?): Boolean {
         if (Build.VERSION.SDK_INT < 33) return false
         if (context.checkSelfPermission(NotificationPermission.PERMISSION) == PackageManager.PERMISSION_GRANTED) return false
         val asked = context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
@@ -154,9 +120,36 @@ object AndroidPushFacts {
     }
 }
 
+/** [PushFactSources] over the device, the connector, [PrefsPushStore] and the signed-in core. */
+class AndroidPushSources(private val app: Context, private val activity: Activity?) : PushFactSources {
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private val session = SemaphoreHost.current()
+    private val core = session?.host?.core()
+    private val distributor = UnifiedPushDistributor(app)
+
+    init {
+        AndroidNotifier.createChannels(app)
+    }
+
+    override fun signedIn(): Boolean = core?.session() is SessionState.SignedIn
+    override fun notificationsAllowed(): Boolean = manager?.areNotificationsEnabled() == true
+    override fun canAskPermission(): Boolean = AndroidPushFacts.canAskPermission(app, activity)
+    override fun channels(): List<ChannelState> = MESSAGE_CHANNELS.map { (id, name) ->
+        val channel = manager?.getNotificationChannel(id)
+        ChannelState(id, name, channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE)
+    }
+    override fun ignoringBatteryOptimizations(): Boolean =
+        app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) != false
+    override fun installed(): List<DistributorOption> = runCatching { distributor.installed() }.getOrDefault(emptyList())
+        .map { DistributorOption(it, AndroidPushFacts.appLabel(app, it)) }
+    override fun saved(): String? = runCatching { distributor.saved() }.getOrNull()
+    override suspend fun vapidKey(): String? = checkNotNull(core) { "no core" }.pushVapidKey()
+    override fun accepted(): Boolean = session?.model?.server?.let { PrefsPushStore(app).acceptedFor(it) } == true
+}
+
 /** [PushTester] over core and the device. */
 class AndroidPushTester(private val context: Context, private val core: SemaphoreCore) : PushTester {
-    override suspend fun sendTest(): Int = core.pushTest().sent.toInt()
+    override suspend fun sendTest(): TestSend = core.pushTest().let { TestSend(it.sent.toInt(), it.failed.toInt()) }
 
     override suspend fun awaitArrival(sinceMs: Long, timeoutMs: Long): Boolean = PushTestProbe.await(sinceMs, timeoutMs)
 
@@ -230,15 +223,6 @@ object PushIntents {
     }
 }
 
-/** Chooses [packageName] as the distributor: the old registration goes, then registration runs. */
-internal fun chooseDistributor(context: Context, packageName: String) {
-    val app = context.applicationContext
-    val previous = runCatching { UnifiedPush.getSavedDistributor(app) }.getOrNull()
-    if (previous == packageName) {
-        PushController.refresh(context)
-        return
-    }
-    if (previous != null) runCatching { UnifiedPush.unregister(app, INSTANCE_DEFAULT) }
-    UnifiedPush.saveDistributor(app, packageName)
-    PushController.registerAgain(context)
-}
+/** Chooses [packageName] as the distributor (see [PushController.switchDistributor]). */
+internal fun chooseDistributor(context: Context, packageName: String) =
+    PushController.switchDistributor(context, packageName)
