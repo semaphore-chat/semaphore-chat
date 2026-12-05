@@ -580,6 +580,19 @@ impl AppRoot {
         self.open_moderation_dialog(community_id, source, user, Kind::Kick, window, cx);
     }
 
+    /// The voice participant menu's Ban: the moderation ban dialog (length and reason), followed
+    /// on the member's moderation target.
+    pub(super) fn open_ban(
+        &mut self,
+        community_id: String,
+        user: UserView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = Source::Target(user.id.clone());
+        self.open_moderation_dialog(community_id, source, user, Kind::Ban, window, cx);
+    }
+
     fn open_moderation_dialog(
         &mut self,
         community_id: String,

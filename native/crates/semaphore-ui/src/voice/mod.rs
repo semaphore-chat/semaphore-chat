@@ -36,7 +36,10 @@ pub use incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner, incoming_subtitle,
 };
-pub use menu::{ParticipantMenu, ParticipantMenuEvent, ParticipantMenuModel, toggled_volume};
+pub use menu::{
+    ParticipantMenu, ParticipantMenuEvent, ParticipantMenuModel, VoiceMenuModeration,
+    toggled_volume,
+};
 pub use model::{
     NoController, PttState, QualityLevel, ShareLook, StageLayout, StageMode, StageView, StreamKind,
     TileDemand, VoiceController, VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles,

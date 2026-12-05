@@ -14,13 +14,18 @@
 
 use super::model::display_name;
 use crate::kit::{Icon, Slider, Variant, text};
+use crate::moderation::format::duration_label;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{ParticipantView, UserView, VoiceModerationCaps};
+use semaphore_core::model::{
+    ParticipantView, TIMEOUT_PRESETS_SECONDS, UserView, VoiceModerationCaps,
+};
 use semaphore_design::LoungeIcon;
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub const MAX_VOLUME: u32 = 200;
 
@@ -48,8 +53,32 @@ pub enum ParticipantMenuEvent {
     Kick {
         user: UserView,
     },
+    /// A length from the Timeout submenu: the owner times them out at once (with an Undo toast).
+    Timeout {
+        user: UserView,
+        seconds: u32,
+    },
+    /// "Remove Timeout", while they're timed out: lifted at once.
+    RemoveTimeout {
+        user: UserView,
+    },
+    /// "Ban…": the owner opens the moderation ban dialog for them.
+    Ban {
+        user: UserView,
+    },
     /// Done with: a press outside, Escape, an action that closes it, or the confirm cancelled.
     Close,
+}
+
+/// What the member list's moderation menu would offer on them (`ModerationTargetView`): its
+/// checks (permission, rank, not yourself) are the server's, so the menu shows what it allows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoiceMenuModeration {
+    pub can_timeout: bool,
+    pub can_remove_timeout: bool,
+    pub can_ban: bool,
+    /// They're timed out now: "Remove Timeout" stands in for "Timeout ›".
+    pub timed_out: bool,
 }
 
 /// Everything the menu shows.
@@ -64,6 +93,8 @@ pub struct ParticipantMenuModel {
     pub caps: VoiceModerationCaps,
     /// A channel call: moderation only makes sense in a community.
     pub in_channel: bool,
+    /// Timeout and Ban, from `Core::moderation_target` in the call's community.
+    pub moderation: VoiceMenuModeration,
 }
 
 impl ParticipantMenuModel {
@@ -83,6 +114,56 @@ impl ParticipantMenuModel {
     pub fn shows_kick(&self) -> bool {
         self.others() && self.in_channel && self.caps.can_kick
     }
+
+    /// "Timeout ›" with its lengths: not while they're timed out.
+    pub fn shows_timeout(&self) -> bool {
+        self.others()
+            && self.in_channel
+            && self.moderation.can_timeout
+            && !self.moderation.timed_out
+    }
+
+    /// "Remove Timeout", in Timeout's place while they're timed out.
+    pub fn shows_remove_timeout(&self) -> bool {
+        self.others()
+            && self.in_channel
+            && self.moderation.timed_out
+            && self.moderation.can_remove_timeout
+    }
+
+    pub fn shows_ban(&self) -> bool {
+        self.others() && self.in_channel && self.moderation.can_ban
+    }
+}
+
+/// The submenu's lengths and labels: "60 seconds", "5 minutes" … "1 week".
+pub fn timeout_choices() -> Vec<(u32, String)> {
+    TIMEOUT_PRESETS_SECONDS
+        .iter()
+        .map(|&seconds| (seconds, duration_label(seconds)))
+        .collect()
+}
+
+const MENU_W: f32 = 240.;
+const SUBMENU_W: f32 = 180.;
+/// The window margin the menu keeps (`snap_to_window_with_margin`).
+const EDGE: f32 = 8.;
+
+/// Where the submenu starts, from the menu's left edge: to its right, else to its left, else
+/// over it against the window's right edge (a phone has room for neither side).
+pub fn submenu_left(viewport_w: f32, menu_x: f32) -> f32 {
+    // Where the window lets the menu itself sit.
+    let menu_x = menu_x.min(viewport_w - EDGE - MENU_W).max(EDGE);
+    let right = menu_x + MENU_W - 4.;
+    let left = menu_x + 4. - SUBMENU_W;
+    let x = if right + SUBMENU_W <= viewport_w - EDGE {
+        right
+    } else if left >= EDGE {
+        left
+    } else {
+        (viewport_w - EDGE - SUBMENU_W).max(EDGE)
+    };
+    x - menu_x
 }
 
 /// What "Mute for Me" or "Unmute for Me" sets: silence, or back to 100% as the web does.
@@ -98,6 +179,10 @@ pub struct ParticipantMenu {
     /// The share's own slider, while their screen share carries audio.
     screen_share_slider: Option<Entity<SliderState>>,
     _screen_share_slider_events: Option<Subscription>,
+    /// The Timeout submenu is out.
+    timeout_open: bool,
+    /// Where the submenu was drawn last, so a press on it isn't a press outside the menu.
+    submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<ParticipantMenuEvent> for ParticipantMenu {}
@@ -123,7 +208,25 @@ impl ParticipantMenu {
             _slider_events: events,
             screen_share_slider,
             _screen_share_slider_events: screen_share_events,
+            timeout_open: false,
+            submenu_bounds: Rc::default(),
         }
+    }
+
+    /// Opens or closes the Timeout submenu (a hover or a press on "Timeout ›").
+    pub fn set_timeout_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        let open = open && self.model.shows_timeout();
+        if open != self.timeout_open {
+            self.timeout_open = open;
+            if !open {
+                self.submenu_bounds.set(None);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn timeout_open(&self) -> bool {
+        self.timeout_open
     }
 
     fn make_slider(
@@ -204,6 +307,10 @@ impl ParticipantMenu {
             self._screen_share_slider_events = None;
         }
         self.model = model;
+        if !self.model.shows_timeout() {
+            self.timeout_open = false;
+            self.submenu_bounds.set(None);
+        }
         cx.notify();
     }
 
@@ -217,20 +324,34 @@ impl ParticipantMenu {
         &self,
         id: &'static str,
         glyph: LoungeIcon,
+        colors: (Hsla, Hsla),
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        self.item_with(id, glyph, colors, label, cx, on_click, |row| row)
+    }
+
+    /// An item, with `extend` adding to its row (a trailing chevron, a hover).
+    #[allow(clippy::too_many_arguments)]
+    fn item_with(
+        &self,
+        id: &'static str,
+        glyph: LoungeIcon,
         (icon_color, color): (Hsla, Hsla),
         label: impl Into<SharedString>,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
+        extend: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    ) -> AnyElement {
         let hover = cx
             .sem()
             .role
             .text
             .opacity(semaphore_design::lounge::STATE_HOVER);
         let label = label.into();
-        div()
+        let row = div()
             .id(id)
-            .test_support()
             .role(Role::MenuItem)
             .aria_label(label.clone())
             .min_h(px(36.))
@@ -243,7 +364,8 @@ impl ParticipantMenu {
             .text_color(color)
             .child(Icon::new(glyph).size(20.).color(icon_color))
             .child(text(Variant::Body1, label))
-            .on_click(cx.listener(move |menu, _, window, cx| on_click(menu, window, cx)))
+            .on_click(cx.listener(move |menu, _, window, cx| on_click(menu, window, cx)));
+        extend(row).test_support().into_any_element()
     }
 
     fn divider(cx: &App) -> impl IntoElement {
@@ -278,7 +400,7 @@ impl ParticipantMenu {
             .child(Slider::new(slider, aria).label_hidden())
     }
 
-    fn menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let model = &self.model;
         let participant = &model.participant;
@@ -290,7 +412,7 @@ impl ParticipantMenu {
             .test_support()
             .role(Role::Menu)
             .aria_label(format!("Actions for {name}"))
-            .w(px(240.))
+            .w(px(MENU_W))
             .py(px(8.))
             .rounded(px(4.))
             .bg(sem.role.surface)
@@ -299,7 +421,16 @@ impl ParticipantMenu {
             .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(ParticipantMenuEvent::Close)))
+            .on_mouse_down_out(cx.listener(|menu, event: &MouseDownEvent, _, cx| {
+                // The submenu hangs outside the list's bounds, but a press on it is inside.
+                let on_submenu = menu
+                    .submenu_bounds
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&event.position));
+                if !on_submenu {
+                    cx.emit(ParticipantMenuEvent::Close);
+                }
+            }))
             .child(self.item(
                 "participant-profile",
                 LoungeIcon::User,
@@ -397,17 +528,146 @@ impl ParticipantMenu {
                 },
             ));
         }
+        let danger = (sem.role.danger, sem.role.danger);
+        let moderates = model.shows_timeout() || model.shows_remove_timeout() || model.shows_ban();
+        if moderates && !model.shows_kick() {
+            list = list.child(Self::divider(cx));
+        }
+        if model.shows_timeout() {
+            let open = self.timeout_open;
+            let chevron = sem.role.danger;
+            let hover = cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
+                if *hovered {
+                    menu.set_timeout_open(true, cx);
+                }
+            });
+            let row = self.item_with(
+                "participant-timeout",
+                LoungeIcon::Timer,
+                danger,
+                "Timeout",
+                cx,
+                // Opens (a hover has usually opened it already, so a press never folds it).
+                |menu, _, cx| menu.set_timeout_open(true, cx),
+                move |row| {
+                    row.aria_expanded(open)
+                        .child(div().flex_1())
+                        .child(Icon::new(LoungeIcon::ChevronRight).size(16.).color(chevron))
+                        .on_hover(hover)
+                },
+            );
+            let mut wrap = div().relative().child(row);
+            if open {
+                wrap = wrap.child(self.timeout_submenu(window, cx));
+            }
+            list = list.child(wrap);
+        }
+        if model.shows_remove_timeout() {
+            list = list.child(self.item(
+                "participant-remove-timeout",
+                LoungeIcon::Timer,
+                (sem.role.text_secondary, sem.role.text),
+                "Remove Timeout",
+                cx,
+                |menu, _, cx| {
+                    cx.emit(ParticipantMenuEvent::RemoveTimeout {
+                        user: menu.model.participant.user.clone(),
+                    });
+                    cx.emit(ParticipantMenuEvent::Close);
+                },
+            ));
+        }
+        if model.shows_ban() {
+            // Moving on to Ban folds the lengths away.
+            let leave = cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
+                if *hovered {
+                    menu.set_timeout_open(false, cx);
+                }
+            });
+            list = list.child(self.item_with(
+                "participant-ban",
+                LoungeIcon::Ban,
+                danger,
+                "Ban\u{2026}",
+                cx,
+                |menu, _, cx| {
+                    cx.emit(ParticipantMenuEvent::Ban {
+                        user: menu.model.participant.user.clone(),
+                    });
+                    cx.emit(ParticipantMenuEvent::Close);
+                },
+                move |row| row.on_hover(leave),
+            ));
+        }
         list
+    }
+
+    /// The lengths, beside "Timeout ›": to its right, or its left where the window ends first.
+    fn timeout_submenu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sem = cx.sem().clone();
+        let left = submenu_left(
+            f32::from(window.viewport_size().width),
+            f32::from(self.position.x),
+        );
+        let bounds = self.submenu_bounds.clone();
+        let mut submenu = div()
+            .id("participant-timeout-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label("Timeout length")
+            .absolute()
+            .top(px(-8.))
+            .w(px(SUBMENU_W))
+            .py(px(8.))
+            .rounded(px(4.))
+            .bg(sem.role.surface)
+            .text_color(sem.role.text)
+            .border_1()
+            .border_color(sem.role.hairline)
+            .shadow_lg()
+            .occlude()
+            .child(
+                canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+        submenu = submenu.left(px(left));
+        for (seconds, label) in timeout_choices() {
+            let row = div()
+                .id(SharedString::from(format!("participant-timeout-{seconds}")))
+                .test_support()
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .min_h(px(36.))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(|style| {
+                    style.bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
+                })
+                .text_color(sem.role.text)
+                .child(text(Variant::Body1, label))
+                .on_click(cx.listener(move |menu, _, _, cx| {
+                    cx.emit(ParticipantMenuEvent::Timeout {
+                        user: menu.model.participant.user.clone(),
+                        seconds,
+                    });
+                    cx.emit(ParticipantMenuEvent::Close);
+                }));
+            submenu = submenu.child(row);
+        }
+        submenu
     }
 }
 
 impl Render for ParticipantMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         deferred(
             anchored()
                 .position(self.position)
                 .snap_to_window_with_margin(px(8.))
-                .child(self.menu(cx)),
+                .child(self.menu(window, cx)),
         )
         .with_priority(1)
         .into_any_element()
@@ -433,6 +693,7 @@ mod tests {
                 can_kick: kick,
             },
             in_channel,
+            moderation: VoiceMenuModeration::default(),
         }
     }
 
@@ -468,5 +729,126 @@ mod tests {
         let mut own = model(true, true, false, false);
         own.participant.screen_share_audio = true;
         assert!(!own.shows_screen_share_volume());
+    }
+
+    fn moderator(is_self: bool, in_channel: bool, timed_out: bool) -> ParticipantMenuModel {
+        let mut model = model(is_self, in_channel, true, true);
+        model.moderation = VoiceMenuModeration {
+            can_timeout: true,
+            can_remove_timeout: true,
+            can_ban: true,
+            timed_out,
+        };
+        model
+    }
+
+    #[test]
+    fn timeout_and_ban_show_as_the_moderation_target_allows() {
+        let open = moderator(false, true, false);
+        assert!(open.shows_timeout());
+        assert!(!open.shows_remove_timeout());
+        assert!(open.shows_ban());
+        // Without the permission (or outranked), nothing.
+        assert!(!model(false, true, true, true).shows_timeout());
+        assert!(!model(false, true, true, true).shows_ban());
+        // Only ban allowed.
+        let mut ban_only = model(false, true, false, false);
+        ban_only.moderation.can_ban = true;
+        assert!(ban_only.shows_ban());
+        assert!(!ban_only.shows_timeout());
+        // Never on yourself, never in a DM call.
+        assert!(!moderator(true, true, false).shows_timeout());
+        assert!(!moderator(true, true, false).shows_ban());
+        assert!(!moderator(false, false, false).shows_timeout());
+        assert!(!moderator(false, false, false).shows_ban());
+    }
+
+    #[test]
+    fn remove_timeout_stands_in_while_they_are_timed_out() {
+        let timed_out = moderator(false, true, true);
+        assert!(!timed_out.shows_timeout());
+        assert!(timed_out.shows_remove_timeout());
+        let mut no_lift = timed_out.clone();
+        no_lift.moderation.can_remove_timeout = false;
+        assert!(!no_lift.shows_remove_timeout());
+    }
+
+    #[test]
+    fn the_submenu_offers_the_webs_lengths() {
+        let labels: Vec<_> = timeout_choices().into_iter().map(|(_, l)| l).collect();
+        assert_eq!(
+            labels,
+            [
+                "60 seconds",
+                "5 minutes",
+                "10 minutes",
+                "1 hour",
+                "1 day",
+                "1 week"
+            ]
+        );
+    }
+
+    fn menu_rig(
+        cx: &mut gpui_kit::TestAppContext,
+        model: ParticipantMenuModel,
+    ) -> crate::dms::rig::Rig<ParticipantMenu, ParticipantMenuEvent> {
+        crate::dms::rig::rig(cx, 1200., move |window, cx| {
+            ParticipantMenu::new(model, point(px(100.), px(100.)), window, cx)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_timeout_length_times_them_out_then_closes(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, moderator(false, true, false));
+        assert!(!rig.has(cx, "participant-timeout-300"));
+        rig.click(cx, "participant-timeout");
+        assert!(rig.has(cx, "participant-timeout-menu"));
+        // A press on the submenu is not a press outside the menu: the length is taken.
+        rig.click(cx, "participant-timeout-300");
+        let user = ParticipantView::default().user;
+        assert_eq!(
+            rig.events(),
+            [
+                ParticipantMenuEvent::Timeout { user, seconds: 300 },
+                ParticipantMenuEvent::Close
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn ban_and_remove_timeout_hand_over_then_close(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, moderator(false, true, true));
+        assert!(!rig.has(cx, "participant-timeout"));
+        rig.click(cx, "participant-remove-timeout");
+        rig.click(cx, "participant-ban");
+        let user = ParticipantView::default().user;
+        assert_eq!(
+            rig.events(),
+            [
+                ParticipantMenuEvent::RemoveTimeout { user: user.clone() },
+                ParticipantMenuEvent::Close,
+                ParticipantMenuEvent::Ban { user },
+                ParticipantMenuEvent::Close
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_member_sees_neither(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, model(false, true, false, false));
+        assert!(!rig.has(cx, "participant-timeout"));
+        assert!(!rig.has(cx, "participant-ban"));
+    }
+
+    #[test]
+    fn the_submenu_opens_where_the_window_has_room() {
+        // Room on the right.
+        assert_eq!(submenu_left(1280., 360.), MENU_W - 4.);
+        // Against the right edge: to the left.
+        assert_eq!(submenu_left(1280., 1000.), 4. - SUBMENU_W);
+        // A phone: over the menu, inside the window.
+        let x = 80. + submenu_left(390., 80.);
+        assert!(x >= EDGE && x + SUBMENU_W <= 390. - EDGE);
     }
 }
