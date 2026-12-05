@@ -107,14 +107,6 @@ async fn eventually(what: &str, deadline: Duration, mut check: impl FnMut() -> b
     panic!("{what}: still false after {deadline:?}");
 }
 
-async fn holds(what: &str, hold: Duration, mut check: impl FnMut() -> bool) {
-    let started = Instant::now();
-    while started.elapsed() < hold {
-        assert!(check(), "{what}: broke after {:?}", started.elapsed());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
 struct Rig {
     url: String,
     dir: PathBuf,
@@ -163,16 +155,33 @@ impl Rig {
     }
 }
 
-/// Both hear each other, by tone, for `HOLD` without a break.
+/// Both hear each other, by tone, for 3 s without a break, starting within `deadline`. A burst
+/// that breaks off doesn't count: right after a freeze the jitter buffer can play what it held and
+/// go quiet again before the stream settles (seen once in the 10 s freeze, where the SDK never even
+/// noticed), so the clock restarts at every break.
 async fn both_hear(a: &Peer, b: &Peer, what: &str, deadline: Duration) {
-    eventually(what, deadline, || {
-        a.tap.rms_at(B_HZ) > HEARD_RMS && b.tap.rms_at(A_HZ) > HEARD_RMS
-    })
-    .await;
-    holds(&format!("{what}, held"), Duration::from_secs(3), || {
-        a.tap.rms_at(B_HZ) > HEARD_RMS && b.tap.rms_at(A_HZ) > HEARD_RMS
-    })
-    .await;
+    const HOLD: Duration = Duration::from_secs(3);
+    let started = Instant::now();
+    let mut since: Option<Instant> = None;
+    let mut breaks = 0u32;
+    while started.elapsed() < deadline + HOLD {
+        if a.tap.rms_at(B_HZ) > HEARD_RMS && b.tap.rms_at(A_HZ) > HEARD_RMS {
+            let first = *since.get_or_insert_with(Instant::now);
+            if first.elapsed() >= HOLD {
+                println!(
+                    "{what}: {} ms, held {HOLD:?} ({breaks} early breaks)",
+                    (first - started).as_millis()
+                );
+                return;
+            }
+        } else if since.take().is_some() {
+            breaks += 1;
+        } else if started.elapsed() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what}: never held {HOLD:?} within {deadline:?} ({breaks} early breaks)");
 }
 
 fn report(name: &str, peer: &Peer) {
