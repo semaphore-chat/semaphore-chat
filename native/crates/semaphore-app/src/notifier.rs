@@ -133,7 +133,10 @@ mod tests {
         let sink: DesktopEventSink = Arc::new(move |event| recorded.lock().unwrap().push(event));
         let notifier = Arc::new(cx.update(|cx| {
             // As `main` does: without an identity Windows shows no toasts (nor does the fake).
-            cx.set_app_identity(semaphore_platform_desktop::links::APP_ID, "Semaphore");
+            cx.set_app_identity(
+                semaphore_platform_desktop::links::APP_ID,
+                semaphore_platform_desktop::identity::DISPLAY_NAME,
+            );
             ToastNotifier::start(sink, cx)
         }));
 

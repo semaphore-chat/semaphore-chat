@@ -41,6 +41,11 @@ semaphore-ui.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 unicode-segmentation = "1"
 
+# build.rs embeds the exe's icon and version resources on Windows (rc.exe from the Windows SDK).
+# Already in Cargo.lock: gpui-pre embeds its manifest the same way.
+[build-dependencies]
+embed-resource = "3"
+
 # The main window's HWND, for the taskbar's unread overlay.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

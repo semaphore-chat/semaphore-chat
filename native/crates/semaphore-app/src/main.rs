@@ -7,7 +7,7 @@ use semaphore_app::desktop::DesktopServices;
 use semaphore_core::platform::AppPaths as _;
 use semaphore_platform_desktop::update::{InstallKind, ReadyAction};
 use semaphore_platform_desktop::{
-    DesktopEvent, DesktopPaths, KeyringSecrets, SystemClock, instance, links,
+    DesktopEvent, DesktopPaths, KeyringSecrets, SystemClock, identity, instance, links,
 };
 use semaphore_ui::messages::TimeFormat;
 use std::process::ExitCode;
@@ -224,8 +224,12 @@ fn main() -> ExitCode {
         .with_assets(semaphore_app::files::AppAssets)
         .run(move |cx| {
             semaphore_app::init(cx);
-            // Before any window or notification: Windows' toasts need the AppUserModelID.
-            cx.set_app_identity(links::APP_ID, "Semaphore");
+            // Before any window or notification: Windows' toasts need the AppUserModelID. The id
+            // never changes (pinned shortcuts and notification settings hang off it); the name is
+            // what Windows shows.
+            cx.set_app_identity(links::APP_ID, identity::DISPLAY_NAME);
+            // Windows: the toast icon, and the same id on the Start menu shortcut.
+            identity::register(&data_dir);
             // First run only: the Electron app's non-secret settings, when it has a file.
             match semaphore_app::electron_import::import_once(&data_dir) {
                 semaphore_app::electron_import::Import::Imported { close_to_tray } => {

@@ -463,7 +463,8 @@ compiled in:
 | Emoji names and categories | `crates/semaphore-core/assets/emoji/emoji.json`, `include_str!` in `emoji/mod.rs` |
 | The design system's Lucide icons (`design/icons/icons.json`) | `crates/semaphore-design/assets/lucide`, `include_bytes!` in `lounge_icons.rs` |
 | gpui-kit's Lucide icons | `gpui-kit-assets`, RustEmbed in the crate |
-| Tray/window icon | `crates/semaphore-platform-desktop/assets/icon.png`, `include_bytes!` in `icon.rs` |
+| Tray/window icon | `crates/semaphore-platform-desktop/assets/icon.png`, `include_bytes!` in `icon.rs` (rendered from `branding/`, see `branding/README.md`) |
+| Windows exe icon and version | `packaging/windows/semaphore-chat.ico` and VERSIONINFO, embedded by `crates/semaphore-app/build.rs` (rc.exe, Windows builds only) |
 
 The only files the running app reads are the user's: `settings.json`, `last-server`, the
 single-instance lock/socket, attachments the user picks, and downloads the user chooses. The
@@ -578,7 +579,7 @@ build/icon.ico`) and electron-builder's NSIS templates; its behaviour is summari
 | Run after finish | finish-page "Run" checkbox | the same |
 | Upgrade | closes the running app, runs the previous version's uninstaller silently, then installs | the same (`/S _?=<old dir>`) |
 | Compression | electron-builder's default (7z/LZMA) | solid LZMA (`SetCompressor /SOLID lzma`) |
-| Icon | `frontend/build/icon.ico` | the same file, copied unchanged to `native/packaging/windows/semaphore-chat.ico` (the Rust exe has no embedded icon resource) |
+| Icon | `frontend/build/icon.ico` | the same file as `native/packaging/windows/semaphore-chat.ico`: both are rendered from `branding/` by `scripts/brand-assets.sh`. The exe embeds it as icon 1, so the shortcuts, `DisplayIcon` and `DefaultIcon` point at the exe |
 | App id | `com.semaphorechat.app` | `app.semaphorechat.semaphore`, the native client's own id, so both apps can be installed side by side |
 
 The installer also:
@@ -620,8 +621,12 @@ There is no license page, matching the commented-out `license` option in
   for no user-visible gain.
 - **Per-machine install, AUMI, components page.** Electron's installer offers an all-users mode
   by elevating; the native one is per-user only. electron-builder sets the AppUserModelID on the
-  shortcuts with the third-party `WinShell` plug-in; this installer uses stock NSIS only and does
-  not. There is no components page (Electron has none either without custom NSIS code).
+  shortcuts with the third-party `WinShell` plug-in; this installer uses stock NSIS only, so the
+  app stamps the ID on the Start menu shortcut itself at start-up
+  (`semaphore-platform-desktop/src/identity.rs`, only when the shortcut starts that exe), which
+  keeps a pinned shortcut and the running window on one taskbar button. The same start-up step
+  gives toasts the app icon (`IconUri` under `HKCU\Software\Classes\AppUserModelId\<id>`, a
+  PNG in the data directory). There is no components page (Electron has none either without custom NSIS code).
 
 ### Licences of the installer itself
 
@@ -917,8 +922,8 @@ is deliberately not in `latest.json`, which only the desktop updater reads and w
 - **Windows installer signing, MSI and update hook.** The NSIS installer is built and checked,
   but it is unsigned (SmartScreen may warn; the updater trusts it through the signed feed's
   SHA-256, not a signature), and there is no MSI. It is per-user only: there is no elevated all-users mode,
-  and no AppUserModelID on the shortcuts (that needs a third-party NSIS plug-in). See "Windows
-  installer", "Not done".
+  and the installer sets no AppUserModelID on the shortcuts (the app stamps the Start menu one
+  at start-up; the desktop shortcut keeps none). See "Windows installer", "Not done".
 - **Distribution.** Preview releases go to GitHub Releases (`native-v*` pre-releases, above).
   There is no apt or dnf repository.
 - **Coexistence with Electron.** Both applications register `semaphore://` and install a

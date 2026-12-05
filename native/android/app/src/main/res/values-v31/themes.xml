@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the system splash screen shows the adaptive launcher icon; its background is the
+     brand colour in light and dark mode alike. See values/themes.xml. -->
+<resources>
+    <style name="Theme.Semaphore" parent="Theme.Semaphore.Base">
+        <item name="android:windowSplashScreenBackground">@color/brand_background</item>
+    </style>
+</resources>

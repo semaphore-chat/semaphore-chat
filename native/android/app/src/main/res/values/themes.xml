@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window's theme, before Compose draws (the app's own theme is CoreTheme.kt).
+     Theme.Semaphore.Base follows the system's dark mode (values-night), so a cold start in dark
+     mode doesn't flash a white window. Theme.Semaphore adds the Android 12+ splash screen in
+     values-v31: the launcher icon's foreground on the brand background (brand_colors.xml, rendered
+     from branding/ by scripts/brand-assets.sh). -->
+<resources>
+    <style name="Theme.Semaphore.Base" parent="@android:style/Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.Semaphore" parent="Theme.Semaphore.Base" />
+</resources>

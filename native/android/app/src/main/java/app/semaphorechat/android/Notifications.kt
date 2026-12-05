@@ -250,12 +250,14 @@ class AndroidNotifier(private val context: Context) : Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val public = NotificationCompat.Builder(context, plan.channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_semaphore)
+            .setColor(context.getColor(R.color.brand_accent))
             .setContentTitle(plan.publicTitle)
             .setContentText(plan.publicText)
             .build()
         val built = NotificationCompat.Builder(context, plan.channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_semaphore)
+            .setColor(context.getColor(R.color.brand_accent))
             .setContentTitle(plan.title)
             .setContentText(plan.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(plan.body))
@@ -293,7 +295,8 @@ class AndroidNotifier(private val context: Context) : Notifier {
     }
 
     private fun summary() = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
-        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setSmallIcon(R.drawable.ic_stat_semaphore)
+        .setColor(context.getColor(R.color.brand_accent))
         .setContentTitle(NotifyText.APP)
         .setContentText(NotifyText.NEW_MESSAGE)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -309,16 +312,19 @@ class AndroidNotifier(private val context: Context) : Notifier {
         const val GROUP = "semaphore.messages"
         const val SUMMARY_TAG = "summary"
 
-        /** The seven channels (API 26+ always has them). Idempotent: the system keeps the user's changes. */
+        /**
+         * The seven channels (API 26+ always has them). Idempotent: the system keeps the user's changes,
+         * and a renamed channel (names live in strings.xml) keeps its ID, so those changes survive.
+         */
         fun createChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannels(
                 listOf(
-                    NotificationChannel(NotifyChannels.DIRECT_MESSAGES, "Direct messages", NotificationManager.IMPORTANCE_HIGH),
-                    NotificationChannel(NotifyChannels.MENTIONS, "Mentions and replies", NotificationManager.IMPORTANCE_HIGH),
-                    NotificationChannel(NotifyChannels.CHANNEL_MESSAGES, "Channel messages", NotificationManager.IMPORTANCE_HIGH),
-                    NotificationChannel(NotifyChannels.CONNECTION, "Connection", NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "Keeps the chat connected while the app is in the background"
+                    NotificationChannel(NotifyChannels.DIRECT_MESSAGES, context.getString(R.string.channel_direct_messages), NotificationManager.IMPORTANCE_HIGH),
+                    NotificationChannel(NotifyChannels.MENTIONS, context.getString(R.string.channel_mentions), NotificationManager.IMPORTANCE_HIGH),
+                    NotificationChannel(NotifyChannels.CHANNEL_MESSAGES, context.getString(R.string.channel_channel_messages), NotificationManager.IMPORTANCE_HIGH),
+                    NotificationChannel(NotifyChannels.CONNECTION, context.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_LOW).apply {
+                        description = context.getString(R.string.channel_connection_description)
                         setShowBadge(false)
                     },
                     // A call in progress: visible, never a sound or a buzz of its own.
@@ -327,15 +333,15 @@ class AndroidNotifier(private val context: Context) : Notifier {
                         context.getString(R.string.call_channel_name),
                         NotificationManager.IMPORTANCE_DEFAULT,
                     ).apply {
-                        description = "Shows a voice call in progress"
+                        description = context.getString(R.string.call_channel_description)
                         setSound(null, null)
                         enableVibration(false)
                         setShowBadge(false)
                     },
                 ).onEach { it.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE } + listOf(
                     // Who is calling shows on the lock screen, as Discord's ring does.
-                    NotificationChannel(NotifyChannels.INCOMING_CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
-                        description = "Rings for a direct message call"
+                    NotificationChannel(NotifyChannels.INCOMING_CALLS, context.getString(R.string.channel_incoming_calls), NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = context.getString(R.string.channel_incoming_calls_description)
                         setSound(
                             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
                             AudioAttributes.Builder()
@@ -348,8 +354,8 @@ class AndroidNotifier(private val context: Context) : Notifier {
                         setShowBadge(false)
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                     },
-                    NotificationChannel(NotifyChannels.CALL_WAITING, "Calls while in a call", NotificationManager.IMPORTANCE_HIGH).apply {
-                        description = "A direct message call ringing while you are in another call"
+                    NotificationChannel(NotifyChannels.CALL_WAITING, context.getString(R.string.channel_call_waiting), NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = context.getString(R.string.channel_call_waiting_description)
                         setSound(null, null)
                         enableVibration(true)
                         vibrationPattern = Ringer.CALL_WAITING_BUZZ

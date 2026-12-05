@@ -123,7 +123,8 @@ class ConnectionService : Service() {
          */
         fun connectionNotification(context: Context, host: String): Notification {
             val public = NotificationCompat.Builder(context, NotifyChannels.CONNECTION)
-                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setSmallIcon(R.drawable.ic_stat_semaphore)
+                .setColor(context.getColor(R.color.brand_accent))
                 .setContentTitle(NotifyText.APP)
                 .setContentText(NotifyText.CONNECTED)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -136,7 +137,8 @@ class ConnectionService : Service() {
                 "${NotifyText.STAYS_CONNECTED}\n${NotifyText.INSTALL_DISTRIBUTOR}"
             }
             return NotificationCompat.Builder(context, NotifyChannels.CONNECTION)
-                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setSmallIcon(R.drawable.ic_stat_semaphore)
+                .setColor(context.getColor(R.color.brand_accent))
                 .setContentTitle(titleOf(host))
                 .setContentText(NotifyText.STAYS_CONNECTED)
                 .setStyle(

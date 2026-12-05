@@ -5,6 +5,7 @@
 
 pub mod download_mark;
 pub mod icon;
+pub mod identity;
 pub mod instance;
 pub mod keep_awake;
 pub mod lifecycle;
