@@ -5,6 +5,9 @@ import {
   MESSAGE_FANOUT_QUEUE,
   LINK_PREVIEWS_QUEUE,
   TIMEOUT_EXPIRY_QUEUE,
+  REPLAY_ROLLOVER_QUEUE,
+  REPLAY_CLIP_ENCODE_QUEUE,
+  REPLAY_CLIP_FINALIZE_QUEUE,
 } from './jobs.constants';
 
 /**
@@ -95,7 +98,37 @@ import {
           removeOnFail: { age: 86400 },
         },
       },
+      {
+        // Delayed: one job per passthrough replay session and chunk. A failed
+        // step isn't retried: the processor schedules the next one itself.
+        name: REPLAY_ROLLOVER_QUEUE,
+        defaultJobOptions: {
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: { age: 3600 },
+        },
+      },
+      {
+        // Clip encodes run in the replay worker (src/worker.ts), never in the
+        // API. One retry: a worker that died mid-encode leaves a stalled job.
+        name: REPLAY_CLIP_ENCODE_QUEUE,
+        defaultJobOptions: {
+          attempts: 2,
+          backoff: { type: 'fixed', delay: 2000 },
+          removeOnComplete: { age: 3600 },
+          removeOnFail: { age: 86400 },
+        },
+      },
+      {
+        name: REPLAY_CLIP_FINALIZE_QUEUE,
+        defaultJobOptions: {
+          attempts: 1,
+          removeOnComplete: { age: 3600 },
+          removeOnFail: { age: 86400 },
+        },
+      },
     ),
+    BullModule.registerFlowProducer({ name: REPLAY_CLIP_FINALIZE_QUEUE }),
   ],
   exports: [BullModule],
 })

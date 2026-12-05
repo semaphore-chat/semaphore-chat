@@ -5599,6 +5599,122 @@
         ]
       }
     },
+    "/api/livekit/replay/preview/snapshot": {
+      "post": {
+        "operationId": "LivekitController_createPreviewSnapshot",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplaySnapshotResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Passthrough recording: snapshot the replay buffer into one WebM for the\ntrim preview (stream copy, no encode). See session-info's `recording`.",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/preview/snapshot/{snapshotId}": {
+      "get": {
+        "operationId": "LivekitController_getPreviewSnapshot",
+        "parameters": [
+          {
+            "name": "snapshotId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview snapshot (WebM)",
+            "content": {
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A preview snapshot's WebM (VP8/Opus), with range requests",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/capture-async": {
+      "post": {
+        "operationId": "LivekitController_captureReplayAsync",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureReplayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureReplayJobResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Passthrough recording: queue a clip and answer at once. The clip arrives\nas replayClipReady (or replayClipFailed) on the user's socket.",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
     "/api/livekit/replay/capture": {
       "post": {
         "operationId": "LivekitController_captureReplay",
@@ -13805,6 +13921,14 @@
           10
         ]
       },
+      "ReplayRecording": {
+        "type": "string",
+        "enum": [
+          "composite",
+          "passthrough"
+        ],
+        "description": "How the session records, which says which preview to use. Absent from\nservers that only record 'composite'."
+      },
       "SessionInfoResponseDto": {
         "type": "object",
         "properties": {
@@ -13815,6 +13939,14 @@
           "totalDurationSeconds": {
             "type": "integer",
             "description": "Total buffer duration in seconds"
+          },
+          "recording": {
+            "description": "How the session records, which says which preview to use. Absent from\nservers that only record 'composite'.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReplayRecording"
+              }
+            ]
           },
           "hasActiveSession": {
             "type": "boolean",
@@ -13837,6 +13969,28 @@
         },
         "required": [
           "hasActiveSession"
+        ]
+      },
+      "ReplaySnapshotResponseDto": {
+        "type": "object",
+        "properties": {
+          "durationSeconds": {
+            "type": "number",
+            "description": "Length of the snapshot in seconds"
+          },
+          "snapshotId": {
+            "type": "string"
+          },
+          "bufferStartTime": {
+            "format": "date-time",
+            "type": "string",
+            "description": "Wall-clock time of the snapshot's first frame"
+          }
+        },
+        "required": [
+          "durationSeconds",
+          "snapshotId",
+          "bufferStartTime"
         ]
       },
       "CaptureReplayDestination": {
@@ -13886,10 +14040,26 @@
             "type": "string",
             "description": "Required if destination is 'dm'\nDirect message group ID to send clip to",
             "format": "uuid"
+          },
+          "snapshotId": {
+            "type": "string",
+            "description": "Passthrough recording only: the preview snapshot (replay/preview/snapshot)\nthe range is cut from. startSeconds/endSeconds are then seconds into that\nsnapshot. Without it the server takes a snapshot of the buffer itself.",
+            "format": "uuid"
           }
         },
         "required": [
           "destination"
+        ]
+      },
+      "CaptureReplayJobResponseDto": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
         ]
       },
       "CaptureReplayResponseDto": {
@@ -18335,6 +18505,61 @@
         "required": [
           "sessionId",
           "channelId"
+        ]
+      },
+      "ReplayClipReadyPayloadDto": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "clipId": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "durationSeconds": {
+            "type": "number"
+          },
+          "requestedDurationSeconds": {
+            "type": "number"
+          },
+          "sizeBytes": {
+            "type": "number"
+          },
+          "downloadUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "jobId",
+          "clipId",
+          "fileId",
+          "durationSeconds",
+          "requestedDurationSeconds",
+          "sizeBytes",
+          "downloadUrl"
+        ]
+      },
+      "ReplayClipFailedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "error"
         ]
       },
       "ChannelsReorderedPayloadDto": {

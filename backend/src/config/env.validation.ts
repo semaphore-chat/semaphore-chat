@@ -208,6 +208,16 @@ export class EnvironmentVariables {
   @IsString()
   REPLAY_ORPHAN_SWEEP_GRACE_HOURS?: string;
 
+  // Replay recording mode and clip encoder (livekit/replay-recording.config.ts,
+  // which also checks the numeric REPLAY_* settings when the services start)
+  @IsOptional()
+  @IsIn(['', 'composite', 'passthrough'])
+  REPLAY_RECORDING?: string;
+
+  @IsOptional()
+  @IsIn(['', 'libx264', 'h264_nvenc', 'h264_vaapi', 'h264_qsv'])
+  REPLAY_ENCODER?: string;
+
   // First-run setup (OnboardingService) ------------------------------------
   // REQUIRE_SETUP_TOKEN (default true): the setup token is printed in the
   // backend log and must be entered in the setup wizard; it is never returned

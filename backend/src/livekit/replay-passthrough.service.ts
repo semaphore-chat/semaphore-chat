@@ -1,0 +1,872 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectFlowProducer, InjectQueue } from '@nestjs/bullmq';
+import { FlowProducer, Job, Queue, QueueEvents } from 'bullmq';
+import {
+  DirectFileOutput,
+  EgressClient,
+  EgressInfo,
+  EgressStatus,
+} from 'livekit-server-sdk';
+import { randomUUID } from 'crypto';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import type { Redis } from 'ioredis';
+import { EgressSession, ReplayChunk } from '@prisma/client';
+import { DatabaseService } from '@/database/database.service';
+import { StorageService } from '@/storage/storage.service';
+import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { getErrorMessage } from '@/common/utils/error.utils';
+import {
+  REPLAY_CLIP_ENCODE_QUEUE,
+  REPLAY_CLIP_FINALIZE_QUEUE,
+  REPLAY_ROLLOVER_QUEUE,
+  replayRolloverJobId,
+} from '@/jobs/jobs.constants';
+import {
+  ReplayClipEncodeJobData,
+  ReplayClipFinalizeJobData,
+  ReplayRolloverJobData,
+} from '@/jobs/jobs.types';
+import { EGRESS_CLIENT } from './providers/egress-client.provider';
+import {
+  ReplayRecordingMode,
+  replayAvOffsetMs,
+  replayChunkSeconds,
+  replayRecordingMode,
+} from './replay-recording.config';
+import {
+  PlanAudio,
+  PlanChunk,
+  RecordingPlan,
+  buildRecordingPlan,
+  snapshotArgs,
+} from './replay-media';
+import { probeStartSeconds, probeVideo, runFfmpeg } from './ffmpeg-exec';
+
+/** The longest stretch a snapshot covers: the longest clip (10 minutes). */
+export const SNAPSHOT_MAX_SECONDS = 600;
+/** How long a snapshot (and the clips cut from it) may be used. */
+const SNAPSHOT_TTL_SECONDS = 3600;
+const EGRESS_WAIT_MS = 15_000;
+/**
+ * A video TrackEgress now and then never receives its first keyframe and
+ * stays "starting". A new egress (a new subscriber, a new keyframe request)
+ * nearly always records within a second, so the first chunk is retried.
+ */
+const FIRST_CHUNK_ATTEMPTS = 3;
+/** How long a new video chunk may take to record (a failed rollover is retried). */
+const START_WAIT_MS = 8_000;
+const LOCK_TTL_MS = 45_000;
+
+export interface ReplaySnapshot {
+  snapshotId: string;
+  userId: string;
+  sessionId: string;
+  /** Absolute path of the .webm */
+  path: string;
+  plan: RecordingPlan;
+  width: number;
+  height: number;
+}
+
+export interface ClipRange {
+  startSeconds: number;
+  endSeconds: number;
+}
+
+/**
+ * Passthrough replay recording (REPLAY_RECORDING=passthrough): the screen
+ * share is recorded as published, with TrackEgress (no transcode), and only
+ * the clips people make are encoded, by the replay worker.
+ *
+ * - Video: one TrackEgress .webm at a time. Every REPLAY_CHUNK_SECONDS a
+ *   rollover starts the next chunk, waits until it records, then stops the
+ *   previous one (neighbours overlap; each chunk starts on a keyframe because
+ *   a new subscriber gets one). The session's `egressId` always names the
+ *   current video chunk, so the composite code paths (stop, egress_ended,
+ *   reconcile, stale-session heal) keep working on it.
+ * - Audio: one TrackEgress .ogg for the whole share.
+ * - Preview: a snapshot, the buffer stream-copied into one WebM.
+ * - Clips: a BullMQ flow; the encode (child) runs in the worker, the finalize
+ *   (parent, ReplayClipFinalizeProcessor) in the API.
+ */
+@Injectable()
+export class ReplayPassthroughService implements OnModuleDestroy {
+  private readonly logger = new Logger(ReplayPassthroughService.name);
+  readonly recordingMode: ReplayRecordingMode;
+  private readonly avOffsetMs: number;
+  private readonly chunkSeconds: number;
+  private readonly egressOutputPath: string;
+  private queueEvents: QueueEvents | null = null;
+
+  constructor(
+    @Inject(EGRESS_CLIENT)
+    private readonly egressClient: EgressClient,
+    private readonly configService: ConfigService,
+    private readonly databaseService: DatabaseService,
+    private readonly storageService: StorageService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @InjectQueue(REPLAY_ROLLOVER_QUEUE)
+    private readonly rolloverQueue: Queue<ReplayRolloverJobData>,
+    @InjectQueue(REPLAY_CLIP_ENCODE_QUEUE)
+    private readonly encodeQueue: Queue<ReplayClipEncodeJobData>,
+    @InjectQueue(REPLAY_CLIP_FINALIZE_QUEUE)
+    private readonly finalizeQueue: Queue<ReplayClipFinalizeJobData>,
+    @InjectFlowProducer(REPLAY_CLIP_FINALIZE_QUEUE)
+    private readonly flowProducer: FlowProducer,
+  ) {
+    const env = {
+      REPLAY_RECORDING: this.configService.get<string>('REPLAY_RECORDING'),
+      REPLAY_AV_OFFSET_MS: this.configService.get<string>(
+        'REPLAY_AV_OFFSET_MS',
+      ),
+      REPLAY_CHUNK_SECONDS: this.configService.get<string>(
+        'REPLAY_CHUNK_SECONDS',
+      ),
+    };
+    this.recordingMode = replayRecordingMode(env);
+    this.avOffsetMs = replayAvOffsetMs(env);
+    this.chunkSeconds = replayChunkSeconds(env);
+    this.egressOutputPath =
+      this.configService.get<string>('REPLAY_EGRESS_OUTPUT_PATH') || '/out';
+    if (this.recordingMode === 'passthrough') {
+      this.logger.log(
+        `Replay recording: passthrough (chunks ${this.chunkSeconds}s, A/V offset ${this.avOffsetMs}ms)`,
+      );
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.queueEvents?.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recording
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Start recording a share: audio (if any) and the first video chunk. Creates
+   * the session row once the video records; on failure stops whatever started.
+   */
+  async start(params: {
+    userId: string;
+    channelId: string;
+    roomName: string;
+    videoTrackId: string;
+    audioTrackId?: string;
+  }): Promise<EgressSession> {
+    const { userId, channelId, roomName, videoTrackId, audioTrackId } = params;
+    const sessionId = randomUUID();
+    const started: string[] = [];
+    try {
+      let audio: EgressInfo | null = null;
+      if (audioTrackId) {
+        audio = await this.startTrack(
+          roomName,
+          sessionId,
+          'audio.ogg',
+          audioTrackId,
+        );
+        started.push(audio.egressId);
+      }
+      let video: EgressInfo | null = null;
+      let videoActive: EgressInfo | null = null;
+      let seq = 0;
+      for (; seq < FIRST_CHUNK_ATTEMPTS && !videoActive; seq++) {
+        video = await this.startTrack(
+          roomName,
+          sessionId,
+          chunkFilename(seq),
+          videoTrackId,
+        );
+        started.push(video.egressId);
+        videoActive = await this.waitForStatus(
+          video.egressId,
+          'active',
+          START_WAIT_MS,
+        );
+        if (!videoActive) {
+          this.logger.warn(
+            `Video egress ${video.egressId} did not start recording (attempt ${seq + 1} of ${FIRST_CHUNK_ATTEMPTS})`,
+          );
+          await this.stopEgressQuietly(video.egressId);
+        }
+      }
+      if (!video || !videoActive) throw new Error('video egress did not start');
+      const videoSeq = seq - 1;
+      const audioActive = audio
+        ? await this.waitForStatus(audio.egressId, 'active')
+        : null;
+      if (audio && !audioActive) {
+        this.logger.warn(
+          `Audio egress ${audio.egressId} did not start; recording video only`,
+        );
+      }
+
+      const session = await this.databaseService.egressSession.create({
+        data: {
+          egressId: video.egressId,
+          userId,
+          roomName,
+          channelId,
+          segmentPath: sessionId,
+          recording: 'passthrough',
+          status: 'active',
+          startedAt: new Date(),
+          chunks: {
+            create: [
+              {
+                kind: 'video',
+                seq: videoSeq,
+                egressId: video.egressId,
+                trackId: videoTrackId,
+                filename: chunkFilename(videoSeq),
+                status: 'active',
+                startedAtNs: videoActive.startedAt,
+              },
+              ...(audio && audioActive && audioTrackId
+                ? [
+                    {
+                      kind: 'audio',
+                      seq: 0,
+                      egressId: audio.egressId,
+                      trackId: audioTrackId,
+                      filename: 'audio.ogg',
+                      status: 'active',
+                      startedAtNs: audioActive.startedAt,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        },
+      });
+      await this.scheduleRollover(
+        session.id,
+        videoSeq,
+        this.chunkSeconds * 1000,
+      );
+      this.logger.log(
+        `Passthrough recording ${session.id} started: video ${video.egressId}${audio ? `, audio ${audio.egressId}` : ''}`,
+      );
+      return session;
+    } catch (error) {
+      for (const egressId of started) {
+        await this.stopEgressQuietly(egressId);
+      }
+      throw error;
+    }
+  }
+
+  /** Stop every egress of a session that may still record (best effort). */
+  async stopRecording(sessionId: string): Promise<void> {
+    const chunks = await this.databaseService.replayChunk.findMany({
+      where: { sessionId, status: { in: ['starting', 'active'] } },
+    });
+    for (const chunk of chunks) {
+      await this.stopEgressQuietly(chunk.egressId);
+    }
+    if (chunks.length > 0) {
+      await this.databaseService.replayChunk.updateMany({
+        where: { id: { in: chunks.map((c) => c.id) } },
+        data: { status: 'complete', endedAt: new Date() },
+      });
+    }
+  }
+
+  /** Whether an egress is one of the passthrough chunks (no longer the session's anchor). */
+  async isChunkEgress(egressId: string): Promise<boolean> {
+    const chunk = await this.databaseService.replayChunk.findUnique({
+      where: { egressId },
+      select: { id: true },
+    });
+    return chunk !== null;
+  }
+
+  /**
+   * True when a passthrough session's anchor egress has moved on since
+   * `session` was read: an ended egress seen then is a rolled-over chunk,
+   * not the end of the recording.
+   */
+  async anchorMoved(session: EgressSession): Promise<boolean> {
+    const current = await this.databaseService.egressSession.findUnique({
+      where: { id: session.id },
+      select: { egressId: true },
+    });
+    return current !== null && current.egressId !== session.egressId;
+  }
+
+  /**
+   * Roll the video over to a new chunk. `seq` is the chunk the caller expects
+   * to be current; `force` rolls whatever is current (a snapshot wants the
+   * newest frames in a finished file).
+   */
+  async rollover(
+    sessionId: string,
+    seq: number,
+    force = false,
+  ): Promise<'rolled' | 'failed' | 'stale' | 'busy' | 'ended'> {
+    const lock = await this.lock(sessionId);
+    if (!lock) return 'busy';
+    try {
+      const session = await this.databaseService.egressSession.findUnique({
+        where: { id: sessionId },
+      });
+      if (
+        !session ||
+        session.status !== 'active' ||
+        session.recording !== 'passthrough'
+      ) {
+        if (session) await this.stopRecording(session.id);
+        return 'ended';
+      }
+      const current = await this.databaseService.replayChunk.findFirst({
+        where: { sessionId, kind: 'video', status: 'active' },
+        orderBy: { seq: 'desc' },
+      });
+      if (!current) return 'ended';
+      if (!force && current.seq !== seq) return 'stale';
+
+      // After the highest seq used so far: failed attempts keep their rows
+      const last = await this.databaseService.replayChunk.findFirst({
+        where: { sessionId, kind: 'video' },
+        orderBy: { seq: 'desc' },
+        select: { seq: true },
+      });
+      const nextSeq = Math.max(current.seq, last?.seq ?? 0) + 1;
+      const filename = chunkFilename(nextSeq);
+      let next: EgressInfo;
+      try {
+        next = await this.startTrack(
+          session.roomName,
+          session.segmentPath,
+          filename,
+          current.trackId,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Rollover of ${sessionId}: next chunk did not start: ${getErrorMessage(error)}`,
+        );
+        return 'failed';
+      }
+      const row = await this.databaseService.replayChunk.create({
+        data: {
+          sessionId,
+          kind: 'video',
+          seq: nextSeq,
+          egressId: next.egressId,
+          trackId: current.trackId,
+          filename,
+          status: 'starting',
+        },
+      });
+      const active = await this.waitForStatus(
+        next.egressId,
+        'active',
+        START_WAIT_MS,
+      );
+      if (!active) {
+        await this.stopEgressQuietly(next.egressId);
+        await this.databaseService.replayChunk.update({
+          where: { id: row.id },
+          data: { status: 'failed', endedAt: new Date() },
+        });
+        this.logger.warn(
+          `Rollover of ${sessionId}: chunk ${nextSeq} never recorded; keeping chunk ${current.seq}`,
+        );
+        return 'failed';
+      }
+      await this.databaseService.replayChunk.update({
+        where: { id: row.id },
+        data: { status: 'active', startedAtNs: active.startedAt },
+      });
+      // Move the anchor before stopping the old chunk, so its egress_ended
+      // isn't taken for the end of the recording.
+      await this.databaseService.egressSession.update({
+        where: { id: sessionId },
+        data: { egressId: next.egressId },
+      });
+      await this.stopEgressQuietly(current.egressId);
+      await this.waitForStatus(current.egressId, 'ended');
+      await this.databaseService.replayChunk.update({
+        where: { id: current.id },
+        data: { status: 'complete', endedAt: new Date() },
+      });
+      return 'rolled';
+    } finally {
+      await this.unlock(sessionId, lock);
+    }
+  }
+
+  /** Queue the rollover step for chunk `seq` after `delayMs`. */
+  async scheduleRollover(
+    sessionId: string,
+    seq: number,
+    delayMs: number,
+  ): Promise<void> {
+    await this.rolloverQueue.add(
+      'rollover',
+      { sessionId, seq },
+      {
+        delay: delayMs,
+        jobId: replayRolloverJobId(sessionId, seq, Date.now()),
+      },
+    );
+  }
+
+  /** Run one scheduled rollover step and queue the next (rollover processor). */
+  async runScheduledRollover(data: ReplayRolloverJobData): Promise<void> {
+    const result = await this.rollover(data.sessionId, data.seq);
+    if (result === 'ended') return;
+    if (result === 'busy') {
+      await this.scheduleRollover(data.sessionId, data.seq, 5_000);
+      return;
+    }
+    const current = await this.databaseService.replayChunk.findFirst({
+      where: { sessionId: data.sessionId, kind: 'video', status: 'active' },
+      orderBy: { seq: 'desc' },
+      select: { seq: true },
+    });
+    if (!current) return;
+    // A failed start keeps the current chunk recording: try again sooner.
+    const delay = result === 'failed' ? 5_000 : this.chunkSeconds * 1000;
+    await this.scheduleRollover(data.sessionId, current.seq, delay);
+  }
+
+  /** Buffer length so far (session info): finished chunks plus the live one. */
+  async bufferedSeconds(sessionId: string): Promise<{
+    seconds: number;
+    chunks: number;
+    startedAt: Date | null;
+  }> {
+    const chunks = await this.databaseService.replayChunk.findMany({
+      where: {
+        sessionId,
+        kind: 'video',
+        status: { in: ['active', 'complete'] },
+      },
+      orderBy: { seq: 'asc' },
+    });
+    const present = await this.presentChunks(sessionId, chunks);
+    if (present.length === 0) return { seconds: 0, chunks: 0, startedAt: null };
+    const first = present[0].startedAtNs!;
+    const seconds = Math.max(
+      0,
+      (Date.now() - Number(first / 1_000_000n)) / 1000,
+    );
+    return {
+      seconds: Math.min(seconds, SNAPSHOT_MAX_SECONDS),
+      chunks: present.length,
+      startedAt: new Date(Number(first / 1_000_000n)),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snapshot (preview)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS) into one WebM: rolls
+   * the video over first so the newest frames are in a finished file.
+   */
+  async createSnapshot(
+    userId: string,
+    session: EgressSession,
+  ): Promise<ReplaySnapshot> {
+    const rolled = await this.rollover(session.id, -1, true);
+    if (rolled === 'busy') {
+      // A scheduled rollover holds the lock: it finishes the same chunk.
+      await this.waitForUnlock(session.id);
+    }
+
+    const chunks = await this.databaseService.replayChunk.findMany({
+      where: { sessionId: session.id, kind: 'video', status: 'complete' },
+      orderBy: { seq: 'asc' },
+    });
+    const present = await this.presentChunks(session.id, chunks);
+    const probed: (PlanChunk & { width: number; height: number })[] = [];
+    for (const chunk of present.slice(-Math.ceil(SNAPSHOT_MAX_SECONDS / 10))) {
+      const file = this.chunkPath(session, chunk.filename);
+      try {
+        const probe = await probeVideo(file);
+        if (probe.durationSeconds > 0) {
+          probed.push({
+            path: file,
+            startedAtNs: chunk.startedAtNs!,
+            durationSeconds: probe.durationSeconds,
+            startSeconds: probe.startSeconds,
+            width: probe.width,
+            height: probe.height,
+          });
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Skipping unreadable chunk ${file}: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+    if (probed.length === 0) {
+      throw new BadRequestException(
+        'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
+      );
+    }
+
+    const audioChunk = await this.databaseService.replayChunk.findFirst({
+      where: { sessionId: session.id, kind: 'audio' },
+    });
+    let audio: PlanAudio | null = null;
+    if (audioChunk?.startedAtNs != null) {
+      const audioPath = this.chunkPath(session, audioChunk.filename);
+      try {
+        audio = {
+          path: audioPath,
+          startedAtNs: audioChunk.startedAtNs,
+          startSeconds: await probeStartSeconds(audioPath),
+        };
+      } catch (error) {
+        this.logger.warn(
+          `Snapshot without audio: ${audioPath} unreadable: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+    const plan = buildRecordingPlan({
+      chunks: probed,
+      audio,
+      windowSeconds: SNAPSHOT_MAX_SECONDS,
+      avOffsetMs: this.avOffsetMs,
+    });
+
+    const snapshotId = randomUUID();
+    const dir = path.join(this.sessionDir(session), 'snapshots');
+    await this.storageService.ensureDirectory(dir);
+    await this.pruneSnapshots(dir);
+    const concatPath = path.join(dir, `${snapshotId}.ffconcat`);
+    const output = path.join(dir, `${snapshotId}.webm`);
+    await fs.writeFile(concatPath, plan.concat);
+    try {
+      await runFfmpeg(snapshotArgs(plan, concatPath, output), {
+        timeoutMs: 120_000,
+      });
+    } finally {
+      await fs.rm(concatPath, { force: true });
+    }
+
+    const snapshot: ReplaySnapshot = {
+      snapshotId,
+      userId,
+      sessionId: session.id,
+      path: output,
+      plan,
+      width: Math.max(...probed.map((c) => c.width)),
+      height: Math.max(...probed.map((c) => c.height)),
+    };
+    await this.redis.set(
+      snapshotKey(snapshotId),
+      JSON.stringify(snapshot),
+      'EX',
+      SNAPSHOT_TTL_SECONDS,
+    );
+    this.logger.log(
+      `Snapshot ${snapshotId} of ${session.id}: ${plan.durationSeconds.toFixed(1)}s from ${probed.length} chunks`,
+    );
+    return snapshot;
+  }
+
+  /** The caller's snapshot, or 404 (unknown, expired, someone else's). */
+  async getSnapshot(
+    userId: string,
+    snapshotId: string,
+  ): Promise<ReplaySnapshot> {
+    const raw = await this.redis.get(snapshotKey(snapshotId));
+    const snapshot = raw ? (JSON.parse(raw) as ReplaySnapshot) : null;
+    if (!snapshot || snapshot.userId !== userId) {
+      throw new NotFoundException(
+        'This replay preview has expired. Open the preview again.',
+      );
+    }
+    return snapshot;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Clips
+  // ---------------------------------------------------------------------------
+
+  /** 503 unless a replay worker is consuming clip encodes. */
+  async assertWorkerRunning(): Promise<void> {
+    let workers = 0;
+    try {
+      workers = await this.encodeQueue.getWorkersCount();
+    } catch (error) {
+      this.logger.warn(
+        `Could not count replay workers: ${getErrorMessage(error)}`,
+      );
+    }
+    if (workers === 0) {
+      throw new ServiceUnavailableException(
+        "Clips can't be made right now: the replay clip worker isn't running.",
+      );
+    }
+  }
+
+  /**
+   * The range a capture request asks for, in seconds of the snapshot:
+   * a custom range (clamped to the snapshot) or the last N minutes.
+   */
+  resolveRange(
+    snapshot: ReplaySnapshot,
+    request: {
+      startSeconds?: number;
+      endSeconds?: number;
+      durationMinutes?: number;
+    },
+  ): ClipRange {
+    const length = snapshot.plan.durationSeconds;
+    if (
+      request.startSeconds !== undefined &&
+      request.endSeconds !== undefined
+    ) {
+      if (request.startSeconds >= request.endSeconds) {
+        throw new BadRequestException('Start time must be before end time');
+      }
+      if (request.startSeconds >= length) {
+        throw new BadRequestException(
+          'That part of the replay is no longer available. Try a more recent time range.',
+        );
+      }
+      return {
+        startSeconds: request.startSeconds,
+        endSeconds: Math.min(request.endSeconds, length),
+      };
+    }
+    const wanted = (request.durationMinutes || 1) * 60;
+    return { startSeconds: Math.max(0, length - wanted), endSeconds: length };
+  }
+
+  /** Queue a clip: the encode in the worker, then the finalize in the API. Returns the job id. */
+  async enqueueClip(params: {
+    snapshot: ReplaySnapshot;
+    range: ClipRange;
+    finalize: ReplayClipFinalizeJobData;
+  }): Promise<string> {
+    const { snapshot, range, finalize } = params;
+    const jobId = randomUUID();
+    const dir = path.join(path.dirname(path.dirname(snapshot.path)), 'clips');
+    await this.storageService.ensureDirectory(dir);
+    const encode: ReplayClipEncodeJobData = {
+      source: {
+        concat: snapshot.plan.concat,
+        durationSeconds: snapshot.plan.durationSeconds,
+        startWallMs: snapshot.plan.startWallMs,
+        audioOffsetSeconds: snapshot.plan.audioOffsetSeconds,
+        audioPath: snapshot.plan.audioPath,
+        width: snapshot.width,
+        height: snapshot.height,
+      },
+      startSeconds: range.startSeconds,
+      endSeconds: range.endSeconds,
+      outputPath: path.join(dir, `${jobId}.mp4`),
+    };
+    await this.flowProducer.add({
+      name: 'finalize',
+      queueName: REPLAY_CLIP_FINALIZE_QUEUE,
+      data: finalize,
+      opts: {
+        jobId,
+        attempts: 1,
+        removeOnComplete: { age: 3600 },
+        removeOnFail: { age: 86400 },
+      },
+      children: [
+        {
+          name: 'encode',
+          queueName: REPLAY_CLIP_ENCODE_QUEUE,
+          data: encode,
+          opts: {
+            attempts: 2,
+            backoff: { type: 'fixed', delay: 2000 },
+            removeOnComplete: { age: 3600 },
+            removeOnFail: { age: 86400 },
+            // A failed encode still runs the finalize, which reports it.
+            ignoreDependencyOnFailure: true,
+          },
+        },
+      ],
+    });
+    await this.redis.expire(
+      snapshotKey(snapshot.snapshotId),
+      SNAPSHOT_TTL_SECONDS,
+    );
+    return jobId;
+  }
+
+  /** Wait for a queued clip's finalize; resolves with its return value. */
+  async waitForClip<T>(jobId: string, timeoutMs: number): Promise<T> {
+    this.queueEvents ??= new QueueEvents(REPLAY_CLIP_FINALIZE_QUEUE, {
+      connection: this.finalizeQueue.opts.connection,
+      prefix: this.finalizeQueue.opts.prefix,
+    });
+    await this.queueEvents.waitUntilReady();
+    const job = await Job.fromId(this.finalizeQueue, jobId);
+    if (!job) throw new Error(`clip job ${jobId} not found`);
+    return (await job.waitUntilFinished(this.queueEvents, timeoutMs)) as T;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Remove the session's earlier snapshot files: one share has one preview
+   * open at a time, and a clip needs only the snapshot's record, not its file.
+   */
+  private async pruneSnapshots(dir: string): Promise<void> {
+    const names = await fs.readdir(dir).catch(() => [] as string[]);
+    await Promise.all(
+      names.map((name) => fs.rm(path.join(dir, name), { force: true })),
+    );
+  }
+
+  private sessionDir(session: EgressSession): string {
+    return this.storageService.resolveSegmentPath(session.segmentPath);
+  }
+
+  private chunkPath(session: EgressSession, filename: string): string {
+    return path.join(this.sessionDir(session), filename);
+  }
+
+  /** Chunks that have a start time and whose file still exists (cleanup removes old ones). */
+  private async presentChunks(
+    sessionId: string,
+    chunks: ReplayChunk[],
+  ): Promise<ReplayChunk[]> {
+    if (chunks.length === 0) return [];
+    const session = await this.databaseService.egressSession.findUnique({
+      where: { id: sessionId },
+    });
+    if (!session) return [];
+    const present: ReplayChunk[] = [];
+    for (const chunk of chunks) {
+      if (chunk.startedAtNs === null) continue;
+      try {
+        await fs.access(this.chunkPath(session, chunk.filename));
+        present.push(chunk);
+      } catch {
+        // Removed by the segment cleanup: older than the buffer
+      }
+    }
+    return present;
+  }
+
+  private async startTrack(
+    roomName: string,
+    segmentPath: string,
+    filename: string,
+    trackId: string,
+  ): Promise<EgressInfo> {
+    return this.egressClient.startTrackEgress(
+      roomName,
+      new DirectFileOutput({
+        filepath: `${this.egressOutputPath}/${segmentPath}/${filename}`,
+      }),
+      trackId,
+    );
+  }
+
+  /** Poll an egress until it records ('active') or is over ('ended'); null on failure or timeout. */
+  private async waitForStatus(
+    egressId: string,
+    want: 'active' | 'ended',
+    timeoutMs = EGRESS_WAIT_MS,
+  ): Promise<EgressInfo | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const [info] = await this.egressClient.listEgress({ egressId });
+        if (info) {
+          const failed =
+            info.status === EgressStatus.EGRESS_FAILED ||
+            info.status === EgressStatus.EGRESS_ABORTED;
+          if (want === 'active') {
+            if (info.status === EgressStatus.EGRESS_ACTIVE) return info;
+            if (failed || info.status === EgressStatus.EGRESS_COMPLETE) {
+              return null;
+            }
+          } else if (
+            failed ||
+            info.status === EgressStatus.EGRESS_COMPLETE ||
+            info.status === EgressStatus.EGRESS_LIMIT_REACHED
+          ) {
+            return info;
+          }
+        }
+      } catch (error) {
+        this.logger.debug(
+          `listEgress ${egressId} failed: ${getErrorMessage(error)}`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return null;
+  }
+
+  private async stopEgressQuietly(egressId: string): Promise<void> {
+    try {
+      await this.egressClient.stopEgress(egressId);
+    } catch (error) {
+      this.logger.debug(`stopEgress ${egressId}: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async lock(sessionId: string): Promise<string | null> {
+    const token = randomUUID();
+    const ok = await this.redis.set(
+      lockKey(sessionId),
+      token,
+      'PX',
+      LOCK_TTL_MS,
+      'NX',
+    );
+    return ok === 'OK' ? token : null;
+  }
+
+  private async unlock(sessionId: string, token: string): Promise<void> {
+    // Delete only our own lock (it may have expired and been taken)
+    await this.redis.eval(
+      "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+      1,
+      lockKey(sessionId),
+      token,
+    );
+  }
+
+  private async waitForUnlock(sessionId: string): Promise<void> {
+    const deadline = Date.now() + LOCK_TTL_MS;
+    while (
+      Date.now() < deadline &&
+      (await this.redis.exists(lockKey(sessionId)))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
+export function chunkFilename(seq: number): string {
+  return `v-${String(seq).padStart(6, '0')}.webm`;
+}
+
+function snapshotKey(snapshotId: string): string {
+  return `replay:snapshot:${snapshotId}`;
+}
+
+function lockKey(sessionId: string): string {
+  return `replay:rollover-lock:${sessionId}`;
+}

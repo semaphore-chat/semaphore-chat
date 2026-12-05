@@ -109,6 +109,21 @@ Configuration for the replay buffer / screen recording feature. Requires LiveKit
 | `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES` | How long to keep replay segments before cleanup | `20` |
 | `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed webhooks, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
+| `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them (no live encode) and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
+| `REPLAY_AV_OFFSET_MS` | `passthrough`: moves the video against the audio when a clip is made (separate egress files start their timelines about 50 ms apart) | `-50` |
+| `REPLAY_CHUNK_SECONDS` | `passthrough`: the video is recorded in files of this length (10-300). Each new file starts on a keyframe | `30` |
+
+#### Replay worker (`REPLAY_RECORDING=passthrough`)
+
+With `passthrough`, clips are encoded by a separate process that runs the backend image with `node dist/src/worker.js` (set `SKIP_PRISMA_MIGRATE=true`). It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. Give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-40 s on 4 cores with the default x264 settings. Without a running worker, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`.
+
+| Variable | Description | Default |
+|----------|------------|---------|
+| `REPLAY_ENCODER` | Clip encoder: `libx264` (CPU), or a hardware encoder: `h264_nvenc`, `h264_vaapi`, `h264_qsv`. The worker exits at start if its ffmpeg lacks it | `libx264` |
+| `REPLAY_ENCODER_DEVICE` | Render node for `h264_vaapi` / `h264_qsv` | `/dev/dri/renderD128` |
+| `REPLAY_X264_PRESET` | x264 preset | `faster` |
+| `REPLAY_X264_CRF` | x264 constant quality (lower is better) | `18` |
+| `REPLAY_CLIP_WORKER_CONCURRENCY` | Clips one worker encodes at once | `1` |
 
 ### Reverse proxy
 

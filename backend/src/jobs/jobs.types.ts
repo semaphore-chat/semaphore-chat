@@ -42,3 +42,50 @@ export interface TimeoutExpiryJobData {
    */
   moderatorId?: string;
 }
+
+/** Payload for the `replay-rollover` queue: roll session's video over from chunk `seq`. */
+export interface ReplayRolloverJobData {
+  sessionId: string;
+  seq: number;
+}
+
+/**
+ * What a passthrough clip is cut from: the recording plan (see
+ * livekit/replay-media.ts) as plain JSON, written to disk by the worker.
+ */
+export interface ReplayClipSource {
+  concat: string;
+  durationSeconds: number;
+  startWallMs: number;
+  audioOffsetSeconds: number | null;
+  audioPath: string | null;
+  width: number;
+  height: number;
+}
+
+/** Payload for the `replay-clip-encode` queue (replay worker). */
+export interface ReplayClipEncodeJobData {
+  source: ReplayClipSource;
+  startSeconds: number;
+  endSeconds: number;
+  /** Absolute path the worker writes the MP4 to (on the replay volume) */
+  outputPath: string;
+}
+
+/** Result of a `replay-clip-encode` job. */
+export interface ReplayClipEncodeResult {
+  outputPath: string;
+}
+
+/** Payload for the `replay-clip-finalize` queue (API), the encode's parent. */
+export interface ReplayClipFinalizeJobData {
+  userId: string;
+  sessionId: string;
+  channelId: string;
+  /** 'library' | 'dm' | 'channel' as in CaptureReplayDto, or 'download' for replay/stream */
+  destination: 'library' | 'dm' | 'channel' | 'download';
+  targetChannelId?: string;
+  targetDirectMessageGroupId?: string;
+  requestedDurationSeconds: number;
+  estimatedDurationSeconds: number;
+}

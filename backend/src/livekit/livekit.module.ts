@@ -22,6 +22,9 @@ import { UserModule } from '@/user/user.module';
 import { RolesModule } from '@/roles/roles.module';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
+import { ReplayPassthroughService } from './replay-passthrough.service';
+import { ReplayRolloverProcessor } from './replay-rollover.processor';
+import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
 
 @Module({
   imports: [
@@ -53,6 +56,9 @@ import { MediaDimensionsService } from '@/file/media-dimensions.service';
     EgressClientProvider,
     ThumbnailService,
     MediaDimensionsService,
+    ReplayPassthroughService,
+    ReplayRolloverProcessor,
+    ReplayClipFinalizeProcessor,
   ],
   exports: [
     LivekitCoreModule,

@@ -6,6 +6,24 @@
 export const MESSAGE_FANOUT_QUEUE = 'message-fanout';
 export const LINK_PREVIEWS_QUEUE = 'link-previews';
 export const TIMEOUT_EXPIRY_QUEUE = 'timeout-expiry';
+/** Passthrough replay: delayed job per session that rolls the video over to a new chunk (API). */
+export const REPLAY_ROLLOVER_QUEUE = 'replay-rollover';
+/** Passthrough replay: clip encodes, consumed only by the replay worker process. */
+export const REPLAY_CLIP_ENCODE_QUEUE = 'replay-clip-encode';
+/** Passthrough replay: parent of each encode, turns the encoded file into a clip (API). */
+export const REPLAY_CLIP_FINALIZE_QUEUE = 'replay-clip-finalize';
+
+/**
+ * Id of a rollover step. Unique per schedule: the step re-checks the session's
+ * current chunk under a lock, so a duplicate step is a no-op.
+ */
+export function replayRolloverJobId(
+  sessionId: string,
+  seq: number,
+  at: number,
+): string {
+  return `replay-rollover-${sessionId}-${seq}-${at}`;
+}
 
 /**
  * Deterministic id of the delayed job that ends a community timeout, one per

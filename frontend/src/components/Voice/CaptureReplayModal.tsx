@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -24,9 +24,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   channelsControllerFindAllForCommunityOptions,
   livekitControllerCaptureReplayMutation,
+  livekitControllerCaptureReplayAsyncMutation,
+  livekitControllerGetSessionInfoOptions,
   directMessagesControllerFindUserDmGroupsOptions,
 } from '../../api-client/@tanstack/react-query.gen';
 import { invalidateClipQueries } from '../../utils/queryInvalidation';
+import { ServerEvents } from '@semaphore-chat/shared';
+import { useServerEvent } from '../../socket-hub/useServerEvent';
 
 import { useParams } from 'react-router-dom';
 import { getApiUrl } from '../../config/env';
@@ -71,11 +75,35 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [useCustomTrim, setUseCustomTrim] = useState(false);
   const [customRange, setCustomRange] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
+  // Passthrough recording: the preview snapshot the custom range refers to
+  const [trimSnapshotId, setTrimSnapshotId] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
-  const { mutateAsync: captureReplay, isPending: isLoading } = useMutation({
+  const { mutateAsync: captureReplay, isPending: isCaptureLoading } = useMutation({
     ...livekitControllerCaptureReplayMutation(),
     onSuccess: () => invalidateClipQueries(queryClient),
+  });
+  // Passthrough recording: clips are encoded in the background; the result
+  // arrives as replayClipReady / replayClipFailed.
+  const { mutateAsync: captureReplayAsync, isPending: isQueueing } = useMutation({
+    ...livekitControllerCaptureReplayAsyncMutation(),
+  });
+  const isLoading = isCaptureLoading || isQueueing;
+  const { data: sessionInfo } = useQuery({
+    ...livekitControllerGetSessionInfoOptions(),
+    enabled: open,
+  });
+  const isPassthrough = sessionInfo?.recording === 'passthrough';
+  const pendingClipJobs = useRef(new Set<string>());
+
+  useServerEvent(ServerEvents.REPLAY_CLIP_READY, (payload) => {
+    if (!pendingClipJobs.current.delete(payload.jobId)) return;
+    invalidateClipQueries(queryClient);
+    showNotification('Recording saved', 'success');
+  });
+  useServerEvent(ServerEvents.REPLAY_CLIP_FAILED, (payload) => {
+    if (!pendingClipJobs.current.delete(payload.jobId)) return;
+    showNotification(payload.error || 'Failed to capture replay', 'error');
   });
 
   const handleCustomRangeChange = useCallback((start: number, end: number) => {
@@ -92,6 +120,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
       setSelectedDmGroupId('');
       setUseCustomTrim(false);
       setCustomRange({ start: 0, end: 60 });
+      setTrimSnapshotId(null);
     }
   }, [open]);
 
@@ -193,6 +222,19 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
             ...(destination === 'dm' && { targetDirectMessageGroupId: selectedDmGroupId }),
           };
 
+      if (isPassthrough) {
+        const { jobId } = await captureReplayAsync({
+          body: {
+            ...captureRequest,
+            ...(useCustomTrim && trimSnapshotId && { snapshotId: trimSnapshotId }),
+          },
+        });
+        pendingClipJobs.current.add(jobId);
+        showNotification("Making your clip. We'll let you know when it's saved.", 'info');
+        onClose();
+        return;
+      }
+
       await captureReplay({ body: captureRequest });
 
       showNotification('Recording saved', 'success');
@@ -285,7 +327,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
 
             <Collapse in={useCustomTrim} unmountOnExit>
               <Suspense fallback={<CircularProgress size={24} />}>
-                <TrimPreview onRangeChange={handleCustomRangeChange} />
+                <TrimPreview onRangeChange={handleCustomRangeChange} onSnapshotChange={setTrimSnapshotId} />
               </Suspense>
             </Collapse>
           </Box>

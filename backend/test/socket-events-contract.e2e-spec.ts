@@ -973,6 +973,9 @@ describe('Socket event contract (e2e)', () => {
         ServerEvents.REPLAY_BUFFER_STOPPED,
         ServerEvents.REPLAY_BUFFER_FAILED,
         ServerEvents.EGRESS_SEGMENTS_READY,
+        // Need the replay worker and an egress recording
+        ServerEvents.REPLAY_CLIP_READY,
+        ServerEvents.REPLAY_CLIP_FAILED,
       ]);
       const received = new Set(events.map((e) => e.event));
       const missing = declaredServerEvents().filter(
