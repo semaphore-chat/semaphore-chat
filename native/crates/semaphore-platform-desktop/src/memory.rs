@@ -1,7 +1,7 @@
 //! Kernel memory settings for the app process.
 
 /// Turns transparent huge pages off for this process (`PR_SET_THP_DISABLE`), before it maps
-/// anything big. Many distributions (CachyOS, Arch with some kernels) set THP to `always`: every
+/// anything big. Some distributions set THP to `always`: every
 /// 2 MiB-aligned stretch of anonymous memory the app touches can then be backed by a whole huge
 /// page, and khugepaged folds sparse stretches into them. A 0.1.0 app that had been in a call had
 /// 190 MB of its 266 MB resident in huge pages. The app gains nothing from them: its hot data is
