@@ -510,7 +510,8 @@ impl RenderOnce for Avatar {
         };
         let file = self.file.as_ref().and_then(|file_id| {
             let images = cx.try_global::<AvatarImages>()?;
-            Some(((images.resolve)(file_id)?, images.cache.clone()))
+            let resource = crate::messages::SizeHint::AVATAR.apply((images.resolve)(file_id)?);
+            Some((resource, images.cache.clone()))
         });
         let picture = match (self.image, file) {
             (Some(source), _) => Some(img(source)),

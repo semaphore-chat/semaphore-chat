@@ -48,8 +48,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Encoded bytes kept, across every kind of file.
-pub const STORE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+/// Encoded bytes kept, across every kind of file. Pictures are drawn from the decoded caches, which
+/// now hold them at about their drawn size, so the store mostly serves a decode once and the
+/// viewer; still twice [`MAX_IMAGE_BYTES`], so the largest image fits beside another.
+pub const STORE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
+const _: () = assert!(
+    STORE_BUDGET_BYTES >= 2 * MAX_IMAGE_BYTES,
+    "the largest image must fit beside another"
+);
 /// An image file bigger than this isn't decoded at all.
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// Pixels in one frame of a still image, past which it isn't decoded: 64 megapixels is about

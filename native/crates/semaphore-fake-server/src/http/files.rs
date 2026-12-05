@@ -35,8 +35,12 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
     })
 }
 
-fn image_response(id: &str, variant: &str) -> Response {
-    let bytes = png::png_for(&format!("{variant}:{id}"));
+fn image_response(id: &str, variant: &str, large: Option<u32>) -> Response {
+    let key = format!("{variant}:{id}");
+    let bytes = match large {
+        Some(side) => png::large_png_for(&key, side),
+        None => png::png_for(&key),
+    };
     let mut response = Response::new(axum::body::Body::from(bytes));
     response
         .headers_mut()
@@ -55,7 +59,12 @@ fn stored_or_image(inner: &Inner, id: &str, variant: &str) -> Response {
             }
             response
         }
-        None => image_response(id, variant),
+        None => {
+            let large = lock(&inner.faults)
+                .large_images
+                .filter(|_| variant == "file");
+            image_response(id, variant, large)
+        }
     }
 }
 
@@ -274,7 +283,7 @@ async fn get_file_thumbnail(
     };
     if !stored {
         // Every id the fake never stored gets the generated image the file route stands in with.
-        return image_response(&id, "thumbnail");
+        return image_response(&id, "thumbnail", None);
     }
     let Some(thumbnail) = thumbnail else {
         return inner.error(
@@ -357,7 +366,7 @@ async fn fixture_image(Path(name): Path<String>) -> Response {
             .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/gif"));
         return response;
     }
-    image_response(&name, "fixture")
+    image_response(&name, "fixture", None)
 }
 
 /// `POST /api/file-upload`: keeps the file and answers with its record. The id is a UUID, as the

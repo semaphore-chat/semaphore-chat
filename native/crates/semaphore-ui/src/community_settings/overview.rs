@@ -13,6 +13,7 @@ use super::rules::{
 use crate::kit::{
     Alert, Button, ButtonSize, Dialog, Severity, TextField, Variant, spacing, text, text_state,
 };
+use crate::messages::SizeHint;
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -446,7 +447,7 @@ impl OverviewTab {
         let banner_preview = self.banner.as_ref().and_then(|p| p.preview.clone());
         let banner_img = banner_preview
             .map(img)
-            .or_else(|| stored_image(self.stored(CommunityImage::Banner), cx));
+            .or_else(|| stored_image(self.stored(CommunityImage::Banner), SizeHint::BANNER, cx));
         let has_banner = banner_img.is_some();
         let banner = div()
             .id("community-banner")
@@ -495,7 +496,7 @@ impl OverviewTab {
         let avatar_preview = self.avatar.as_ref().and_then(|p| p.preview.clone());
         let avatar_img = avatar_preview
             .map(img)
-            .or_else(|| stored_image(self.stored(CommunityImage::Avatar), cx));
+            .or_else(|| stored_image(self.stored(CommunityImage::Avatar), SizeHint::AVATAR, cx));
         let avatar = div()
             .id("community-avatar")
             .size(px(88.))

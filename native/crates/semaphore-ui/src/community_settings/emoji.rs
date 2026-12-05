@@ -12,6 +12,7 @@ use super::rules::{
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{Button, ButtonSize, TextField, Variant, spacing, text, text_state};
+use crate::messages::SizeHint;
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::component::input::InputState;
@@ -261,7 +262,7 @@ impl EmojiTab {
                     .emojis
                     .iter()
                     .map(|emoji| {
-                        let picture = stored_image(Some(&emoji.file_id), cx)
+                        let picture = stored_image(Some(&emoji.file_id), SizeHint::EMOJI, cx)
                             .map(|image| {
                                 image
                                     .size(px(AVATAR_SM))

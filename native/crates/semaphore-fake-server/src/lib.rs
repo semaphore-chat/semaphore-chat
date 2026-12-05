@@ -87,6 +87,10 @@ pub(crate) struct Faults {
     /// `legacy_appearance`: appearance settings answer as a server before v0.11.0, without
     /// `loadRemoteContent`, and an update drops it.
     pub legacy_appearance: bool,
+    /// `large_images`: the generated image of every full file (not thumbnails, not uploads) is
+    /// this many pixels square, as originals users upload are: avatars and attachments without a
+    /// thumbnail at a size nothing draws them at.
+    pub large_images: Option<u32>,
     pub fail_next_send: Option<SendFault>,
     pub fail_routes: HashMap<String, RouteFault>,
     /// How long a named operation's handler waits after its request arrives.

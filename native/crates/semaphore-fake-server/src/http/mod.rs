@@ -682,6 +682,11 @@ async fn control(
             lock(&inner.faults).legacy_appearance =
                 request.get("on").and_then(Value::as_bool).unwrap_or(true);
         }
+        // Full files as large originals: `{"side": 2000}`, or `{"side": 0}` for the usual sizes.
+        "large_images" => {
+            let side = request.get("side").and_then(Value::as_u64).unwrap_or(2000);
+            lock(&inner.faults).large_images = (side > 0).then(|| side.min(4096) as u32);
+        }
         "drop_acks" => {
             lock(&inner.faults).drop_acks =
                 request.get("drop").and_then(Value::as_bool).unwrap_or(true);

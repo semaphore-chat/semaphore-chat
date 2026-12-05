@@ -22,6 +22,32 @@ fn hash(id: &str) -> u32 {
     value
 }
 
+/// A `side` pixels square RGBA PNG whose pixels derive only from `id`, in 16 px blocks so it stays
+/// small encoded (a 2000 px one is well under the client's 16 MiB cap): a large original.
+pub fn large_png_for(id: &str, side: u32) -> Vec<u8> {
+    const BLOCK: u32 = 16;
+    let seed = hash(id);
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let mixed = seed
+                .wrapping_add((x / BLOCK).wrapping_mul(0x9e37_79b9))
+                .wrapping_add((y / BLOCK).wrapping_mul(0x85eb_ca6b));
+            pixels.extend_from_slice(&[
+                (mixed & 0xff) as u8,
+                ((mixed >> 8) & 0xff) as u8,
+                ((mixed >> 16) & 0xff) as u8,
+                0xff,
+            ]);
+        }
+    }
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(&pixels, side, side, ExtendedColorType::Rgba8)
+        .expect("writing an RGBA image into memory cannot fail");
+    out
+}
+
 /// An RGBA PNG whose pixels derive only from `id`: 256 pixels square for avatars and emoji, 640
 /// for everything else.
 pub fn png_for(id: &str) -> Vec<u8> {
