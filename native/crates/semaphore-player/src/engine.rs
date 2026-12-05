@@ -9,7 +9,11 @@
 //!   stream runs ahead of the other in the file.
 //! - **Clock.** Audio is the master: samples the device has taken since the last seek or
 //!   resume, less its reported delay. Video waits for it, shows, or drops a frame more than one
-//!   frame late. Video with no audio runs on the wall clock.
+//!   frame late. Video with no audio runs on the wall clock. Audio that starts later than the
+//!   clock expects (a track that begins after the video, or a hole in it) is preceded by as much
+//!   silence, up to [`MAX_SILENCE`]; and when the video queue is full (so nothing more is
+//!   decoded) while no audio is left, silence runs the clock to the next frame. Without either
+//!   the clock would stop short of the next video frame and the player would buffer forever.
 //! - **Seek.** Each seek has a generation. The decoder goes to the keyframe before the target
 //!   and frames before it are dropped; the ring is flushed by the audio callback, which
 //!   acknowledges the generation, and nothing new is queued until it has. The first frame at the
@@ -108,6 +112,11 @@ const VIDEO_TARGET: usize = 3;
 const VIDEO_CAP: usize = 8;
 const POSITION_EVERY: Duration = Duration::from_millis(250);
 const DEFAULT_FRAME: Duration = Duration::from_millis(40);
+/// Audio this much later than expected gets silence before it; less is jitter (an AAC frame is
+/// about 21 to 23 ms).
+const AUDIO_GAP: Duration = Duration::from_millis(50);
+/// The most silence one gap gets (60 s of 48 kHz stereo is 11 MB).
+const MAX_SILENCE: Duration = Duration::from_secs(60);
 /// How long a pause waits for the output to confirm it is silent. A device chunk is 10 to 20 ms;
 /// 500 ms leaves room for a descheduled audio thread on a loaded machine. Past it the pause is
 /// reported anyway (a device that never calls back gets no sample out either).
@@ -419,6 +428,9 @@ struct Engine {
     frame_duration: Duration,
     frame_measured: bool,
     last_video_pts: Option<Duration>,
+    /// Where the audio queued so far ends on the media's timeline: the next audio frame is
+    /// expected there (at `base` when nothing is queued since the last seek).
+    audio_next: Option<Duration>,
     base: Duration,
     wall: WallClock,
     playing: bool,
@@ -483,6 +495,7 @@ impl Engine {
             frame_duration: DEFAULT_FRAME,
             frame_measured: false,
             last_video_pts: None,
+            audio_next: None,
             base: initial,
             wall: WallClock::new(initial),
             playing: false,
@@ -674,6 +687,7 @@ impl Engine {
         }
         self.eof = false;
         self.last_video_pts = None;
+        self.audio_next = None;
         self.seek = Some(SeekPending {
             target: position,
             generation,
@@ -790,6 +804,7 @@ impl Engine {
                 return;
             }
         }
+        self.fill_blocked_audio();
         self.push_audio();
         self.watch_supply();
         if self.playing {
@@ -897,7 +912,31 @@ impl Engine {
             start = skip.min(samples.len() / channels);
         }
         let out = self.channels;
-        let mut picked = Vec::with_capacity((samples.len() / channels - start) * out);
+        // Where this frame's first kept sample belongs; before a seek's target is the target.
+        let first = at.map(|at| match &self.seek {
+            Some(seek) if at < seek.target => seek.target,
+            _ => at,
+        });
+        let expected = self.audio_next.unwrap_or(self.base);
+        if let Some(first) = first
+            && first > expected + AUDIO_GAP
+        {
+            let gap = first - expected;
+            if gap > MAX_SILENCE {
+                log::warn!("player: a {gap:?} gap in the audio; filling {MAX_SILENCE:?} of it");
+            }
+            // What the resampler still holds plays before the gap, and the next frame starts a
+            // fresh one.
+            self.finish_audio();
+            self.resampler = None;
+            let silence = Self::frames_for(gap.min(MAX_SILENCE)) * out;
+            self.pending.extend(std::iter::repeat_n(0, silence));
+        }
+        let kept = samples.len() / channels - start;
+        self.audio_next = Some(
+            first.unwrap_or(expected) + Duration::from_secs_f64(kept as f64 / f64::from(rate)),
+        );
+        let mut picked = Vec::with_capacity(kept * out);
         for frame in samples.chunks_exact(channels).skip(start) {
             if out == 1 {
                 picked.push(frame.iter().sum::<f32>() / channels as f32);
@@ -924,6 +963,36 @@ impl Engine {
             let target = self.seek.as_ref().map_or(Duration::ZERO, |s| s.target);
             self.land(target);
         }
+    }
+
+    /// Playing, the video queue full (so nothing more is decoded) and no audio left to play: the
+    /// audio isn't there, as in a track that starts after the video. The clock is the audio's,
+    /// so it would stop short of the next frame for good; silence up to a frame past that frame
+    /// keeps it running (repeated, a frame at a time, while the gap lasts).
+    fn fill_blocked_audio(&mut self) {
+        if !self.playing
+            || self.eof
+            || self.audio.is_none()
+            || self.output.is_none()
+            || !self.flushed()
+            || self.queue.len() < VIDEO_CAP
+            || self.audio_queued() > 0
+        {
+            return;
+        }
+        let Some(front) = self.queue.front().and_then(|f| pts(f.pts_us)) else {
+            return;
+        };
+        let expected = self.audio_next.unwrap_or(self.base);
+        let fill = (front.saturating_sub(expected) + self.frame_duration).min(MAX_SILENCE);
+        // What the resampler still holds plays first; the next audio starts a fresh one.
+        self.finish_audio();
+        self.resampler = None;
+        self.pending.extend(std::iter::repeat_n(
+            0,
+            Self::frames_for(fill) * self.channels,
+        ));
+        self.audio_next = Some(expected + fill);
     }
 
     fn finish_audio(&mut self) {

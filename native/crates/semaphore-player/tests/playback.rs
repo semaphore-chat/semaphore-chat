@@ -282,6 +282,52 @@ fn h264_and_aac_play_through_the_real_pipeline() {
     plays_to_the_end("h264-aac.mp4");
 }
 
+/// A replay clip's timeline starts at 1.66 s: counted from zero, it plays (it used to buffer
+/// forever, the clock waiting at 0.3 s for a frame due at 1.66 s).
+#[cfg(feature = "aac")]
+#[test]
+fn a_file_whose_timeline_starts_late_plays_through_the_real_pipeline() {
+    plays_to_the_end("h264-aac-late-start.mp4");
+}
+
+/// Audio starting a second after the video gets silence before it, so the clock runs from zero
+/// (it used to stop at the first frame) and the sound is heard where it belongs.
+#[cfg(feature = "aac")]
+#[test]
+fn audio_that_starts_late_plays_after_silence_through_the_real_pipeline() {
+    let file = "h264-aac-audio-late.mp4";
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open(file, Some(surface.clone()));
+    until(&rx, "paused with the poster", state(PlaybackState::Paused));
+    player.play();
+    let events = until(&rx, "the end", state(PlaybackState::Ended));
+    let end = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(*p),
+            _ => None,
+        })
+        .next_back()
+        .expect("positions");
+    assert!(end >= Duration::from_millis(1800), "ended at {end:?}");
+    let uploads = surface.count();
+    assert!((19..=21).contains(&uploads), "{uploads} uploads");
+    assert_colour(file, surface.last(), BLUE);
+
+    // Silence for the first second (less the encoder's 21 ms of priming), then the tone.
+    let all = rig.speaker.lock().unwrap().clone();
+    let first = all.iter().position(|s| *s != 0).expect("a sound") as f64 / 48_000.0;
+    assert!(
+        (0.95..=1.05).contains(&first),
+        "the sound starts at {first} s"
+    );
+    let heard = rig.heard();
+    let seconds = heard.len() as f64 / 48_000.0;
+    assert!((seconds - 1.0).abs() <= 0.1, "heard {seconds} s");
+    drop(player);
+}
+
 #[test]
 fn audio_only_plays_without_a_surface_and_resamples_to_48k() {
     let rig = Rig::new();

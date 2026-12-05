@@ -198,6 +198,14 @@ crate isn't linked at all. Bytes, MB = 10^6:
   even when paused. The first frame shows as the poster on open. Dropping a `Player` cancels
   its reads, stops its thread and removes its surface. The output device stays open while
   paused.
+- **Timelines that don't start at zero**: a file is timed from its first timestamp (FFmpeg's
+  `start_time`, the earliest of any stream, when it is after zero): frames come out and seeks go
+  in relative to it. The backend's replay clips, cut by stream copy, start at about 1.66 s; timed
+  from zero by the clock but from 1.66 s by the frames, the player buffered forever. Audio that
+  starts later than the clock expects (a track that begins after the video, or a hole in it) gets
+  silence before it, and when the video queue is full with no audio left, silence runs the clock
+  to the next frame, so it never waits on audio that is not there. Fixtures
+  `h264-aac-late-start.mp4` and `h264-aac-audio-late.mp4`.
 - **Corrupt data**: a packet a decoder rejects is skipped and counted (64 in a row is an error);
   an empty packet is ignored (dav1d refuses them).
 - **FFmpeg logging is left alone**: `av_log_set_callback` and `av_log_set_level` are one

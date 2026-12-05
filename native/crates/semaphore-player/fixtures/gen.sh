@@ -57,6 +57,16 @@ python3 aac_fixtures.py mp4-he h264-aac.mp4 h264-aac-he.mp4
 # The faststart MP4 cut inside its moov box: a known container that fails to open.
 head -c 600 h264-aac.mp4 > truncated.mp4
 
+# Timelines that don't start at zero, stream copies of h264-aac.mp4:
+# - h264-aac-late-start.mp4: every timestamp 1.661 s late, like the backend's replay clips (cut by
+#   stream copy). The player counts time from the file's start, so it plays from 0.
+# - h264-aac-audio-late.mp4: the audio starts 1 s after the video and is cut where the video ends.
+#   The engine plays silence for the gap, so the clock still runs.
+ff -i h264-aac.mp4 -c copy -output_ts_offset 1.661 -movflags +faststart h264-aac-late-start.mp4
+ff -i h264-aac.mp4 -itsoffset 1 -i h264-aac.mp4 -map 0:v -map 1:a -c copy -shortest \
+  -movflags +faststart \
+  h264-aac-audio-late.mp4
+
 # The replay preview (src/ts.rs, src/segments.rs): an HLS cut into three 10 s MPEG-TS segments,
 # as the backend serves the replay buffer (H.264 and stereo AAC, timestamps continuing across
 # segments). Segment 0 is red with a 440 Hz tone, 1 green with 660 Hz, 2 blue with 880 Hz; a

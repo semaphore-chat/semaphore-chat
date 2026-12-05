@@ -377,6 +377,11 @@ struct FfmpegMedia {
     profiles: Vec<c_int>,
     /// See [`Media::refused_audio`].
     refused_audio: Option<usize>,
+    /// The file's first timestamp (the earliest of any stream), when it is after zero: frames
+    /// are reported and seeks are asked relative to it, so a file whose timeline starts late
+    /// (a replay clip cut by stream copy starts at 1.66 s) plays from zero, as the engine's
+    /// clock does. A start before zero (AAC priming) is left alone.
+    start_us: i64,
 }
 
 // SAFETY: the shim's state and the source are only reached through `&mut self` or `&self`
@@ -401,6 +406,8 @@ impl FfmpegMedia {
                     aac: Vec::new(),
                     profiles: Vec::new(),
                     refused_audio: None,
+                    // SAFETY: an open media.
+                    start_us: unsafe { ffi::sp_start_us(raw.as_ptr()) }.max(0),
                 };
                 media.read_headers();
                 Ok(media)
@@ -528,7 +535,10 @@ impl FfmpegMedia {
     }
 
     fn seek(&mut self, to: Duration) -> Result<(), Error> {
-        let us = i64::try_from(to.as_micros()).map_err(|_| Error::Invalid)?;
+        let us = i64::try_from(to.as_micros())
+            .ok()
+            .and_then(|us| us.checked_add(self.start_us))
+            .ok_or(Error::Invalid)?;
         // SAFETY: an open media.
         match unsafe { ffi::sp_seek(self.raw.as_ptr(), us) } {
             ffi::SP_OK => Ok(()),
@@ -549,6 +559,9 @@ impl FfmpegMedia {
                 ffi::SP_OK => {}
                 ffi::SP_EOF => return Ok(None),
                 code => return Err(Error::from_code(code)),
+            }
+            if self.frame.pts_us != i64::MIN {
+                self.frame.pts_us = self.frame.pts_us.saturating_sub(self.start_us);
             }
             let stream = usize::try_from(self.frame.stream).map_err(|_| Error::Decode)?;
             let Some(rate) = self.aac.get(stream).copied().flatten() else {
