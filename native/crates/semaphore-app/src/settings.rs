@@ -317,11 +317,33 @@ impl Default for Settings {
 }
 
 /// Where the floating call card sits: `corner` is `CardCorner::key` ("bottom-right"); one that
-/// doesn't parse is the default corner. `width` is bounded when it is used.
+/// doesn't parse is the default corner. `width` is bounded when it is used. A missing or `null`
+/// field reads as its default, so a bad entry never costs the rest of the settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StoredCallCard {
+    #[serde(deserialize_with = "null_is_default")]
     pub corner: String,
+    #[serde(deserialize_with = "null_is_default")]
     pub width: f32,
+}
+
+impl Default for StoredCallCard {
+    fn default() -> Self {
+        Self {
+            corner: "bottom-right".into(),
+            width: 320.,
+        }
+    }
+}
+
+/// `null` as the field's default (a `serde(default)` field only covers a missing one).
+fn null_is_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// The old float card's placement, one per `semaphore_ui::voice::dock::viewport_bucket`.
@@ -749,6 +771,27 @@ mod tests {
             store.get().voice.noise_suppression,
             "absent fields take defaults"
         );
+    }
+
+    /// A call card entry missing its width, or with nulls, reads as the defaults; the rest of the
+    /// file is kept and nothing is moved aside.
+    #[test]
+    fn a_partial_call_card_reads_as_defaults() {
+        for card in [
+            r#"{"corner":"top-left"}"#,
+            r#"{"corner":"top-left","width":null}"#,
+            r#"{"corner":null,"width":null}"#,
+            r#"{}"#,
+        ] {
+            let dir = TempDir::new();
+            let text = format!(r#"{{"version":4,"close_to_tray":false,"call_card":{card}}}"#);
+            std::fs::write(dir.file(), text).unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert!(!store.get().close_to_tray, "{card}: the rest kept");
+            let stored = store.get().call_card.clone().expect("read");
+            assert!(stored.width == 320. || stored.width == 0., "{card}");
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{card}");
+        }
     }
 
     #[test]

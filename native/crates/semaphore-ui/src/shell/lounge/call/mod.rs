@@ -18,9 +18,9 @@ pub use bar::{
     mic_unavailable_reason,
 };
 pub use card::{
-    CARD_DEFAULT_WIDTH, CARD_MAX_WIDTH, CARD_MIN_WIDTH, CallCard, CallCardEvent, CallCardModel,
-    CardCorner, CardPlace, CardStream, Toward, card_footer, card_height, card_label, card_origin,
-    fit_width, max_width, nearest_corner, resized,
+    BottomClear, CARD_DEFAULT_WIDTH, CARD_MAX_WIDTH, CARD_MIN_WIDTH, CallCard, CallCardEvent,
+    CallCardModel, CardCorner, CardPlace, CardStream, Toward, card_footer, card_height, card_label,
+    card_origin, fit_width, max_width, nearest_corner, resized,
 };
 pub use notice::{
     NoticeSeverity, VoiceNoticeBar, VoiceNoticeModel, ended_notice, join_failed_notice,

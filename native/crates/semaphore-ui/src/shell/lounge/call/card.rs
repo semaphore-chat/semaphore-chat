@@ -172,15 +172,65 @@ pub fn fit_width(width: f32, area: (f32, f32)) -> Option<f32> {
     max_width(area).map(|max| width.clamp(CARD_MIN_WIDTH, max))
 }
 
-/// The card's top-left corner in its area, in `corner` at `width`.
+/// How far above the area's foot each bottom corner sits: what is under it. On the right the
+/// composer ([`CARD_BOTTOM_CLEAR`]); on the left the call slot (the call bar and the surface's
+/// rows), which the owner measures and which may be taller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BottomClear {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Default for BottomClear {
+    fn default() -> Self {
+        Self {
+            left: CARD_BOTTOM_CLEAR,
+            right: CARD_BOTTOM_CLEAR,
+        }
+    }
+}
+
+impl BottomClear {
+    /// The left corner above a call slot whose top is `slot_top` px above the area's foot (never
+    /// less than the composer's clearance).
+    pub fn over_call_slot(slot_top: f32) -> Self {
+        Self {
+            left: (slot_top + CARD_MARGIN).max(CARD_BOTTOM_CLEAR),
+            right: CARD_BOTTOM_CLEAR,
+        }
+    }
+
+    fn of(self, corner: CardCorner) -> f32 {
+        if corner.right() {
+            self.right
+        } else {
+            self.left
+        }
+    }
+}
+
+/// The card's top-left corner in its area, in `corner` at `width`, with the default clearance.
 pub fn card_origin(corner: CardCorner, width: f32, area: (f32, f32)) -> (f32, f32) {
+    card_origin_clear(corner, width, area, BottomClear::default())
+}
+
+/// The card's top-left corner in its area, in `corner` at `width`, the bottom corners `clear` of
+/// what is under them. A bottom corner never goes above the top margin.
+pub fn card_origin_clear(
+    corner: CardCorner,
+    width: f32,
+    area: (f32, f32),
+    clear: BottomClear,
+) -> (f32, f32) {
     let x = if corner.right() {
         area.0 - CARD_MARGIN - width
     } else {
         CARD_MARGIN
     };
     let y = if corner.bottom() {
-        (area.1 - CARD_BOTTOM_CLEAR - card_height(width)).round()
+        (area.1 - clear.of(corner) - card_height(width))
+            .round()
+            .max(CARD_MARGIN)
     } else {
         CARD_MARGIN
     };
@@ -290,6 +340,7 @@ pub struct CallCard {
     hovered: bool,
     focus: FocusHandle,
     demands: Rc<dyn Fn(Vec<TileDemand>)>,
+    clear: BottomClear,
 }
 
 impl EventEmitter<CallCardEvent> for CallCard {}
@@ -311,12 +362,35 @@ impl CallCard {
             hovered: false,
             focus: cx.focus_handle().tab_stop(true),
             demands,
+            clear: BottomClear::default(),
         }
     }
 
+    /// A new stream ends a drag or hover the old one had.
     pub fn set_model(&mut self, model: CallCardModel, cx: &mut Context<Self>) {
+        if self.model.stream.sid != model.stream.sid {
+            self.reset_transient(cx);
+        }
         if self.model != model {
             self.model = model;
+            cx.notify();
+        }
+    }
+
+    /// What is under the bottom corners (see [`BottomClear`]).
+    pub fn set_bottom_clear(&mut self, clear: BottomClear, cx: &mut Context<Self>) {
+        if self.clear != clear {
+            self.clear = clear;
+            cx.notify();
+        }
+    }
+
+    /// The card stopped being drawn: a drag it had can't get its release, and the pointer has
+    /// left. Forget both, so it comes back still.
+    pub fn reset_transient(&mut self, cx: &mut Context<Self>) {
+        if self.drag.is_some() || self.hovered {
+            self.drag = None;
+            self.hovered = false;
             cx.notify();
         }
     }
@@ -389,7 +463,7 @@ impl CallCard {
         let width = self.place.width.clamp(CARD_MIN_WIDTH, max);
         let place = match drag.kind {
             DragKind::Move => {
-                let (x, y) = card_origin(self.place.corner, width, area);
+                let (x, y) = card_origin_clear(self.place.corner, width, area, self.clear);
                 let (dx, dy) = drag.delta();
                 let centre = (x + dx + width / 2., y + dy + card_height(width) / 2.);
                 CardPlace {
@@ -424,6 +498,12 @@ impl CallCard {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Only the card's own keys: a focused button inside has its own.
         if !self.focus.is_focused(window) {
+            return;
+        }
+        // Plain keys only (Shift for a "+" that needs it): a modified arrow is someone else's.
+        let mods = event.keystroke.modifiers;
+        let shift_ok = event.keystroke.key == "+";
+        if mods.control || mods.alt || mods.platform || mods.function || (mods.shift && !shift_ok) {
             return;
         }
         let way = match event.keystroke.key.as_str() {
@@ -484,7 +564,12 @@ impl CallCard {
             .top(px(CARD_PAD + SPACE_XS))
             // A press on a button is the button's, never the start of a drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .right(px(CARD_PAD + SPACE_XS))
+            // In the bottom-left corner the resize handle takes the top right: clear of it.
+            .right(px(if self.place.corner == CardCorner::BottomLeft {
+                CARD_PAD + RESIZE_HANDLE
+            } else {
+                CARD_PAD + SPACE_XS
+            }))
             .flex()
             .gap(px(SPACE_XS))
             .children(mute)
@@ -566,10 +651,11 @@ fn corner_outline(
     corner: CardCorner,
     width: f32,
     area: (f32, f32),
+    clear: BottomClear,
     target: bool,
     sem: &crate::theme::Sem,
 ) -> impl IntoElement + use<> {
-    let (x, y) = card_origin(corner, width, area);
+    let (x, y) = card_origin_clear(corner, width, area, clear);
     div()
         .id(SharedString::from(format!(
             "call-card-corner-{}",
@@ -640,7 +726,7 @@ impl Render for CallCard {
 
         let drag = self.drag.filter(|drag| drag.moved);
         let mut width = self.place.width.clamp(CARD_MIN_WIDTH, max);
-        let (mut x, mut y) = card_origin(self.place.corner, width, size);
+        let (mut x, mut y) = card_origin_clear(self.place.corner, width, size, self.clear);
         let mut outlines = Vec::new();
         match drag {
             Some(drag) if drag.kind == DragKind::Move => {
@@ -651,13 +737,15 @@ impl Render for CallCard {
                 let target = nearest_corner(centre, size);
                 outlines = CardCorner::ALL
                     .into_iter()
-                    .map(|corner| corner_outline(corner, width, size, corner == target, &sem))
+                    .map(|corner| {
+                        corner_outline(corner, width, size, self.clear, corner == target, &sem)
+                    })
                     .collect();
             }
             Some(drag) => {
                 width =
                     resized(width, self.place.corner, drag.delta().0).clamp(CARD_MIN_WIDTH, max);
-                (x, y) = card_origin(self.place.corner, width, size);
+                (x, y) = card_origin_clear(self.place.corner, width, size, self.clear);
             }
             None => {}
         }
@@ -741,7 +829,7 @@ impl Render for CallCard {
             .test_support()
             .role(Role::Group)
             .aria_label(format!(
-                "Watching {label}. Arrow keys move it, plus and minus resize it"
+                "Watching {label}. Arrow keys move it, plus and minus resize it, Enter opens the call view"
             ))
             .track_focus(&self.focus)
             .absolute()

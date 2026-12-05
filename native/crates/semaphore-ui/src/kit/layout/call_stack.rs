@@ -4,6 +4,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{CONTROL_MD, LAYOUT_GUTTER, RADIUS_CARD, SPACE_LG, SPACE_SM};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// The share of the layout's height the call surface may take.
 pub(crate) const SURFACE_SHARE: f32 = 0.4;
@@ -24,6 +26,7 @@ pub struct CallStack {
     bar: AnyElement,
     surface: Option<AnyElement>,
     summary: Option<AnyElement>,
+    top: Option<Rc<Cell<Option<f32>>>>,
 }
 
 impl CallStack {
@@ -32,7 +35,15 @@ impl CallStack {
             bar: bar.into_any_element(),
             surface: None,
             summary: None,
+            top: None,
         }
+    }
+
+    /// Where the slot's top (the surface's, else the bar's) was last laid out, in window
+    /// coordinates: for what floats over the window to keep clear of it.
+    pub fn measure_top(mut self, top: Rc<Cell<Option<f32>>>) -> Self {
+        self.top = Some(top);
+        self
     }
 
     /// The call's video and what it offers, above the bar.
@@ -91,24 +102,47 @@ impl CallSlot {
     /// height), so the surface's share resolves against the column: the web's `40cqh` of the grid.
     /// The first piece is a gutter below what is above it.
     pub(crate) fn into_parts(self, behind: Hsla) -> Vec<AnyElement> {
-        let bar = |bar: AnyElement, gap: f32| {
+        let top = match &self {
+            CallSlot::Stack(stack) => stack.top.clone(),
+            CallSlot::Bar(_) => None,
+        };
+        // Reports the first piece's top, when asked.
+        let measure = move || {
+            top.clone().map(|top| {
+                canvas(
+                    move |bounds, window, _| {
+                        let now = Some(f32::from(bounds.top()));
+                        if top.get() != now {
+                            top.set(now);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
+        };
+        let bar = |bar: AnyElement, gap: f32, first: bool| {
             div()
                 .id("kit-call-bar")
                 .test_support()
+                .relative()
                 .flex_none()
                 .min_w_0()
                 .mt(px(gap))
                 .child(bar)
+                .children(first.then(&measure).flatten())
                 .into_any_element()
         };
         match self {
-            CallSlot::Bar(element) => vec![bar(element, LAYOUT_GUTTER)],
+            CallSlot::Bar(element) => vec![bar(element, LAYOUT_GUTTER, false)],
             CallSlot::Stack(CallStack {
                 bar: element,
                 surface: None,
                 ..
             }) => {
-                vec![bar(element, LAYOUT_GUTTER)]
+                vec![bar(element, LAYOUT_GUTTER, true)]
             }
             CallSlot::Stack(CallStack {
                 bar: element,
@@ -141,8 +175,9 @@ impl CallSlot {
                     // The card inside has rounded corners; the scroll box keeps them. GPUI clips
                     // to rectangles only, so the corners are painted over in the colour behind.
                     .child(corner_mask(behind))
+                    .children(measure())
                     .into_any_element(),
-                bar(element, SPACE_SM),
+                bar(element, SPACE_SM, false),
             ],
         }
     }

@@ -149,6 +149,8 @@ struct Demo {
     scene: Scene,
     frames: Arc<VideoFrames>,
     card: Option<Entity<CallCard>>,
+    /// The call slot's top, as the app measures it: the card's bottom-left corner clears it.
+    slot_top: Rc<std::cell::Cell<Option<f32>>>,
 }
 
 impl Render for Demo {
@@ -158,6 +160,12 @@ impl Render for Demo {
             .card
             .clone()
             .filter(|_| !crate::kit::WidthRange::current(window).is_phone());
+        if let (Some(card), Some(top)) = (&card, self.slot_top.get()) {
+            let foot = f32::from(window.viewport_size().height);
+            card.update(cx, |card, cx| {
+                card.set_bottom_clear(BottomClear::over_call_slot(foot - top), cx)
+            });
+        }
         div()
             .size_full()
             .relative()
@@ -190,7 +198,7 @@ impl Demo {
             if let Some(width) = x.inner_width {
                 call_bar = call_bar.inner_width(width);
             }
-            let mut stack = CallStack::new(call_bar);
+            let mut stack = CallStack::new(call_bar).measure_top(self.slot_top.clone());
             let shows = if beside_card {
                 shows_surface_beside_card(&s.tiles, s.sharing)
             } else {
@@ -258,6 +266,7 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         scene,
         frames,
         card,
+        slot_top: Rc::default(),
     })
     .into()
 }

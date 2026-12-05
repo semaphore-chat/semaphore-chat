@@ -129,6 +129,11 @@ pub(super) struct Calls {
     )>,
     /// A share's volume before the card's Mute set it to 0, by identity: Unmute gives it back.
     muted_from: std::collections::HashMap<String, u32>,
+    /// The call slot's top, in window coordinates, as last laid out: the card's bottom-left
+    /// corner stays above it.
+    slot_top: Rc<Cell<Option<f32>>>,
+    /// The card was drawn last time: its coming and going is announced.
+    card_shown: bool,
     /// The room the watches belong to.
     room: Option<VoiceRoom>,
     /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
@@ -1110,7 +1115,7 @@ impl AppRoot {
             shows_surface(&tiles, sharing)
         };
         let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar());
-        let mut stack = CallStack::new(call_bar);
+        let mut stack = CallStack::new(call_bar).measure_top(self.calls.slot_top.clone());
         if !joining && shows {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();

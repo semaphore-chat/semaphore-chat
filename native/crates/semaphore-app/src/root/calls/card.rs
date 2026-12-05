@@ -19,8 +19,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{VoiceStatus, VoiceView};
 use semaphore_ui::kit::WidthRange;
+use semaphore_ui::kit::{Politeness, announce};
 use semaphore_ui::shell::lounge::call::{
-    CallCard, CallCardEvent, CallCardModel, CardCorner, CardPlace, CardStream, TileKind, max_width,
+    BottomClear, CallCard, CallCardEvent, CallCardModel, CardCorner, CardPlace, CardStream,
+    TileKind, card_label, max_width,
 };
 use semaphore_ui::voice::{
     StageMode, StageView, StreamKind, TileDemand, VoiceController as _, VoiceStageModel, Watch,
@@ -68,7 +70,7 @@ pub(super) fn stored_place(stored: Option<&StoredCallCard>) -> CardPlace {
     };
     CardPlace {
         corner: CardCorner::from_key(&stored.corner).unwrap_or_default(),
-        width: if stored.width.is_finite() {
+        width: if stored.width.is_finite() && stored.width > 0. {
             stored.width
         } else {
             CardPlace::default().width
@@ -129,7 +131,10 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let model = self.stage_model();
-        let watch = self.card_watch(&model, stage_shown, window, cx)?;
+        let Some(watch) = self.card_watch(&model, stage_shown, window, cx) else {
+            self.card_hidden(stage_shown, window, cx);
+            return None;
+        };
         let voice = &model.voice;
         let person = voice
             .participants
@@ -160,11 +165,21 @@ impl AppRoot {
             always_show_controls: model.always_show_overlays,
         };
         let place = stored_place(self.settings.get().call_card.as_ref());
+        // The bottom-left corner stays above the call slot (the bar and the surface's rows).
+        let foot = f32::from(window.viewport_size().height);
+        let clear = self
+            .calls
+            .slot_top
+            .get()
+            .map(|top| BottomClear::over_call_slot(foot - top))
+            .unwrap_or_default();
+        let label = card_label(&card_model.stream);
         let card = match &self.calls.card {
             Some((card, _)) => {
                 card.update(cx, |card, cx| {
                     card.set_model(card_model, cx);
                     card.set_place(place, cx);
+                    card.set_bottom_clear(clear, cx);
                 });
                 card.clone()
             }
@@ -178,18 +193,42 @@ impl AppRoot {
                     }
                 });
                 let frames = self.frames.clone();
-                let card = cx.new(|cx| CallCard::new(card_model, place, frames, demands, cx));
+                let card = cx.new(|cx| {
+                    let mut card = CallCard::new(card_model, place, frames, demands, cx);
+                    card.set_bottom_clear(clear, cx);
+                    card
+                });
                 let subscription = cx.subscribe_in(&card, window, Self::on_call_card);
                 self.calls.card = Some((card.clone(), subscription));
                 card
             }
         };
+        if !self.calls.card_shown {
+            self.calls.card_shown = true;
+            announce(
+                format!("{label} plays in a card. Tab to it to move it"),
+                Politeness::Polite,
+                window,
+                cx,
+            );
+        }
         self.ensure_video_redraw(window, cx);
         // The stage asks again for its own when it next shows.
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, _| stage.forget_demands());
         }
         Some(card.into_any_element())
+    }
+
+    /// No card this frame: a drag or hover it had is over, and a card that went away (other than
+    /// into the call view, which says so itself) is announced.
+    fn card_hidden(&mut self, stage_shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((card, _)) = &self.calls.card {
+            card.update(cx, |card, cx| card.reset_transient(cx));
+        }
+        if std::mem::take(&mut self.calls.card_shown) && !stage_shown {
+            announce("The floating card closed", Politeness::Polite, window, cx);
+        }
     }
 
     fn on_call_card(
@@ -391,6 +430,15 @@ mod tests {
             width: f32::NAN,
         };
         assert_eq!(stored_place(Some(&odd)), CardPlace::default());
+        let null = StoredCallCard {
+            corner: String::new(),
+            width: 0.,
+        };
+        assert_eq!(
+            stored_place(Some(&null)),
+            CardPlace::default(),
+            "a null read back"
+        );
     }
 
     #[test]

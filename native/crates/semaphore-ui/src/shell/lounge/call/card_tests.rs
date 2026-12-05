@@ -392,3 +392,113 @@ fn the_buttons_keep_working_after_a_move(cx: &mut TestAppContext) {
         ]
     );
 }
+
+#[test]
+fn the_bottom_left_corner_stays_above_the_call_slot() {
+    let width = CARD_DEFAULT_WIDTH;
+    // The slot's top 300 px above the foot (a two-row bar and surface rows).
+    let clear = BottomClear::over_call_slot(300.);
+    let (_, y) = card_origin_clear(CardCorner::BottomLeft, width, AREA, clear);
+    assert!(y + card_height(width) <= AREA.1 - 300.);
+    let (_, right) = card_origin_clear(CardCorner::BottomRight, width, AREA, clear);
+    assert_eq!(
+        right,
+        card_origin(CardCorner::BottomRight, width, AREA).1,
+        "the right keeps the composer's clearance"
+    );
+    // A slot taller than the room left: the card stops at the top margin.
+    let (_, y) = card_origin_clear(
+        CardCorner::BottomLeft,
+        width,
+        AREA,
+        BottomClear::over_call_slot(790.),
+    );
+    assert_eq!(y, CARD_MARGIN);
+    // A short slot never goes under the composer's clearance.
+    assert_eq!(BottomClear::over_call_slot(10.).left, CARD_BOTTOM_CLEAR);
+}
+
+/// A card that stops being drawn mid-drag (or whose stream changes) comes back still: no drag
+/// following the pointer, no buttons forced up.
+#[gpui_kit::test]
+fn a_hidden_card_or_a_new_stream_ends_the_drag(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Screen, None, false),
+        CardPlace::default(),
+    );
+    let press = |rig: &Rig<CardHost, CallCardEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |host, _, cx| {
+            host.read(cx).card.clone().update(cx, |card, cx| {
+                card.hovered = true;
+                card.start_drag(DragKind::Move, point(px(900.), px(600.)), cx);
+                card.drag_to(point(px(500.), px(300.)), cx);
+            })
+        });
+    };
+    let still = |rig: &Rig<CardHost, CallCardEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |host, _, cx| {
+            let card = host.read(cx).card.read(cx);
+            card.drag.is_none() && !card.hovered
+        })
+    };
+    press(&rig, cx);
+    assert!(!still(&rig, cx));
+    rig.with(cx, |host, _, cx| {
+        host.read(cx)
+            .card
+            .clone()
+            .update(cx, |card, cx| card.reset_transient(cx))
+    });
+    assert!(still(&rig, cx), "reset when it stops being drawn");
+    press(&rig, cx);
+    rig.with(cx, |host, _, cx| {
+        host.read(cx).card.clone().update(cx, |card, cx| {
+            let mut next = model(TileKind::Camera, None, false);
+            next.stream.sid = "s2".into();
+            card.set_model(next, cx);
+        })
+    });
+    assert!(still(&rig, cx), "a new stream");
+    assert_eq!(rig.events(), [], "nothing placed");
+}
+
+#[gpui_kit::test]
+fn modified_keys_are_not_the_cards(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Screen, None, false),
+        CardPlace::default(),
+    );
+    rig.with(cx, |host, window, cx| {
+        let focus = host.read(cx).card.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    for key in ["ctrl-left", "alt-up", "shift-left", "ctrl-=", "ctrl-enter"] {
+        rig.with(cx, move |_, window, cx| window.press(key, cx));
+    }
+    assert_eq!(rig.events(), []);
+}
+
+/// Bottom left, the resize handle takes the top right corner: the buttons keep clear of it.
+#[gpui_kit::test]
+fn the_handle_never_covers_a_button(cx: &mut TestAppContext) {
+    for corner in CardCorner::ALL {
+        let (rig, _) = card_rig(
+            cx,
+            model(TileKind::Screen, Some(false), true),
+            CardPlace {
+                corner,
+                width: CARD_MIN_WIDTH,
+            },
+        );
+        let handle = bounds(&rig, cx, "call-card-resize");
+        for button in ["call-card-mute", "call-card-open", "call-card-stop"] {
+            let button_bounds = bounds(&rig, cx, button);
+            assert!(
+                !handle.intersects(&button_bounds),
+                "{corner:?}: the handle covers {button}"
+            );
+        }
+    }
+}
