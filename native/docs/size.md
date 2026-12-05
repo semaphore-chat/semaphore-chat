@@ -95,7 +95,7 @@ already keeps only the 2,347 objects reachable from our code, **18.9 MB**. Of th
 | webrtc-sys C++ glue (ours, compiled by `build.rs`) | 0.29 | yes |
 | SCTP data channels (dcsctp) | 0.23 | yes: LiveKit's reliable/lossy data channels |
 | Audio processing (AEC3, NS, AGC), the part matched by name | 0.22 | yes |
-| dlopen stubs for X11, libdrm, libgbm, libva | 0.15 | screen capture, VA-API |
+| dlopen stubs for X11, libdrm, libgbm, libva | 0.15 | screen capture; VA-API (since dropped) |
 | libyuv, pffft/rnnoise, desktop capture, camera capture, abseil, libsrtp, G.711/G.722/iLBC/CNG | 0.66 | mostly yes; legacy audio codecs 0.04 |
 
 H.265 is enabled in the build (`rtc_use_h265 = true`) but has no software codec; it costs only
@@ -134,8 +134,9 @@ binary dlopens):
   lists them as dependencies. Bundling all of them in an AppImage would add 7.0 MB raw, 2.2 MB xz.
 - **dlopened:** `libvulkan.so.1` (the renderer; Vulkan loader plus a driver must be installed),
   `libwayland-client`, `libwayland-egl`, `libX11`, `libXext`, `libXfixes`, `libXdamage`,
-  `libXcomposite`, `libXrandr`, `libdrm`, `libgbm`, `libEGL`/`libGL`, `libva`, `libva-drm`,
-  `libpulse`. Missing ones only disable a feature (VA-API, X11 capture).
+  `libXcomposite`, `libXrandr`, `libdrm`, `libgbm`, `libEGL`/`libGL`, `libpulse`. Missing ones only
+  disable a feature (X11 capture). (`libva` and `libva-drm` were on this list until the VA-API encoder
+  was dropped, `third_party/PATCHES.md`.)
 - **Fonts:** none bundled. Colour emoji need a system emoji font (Noto Color Emoji). Bundling
   Roboto, which the UI asks for, would add about 0.3 MB (estimate: four Latin-subset TTFs).
 - **Desktop integration:** a `.desktop` file and icons, well under 0.2 MB.
