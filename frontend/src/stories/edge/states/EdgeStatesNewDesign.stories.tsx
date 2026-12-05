@@ -3,13 +3,20 @@
  * screens, at phone width in dark and light, and on the tablet and desktop layouts. The edge-screen harness
  * does not mount `ClassicShell`, so the story mounts the banner as an overlay, like the other app chrome.
  */
+import { useThemeSync } from '../../../hooks/useThemeSync';
 import { NewDesignBanner } from '../../../components/PWA/NewDesignBanner';
 import { edgeScreen } from '../../fixtures/edge/states';
 import { bigCommunityScenario, generalChannel, primaryCommunity } from '../../fixtures/scenarios';
 
 const s = bigCommunityScenario;
 const chatPath = `/community/${primaryCommunity.id}/channel/${generalChannel.id}`;
-const banner = <NewDesignBanner />;
+/** The banner waits for the account settings, which the app shell's `useThemeSync` applies. */
+function SyncedBanner() {
+  useThemeSync();
+  return <NewDesignBanner />;
+}
+
+const banner = <SyncedBanner />;
 
 /** Dark, in a channel, phone width: a compact card above the nav and composer. */
 export const BannerPhone = edgeScreen(s, chatPath, { overlay: banner });
