@@ -29,10 +29,10 @@ const CLAIM_IDLE_MS = 60_000;
 /** How often pending entries of dead consumers are looked for. */
 const CLAIM_EVERY_MS = 30_000;
 /**
- * Times an entry that fails for good (a database constraint, a bad value)
- * is tried before it is dropped (logged). Entries that fail because the
- * database or Redis is unavailable are never dropped: they stay pending
- * and are retried with a growing pause.
+ * Times an entry that fails is tried before it is dropped (acknowledged,
+ * logged as an error). Only entries that fail because the database or
+ * Redis can't be reached are exempt: they stay pending, are never dropped,
+ * and are retried with a growing pause (isConnectivityError).
  */
 const MAX_ATTEMPTS = 5;
 /** First and longest pause after an entry failed for a transient reason. */
@@ -51,20 +51,55 @@ const RECONCILE_GRACE_MS = 60_000;
 type StreamEntry = [id: string, fields: string[]];
 type StreamReply = [key: string, entries: StreamEntry[]][] | null;
 
-/** An entry failed because a dependency is down; it is retried later. */
+/** An entry failed because a dependency is unreachable; it is retried later. */
 class TransientEventError extends Error {}
 
+/** Prisma: can't reach / timed out / connection closed / pool timeout. */
+const PRISMA_CONNECTIVITY_CODES = ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'];
+/** Socket errors of a database or Redis connection. */
+const SOCKET_ERROR_CODES = [
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+];
+/** ioredis errors while its connection is down. */
+const REDIS_CONNECTIVITY_MESSAGES = [
+  'Connection is closed',
+  "Stream isn't writeable",
+  'Reached the max retries per request limit',
+];
+
 /**
- * Whether an error handling an event is a lasting one (retrying won't help)
- * rather than the database or Redis being unavailable for a while.
+ * Whether an error handling an event means the database or Redis can't be
+ * reached right now (so the event should wait, however long), as opposed
+ * to anything else: a bad event, a constraint, a bug. Only known
+ * connectivity errors count; an unknown error is not one, so a poison
+ * entry can't stall the consumer.
  */
-export function isLastingEventError(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientValidationError) return true;
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    // Connection, timeout and pool errors are transient
-    return !['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2034'].includes(
-      error.code,
-    );
+export function isConnectivityError(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; e && depth < 3; depth++) {
+    if (e instanceof Prisma.PrismaClientInitializationError) return true;
+    if (
+      e instanceof Prisma.PrismaClientKnownRequestError &&
+      PRISMA_CONNECTIVITY_CODES.includes(e.code)
+    ) {
+      return true;
+    }
+    if (e instanceof Error) {
+      const { code } = e as NodeJS.ErrnoException;
+      if (code && SOCKET_ERROR_CODES.includes(code)) return true;
+      if (e.name === 'MaxRetriesPerRequestError') return true;
+      const message = e.message;
+      if (REDIS_CONNECTIVITY_MESSAGES.some((m) => message.includes(m))) {
+        return true;
+      }
+    }
+    e = (e as { cause?: unknown }).cause;
   }
   return false;
 }
@@ -288,8 +323,8 @@ export class ReplayRecorderEventsService
     try {
       await this.handleEvent(event);
     } catch (error) {
-      if (!isLastingEventError(error)) {
-        // Stays pending; the loop pauses and retries it
+      if (isConnectivityError(error)) {
+        // Stays pending, never dropped; the loop pauses and retries it
         throw new TransientEventError(
           `event ${id} (${event.type} ${event.sessionId}): ${getErrorMessage(error)}`,
         );

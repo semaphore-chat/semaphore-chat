@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import {
   ReplayRecorderEventsService,
-  isLastingEventError,
+  isConnectivityError,
 } from './replay-recorder-events.service';
 
 function setup(mode = 'passthrough') {
@@ -269,16 +269,112 @@ describe('ReplayRecorderEventsService', () => {
       );
     });
 
-    it('classifies errors', () => {
+    it.each([
+      [
+        'a handler bug',
+        new TypeError("Cannot read properties of undefined (reading 'seq')"),
+      ],
+      [
+        'a Redis reply error',
+        Object.assign(
+          new Error('ERR value is not an integer or out of range'),
+          { name: 'ReplyError' },
+        ),
+      ],
+      ['anything unknown', new Error('something odd')],
+    ])('drops a poison entry after 5 tries: %s', async (_what, error) => {
+      const { service, db } = setup();
+      const reader = withReader(service);
+      db.replayChunk.upsert.mockRejectedValue(error);
+      for (let i = 0; i < 4; i++) {
+        // counted, not thrown: the consumer goes on with other entries
+        await expect(
+          (service as any).handleEntry('1-0', fields),
+        ).resolves.toBeUndefined();
+      }
+      expect(reader.xack).not.toHaveBeenCalled();
+      await (service as any).handleEntry('1-0', fields);
+      expect(reader.xack).toHaveBeenCalledWith(
+        'replay:rec:events',
+        'backend',
+        '1-0',
+      );
+    });
+
+    it.each([
+      [
+        'Prisma P1001',
+        new Prisma.PrismaClientKnownRequestError("Can't reach database", {
+          code: 'P1001',
+          clientVersion: 'x',
+        }),
+      ],
+      [
+        'Prisma pool timeout',
+        new Prisma.PrismaClientKnownRequestError(
+          'Timed out fetching a new connection',
+          { code: 'P2024', clientVersion: 'x' },
+        ),
+      ],
+      [
+        'Prisma initialization',
+        new Prisma.PrismaClientInitializationError(
+          "Can't reach database server",
+          'x',
+        ),
+      ],
+      [
+        'connection refused',
+        Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:6379'), {
+          code: 'ECONNREFUSED',
+        }),
+      ],
+      [
+        'connection reset',
+        Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      ],
+      ['ioredis connection closed', new Error('Connection is closed.')],
+      [
+        'ioredis max retries',
+        Object.assign(
+          new Error('Reached the max retries per request limit (which is 20).'),
+          { name: 'MaxRetriesPerRequestError' },
+        ),
+      ],
+      [
+        'a wrapped socket error',
+        new Error('query failed', {
+          cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }),
+        }),
+      ],
+    ])(
+      'keeps an entry pending, never dropped, on a connectivity error: %s',
+      async (_what, error) => {
+        expect(isConnectivityError(error)).toBe(true);
+        const { service, db } = setup();
+        const reader = withReader(service);
+        db.replayChunk.upsert.mockRejectedValue(error);
+        for (let i = 0; i < 10; i++) {
+          await expect(
+            (service as any).handleEntry('1-0', fields),
+          ).rejects.toThrow();
+        }
+        expect(reader.xack).not.toHaveBeenCalled();
+      },
+    );
+
+    it('only known connectivity errors count as connectivity errors', () => {
       const known = (code: string) =>
         new Prisma.PrismaClientKnownRequestError('x', {
           code,
           clientVersion: 'x',
         });
-      expect(isLastingEventError(known('P2003'))).toBe(true);
-      expect(isLastingEventError(known('P1001'))).toBe(false);
-      expect(isLastingEventError(known('P2024'))).toBe(false);
-      expect(isLastingEventError(new Error('ECONNREFUSED'))).toBe(false);
+      expect(isConnectivityError(known('P2003'))).toBe(false);
+      expect(isConnectivityError(known('P2034'))).toBe(false);
+      expect(isConnectivityError(new TypeError('x is undefined'))).toBe(false);
+      expect(isConnectivityError(new Error('ERR wrong type'))).toBe(false);
+      expect(isConnectivityError('a string')).toBe(false);
+      expect(isConnectivityError(undefined)).toBe(false);
     });
 
     it('the pending pass reads each pending entry once, moving past failures', async () => {
