@@ -96,6 +96,11 @@ in_image() {
   bin="$target_dir/dist/$BIN_NAME"
   [ -x "$bin" ] || die "no binary at $bin"
   file "$bin"
+  # libwebrtc's VA-API encoder is patched out (third_party/PATCHES.md): its probe made a CUDA
+  # context on NVIDIA. This image has libva-dev, the case where upstream builds it back in.
+  if strings -a "$bin" | grep -qE 'libva(-drm)?\.so|vaInitialize'; then
+    die "$bin references VA-API (libva); webrtc-sys built its VA-API encoder"
+  fi
 
   WORK_DIR="$(mktemp -d)"
   trap 'rm -rf "$WORK_DIR"' EXIT
