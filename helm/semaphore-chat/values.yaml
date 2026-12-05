@@ -433,6 +433,9 @@ networkPolicy:
   # More peers allowed to reach the backend (e.g. Prometheus for
   # metrics, or LiveKit's webhook if it doesn't come through the ingress).
   extraBackendFrom: []
+  # Peers allowed to reach the replay recorder's metrics (port 8090),
+  # e.g. Prometheus. Nothing else calls it.
+  extraRecorderFrom: []
 
 # ============================================
 # Metrics (Prometheus)
@@ -568,6 +571,65 @@ fileStorage:
     # secrets.jwtSecret etc. are rendered into <release>-secrets.
     accessKeyId: ""
     secretAccessKey: ""
+
+# ============================================
+# Replay Recorder
+# ============================================
+# Records screen shares for passthrough replay: it joins a room as a hidden
+# subscriber and writes the shared video and audio, as received, into the
+# replay segments volume (needs replayStorage.enabled, a ReadWriteMany
+# volume shared with the backend). It takes its work from Redis, so replicas
+# share recordings (one replica records each share; a stopping replica's
+# recordings move to another).
+recorder:
+  enabled: false
+
+  replicaCount: 1
+
+  image:
+    repository: ghcr.io/semaphore-chat/semaphore-chat-recorder
+    pullPolicy: IfNotPresent
+    # Defaults to the chart's appVersion (the release it was published with).
+    tag: ""
+
+  # Recordings one replica takes at most. Each is about 5% of a CPU core and
+  # 50-70 MiB at a 3 Mbit/s share.
+  maxSessions: 8
+
+  # The LiveKit URL the recorder connects to. Empty = livekit.url (the
+  # public one); an in-cluster URL saves the trip through the ingress.
+  livekitUrl: ""
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+
+  # Extra environment variables (full EnvVar schema), e.g. LOG_LEVEL=debug.
+  extraEnv: []
+
+  podAnnotations: {}
+
+  # The backend reads the recordings: same user and group as the backend
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 # ============================================
 # Replay Segments Storage Configuration

@@ -1,0 +1,29 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        # Paths come from the recorder's own config and the backend's spec
+        # (cleaned and kept under the output path)
+        - G304
+        # Chunk directories are shared with the backend (group-writable)
+        - G301
+        # Integer conversions: RTP timestamps and sequence numbers wrap by
+        # design, and the rest are small known-range values
+        - G115
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck]
+formatters:
+  enable:
+    - gofmt

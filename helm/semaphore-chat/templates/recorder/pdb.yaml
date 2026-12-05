@@ -1,0 +1,15 @@
+{{- if and .Values.recorder.enabled (gt (int .Values.recorder.replicaCount) 1) }}
+# Voluntary disruptions (drains) take one recorder at a time; its
+# recordings move to the others
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-recorder
+  labels:
+    {{- include "semaphore-chat.recorder.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "semaphore-chat.recorder.selectorLabels" . | nindent 6 }}
+{{- end }}

@@ -116,6 +116,7 @@ updates:
     directories:
       - "/backend"
       - "/frontend"
+      - "/recorder"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -130,6 +131,25 @@ updates:
       docker-images:
         patterns:
           - "*"
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+
+  # Replay recorder (Go). The LiveKit SDK pins its pion versions, so
+  # everything moves as one group; majors get their own PR.
+  - package-ecosystem: "gomod"
+    directory: "/recorder"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    groups:
+      recorder-go:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
     commit-message:
       prefix: "chore(deps)"
     labels:

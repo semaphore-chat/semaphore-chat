@@ -1,0 +1,18 @@
+{{- if .Values.recorder.enabled }}
+# Metrics only: the recorder takes its work from Redis, not over HTTP
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-recorder
+  labels:
+    {{- include "semaphore-chat.recorder.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "semaphore-chat.recorder.selectorLabels" . | nindent 4 }}
+{{- end }}

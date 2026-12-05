@@ -1,0 +1,165 @@
+// Package webm writes one recording chunk: VP8 video and Opus audio, as
+// received, in a WebM file. The file is written as <name>.part and renamed
+// when it closes, so a finished chunk is never seen half-written; a .part
+// left by a crash still reads up to its last cluster (live-mode WebM).
+package webm
+
+import (
+	"encoding/binary"
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/at-wat/ebml-go/mkvcore"
+	"github.com/at-wat/ebml-go/webm"
+)
+
+// PartSuffix marks a chunk that is still being written.
+const PartSuffix = ".part"
+
+// Track numbers in a chunk.
+const (
+	videoTrack = 1
+	audioTrack = 2
+)
+
+// Writer writes one chunk.
+type Writer struct {
+	path  string
+	file  *stickyFile
+	video webm.BlockWriteCloser
+	audio webm.BlockWriteCloser
+}
+
+// stickyFile keeps the first write error and then discards writes. The
+// muxer library stops its writer goroutine on an error, after which its
+// Write and Close block for good; it never sees one this way, and the error
+// is reported by Writer instead.
+type stickyFile struct {
+	f   *os.File
+	mu  sync.Mutex
+	err error
+}
+
+func (s *stickyFile) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err == nil {
+		_, s.err = s.f.Write(p)
+	}
+	return len(p), nil
+}
+
+func (s *stickyFile) WriteAt(p []byte, off int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err == nil {
+		_, s.err = s.f.WriteAt(p, off)
+	}
+	return len(p), nil
+}
+
+func (s *stickyFile) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.f.Close(); s.err == nil {
+		s.err = err
+	}
+	return nil
+}
+
+func (s *stickyFile) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// OpusHead is the Opus identification header (RFC 7845) for a WebM track:
+// two channels (Opus decodes mono packets to both), no pre-skip (RTP Opus
+// carries none), 48 kHz.
+func OpusHead() []byte {
+	b := []byte("OpusHead")
+	b = append(b, 1, 2)
+	b = binary.LittleEndian.AppendUint16(b, 0)
+	b = binary.LittleEndian.AppendUint32(b, 48000)
+	return append(b, 0, 0, 0) // gain, channel mapping family
+}
+
+// Create starts a chunk at path (written to path+PartSuffix) with a VP8
+// track of the given size and, if audio, an Opus track.
+func Create(path string, width, height int, audio bool) (*Writer, error) {
+	f, err := os.Create(path + PartSuffix)
+	if err != nil {
+		return nil, err
+	}
+	tracks := []webm.TrackEntry{{
+		Name: "video", TrackNumber: videoTrack, TrackUID: videoTrack, CodecID: "V_VP8", TrackType: 1,
+		Video: &webm.Video{PixelWidth: uint64(width), PixelHeight: uint64(height)},
+	}}
+	if audio {
+		tracks = append(tracks, webm.TrackEntry{
+			Name: "audio", TrackNumber: audioTrack, TrackUID: audioTrack, CodecID: "A_OPUS", TrackType: 2,
+			CodecPrivate: OpusHead(), SeekPreRoll: 80_000_000,
+			Audio: &webm.Audio{SamplingFrequency: 48000, Channels: 2},
+		})
+	}
+	sf := &stickyFile{f: f}
+	ws, err := webm.NewSimpleBlockWriter(sf, tracks,
+		// Frames arrive in order already: no reordering buffer
+		mkvcore.WithBlockInterceptor(nil),
+		// A cluster per video keyframe, and at least every 5 s
+		mkvcore.WithMinMaxClusterDuration(videoTrack, 0, 5000),
+	)
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(path + PartSuffix)
+		return nil, fmt.Errorf("starting %s: %w", path, err)
+	}
+	if err := sf.Err(); err != nil {
+		return nil, fmt.Errorf("starting %s: %w", path, err)
+	}
+	w := &Writer{path: path, file: sf, video: ws[0]}
+	if audio {
+		w.audio = ws[1]
+	}
+	return w, nil
+}
+
+// WriteVideo writes a VP8 frame at ms from the chunk's start.
+func (w *Writer) WriteVideo(key bool, ms int64, data []byte) error {
+	if err := w.file.Err(); err != nil {
+		return err
+	}
+	_, err := w.video.Write(key, ms, data)
+	return err
+}
+
+// WriteAudio writes an Opus packet at ms from the chunk's start.
+func (w *Writer) WriteAudio(ms int64, data []byte) error {
+	if w.audio == nil {
+		return nil
+	}
+	if err := w.file.Err(); err != nil {
+		return err
+	}
+	_, err := w.audio.Write(true, ms, data)
+	return err
+}
+
+// Close finishes the file and renames it to its final name.
+func (w *Writer) Close() error {
+	var err error
+	if w.audio != nil {
+		err = w.audio.Close()
+	}
+	if e := w.video.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = w.file.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", w.path, err)
+	}
+	return os.Rename(w.path+PartSuffix, w.path)
+}
