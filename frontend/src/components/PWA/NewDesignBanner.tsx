@@ -16,10 +16,12 @@ import { chooseShell } from '../../shell/chooseShell';
 import { INBOX_PATH } from '../../shell/loungeRoutes';
 import { useShellWidthRange } from '../../shell/widthRange';
 import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shell/newDesignBanner';
+import { useFloatDockRegion } from '../../hooks/useFloatDockRegion';
+import type { Rect } from '../../utils/pipPosition';
 
 const NewDesignBannerCard = lazy(() => import('./NewDesignBannerCard'));
 
-/** Right inset of the card from `sm` up: bottom-right of the main content, clear of the sidebar's user card. */
+/** Inset of the card from the chat column's right edge, from `sm` up. */
 const WIDE_INSET = 24;
 const WIDE_MAX_WIDTH = 360;
 /** MUI's appBar (1100) + 1, like the offline banner: above the page chrome, below menus, popovers and dialogs (modal, 1300). */
@@ -45,7 +47,10 @@ export const NewDesignBanner: React.FC = () => {
   const wanted =
     design !== null && design.serverSettingsApplied && !design.newDesign && !isElectron && !dismissed && preview === null && !hasParam;
   const isMyTurn = useToastQueue('new-design', TOAST_PRIORITY.NEW_DESIGN, wanted);
-  // Bottom-right of the content on tablet and desktop, so it is above the composer (not skipped) and never over the sidebar.
+  // Tablet and desktop: the chat column above the composer (the message column MessageContainer registers for the
+  // voice float card), so the card never covers the channel sidebar, the user card, the members list or a docked panel.
+  const chatRegion = useFloatDockRegion();
+  // Pages with no chat column (home, settings, a voice room): bottom-right of the page, above the bottom chrome.
   const offset = useBottomChromeOffset(BOTTOM_CHROME_ORDER.TOAST);
   const gap = useSnackbarGap();
   const measureRef = useMeasuredChromeItem({
@@ -59,9 +64,7 @@ export const NewDesignBanner: React.FC = () => {
   if (!wanted || !isMyTurn) return null;
 
   const narrow = gap === SNACKBAR_GAP.xs;
-  const bottom = `calc(${offset.css} + ${gap}px)`;
-  // Full width less 8px on a phone, then at the right corner of the content.
-  const position: React.CSSProperties = narrow ? { left: 8, right: 8 } : { right: WIDE_INSET };
+  const position = bannerPosition({ narrow, region: chatRegion, bottomChrome: offset.css, gap });
 
   return (
     <div
@@ -69,12 +72,11 @@ export const NewDesignBanner: React.FC = () => {
       role="status"
       aria-live="polite"
       data-chrome-offset={offset.px}
+      data-anchor={narrow ? 'phone' : chatRegion ? 'chat-column' : 'page'}
       style={{
         position: 'fixed',
-        bottom,
         zIndex: BANNER_Z_INDEX,
         boxSizing: 'border-box',
-        maxWidth: narrow ? undefined : WIDE_MAX_WIDTH,
         ...position,
         // The kit's card has no shadow of its own: a floating notice needs one.
         filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35))',
@@ -103,3 +105,30 @@ export const NewDesignBanner: React.FC = () => {
     </div>
   );
 };
+
+/**
+ * Where the card goes. Phone: full width less 8px, above the nav and composer (bottom chrome). Tablet and desktop:
+ * the bottom-right corner of the chat column, just above the composer; with no chat column on the page, the
+ * bottom-right of the page above the bottom chrome (the page's own area: the rail and sidebars are on the left).
+ */
+function bannerPosition({
+  narrow,
+  region,
+  bottomChrome,
+  gap,
+}: {
+  narrow: boolean;
+  region: Rect | null;
+  bottomChrome: string;
+  gap: number;
+}): React.CSSProperties {
+  if (narrow) return { left: 8, right: 8, bottom: `calc(${bottomChrome} + ${gap}px)` };
+  if (!region) return { right: WIDE_INSET, bottom: `calc(${bottomChrome} + ${gap}px)`, maxWidth: WIDE_MAX_WIDTH };
+  // The region is in viewport coordinates; a fixed box's right/bottom count from the viewport's edges.
+  const viewport = document.documentElement;
+  return {
+    right: Math.max(0, viewport.clientWidth - (region.left + region.width)) + WIDE_INSET,
+    bottom: Math.max(0, viewport.clientHeight - (region.top + region.height)) + gap,
+    maxWidth: Math.max(0, Math.min(WIDE_MAX_WIDTH, region.width - 2 * WIDE_INSET)),
+  };
+}

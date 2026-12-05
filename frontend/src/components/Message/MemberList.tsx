@@ -296,6 +296,7 @@ const MemberList: React.FC<MemberListProps> = ({
 
   return (
     <Box
+      data-testid="member-list"
       sx={{
         width: fullWidth ? "100%" : 240,
         height: "100%",

@@ -22,6 +22,17 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
+// The chat column above the composer (null: no chat column on the page) and the snackbar gap (8: phone, 24: wider).
+let mockRegion: { left: number; top: number; width: number; height: number } | null = null;
+let mockGap = 8;
+vi.mock('../../hooks/useFloatDockRegion', () => ({
+  useFloatDockRegion: (enabled = true) => (enabled ? mockRegion : null),
+}));
+vi.mock('../../contexts/BottomChromeContext', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useSnackbarGap: () => mockGap,
+}));
+
 const SETTINGS_URL = 'http://localhost:3000/api/appearance-settings';
 
 /** The app shell's sync: applies the account's settings once they arrive. */
@@ -63,6 +74,8 @@ function tree() {
 const settled = () => waitFor(() => expect(document.body).toBeTruthy()).then(() => new Promise((resolve) => setTimeout(resolve, 100)));
 
 beforeEach(() => {
+  mockRegion = null;
+  mockGap = 8;
   localStorage.clear();
   resetNewDesignBannerMemory();
   clearDesignPreview();
@@ -203,4 +216,54 @@ describe('NewDesignBanner', () => {
     await settled();
     expect(screen.queryByText(TEXT)).toBeNull();
   });
+
+  describe('placement', () => {
+    const card = async () => (await screen.findByText('Try the new design?')).closest<HTMLElement>('[role="status"]')!;
+
+    it('phone: full width less 8px, whatever the chat column', async () => {
+      mockRegion = { left: 0, top: 0, width: 400, height: 600 };
+      renderWithProviders(tree());
+      const el = await card();
+      expect(el).toHaveAttribute('data-anchor', 'phone');
+      expect(el.style.left).toBe('8px');
+      expect(el.style.right).toBe('8px');
+    });
+
+    it('wider: the bottom-right of the chat column, just above the composer, never past its width', async () => {
+      mockGap = 24;
+      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440);
+      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900);
+      // The chat column runs from x=312 to x=1200 (the members list is to its right); the composer starts at y=820.
+      mockRegion = { left: 312, top: 48, width: 888, height: 772 };
+      renderWithProviders(tree());
+      const el = await card();
+      expect(el).toHaveAttribute('data-anchor', 'chat-column');
+      expect(el.style.right).toBe(`${1440 - 1200 + 24}px`);
+      expect(el.style.bottom).toBe(`${900 - 820 + 24}px`);
+      expect(el.style.maxWidth).toBe('360px');
+      expect(el.style.left).toBe('');
+    });
+
+    it('wider, narrow chat column: the card shrinks to fit inside it', async () => {
+      mockGap = 24;
+      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024);
+      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(768);
+      mockRegion = { left: 600, top: 0, width: 300, height: 700 };
+      renderWithProviders(tree());
+      const el = await card();
+      expect(el.style.right).toBe(`${1024 - 900 + 24}px`);
+      expect(el.style.maxWidth).toBe(`${300 - 48}px`);
+    });
+
+    it('wider, no chat column on the page: the bottom-right of the page, above the bottom chrome', async () => {
+      mockGap = 24;
+      renderWithProviders(tree());
+      const el = await card();
+      expect(el).toHaveAttribute('data-anchor', 'page');
+      expect(el.style.right).toBe('24px');
+      expect(el.style.maxWidth).toBe('360px');
+      expect(el.style.bottom).toContain('24px');
+    });
+  });
 });
+

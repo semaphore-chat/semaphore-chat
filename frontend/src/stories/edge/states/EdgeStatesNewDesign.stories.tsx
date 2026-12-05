@@ -4,9 +4,11 @@
  * does not mount `ClassicShell`, so the story mounts the banner as an overlay, like the other app chrome.
  */
 import { useThemeSync } from '../../../hooks/useThemeSync';
+import { ClickOnMount } from '../../fixtures/interactions';
+import { findButtonByIconTestId } from '../../fixtures/domQueries';
 import { NewDesignBanner } from '../../../components/PWA/NewDesignBanner';
 import { edgeScreen } from '../../fixtures/edge/states';
-import { bigCommunityScenario, generalChannel, primaryCommunity } from '../../fixtures/scenarios';
+import { bigCommunityScenario, generalChannel, primaryCommunity, primaryVoiceChannel } from '../../fixtures/scenarios';
 
 const s = bigCommunityScenario;
 const chatPath = `/community/${primaryCommunity.id}/channel/${generalChannel.id}`;
@@ -33,6 +35,33 @@ BannerPhoneLight.meta = { viewports: ['phone'] };
 export const BannerPhoneShort = edgeScreen(s, '/direct-messages', { overlay: banner });
 BannerPhoneShort.meta = { viewports: ['phone-short'] };
 
-/** Tablet and desktop: bottom-right card above the composer, clear of the sidebar user card. */
+/**
+ * Tablet and desktop, members list open on desktop: the card sits in the chat column's bottom-right corner just
+ * above the composer, clear of the channel sidebar, the user card and the members list.
+ */
 export const BannerWide = edgeScreen(s, chatPath, { overlay: banner });
 BannerWide.meta = { viewports: ['tablet', 'desktop'] };
+
+/**
+ * Desktop with the pinned-messages panel docked (it takes the members list's place, so the list is hidden): the
+ * card stays in the narrower chat column, off the panel.
+ */
+export const BannerDockedPanel = edgeScreen(s, chatPath, {
+  overlay: (
+    <>
+      <ClickOnMount find={() => findButtonByIconTestId('PushPinIcon')} />
+      {banner}
+    </>
+  ),
+});
+BannerDockedPanel.meta = { viewports: ['desktop'] };
+
+/** A voice channel (no chat column): bottom-right of the page, above the bottom chrome. */
+export const BannerVoiceRoom = edgeScreen(s, `/community/${primaryCommunity.id}/channel/${primaryVoiceChannel.id}`, {
+  overlay: banner,
+});
+BannerVoiceRoom.meta = { viewports: ['tablet', 'desktop'] };
+
+/** Settings (no chat column): bottom-right of the page. */
+export const BannerSettings = edgeScreen(s, '/settings', { overlay: banner });
+BannerSettings.meta = { viewports: ['tablet', 'desktop'] };

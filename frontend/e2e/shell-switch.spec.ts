@@ -12,6 +12,8 @@ import type { Page, Request } from '@playwright/test';
 import { test, expect, bannerControl, TEST_USER, API_BASE, MEMBER_USER, createWorld, openSession, shot, deleteWorlds } from './fixtures';
 import { NEW_SHELL_REQUEST } from './fixtures/lounge';
 
+type Box = { x: number; y: number; width: number; height: number };
+
 test.describe.configure({ mode: 'serial' });
 
 /** The viewport meta tag as index.html ships it: this change must not touch it. */
@@ -151,12 +153,14 @@ test.describe('Shell switch', () => {
 
   test('the banner in the old shell: "Try it" switches at once and saves; "No thanks" stays away after a reload', async ({
     browser,
+    request,
   }, testInfo) => {
     test.setTimeout(120_000);
     const lounge = (page: Page) => page.locator('[data-shell="lounge"]');
     const eventually = { timeout: 30_000 };
     // Every other spec starts with the banner dismissed; this one is about the banner.
     bannerControl.show = true;
+    const world = await createWorld(request);
     const { context, page, token } = await openSession(browser, MEMBER_USER);
     try {
       await setAccountNewDesign(page, token, false);
@@ -180,6 +184,33 @@ test.describe('Shell switch', () => {
       expect(topmost).toContain('Log out');
       await page.keyboard.press('Escape');
       await expect(logOut).toHaveCount(0);
+
+      // In a channel the banner sits in the chat column, above the composer: off the members list and the user card.
+      await page.goto(`/#/community/${world.communityId}`);
+      const composer = page.getByRole('textbox', { name: /^Message #/ });
+      await expect(composer).toBeVisible();
+      const members = page.getByTestId('member-list');
+      await expect(members).toBeVisible();
+      const card = page.getByRole('status').filter({ hasText: 'Try the new design?' });
+      await expect(card).toHaveAttribute('data-anchor', 'chat-column');
+      const userCard = page.getByRole('button', { name: 'Account menu' });
+      await expect
+        .poll(async () => {
+          const [b, m, u, c] = await Promise.all([card, members, userCard, composer].map((l) => l.boundingBox()));
+          if (!b || !m || !u || !c) return 'missing box';
+          const overlaps = (a: Box, o: Box) =>
+            a.x < o.x + o.width && o.x < a.x + a.width && a.y < o.y + o.height && o.y < a.y + a.height;
+          return [
+            overlaps(b, m) && 'covers the members list',
+            overlaps(b, u) && 'covers the user card',
+            b.y + b.height > c.y && 'reaches into the composer',
+            b.x + b.width > m.x && 'is right of the chat column',
+          ]
+            .filter(Boolean)
+            .join(', ');
+        }, eventually)
+        .toBe('');
+      await shot(page, testInfo, '5b-new-design-banner-in-a-channel');
 
       await page.getByRole('button', { name: 'No thanks' }).click();
       await expect(offer).toHaveCount(0);
