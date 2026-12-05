@@ -1,0 +1,45 @@
+# W13, the Windows installer copy (--update-windows): the app is told it was installed by the
+# Windows installer. The loopback feed lists the windows-nsis installer beside a portable zip and an
+# AppImage; the app downloads only the installer into the run's cache and checks its SHA-256.
+# "Restart to update" reaches the restart seam with that installer: the seam checks it as the app
+# does before running it (private folder, SHA-256), records the command line, runs nothing, and
+# answers that it couldn't start it, so the card shows that failure with the release page. Running
+# the installer and the relaunch need real Windows.
+
+app 1280 1000
+click auth-connect
+wait core label "Username" within 5
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core connection connected
+
+# Downloaded and verified: the same card as the AppImage's, "Restart to update".
+wait core w13 state ready within 20
+wait core w13 banner 9.9.9 within 5
+wait core element update-restart
+wait idle
+shot 01-installer-ready
+
+# "Restart to update": the installer is checked again and its command line is the two fixed flags.
+click update-restart
+wait core w13 restart-asked 1 within 5
+wait core w13 installer verified within 5
+expect core w13 installer-args /S /RELAUNCH
+
+# The seam couldn't start it: the failure card, with the release page and Retry.
+wait core w13 state failed within 5
+wait core element update-release-notes
+wait core element update-retry
+wait idle
+shot 02-installer-failed
+
+# Retry checks again; the update is still ready, and the restart button is back.
+click update-retry
+wait core w13 checks 2 within 10
+wait core w13 state ready within 10
+wait core element update-restart

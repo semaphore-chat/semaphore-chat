@@ -1502,13 +1502,7 @@ impl Rig {
                 ),
             },
             // The restart seam: records that it was asked, and opens no process.
-            restart: self.update.as_ref().map(|feed| {
-                let restarts = feed.restarts();
-                Rc::new(move |_: &mut App| {
-                    restarts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    Ok(())
-                }) as semaphore_app::RestartApp
-            }),
+            restart: self.update.as_ref().map(|feed| feed.restart_seam()),
         };
         let mut app = None;
         let (handle, _) = self.driver.cx.update(|cx| {
@@ -3078,8 +3072,14 @@ fn main() -> Result<()> {
             .transpose()?
             .unwrap_or(30_000),
     );
-    let update = args.iter().any(|arg| arg == "--update");
-    args.retain(|arg| arg != "--update");
+    let update = if args.iter().any(|arg| arg == "--update-windows") {
+        Some(w13::Flavor::WindowsInstaller)
+    } else if args.iter().any(|arg| arg == "--update") {
+        Some(w13::Flavor::AppImage)
+    } else {
+        None
+    };
+    args.retain(|arg| arg != "--update" && arg != "--update-windows");
     let livekit = match (
         optional_flag(&mut args, "--livekit-http")?,
         optional_flag(&mut args, "--livekit-key")?,
@@ -3108,10 +3108,9 @@ fn main() -> Result<()> {
     if data_dir.exists() {
         std::fs::remove_dir_all(&data_dir)?;
     }
-    let update = if update {
-        Some(w13::start(&data_dir)?)
-    } else {
-        None
+    let update = match update {
+        Some(flavor) => Some(w13::start(&data_dir, flavor)?),
+        None => None,
     };
     let mut rig = Rig::new(server, now_ms, data_dir, livekit, heartbeat, update);
     let result = rig.run(&steps, &out_dir);

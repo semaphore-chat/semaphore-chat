@@ -43,9 +43,8 @@ pub enum ArtifactKind {
     Deb,
     Rpm,
     WindowsZip,
-    /// The NSIS installer (`Semaphore-Chat-Native-Setup-<version>-x64.exe`). Listed so the feed
-    /// describes every published file; no install kind downloads it yet (Windows is announced
-    /// only, and running the installer silently with `/S` is a later step).
+    /// The NSIS installer (`Semaphore-Chat-Native-Setup-<version>-x64.exe`): what a copy the
+    /// installer installed downloads and runs (`/S /RELAUNCH`) to update.
     WindowsNsis,
 }
 

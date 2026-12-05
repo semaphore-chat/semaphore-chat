@@ -5,7 +5,8 @@
 //! | AppImage | `$APPIMAGE` names a regular file, this process's executable lies inside `$APPDIR` (so it runs from that image, not from one whose variables leaked to it), and the file's folder is this user's alone and writable | replaces that file and restarts |
 //! | .deb | the executable is under `/usr` or `/opt`, is not writable, and the distribution is Debian-like | downloads the package; the user installs it |
 //! | .rpm | the same, on a Fedora-like (`dnf`) or SUSE-like (`zypper`) distribution | downloads the package; the user installs it |
-//! | Windows zip | a Windows build | downloads nothing: the settings row opens the release page |
+//! | Windows installer | the executable sits directly in the folder the installer registered (`InstallLocation` under `HKCU\Software\app.semaphorechat.semaphore`), and that folder is the user's own (owner and access list: [`crate::update::acl`]) | downloads the installer; "Restart to update" runs it silently and it starts the app again |
+//! | Windows zip | any other Windows build | downloads nothing: the settings row opens the release page |
 //! | anything else | a checkout, a sandbox, a package in a directory a user owns, an unsupported format | never updates |
 //!
 //! Nothing here reads the environment while deciding: [`InstallEnv::current`] reads it once, and
@@ -19,8 +20,15 @@
 //! file. So the AppImage install needs the canonical executable to be under the canonical
 //! `APPDIR` (the image's mount); otherwise the variables are ignored and detection carries on as
 //! for any other executable.
+//!
+//! **Why the folder must match too, on Windows.** The registry says where *an* installer copy
+//! lives, not that this process is it: a portable zip run on a machine that also has the
+//! installed app would otherwise download the installer and replace the other copy. So only an
+//! executable directly inside the registered folder counts, and a registered folder others can
+//! write is announced only, like the zip: the installer will run from the per-user cache, but the
+//! copy it replaces must not be one someone else could have planted.
 
-use crate::update::manifest::ArtifactKind;
+use crate::update::manifest::{ArtifactKind, Sha256Digest};
 use std::path::{Path, PathBuf};
 
 /// The operating system this build runs on, as far as installing goes.
@@ -59,6 +67,14 @@ pub enum ReadyAction {
     Restart { path: PathBuf },
     /// The package at `path` is downloaded: the user installs it with `command`.
     Package { path: PathBuf, command: String },
+    /// The Windows installer at `path` is downloaded and matched `sha256`: restarting runs it
+    /// silently ([`crate::update::installer::launch`] checks the hash again first), and it starts
+    /// the app again. `release_url` is the release's page, for when it can't be started.
+    Installer {
+        path: PathBuf,
+        sha256: Sha256Digest,
+        release_url: Option<String>,
+    },
 }
 
 /// How this copy of the app was installed.
@@ -70,7 +86,10 @@ pub enum InstallKind {
     Deb { path: PathBuf },
     /// Installed from an `.rpm`; the executable is `path`.
     Rpm { path: PathBuf, manager: RpmManager },
-    /// A Windows build: today a portable zip with no installer.
+    /// Installed by the Windows installer; the executable is `exe`, in the registered folder.
+    WindowsInstaller { exe: PathBuf },
+    /// Any other Windows build: the portable zip, or an installer copy that can't be trusted to
+    /// update (see the module's notes).
     WindowsZip,
     /// A development build, a sandbox, a package this build doesn't know, or an AppImage it
     /// cannot write. Never updates.
@@ -84,6 +103,7 @@ impl InstallKind {
             Self::AppImage { .. } => Some(ArtifactKind::AppImage),
             Self::Deb { .. } => Some(ArtifactKind::Deb),
             Self::Rpm { .. } => Some(ArtifactKind::Rpm),
+            Self::WindowsInstaller { .. } => Some(ArtifactKind::WindowsNsis),
             Self::WindowsZip => Some(ArtifactKind::WindowsZip),
             Self::Unknown => None,
         }
@@ -94,12 +114,21 @@ impl InstallKind {
     pub fn downloads(&self) -> bool {
         matches!(
             self,
-            Self::AppImage { .. } | Self::Deb { .. } | Self::Rpm { .. }
+            Self::AppImage { .. }
+                | Self::Deb { .. }
+                | Self::Rpm { .. }
+                | Self::WindowsInstaller { .. }
         )
     }
 
-    /// Whether the app can install the update itself and restart into it.
+    /// Whether the app can install the update itself and restart into it ("Restart to update").
     pub fn installs_itself(&self) -> bool {
+        matches!(self, Self::AppImage { .. } | Self::WindowsInstaller { .. })
+    }
+
+    /// Whether the download replaces the running file in place (an AppImage), keeping the old one
+    /// beside it. Every other download goes to the cache.
+    pub fn replaces_in_place(&self) -> bool {
         matches!(self, Self::AppImage { .. })
     }
 
@@ -109,6 +138,7 @@ impl InstallKind {
             Self::AppImage { .. } => "AppImage",
             Self::Deb { .. } => ".deb package",
             Self::Rpm { .. } => ".rpm package",
+            Self::WindowsInstaller { .. } => "Windows installer copy",
             Self::WindowsZip => "Windows portable build",
             Self::Unknown => "this installation",
         }
@@ -167,6 +197,11 @@ pub struct InstallEnv {
     /// Whether this user may write the executable.
     pub exe_writable: bool,
     pub family: PackageFamily,
+    /// Windows: the folder the installer registered (`InstallLocation`), canonical, when the value
+    /// is an absolute path to an existing folder.
+    pub install_location: Option<PathBuf>,
+    /// Whether that folder is this user's own ([`crate::update::download::check_private_dir`]).
+    pub install_location_private: bool,
 }
 
 impl InstallEnv {
@@ -201,6 +236,20 @@ impl InstallEnv {
         } else {
             PackageFamily::Unknown
         };
+        let install_location = if os == Os::Windows {
+            registered_install_location()
+        } else {
+            None
+        };
+        let install_location_private = install_location.as_deref().is_some_and(|dir| {
+            match crate::update::download::check_private_dir(dir) {
+                Ok(()) => true,
+                Err(reason) => {
+                    log::info!("the installed copy is announced only: {reason}");
+                    false
+                }
+            }
+        });
         Self {
             os,
             appimage,
@@ -209,6 +258,21 @@ impl InstallEnv {
             exe,
             exe_writable,
             family,
+            install_location,
+            install_location_private,
+        }
+    }
+
+    /// Whether this process is the copy the Windows installer put in its registered folder: the
+    /// executable is directly inside it, and the folder is this user's own.
+    fn runs_from_installed_copy(&self) -> bool {
+        match (&self.install_location, &self.exe) {
+            (Some(location), Some(exe)) => {
+                self.install_location_private
+                    && location.is_absolute()
+                    && exe.parent() == Some(location.as_path())
+            }
+            _ => false,
         }
     }
 
@@ -264,10 +328,37 @@ impl InstallEnv {
                     PackageFamily::Unknown => InstallKind::Unknown,
                 }
             }
-            Os::Windows => InstallKind::WindowsZip,
+            Os::Windows => match &self.exe {
+                Some(exe) if self.runs_from_installed_copy() => {
+                    InstallKind::WindowsInstaller { exe: exe.clone() }
+                }
+                _ => InstallKind::WindowsZip,
+            },
             Os::Other => InstallKind::Unknown,
         }
     }
+}
+
+/// `InstallLocation` under the installer's key (`HKCU\Software\<APP_ID>`, as `installer.nsi`
+/// writes it), canonical, when it names an existing folder by an absolute path.
+fn registered_install_location() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let value = crate::links::registry_value(
+        &format!(r"Software\{}", crate::links::APP_ID),
+        "InstallLocation",
+    );
+    #[cfg(not(windows))]
+    let value: Option<String> = None;
+    install_location_from(value)
+}
+
+/// [`registered_install_location`]'s rule for the registry's text: absolute, existing, a folder.
+fn install_location_from(value: Option<String>) -> Option<PathBuf> {
+    value
+        .map(|text| PathBuf::from(text.trim()))
+        .filter(|path| path.is_absolute())
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .filter(|path| path.is_dir())
 }
 
 /// The package family an `/etc/os-release` says it is.
@@ -358,6 +449,8 @@ mod tests {
             }),
             exe_writable: false,
             family: PackageFamily::Debian,
+            install_location: None,
+            install_location_private: false,
         }
     }
 
@@ -504,22 +597,152 @@ mod tests {
         assert_eq!(arch.detect(), InstallKind::Unknown);
     }
 
-    #[test]
-    fn windows_notifies_only() {
-        let windows = InstallEnv {
+    /// A Windows environment: `exe` runs, and the installer registered `location`.
+    fn windows(exe: &str, location: Option<&str>, private: bool) -> InstallEnv {
+        InstallEnv {
             os: Os::Windows,
             appimage: None,
             appimage_writable: false,
             appdir: None,
-            exe: Some("C:\\Users\\mike\\Semaphore\\semaphore-app.exe".into()),
+            exe: Some(PathBuf::from(exe)),
             exe_writable: true,
             family: PackageFamily::Unknown,
-        };
-        assert_eq!(windows.detect(), InstallKind::WindowsZip);
-        assert!(!windows.detect().downloads());
+            install_location: location.map(PathBuf::from),
+            install_location_private: private,
+        }
+    }
+
+    // Absolute on the OS the tests run on: `C:\...` isn't absolute on Linux.
+    #[cfg(windows)]
+    const INSTALLED: &str = r"C:\Users\mike\AppData\Local\Programs\Semaphore Chat";
+    #[cfg(not(windows))]
+    const INSTALLED: &str = "/c/Users/mike/AppData/Local/Programs/Semaphore Chat";
+
+    fn installed_exe() -> String {
+        Path::new(INSTALLED)
+            .join("semaphore-app.exe")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_portable_windows_copy_notifies_only() {
+        // No installer has ever run here.
+        let portable = windows(r"C:\Users\mike\Semaphore\semaphore-app.exe", None, false);
+        assert_eq!(portable.detect(), InstallKind::WindowsZip);
+        assert!(!portable.detect().downloads());
+        assert!(!portable.detect().installs_itself());
         assert_eq!(
-            windows.detect().artifact_kind(),
+            portable.detect().artifact_kind(),
             Some(ArtifactKind::WindowsZip)
+        );
+    }
+
+    #[test]
+    fn the_installed_windows_copy_runs_the_installer() {
+        let exe = installed_exe();
+        let installed = windows(&exe, Some(INSTALLED), true);
+        let kind = installed.detect();
+        assert_eq!(
+            kind,
+            InstallKind::WindowsInstaller {
+                exe: PathBuf::from(&exe)
+            }
+        );
+        assert!(kind.downloads());
+        assert!(kind.installs_itself());
+        assert!(!kind.replaces_in_place());
+        assert_eq!(kind.artifact_kind(), Some(ArtifactKind::WindowsNsis));
+        assert_eq!(kind.label(), "Windows installer copy");
+        assert_eq!(kind.command(Path::new("/tmp/a.exe")), None);
+    }
+
+    /// The registry names an installed copy, but this process isn't it: a portable zip on a
+    /// machine that also has the installed app never replaces the other copy.
+    #[test]
+    fn a_portable_copy_beside_an_installed_one_is_not_taken_for_it() {
+        let portable = windows(
+            r"C:\Users\mike\Downloads\semaphore-app.exe",
+            Some(INSTALLED),
+            true,
+        );
+        assert_eq!(portable.detect(), InstallKind::WindowsZip);
+        // In a subfolder of the registered one: not the installer's file either.
+        let nested = Path::new(INSTALLED)
+            .join("old")
+            .join("semaphore-app.exe")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            windows(&nested, Some(INSTALLED), true).detect(),
+            InstallKind::WindowsZip
+        );
+        // A folder that only starts with the registered name.
+        let lookalike = format!("{INSTALLED} Evil");
+        let lookalike_exe = Path::new(&lookalike)
+            .join("semaphore-app.exe")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            windows(&lookalike_exe, Some(INSTALLED), true).detect(),
+            InstallKind::WindowsZip
+        );
+        // No executable path at all.
+        let mut unknown = windows(&installed_exe(), Some(INSTALLED), true);
+        unknown.exe = None;
+        assert_eq!(unknown.detect(), InstallKind::WindowsZip);
+    }
+
+    /// An installed copy in a folder other users can write is announced only.
+    #[test]
+    fn an_installed_copy_in_a_shared_folder_only_notifies() {
+        let shared = windows(&installed_exe(), Some(INSTALLED), false);
+        assert_eq!(shared.detect(), InstallKind::WindowsZip);
+        // A relative registered location is never trusted.
+        let relative = windows(
+            "Programs/Semaphore Chat/semaphore-app.exe",
+            Some("Programs/Semaphore Chat"),
+            true,
+        );
+        assert_eq!(relative.detect(), InstallKind::WindowsZip);
+    }
+
+    /// Linux never reads the installer's registration, whatever the fields say.
+    #[test]
+    fn the_registration_means_nothing_on_linux() {
+        let mut linux = env(Os::Linux, None, false);
+        linux.install_location = Some("/usr/bin".into());
+        linux.install_location_private = true;
+        assert_eq!(
+            linux.detect(),
+            InstallKind::Deb {
+                path: "/usr/bin/semaphore-app".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_registered_location_must_be_an_existing_absolute_folder() {
+        assert_eq!(install_location_from(None), None);
+        assert_eq!(install_location_from(Some(String::new())), None);
+        assert_eq!(install_location_from(Some("relative\\dir".into())), None);
+        let dir = std::env::temp_dir();
+        let canonical = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(
+            install_location_from(Some(format!("  {}  ", dir.display()))),
+            Some(canonical)
+        );
+        // A file is not a folder; a folder that doesn't exist is nothing.
+        let file = dir.join(format!("semaphore-install-location-{}", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(
+            install_location_from(Some(file.display().to_string())),
+            None
+        );
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            install_location_from(Some(file.display().to_string())),
+            None
         );
     }
 

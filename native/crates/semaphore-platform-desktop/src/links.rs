@@ -599,6 +599,13 @@ pub fn same_windows_path(a: &str, b: &str) -> bool {
     normal(a) == normal(b)
 }
 
+/// One `REG_SZ` value under `HKEY_CURRENT_USER\<subkey>`, as text. The updater reads the
+/// installer's `InstallLocation` with it.
+#[cfg(windows)]
+pub(crate) fn registry_value(subkey: &str, name: &str) -> Option<String> {
+    windows::value(subkey, name)
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -646,7 +653,7 @@ mod windows {
     }
 
     /// One value, as text.
-    fn value(subkey: &str, name: &str) -> Option<String> {
+    pub(super) fn value(subkey: &str, name: &str) -> Option<String> {
         let subkey_w = wide(subkey);
         let mut key: HKEY = std::ptr::null_mut();
         // SAFETY: a valid string, and `key` is closed below.

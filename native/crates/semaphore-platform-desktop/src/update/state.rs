@@ -522,8 +522,8 @@ impl Updater {
         let request = DownloadRequest {
             artifact: &artifact,
             target: target.clone(),
-            executable: self.config.install.installs_itself(),
-            keep_previous: self.config.install.installs_itself(),
+            executable: self.config.install.replaces_in_place(),
+            keep_previous: self.config.install.replaces_in_place(),
             stall: Stall::default(),
         };
         let downloaded = download::download(
@@ -565,6 +565,20 @@ impl Updater {
                     },
                 }
             }
+            InstallKind::WindowsInstaller { .. } => {
+                // Only this installer is kept: an older one is never run.
+                if let Err(error) = download::sweep_packages(&self.cache_dir(), Some(&target)) {
+                    log::warn!("cannot remove older update installers: {error}");
+                }
+                UpdateState::Ready {
+                    version,
+                    action: ReadyAction::Installer {
+                        path: target,
+                        sha256: artifact.sha256,
+                        release_url: manifest.and_then(|manifest| manifest.notes_url),
+                    },
+                }
+            }
             // `target` refuses these, so a download never gets here.
             InstallKind::WindowsZip | InstallKind::Unknown => {
                 return self.fail(UpdateState::Failed {
@@ -589,7 +603,9 @@ impl Updater {
     fn target(&self, artifact: &Artifact, version: &Version) -> Result<PathBuf, DownloadError> {
         match &self.config.install {
             InstallKind::AppImage { path } => Ok(path.clone()),
-            InstallKind::Deb { .. } | InstallKind::Rpm { .. } => {
+            InstallKind::Deb { .. }
+            | InstallKind::Rpm { .. }
+            | InstallKind::WindowsInstaller { .. } => {
                 let extension = artifact.kind.extension();
                 let name = download::package_name(&artifact.url, &version.to_string(), extension);
                 Ok(self.cache_dir().join(name))
@@ -620,6 +636,13 @@ impl Updater {
                 }
                 if let Err(error) = download::clear_partial(path) {
                     log::warn!("cannot remove an unfinished update download: {error}");
+                }
+            }
+            // An installer from an earlier run either ran (this is the new build) or wasn't
+            // wanted: the check downloads the current one again. Nothing old is ever run.
+            InstallKind::WindowsInstaller { .. } => {
+                if let Err(error) = download::sweep_packages(&self.cache_dir(), None) {
+                    log::warn!("cannot remove earlier update installers: {error}");
                 }
             }
             InstallKind::Deb { .. } | InstallKind::Rpm { .. } => {
@@ -1059,6 +1082,167 @@ mod tests {
             fixture.server.count("/a.AppImage"),
             0,
             "nothing was downloaded"
+        );
+    }
+
+    /// The installer copy: a manifest with the installer, the portable zip and the AppImage.
+    fn serve_windows(fixture: &Fixture, installer: &[u8], sha256_of: &[u8]) {
+        fixture.server.route(
+            "/latest.json",
+            Response::ok(format!(
+                r#"{{"version": "{VERSION}", "notes_url": "https://example.org/notes",
+                    "artifacts": [
+                    {{"kind": "windows-zip", "arch": "x86_64", "url": "{zip}",
+                      "sha256": "{zip_sha}", "size": 3}},
+                    {{"kind": "windows-nsis", "arch": "x86_64", "url": "{exe}",
+                      "sha256": "{exe_sha}", "size": {exe_size}}},
+                    {{"kind": "appimage", "arch": "x86_64", "url": "{appimage}",
+                      "sha256": "{zip_sha}", "size": 3}}]}}"#,
+                zip = fixture.server.url("/Semaphore-Chat-Native-9.9.9-x64.zip"),
+                zip_sha = digest(b"zip"),
+                exe = fixture
+                    .server
+                    .url("/Semaphore-Chat-Native-Setup-9.9.9-x64.exe"),
+                exe_sha = digest(sha256_of),
+                exe_size = installer.len(),
+                appimage = fixture.server.url("/a.AppImage"),
+            )),
+        );
+        fixture.server.route(
+            "/Semaphore-Chat-Native-Setup-9.9.9-x64.exe",
+            Response::ok(installer),
+        );
+    }
+
+    fn windows_installer(fixture: &Fixture) -> UpdateConfig {
+        UpdateConfig {
+            install: InstallKind::WindowsInstaller {
+                exe: fixture
+                    .dir
+                    .join("Programs/Semaphore Chat/semaphore-app.exe"),
+            },
+            ..fixture.config.clone()
+        }
+    }
+
+    /// The installer copy downloads the `windows-nsis` artifact (and nothing else) to the
+    /// per-user cache, checks its SHA-256, and offers "Restart to update" with the file and the
+    /// hash the restart checks again.
+    #[tokio::test]
+    async fn the_installer_copy_downloads_and_verifies_the_installer() {
+        let fixture = Fixture::new("nsis").await;
+        serve_windows(&fixture, BODY, BODY);
+        // An installer left by an earlier update is swept once this one is complete.
+        let updates = fixture.dir.join("cache/updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::write(
+            updates.join("Semaphore-Chat-Native-Setup-9.9.8-x64.exe"),
+            b"old",
+        )
+        .unwrap();
+        let updater = Updater::new(windows_installer(&fixture), builder()).unwrap();
+        let state = updater.check_and_download().await;
+        let expected = updates.join("Semaphore-Chat-Native-Setup-9.9.9-x64.exe");
+        assert_eq!(
+            state,
+            UpdateState::Ready {
+                version: Version::parse(VERSION).unwrap(),
+                action: ReadyAction::Installer {
+                    path: expected.clone(),
+                    sha256: Sha256Digest::parse(&digest(BODY)).unwrap(),
+                    release_url: Some("https://example.org/notes".into()),
+                },
+            }
+        );
+        assert_eq!(std::fs::read(&expected).unwrap(), BODY);
+        assert!(
+            !updates
+                .join("Semaphore-Chat-Native-Setup-9.9.8-x64.exe")
+                .exists()
+        );
+        assert!(!download::temporary_path(&expected).exists());
+        assert_eq!(
+            fixture
+                .server
+                .count("/Semaphore-Chat-Native-Setup-9.9.9-x64.exe"),
+            1
+        );
+        assert_eq!(
+            fixture.server.count("/Semaphore-Chat-Native-9.9.9-x64.zip"),
+            0
+        );
+        assert_eq!(fixture.server.count("/a.AppImage"), 0);
+        // The running AppImage of the fixture (another install) is not touched.
+        assert_eq!(
+            std::fs::read(&fixture.appimage).unwrap(),
+            b"the running build"
+        );
+        // A restart in the next run: the installer is gone, never run later.
+        updater.clear_leftovers();
+        assert!(!expected.exists());
+    }
+
+    /// An installer that doesn't hash to the manifest's SHA-256 is discarded: no file is left
+    /// to run, and the card says why.
+    #[tokio::test]
+    async fn an_installer_with_the_wrong_hash_is_discarded() {
+        let fixture = Fixture::new("nsis-bad").await;
+        // The same size as the release says, other bytes.
+        let mut evil = BODY.to_vec();
+        evil[0] ^= 0xff;
+        serve_windows(&fixture, &evil, BODY);
+        let updater = Updater::new(windows_installer(&fixture), builder()).unwrap();
+        let state = updater.check_and_download().await;
+        assert_eq!(
+            state,
+            UpdateState::Failed {
+                message: "The download didn't match the release's SHA-256, so it was discarded."
+                    .into(),
+                retryable: true,
+            }
+        );
+        let updates = fixture.dir.join("cache/updates");
+        let left: Vec<_> = std::fs::read_dir(&updates)
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// A release that publishes no installer can't update the installer copy; the zip in the
+    /// feed is not a substitute.
+    #[tokio::test]
+    async fn a_release_without_an_installer_is_refused_for_the_installer_copy() {
+        let fixture = Fixture::new("nsis-none").await;
+        fixture.serve(BODY);
+        let updater = Updater::new(windows_installer(&fixture), builder()).unwrap();
+        let state = updater.check_and_download().await;
+        assert_eq!(
+            state,
+            UpdateState::Failed {
+                message: "Version 9.9.9 has no windows-nsis download for x86_64.".into(),
+                retryable: false,
+            }
+        );
+        assert_eq!(fixture.server.count("/a.AppImage"), 0);
+    }
+
+    /// The portable zip, given the same feed, downloads nothing (today's behaviour).
+    #[tokio::test]
+    async fn the_portable_copy_ignores_the_installer() {
+        let fixture = Fixture::new("nsis-zip").await;
+        serve_windows(&fixture, BODY, BODY);
+        let config = UpdateConfig {
+            install: InstallKind::WindowsZip,
+            ..fixture.config.clone()
+        };
+        let updater = Updater::new(config, builder()).unwrap();
+        let state = updater.check_and_download().await;
+        assert!(matches!(state, UpdateState::Available { .. }), "{state:?}");
+        assert_eq!(
+            fixture
+                .server
+                .count("/Semaphore-Chat-Native-Setup-9.9.9-x64.exe"),
+            0
         );
     }
 

@@ -37,6 +37,12 @@ shot w13-shell-update-failed-desktop
 story shell-update-failed 390 844 light-blue-balanced
 wait idle
 shot w13-shell-update-failed-phone
+story shell-update-failed-installer 1280 800 dark-blue-balanced
+wait idle
+shot w13-shell-update-failed-installer-desktop
+story shell-update-failed-installer 390 844 light-blue-balanced
+wait idle
+shot w13-shell-update-failed-installer-phone
 # The connection chip stacks above the card in the same corner.
 story shell-update-over-offline 1280 800 dark-blue-balanced
 wait idle

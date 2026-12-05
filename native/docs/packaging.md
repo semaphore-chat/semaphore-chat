@@ -227,9 +227,9 @@ next to the packages it built, which `scripts/test-packages.sh` checks:
   version newer. **A stable build ignores pre-release versions** in the feed; a pre-release build
   (`2.0.0-beta.1`) accepts them.
 - `notes_url` is optional; the update card links it when it is there.
-- `kind` is `appimage`, `deb`, `rpm`, `windows-zip` or `windows-nsis` (the installer, listed so
-  the feed describes every published file; no install downloads it yet). A kind this build
-  doesn't know, or another
+- `kind` is `appimage`, `deb`, `rpm`, `windows-zip` or `windows-nsis` (the installer, which an
+  installer-installed copy downloads and runs; the portable zip is only announced). A kind this
+  build doesn't know, or another
   `arch` (`x86_64`, `aarch64`), is ignored, so a future macOS artifact doesn't stop today's
   client. Two artifacts for the same kind and architecture are refused.
 - Every artifact must have `url`, `sha256` (64 hex digits) and `size` (1 byte to 512 MiB).
@@ -317,7 +317,8 @@ this copy is, without writing anything:
 | AppImage | `$APPIMAGE` names a regular file, the running executable is inside `$APPDIR` (the image's mount: so this process runs from that image), and the file's folder is the user's own (owned by them, not writable by group or others, so not `/tmp`) and writable | replaces that file, then restarts |
 | `.deb` | the executable is under `/usr` or `/opt`, is not writable, and `/etc/os-release` is Debian-like | downloads the package; the app shows how to install it |
 | `.rpm` | the same, on a Fedora-like (`dnf`) or SUSE-like (`zypper`) distribution | the same, with that manager's command |
-| Windows portable zip | a Windows build | announces the release; opens the release page, downloads nothing |
+| Windows installer copy | the running `semaphore-app.exe` sits directly in the folder the installer registered (`InstallLocation` under `HKCU\Software\app.semaphorechat.semaphore`), and that folder is the user's own: owned by them, not a link, and its access list lets nobody but them, `SYSTEM` and Administrators change it (`update/acl.rs`) | downloads the installer; "Restart to update" runs it silently and it starts the app again |
+| Windows portable zip | any other Windows build: no registration, an executable elsewhere (a zip unpacked beside an installed copy), or a registered folder others can write | announces the release; opens the release page, downloads nothing |
 | anything else | a checkout, a sandbox, a package in a directory the user owns, a distribution it doesn't recognise, an AppImage in a shared folder | never updates |
 
 `APPIMAGE`/`APPDIR` alone prove nothing: an AppImage runtime exports them to everything it starts,
@@ -325,6 +326,13 @@ so a `.deb` build or a checkout started from an AppImage-packaged terminal inher
 Without the executable inside `$APPDIR` they are ignored and the copy is judged like any other
 executable. An AppImage whose folder others can write is not updated at all: the temporary and
 backup names beside it couldn't be trusted.
+
+The Windows registration is the same kind of hint: it says where *an* installed copy lives, not
+that this process is it. A portable zip run on a machine that also has the installed app would
+otherwise download the installer and upgrade the other copy, so only an executable directly in
+the registered folder counts (not a subfolder, not a folder whose name merely starts the same).
+The registry is read once, in `InstallEnv::current()`; `InstallEnv::detect()` stays a pure
+function of the fields, which is what the tests build on Linux.
 
 Checks run three seconds after the app starts and then hourly, as Electron's do
 (`electron/main.ts`'s `setupAutoUpdater`), and "Check for updates" in Settings > Desktop app runs
@@ -343,11 +351,16 @@ minute is given up.
 | AppImage | downloads beside the running file (`<file>.part`, created new, 0600, no symlink followed), reads it back and checks its size and SHA-256, gives it the replaced file's permission bits, keeps the old file as `<file>.old`, renames the new one into place, and offers "Restart to update" (see "Restarting" below) | `AppImageUpdater.doInstall` deletes the running file (`unlinkSync`) and moves the download into its place, then starts it |
 | `.deb` | downloads to `<cache>/updates/`, then shows the folder and `sudo apt install '<path>'` (apt, not `dpkg -i`, so a release with a new dependency installs). It does not elevate or install | `DebUpdater` runs `dpkg -i` (and `apt-get -f -y` on failure) through `pkexec`/`sudo` |
 | `.rpm` | the same, with `sudo dnf install '<path>'` or `sudo zypper install '<path>'` | `RpmUpdater` runs `dnf`/`zypper` through `pkexec`/`sudo` |
-| Windows (zip or installer) | announces the version; the card's Release notes link is the manifest's `notes_url`, the versioned release's page with both Windows files; nothing is downloaded. Running the installer silently (`/S`) is a later step | n/a (electron-builder ships NSIS/MSI) |
+| Windows installer copy | downloads the `windows-nsis` artifact to `<cache>/updates/` (a folder the access-list check accepts; created new, never through a link) under the same size, https, redirect and SHA-256 rules, removes older installers, and offers "Restart to update" (see "Restarting" below). Nothing runs until the user restarts | `NsisUpdater` downloads the installer and runs it with `--updated /S` on quit or `quitAndInstall` (elevating through `elevate.exe` for a per-machine install) |
+| Windows portable zip | announces the version; the card's Release page link is the manifest's `notes_url`, the versioned release's page with both Windows files; nothing is downloaded | n/a (electron-builder ships NSIS/MSI) |
 
 Native never asks for elevated rights: installing a package is left to the user's package manager.
 That is a deliberate difference from Electron, which installs `.deb`/`.rpm` under `pkexec` (see
 `frontend/src/__tests__/electron/linuxUpdaterInstall.node.test.ts` and `patches/README.md`).
+
+A Windows installer left in `<cache>/updates/` is removed on the next start: either it ran (this
+is the new build) or the user never restarted, and the check downloads the current one again, so
+an old installer is never run.
 
 The old AppImage's `.old` copy is removed on the next start, which proves the new file runs. An
 update that fails (a dropped transfer, a wrong hash, a full disk), or an app that quits mid-download,
@@ -374,6 +387,21 @@ its shutdown it stops the single-instance listener, removes the socket and unloc
 launch would, so it becomes the primary exactly when the old one lets go, however long shutting
 down takes (if the old process dies instead, the kernel frees the lock with the same result). A
 new build that waited 60 s without getting the lock exits and leaves the old app running.
+
+For the Windows installer copy, "Restart to update" (also refused during a call) runs the
+installer instead, and quits. Before starting it, `update::installer::launch` checks again that
+its folder is still the user's own and that the file, opened through a handle that shares it for
+reading only (so it can't be changed or deleted until the process has started), still hashes to
+the SHA-256 the signed manifest named; a file that doesn't is never run. The command line is the
+installer's path and the two fixed flags `/S /RELAUNCH`, nothing else: no path, server address or
+other text from the user or the feed. It starts detached, in the cache folder. The installer
+(`/S /RELAUNCH`, see "Silent switches") waits up to 15 s for the app to quit, closes it if it
+hasn't, upgrades in place, and starts the installed `semaphore-app.exe` again as the same user.
+If the installer can't be started (a changed file, a folder others can now write, a refused
+`CreateProcess`), the app keeps running and the card shows why, with Release page (the
+manifest's `notes_url`) and Retry. Quitting without restarting installs nothing: unlike
+electron-updater, which runs the installer on quit, the AppImage flow this follows only applies
+an update when the user restarts into it.
 
 ### What the user sees
 
@@ -552,6 +580,7 @@ The installer also:
 |---|---|
 | `/S` | Silent install or uninstall (no pages, no prompts; a running app is closed without asking) |
 | `/D=<dir>` | Install directory (NSIS convention: last argument, unquoted, absolute) |
+| `/RELAUNCH` | With `/S` only (read with `GetOptions`): wait up to 15 s for the running app to quit before closing it, and start the installed `semaphore-app.exe` once the install succeeded, as the installing user (the installer is per-user, never elevated). The updater's "Restart to update" runs `/S /RELAUNCH` |
 | `/currentuser` | Ignored (unknown switches are ignored); there is no all-users mode |
 | `Uninstall Semaphore Chat.exe /S` | Silent uninstall (`QuietUninstallString` points here) |
 
@@ -564,8 +593,9 @@ There is no license page, matching the commented-out `license` option in
 - **Signing.** The installer and the exe are unsigned, so SmartScreen warns and no auto-updater
   can trust them. One clearly marked placeholder step in the workflow shows where `signtool`
   goes (on the exe before packaging and on the installer after).
-- **Auto-update hook.** There is no `--updated` handling and no update manifest; `/S` is the
-  switch a future updater would use to install silently.
+- **Auto-update hook.** The updater runs the installer with `/S /RELAUNCH` (see "Auto-update",
+  "Restarting"); there is no `--updated` handling as electron-builder's has, because nothing in
+  the native app needs to know it was just updated.
 - **MSI.** Not built. NSIS is what the Electron app ships, and WiX would need a second toolchain
   for no user-visible gain.
 - **Per-machine install, AUMI, components page.** Electron's installer offers an all-users mode
@@ -599,7 +629,11 @@ stock NSIS 3.08, `7z`) with no network:
 - from the script text: every registry key written by the install section is deleted by the
   uninstall section (directly or through a parent key), every `CreateShortCut` has a matching
   `Delete`, each installed file has its own `Delete` and the directory is removed only if empty, `%APPDATA%` is never touched,
-  `semaphore://` has `-- "%1"`, and the Add/Remove Programs values exist.
+  `semaphore://` has `-- "%1"`, and the Add/Remove Programs values exist;
+- the updater's run: `/RELAUNCH` is read with `GetOptions` only when silent, the install waits
+  for the app before closing it, the installed exe is started with a plain `Exec` (no `runas`,
+  no elevation) only from `.onInstSuccess`, and the flags match `INSTALLER_ARGS` in
+  `update/installer.rs`.
 
 This proves the installer compiles and describes what it will do; it cannot install, start or
 uninstall it. That needs Windows.
@@ -624,7 +658,12 @@ disposable VM) with the artifact from the *next* `native-package` run:
    no window; then `"C:\Temp\sc-test\Uninstall Semaphore Chat.exe" /S`, exit code 0; the
    directory, shortcuts, ARP entry and `HKCU\Software\app.semaphorechat.semaphore` are gone and
    the app's data directory is still there.
-6. If the Electron app is installed too: note which app opens `semaphore://` after each install,
+6. Update (epic #848 A7): install 0.1.0 with the installer, publish 0.1.1 to the feed, start
+   0.1.0. The card shows "Update downloaded!" with Restart to update; restarting closes the app,
+   shows no UAC prompt (note any SmartScreen or antivirus prompt: the installer is unsigned and
+   runs silently), and 0.1.1 starts on its own; Settings > Apps shows 0.1.1 once. A portable zip
+   of 0.1.0 on the same machine only announces 0.1.1.
+7. If the Electron app is installed too: note which app opens `semaphore://` after each install,
    then uninstall the native client and confirm the Electron registration still works.
 
 ### Known limits
@@ -754,16 +793,18 @@ the draft or release first if `gh release create` refuses).
   warn; the RPM test installs with `--nogpgcheck` for the same reason. The update feed itself is
   signed (Ed25519, above), so auto-update trusts the signed manifest's SHA-256, not just HTTPS.
 - **Auto-update.** Implemented against `latest.json` (above): AppImage replaces itself and
-  restarts; `.deb`/`.rpm` are downloaded and the user installs them; Windows is announced only.
-  The feed is signed and published by `native-release.yml` (above). Still missing: running the
-  NSIS installer (`/S`) for the Windows case, and a first real release proving it end to end.
+  restarts; `.deb`/`.rpm` are downloaded and the user installs them; a Windows installer copy
+  downloads the installer and runs it silently on "Restart to update"; the portable zip is
+  announced only. The feed is signed and published by `native-release.yml` (above). Still
+  missing: a first real release proving it end to end, including on Windows the silent run of an
+  unsigned installer (SmartScreen, antivirus) and the relaunch, which CI cannot show.
 - **macOS.** Not built. GPUI's macOS support exists, but our vendored video-surface patches are
   Linux and Windows only.
 - **Flatpak.** Not built. It would need a manifest, the PipeWire and screen-capture portal
   permissions, and a keyring path that works inside the sandbox.
 - **Windows installer signing, MSI and update hook.** The NSIS installer is built and checked,
-  but it is unsigned (SmartScreen warns; no updater can trust it), there is no MSI and no
-  auto-update integration beyond `/S`. It is per-user only: there is no elevated all-users mode,
+  but it is unsigned (SmartScreen may warn; the updater trusts it through the signed feed's
+  SHA-256, not a signature), and there is no MSI. It is per-user only: there is no elevated all-users mode,
   and no AppUserModelID on the shortcuts (that needs a third-party NSIS plug-in). See "Windows
   installer", "Not done".
 - **Distribution.** Preview releases go to GitHub Releases (`native-v*` pre-releases, above).

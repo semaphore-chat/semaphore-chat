@@ -83,7 +83,8 @@ elif [ "${1:-}" = "--player" ]; then
 fi
 out_dir="${1:-results/slice/e2e}"
 # Each entry is "steps-file|run-dir|rig flags". text.steps keeps the original <out-dir>/run-N
-# layout. w13-update.steps gets --update: the rig hosts a release feed on loopback for it.
+# layout. w13-update.steps gets --update: the rig hosts a release feed on loopback for it;
+# w13-update-windows.steps gets --update-windows: the same, for the Windows installer copy.
 suites=()
 if $voice; then
   suites=("rigs/slice/scripts/voice.steps|$out_dir|" "rigs/slice/scripts/voice-w4.steps|$out_dir/voice-w4|" "rigs/slice/scripts/voice-w9.steps|$out_dir/voice-w9|")
@@ -92,6 +93,7 @@ elif $player; then
 elif [ -n "${2:-}" ]; then
   flags=""
   [ "$(basename "$2" .steps)" = w13-update ] && flags=--update
+  [ "$(basename "$2" .steps)" = w13-update-windows ] && flags=--update-windows
   suites=("$2|$out_dir|$flags")
 else
   for f in rigs/slice/scripts/*.steps; do
@@ -101,6 +103,7 @@ else
     case "$name" in voice | voice-w4 | voice-w9 | real | w3-player-wire) continue ;; esac
     flags=""
     [ "$name" = w13-update ] && flags=--update
+    [ "$name" = w13-update-windows ] && flags=--update-windows
     if [ "$name" = text ]; then suites+=("$f|$out_dir|$flags"); else suites+=("$f|$out_dir/$name|$flags"); fi
   done
 fi

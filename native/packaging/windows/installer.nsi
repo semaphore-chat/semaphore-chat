@@ -22,7 +22,12 @@
 ;   - an uninstaller that removes the files, shortcuts and registry values written here, and
 ;     leaves the user's data directory alone (Electron's default: deleteAppDataOnUninstall off);
 ;   - upgrades run the previous version's uninstaller silently first, and the running app is
-;     closed (asked first when interactive, silently when /S).
+;     closed (asked first when interactive, silently when /S);
+;   - /S /RELAUNCH is how the app's updater runs it ("Restart to update" on an installed copy,
+;     crates/semaphore-platform-desktop/src/update/installer.rs): it first gives the app that
+;     started it time to quit on its own, and once the install succeeded it starts the installed
+;     app again, as this user (the installer is per-user, never elevated). /RELAUNCH without /S
+;     does nothing extra: the interactive finish page has its own Run box.
 ;
 ; Everything is stock NSIS: no third-party plug-ins, so no extra licence terms. The script is
 ; checked mechanically by native/scripts/test-package-windows.sh.
@@ -80,6 +85,9 @@
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+
+; Set by .onInit from /RELAUNCH (GetOptions), in silent mode only: start the app at the end.
+Var Relaunch
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -188,11 +196,48 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext current
+  StrCpy $Relaunch 0
+  ${If} ${Silent}
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/RELAUNCH" $R1
+    ${IfNot} ${Errors}
+      StrCpy $Relaunch 1
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; The updater's run: the app quits right after starting this installer. Wait up to 15 s for it to
+; be gone before CheckAppRunning closes it, so it isn't killed half way through saving.
+Function WaitForUpdatingApp
+  StrCpy $R3 0
+  ${Do}
+    !insertmacro AppIsRunning wait
+    ${If} $R0 != 0
+      ${Break}
+    ${EndIf}
+    IntOp $R3 $R3 + 1
+    ${If} $R3 >= 30
+      ${Break}
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+FunctionEnd
+
+; /S /RELAUNCH: the install succeeded, so start the installed app again. Exec runs it as the user
+; running this per-user installer, without elevation, with no arguments.
+Function .onInstSuccess
+  ${If} $Relaunch = 1
+    Exec '"$INSTDIR\${APP_EXE_NAME}"'
+  ${EndIf}
 FunctionEnd
 
 Section "Install" INSTALL
   SectionIn RO
 
+  ${If} $Relaunch = 1
+    Call WaitForUpdatingApp
+  ${EndIf}
   !insertmacro CheckAppRunning inst
 
   ; An older native install: run its uninstaller silently first, as Electron's installer does

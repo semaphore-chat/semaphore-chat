@@ -601,6 +601,7 @@ pub fn stories() -> Vec<Story> {
                         crate::update::UpdateStatus::Failed {
                             message: "The download didn't match the release's SHA-256, so it was discarded.".into(),
                             retryable: true,
+                            release_url: None,
                         },
                         false,
                         cx,
@@ -608,6 +609,27 @@ pub fn stories() -> Vec<Story> {
                     ..Options::default()
                 },
                 window, cx
+            )
+        }),
+        // The Windows installer copy: the installer couldn't be started, so the card links the
+        // release page as well as Retry.
+        Story::new("shell-update-failed-installer", |env, window, cx| {
+            shell_view(
+                env,
+                Options {
+                    update: Some(update_card(
+                        crate::update::UpdateStatus::Failed {
+                            message: "The installer couldn't be started (the downloaded installer no longer matches the release's SHA-256, so it was not run). Get the update from the release page.".into(),
+                            retryable: true,
+                            release_url: Some("https://github.com/semaphore-chat/semaphore-chat/releases/tag/native-v1.4.0".into()),
+                        },
+                        false,
+                        cx,
+                    )),
+                    ..Options::default()
+                },
+                window,
+                cx,
             )
         }),
         Story::new("shell-update-available-manual", |env, window, cx| {

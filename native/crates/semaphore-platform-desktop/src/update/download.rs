@@ -531,7 +531,8 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// Whether `dir` is a folder only this user can change: a real directory (not a symlink), owned
 /// by this user, and writable by neither its group nor anyone else. Sticky world-writable folders
 /// (`/tmp`) are refused too: another user could still plant names in them. The updater only
-/// writes in a folder that passes. Always passes off Unix (Windows never self-updates).
+/// writes in a folder that passes. On Windows the same rule is read from the folder's owner and
+/// access list ([`crate::update::acl`]), and a link (symlink or junction) is refused.
 pub fn check_private_dir(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -557,10 +558,25 @@ pub fn check_private_dir(dir: &Path) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = dir;
-        Ok(())
+        use std::os::windows::fs::MetadataExt as _;
+        /// `FILE_ATTRIBUTE_REPARSE_POINT`: a symlink or a junction.
+        const REPARSE_POINT: u32 = 0x400;
+        let metadata = std::fs::symlink_metadata(dir)
+            .map_err(|error| format!("cannot inspect {}: {error}", dir.display()))?;
+        if !metadata.is_dir() || metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(format!("{} is not a folder", dir.display()));
+        }
+        let (user, security) = crate::update::acl::read(dir)?;
+        crate::update::acl::judge(&dir.display().to_string(), &user, &security)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(format!(
+            "{}: this OS can't say who may write in a folder",
+            dir.display()
+        ))
     }
 }
 
@@ -627,7 +643,8 @@ pub fn clear_partial(target: &Path) -> std::io::Result<bool> {
 }
 
 /// Removes what earlier downloads left in the package folder `dir`: every `.part`, and every
-/// package except `keep`. Only regular files ending in `.part`, `.deb` or `.rpm` are touched.
+/// package except `keep`. Only regular files ending in `.part`, `.deb`, `.rpm` or `.exe` (the
+/// Windows installer) are touched.
 /// Returns how many went.
 pub fn sweep_packages(dir: &Path, keep: Option<&Path>) -> std::io::Result<usize> {
     let entries = match std::fs::read_dir(dir) {
@@ -645,7 +662,7 @@ pub fn sweep_packages(dir: &Path, keep: Option<&Path>) -> std::io::Result<usize>
         let ours = path
             .extension()
             .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| matches!(extension, "part" | "deb" | "rpm"));
+            .is_some_and(|extension| matches!(extension, "part" | "deb" | "rpm" | "exe"));
         if ours {
             std::fs::remove_file(&path)?;
             removed += 1;
@@ -1466,13 +1483,14 @@ mod tests {
             "old-1.0.0.rpm",
             "new_1.1.0.deb",
             "x.deb.part",
+            "Semaphore-Chat-Native-Setup-1.0.0-x64.exe",
             "notes.txt",
         ] {
             std::fs::write(packages.join(name), b"x").unwrap();
         }
         std::fs::create_dir(packages.join("folder.deb")).unwrap();
         let keep = packages.join("new_1.1.0.deb");
-        assert_eq!(sweep_packages(&packages, Some(&keep)).unwrap(), 3);
+        assert_eq!(sweep_packages(&packages, Some(&keep)).unwrap(), 4);
         let mut left: Vec<String> = std::fs::read_dir(&packages)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
