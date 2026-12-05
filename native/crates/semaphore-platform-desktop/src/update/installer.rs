@@ -295,4 +295,48 @@ mod tests {
             "{error:?}"
         );
     }
+
+    /// Windows only (the `windows-link` CI job): the lock `verify` holds. While its handle is
+    /// open the installer can't be written or renamed, and Windows still starts it.
+    #[cfg(windows)]
+    #[test]
+    fn windows_only_the_checked_installer_is_locked_but_runs() {
+        let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        let folder =
+            Path::new(&local).join(format!("semaphore-installer-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let system = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let installer = folder.join("Semaphore-Chat-Native-Setup-9.9.9-x64.exe");
+        std::fs::copy(Path::new(&system).join(r"System32\whoami.exe"), &installer).unwrap();
+        let sha256 =
+            Sha256Digest::from_bytes(Sha256::digest(std::fs::read(&installer).unwrap()).into());
+
+        let held = verify(&installer, &sha256).expect("a private folder and a matching file");
+        let write = std::fs::OpenOptions::new().write(true).open(&installer);
+        let renamed = std::fs::rename(&installer, folder.join("renamed.exe"));
+        let deleted = std::fs::remove_file(&installer);
+        // CreateProcess while the handle is held: what `launch` does.
+        let spawned = Command::new(&installer)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|mut child| child.wait());
+        drop(held);
+        // And `launch` itself, start to end (whoami rejects /S /RELAUNCH, but it started).
+        let launched = launch(&installer, &sha256).and_then(|mut child| {
+            child
+                .wait()
+                .map_err(|error| LaunchError::Io(error.to_string()))
+        });
+        let wrong = launch(&installer, &Sha256Digest::from_bytes([0; 32])).map(|_| ());
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert!(write.is_err(), "written while held");
+        assert!(renamed.is_err(), "renamed while held");
+        assert!(deleted.is_err(), "deleted while held");
+        assert!(spawned.is_ok(), "{spawned:?}");
+        assert!(launched.is_ok(), "{launched:?}");
+        assert_eq!(wrong, Err(LaunchError::HashMismatch));
+    }
 }

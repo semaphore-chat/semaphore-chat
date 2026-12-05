@@ -643,7 +643,9 @@ pub fn clear_partial(target: &Path) -> std::io::Result<bool> {
 }
 
 /// Removes what earlier downloads left in the package folder `dir`: every `.part`, and every
-/// package except `keep`. Only regular files ending in `.part`, `.deb`, `.rpm` or `.exe` (the
+/// package except `keep`. A file that can't be removed (on Windows, the installer that is still
+/// running while it starts the updated app) doesn't stop the others; the first error is returned
+/// after the rest are gone. Only regular files ending in `.part`, `.deb`, `.rpm` or `.exe` (the
 /// Windows installer) are touched.
 /// Returns how many went.
 pub fn sweep_packages(dir: &Path, keep: Option<&Path>) -> std::io::Result<usize> {
@@ -653,6 +655,7 @@ pub fn sweep_packages(dir: &Path, keep: Option<&Path>) -> std::io::Result<usize>
         Err(error) => return Err(error),
     };
     let mut removed = 0;
+    let mut first_error = None;
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
@@ -664,11 +667,18 @@ pub fn sweep_packages(dir: &Path, keep: Option<&Path>) -> std::io::Result<usize>
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| matches!(extension, "part" | "deb" | "rpm" | "exe"));
         if ours {
-            std::fs::remove_file(&path)?;
-            removed += 1;
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
         }
     }
-    Ok(removed)
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(removed),
+    }
 }
 
 /// The file name a package download keeps: the URL's last segment, when it is a plain name, or

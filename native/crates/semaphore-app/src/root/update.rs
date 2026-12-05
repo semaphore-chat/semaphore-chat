@@ -40,6 +40,9 @@ pub(super) struct Updates {
     dismissed_failure: Option<String>,
     /// The release page a restart failure links, until the updater's next state.
     failure_release_url: Option<String>,
+    /// The Windows installer's last silent run failed (its marker was there at start): the first
+    /// ready installer is shown as that failure instead, with the release page.
+    install_failed: bool,
     /// Why this build doesn't check for updates.
     pub(super) off: Option<WhyNoUpdates>,
     /// Ends the schedule when the app quits.
@@ -84,6 +87,7 @@ impl Default for Updates {
             dismissed_version: None,
             dismissed_failure: None,
             failure_release_url: None,
+            install_failed: false,
             off: None,
             stop: None,
             synced: SyncedActions::default(),
@@ -141,6 +145,7 @@ impl AppRoot {
         };
         // What an earlier run left: the replaced AppImage (this process proves its successor
         // starts) and a download killed half way.
+        self.updates.install_failed = updater.take_install_failure();
         updater.clear_leftovers();
         let (sender, receiver) = async_channel::unbounded();
         let activity = self.activity.clone();
@@ -188,8 +193,21 @@ impl AppRoot {
     }
 
     fn on_update_state(&mut self, state: UpdateState, cx: &mut Context<Self>) {
-        self.updates.state = state;
         self.updates.failure_release_url = None;
+        let state = match (self.updates.install_failed, failed_install_notice(&state)) {
+            (true, Some((message, release_url))) => {
+                // Once: Retry brings "Restart to update" back.
+                self.updates.install_failed = false;
+                self.updates.failure_release_url = release_url;
+                self.updates.dismissed_failure = None;
+                UpdateState::Failed {
+                    message,
+                    retryable: true,
+                }
+            }
+            _ => state,
+        };
+        self.updates.state = state;
         self.show_update_banner(cx);
         self.sync_update_actions(cx);
         self.refresh_desktop_tab(cx);
@@ -301,6 +319,13 @@ impl AppRoot {
         };
         if let Err(problem) = restart(&action, cx) {
             log::warn!("restart to update failed: {problem}");
+            // An installer that couldn't start (gone, changed, refused) is not offered again:
+            // the file goes, and Retry downloads the release afresh.
+            if matches!(action, ReadyAction::Installer { .. })
+                && let Some(updater) = &self.updates.updater
+            {
+                updater.forget_ready();
+            }
             let (message, release_url) = restart_problem(&action, &problem);
             self.updates.failure_release_url = release_url;
             self.show_restart_problem(message, cx);
@@ -403,7 +428,7 @@ fn restart_problem(action: &ReadyAction, problem: &str) -> (String, Option<Strin
     match action {
         ReadyAction::Installer { release_url, .. } => (
             format!(
-                "The installer couldn't be started ({problem}). Get the update from the release page."
+                "The installer couldn't be started ({problem}). Retry downloads it again, or get the update from the release page."
             ),
             release_url.clone(),
         ),
@@ -413,6 +438,23 @@ fn restart_problem(action: &ReadyAction, problem: &str) -> (String, Option<Strin
             ),
             None,
         ),
+    }
+}
+
+/// For a ready installer, what the card says when the previous silent install of it failed (the
+/// installer's marker), and the release page it links. `None` for any other state.
+fn failed_install_notice(state: &UpdateState) -> Option<(String, Option<String>)> {
+    match state {
+        UpdateState::Ready {
+            version,
+            action: ReadyAction::Installer { release_url, .. },
+        } => Some((
+            format!(
+                "The update to version {version} didn't install. Get it from the release page, or Retry to run the installer again."
+            ),
+            release_url.clone(),
+        )),
+        _ => None,
     }
 }
 
@@ -437,7 +479,37 @@ fn card_is_hidden(
 mod tests {
     use super::SyncedActions;
     use super::card_is_hidden;
-    use super::restart_problem;
+    use super::{failed_install_notice, restart_problem};
+
+    #[test]
+    fn a_failed_install_is_told_with_the_release_page() {
+        let version = semver::Version::parse("1.4.0").unwrap();
+        let ready = super::UpdateState::Ready {
+            version: version.clone(),
+            action: ReadyAction::Installer {
+                path: "C:/cache/updates/Setup.exe".into(),
+                sha256: Sha256Digest::from_bytes([1; 32]),
+                release_url: Some("https://example.org/releases/v1.4.0".into()),
+            },
+        };
+        assert_eq!(
+            failed_install_notice(&ready),
+            Some((
+                "The update to version 1.4.0 didn't install. Get it from the release page, or Retry to run the installer again."
+                    .into(),
+                Some("https://example.org/releases/v1.4.0".into())
+            ))
+        );
+        // Only a ready installer carries the notice.
+        let appimage = super::UpdateState::Ready {
+            version,
+            action: ReadyAction::Restart {
+                path: "/a.AppImage".into(),
+            },
+        };
+        assert_eq!(failed_install_notice(&appimage), None);
+        assert_eq!(failed_install_notice(&super::UpdateState::Checking), None);
+    }
     use semaphore_platform_desktop::update::{ReadyAction, Sha256Digest};
 
     /// An installer that couldn't be started says so and links the release; an AppImage that
@@ -452,7 +524,7 @@ mod tests {
         assert_eq!(
             restart_problem(&installer, "access denied"),
             (
-                "The installer couldn't be started (access denied). Get the update from the release page."
+                "The installer couldn't be started (access denied). Retry downloads it again, or get the update from the release page."
                     .into(),
                 Some("https://example.org/releases/v1.4.0".into())
             )

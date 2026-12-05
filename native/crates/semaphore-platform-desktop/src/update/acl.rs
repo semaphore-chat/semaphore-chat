@@ -414,4 +414,31 @@ mod tests {
         };
         assert_eq!(judge("C:\\x", ME, &empty), Ok(()));
     }
+
+    /// Windows only (the `windows-link` CI job): the real owner and access list, read with
+    /// `GetNamedSecurityInfoW`, through `check_private_dir` as the updater calls it.
+    #[cfg(windows)]
+    #[test]
+    fn windows_only_a_new_local_app_data_folder_is_private_and_shared_ones_are_not() {
+        use crate::update::check_private_dir;
+        let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        let dir =
+            std::path::Path::new(&local).join(format!("semaphore-acl-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = check_private_dir(&dir);
+        // Canonical (`\\?\C:\...`), as the install detection passes it.
+        let canonical = std::fs::canonicalize(&dir).unwrap();
+        let canonical_result = check_private_dir(&canonical);
+        let (user, security) = read(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(result, Ok(()), "{security:?}");
+        assert_eq!(canonical_result, Ok(()));
+        assert!(user.starts_with("S-1-5-"), "{user}");
+        assert!(security.owner.eq_ignore_ascii_case(&user));
+        for shared in [r"C:\ProgramData", r"C:\Windows\Temp"] {
+            let refused = check_private_dir(std::path::Path::new(shared));
+            assert!(refused.is_err(), "{shared}: {refused:?}");
+        }
+    }
 }

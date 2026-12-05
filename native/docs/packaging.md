@@ -360,7 +360,9 @@ That is a deliberate difference from Electron, which installs `.deb`/`.rpm` unde
 
 A Windows installer left in `<cache>/updates/` is removed on the next start: either it ran (this
 is the new build) or the user never restarted, and the check downloads the current one again, so
-an old installer is never run.
+an old installer is never run. Right after an update the installer that started the new build
+may still be running, and Windows won't delete it; the sweep removes everything else and the
+start after that removes the installer.
 
 The old AppImage's `.old` copy is removed on the next start, which proves the new file runs. An
 update that fails (a dropped transfer, a wrong hash, a full disk), or an app that quits mid-download,
@@ -395,11 +397,29 @@ reading only (so it can't be changed or deleted until the process has started), 
 the SHA-256 the signed manifest named; a file that doesn't is never run. The command line is the
 installer's path and the two fixed flags `/S /RELAUNCH`, nothing else: no path, server address or
 other text from the user or the feed. It starts detached, in the cache folder. The installer
-(`/S /RELAUNCH`, see "Silent switches") waits up to 15 s for the app to quit, closes it if it
-hasn't, upgrades in place, and starts the installed `semaphore-app.exe` again as the same user.
-If the installer can't be started (a changed file, a folder others can now write, a refused
-`CreateProcess`), the app keeps running and the card shows why, with Release page (the
-manifest's `notes_url`) and Retry. Quitting without restarting installs nothing: unlike
+(`/S /RELAUNCH`, see "Silent switches") checks up to 30 times, half a second apart, for the app
+to quit (15 s or more: each check also runs `tasklist`), closes it if it hasn't, upgrades in
+place, and starts the installed `semaphore-app.exe` again as the same user.
+
+Unlike the AppImage restart, the relaunch drops a `--server <url>` the app was started with: the
+relaunched app opens the server signed in to last (`last-server`), which is the same one unless
+`--server` named a server never signed in to. Carrying it would put a user-supplied URL on the
+installer's command line (and NSIS would have to validate it); the command line stays the two
+fixed flags instead.
+
+If the installer can't be started (missing, changed, unreadable, a folder others can now write, a
+refused `CreateProcess`), the app keeps running and the card shows why, with Release page (the
+manifest's `notes_url`) and Retry. The app also forgets that installer and deletes it, so Retry
+downloads the release again rather than offering the same file.
+
+If the silent install itself fails (for example the previous version can't be removed), the
+installer's `.onInstFailed` starts whatever copy is still installed and leaves an
+`install-failed` marker in its own folder (`<cache>/updates`). The next start reads and removes
+it, and when the check has the installer ready again the card says "The update to version X
+didn't install." with Release page and Retry (Retry offers "Restart to update" again). If the
+failure removed the installed copy, nothing starts and the marker waits for the next start.
+
+Quitting without restarting installs nothing: unlike
 electron-updater, which runs the installer on quit, the AppImage flow this follows only applies
 an update when the user restarts into it.
 
@@ -580,7 +600,7 @@ The installer also:
 |---|---|
 | `/S` | Silent install or uninstall (no pages, no prompts; a running app is closed without asking) |
 | `/D=<dir>` | Install directory (NSIS convention: last argument, unquoted, absolute) |
-| `/RELAUNCH` | With `/S` only (read with `GetOptions`): wait up to 15 s for the running app to quit before closing it, and start the installed `semaphore-app.exe` once the install succeeded, as the installing user (the installer is per-user, never elevated). The updater's "Restart to update" runs `/S /RELAUNCH` |
+| `/RELAUNCH` | With `/S` only (read with `GetOptions`): check up to 30 times, half a second apart, for the running app to quit before closing it; start the installed `semaphore-app.exe` once the install succeeded, as the installing user (the installer is per-user, never elevated); on a failed install, start whatever copy is still installed and write `install-failed` beside the installer for the app to report. The updater's "Restart to update" runs `/S /RELAUNCH` |
 | `/currentuser` | Ignored (unknown switches are ignored); there is no all-users mode |
 | `Uninstall Semaphore Chat.exe /S` | Silent uninstall (`QuietUninstallString` points here) |
 
@@ -632,8 +652,16 @@ stock NSIS 3.08, `7z`) with no network:
   `semaphore://` has `-- "%1"`, and the Add/Remove Programs values exist;
 - the updater's run: `/RELAUNCH` is read with `GetOptions` only when silent, the install waits
   for the app before closing it, the installed exe is started with a plain `Exec` (no `runas`,
-  no elevation) only from `.onInstSuccess`, and the flags match `INSTALLER_ARGS` in
+  no elevation) from `.onInstSuccess`, and from `.onInstFailed` only if it still exists, which
+  also writes the `install-failed` marker the app reads; the flags match `INSTALLER_ARGS` in
   `update/installer.rs`.
+
+The updater's Windows-only code runs on a real Windows runner in the `windows-link` job of
+`native-spike.yml` ("Windows-only updater tests", the `windows_only_*` tests): the owner and
+access-list check on a new `%LOCALAPPDATA%` folder (plain and `\\?\` canonical paths) and its
+refusal of `C:\ProgramData` and `C:\Windows\Temp`; the installer lock (writing, renaming and
+deleting the checked file fail while its handle is held, and `CreateProcess` on it succeeds);
+and reading a value from a temporary HKCU key.
 
 This proves the installer compiles and describes what it will do; it cannot install, start or
 uninstall it. That needs Windows.

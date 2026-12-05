@@ -50,6 +50,9 @@ use std::time::Duration;
 pub const SETTLE: Duration = Duration::from_secs(3);
 /// ... and then every hour (`setInterval(..., 60 * 60 * 1000)`).
 pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// The file `installer.nsi` writes into the installer's own folder (`<cache>/updates`) when a
+/// silent `/RELAUNCH` install fails; [`Updater::take_install_failure`] reads it.
+pub const INSTALL_FAILED_MARKER: &str = "install-failed";
 /// The whole manifest fetch, body included, must finish within this.
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -621,6 +624,49 @@ impl Updater {
         self.config.cache_dir.join("updates")
     }
 
+    /// Forgets the ready update and deletes its installer, after "Restart to update" couldn't
+    /// start it (gone, changed, unreadable, or refused). The next check or Retry then downloads it
+    /// again instead of offering the same file. Only an installer is forgotten: an AppImage that is
+    /// ready is already in place. Sends no state: the app shows why the restart failed.
+    pub fn forget_ready(&self) {
+        let mut ready = lock(&self.inner.ready);
+        let Some(UpdateState::Ready {
+            action: ReadyAction::Installer { path, .. },
+            ..
+        }) = ready.as_ref()
+        else {
+            return;
+        };
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!("cannot remove the installer that didn't start: {error}"),
+        }
+        *ready = None;
+        drop(ready);
+        *lock(&self.inner.state) = UpdateState::Idle;
+    }
+
+    /// Whether the last silent install failed: the installer (`installer.nsi`, `.onInstFailed`)
+    /// leaves [`INSTALL_FAILED_MARKER`] beside itself in `<cache>/updates`. Reading it removes it,
+    /// so it is reported once. Call before [`Self::clear_leftovers`]. Always false for other
+    /// installs.
+    pub fn take_install_failure(&self) -> bool {
+        if !matches!(self.config.install, InstallKind::WindowsInstaller { .. }) {
+            return false;
+        }
+        let marker = self.cache_dir().join(INSTALL_FAILED_MARKER);
+        match std::fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.is_file() => {
+                if let Err(error) = std::fs::remove_file(&marker) {
+                    log::warn!("cannot remove {}: {error}", marker.display());
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Removes what an earlier run left behind: the previous AppImage (this process proves the
     /// new one starts) and a killed download's temporary file, or the temporary files in the
     /// package folder. Called once at startup.
@@ -641,8 +687,11 @@ impl Updater {
             // An installer from an earlier run either ran (this is the new build) or wasn't
             // wanted: the check downloads the current one again. Nothing old is ever run.
             InstallKind::WindowsInstaller { .. } => {
+                // The installer that just updated this app may still be running (it starts the
+                // app before it exits), and Windows won't delete a running file: the next start
+                // removes it.
                 if let Err(error) = download::sweep_packages(&self.cache_dir(), None) {
-                    log::warn!("cannot remove earlier update installers: {error}");
+                    log::info!("an earlier update installer stays until the next start: {error}");
                 }
             }
             InstallKind::Deb { .. } | InstallKind::Rpm { .. } => {
@@ -1180,6 +1229,97 @@ mod tests {
         // A restart in the next run: the installer is gone, never run later.
         updater.clear_leftovers();
         assert!(!expected.exists());
+    }
+
+    /// "Restart to update" couldn't start the installer (antivirus took it, it changed on disk):
+    /// the app forgets it, the file goes, and Retry downloads the release again instead of
+    /// offering the same file.
+    #[tokio::test]
+    async fn a_forgotten_installer_is_downloaded_again() {
+        let fixture = Fixture::new("nsis-forget").await;
+        serve_windows(&fixture, BODY, BODY);
+        let updater = Updater::new(windows_installer(&fixture), builder()).unwrap();
+        let UpdateState::Ready {
+            action: ReadyAction::Installer { path, .. },
+            ..
+        } = updater.check_and_download().await
+        else {
+            panic!("expected a ready installer");
+        };
+        let installer = "/Semaphore-Chat-Native-Setup-9.9.9-x64.exe";
+        assert_eq!(fixture.server.count(installer), 1);
+        // Without forgetting, a check keeps the ready file and downloads nothing.
+        assert!(matches!(
+            updater.check_and_download().await,
+            UpdateState::Ready { .. }
+        ));
+        assert_eq!(fixture.server.count(installer), 1);
+
+        updater.forget_ready();
+        assert!(!path.exists(), "the installer that didn't start is deleted");
+        let again = updater.check_and_download().await;
+        assert!(
+            matches!(&again, UpdateState::Ready { action: ReadyAction::Installer { path: p, .. }, .. } if *p == path),
+            "{again:?}"
+        );
+        assert_eq!(fixture.server.count(installer), 2);
+        assert_eq!(std::fs::read(&path).unwrap(), BODY);
+    }
+
+    /// Forgetting leaves an AppImage update alone: it is already in place.
+    #[tokio::test]
+    async fn forgetting_keeps_a_ready_appimage() {
+        let fixture = Fixture::new("forget-appimage").await;
+        fixture.serve(BODY);
+        let updater = fixture.updater();
+        let ready = updater.check_and_download().await;
+        assert!(matches!(ready, UpdateState::Ready { .. }));
+        updater.forget_ready();
+        assert_eq!(updater.check_and_download().await, ready);
+        assert_eq!(fixture.server.count("/a.AppImage"), 1);
+    }
+
+    /// The installer's failure marker is reported once, then gone; other installs never look.
+    #[tokio::test]
+    async fn a_failed_silent_install_is_reported_once() {
+        let fixture = Fixture::new("nsis-marker").await;
+        let updater = Updater::new(windows_installer(&fixture), builder()).unwrap();
+        assert!(!updater.take_install_failure());
+        let updates = fixture.dir.join("cache/updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::write(updates.join(INSTALL_FAILED_MARKER), b"9.9.9").unwrap();
+        assert!(
+            !fixture.updater().take_install_failure(),
+            "an AppImage never reads it"
+        );
+        assert!(updater.take_install_failure());
+        assert!(!updates.join(INSTALL_FAILED_MARKER).exists());
+        assert!(!updater.take_install_failure());
+    }
+
+    /// The next start removes the installer an update left (it ran, or the user never
+    /// restarted) and a killed download's `.part`; nothing else in the folder.
+    #[tokio::test]
+    async fn a_leftover_installer_is_removed_at_the_next_start() {
+        let fixture = Fixture::new("nsis-leftover").await;
+        let updates = fixture.dir.join("cache/updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        for name in [
+            "Semaphore-Chat-Native-Setup-9.9.9-x64.exe",
+            "Semaphore-Chat-Native-Setup-9.9.9-x64.exe.part",
+            "notes.txt",
+        ] {
+            std::fs::write(updates.join(name), b"x").unwrap();
+        }
+        Updater::new(windows_installer(&fixture), builder())
+            .unwrap()
+            .clear_leftovers();
+        let mut left: Vec<String> = std::fs::read_dir(&updates)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt"]);
     }
 
     /// An installer that doesn't hash to the manifest's SHA-256 is discarded: no file is left

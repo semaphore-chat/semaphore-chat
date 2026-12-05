@@ -619,7 +619,7 @@ pub fn stories() -> Vec<Story> {
                 Options {
                     update: Some(update_card(
                         crate::update::UpdateStatus::Failed {
-                            message: "The installer couldn't be started (the downloaded installer no longer matches the release's SHA-256, so it was not run). Get the update from the release page.".into(),
+                            message: "The installer couldn't be started (the downloaded installer no longer matches the release's SHA-256, so it was not run). Retry downloads it again, or get the update from the release page.".into(),
                             retryable: true,
                             release_url: Some("https://github.com/semaphore-chat/semaphore-chat/releases/tag/native-v1.4.0".into()),
                         },

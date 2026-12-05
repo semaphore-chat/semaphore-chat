@@ -3,7 +3,8 @@
 # AppImage; the app downloads only the installer into the run's cache and checks its SHA-256.
 # "Restart to update" reaches the restart seam with that installer: the seam checks it as the app
 # does before running it (private folder, SHA-256), records the command line, runs nothing, and
-# answers that it couldn't start it, so the card shows that failure with the release page. Running
+# answers that it couldn't start it, so the card shows that failure with the release page; the
+# app deletes that installer and Retry downloads it again. Running
 # the installer and the relaunch need real Windows.
 
 app 1280 1000
@@ -31,15 +32,20 @@ wait core w13 restart-asked 1 within 5
 wait core w13 installer verified within 5
 expect core w13 installer-args /S /RELAUNCH
 
-# The seam couldn't start it: the failure card, with the release page and Retry.
+# The seam couldn't start it: the failure card, with the release page and Retry. The app forgets
+# that installer and deletes it, so Retry doesn't offer the same file again.
 wait core w13 state failed within 5
 wait core element update-release-notes
 wait core element update-retry
+wait core w13 installer-file absent within 5
+expect core w13 downloads 1
 wait idle
 shot 02-installer-failed
 
-# Retry checks again; the update is still ready, and the restart button is back.
+# Retry checks again and downloads the installer afresh; the restart button is back.
 click update-retry
 wait core w13 checks 2 within 10
+wait core w13 downloads 2 within 10
 wait core w13 state ready within 10
+wait core w13 installer-file present within 5
 wait core element update-restart

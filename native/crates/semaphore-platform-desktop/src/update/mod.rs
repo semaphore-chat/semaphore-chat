@@ -50,5 +50,7 @@ pub use signature::{
     BadOverrideKey, Ed25519Verify, FeedSource, MAX_SIGNATURE_BYTES, PublicKey, SignatureCheck,
     SignatureError, TrustedKeys, signature_policy, signature_url, verify_signature,
 };
-pub use state::{Schedule, UpdateConfig, UpdateSink, UpdateState, Updater, drive};
+pub use state::{
+    INSTALL_FAILED_MARKER, Schedule, UpdateConfig, UpdateSink, UpdateState, Updater, drive,
+};
 pub use version::{VersionError, is_newer, parse_version};

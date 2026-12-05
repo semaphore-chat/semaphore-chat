@@ -26,7 +26,9 @@
 ;   - /S /RELAUNCH is how the app's updater runs it ("Restart to update" on an installed copy,
 ;     crates/semaphore-platform-desktop/src/update/installer.rs): it first gives the app that
 ;     started it time to quit on its own, and once the install succeeded it starts the installed
-;     app again, as this user (the installer is per-user, never elevated). /RELAUNCH without /S
+;     app again, as this user (the installer is per-user, never elevated). If the install fails it
+;     starts whatever copy is still installed and leaves an "install-failed" marker beside itself
+;     (the app's update cache), which the app reports on its next start. /RELAUNCH without /S
 ;     does nothing extra: the interactive finish page has its own Run box.
 ;
 ; Everything is stock NSIS: no third-party plug-ins, so no extra licence terms. The script is
@@ -207,8 +209,9 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; The updater's run: the app quits right after starting this installer. Wait up to 15 s for it to
-; be gone before CheckAppRunning closes it, so it isn't killed half way through saving.
+; The updater's run: the app quits right after starting this installer. Check up to 30 times,
+; half a second apart (each check also runs tasklist, so 15 s or more in all), for it to be gone
+; before CheckAppRunning closes it, so it isn't killed half way through saving.
 Function WaitForUpdatingApp
   StrCpy $R3 0
   ${Do}
@@ -229,6 +232,24 @@ FunctionEnd
 Function .onInstSuccess
   ${If} $Relaunch = 1
     Exec '"$INSTDIR\${APP_EXE_NAME}"'
+  ${EndIf}
+FunctionEnd
+
+; /S /RELAUNCH, and the install failed: the app already quit, so start whatever copy is still
+; installed (the previous one, or a partly updated one), and leave the marker the app reads on its
+; next start (Updater::take_install_failure: "install-failed" in the installer's own folder, the
+; app's private update cache) to say the update didn't install.
+Function .onInstFailed
+  ${If} $Relaunch = 1
+    ClearErrors
+    FileOpen $0 "$EXEDIR\install-failed" w
+    ${IfNot} ${Errors}
+      FileWrite $0 "${VERSION}"
+      FileClose $0
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"
+      Exec '"$INSTDIR\${APP_EXE_NAME}"'
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

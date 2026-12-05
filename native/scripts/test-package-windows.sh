@@ -135,6 +135,17 @@ check "/RELAUNCH counts only when silent" relaunch_when_silent
 check "relaunch starts the installed exe on success" \
   grep -qxF "    Exec '\"\$INSTDIR\\\${APP_EXE_NAME}\"'" <<<"$on_success"
 check "relaunch only when asked" grep -qF '${If} $Relaunch = 1' <<<"$on_success"
+# A failed /RELAUNCH install starts what is still installed and leaves the marker the app reads
+# (state.rs INSTALL_FAILED_MARKER), in the installer's own folder: the app's update cache.
+on_failed="$(awk '/^Function \.onInstFailed/{f=1} f{print} /^FunctionEnd/{if(f)exit}' "$SCRIPT")"
+STATE_RS="$NATIVE_DIR/crates/semaphore-platform-desktop/src/update/state.rs"
+check "a failed install acts only for the updater's run" grep -qF '${If} $Relaunch = 1' <<<"$on_failed"
+check "a failed install leaves the install-failed marker" grep -qF 'FileOpen $0 "$EXEDIR\install-failed" w' <<<"$on_failed"
+check "the app reads that marker (state.rs)" grep -qF 'pub const INSTALL_FAILED_MARKER: &str = "install-failed";' "$STATE_RS"
+check "a failed install starts the installed copy if it is still there" \
+  grep -qF '${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"' <<<"$on_failed"
+check "a failed install's relaunch is the same plain Exec" \
+  grep -qxF "      Exec '\"\$INSTDIR\\\${APP_EXE_NAME}\"'" <<<"$on_failed"
 if grep -v '^ *;' "$SCRIPT" | grep -qE 'ExecShell[^;]*runas|UAC\.nsh|RequestExecutionLevel (admin|highest)'; then
   bad "relaunch never elevates"
 else
