@@ -54,6 +54,14 @@ class RemoteContentRulesTest {
         )
     }
 
+    @Test
+    fun aServerThatSaysOffWinsOverTheDeviceSwitch() {
+        assertEquals(
+            PrivacyModel(ready = true, on = false),
+            privacyModel(view(on = false), deviceSwitch = true, pendingOff = false),
+        )
+    }
+
     private fun preview(url: String, site: String? = null, image: String? = null) =
         LinkPreviewView(url, "Title", null, image, null, site, null, null)
 
