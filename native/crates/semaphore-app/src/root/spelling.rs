@@ -69,7 +69,8 @@ impl AppRoot {
     }
 
     /// `ViewChanged { Dictionary }`: the words go to the spelling and the tab; on a server
-    /// without the dictionary they are saved on this device too.
+    /// without the dictionary they are saved on this device too, and once a server that gained it
+    /// has been sent them, the device's copy goes.
     pub(super) fn refresh_dictionary(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
             return;
@@ -80,14 +81,20 @@ impl AppRoot {
         let view = core.dictionary();
         if view.state == LoadState::Ready {
             Spelling::set_personal_words(view.words.iter().cloned(), cx);
-            if !view.synced
-                && let Some(key) = self.media_account_key()
-                && self.settings.get().device_dictionaries.get(&key) != Some(&view.words)
-            {
-                let words = view.words.clone();
-                self.update_settings(|settings| {
-                    settings.device_dictionaries.insert(key, words);
-                });
+            if let Some(key) = self.media_account_key() {
+                let kept = self.settings.get().device_dictionaries.get(&key);
+                if !view.synced && kept != Some(&view.words) {
+                    // A server without the dictionary: this device keeps it for the account.
+                    let words = view.words.clone();
+                    self.update_settings(|settings| {
+                        settings.device_dictionaries.insert(key, words);
+                    });
+                } else if view.synced && !view.device_words_left && kept.is_some() {
+                    // The server has it now and core has sent it what was kept here.
+                    self.update_settings(|settings| {
+                        settings.device_dictionaries.remove(&key);
+                    });
+                }
             }
         }
         if let Some(tab) = self.language_tab(cx) {

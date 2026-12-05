@@ -180,6 +180,7 @@ fn sample_dictionary(words: &[&str], synced: bool) -> semaphore_core::model::Dic
         synced,
         saving: false,
         save_failed: false,
+        device_words_left: false,
     }
 }
 
