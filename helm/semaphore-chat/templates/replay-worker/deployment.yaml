@@ -1,0 +1,99 @@
+{{- if .Values.replayWorker.enabled }}
+{{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" (include "semaphore-chat.fullname" .)) }}
+{{- $w := .Values.replayWorker }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-replay-worker
+  labels:
+    {{- include "semaphore-chat.replayWorker.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $w.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "semaphore-chat.replayWorker.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
+        {{- with $w.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "semaphore-chat.replayWorker.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- include "semaphore-chat.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ include "semaphore-chat.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with $w.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $w.podSecurityContext | nindent 8 }}
+      containers:
+        - name: replay-worker
+          securityContext:
+            {{- toYaml $w.securityContext | nindent 12 }}
+          image: {{ include "semaphore-chat.replayWorker.image" . }}
+          imagePullPolicy: {{ $w.image.pullPolicy | default .Values.backend.image.pullPolicy }}
+          # The image's entrypoint (migrations are skipped: the ConfigMap sets
+          # SKIP_PRISMA_MIGRATE) with the worker instead of the API
+          args: ["node", "dist/src/worker.js"]
+          env:
+            # From the backend's Secret only the Redis password: the worker
+            # decodes media users sent, so it holds no JWT or LiveKit secret
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
+            - name: REPLAY_CLIP_WORKER_CONCURRENCY
+              value: {{ $w.concurrency | toString | quote }}
+            {{- with $w.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "semaphore-chat.fullname" . }}-backend-config
+          resources:
+            {{- $res := deepCopy $w.resources }}
+            {{- with $w.extraResources }}
+            {{- $_ := set $res "requests" (merge (deepCopy .) ($res.requests | default dict)) }}
+            {{- $_ := set $res "limits" (merge (deepCopy .) ($res.limits | default dict)) }}
+            {{- end }}
+            {{- toYaml $res | nindent 12 }}
+          volumeMounts:
+            - name: replay-segments
+              mountPath: {{ .Values.replayStorage.mountPath }}
+            # The root filesystem is read-only; ffmpeg and node get a /tmp
+            - name: tmp
+              mountPath: /tmp
+            {{- with $w.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- with $w.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $w.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $w.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: replay-segments
+          persistentVolumeClaim:
+            claimName: {{ include "semaphore-chat.fullname" . }}-replay-segments
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- with $w.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}

@@ -1,0 +1,87 @@
+# Example: passthrough replay recording
+#
+# The replay recorder writes each screen share as the publisher sent it, and
+# the replay worker encodes only the clips people make. All three share one
+# ReadWriteMany volume with the backend.
+#
+# helm upgrade --install semaphore-chat . --namespace semaphore-chat \
+#   -f values-examples/replay-passthrough.yaml
+#
+# LiveKit (livekit.url, livekit.apiKey, livekit.apiSecret) must be set too.
+
+replayStorage:
+  enabled: true
+  size: 50Gi
+  # A storage class that provides ReadWriteMany volumes (e.g. NFS-backed),
+  # or set nfs.enabled with your NFS server and export
+  # storageClassName: ""
+
+replay:
+  recording: passthrough
+  chunkSeconds: 30
+  encoder: libx264
+  x264:
+    preset: faster
+    crf: 18
+
+recorder:
+  enabled: true
+  # An in-cluster LiveKit URL saves the trip through the ingress
+  # livekitUrl: "ws://livekit-server.livekit.svc:7880"
+
+replayWorker:
+  enabled: true
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+
+# --- Optional: encode on a hardware encoder instead of the CPU ---
+#
+# The published backend image encodes with libx264 only. Every hardware
+# encoder needs a derived image (replayWorker.image) with its driver and
+# libraries, and the device in the pod. The worker encodes one test frame at
+# start and exits with the reason if that fails.
+#
+# NVIDIA (NVENC), with the NVIDIA device plugin. The image needs an
+# NVENC-enabled ffmpeg (the published one has no h264_nvenc), and the NVIDIA
+# runtime mounts the encode library only when NVIDIA_DRIVER_CAPABILITIES
+# includes "video" (the default is compute,utility):
+#
+# replay:
+#   encoder: h264_nvenc
+# replayWorker:
+#   image:
+#     repository: registry.example.com/semaphore-chat-backend-nvenc
+#   extraEnv:
+#     - name: NVIDIA_DRIVER_CAPABILITIES
+#       value: compute,video,utility
+#   extraResources:
+#     nvidia.com/gpu: 1
+#   runtimeClassName: nvidia        # where the NVIDIA runtime isn't the default
+#   resources:
+#     requests: { cpu: 250m, memory: 512Mi }
+#     limits: { cpu: "2", memory: 2Gi }
+#
+# Intel or AMD render node (VAAPI or QSV), with a device plugin that exposes
+# /dev/dri (the resource name depends on the plugin). The image needs a VA
+# driver for your hardware (e.g. intel-media-driver or mesa-va-gallium) and,
+# for QSV, a oneVPL runtime; the published image has neither.
+# LIBVA_DRIVER_NAME picks the VA driver if it isn't detected:
+#
+# replay:
+#   encoder: h264_vaapi             # or h264_qsv
+#   encoderDevice: /dev/dri/renderD128
+# replayWorker:
+#   image:
+#     repository: registry.example.com/semaphore-chat-backend-vaapi
+#   extraResources:
+#     gpu.intel.com/i915: 1
+#   extraEnv:
+#     - name: LIBVA_DRIVER_NAME
+#       value: iHD
+#   nodeSelector:
+#     example.com/hardware-encoder: "true"

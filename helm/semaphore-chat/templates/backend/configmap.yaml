@@ -42,6 +42,18 @@ data:
   REPLAY_SEGMENTS_PATH: {{ .Values.replayStorage.mountPath | quote }}
   {{- end }}
 
+  # Replay recording (composite | passthrough) and clip encoding
+  {{- with .Values.replay }}
+  REPLAY_RECORDING: {{ .recording | quote }}
+  REPLAY_CHUNK_SECONDS: {{ .chunkSeconds | toString | quote }}
+  REPLAY_ENCODER: {{ .encoder | quote }}
+  {{- if .encoderDevice }}
+  REPLAY_ENCODER_DEVICE: {{ .encoderDevice | quote }}
+  {{- end }}
+  REPLAY_X264_PRESET: {{ .x264.preset | quote }}
+  REPLAY_X264_CRF: {{ .x264.crf | toString | quote }}
+  {{- end }}
+
   {{- if .Values.fileStorage.s3.enabled }}
   # S3 object storage backend (credentials injected separately via
   # secretKeyRef — see templates/backend/deployment.yaml)

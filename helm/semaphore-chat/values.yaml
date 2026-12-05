@@ -436,6 +436,23 @@ networkPolicy:
   # Peers allowed to reach the replay recorder's metrics (port 8090),
   # e.g. Prometheus. Nothing else calls it.
   extraRecorderFrom: []
+  # Peers allowed to reach the replay worker. It serves nothing, so this
+  # is normally empty (the worker's policy then admits nothing).
+  extraReplayWorkerFrom: []
+  # Egress for the replay worker (opt-in): DNS, the bundled Redis, and the
+  # rules below. It needs nothing else; with an external Redis (redis.bundled
+  # false), extraEgress must reach it.
+  replayWorkerEgress:
+    enabled: false
+    dns:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    # More egress rules (full NetworkPolicyEgressRule schema)
+    extraEgress: []
   # Egress for the replay recorder (opt-in: the chart's other policies are
   # ingress-only). It then reaches only DNS, the bundled Redis, and the
   # peers below. LiveKit media goes to the SFU's advertised addresses and
@@ -651,10 +668,131 @@ recorder:
   affinity: {}
 
 # ============================================
+# Replay recording and clip encoding
+# ============================================
+# How screen shares are recorded for the replay buffer (backend settings,
+# REPLAY_* in the backend ConfigMap).
+replay:
+  # composite: one LiveKit egress per share transcodes it live to H.264
+  # segments. passthrough: the replay recorder (recorder.enabled) writes the
+  # share as the publisher encoded it, and the replay worker
+  # (replayWorker.enabled) encodes only the clips people make. passthrough
+  # needs replayStorage.enabled, recorder.enabled and replayWorker.enabled.
+  recording: composite
+
+  # passthrough: the recorder's chunk length in seconds (10-300). Each chunk
+  # starts on a keyframe.
+  chunkSeconds: 30
+
+  # The clip encoder in the replay worker: libx264 (CPU, works with the
+  # published image), or a hardware encoder: h264_nvenc (NVIDIA), h264_vaapi
+  # or h264_qsv (Intel/AMD render node). Every hardware encoder needs a
+  # derived image (replayWorker.image) with its driver and libraries: the
+  # published image has none (no NVENC in its ffmpeg, no VA driver, no oneVPL
+  # runtime). It also needs the device in the pod (replayWorker.extraResources
+  # / extraVolumes). The worker test-encodes one frame at start and exits if
+  # that fails.
+  encoder: libx264
+
+  # The render node for h264_vaapi / h264_qsv. Empty = /dev/dri/renderD128.
+  encoderDevice: ""
+
+  # libx264 quality (hardware encoders use a fixed constant-quality setting)
+  x264:
+    preset: faster
+    crf: 18
+
+# ============================================
+# Replay Worker
+# ============================================
+# Encodes passthrough replay clips (replay.recording=passthrough), so the
+# backend never runs a video encode. Same image as the backend, started with
+# `node dist/src/worker.js`; it takes clip jobs from Redis and reads and
+# writes the replay segments volume (needs replayStorage.enabled). It doesn't
+# use the database and serves nothing.
+replayWorker:
+  enabled: false
+
+  replicaCount: 1
+
+  # Empty = the backend image, which encodes with libx264 only. For a
+  # hardware encoder, build an image from the backend's with the encoder's
+  # driver and libraries (an NVENC-enabled ffmpeg for h264_nvenc; a VA driver
+  # for h264_vaapi; a VA driver and a oneVPL runtime for h264_qsv) and set it
+  # here.
+  image:
+    repository: ""
+    # Empty = backend.image.tag, then the chart's appVersion
+    tag: ""
+    # Empty = backend.image.pullPolicy
+    pullPolicy: ""
+
+  # Clips one replica encodes at once (REPLAY_CLIP_WORKER_CONCURRENCY). Each
+  # libx264 encode uses all the CPU it gets.
+  concurrency: 1
+
+  # A 60-second clip of a large share takes roughly 15-40 s on 4 cores with
+  # the default x264 settings.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+
+  # Extended resources added to both requests and limits, for a hardware
+  # encoder exposed by a device plugin, e.g. `nvidia.com/gpu: 1` or
+  # `gpu.intel.com/i915: 1` (the name depends on your device plugin).
+  extraResources: {}
+
+  # A RuntimeClass for the encoder, e.g. "nvidia" where the NVIDIA runtime
+  # isn't the default. Empty = the cluster default.
+  runtimeClassName: ""
+
+  # More volumes and mounts, e.g. a hostPath for /dev/dri where no device
+  # plugin is installed (the container runtime must then allow the device,
+  # and podSecurityContext.supplementalGroups must include the render group).
+  extraVolumes: []
+  extraVolumeMounts: []
+
+  # Extra environment variables (full EnvVar schema), e.g. LIBVA_DRIVER_NAME,
+  # or NVIDIA_DRIVER_CAPABILITIES=compute,video,utility for NVENC (the NVIDIA
+  # runtime mounts the encode library only with "video").
+  extraEnv: []
+
+  # Time for a stopping worker to finish the clip it is encoding.
+  terminationGracePeriodSeconds: 120
+
+  podAnnotations: {}
+
+  # The backend reads the clips: same user and group as the backend
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+
+  # Read-only root: the worker writes only to the replay volume and /tmp
+  # (an emptyDir)
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+
+  # Where it runs, e.g. on the nodes with the hardware encoder
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ============================================
 # Replay Segments Storage Configuration
 # ============================================
-# Storage for LiveKit egress replay segments
-# This directory is shared between LiveKit egress pods and the backend
+# Storage for replay segments: a ReadWriteMany volume shared by the backend
+# and whatever records and encodes (LiveKit egress for composite; the replay
+# recorder and replay worker for passthrough)
 replayStorage:
   # Enable replay segments storage
   # Set to false to disable replay buffer features
@@ -663,8 +801,8 @@ replayStorage:
   # Storage size for replay segments
   size: 50Gi
 
-  # Mount path in the backend container
-  # This should match the REPLAY_SEGMENTS_PATH environment variable
+  # Mount path in the backend, recorder and worker containers (the chart
+  # sets REPLAY_SEGMENTS_PATH to it)
   mountPath: "/app/replay-segments"
 
   # NFS-specific configuration for shared storage
