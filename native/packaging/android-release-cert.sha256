@@ -1,0 +1,9 @@
+# The SHA-256 fingerprint of the Android release APK's signing certificate: 64 hex digits on one
+# line (colons and upper case are accepted). The release workflow's tag runs require the APK to be
+# signed by exactly this certificate (native/scripts/android.sh --release --expect-cert). Print it
+# from the keystore with:
+#   keytool -list -v -keystore <keystore> -alias semaphore-android-release | grep 'SHA256:'
+# Never change the key: Android refuses an update signed by another certificate, so every user
+# would have to uninstall (losing their local data) to move to it. See native/docs/packaging.md,
+# "Android release APK".
+CE:48:46:32:D2:4F:75:ED:74:92:F3:E4:1C:76:CD:54:77:A2:8C:19:CA:CD:C6:CE:5A:1E:65:A2:62:DB:8A:15

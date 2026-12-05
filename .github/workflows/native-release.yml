@@ -5,9 +5,11 @@ name: Native release
 #
 #   - A `native-vX.Y.Z` tag builds every package (native-package.yml), assembles and validates
 #     latest.json, signs it with NATIVE_UPDATE_SIGNING_KEY, and creates the GitHub pre-release
-#     `native-vX.Y.Z` with the Linux packages, the Windows zip and installer, SHA256SUMS,
-#     latest.json and latest.json.sig. Last, it copies latest.json and its signature to the
-#     fixed pre-release `native-preview-feed`, which is what installed copies read.
+#     `native-vX.Y.Z` with the Linux packages, the Windows zip and installer, the signed Android
+#     APK (the `android` job), SHA256SUMS, latest.json and latest.json.sig. Last, it copies
+#     latest.json and its signature to the fixed pre-release `native-preview-feed`, which is
+#     what installed desktop copies read (the APK is not in latest.json: Obtainium reads the
+#     versioned release).
 #   - Manual dispatch builds the same from the chosen commit. With dry_run (the default) it signs
 #     nothing, uses no secret, creates no release or tag, and uploads the assembled release as
 #     the workflow artifact `native-release-<version>`. With dry_run off, from the default branch
@@ -126,10 +128,53 @@ jobs:
       update_feed_url: ${{ needs.prepare.outputs.feed_url }}
       release: true
 
+  # The Android release APK (native/docs/packaging.md, "Android release APK"), next to the desktop
+  # packages. Like them it pulls no image and restores no cache: it builds the Android image and
+  # every dependency from the tree it releases. A dry run signs with a throwaway key made in the
+  # container; a publishing run signs with the release key from the ANDROID_* secrets, fails
+  # without them, and requires the certificate committed in
+  # native/packaging/android-release-cert.sha256.
+  android:
+    name: Android release APK (arm64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: "Dry run: build and sign with a throwaway key"
+        if: needs.prepare.outputs.publish != 'true'
+        run: native/scripts/android.sh --release "$VERSION" --throwaway-key
+      - name: Build and sign with the release key
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::the $name secret is not set"; exit 1; }
+          done
+          native/scripts/android.sh --release "$VERSION" \
+            --expect-cert native/packaging/android-release-cert.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-android-apk
+          path: native/android/out/semaphore-chat-native-${{ needs.prepare.outputs.version }}-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
+
   # Has the signing key and only a read token. The job that can write never sees the key.
   assemble:
     name: Assemble, validate and sign
-    needs: [prepare, packages]
+    needs: [prepare, packages, android]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -152,7 +197,7 @@ jobs:
           set -euo pipefail
           ls -l built
           shopt -s nullglob
-          files=(built/*.AppImage built/*.deb built/*.rpm built/*.zip built/*.exe)
+          files=(built/*.AppImage built/*.deb built/*.rpm built/*.zip built/*.exe built/*.apk)
           python3 native/scripts/assemble-release.py --version "$VERSION" --tag "$TAG" \
             --repo "$GITHUB_REPOSITORY" --out release "${files[@]}"
       - name: Validate latest.json against the files
@@ -247,7 +292,7 @@ jobs:
         run: |
           set -euo pipefail
           cd out/release
-          assets=(*.AppImage *.deb *.rpm *.zip *.exe SHA256SUMS latest.json latest.json.sig)
+          assets=(*.AppImage *.deb *.rpm *.zip *.exe *.apk SHA256SUMS latest.json latest.json.sig)
           # A draft first, so nobody sees a release with half its files; then published.
           # --latest=false: a preview must never become the repository's Latest release.
           if [ "$GITHUB_REF_TYPE" = tag ]; then

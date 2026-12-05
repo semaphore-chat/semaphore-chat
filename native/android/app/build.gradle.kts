@@ -20,8 +20,11 @@ android {
         applicationId = "app.semaphorechat.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.0"
+        // A release build (native/scripts/android.sh --release X.Y.Z) passes both: the version, and
+        // the code native/scripts/android-version-code.sh derives from it. A debug build keeps 1 and
+        // 0.0.0.
+        versionCode = providers.gradleProperty("semaphore.versionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("semaphore.versionName").getOrElse("0.0.0")
 
         // The instrumented test (src/androidTest) runs on the emulator
         // (native/scripts/android-device-test.sh).
@@ -33,6 +36,18 @@ android {
         val abis = providers.gradleProperty("semaphore.abis").getOrElse("arm64-v8a")
         ndk {
             abiFilters += abis.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        }
+    }
+
+    buildTypes {
+        release {
+            // No R8: JNA, the UniFFI bindings and LiveKit reach classes by reflection, and keeping
+            // them is a rules project of its own. The APK is larger, and it works.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            // Unsigned: native/scripts/android.sh signs the APK afterwards with apksigner, in a
+            // container of its own without network, so no key or password is ever in this build.
+            signingConfig = null
         }
     }
 

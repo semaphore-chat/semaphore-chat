@@ -3,7 +3,8 @@
 # assemble a release from fixture artifacts, sign latest.json with a THROWAWAY key generated in
 # a temporary directory, verify it, validate it with check-manifest.py, and check that a tampered
 # manifest, a tampered signature and the wrong key all fail. Also checks the committed Rust test
-# fixture verifies with OpenSSL, and that release notes can be written for this checkout.
+# fixture verifies with OpenSSL, the Android versionCode scheme (scripts/android-version-code.sh),
+# and that release notes can be written for this checkout.
 #
 #   scripts/in-image.sh scripts/test-release-assembly.sh
 #
@@ -40,7 +41,8 @@ for name in "Semaphore-Chat-Native-$VERSION-x86_64.AppImage" \
             "semaphore-chat-native_${VERSION}_amd64.deb" \
             "semaphore-chat-native-$VERSION-1.x86_64.rpm" \
             "semaphore-chat-native-$VERSION-windows-x86_64.zip" \
-            "Semaphore-Chat-Native-Setup-$VERSION-x64.exe"; do
+            "Semaphore-Chat-Native-Setup-$VERSION-x64.exe" \
+            "semaphore-chat-native-$VERSION-android-arm64.apk"; do
   head -c "$((4096 + RANDOM))" /dev/urandom >"$artifacts/$name"
 done
 files=("$artifacts"/*)
@@ -53,8 +55,18 @@ for name in latest.json SHA256SUMS; do
   [ -s "$release/$name" ] || fail "no $name"
 done
 ( cd "$release" && sha256sum --quiet -c SHA256SUMS ) || fail "SHA256SUMS doesn't match"
-[ "$(wc -l <"$release/SHA256SUMS")" -eq 5 ] || fail "SHA256SUMS should list 5 files"
-ok "latest.json and SHA256SUMS for 5 artifacts"
+[ "$(wc -l <"$release/SHA256SUMS")" -eq 6 ] || fail "SHA256SUMS should list 6 files"
+grep -qE "^[0-9a-f]{64}  semaphore-chat-native-$VERSION-android-arm64\.apk\$" "$release/SHA256SUMS" \
+  || fail "SHA256SUMS doesn't list the APK"
+[ -s "$release/semaphore-chat-native-$VERSION-android-arm64.apk" ] || fail "the APK isn't among the assets"
+ok "latest.json and SHA256SUMS for 6 artifacts, the APK among them"
+python3 - "$release/latest.json" <<'EOF' || fail "latest.json should list the 5 desktop files and not the APK"
+import json, sys
+artifacts = json.load(open(sys.argv[1]))["artifacts"]
+assert len(artifacts) == 5, artifacts
+assert not any(a["url"].endswith(".apk") or a["kind"].startswith("android") for a in artifacts)
+EOF
+ok "the APK is left out of latest.json (the desktop updater's manifest)"
 
 assembled=("$release"/*.AppImage "$release"/*.deb "$release"/*.rpm "$release"/*.zip "$release"/*.exe)
 python3 "$SCRIPTS/check-manifest.py" --base-url "$BASE" \
@@ -76,6 +88,14 @@ without_exe=()
 for file in "${files[@]}"; do [[ "$file" == *.exe ]] || without_exe+=("$file"); done
 refuses "a missing Windows installer" python3 "$SCRIPTS/assemble-release.py" \
   --version "$VERSION" --tag "$TAG" --repo "$REPO" --out "$work/r5" "${without_exe[@]}"
+without_apk=()
+for file in "${files[@]}"; do [[ "$file" == *.apk ]] || without_apk+=("$file"); done
+refuses "a missing Android APK" python3 "$SCRIPTS/assemble-release.py" \
+  --version "$VERSION" --tag "$TAG" --repo "$REPO" --out "$work/r6" "${without_apk[@]}"
+cp "$artifacts/semaphore-chat-native-$VERSION-android-arm64.apk" "$work/semaphore-chat-native-0.9.0-android-arm64.apk"
+refuses "an APK built as another version" python3 "$SCRIPTS/assemble-release.py" \
+  --version "$VERSION" --tag "$TAG" --repo "$REPO" --out "$work/r7" \
+  "${without_apk[@]}" "$work/semaphore-chat-native-0.9.0-android-arm64.apk"
 
 echo "== what check-manifest.py refuses"
 refuses "a manifest pointing at another release" python3 "$SCRIPTS/check-manifest.py" \
@@ -129,6 +149,28 @@ openssl genpkey -algorithm ed448 -out "$keys/ed448.pem" 2>/dev/null
 refuses "signing with a key that isn't Ed25519" "$SCRIPTS/manifest-signature.sh" sign \
   "$keys/ed448.pem" "$work/tampered.json"
 
+echo "== the Android versionCode (major * 1000000 + minor * 1000 + patch)"
+code() { "$SCRIPTS/android-version-code.sh" "$@"; }
+for pair in 0.0.1=1 0.1.1=1001 0.10.0=10000 1.2.3=1002003 1.0.0=1000000 0.999.999=999999 \
+            2099.999.999=2099999999; do
+  got="$(code "${pair%%=*}")"
+  [ "$got" = "${pair#*=}" ] || fail "versionCode of ${pair%%=*} is $got, not ${pair#*=}"
+done
+ok "versionCode of 0.0.1, 0.1.1, 0.10.0, 1.2.3, 1.0.0, 0.999.999 and 2099.999.999"
+# Each release in version order gets a higher code (Android installs only a higher one).
+previous=0
+for version in 0.0.1 0.0.2 0.0.999 0.1.0 0.1.1 0.9.9 0.10.0 0.99.0 0.999.999 1.0.0 1.0.1 1.1.0 2.0.0; do
+  current="$(code "$version")"
+  [ "$current" -gt "$previous" ] || fail "versionCode of $version ($current) is not above $previous"
+  previous="$current"
+done
+ok "versionCode grows with the version"
+for bad in 0.0.0 1.2 1.2.3.4 v1.2.3 01.2.3 1.02.3 1.2.3-rc.1 1.2.3+build 1.1000.0 1.0.1000 \
+           2100.0.0 '' ' 1.2.3' 1.2.x; do
+  refuses "versionCode of '$bad'" "$SCRIPTS/android-version-code.sh" "$bad"
+done
+refuses "versionCode with no version" "$SCRIPTS/android-version-code.sh"
+
 echo "== the committed Rust fixture"
 fixture="$NATIVE_DIR/fixtures/update-signature"
 "$SCRIPTS/manifest-signature.sh" verify "$fixture/throwaway.pub.pem" "$fixture/latest.json"
@@ -145,6 +187,9 @@ echo "== release notes"
 if git -C "$NATIVE_DIR" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
   "$SCRIPTS/release-notes.sh" "$VERSION" HEAD "$REPO" >"$work/notes.md"
   grep -q "Semaphore-Chat-Native-Setup-$VERSION-x64.exe" "$work/notes.md" || fail "the notes don't list the installer"
+  grep -q "^| Android (arm64) | \`semaphore-chat-native-$VERSION-android-arm64.apk\`" "$work/notes.md" \
+    || fail "the notes don't list the APK"
+  grep -q "Obtainium" "$work/notes.md" || fail "the notes don't say how to track the APK with Obtainium"
   grep -q '^## ' "$work/notes.md" || fail "the notes have no changes section"
   grep -q '^- .* ([0-9a-f]\{7,\})$' "$work/notes.md" || fail "the notes list no native/ commit"
   ok "release notes for HEAD ($(grep -c '^- ' "$work/notes.md") lines of changes)"
