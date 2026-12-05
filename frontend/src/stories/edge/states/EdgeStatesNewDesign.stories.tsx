@@ -1,5 +1,5 @@
 /**
- * The classic shell's "Try the new design?" banner (`NewDesignBanner`, mounted by `ClassicShell`) over real
+ * The classic shell's "Try the new design" notice strip (`NewDesignBanner`, mounted by `ClassicShell`) over real
  * screens, at phone width in dark and light, and on the tablet and desktop layouts. The edge-screen harness
  * does not mount `ClassicShell`, so the story mounts the banner as an overlay, like the other app chrome.
  */
@@ -20,7 +20,7 @@ function SyncedBanner() {
 
 const banner = <SyncedBanner />;
 
-/** Dark, in a channel, phone width: a compact card above the nav and composer. */
+/** Dark, in a channel, phone width (the narrowest layout): the strip above the app bar, its text cut with an ellipsis. */
 export const BannerPhone = edgeScreen(s, chatPath, { overlay: banner });
 BannerPhone.meta = { viewports: ['phone'] };
 
@@ -36,16 +36,13 @@ export const BannerPhoneShort = edgeScreen(s, '/direct-messages', { overlay: ban
 BannerPhoneShort.meta = { viewports: ['phone-short'] };
 
 /**
- * Tablet and desktop, members list open on desktop: the card sits in the chat column's bottom-right corner just
- * above the composer, clear of the channel sidebar, the user card and the members list.
+ * Tablet and desktop, members list open on desktop: the strip across the top of the window, with the rail, the
+ * channel header, the messages and the members list all starting below it.
  */
 export const BannerWide = edgeScreen(s, chatPath, { overlay: banner });
-BannerWide.meta = { viewports: ['tablet', 'desktop'] };
+BannerWide.meta = { viewports: ['tablet', 'desktop', 'desktop-1280'] };
 
-/**
- * Desktop with the pinned-messages panel docked (it takes the members list's place, so the list is hidden): the
- * card stays in the narrower chat column, off the panel.
- */
+/** Desktop with the pinned-messages panel docked in place of the members list. */
 export const BannerDockedPanel = edgeScreen(s, chatPath, {
   overlay: (
     <>
@@ -56,12 +53,16 @@ export const BannerDockedPanel = edgeScreen(s, chatPath, {
 });
 BannerDockedPanel.meta = { viewports: ['desktop'] };
 
-/** A voice channel (no chat column): bottom-right of the page, above the bottom chrome. */
+/** In a call: the voice bar and the float card at the bottom, the strip at the top; neither covers the other. */
+export const BannerInCall = edgeScreen(s, chatPath, { overlay: banner, voice: true });
+BannerInCall.meta = { viewports: ['tablet', 'desktop'] };
+
+/** A voice channel's page: the strip above it. */
 export const BannerVoiceRoom = edgeScreen(s, `/community/${primaryCommunity.id}/channel/${primaryVoiceChannel.id}`, {
   overlay: banner,
 });
-BannerVoiceRoom.meta = { viewports: ['tablet', 'desktop'] };
+BannerVoiceRoom.meta = { viewports: ['phone', 'tablet', 'desktop'] };
 
-/** Settings (no chat column): bottom-right of the page. */
+/** Settings: the strip above it. */
 export const BannerSettings = edgeScreen(s, '/settings', { overlay: banner });
-BannerSettings.meta = { viewports: ['tablet', 'desktop'] };
+BannerSettings.meta = { viewports: ['phone', 'tablet', 'desktop'] };

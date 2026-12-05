@@ -1,13 +1,14 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLocation } from 'react-router-dom';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { useThemeSync } from '../../hooks/useThemeSync';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
 import { NewDesignBanner } from '../../components/PWA/NewDesignBanner';
+import { TOAST_PRIORITY, useToastQueue, useTopChromeHeight } from '../../contexts/BottomChromeContext';
 import {
   NEW_DESIGN_BANNER_DISMISSED_KEY,
   resetNewDesignBannerMemory,
@@ -22,17 +23,6 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-// The chat column above the composer (null: no chat column on the page) and the snackbar gap (8: phone, 24: wider).
-let mockRegion: { left: number; top: number; width: number; height: number } | null = null;
-let mockGap = 8;
-vi.mock('../../hooks/useFloatDockRegion', () => ({
-  useFloatDockRegion: (enabled = true) => (enabled ? mockRegion : null),
-}));
-vi.mock('../../contexts/BottomChromeContext', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  useSnackbarGap: () => mockGap,
-}));
-
 const SETTINGS_URL = 'http://localhost:3000/api/appearance-settings';
 
 /** The app shell's sync: applies the account's settings once they arrive. */
@@ -41,7 +31,7 @@ function Sync(): null {
   return null;
 }
 
-const TEXT = /A cleaner, denser look/;
+const TEXT = /a cleaner, denser look/;
 
 function Setting(): React.JSX.Element {
   const { newDesign, setNewDesign } = useTheme();
@@ -74,8 +64,6 @@ function tree() {
 const settled = () => waitFor(() => expect(document.body).toBeTruthy()).then(() => new Promise((resolve) => setTimeout(resolve, 100)));
 
 beforeEach(() => {
-  mockRegion = null;
-  mockGap = 8;
   localStorage.clear();
   resetNewDesignBannerMemory();
   clearDesignPreview();
@@ -87,9 +75,9 @@ afterEach(() => {
 describe('NewDesignBanner', () => {
   it('shows on the web while the setting is off and the offer is not dismissed', async () => {
     renderWithProviders(tree());
-    expect(await screen.findByText('Try the new design?')).toBeInTheDocument();
+    expect(await screen.findByText('Try the new design:')).toBeInTheDocument();
     expect(screen.getByText(TEXT)).toHaveTextContent('You can switch back any time in Settings > Appearance.');
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'New design' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'No thanks' })).toBeInTheDocument();
   });
@@ -217,53 +205,61 @@ describe('NewDesignBanner', () => {
     expect(screen.queryByText(TEXT)).toBeNull();
   });
 
-  describe('placement', () => {
-    const card = async () => (await screen.findByText('Try the new design?')).closest<HTMLElement>('[role="status"]')!;
+  describe('the strip', () => {
+    function TopChrome(): React.JSX.Element {
+      return <p data-testid="top-chrome">{useTopChromeHeight()}</p>;
+    }
+    function InstallToast(): React.JSX.Element {
+      return <p data-testid="install-turn">{String(useToastQueue('install', TOAST_PRIORITY.INSTALL, true))}</p>;
+    }
 
-    it('phone: full width less 8px, whatever the chat column', async () => {
-      mockRegion = { left: 0, top: 0, width: 400, height: 600 };
+    it('is one line across the top of the window: the full text in its title, "Try it" and a × named "No thanks"', async () => {
       renderWithProviders(tree());
-      const el = await card();
-      expect(el).toHaveAttribute('data-anchor', 'phone');
-      expect(el.style.left).toBe('8px');
-      expect(el.style.right).toBe('8px');
+      const strip = await screen.findByRole('region', { name: 'New design' });
+      await screen.findByText(TEXT);
+      expect(strip.style.position).toBe('fixed');
+      expect(strip.style.height).toBe('40px');
+      expect(
+        await screen.findByTitle('Try the new design: a cleaner, denser look. You can switch back any time in Settings > Appearance.'),
+      ).toHaveTextContent('Try the new design: a cleaner, denser look.');
+      expect(within(strip).getByRole('button', { name: 'Try it' })).toBeInTheDocument();
+      expect(within(strip).getByRole('button', { name: 'No thanks' })).toBeInTheDocument();
     });
 
-    it('wider: the bottom-right of the chat column, just above the composer, never past its width', async () => {
-      mockGap = 24;
-      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440);
-      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900);
-      // The chat column runs from x=312 to x=1200 (the members list is to its right); the composer starts at y=820.
-      mockRegion = { left: 312, top: 48, width: 888, height: 772 };
-      renderWithProviders(tree());
-      const el = await card();
-      expect(el).toHaveAttribute('data-anchor', 'chat-column');
-      expect(el.style.right).toBe(`${1440 - 1200 + 24}px`);
-      expect(el.style.bottom).toBe(`${900 - 820 + 24}px`);
-      expect(el.style.maxWidth).toBe('360px');
-      expect(el.style.left).toBe('');
+    it('takes room at the top (top chrome the layouts start below) while it shows, and gives it back when dismissed', async () => {
+      const { user } = renderWithProviders(
+        <>
+          {tree()}
+          <TopChrome />
+        </>,
+      );
+      await screen.findByText(TEXT);
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('40');
+      await user.click(screen.getByRole('button', { name: 'No thanks' }));
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('0');
     });
 
-    it('wider, narrow chat column: the card shrinks to fit inside it', async () => {
-      mockGap = 24;
-      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024);
-      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(768);
-      mockRegion = { left: 600, top: 0, width: 300, height: 700 };
-      renderWithProviders(tree());
-      const el = await card();
-      expect(el.style.right).toBe(`${1024 - 900 + 24}px`);
-      expect(el.style.maxWidth).toBe(`${300 - 48}px`);
+    it('takes no room while hidden', async () => {
+      renderWithProviders(
+        <>
+          {tree()}
+          <TopChrome />
+        </>,
+        { electronAPI: createFakeElectronAPI() },
+      );
+      await settled();
+      expect(screen.getByTestId('top-chrome')).toHaveTextContent('0');
     });
 
-    it('wider, no chat column on the page: the bottom-right of the page, above the bottom chrome', async () => {
-      mockGap = 24;
-      renderWithProviders(tree());
-      const el = await card();
-      expect(el).toHaveAttribute('data-anchor', 'page');
-      expect(el.style.right).toBe('24px');
-      expect(el.style.maxWidth).toBe('360px');
-      expect(el.style.bottom).toContain('24px');
+    it('is not a toast: the install toast keeps its turn while the strip shows', async () => {
+      renderWithProviders(
+        <>
+          {tree()}
+          <InstallToast />
+        </>,
+      );
+      await screen.findByText(TEXT);
+      expect(screen.getByTestId('install-turn')).toHaveTextContent('true');
     });
   });
 });
-
