@@ -14,8 +14,13 @@ import {
   HttpStatus,
   Logger,
   NotFoundException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiCreatedResponse,
+  ApiAcceptedResponse,
+} from '@nestjs/swagger';
 import { Throttle, ThrottlerException } from '@nestjs/throttler';
 import { Response } from 'express';
 import { LivekitService } from './livekit.service';
@@ -37,6 +42,8 @@ import {
   StreamReplayDto,
   SessionInfoResponseDto,
   CaptureReplayResponseDto,
+  CaptureReplayJobResponseDto,
+  ReplaySnapshotResponseDto,
 } from './dto/capture-replay.dto';
 import {
   UpdateClipDto,
@@ -478,6 +485,71 @@ export class LivekitController {
         }
       }
     });
+  }
+
+  /**
+   * Passthrough recording: snapshot the replay buffer into one WebM for the
+   * trim preview (stream copy, no encode). See session-info's `recording`.
+   * Each copies the whole buffer: 10 a minute, one at a time per user (429).
+   */
+  @Post('replay/preview/snapshot')
+  @Throttle({
+    short: { limit: 10, ttl: 60000 }, // 10 per minute
+  })
+  @ApiCreatedResponse({ type: ReplaySnapshotResponseDto })
+  async createPreviewSnapshot(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ReplaySnapshotResponseDto> {
+    return this.livekitReplayService.createPreviewSnapshot(req.user.id);
+  }
+
+  /**
+   * A preview snapshot's WebM (VP8/Opus), with range requests
+   */
+  @Get('replay/preview/snapshot/:snapshotId')
+  @ApiOkResponse({
+    description: 'Preview snapshot (WebM)',
+    content: {
+      'video/webm': { schema: { type: 'string', format: 'binary' } },
+    },
+  })
+  async getPreviewSnapshot(
+    @Param('snapshotId', ParseUUIDPipe) snapshotId: string,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ): Promise<void> {
+    const snapshotPath = await this.livekitReplayService.getPreviewSnapshotPath(
+      req.user.id,
+      snapshotId,
+    );
+    res.setHeader('Content-Type', 'video/webm');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', STORED_FILE_CSP);
+    res.setHeader('Cache-Control', 'private, max-age=3600'); // immutable while it exists
+    res.sendFile(snapshotPath, (err) => {
+      if (err && !res.headersSent) {
+        this.logger.error(`Error serving snapshot ${snapshotId}:`, err);
+        res.status(404).send('Snapshot not found');
+      }
+    });
+  }
+
+  /**
+   * Passthrough recording: queue a clip and answer at once. The clip arrives
+   * as replayClipReady (or replayClipFailed) on the user's socket.
+   */
+  @Post('replay/capture-async')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle({
+    short: { limit: 3, ttl: 60000 }, // 3 per minute
+    long: { limit: 15, ttl: 3600000 }, // 15 per hour
+  })
+  @ApiAcceptedResponse({ type: CaptureReplayJobResponseDto })
+  async captureReplayAsync(
+    @Body() dto: CaptureReplayDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<CaptureReplayJobResponseDto> {
+    return this.livekitReplayService.captureReplayAsync(req.user.id, dto);
   }
 
   /**

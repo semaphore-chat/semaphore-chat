@@ -1,0 +1,45 @@
+# Passthrough replay proof
+
+`proof.sh` runs passthrough replay recording end to end on one machine and checks the clip it makes.
+It is not part of CI: it needs a few minutes, about 4 free CPU cores and the ports listed in the
+script.
+
+What it does:
+
+1. Builds the production backend image (`backend/Dockerfile.prod`), the replay recorder image
+   (`recorder/`, target `production`) and a small Python image (LiveKit SDK, numpy, ffmpeg).
+2. Starts Redis, Postgres, LiveKit and the recorder with plain `docker run` on host networking (no
+   Compose project, no Docker network), then the backend with `REPLAY_RECORDING=passthrough` and the
+   replay worker (`node dist/src/worker.js`, same image), and seeds the e2e fixtures.
+3. `pub.py` publishes a synthetic 3440x1440@30 VP8 simulcast screen share with share audio (DTX off,
+   RED on, like the clients) as the seeded `admin` user. Every 5 s the picture flashes white while the
+   audio beeps, from the same capture instant; under the beeps runs a continuous 440 Hz tone; a box
+   moves 12 px per frame.
+4. `drive.py` starts the replay buffer through the API, records for `RECORD_SECONDS` (default 100;
+   `REPLAY_CHUNK_SECONDS` defaults to 20 here, so the clip spans several chunk joins), takes a preview
+   snapshot (and range-reads it), makes a 20 s clip through the synchronous `replay/capture`, then
+   queues a `CLIP_SECONDS` (default 60) clip through `replay/capture-async` and stops the buffer right
+   away, as ending a share does: the stop deletes the session's directory while the clip waits for
+   the worker, and the clip must still be saved.
+5. Checks on the async clip, printed as JSON (`out/proof/result.txt`):
+   - H.264 High + AAC-LC MP4 of the requested length;
+   - A/V flat: the flash-to-beep offsets across the clip spread by at most one frame (33 ms). The
+     offset itself is printed for information (`median_offset_ms_info`): the recorder lines audio and
+     video up by the publisher's RTCP sender reports, as viewers do, so it shows whatever offset the
+     publisher's reports carry;
+   - joins: every frame-to-frame step of the box within 200 ms of a chunk join is exactly one frame
+     (no gap, no repeat). The joins come from the snapshot's ffconcat list;
+   - audio at the joins: the tone's phase, measured every 20 ms, doesn't jump or dip within 0.5 s of a
+     join.
+
+The recorder's counters (chunks, keyframe requests, dropped frames, lost packets) and its CPU and
+memory while recording (median and peak of `docker stats`) are appended to `result.txt`.
+
+Exit status 0 means every check passed. `KEEP=1` leaves the containers running; `out/` keeps the
+recording, the snapshot, the clip and the chunk files (copied to `out/proof/chunks/` before the stop
+deletes them). `out/` holds logs with local network addresses: don't commit it.
+
+Known limits of the check: the synthetic publisher drops or repeats a frame now and then, and under
+load it can fall to about half its frame rate, which shows up as steps of 2 everywhere. The join
+check looks only at the frames within 200 ms of each join, so a join that coincides with a flash or
+with a degraded stretch is judged on few frames.

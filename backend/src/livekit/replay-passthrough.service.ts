@@ -1,0 +1,1146 @@
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
+import { InjectFlowProducer, InjectQueue } from '@nestjs/bullmq';
+import { FlowProducer, Job, Queue, QueueEvents } from 'bullmq';
+import { randomUUID } from 'crypto';
+import { Dirent, promises as fs } from 'fs';
+import * as path from 'path';
+import type { Redis } from 'ioredis';
+import { EgressSession } from '@prisma/client';
+import { DatabaseService } from '@/database/database.service';
+import { StorageService } from '@/storage/storage.service';
+import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { getErrorMessage } from '@/common/utils/error.utils';
+import {
+  REPLAY_CLIP_ENCODE_QUEUE,
+  REPLAY_CLIP_FINALIZE_QUEUE,
+} from '@/jobs/jobs.constants';
+import {
+  ReplayClipEncodeJobData,
+  ReplayClipFinalizeJobData,
+} from '@/jobs/jobs.types';
+import {
+  REPLAY_WORKER_KEY_PREFIX,
+  ReplayRecordingMode,
+  replayChunkSeconds,
+  replayRecordingMode,
+} from './replay-recording.config';
+import {
+  PlanChunk,
+  RecordingPlan,
+  buildRecordingPlan,
+  concatList,
+  silenceArgs,
+  snapshotArgs,
+} from './replay-media';
+import { probeVideo, runFfmpeg } from './ffmpeg-exec';
+import {
+  RECORDER_EVENTS_GROUP,
+  RECORDER_LEASE_ENDED,
+  RecorderChunk,
+  RecorderHeartbeat,
+  RecorderSpec,
+  eventFields,
+  parseChunkEvent,
+  recorderKeys,
+} from './replay-recorder.util';
+
+/** The longest stretch a snapshot covers: the longest clip (10 minutes). */
+export const SNAPSHOT_MAX_SECONDS = 600;
+/** How long a snapshot (and the clips cut from it) may be used. */
+const SNAPSHOT_TTL_SECONDS = 3600;
+/**
+ * Snapshots and clip encodes work in `<REPLAY_SEGMENTS_PATH>/_replay-work`,
+ * outside the session directories, so ending a share (which deletes its
+ * directory) doesn't pull files from under a queued or running clip:
+ * - `snapshots/<session>/<snapshot>/`: links to the chunks, silent fills,
+ *   the open chunk's copy, the concat list and the preview;
+ * - `clips/<job>.mp4`: the worker's output, moved away by the finalize.
+ * The orphan sweep (ReplaySegmentsService) leaves this directory alone;
+ * sweepWork tidies it.
+ */
+export const REPLAY_WORK_DIR = '_replay-work';
+/**
+ * A snapshot's directory goes this long after its last use when no queued
+ * clip refers to it (twice its record's lifetime: a trim can stay open
+ * until the record expires).
+ */
+const SNAPSHOT_KEEP_MS = 2 * SNAPSHOT_TTL_SECONDS * 1000;
+/**
+ * A finished preview that isn't the session's newest goes after this long
+ * unused; so do all the snapshots of an ended session without queued clips.
+ */
+const PREVIEW_IDLE_MS = 5 * 60 * 1000;
+/** A clip reference older than this is stale (its job is long gone). */
+const CLIP_REF_MAX_AGE_MS = 24 * 3600 * 1000;
+/** A worker output the finalize never picked up goes after this long. */
+const CLIP_OUTPUT_MAX_AGE_MS = 24 * 3600 * 1000;
+/**
+ * A snapshot's files: its last use (mtime, written first: a snapshot being
+ * built counts as in use), its concat list (written when it is finished),
+ * its preview, and one reference per queued clip cut from it.
+ */
+const SNAPSHOT_USED_FILE = '.used';
+const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
+const SNAPSHOT_PREVIEW_FILE = 'preview.webm';
+const CLIP_REF_PREFIX = 'ref-';
+/** Recorder events not yet consumed that a snapshot looks at, at most. */
+const UNCONSUMED_SCAN_MAX = 1000;
+/** How long a request that gave up on a clip keeps the finalize from posting it. */
+const CLIP_OUTCOME_TTL_SECONDS = 24 * 3600;
+/** How long a request waits once the finalize has its clip (it is nearly done). */
+const CLIP_LATE_WAIT_MS = 2 * 60 * 1000;
+/** One preview snapshot per user at a time (the lock's longest life). */
+const SNAPSHOT_LOCK_MS = 5 * 60 * 1000;
+/** Lock that keeps the work-directory sweep to one replica. */
+const WORK_SWEEP_LOCK_KEY = 'replay:work-sweep-lock';
+/** Chunk rows a snapshot looks at (the window needs at most 600 s / 2 s). */
+const SNAPSHOT_MAX_CHUNKS = 300;
+/** How long a stop waits for the recorder to let go of the session. */
+const STOP_WAIT_MS = 5_000;
+/** The open chunk's file while the recorder writes it. */
+const PART_SUFFIX = '.part';
+
+export interface ReplaySnapshot {
+  snapshotId: string;
+  userId: string;
+  sessionId: string;
+  /** Absolute path of the snapshot's directory (outside the session's) */
+  dir: string;
+  /** Absolute path of the preview .webm */
+  path: string;
+  plan: RecordingPlan;
+  /** The plan's ffconcat list (absolute paths in the snapshot's directory) */
+  concat: string;
+  /** Wall-clock time of the snapshot's 0, in ms since the epoch */
+  startWallMs: number;
+}
+
+export interface ClipRange {
+  startSeconds: number;
+  endSeconds: number;
+}
+
+/** The recorder's `open:<session>` record (recorder/internal/control). */
+interface OpenChunk {
+  seq: number;
+  file: string;
+  startSeconds: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  sync: string;
+  epochSync: string;
+  /** The lease holder when it was read (not part of the record) */
+  recorder?: string | null;
+}
+
+/**
+ * Passthrough replay recording (REPLAY_RECORDING=passthrough): the screen
+ * share is recorded as published by the replay recorder (recorder/, a
+ * separate service driven through Redis, see replay-recorder.util.ts), and
+ * only the clips people make are encoded, by the replay worker.
+ *
+ * - Recording: the backend adds the share to the recorder's `want` hash and
+ *   removes it to stop. The recorder reports finished chunks on its events
+ *   stream (ReplayRecorderEventsService), which become ReplayChunk rows.
+ * - Preview: a snapshot, the finished chunks plus what the recorder has
+ *   written of the open one, stream-copied into one WebM.
+ * - Clips: a BullMQ flow; the encode (child) runs in the worker, the finalize
+ *   (parent, ReplayClipFinalizeProcessor) in the API.
+ */
+@Injectable()
+export class ReplayPassthroughService implements OnModuleDestroy {
+  private readonly logger = new Logger(ReplayPassthroughService.name);
+  readonly recordingMode: ReplayRecordingMode;
+  private readonly chunkSeconds: number;
+  private queueEvents: QueueEvents | null = null;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly databaseService: DatabaseService,
+    private readonly storageService: StorageService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @InjectQueue(REPLAY_CLIP_FINALIZE_QUEUE)
+    private readonly finalizeQueue: Queue<ReplayClipFinalizeJobData>,
+    @InjectFlowProducer(REPLAY_CLIP_FINALIZE_QUEUE)
+    private readonly flowProducer: FlowProducer,
+  ) {
+    const env = {
+      REPLAY_RECORDING: this.configService.get<string>('REPLAY_RECORDING'),
+      REPLAY_CHUNK_SECONDS: this.configService.get<string>(
+        'REPLAY_CHUNK_SECONDS',
+      ),
+    };
+    this.recordingMode = replayRecordingMode(env);
+    this.chunkSeconds = replayChunkSeconds(env);
+    if (this.recordingMode === 'passthrough') {
+      this.logger.log(
+        `Replay recording: passthrough (replay recorder, chunks ${this.chunkSeconds}s)`,
+      );
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.queueEvents?.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recording
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Start recording a share: create the session row, then ask the recorder
+   * for it. 503 when no recorder is running or all are full.
+   */
+  async start(params: {
+    userId: string;
+    channelId: string;
+    roomName: string;
+    videoTrackId: string;
+    audioTrackId?: string;
+  }): Promise<EgressSession> {
+    const { userId, channelId, roomName, videoTrackId, audioTrackId } = params;
+    await this.assertRecorderAvailable();
+    const sessionId = randomUUID();
+    const session = await this.databaseService.egressSession.create({
+      data: {
+        id: sessionId,
+        // No egress: a stable placeholder (the column is unique)
+        egressId: `recorder-${sessionId}`,
+        userId,
+        roomName,
+        channelId,
+        segmentPath: sessionId,
+        recording: 'passthrough',
+        status: 'active',
+        startedAt: new Date(),
+      },
+    });
+    const spec: RecorderSpec = {
+      sessionId,
+      room: roomName,
+      participantIdentity: userId,
+      videoTrackSid: videoTrackId,
+      ...(audioTrackId ? { audioTrackSid: audioTrackId } : {}),
+      dir: session.segmentPath,
+      chunkSeconds: this.chunkSeconds,
+    };
+    try {
+      await this.redis.hset(recorderKeys.want, sessionId, JSON.stringify(spec));
+      await this.redis.publish(recorderKeys.changed, sessionId);
+    } catch (error) {
+      await this.databaseService.egressSession
+        .delete({ where: { id: sessionId } })
+        .catch(() => undefined);
+      throw error;
+    }
+    this.logger.log(`Passthrough recording ${sessionId} requested`);
+    return session;
+  }
+
+  /**
+   * Stop recording a session: remove it from `want`, then wait (briefly) for
+   * its recorder to let go, so the caller can delete its directory without
+   * racing the last chunk's write.
+   */
+  async stopRecording(sessionId: string): Promise<void> {
+    try {
+      await this.unwant(sessionId);
+    } catch (error) {
+      this.logger.warn(
+        `Could not remove recording ${sessionId} from the recorder: ${getErrorMessage(error)}`,
+      );
+      return;
+    }
+    const deadline = Date.now() + STOP_WAIT_MS;
+    while (Date.now() < deadline) {
+      const lease = await this.redis
+        .get(recorderKeys.lease(sessionId))
+        .catch(() => null);
+      if (lease === null || lease === RECORDER_LEASE_ENDED) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    this.logger.warn(
+      `Recorder still held ${sessionId} ${STOP_WAIT_MS} ms after the stop`,
+    );
+  }
+
+  /** Remove a session from the recorder's `want` hash. */
+  async unwant(sessionId: string): Promise<void> {
+    if ((await this.redis.hdel(recorderKeys.want, sessionId)) > 0) {
+      await this.redis.publish(recorderKeys.changed, sessionId);
+    }
+  }
+
+  /** Session ids in the recorder's `want` hash. */
+  async wantedSessions(): Promise<string[]> {
+    return this.redis.hkeys(recorderKeys.want);
+  }
+
+  /** Whether the share of a session ended by itself (the recorder's tombstone lease). */
+  async shareEnded(sessionId: string): Promise<boolean> {
+    return (
+      (await this.redis.get(recorderKeys.lease(sessionId))) ===
+      RECORDER_LEASE_ENDED
+    );
+  }
+
+  /**
+   * 503 unless a recorder has sent a heartbeat recently (they expire after
+   * 15 s) and has room for another recording.
+   */
+  async assertRecorderAvailable(): Promise<void> {
+    let beats: RecorderHeartbeat[] = [];
+    try {
+      beats = await this.heartbeats();
+    } catch (error) {
+      this.logger.warn(
+        `Could not read replay recorder heartbeats: ${getErrorMessage(error)}`,
+      );
+    }
+    if (beats.length === 0) {
+      throw new ServiceUnavailableException(
+        "Replays can't be recorded right now: the replay recorder isn't running.",
+      );
+    }
+    if (!beats.some((b) => b.active < b.capacity)) {
+      throw new ServiceUnavailableException(
+        "Replays can't be recorded right now: the replay recorders are all busy. Try again in a moment.",
+      );
+    }
+  }
+
+  /** Keys matching a pattern (SCAN, at most 1000). */
+  private async scanKeys(pattern: string): Promise<string[]> {
+    const keys: string[] = [];
+    let cursor = '0';
+    do {
+      const [next, batch] = await this.redis.scan(
+        cursor,
+        'MATCH',
+        pattern,
+        'COUNT',
+        100,
+      );
+      cursor = next;
+      keys.push(...batch);
+    } while (cursor !== '0' && keys.length < 1000);
+    return keys;
+  }
+
+  private async heartbeats(): Promise<RecorderHeartbeat[]> {
+    const keys = await this.scanKeys(recorderKeys.nodePattern);
+    if (keys.length === 0) return [];
+    const values = await this.redis.mget(...keys);
+    const beats: RecorderHeartbeat[] = [];
+    for (const value of values) {
+      if (!value) continue; // expired between the scan and the read
+      try {
+        const beat = JSON.parse(value) as Partial<RecorderHeartbeat>;
+        if (
+          typeof beat.active === 'number' &&
+          typeof beat.capacity === 'number'
+        ) {
+          beats.push({ active: beat.active, capacity: beat.capacity });
+        }
+      } catch {
+        // Not a heartbeat
+      }
+    }
+    return beats;
+  }
+
+  /** Buffer length so far (session info): finished chunks plus the open one. */
+  async bufferedSeconds(sessionId: string): Promise<{
+    seconds: number;
+    chunks: number;
+    startedAt: Date | null;
+  }> {
+    const chunks = await this.databaseService.replayChunk.findMany({
+      where: { sessionId },
+      orderBy: { seq: 'asc' },
+      select: { durationSeconds: true, createdAt: true },
+    });
+    if (chunks.length === 0) return { seconds: 0, chunks: 0, startedAt: null };
+    const finished = chunks.reduce((t, c) => t + (c.durationSeconds ?? 0), 0);
+    // The open chunk: about the time since the last one was reported
+    const open = Math.min(
+      this.chunkSeconds,
+      Math.max(
+        0,
+        (Date.now() - chunks[chunks.length - 1].createdAt.getTime()) / 1000,
+      ),
+    );
+    const seconds = Math.min(finished + open, SNAPSHOT_MAX_SECONDS);
+    return {
+      seconds,
+      chunks: chunks.length,
+      startedAt: new Date(Date.now() - seconds * 1000),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snapshot (preview)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS) into one WebM: the
+   * finished chunks and what the recorder has written of the open one.
+   */
+  async createSnapshot(
+    userId: string,
+    session: EgressSession,
+  ): Promise<ReplaySnapshot> {
+    const snapshotsDir = this.snapshotsDir(session.id);
+    const snapshotId = randomUUID();
+    const dir = path.join(snapshotsDir, snapshotId);
+    await this.storageService.ensureDirectory(dir);
+    try {
+      // In use from here on: the prune leaves it alone
+      await fs.writeFile(path.join(dir, SNAPSHOT_USED_FILE), '');
+      await this.pruneSnapshots(snapshotsDir, true).catch((error) =>
+        this.logger.warn(
+          `Could not tidy the snapshots of ${session.id}: ${getErrorMessage(error)}`,
+        ),
+      );
+      // The open chunk first: the recorder reports a chunk before it moves
+      // the open record on, so every chunk before the open one is reported
+      // (in the stream, or consumed into a row) by the time it is read.
+      const open = await this.readOpenChunk(session.id);
+      const unconsumed = await this.unconsumedChunks(session.id);
+      const rows = await this.databaseService.replayChunk.findMany({
+        where: { sessionId: session.id },
+        orderBy: { seq: 'desc' },
+        take: SNAPSHOT_MAX_CHUNKS,
+      });
+      return await this.buildSnapshot({
+        userId,
+        session,
+        snapshotId,
+        dir,
+        chunks: mergeChunks(rows, unconsumed),
+        open,
+      });
+    } catch (error) {
+      await fs.rm(dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  /**
+   * Run `make` (a preview snapshot) unless one of the user's is being made
+   * already (429): each copies the whole buffer, so they don't pile up.
+   */
+  async withSnapshotLock<T>(
+    userId: string,
+    make: () => Promise<T>,
+  ): Promise<T> {
+    const key = `replay:snapshot-lock:${userId}`;
+    const token = randomUUID();
+    const locked = await this.redis.set(
+      key,
+      token,
+      'PX',
+      SNAPSHOT_LOCK_MS,
+      'NX',
+    );
+    if (locked !== 'OK') {
+      throw new HttpException(
+        'A replay preview is already being made. Wait for it to finish.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    try {
+      return await make();
+    } finally {
+      // Only our own lock (it may have expired and been taken since)
+      await this.redis
+        .eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+          1,
+          key,
+          token,
+        )
+        .catch(() => undefined);
+    }
+  }
+
+  private async buildSnapshot(params: {
+    userId: string;
+    session: EgressSession;
+    snapshotId: string;
+    dir: string;
+    chunks: RecorderChunk[];
+    open: OpenChunk | null;
+  }): Promise<ReplaySnapshot> {
+    const { userId, session, snapshotId, dir } = params;
+    const sessionDir = this.sessionDir(session);
+    const chunks: PlanChunk[] = [];
+    for (const row of params.chunks) {
+      const source = path.join(sessionDir, row.filename);
+      try {
+        // The snapshot keeps its own link to each chunk: the segment cleanup
+        // removes chunks from the session directory after
+        // REPLAY_SEGMENT_CLEANUP_AGE_MINUTES, the session's end removes the
+        // directory, and a trim or a queued clip can outlast both.
+        const file = await keepFile(source, dir);
+        const durationSeconds =
+          row.durationSeconds ?? (await probeVideo(file)).durationSeconds;
+        chunks.push({
+          seq: row.seq,
+          path: file,
+          startSeconds: row.startSeconds,
+          durationSeconds,
+          recovered: row.recovered,
+          width: row.width,
+          height: row.height,
+          hasAudio: row.hasAudio,
+          sync: row.sync,
+          epochSync: row.epochSync,
+          recorder: row.recorder,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          this.logger.warn(
+            `Skipping unreadable chunk ${source}: ${getErrorMessage(error)}`,
+          );
+        }
+        // ENOENT: removed by the segment cleanup (older than the buffer)
+      }
+    }
+    const open = await this.openChunk(
+      session,
+      dir,
+      params.open,
+      params.chunks.at(-1)?.seq ?? -1,
+    );
+    if (open) chunks.push(open);
+    if (chunks.length === 0) throw warmingUp();
+
+    const plan = buildRecordingPlan(chunks, SNAPSHOT_MAX_SECONDS);
+    for (const entry of plan.entries) {
+      if (!entry.needsSilence) continue;
+      const filled = path.join(dir, `silent-${entry.seq}.webm`);
+      await runFfmpeg(silenceArgs(entry.path, entry.durationSeconds, filled), {
+        timeoutMs: 60_000,
+      });
+      entry.path = filled;
+    }
+    const concat = concatList(plan);
+    const concatPath = path.join(dir, SNAPSHOT_PLAN_FILE);
+    const output = path.join(dir, SNAPSHOT_PREVIEW_FILE);
+    await fs.writeFile(concatPath, concat);
+    await runFfmpeg(snapshotArgs(plan, concatPath, output), {
+      timeoutMs: 120_000,
+    });
+
+    const snapshot: ReplaySnapshot = {
+      snapshotId,
+      userId,
+      sessionId: session.id,
+      dir,
+      path: output,
+      plan,
+      concat,
+      startWallMs: await this.startWallMs(session, plan),
+    };
+    await this.redis.set(
+      snapshotKey(snapshotId),
+      JSON.stringify(snapshot),
+      'EX',
+      SNAPSHOT_TTL_SECONDS,
+    );
+    this.logger.log(
+      `Snapshot ${snapshotId} of ${session.id}: ${plan.durationSeconds.toFixed(1)}s from ${plan.entries.length} chunks in ${plan.segments} segment(s)${open ? ' (with the open chunk)' : ''}`,
+    );
+    return snapshot;
+  }
+
+  /** The recorder's open chunk record and its lease holder; null when none. */
+  private async readOpenChunk(sessionId: string): Promise<OpenChunk | null> {
+    try {
+      const [raw, lease] = await Promise.all([
+        this.redis.get(recorderKeys.open(sessionId)),
+        this.redis.get(recorderKeys.lease(sessionId)),
+      ]);
+      if (!raw) return null;
+      const open = JSON.parse(raw) as OpenChunk;
+      open.recorder = lease && lease !== RECORDER_LEASE_ENDED ? lease : null;
+      return open;
+    } catch (error) {
+      this.logger.debug(
+        `No open chunk for ${sessionId}: ${getErrorMessage(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Chunks of a session the recorder has reported that the events consumer
+   * hasn't stored yet: entries pending in the consumer group (read, not yet
+   * acknowledged: a replica died, or the database is down) and entries not
+   * delivered yet. Normally none; a snapshot without them would miss a
+   * chunk's worth of the share.
+   */
+  private async unconsumedChunks(sessionId: string): Promise<RecorderChunk[]> {
+    const events = recorderKeys.events;
+    const entries: [string, string[]][] = [];
+    try {
+      const groups = (await this.redis.xinfo('GROUPS', events)) as unknown[][];
+      const group = groups
+        .map(fieldMap)
+        .find((g) => g.name === RECORDER_EVENTS_GROUP);
+      if (!group) {
+        // The consumer hasn't started: everything is unconsumed
+        entries.push(
+          ...((await this.redis.xrevrange(
+            events,
+            '+',
+            '-',
+            'COUNT',
+            UNCONSUMED_SCAN_MAX,
+          )) as [string, string[]][]),
+        );
+      } else {
+        const pending = (await this.redis.xpending(
+          events,
+          RECORDER_EVENTS_GROUP,
+          '-',
+          '+',
+          UNCONSUMED_SCAN_MAX,
+        )) as [string, ...unknown[]][];
+        for (const [id] of pending) {
+          entries.push(
+            ...((await this.redis.xrange(events, id, id)) as [
+              string,
+              string[],
+            ][]),
+          );
+        }
+        entries.push(
+          ...((await this.redis.xrange(
+            events,
+            `(${String(group['last-delivered-id'])}`,
+            '+',
+            'COUNT',
+            UNCONSUMED_SCAN_MAX,
+          )) as [string, string[]][]),
+        );
+      }
+    } catch (error) {
+      // No stream yet, or Redis trouble: the rows alone
+      this.logger.debug(
+        `Could not read unconsumed recorder events: ${getErrorMessage(error)}`,
+      );
+      return [];
+    }
+    const chunks: RecorderChunk[] = [];
+    for (const [, fields] of entries) {
+      const event = eventFields(fields);
+      if (event.type !== 'chunk' || event.sessionId !== sessionId) continue;
+      const chunk = parseChunkEvent(event);
+      if (chunk) chunks.push(chunk);
+    }
+    return chunks;
+  }
+
+  /**
+   * What the recorder has written of the chunk it is recording (newer than
+   * `afterSeq`), remuxed into `dir` up to its last complete block; null when
+   * there is none or it can't be read yet.
+   */
+  private async openChunk(
+    session: EgressSession,
+    dir: string,
+    open: OpenChunk | null,
+    afterSeq: number,
+  ): Promise<PlanChunk | null> {
+    if (
+      !open ||
+      open.seq <= afterSeq ||
+      path.basename(open.file) !== open.file
+    ) {
+      return null;
+    }
+    const part = path.join(this.sessionDir(session), open.file + PART_SUFFIX);
+    const copy = path.join(dir, `open-${open.file}`);
+    try {
+      await runFfmpeg(
+        ['-v', 'error', '-y', '-i', part, '-c', 'copy', '-f', 'webm', copy],
+        { timeoutMs: 60_000 },
+      );
+      const { durationSeconds } = await probeVideo(copy);
+      if (!(durationSeconds > 0)) return null;
+      return {
+        seq: open.seq,
+        path: copy,
+        startSeconds: open.startSeconds,
+        durationSeconds,
+        width: open.width,
+        height: open.height,
+        hasAudio: open.hasAudio,
+        sync: open.sync,
+        epochSync: open.epochSync,
+        recorder: open.recorder ?? null,
+      };
+    } catch (error) {
+      // Closed and renamed meanwhile (then reported soon), or nothing
+      // readable written yet
+      this.logger.debug(
+        `Open chunk ${part} not included: ${getErrorMessage(error)}`,
+      );
+      await fs.rm(copy, { force: true });
+      return null;
+    }
+  }
+
+  /**
+   * Wall time of a plan's 0: the session's epoch (`epoch:<session>`, unix ns)
+   * plus the plan's start on the session timeline; when either is unknown,
+   * now minus the plan's length.
+   */
+  private async startWallMs(
+    session: EgressSession,
+    plan: RecordingPlan,
+  ): Promise<number> {
+    const fallback = Date.now() - plan.durationSeconds * 1000;
+    if (plan.startSeconds === null) return fallback;
+    try {
+      const raw = await this.redis.get(recorderKeys.epoch(session.id));
+      const ns = raw ? Number(raw.split(' ')[0]) : NaN;
+      if (!Number.isFinite(ns) || ns <= 0) return fallback;
+      return Math.round(ns / 1e6 + plan.startSeconds * 1000);
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** The caller's snapshot, or 404 (unknown, expired, someone else's). */
+  async getSnapshot(
+    userId: string,
+    snapshotId: string,
+  ): Promise<ReplaySnapshot> {
+    const raw = await this.redis.get(snapshotKey(snapshotId));
+    const snapshot = raw ? (JSON.parse(raw) as ReplaySnapshot) : null;
+    if (!snapshot || snapshot.userId !== userId || !snapshot.dir) {
+      throw new NotFoundException(
+        'This replay preview has expired. Open the preview again.',
+      );
+    }
+    // Its last use: the prune keeps snapshots that are being looked at
+    const now = new Date();
+    await fs
+      .utimes(path.join(snapshot.dir, SNAPSHOT_USED_FILE), now, now)
+      .catch(() => undefined);
+    return snapshot;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Clips
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 503 unless a replay worker is running: its heartbeat key (BullMQ's own
+   * worker count needs CLIENT LIST, which managed Redis services often
+   * refuse).
+   */
+  async assertWorkerRunning(): Promise<void> {
+    let workers = 0;
+    try {
+      workers = (await this.scanKeys(`${REPLAY_WORKER_KEY_PREFIX}*`)).length;
+    } catch (error) {
+      this.logger.warn(
+        `Could not count replay workers: ${getErrorMessage(error)}`,
+      );
+    }
+    if (workers === 0) {
+      throw new ServiceUnavailableException(
+        "Clips can't be made right now: the replay clip worker isn't running.",
+      );
+    }
+  }
+
+  /**
+   * The range a capture request asks for, in seconds of the snapshot:
+   * a custom range (clamped to the snapshot) or the last N minutes.
+   */
+  resolveRange(
+    snapshot: ReplaySnapshot,
+    request: {
+      startSeconds?: number;
+      endSeconds?: number;
+      durationMinutes?: number;
+    },
+  ): ClipRange {
+    const length = snapshot.plan.durationSeconds;
+    if (
+      request.startSeconds !== undefined &&
+      request.endSeconds !== undefined
+    ) {
+      if (request.startSeconds >= request.endSeconds) {
+        throw new BadRequestException('Start time must be before end time');
+      }
+      if (request.startSeconds >= length) {
+        throw new BadRequestException(
+          'That part of the replay is no longer available. Try a more recent time range.',
+        );
+      }
+      return {
+        startSeconds: request.startSeconds,
+        endSeconds: Math.min(request.endSeconds, length),
+      };
+    }
+    const wanted = (request.durationMinutes || 1) * 60;
+    return { startSeconds: Math.max(0, length - wanted), endSeconds: length };
+  }
+
+  /** Queue a clip: the encode in the worker, then the finalize in the API. Returns the job id. */
+  async enqueueClip(params: {
+    snapshot: ReplaySnapshot;
+    range: ClipRange;
+    finalize: ReplayClipFinalizeJobData;
+  }): Promise<string> {
+    const { snapshot, range } = params;
+    const jobId = randomUUID();
+    const dir = this.workPath('clips');
+    await this.storageService.ensureDirectory(dir);
+    // The clip's hold on the snapshot's files, until its finalize ran
+    const ref = path.join(snapshot.dir, `${CLIP_REF_PREFIX}${jobId}`);
+    await fs.writeFile(ref, '');
+    const finalize: ReplayClipFinalizeJobData = {
+      ...params.finalize,
+      snapshotDir: snapshot.dir,
+    };
+    const encode: ReplayClipEncodeJobData = {
+      source: {
+        concat: snapshot.concat,
+        durationSeconds: snapshot.plan.durationSeconds,
+        hasAudio: snapshot.plan.hasAudio,
+        width: snapshot.plan.width,
+        height: snapshot.plan.height,
+      },
+      startSeconds: range.startSeconds,
+      endSeconds: range.endSeconds,
+      outputPath: path.join(dir, `${jobId}.mp4`),
+    };
+    try {
+      await this.flowProducer.add({
+        name: 'finalize',
+        queueName: REPLAY_CLIP_FINALIZE_QUEUE,
+        data: finalize,
+        opts: {
+          jobId,
+          attempts: 1,
+          removeOnComplete: { age: 3600 },
+          removeOnFail: { age: 86400 },
+        },
+        children: [
+          {
+            name: 'encode',
+            queueName: REPLAY_CLIP_ENCODE_QUEUE,
+            data: encode,
+            opts: {
+              attempts: 2,
+              backoff: { type: 'fixed', delay: 2000 },
+              removeOnComplete: { age: 3600 },
+              removeOnFail: { age: 86400 },
+              // A failed encode still runs the finalize, which reports it.
+              ignoreDependencyOnFailure: true,
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      await fs.rm(ref, { force: true });
+      throw error;
+    }
+    await this.redis.expire(
+      snapshotKey(snapshot.snapshotId),
+      SNAPSHOT_TTL_SECONDS,
+    );
+    return jobId;
+  }
+
+  /** A clip's finalize is over (posted, failed or discarded): drop its hold on the snapshot. */
+  async releaseClip(
+    jobId: string,
+    data: ReplayClipFinalizeJobData,
+  ): Promise<void> {
+    if (!data.snapshotDir) return;
+    const dir = path.resolve(data.snapshotDir);
+    if (!dir.startsWith(this.workPath('snapshots') + path.sep)) return;
+    await fs
+      .rm(path.join(dir, `${CLIP_REF_PREFIX}${jobId}`), { force: true })
+      .catch(() => undefined);
+  }
+
+  /**
+   * The finalize's claim on a clip's outcome: false when the request
+   * waiting for it gave up (waitForClip timed out and told its caller the
+   * clip failed), in which case the clip must be discarded, not posted.
+   */
+  async claimClipOutcome(jobId: string): Promise<boolean> {
+    const key = clipOutcomeKey(jobId);
+    const set = await this.redis.set(
+      key,
+      'finalize',
+      'EX',
+      CLIP_OUTCOME_TTL_SECONDS,
+      'NX',
+    );
+    return set === 'OK' || (await this.redis.get(key)) === 'finalize';
+  }
+
+  /** Wait for a queued clip's finalize; resolves with its return value. */
+  async waitForClip<T>(jobId: string, timeoutMs: number): Promise<T> {
+    this.queueEvents ??= new QueueEvents(REPLAY_CLIP_FINALIZE_QUEUE, {
+      connection: this.finalizeQueue.opts.connection,
+      prefix: this.finalizeQueue.opts.prefix,
+    });
+    await this.queueEvents.waitUntilReady();
+    const job = await Job.fromId(this.finalizeQueue, jobId);
+    if (!job) throw new Error(`clip job ${jobId} not found`);
+    try {
+      return (await job.waitUntilFinished(this.queueEvents, timeoutMs)) as T;
+    } catch (error) {
+      if (await job.isFailed().catch(() => false)) throw error;
+      // Timed out. Give the clip up unless its finalize already has it, so
+      // a clip the caller is told failed is never posted later (and a retry
+      // doesn't post it twice).
+      const gaveUp = await this.redis.set(
+        clipOutcomeKey(jobId),
+        'abandoned',
+        'EX',
+        CLIP_OUTCOME_TTL_SECONDS,
+        'NX',
+      );
+      if (gaveUp === 'OK') {
+        throw new ClipAbandonedError(
+          'it took too long, so it was cancelled (nothing was saved or posted)',
+        );
+      }
+      return (await job.waitUntilFinished(
+        this.queueEvents,
+        CLIP_LATE_WAIT_MS,
+      )) as T;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Tidy a session's snapshots. A snapshot being built or looked at (its
+   * `.used` time is recent) or with queued clips (`ref-<job>` files) stays.
+   * Of the rest:
+   * - previews of finished snapshots other than the newest go after
+   *   PREVIEW_IDLE_MS unused (one share has one preview open at a time);
+   * - whole snapshots go after SNAPSHOT_KEEP_MS unused, or PREVIEW_IDLE_MS
+   *   once the session is over.
+   */
+  private async pruneSnapshots(
+    snapshotsDir: string,
+    sessionActive: boolean,
+  ): Promise<void> {
+    const entries = await fs
+      .readdir(snapshotsDir, { withFileTypes: true })
+      .catch((): Dirent[] => []);
+    const now = Date.now();
+    const infos = (
+      await Promise.all(
+        entries.map(async (entry) => {
+          const dir = path.join(snapshotsDir, entry.name);
+          if (!entry.isDirectory()) {
+            await fs.rm(dir, { force: true });
+            return null;
+          }
+          const files = await fs.readdir(dir).catch(() => null);
+          if (!files) return null;
+          // Never 0: a snapshot whose marker isn't written yet is brand new
+          const usedAt =
+            (await mtimeMs(path.join(dir, SNAPSHOT_USED_FILE))) ??
+            (await mtimeMs(dir)) ??
+            now;
+          const refTimes = await Promise.all(
+            files
+              .filter((f) => f.startsWith(CLIP_REF_PREFIX))
+              .map((f) => mtimeMs(path.join(dir, f))),
+          );
+          return {
+            dir,
+            usedAt,
+            finished: files.includes(SNAPSHOT_PLAN_FILE),
+            hasPreview: files.includes(SNAPSHOT_PREVIEW_FILE),
+            clips: refTimes.filter(
+              (t) => t !== null && t > now - CLIP_REF_MAX_AGE_MS,
+            ).length,
+          };
+        }),
+      )
+    ).filter((info) => info !== null);
+    const newest = infos
+      .filter((info) => info.finished)
+      .reduce<(typeof infos)[number] | null>(
+        (a, b) => (a && a.usedAt >= b.usedAt ? a : b),
+        null,
+      );
+    const keepMs = sessionActive ? SNAPSHOT_KEEP_MS : PREVIEW_IDLE_MS;
+    await Promise.all(
+      infos.map(async (info) => {
+        const idle = now - info.usedAt;
+        if (info.clips === 0 && idle > keepMs) {
+          await fs.rm(info.dir, { recursive: true, force: true });
+        } else if (
+          info.finished &&
+          info.hasPreview &&
+          info !== newest &&
+          idle > PREVIEW_IDLE_MS
+        ) {
+          await fs.rm(path.join(info.dir, SNAPSHOT_PREVIEW_FILE), {
+            force: true,
+          });
+        }
+      }),
+    );
+  }
+
+  /**
+   * Tidy the work directory (one replica every 5 minutes): the snapshots
+   * of every session (those of ended sessions go once no clip needs them)
+   * and worker outputs no finalize picked up.
+   */
+  @Cron('*/5 * * * *')
+  async sweepWork(): Promise<void> {
+    if (this.recordingMode !== 'passthrough') return;
+    try {
+      const locked = await this.redis.set(
+        WORK_SWEEP_LOCK_KEY,
+        String(process.pid),
+        'PX',
+        4 * 60 * 1000,
+        'NX',
+      );
+      if (locked !== 'OK') return;
+      const active = new Set(
+        (
+          await this.databaseService.egressSession.findMany({
+            where: { recording: 'passthrough', status: 'active' },
+            select: { id: true },
+          })
+        ).map((s) => s.id),
+      );
+      const root = this.workPath('snapshots');
+      const sessions = await fs.readdir(root).catch((): string[] => []);
+      for (const sessionId of sessions) {
+        const dir = path.join(root, sessionId);
+        await this.pruneSnapshots(dir, active.has(sessionId));
+        // Only when empty
+        await fs.rmdir(dir).catch(() => undefined);
+      }
+      const clips = this.workPath('clips');
+      const cutoff = Date.now() - CLIP_OUTPUT_MAX_AGE_MS;
+      for (const name of await fs.readdir(clips).catch((): string[] => [])) {
+        const file = path.join(clips, name);
+        const at = await mtimeMs(file);
+        if (at !== null && at < cutoff) await fs.rm(file, { force: true });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Replay work directory sweep failed: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
+  private workPath(...parts: string[]): string {
+    return this.storageService.resolveSegmentPath(
+      path.join(REPLAY_WORK_DIR, ...parts),
+    );
+  }
+
+  private snapshotsDir(sessionId: string): string {
+    return this.workPath('snapshots', sessionId);
+  }
+
+  private sessionDir(session: EgressSession): string {
+    return this.storageService.resolveSegmentPath(session.segmentPath);
+  }
+}
+
+/**
+ * A hard link to `file` in `dir` (a copy where links aren't supported), so
+ * the file outlives its deletion from where it was. Returns the new path.
+ */
+async function keepFile(file: string, dir: string): Promise<string> {
+  const target = path.join(dir, path.basename(file));
+  try {
+    await fs.link(file, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw error;
+    if (code !== 'EEXIST') await fs.copyFile(file, target);
+  }
+  return target;
+}
+
+function warmingUp(): BadRequestException {
+  return new BadRequestException(
+    'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
+  );
+}
+
+function snapshotKey(snapshotId: string): string {
+  return `replay:snapshot:${snapshotId}`;
+}
+
+function clipOutcomeKey(jobId: string): string {
+  return `replay:clip-outcome:${jobId}`;
+}
+
+/** A synchronous clip request gave up waiting; the clip was cancelled. */
+export class ClipAbandonedError extends Error {}
+
+async function mtimeMs(file: string): Promise<number | null> {
+  return fs
+    .stat(file)
+    .then((s) => s.mtimeMs)
+    .catch(() => null);
+}
+
+/**
+ * The chunks a snapshot covers: the stored rows (newest first, as read)
+ * plus reported chunks not stored yet, by seq, oldest first, at most
+ * SNAPSHOT_MAX_CHUNKS.
+ */
+function mergeChunks(
+  rows: RecorderChunk[],
+  unconsumed: RecorderChunk[],
+): RecorderChunk[] {
+  const bySeq = new Map<number, RecorderChunk>();
+  for (const chunk of [...rows, ...unconsumed]) {
+    // A stored row wins (the first report of a seq)
+    if (!bySeq.has(chunk.seq)) bySeq.set(chunk.seq, chunk);
+  }
+  return [...bySeq.values()]
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-SNAPSHOT_MAX_CHUNKS);
+}
+
+/** XINFO's `[k1, v1, k2, v2, ...]` reply as an object. */
+function fieldMap(raw: unknown[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = raw[i + 1];
+  return out;
+}

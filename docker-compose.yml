@@ -54,6 +54,33 @@ services:
       db-migrate:
         condition: service_completed_successfully
 
+  # Encodes replay clips when the backend records with REPLAY_RECORDING=passthrough
+  # (set it in backend/.env). Not started by default:
+  #   docker compose --profile passthrough up -d replay-worker
+  # Production runs the same image as the backend with `node dist/src/worker.js`.
+  replay-worker:
+    profiles: [passthrough]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: node -r ts-node/register/transpile-only -r tsconfig-paths/register src/worker.ts
+    environment:
+      - NODE_ENV=development
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend:/app/backend
+      - ./shared:/app/shared
+      - /app/node_modules
+      - /app/backend/node_modules
+      - /app/shared/node_modules
+      # The same path as the backend's REPLAY_SEGMENTS_PATH
+      - egress-data:/app/storage/replay-segments
+    working_dir: /app/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+
   frontend:
     build:
       context: .

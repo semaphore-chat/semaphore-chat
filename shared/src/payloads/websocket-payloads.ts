@@ -27,6 +27,8 @@ import type {
   DmVoiceUserJoinedPayloadDto,
   DmVoiceUserLeftPayloadDto,
   EgressSegmentsReadyPayloadDto,
+  ReplayClipFailedPayloadDto,
+  ReplayClipReadyPayloadDto,
   FriendshipPayloadDto,
   InstanceRolesUpdatedPayloadDto,
   MemberAddedToCommunityPayloadDto,
@@ -291,6 +293,8 @@ export type UserProfileUpdatedPayload = UserProfileUpdatedPayloadDto;
 // =============================================================================
 
 export type EgressSegmentsReadyPayload = EgressSegmentsReadyPayloadDto;
+export type ReplayClipReadyPayload = ReplayClipReadyPayloadDto;
+export type ReplayClipFailedPayload = ReplayClipFailedPayloadDto;
 
 // =============================================================================
 // Server Events Payload Map
@@ -412,6 +416,8 @@ export type ServerEventPayloads = {
 
   // Egress
   [ServerEvents.EGRESS_SEGMENTS_READY]: EgressSegmentsReadyPayload;
+  [ServerEvents.REPLAY_CLIP_READY]: ReplayClipReadyPayload;
+  [ServerEvents.REPLAY_CLIP_FAILED]: ReplayClipFailedPayload;
 
   // Acknowledgments & Errors
 };

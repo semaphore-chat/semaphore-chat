@@ -506,6 +506,22 @@ export type EgressSegmentsReadyPayloadDto = {
     channelId: string;
 };
 
+export type ReplayClipReadyPayloadDto = {
+    messageId: string | null;
+    jobId: string;
+    clipId: string;
+    fileId: string;
+    durationSeconds: number;
+    requestedDurationSeconds: number;
+    sizeBytes: number;
+    downloadUrl: string;
+};
+
+export type ReplayClipFailedPayloadDto = {
+    jobId: string;
+    error: string;
+};
+
 export type ChannelsReorderedPayloadDto = {
     communityId: string;
     channels: Array<ChannelDto>;

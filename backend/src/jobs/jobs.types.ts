@@ -42,3 +42,46 @@ export interface TimeoutExpiryJobData {
    */
   moderatorId?: string;
 }
+
+/**
+ * What a passthrough clip is cut from: the snapshot's chunk list (see
+ * livekit/replay-media.ts), written to disk by the worker.
+ */
+export interface ReplayClipSource {
+  /** ffconcat list of the chunks (absolute paths on the replay volume) */
+  concat: string;
+  durationSeconds: number;
+  hasAudio: boolean;
+  /** Size the clip is encoded at (the largest picture of the chunks) */
+  width: number;
+  height: number;
+}
+
+/** Payload for the `replay-clip-encode` queue (replay worker). */
+export interface ReplayClipEncodeJobData {
+  source: ReplayClipSource;
+  startSeconds: number;
+  endSeconds: number;
+  /** Absolute path the worker writes the MP4 to (on the replay volume) */
+  outputPath: string;
+}
+
+/** Result of a `replay-clip-encode` job. */
+export interface ReplayClipEncodeResult {
+  outputPath: string;
+}
+
+/** Payload for the `replay-clip-finalize` queue (API), the encode's parent. */
+export interface ReplayClipFinalizeJobData {
+  userId: string;
+  sessionId: string;
+  channelId: string;
+  /** 'library' | 'dm' | 'channel' as in CaptureReplayDto, or 'download' for replay/stream */
+  destination: 'library' | 'dm' | 'channel' | 'download';
+  targetChannelId?: string;
+  targetDirectMessageGroupId?: string;
+  requestedDurationSeconds: number;
+  estimatedDurationSeconds: number;
+  /** The snapshot the clip is cut from; the finalize drops the clip's hold on it */
+  snapshotDir?: string;
+}

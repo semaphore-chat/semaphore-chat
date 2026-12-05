@@ -21,6 +21,10 @@ import { FULL_PUBLISH_GRANT, publishGrantFor } from './publish-grant.util';
 import { LivekitReplayService } from './livekit-replay.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import {
+  hasRecorderIdentity,
+  isReplayRecorderParticipant,
+} from './replay-recorder.util';
+import {
   LiveKitWebhookDto,
   LiveKitWebhookEvent,
   LiveKitEgressStatus,
@@ -185,6 +189,11 @@ export class LivekitWebhookController {
       return;
     }
 
+    if (hasRecorderIdentity(participant.identity)) {
+      await this.handleRecorderJoined(room.name, participant.identity, event);
+      return;
+    }
+
     if (
       await this.denyRevokedParticipant(room.name, participant.identity, event)
     ) {
@@ -206,6 +215,34 @@ export class LivekitWebhookController {
         `Failed to handle participant_joined for ${participant.identity} in room ${room.name}: ${error instanceof Error ? error.message : String(error)}`,
       );
       // Don't throw - acknowledge webhook receipt even if processing fails
+    }
+  }
+
+  /**
+   * The replay recorder joins rooms as a hidden subscriber: it isn't a user,
+   * so it gets no voice presence and no access checks. The identity prefix
+   * alone proves nothing, so a participant with it that isn't hidden or that
+   * may publish is removed (the backend never mints such identities; see
+   * isReplayRecorderParticipant).
+   */
+  private async handleRecorderJoined(
+    roomName: string,
+    identity: string,
+    event: WebhookEvent,
+  ): Promise<void> {
+    if (isReplayRecorderParticipant(event.participant)) {
+      this.logger.debug(`Replay recorder ${identity} joined ${roomName}`);
+      return;
+    }
+    this.logger.warn(
+      `Removing ${identity} from LiveKit room ${roomName}: recorder identity without the recorder's grant`,
+    );
+    try {
+      await this.livekitService.removeParticipant(roomName, identity);
+    } catch (error) {
+      this.logger.error(
+        `Failed to remove ${identity} from LiveKit room ${roomName}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -305,6 +342,9 @@ export class LivekitWebhookController {
       );
       return;
     }
+
+    // The recorder never got voice presence (handleRecorderJoined)
+    if (hasRecorderIdentity(participant.identity)) return;
 
     try {
       await this.voicePresenceService.handleWebhookParticipantLeft(

@@ -99,6 +99,16 @@ describe('LivekitService', () => {
       );
     });
 
+    it('refuses the identity prefix reserved for the replay recorder', async () => {
+      await expect(
+        service.generateToken({
+          identity: 'replay-recorder-x',
+          roomId: 'room-456',
+        }),
+      ).rejects.toThrow('Invalid participant identity');
+      expect(AccessToken).not.toHaveBeenCalled();
+    });
+
     it('signs the issue time into the token attributes', async () => {
       const before = Date.now();
       await service.generateToken({ identity: 'user-123', roomId: 'room-456' });
@@ -585,6 +595,28 @@ describe('LivekitService', () => {
       expect(mockRoomServiceClient.listParticipants).toHaveBeenCalledWith(
         'voice-1',
       );
+    });
+
+    it('leaves out the replay recorder, but not a look-alike that can publish', async () => {
+      mockRoomServiceClient.listParticipants.mockResolvedValue([
+        { identity: 'user-1' },
+        {
+          identity: 'replay-recorder-s1',
+          permission: {
+            hidden: true,
+            canPublish: false,
+            canPublishData: false,
+          },
+        },
+        {
+          identity: 'replay-recorder-s2',
+          permission: { hidden: true, canPublish: true },
+        },
+      ]);
+
+      await expect(
+        service.listParticipantIdentities('voice-1'),
+      ).resolves.toEqual(['user-1', 'replay-recorder-s2']);
     });
 
     it('returns [] when the room does not exist or LiveKit fails', async () => {

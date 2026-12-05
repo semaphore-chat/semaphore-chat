@@ -134,4 +134,7 @@ export enum ServerEvents {
   USER_PROFILE_UPDATED = 'userProfileUpdated',
 
   // Egress
-  EGRESS_SEGMENTS_READY = 'egressSegmentsReady',}
+  EGRESS_SEGMENTS_READY = 'egressSegmentsReady',
+  // A passthrough replay clip finished encoding (or failed); see replay/capture-async
+  REPLAY_CLIP_READY = 'replayClipReady',
+  REPLAY_CLIP_FAILED = 'replayClipFailed',}

@@ -22,16 +22,24 @@ import { getAccessToken } from '../../utils/tokenService';
 import { useQuery } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { livekitControllerGetSessionInfoOptions } from '../../api-client/@tanstack/react-query.gen';
+import { livekitControllerCreatePreviewSnapshot } from '../../api-client/sdk.gen';
+import type { ReplaySnapshotResponseDto } from '../../api-client/types.gen';
 import { useServerEvent } from '../../socket-hub/useServerEvent';
 import { logger } from '../../utils/logger';
+import { getErrorMessage } from '../../utils/format';
 import { useResponsive } from '../../hooks/useResponsive';
 import TrimTimeline from './TrimTimeline';
 
 interface TrimPreviewProps {
   onRangeChange: (startSeconds: number, endSeconds: number) => void;
+  /**
+   * Passthrough recording only: the preview snapshot the range is relative
+   * to (send it with the capture), or null while there is none.
+   */
+  onSnapshotChange?: (snapshotId: string | null) => void;
 }
 
-export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
+export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnapshotChange }) => {
   const { isMobile } = useResponsive();
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -81,6 +89,12 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
     refetchInterval: false, // No polling — use WebSocket event + manual refresh
   });
 
+  // Passthrough recording: the preview is a snapshot of the buffer (one WebM
+  // played by a plain <video>), not the HLS playlist.
+  const isPassthrough = sessionInfo?.recording === 'passthrough';
+  const [snapshot, setSnapshot] = useState<ReplaySnapshotResponseDto | null>(null);
+  const [snapshotRequest, setSnapshotRequest] = useState(0);
+
   // Listen for WebSocket push when segments become available (initial load only)
   useServerEvent(ServerEvents.EGRESS_SEGMENTS_READY, useCallback(() => {
     if (!isInitializedRef.current) {
@@ -90,6 +104,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
 
   // Initialize range and snapshot maxDuration when session info first loads
   useEffect(() => {
+    if (isPassthrough) return; // initialized from the snapshot below
     if (sessionInfo?.totalDurationSeconds && !isInitializedRef.current) {
       const maxDur = sessionInfo.totalDurationSeconds;
       setMaxDuration(maxDur);
@@ -104,12 +119,82 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionInfo?.totalDurationSeconds]);
 
+  // Passthrough: take a snapshot on open and on "Refresh segments"
+  useEffect(() => {
+    if (!isPassthrough) return;
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+    livekitControllerCreatePreviewSnapshot({ throwOnError: true })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const newMax = data.durationSeconds;
+        // A new snapshot replaces whatever the old one's player reported
+        setError(null);
+        setSnapshot(data);
+        onSnapshotChange?.(data.snapshotId);
+        setMaxDuration(newMax);
+        if (!isInitializedRef.current) {
+          // Default to last 60 seconds or full buffer if less
+          const defaultStart = Math.max(0, newMax - 60);
+          setStartTime(defaultStart);
+          setEndTime(newMax);
+          onRangeChange(defaultStart, newMax);
+          isInitializedRef.current = true;
+          setIsInitialized(true);
+        } else {
+          // A new snapshot covers a later stretch: keep the selection's length,
+          // ending at the new end
+          const length = Math.min(endTimeRef.current - startTimeRef.current, newMax);
+          const newStart = Math.max(0, newMax - length);
+          setStartTime(newStart);
+          setEndTime(newMax);
+          onRangeChange(newStart, newMax);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        logger.error('Replay snapshot failed:', err);
+        setError(getErrorMessage(err, 'Could not load the video preview. Please try again.'));
+        setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPassthrough, snapshotRequest]);
+
+  // Passthrough: play the snapshot (range requests, cookie auth)
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !isPassthrough || !snapshot) return;
+    const handleLoadedMetadata = () => {
+      setIsLoading(false);
+      video.currentTime = startTimeRef.current;
+      setCurrentTime(startTimeRef.current);
+    };
+    const handleError = () => {
+      setError('Could not load the video preview. Please try again.');
+      setIsLoading(false);
+    };
+    video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('error', handleError);
+    video.src = getApiUrl(`/livekit/replay/preview/snapshot/${snapshot.snapshotId}`);
+    return () => {
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      video.removeEventListener('error', handleError);
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [isPassthrough, snapshot, retryKey]);
+
   // Initialize HLS.js player. Only whether a duration is known matters here,
   // not its value: a "Refresh segments" that grows maxDuration reloads the
   // player through retryKey, so depending on the number would add nothing.
   const hasMaxDuration = maxDuration > 0;
   useEffect(() => {
     if (!videoRef.current || !sessionInfo?.hasActiveSession || !hasMaxDuration) return;
+    if (isPassthrough) return; // the snapshot <video> above
 
     const video = videoRef.current;
     // HLS.js sends Authorization header via xhrSetup; Safari native uses cookie auth
@@ -228,7 +313,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
       setError('Video preview is not supported in this browser.');
       setIsLoading(false);
     }
-  }, [sessionInfo?.hasActiveSession, isInitialized, retryKey, hasMaxDuration]);
+  }, [sessionInfo?.hasActiveSession, isInitialized, retryKey, hasMaxDuration, isPassthrough]);
 
   // Handle video time update - constrain to selection
   // This effect depends on isLoading to ensure it runs AFTER HLS is initialized
@@ -348,10 +433,15 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
     }
   }, [isDragging, handleTimelineMouseMove, handleTimelineMouseUp]);
 
-  // Retry loading HLS after error
+  // Retry loading the preview after an error. Passthrough: a fresh snapshot
+  // (the old one may have expired or been tidied away on the server).
   const handleRetry = useCallback(() => {
     setError(null);
     setIsLoading(true);
+    if (isPassthrough) {
+      setSnapshotRequest((n) => n + 1);
+      return;
+    }
     // Destroy existing HLS instance if any
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -359,12 +449,16 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
     }
     // Increment retry key to trigger useEffect re-run
     setRetryKey((prev) => prev + 1);
-  }, []);
+  }, [isPassthrough]);
 
   // Refresh segments - manually refetch session info and reload HLS
   // This is the ONLY path that updates maxDuration after initialization,
   // so the timeline stays stable while the user is actively trimming.
   const handleRefreshSegments = useCallback(async () => {
+    if (isPassthrough) {
+      setSnapshotRequest((n) => n + 1);
+      return;
+    }
     const { data: updated } = await refetchSessionInfo();
     if (updated?.totalDurationSeconds) {
       const newMax = updated.totalDurationSeconds;
@@ -378,7 +472,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
       });
     }
     handleRetry();
-  }, [refetchSessionInfo, maxDuration, startTime, onRangeChange, handleRetry]);
+  }, [refetchSessionInfo, maxDuration, startTime, onRangeChange, handleRetry, isPassthrough]);
 
   // Click on timeline to seek (anywhere on the timeline, not just within selection)
   const handleTimelineClick = (e: React.MouseEvent) => {
@@ -412,6 +506,21 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange }) => {
   }
 
   if (maxDuration === 0) {
+    if (isPassthrough && error) {
+      return (
+        <Alert
+          severity="warning"
+          sx={{ mt: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => setSnapshotRequest((n) => n + 1)}>
+              Retry
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
+      );
+    }
     return (
       <Alert severity="info" sx={{ mt: 2 }}>
         Getting your replay ready — keep sharing your screen for a few seconds.

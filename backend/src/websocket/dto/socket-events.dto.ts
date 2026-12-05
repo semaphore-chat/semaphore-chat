@@ -240,6 +240,25 @@ export class EgressSegmentsReadyPayloadDto {
   channelId: string;
 }
 
+/** A clip from replay/capture-async is ready (the same fields as the synchronous capture's answer). */
+export class ReplayClipReadyPayloadDto {
+  jobId: string;
+  clipId: string;
+  fileId: string;
+  durationSeconds: number;
+  requestedDurationSeconds: number;
+  sizeBytes: number;
+  downloadUrl: string;
+  @ApiProperty({ type: String, nullable: true })
+  messageId: string | null;
+}
+
+/** A clip from replay/capture-async could not be made. */
+export class ReplayClipFailedPayloadDto {
+  jobId: string;
+  error: string;
+}
+
 export class ChannelsReorderedPayloadDto {
   communityId: string;
   channels: ChannelDto[];

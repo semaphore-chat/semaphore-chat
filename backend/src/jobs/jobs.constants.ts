@@ -6,6 +6,10 @@
 export const MESSAGE_FANOUT_QUEUE = 'message-fanout';
 export const LINK_PREVIEWS_QUEUE = 'link-previews';
 export const TIMEOUT_EXPIRY_QUEUE = 'timeout-expiry';
+/** Passthrough replay: clip encodes, consumed only by the replay worker process. */
+export const REPLAY_CLIP_ENCODE_QUEUE = 'replay-clip-encode';
+/** Passthrough replay: parent of each encode, turns the encoded file into a clip (API). */
+export const REPLAY_CLIP_FINALIZE_QUEUE = 'replay-clip-finalize';
 
 /**
  * Deterministic id of the delayed job that ends a community timeout, one per

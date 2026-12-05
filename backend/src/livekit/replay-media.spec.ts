@@ -1,0 +1,257 @@
+import {
+  PlanChunk,
+  buildRecordingPlan,
+  clipEncodeArgs,
+  concatList,
+  continues,
+  encoderArgs,
+  silenceArgs,
+  snapshotArgs,
+} from './replay-media';
+import type { ReplayEncoderSettings } from './replay-recording.config';
+
+const x264: ReplayEncoderSettings = {
+  encoder: 'libx264',
+  device: '/dev/dri/renderD128',
+  x264Preset: 'faster',
+  x264Crf: 18,
+};
+
+/** A chunk as the recorder reports it: 30 s, on the sender's clock. */
+function chunk(seq: number, over: Partial<PlanChunk> = {}): PlanChunk {
+  return {
+    seq,
+    path: `/r/c-${seq}.webm`,
+    startSeconds: seq * 30,
+    durationSeconds: 30,
+    width: 1920,
+    height: 1080,
+    hasAudio: true,
+    sync: 'sr',
+    epochSync: 'sr',
+    recorder: 'rec-a',
+    ...over,
+  };
+}
+
+describe('continues', () => {
+  it('joins chunks of one recorder that line up, on the same clock', () => {
+    expect(continues(chunk(0), chunk(1))).toBe(true);
+    // the recorder's 6-decimal rounding
+    expect(
+      continues(
+        chunk(0, { durationSeconds: 30.000001 }),
+        chunk(1, { startSeconds: 30.0000005 }),
+      ),
+    ).toBe(true);
+  });
+
+  it('breaks on a time gap (a lost chunk, a takeover)', () => {
+    expect(continues(chunk(0), chunk(2))).toBe(false);
+    expect(continues(chunk(0), chunk(1, { startSeconds: 30.01 }))).toBe(false);
+  });
+
+  it('breaks when the recorder changes', () => {
+    expect(continues(chunk(0), chunk(1, { recorder: 'rec-b' }))).toBe(false);
+  });
+
+  it('breaks when sync and epochSync disagree on one side only', () => {
+    const arrival = { sync: 'arrival', epochSync: 'sr' };
+    expect(continues(chunk(0), chunk(1, arrival))).toBe(false);
+    expect(continues(chunk(0, arrival), chunk(1))).toBe(false);
+    // two chunks of the same takeover on the other clock line up with each other
+    expect(continues(chunk(0, arrival), chunk(1, arrival))).toBe(true);
+  });
+
+  it('breaks after a recovered chunk (its recorder died)', () => {
+    expect(continues(chunk(0, { recovered: true }), chunk(1))).toBe(false);
+  });
+});
+
+describe('buildRecordingPlan', () => {
+  it('lists every chunk with its duration, in one segment', () => {
+    const plan = buildRecordingPlan([chunk(0), chunk(1), chunk(2)], 600);
+    expect(plan).toEqual({
+      entries: [0, 1, 2].map((seq) => ({
+        seq,
+        path: `/r/c-${seq}.webm`,
+        durationSeconds: 30,
+        segment: 0,
+        needsSilence: false,
+      })),
+      durationSeconds: 90,
+      hasAudio: true,
+      width: 1920,
+      height: 1080,
+      segments: 1,
+      startSeconds: 0,
+    });
+    expect(concatList(plan)).toBe(
+      [
+        'ffconcat version 1.0',
+        "file '/r/c-0.webm'",
+        'duration 30.000000',
+        "file '/r/c-1.webm'",
+        'duration 30.000000',
+        "file '/r/c-2.webm'",
+        'duration 30.000000',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('starts on the chunk boundary that covers the window', () => {
+    const chunks = Array.from({ length: 30 }, (_, i) => chunk(i));
+    const plan = buildRecordingPlan(chunks, 600);
+    expect(plan.entries[0].seq).toBe(10);
+    expect(plan.durationSeconds).toBe(600);
+    expect(plan.startSeconds).toBe(300);
+    expect(buildRecordingPlan(chunks, 590).entries[0].seq).toBe(10);
+    expect(buildRecordingPlan(chunks, 601).entries[0].seq).toBe(9);
+  });
+
+  it('tolerates gaps in seq and makes each break a new segment', () => {
+    const plan = buildRecordingPlan(
+      [
+        chunk(0),
+        chunk(1),
+        // lost chunk 2; chunk 4 after a takeover, on the other clock
+        chunk(3),
+        chunk(4, { startSeconds: 125, recorder: 'rec-b', sync: 'arrival' }),
+        chunk(5, { startSeconds: 155, recorder: 'rec-b', sync: 'arrival' }),
+      ],
+      600,
+    );
+    expect(plan.entries.map((e) => [e.seq, e.segment])).toEqual([
+      [0, 0],
+      [1, 0],
+      [3, 1],
+      [4, 2],
+      [5, 2],
+    ]);
+    expect(plan.segments).toBe(3);
+    // the gaps collapse: the timeline is the sum of the chunks
+    expect(plan.durationSeconds).toBe(150);
+  });
+
+  it('marks chunks without audio for a silent track when others have audio', () => {
+    const plan = buildRecordingPlan(
+      [chunk(0, { hasAudio: false }), chunk(1)],
+      600,
+    );
+    expect(plan.hasAudio).toBe(true);
+    expect(plan.entries.map((e) => e.needsSilence)).toEqual([true, false]);
+
+    const silent = buildRecordingPlan(
+      [chunk(0, { hasAudio: false }), chunk(1, { hasAudio: false })],
+      600,
+    );
+    expect(silent.hasAudio).toBe(false);
+    expect(silent.entries.every((e) => !e.needsSilence)).toBe(true);
+  });
+
+  it('takes the largest picture and no start off the epoch clock', () => {
+    const plan = buildRecordingPlan(
+      [
+        chunk(0, { width: 1720, height: 720, sync: 'arrival' }),
+        chunk(1, { width: 3440, height: 1440, sync: 'arrival' }),
+      ],
+      600,
+    );
+    expect([plan.width, plan.height]).toEqual([3440, 1440]);
+    expect(plan.startSeconds).toBeNull();
+  });
+
+  it('skips chunks without a length and refuses an empty recording', () => {
+    expect(
+      buildRecordingPlan([chunk(0, { durationSeconds: 0 }), chunk(1)], 600)
+        .entries.length,
+    ).toBe(1);
+    expect(() => buildRecordingPlan([], 600)).toThrow(/no finished chunks/);
+  });
+
+  it('quotes paths for ffconcat', () => {
+    const plan = buildRecordingPlan([chunk(0, { path: "/r/it's.webm" })], 600);
+    expect(concatList(plan)).toContain("file '/r/it'\\''s.webm'");
+  });
+});
+
+describe('silenceArgs and snapshotArgs', () => {
+  it('copies the video and adds 48 kHz stereo silence of the chunk length', () => {
+    expect(silenceArgs('/r/c-0.webm', 30, '/s/silent-0.webm').join(' ')).toBe(
+      '-v error -y -i /r/c-0.webm -f lavfi -t 30.000000 -i anullsrc=r=48000:cl=stereo ' +
+        '-map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -b:a 32k -f webm /s/silent-0.webm',
+    );
+  });
+
+  it('stream-copies the list, with the audio only when the plan has it', () => {
+    const plan = { hasAudio: false, width: 1920, height: 1080 };
+    expect(snapshotArgs(plan, '/s/plan', '/s/p.webm').join(' ')).toBe(
+      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -c copy -f webm /s/p.webm',
+    );
+    expect(
+      snapshotArgs({ ...plan, hasAudio: true }, '/s/plan', '/s/p.webm'),
+    ).toEqual(expect.arrayContaining(['-map', '0:a:0']));
+  });
+});
+
+describe('encoderArgs and clipEncodeArgs', () => {
+  it('makes H.264 High with every encoder', () => {
+    for (const encoder of [
+      'libx264',
+      'h264_nvenc',
+      'h264_vaapi',
+      'h264_qsv',
+    ] as const) {
+      const { video } = encoderArgs({ ...x264, encoder });
+      expect(video).toEqual(
+        expect.arrayContaining(['-c:v', encoder, '-profile:v', 'high']),
+      );
+    }
+    expect(encoderArgs(x264).video).toEqual(
+      expect.arrayContaining(['-preset', 'faster', '-crf', '18']),
+    );
+    const vaapi = encoderArgs({ ...x264, encoder: 'h264_vaapi' });
+    expect(vaapi.global).toEqual(['-vaapi_device', '/dev/dri/renderD128']);
+    expect(vaapi.filter).toBe('format=nv12,hwupload');
+  });
+
+  it('encodes [start, end) into a fixed even size with AAC-LC', () => {
+    const args = clipEncodeArgs({
+      plan: { hasAudio: true, width: 3441, height: 1439 },
+      concatPath: '/c',
+      startSeconds: 100,
+      endSeconds: 160,
+      settings: x264,
+      outputPath: '/o.mp4',
+    });
+    const line = args.join(' ');
+    expect(line).toContain(
+      '-f concat -safe 0 -ss 100.000 -i /c -map 0:v:0 -map 0:a:0',
+    );
+    expect(line).toContain(
+      'scale=3440:1438:force_original_aspect_ratio=decrease,pad=3440:1438:(ow-iw)/2:(oh-ih)/2,format=yuv420p',
+    );
+    // the recorded frame timing, not a guessed constant rate
+    expect(line).toContain(
+      '-fps_mode passthrough -enc_time_base:v demux -c:v libx264',
+    );
+    expect(line).toContain(
+      '-af aresample=async=1:first_pts=0 -c:a aac -profile:a aac_low',
+    );
+    expect(line).toContain('-t 60.000 -movflags +faststart -f mp4 /o.mp4');
+  });
+
+  it('encodes video only when the plan has no audio', () => {
+    const args = clipEncodeArgs({
+      plan: { hasAudio: false, width: 1920, height: 1080 },
+      concatPath: '/c',
+      startSeconds: 0,
+      endSeconds: 10,
+      settings: x264,
+      outputPath: '/o.mp4',
+    });
+    expect(args).not.toContain('0:a:0');
+    expect(args).not.toContain('aac');
+  });
+});

@@ -109,6 +109,27 @@ Configuration for the replay buffer / screen recording feature. Requires LiveKit
 | `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES` | How long to keep replay segments before cleanup | `20` |
 | `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed webhooks, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
+| `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them, with the replay recorder (no live encode), and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
+| `REPLAY_CHUNK_SECONDS` | `passthrough`: the recorder writes each share in WebM chunks of about this length (10-300). Each chunk starts on a keyframe | `30` |
+
+#### Replay recorder and worker (`REPLAY_RECORDING=passthrough`)
+
+`passthrough` needs two more processes:
+
+- **The replay recorder** (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's video and audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With Docker Compose: `docker compose --profile passthrough up -d recorder`; in the Helm chart: `recorder.enabled`.
+- **The replay worker** encodes clips. It runs the backend image with `node dist/src/worker.js` (set `SKIP_PRISMA_MIGRATE=true`). It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. Give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-40 s on 4 cores with the default x264 settings. The worker keeps a heartbeat key in Redis (`replay:worker:*`); while none is live, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`.
+
+The preview is a snapshot of the finished chunks plus what the recorder has written of the current one, joined without re-encoding (one at a time per user, at most 10 a minute). If a recorder stops mid-share, another one takes the share over after a few seconds; that stretch is missing from the replay, which plays the parts on either side back to back.
+
+Snapshots and clip encodes work in `_replay-work/` under `REPLAY_SEGMENTS_PATH`, apart from the session directories, so a clip queued just before the share ends is still made. The backend tidies that directory itself: a preview goes after 5 minutes unused (the newest one stays while the share lasts), a snapshot after 2 hours unused, or 5 minutes once its share is over, and never while a queued clip uses it. Before a queued clip is posted, the channel or conversation is checked again; if the user may no longer post there (a ban, a timeout, a changed permission), the clip is saved to their library only and they are told.
+
+| Variable | Description | Default |
+|----------|------------|---------|
+| `REPLAY_ENCODER` | Clip encoder: `libx264` (CPU), or a hardware encoder: `h264_nvenc`, `h264_vaapi`, `h264_qsv`. The worker exits at start if its ffmpeg lacks it | `libx264` |
+| `REPLAY_ENCODER_DEVICE` | Render node for `h264_vaapi` / `h264_qsv` | `/dev/dri/renderD128` |
+| `REPLAY_X264_PRESET` | x264 preset | `faster` |
+| `REPLAY_X264_CRF` | x264 constant quality (lower is better) | `18` |
+| `REPLAY_CLIP_WORKER_CONCURRENCY` | Clips one worker encodes at once | `1` |
 
 ### Reverse proxy
 

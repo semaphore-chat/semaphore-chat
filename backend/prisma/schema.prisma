@@ -793,15 +793,42 @@ model EgressSession {
   segmentPath String // Path to segments (for cleanup)
   status      String // "active", "stopped", "stopped_by_user", "failed"
   error       String? // Error message if egress failed
+  // How the buffer records: "composite" (one TrackComposite egress transcoding to HLS) or
+  // "passthrough" (the replay recorder's chunks as published, no transcode; egressId is then a
+  // placeholder, "recorder-<id>"). Fixed when the session starts.
+  recording   String    @default("composite")
   startedAt   DateTime
   endedAt     DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  channel Channel @relation("EgressSessionChannel", fields: [channelId], references: [id], onDelete: Cascade)
+  channel Channel      @relation("EgressSessionChannel", fields: [channelId], references: [id], onDelete: Cascade)
+  chunks  ReplayChunk[]
 
   @@index([userId, status])
   @@index([status, createdAt])
+}
+
+/// One chunk of a passthrough replay recording, as the replay recorder reported it
+/// (recorder/README.md): a WebM with the share's VP8 video and Opus audio.
+model ReplayChunk {
+  id              String        @id @default(uuid())
+  sessionId       String
+  session         EgressSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  seq             Int // the recorder's sequence number (increasing, may skip)
+  filename        String // relative to the session's segment directory
+  startSeconds    Float // start on the session's timeline, in seconds from its epoch
+  durationSeconds Float? // null: recovered after a recorder crash (read it from the file)
+  width           Int
+  height          Int
+  hasAudio        Boolean
+  sync            String // the clock startSeconds is on: "sr" (sender reports) or "arrival"
+  epochSync       String // the clock of the session's epoch; differs from sync after a takeover
+  recovered       Boolean       @default(false)
+  recorder        String? // the recorder that wrote it
+  createdAt       DateTime      @default(now())
+
+  @@unique([sessionId, seq])
 }
 
 model ReplayClip {

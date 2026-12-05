@@ -3,7 +3,9 @@ import {
   Inject,
   Logger,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
   OnApplicationBootstrap,
   OnModuleDestroy,
@@ -52,12 +54,26 @@ import { ReplaySegmentsService } from './replay-segments.service';
 import {
   CaptureReplayDto,
   CaptureReplayResponseDto,
+  ReplayRecording,
+  ReplaySnapshotResponseDto,
 } from './dto/capture-replay.dto';
 import { createHash } from 'crypto';
 import * as path from 'path';
 import { EGRESS_CLIENT } from './providers/egress-client.provider';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import { withTimeout } from './livekit-request-timeout.util';
+import {
+  ClipAbandonedError,
+  ReplayPassthroughService,
+} from './replay-passthrough.service';
+import {
+  ReplayClipEncodeResult,
+  ReplayClipFinalizeJobData,
+} from '@/jobs/jobs.types';
+import { promises as fsPromises } from 'fs';
+
+/** How long a synchronous capture (old clients) waits for a passthrough clip. */
+const SYNC_CLIP_WAIT_MS = 5 * 60 * 1000;
 
 /**
  * LiveKit egress statuses from which `StopEgress` refuses because the egress
@@ -158,6 +174,7 @@ export class LivekitReplayService
     private readonly permissionsService: PermissionsService,
     private readonly storageQuotaService: StorageQuotaService,
     private readonly mediaDimensionsService: MediaDimensionsService,
+    private readonly passthrough: ReplayPassthroughService,
   ) {
     // Load configuration
     // segmentsPath is now loaded from StorageService which handles prefix resolution
@@ -260,6 +277,16 @@ export class LivekitReplayService
           throw error;
         }
       }
+    }
+
+    if (this.passthrough.recordingMode === 'passthrough') {
+      return this.startPassthroughBuffer({
+        userId,
+        channelId,
+        roomName,
+        videoTrackId,
+        audioTrackId,
+      });
     }
 
     // Create unique session ID for directory isolation
@@ -450,7 +477,11 @@ export class LivekitReplayService
    */
   private async assertMayPostToDestination(
     userId: string,
-    dto: CaptureReplayDto,
+    dto: {
+      destination: string;
+      targetChannelId?: string;
+      targetDirectMessageGroupId?: string;
+    },
   ): Promise<void> {
     if (dto.destination === 'channel' && dto.targetChannelId) {
       const channel = await this.databaseService.channel.findUnique({
@@ -539,6 +570,10 @@ export class LivekitReplayService
       throw new NotFoundException(
         'No active replay found. Start screen sharing to record a replay.',
       );
+    }
+
+    if (session.recording === 'passthrough') {
+      return this.stopPassthroughBuffer(userId, session);
     }
 
     try {
@@ -667,6 +702,32 @@ export class LivekitReplayService
       return;
     }
 
+    await this.endSession(session, status, errorMessage);
+  }
+
+  /**
+   * A passthrough recording ended without a stop request: the share ended
+   * (the recorder's `ended` event), or the recorder gave it up. Same as an
+   * egress_ended webhook for a composite session.
+   */
+  async endPassthroughSession(
+    sessionId: string,
+    status: 'stopped' | 'failed',
+    errorMessage?: string,
+  ): Promise<void> {
+    const session = await this.databaseService.egressSession.findUnique({
+      where: { id: sessionId },
+    });
+    if (!session || session.recording !== 'passthrough') return;
+    await this.endSession(session, status, errorMessage);
+  }
+
+  /** Close a session that ended by itself: its row, its files, the user's client. */
+  private async endSession(
+    session: EgressSession,
+    status: 'stopped' | 'failed',
+    errorMessage?: string,
+  ): Promise<void> {
     // Don't update if already stopped/failed (idempotency)
     if (session.status !== 'active') {
       this.logger.debug(
@@ -675,19 +736,28 @@ export class LivekitReplayService
       return;
     }
 
-    // Update session status in database
-    await this.databaseService.egressSession.update({
-      where: { id: session.id },
+    // Only while it is still active: of two paths ending it at once (a
+    // webhook and a reconcile, a recorder event and a stop), one goes on
+    const { count } = await this.databaseService.egressSession.updateMany({
+      where: { id: session.id, status: 'active' },
       data: {
         status,
         error: errorMessage,
         endedAt: new Date(),
       },
     });
+    if (count === 0) {
+      this.logger.debug(`Session ${session.id} was ended meanwhile`);
+      return;
+    }
 
     this.logger.log(
       `Session ${session.id} updated to status: ${status} for user ${session.userId}`,
     );
+
+    if (session.recording === 'passthrough') {
+      await this.passthrough.stopRecording(session.id);
+    }
 
     // Delete entire session directory (cleanup segments)
     // session.segmentPath is now relative, resolve it using StorageService
@@ -762,8 +832,10 @@ export class LivekitReplayService
 
     try {
       // Find all active sessions in our database
+      // Passthrough sessions have no egress: ReplayRecorderEventsService
+      // reconciles them with the recorder
       const activeSessions = await this.databaseService.egressSession.findMany({
-        where: { status: 'active' },
+        where: { status: 'active', recording: 'composite' },
       });
 
       if (activeSessions.length === 0) {
@@ -981,7 +1053,9 @@ export class LivekitReplayService
     //   (and emitting REPLAY_BUFFER_STOPPED) would wrongly kill a live
     //   capture UI. Surface a retryable 503 instead — no event, no DB write.
     let egressStatus: EgressStatus | null = null;
-    if (this.egressClient) {
+    // A passthrough session has no egress; its recorder events and reconcile
+    // close it, so a row that isn't active is over.
+    if (this.egressClient && recentSession.recording !== 'passthrough') {
       let egressInfoList: EgressInfo[];
       try {
         egressInfoList = await this.egressClient.listEgress({
@@ -1107,6 +1181,10 @@ export class LivekitReplayService
 
     await this.assertMayCapture(userId, session.channelId);
 
+    if (session.recording === 'passthrough') {
+      return this.streamPassthroughReplay(userId, session, durationMinutes);
+    }
+
     // 2. Calculate how many segments we need
     // Each segment is ~10 seconds, so 6 segments per minute
     const segmentsNeeded = durationMinutes * 6;
@@ -1203,6 +1281,22 @@ export class LivekitReplayService
     // Already at the quota: don't spend ffmpeg on a clip that can't be kept
     if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
       throw this.quotaExceeded();
+    }
+
+    if (session.recording === 'passthrough') {
+      const jobId = await this.enqueuePassthroughClip(userId, session, dto);
+      try {
+        return await this.passthrough.waitForClip<CaptureReplayResponseDto>(
+          jobId,
+          SYNC_CLIP_WAIT_MS,
+        );
+      } catch (error) {
+        throw new BadRequestException(
+          error instanceof ClipAbandonedError
+            ? `Could not make the clip: ${error.message}. Try a shorter clip.`
+            : `Could not make the clip: ${getErrorMessage(error)}`,
+        );
+      }
     }
 
     // 2. Resolve relative segment path to full path
@@ -1315,6 +1409,49 @@ export class LivekitReplayService
       trimOptions,
     );
 
+    return this.finalizeClip({
+      userId,
+      channelId: session.channelId,
+      destination: dto.destination,
+      targetChannelId: dto.targetChannelId,
+      targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
+      clipPath,
+      clipFilename,
+      estimatedDurationSeconds,
+      requestedDurationSeconds: isCustomRange
+        ? dto.endSeconds! - dto.startSeconds!
+        : (dto.durationMinutes || 1) * 60,
+    });
+  }
+
+  /**
+   * Turn an encoded clip file into a clip: probe, quota, checksum, File and
+   * ReplayClip rows, thumbnail, and the optional message. Shared by the
+   * composite capture and the passthrough finalize.
+   */
+  private async finalizeClip(params: {
+    userId: string;
+    channelId: string;
+    destination: 'library' | 'dm' | 'channel';
+    targetChannelId?: string;
+    targetDirectMessageGroupId?: string;
+    clipPath: string;
+    clipFilename: string;
+    estimatedDurationSeconds: number;
+    requestedDurationSeconds: number;
+  }): Promise<CaptureReplayResponseDto> {
+    const {
+      userId,
+      channelId,
+      destination,
+      targetChannelId,
+      targetDirectMessageGroupId,
+      clipPath,
+      clipFilename,
+      estimatedDurationSeconds,
+      requestedDurationSeconds,
+    } = params;
+
     // 8. Get ACTUAL duration from FFmpeg probe (not estimated)
     let actualDurationSeconds: number;
     try {
@@ -1394,7 +1531,7 @@ export class LivekitReplayService
       data: {
         userId,
         fileId: file.id,
-        channelId: session.channelId,
+        channelId,
         durationSeconds: actualDurationSeconds,
       },
     });
@@ -1406,7 +1543,7 @@ export class LivekitReplayService
     // 9. Optionally create message with clip attachment (for channel/dm destinations)
     let messageId: string | undefined;
 
-    if (dto.destination === 'channel' || dto.destination === 'dm') {
+    if (destination === 'channel' || destination === 'dm') {
       const sizeMB = Math.round(stats.size / 1024 / 1024);
 
       // Delegate message creation + broadcast to the messages module via a
@@ -1417,9 +1554,9 @@ export class LivekitReplayService
         fileId: file.id,
         durationSeconds: actualDurationSeconds,
         sizeMB,
-        destination: dto.destination,
-        targetChannelId: dto.targetChannelId,
-        targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
+        destination,
+        targetChannelId,
+        targetDirectMessageGroupId,
       };
 
       this.logger.log(`Requesting clip message for file: ${file.id}`);
@@ -1429,19 +1566,15 @@ export class LivekitReplayService
       ));
 
       this.logger.log(
-        `Posted replay clip message ${messageId} to ${dto.destination}`,
+        `Posted replay clip message ${messageId} to ${destination}`,
       );
     } else {
       this.logger.log(
-        `Clip saved to library only (destination: ${dto.destination})`,
+        `Clip saved to library only (destination: ${destination})`,
       );
     }
 
     // 10. Return response with download URL and optional message ID
-    const requestedDurationSeconds = isCustomRange
-      ? dto.endSeconds! - dto.startSeconds!
-      : (dto.durationMinutes || 1) * 60;
-
     return {
       clipId: clip.id,
       fileId: file.id,
@@ -1451,6 +1584,280 @@ export class LivekitReplayService
       downloadUrl: `/file/${file.id}`,
       messageId,
     };
+  }
+
+  // ===========================================================================
+  // Passthrough recording (REPLAY_RECORDING=passthrough, see ReplayPassthroughService)
+  // ===========================================================================
+
+  private async startPassthroughBuffer(params: {
+    userId: string;
+    channelId: string;
+    roomName: string;
+    videoTrackId: string;
+    audioTrackId?: string;
+  }) {
+    let session: EgressSession;
+    try {
+      session = await this.passthrough.start(params);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(
+        `Failed to start passthrough recording for user ${params.userId}: ${getErrorMessage(error)}`,
+      );
+      throw new BadRequestException(
+        'Could not start the replay recorder. Please try screen sharing again.',
+      );
+    }
+    const segmentCheck = setTimeout(() => {
+      this.segmentChecks.delete(segmentCheck);
+      this.checkAndNotifySegmentsReady(
+        session.id,
+        params.userId,
+        params.channelId,
+      ).catch((err) =>
+        this.logger.warn(
+          `Segment readiness check failed: ${getErrorMessage(err)}`,
+        ),
+      );
+    }, 15_000).unref();
+    this.segmentChecks.add(segmentCheck);
+    return {
+      sessionId: session.id,
+      egressId: session.egressId,
+      status: session.status,
+    };
+  }
+
+  /**
+   * Stop a passthrough session: mark it stopped first (so the recorder
+   * reconcile doesn't take it for a lost recording), stop the recorder, then
+   * delete its files.
+   */
+  private async stopPassthroughBuffer(userId: string, session: EgressSession) {
+    const { count } = await this.databaseService.egressSession.updateMany({
+      where: { id: session.id, status: 'active' },
+      data: { status: 'stopped_by_user', endedAt: new Date() },
+    });
+    if (count === 0) {
+      // Ended meanwhile (the share ended, the recorder gave up): that path
+      // stops the recorder and deletes the files
+      return {
+        sessionId: session.id,
+        egressId: session.egressId,
+        status: 'stopped',
+      };
+    }
+    await this.passthrough.stopRecording(session.id);
+    try {
+      await this.storageService.deleteSegmentDirectory(session.segmentPath, {
+        recursive: true,
+        force: true,
+      });
+    } catch (cleanupError) {
+      this.logger.warn(
+        `Failed to cleanup recording ${session.id}: ${getErrorMessage(cleanupError)}`,
+      );
+    }
+    this.logger.log(
+      `Passthrough session ${session.id} stopped for user ${userId}`,
+    );
+    return {
+      sessionId: session.id,
+      egressId: session.egressId,
+      status: 'stopped',
+    };
+  }
+
+  /** The caller's active session, healed like capture does, or 404. */
+  private async activeSessionForCapture(
+    userId: string,
+  ): Promise<EgressSession> {
+    const session =
+      (await this.databaseService.egressSession.findFirst({
+        where: { userId, status: 'active' },
+      })) ?? (await this.recoverStaleSession(userId));
+    await this.assertMayCapture(userId, session.channelId);
+    return session;
+  }
+
+  /** Passthrough preview: snapshot the buffer into one WebM. */
+  async createPreviewSnapshot(
+    userId: string,
+  ): Promise<ReplaySnapshotResponseDto> {
+    const session = await this.activeSessionForCapture(userId);
+    if (session.recording !== 'passthrough') {
+      throw new ConflictException(
+        'This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).',
+      );
+    }
+    const snapshot = await this.passthrough.withSnapshotLock(userId, () =>
+      this.passthrough.createSnapshot(userId, session),
+    );
+    return {
+      snapshotId: snapshot.snapshotId,
+      durationSeconds: snapshot.plan.durationSeconds,
+      bufferStartTime: new Date(snapshot.startWallMs),
+    };
+  }
+
+  /** Path of one of the caller's snapshots (served with range requests). */
+  async getPreviewSnapshotPath(
+    userId: string,
+    snapshotId: string,
+  ): Promise<string> {
+    const snapshot = await this.passthrough.getSnapshot(userId, snapshotId);
+    return snapshot.path;
+  }
+
+  /**
+   * Queue a passthrough clip and return its job id (replay/capture-async);
+   * replayClipReady or replayClipFailed follows on the user's socket.
+   */
+  async captureReplayAsync(
+    userId: string,
+    dto: CaptureReplayDto,
+  ): Promise<{ jobId: string }> {
+    const session = await this.activeSessionForCapture(userId);
+    if (session.recording !== 'passthrough') {
+      throw new ConflictException(
+        'This replay buffer records with composite: use replay/capture.',
+      );
+    }
+    await this.assertMayPostToDestination(userId, dto);
+    if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
+      throw this.quotaExceeded();
+    }
+    const jobId = await this.enqueuePassthroughClip(userId, session, dto);
+    return { jobId };
+  }
+
+  private async enqueuePassthroughClip(
+    userId: string,
+    session: EgressSession,
+    dto: CaptureReplayDto,
+  ): Promise<string> {
+    await this.passthrough.assertWorkerRunning();
+    const snapshot = dto.snapshotId
+      ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
+      : await this.passthrough.createSnapshot(userId, session);
+    if (snapshot.sessionId !== session.id) {
+      throw new BadRequestException(
+        'This replay preview belongs to an earlier screen share. Open the preview again.',
+      );
+    }
+    const isCustomRange =
+      dto.startSeconds !== undefined && dto.endSeconds !== undefined;
+    const range = this.passthrough.resolveRange(snapshot, dto);
+    return this.passthrough.enqueueClip({
+      snapshot,
+      range,
+      finalize: {
+        userId,
+        sessionId: session.id,
+        channelId: session.channelId,
+        destination: dto.destination,
+        targetChannelId: dto.targetChannelId,
+        targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
+        requestedDurationSeconds: isCustomRange
+          ? dto.endSeconds! - dto.startSeconds!
+          : (dto.durationMinutes || 1) * 60,
+        estimatedDurationSeconds: Math.round(
+          range.endSeconds - range.startSeconds,
+        ),
+      },
+    });
+  }
+
+  /** replay/stream for a passthrough session: the last N minutes, encoded by the worker. */
+  private async streamPassthroughReplay(
+    userId: string,
+    session: EgressSession,
+    durationMinutes: number,
+  ): Promise<string> {
+    await this.passthrough.assertWorkerRunning();
+    const snapshot = await this.passthrough.createSnapshot(userId, session);
+    const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
+    const jobId = await this.passthrough.enqueueClip({
+      snapshot,
+      range,
+      finalize: {
+        userId,
+        sessionId: session.id,
+        channelId: session.channelId,
+        destination: 'download',
+        requestedDurationSeconds: durationMinutes * 60,
+        estimatedDurationSeconds: Math.round(
+          range.endSeconds - range.startSeconds,
+        ),
+      },
+    });
+    try {
+      const result = await this.passthrough.waitForClip<ReplayClipEncodeResult>(
+        jobId,
+        SYNC_CLIP_WAIT_MS,
+      );
+      return result.outputPath;
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof ClipAbandonedError
+          ? `Could not make the replay: ${error.message}. Try a shorter one.`
+          : `Could not make the replay: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Finalize of a passthrough clip (ReplayClipFinalizeProcessor): move the
+   * worker's MP4 into the clips directory and make it a clip like a
+   * composite capture.
+   */
+  async finalizePassthroughClip(
+    data: ReplayClipFinalizeJobData,
+    encodedPath: string,
+  ): Promise<{ clip: CaptureReplayResponseDto; notPosted?: string }> {
+    if (data.destination === 'download') {
+      throw new Error('a download is not saved as a clip');
+    }
+    // The destination was checked when the clip was queued; the encode can
+    // take minutes, and a ban, a timeout or a permission change since then
+    // applies. Refused: the clip is still saved, to the library only.
+    let destination = data.destination;
+    let notPosted: string | undefined;
+    try {
+      await this.assertMayPostToDestination(data.userId, data);
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      destination = 'library';
+      notPosted = error.message;
+      this.logger.warn(
+        `Clip for ${data.userId} not posted to ${data.destination}: ${error.message}`,
+      );
+    }
+    const clipFilename = `replay-${Date.now()}.mp4`;
+    const userClipsDir = path.join(this.clipsPath, data.userId);
+    const clipPath = path.join(userClipsDir, clipFilename);
+    await this.storageService.ensureDirectory(userClipsDir);
+    try {
+      await fsPromises.rename(encodedPath, clipPath);
+    } catch (error) {
+      // The replay volume and the clips directory are often different mounts
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+      await fsPromises.copyFile(encodedPath, clipPath);
+      await fsPromises.rm(encodedPath, { force: true });
+    }
+    const clip = await this.finalizeClip({
+      userId: data.userId,
+      channelId: data.channelId,
+      destination,
+      targetChannelId: data.targetChannelId,
+      targetDirectMessageGroupId: data.targetDirectMessageGroupId,
+      clipPath,
+      clipFilename,
+      estimatedDurationSeconds: data.estimatedDurationSeconds,
+      requestedDurationSeconds: data.requestedDurationSeconds,
+    });
+    return { clip, notPosted };
   }
 
   /**
@@ -1550,6 +1957,7 @@ export class LivekitReplayService
     totalDurationSeconds?: number;
     bufferStartTime?: Date;
     bufferEndTime?: Date;
+    recording?: ReplayRecording;
   }> {
     let session = await this.databaseService.egressSession.findFirst({
       where: {
@@ -1578,6 +1986,20 @@ export class LivekitReplayService
         }
         throw error;
       }
+    }
+
+    if (session.recording === 'passthrough') {
+      const buffered = await this.passthrough.bufferedSeconds(session.id);
+      return {
+        hasActiveSession: true,
+        sessionId: session.id,
+        totalSegments: buffered.chunks,
+        totalDurationSeconds: Math.floor(buffered.seconds),
+        ...(buffered.startedAt
+          ? { bufferStartTime: buffered.startedAt, bufferEndTime: new Date() }
+          : {}),
+        recording: ReplayRecording.PASSTHROUGH,
+      };
     }
 
     // Resolve relative segment path to full path
@@ -1630,6 +2052,12 @@ export class LivekitReplayService
     }
 
     await this.assertMayCapture(userId, session.channelId);
+
+    if (session.recording === 'passthrough') {
+      throw new ConflictException(
+        'This replay buffer has no HLS preview. Update the app to preview it.',
+      );
+    }
 
     // Resolve relative segment path to full path
     const segmentDir = this.storageService.resolveSegmentPath(

@@ -19,6 +19,7 @@ import * as ffmpegModule from 'fluent-ffmpeg';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { EGRESS_CLIENT } from './providers/egress-client.provider';
+import { REPLAY_WORK_DIR } from './replay-passthrough.service';
 
 /**
  * Handles replay buffer segment lifecycle: discovery/listing of HLS segments
@@ -303,6 +304,9 @@ export class ReplaySegmentsService {
       let skippedYoungCount = 0;
 
       for (const dirName of dirNames) {
+        // Passthrough snapshots and clip encodes: tidied by
+        // ReplayPassthroughService.sweepWork, which knows what is in use
+        if (dirName === REPLAY_WORK_DIR) continue;
         if (activeSegmentPaths.has(dirName)) {
           skippedActiveCount++;
           continue;
