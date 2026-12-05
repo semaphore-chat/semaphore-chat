@@ -34,6 +34,7 @@ pub struct UserCard {
     on_account: Option<Act>,
     /// The open account menu, anchored above the account button.
     account_menu: Option<AnyElement>,
+    menu_focus: Option<FocusHandle>,
 }
 
 impl UserCard {
@@ -47,6 +48,7 @@ impl UserCard {
             call: None,
             on_account: None,
             account_menu: None,
+            menu_focus: None,
         }
     }
 
@@ -81,6 +83,12 @@ impl UserCard {
         self
     }
 
+    /// The ⋯ button's focus handle: where focus goes back to when the menu closes unchosen.
+    pub fn menu_focus(mut self, focus: &FocusHandle) -> Self {
+        self.menu_focus = Some(focus.clone());
+        self
+    }
+
     pub fn on_account(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_account = Some(Rc::new(handler));
         self
@@ -93,6 +101,9 @@ impl RenderOnce for UserCard {
         let account = self.on_account.clone();
         let button = IconButton::new("user-card-menu", LoungeIcon::Ellipsis, ACCOUNT_MENU_LABEL)
             .size(ControlSize::Sm)
+            .when_some(self.menu_focus.as_ref(), |button, focus| {
+                button.track_focus(focus)
+            })
             .on_click(move |_, window, cx| {
                 if let Some(open) = &account {
                     open(window, cx);

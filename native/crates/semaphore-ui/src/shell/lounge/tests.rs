@@ -395,18 +395,29 @@ fn a_members_line_is_their_status_then_their_room() {
 
 #[test]
 fn the_sheets_foot_has_notifications_at_every_width_and_the_account_on_a_phone() {
-    assert_eq!(foot_rows(false, false), [FootRow::Notifications]);
+    assert_eq!(foot_rows(false, false, true), [FootRow::Notifications]);
     assert_eq!(
-        foot_rows(true, false),
+        foot_rows(true, false, true),
         [FootRow::Create, FootRow::Notifications]
     );
     assert_eq!(
-        foot_rows(true, true),
+        foot_rows(true, true, false),
         [
             FootRow::Create,
             FootRow::Notifications,
             FootRow::Settings,
             FootRow::Profile,
+            FootRow::SignOut
+        ]
+    );
+    // Admin only for someone allowed in: the phone has no account menu to hold it.
+    assert_eq!(
+        foot_rows(false, true, true),
+        [
+            FootRow::Notifications,
+            FootRow::Settings,
+            FootRow::Profile,
+            FootRow::Admin,
             FootRow::SignOut
         ]
     );
@@ -639,10 +650,16 @@ fn left_island(log: &Log) -> CommunityLeft {
     )
     .on_join(move |window, cx| join(window, cx))
     .on_open(move |window, cx| open(window, cx));
+    // Still connecting: the row shows a spinner, and a press still opens the room.
     let here = VoiceRoomCard::new("vc-afk", "AFK", Vec::new())
         .you_are_here(true)
+        .joining(true)
         .on_open(move |window, cx| open_here(window, cx));
-    let closed = VoiceRoomCard::new("vc-mods", "Mods", Vec::new()).can_join(false);
+    let (closed_join, closed_open) = (logs(log, "closed-join"), logs(log, "closed-open"));
+    let closed = VoiceRoomCard::new("vc-mods", "Mods", Vec::new())
+        .can_join(false)
+        .on_join(move |window, cx| closed_join(window, cx))
+        .on_open(move |window, cx| closed_open(window, cx));
     CommunityLeft::new(header, channels).rooms(vec![squad, here, closed])
 }
 
@@ -654,17 +671,27 @@ fn the_left_island_reports_channels_rooms_and_the_menu(cx: &mut TestAppContext) 
     rig.click(cx, "channel-ch-clips");
     // A room you aren't in: the row joins, then opens the room.
     rig.click(cx, "channel-vc-squad");
-    // The room you are in: the row only opens it.
+    // The room you are in (still connecting): the row only opens it.
+    assert!(
+        rig.has(cx, "channel-vc-afk-busy"),
+        "connecting shows a spinner"
+    );
     rig.click(cx, "channel-vc-afk");
+    // No CONNECT: the row only opens the room, never joins.
+    rig.click(cx, "channel-vc-mods");
     rig.click(cx, "community-menu");
     rig.click(cx, "community-settings");
     assert_eq!(
         entries(&log),
-        ["ch-clips", "join", "open", "open-here", "menu", "settings"]
-    );
-    assert!(
-        !rig.has(cx, "room-join-vc-squad") && !rig.has(cx, "room-leave-vc-afk"),
-        "no Join or Leave buttons in the sidebar: the row joins, the call bar leaves"
+        [
+            "ch-clips",
+            "join",
+            "open",
+            "open-here",
+            "closed-open",
+            "menu",
+            "settings"
+        ]
     );
     assert!(rig.has(cx, "room-person-vc-squad-u-pri"));
     assert!(rig.has(cx, "room-person-vc-squad-u-kwam3"));

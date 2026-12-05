@@ -13,11 +13,11 @@ use super::lounge::{
     HomeState, MembersIsland, Retry, RoomPerson, SheetCommunity, ShellDock, UserCard,
     VoiceRoomCard,
 };
-use super::{Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent};
+use super::{JOIN_REPEAT_GUARD, Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent};
 use crate::community_settings::rules::opens_settings;
 use crate::kit::{
-    Alert, AppFrame, IconButton, Menu, MenuEntry, MenuItem, MenuTone, PhonePane, Severity,
-    ThreeIslands, Variant, WidthRange, text,
+    Alert, AppFrame, IconButton, Menu, MenuCloseReason, MenuEntry, MenuItem, MenuTone, PhonePane,
+    Severity, ThreeIslands, Variant, WidthRange, text,
 };
 use crate::nav::Route;
 use crate::theme::SemTheme;
@@ -31,6 +31,7 @@ use semaphore_core::model::{
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
 use std::collections::HashSet;
+use std::time::Instant;
 
 /// Which pane a phone shows for a route: a place's list (a community without a channel, the DM
 /// list), or the centre.
@@ -168,6 +169,7 @@ impl Shell {
             .can_create(self.source.can_create_community())
             .filter(&self.filter)
             .phone_foot(WidthRange::current(window).is_phone())
+            .admin(self.source.show_instance_admin())
             .notification_count(self.source.rail_counts().notifications_unread)
             .on_close(move |_, _, cx| {
                 close
@@ -197,6 +199,12 @@ impl Shell {
                             cx,
                         ),
                         FootRow::Profile => shell.navigate(Route::OwnProfile, cx),
+                        FootRow::Admin => shell.navigate(
+                            Route::Admin {
+                                page: semaphore_core::model::AdminPage::Dashboard,
+                            },
+                            cx,
+                        ),
                         // Asked first, as the account menu's Sign out.
                         FootRow::SignOut => {
                             if let Some(request) = shell.sign_out_request.clone() {
@@ -406,8 +414,17 @@ impl Shell {
                     )
                     .on_join(move |_, cx| {
                         let channel_id = join_id.clone();
-                        join.update(cx, |_, cx| cx.emit(ShellEvent::JoinVoice { channel_id }))
-                            .ok();
+                        join.update(cx, |shell, cx| {
+                            // A double-click: the first press's join hasn't reached core yet.
+                            if shell.join_pending.as_ref().is_some_and(|(id, at)| {
+                                *id == channel_id && at.elapsed() < JOIN_REPEAT_GUARD
+                            }) {
+                                return;
+                            }
+                            shell.join_pending = Some((channel_id.clone(), Instant::now()));
+                            cx.emit(ShellEvent::JoinVoice { channel_id });
+                        })
+                        .ok();
                     })
                     .on_open(move |_, cx| {
                         let route = open_route.clone();
@@ -557,6 +574,7 @@ impl Shell {
                 .person(me.id.clone(), me.avatar_file_id.clone())
                 .line(line)
                 .call(call)
+                .menu_focus(&self.account_focus)
                 .account_menu(
                     self.account_menu_open
                         .then(|| self.account_menu(cx).into_any_element()),
@@ -674,10 +692,14 @@ impl Shell {
             .child(
                 Menu::new(ACCOUNT_MENU_LABEL, entries)
                     .id("account-menu-list")
-                    .on_close(move |_, _, cx| {
+                    .on_close(move |reason, window, cx| {
                         close
                             .update(cx, |shell, cx| {
                                 shell.account_menu_open = false;
+                                // Escape: back to the ⋯, as the header's More. A choice moves on.
+                                if reason != MenuCloseReason::Selected {
+                                    window.focus(&shell.account_focus, cx);
+                                }
                                 cx.notify();
                             })
                             .ok();

@@ -42,6 +42,8 @@ pub enum FootRow {
     Notifications,
     Settings,
     Profile,
+    /// The instance admin, for someone allowed in (the phone's stand-in for the account menu's).
+    Admin,
     SignOut,
 }
 
@@ -53,6 +55,7 @@ impl FootRow {
             FootRow::Notifications => "notifications",
             FootRow::Settings => "settings",
             FootRow::Profile => "profile",
+            FootRow::Admin => "admin",
             FootRow::SignOut => "sign-out",
         }
     }
@@ -63,6 +66,7 @@ impl FootRow {
             FootRow::Notifications => "Notifications",
             FootRow::Settings => "Settings",
             FootRow::Profile => "Your profile",
+            FootRow::Admin => "Admin",
             FootRow::SignOut => "Sign out…",
         }
     }
@@ -73,20 +77,26 @@ impl FootRow {
             FootRow::Notifications => LoungeIcon::Bell,
             FootRow::Settings => LoungeIcon::Settings,
             FootRow::Profile => LoungeIcon::User,
+            FootRow::Admin => LoungeIcon::Shield,
             FootRow::SignOut => LoungeIcon::LogOut,
         }
     }
 }
 
-/// The foot's rows: Create when you may, Notifications always, the phone's account rows.
-pub fn foot_rows(can_create: bool, phone: bool) -> Vec<FootRow> {
+/// The foot's rows: Create when you may, Notifications always, the phone's account rows (Admin
+/// among them when `admin`: the account menu isn't drawn on a phone).
+pub fn foot_rows(can_create: bool, phone: bool, admin: bool) -> Vec<FootRow> {
     let mut rows = Vec::new();
     if can_create {
         rows.push(FootRow::Create);
     }
     rows.push(FootRow::Notifications);
     if phone {
-        rows.extend([FootRow::Settings, FootRow::Profile, FootRow::SignOut]);
+        rows.extend([FootRow::Settings, FootRow::Profile]);
+        if admin {
+            rows.push(FootRow::Admin);
+        }
+        rows.push(FootRow::SignOut);
     }
     rows
 }
@@ -109,6 +119,7 @@ pub struct AllCommunitiesSheet {
     face: Face,
     filter: Option<Entity<InputState>>,
     phone_foot: bool,
+    admin: bool,
     notification_count: u32,
     on_close: Option<CloseAct>,
     on_community: Option<IdAct>,
@@ -131,6 +142,7 @@ impl AllCommunitiesSheet {
             face,
             filter: None,
             phone_foot: false,
+            admin: false,
             notification_count: 0,
             on_close: None,
             on_community: None,
@@ -163,6 +175,12 @@ impl AllCommunitiesSheet {
     /// The phone's foot: Settings, Your profile and Sign out… too.
     pub fn phone_foot(mut self, phone: bool) -> Self {
         self.phone_foot = phone;
+        self
+    }
+
+    /// Admin in the phone's foot: you may open the instance admin.
+    pub fn admin(mut self, admin: bool) -> Self {
+        self.admin = admin;
         self
     }
 
@@ -209,7 +227,7 @@ impl RenderOnce for AllCommunitiesSheet {
             Vec::new()
         };
         speak_filter_result(filtering && ready, &query, shown.len(), window, cx);
-        let foot = foot_rows(self.can_create, self.phone_foot);
+        let foot = foot_rows(self.can_create, self.phone_foot, self.admin);
         // The body's scroll, kept while the sheet is open: rows that take focus are brought into
         // view, and the current community is in the middle when the list first shows.
         let scroll = window

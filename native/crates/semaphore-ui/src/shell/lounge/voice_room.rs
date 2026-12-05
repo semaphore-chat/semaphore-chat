@@ -9,7 +9,10 @@
 //! `voice-user-speaking-<id>`, which the voice steps wait on.
 
 use super::{Act, RoomPerson, column, text_line};
-use crate::kit::{Avatar, AvatarSize, Icon, ListRow, Pill, PillSize, PillTone, Presence, RowSize};
+use crate::kit::{
+    Avatar, AvatarSize, Icon, IconSize, ListRow, Pill, PillSize, PillTone, Presence, RowSize,
+    Spinner,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -142,7 +145,14 @@ impl RenderOnce for VoiceRoomCard {
             Icon::new(icon)
         })
         .label(label)
-        .busy(self.joining)
+        // Joining: a spinner, but the row still opens the room (ListRow's `busy` would ignore
+        // the press).
+        .when(self.joining, |row| {
+            row.trailing(
+                Spinner::new(ElementId::Name(format!("channel-{}-busy", self.id).into()))
+                    .size(IconSize::Sm),
+            )
+        })
         .on_click(move |window, cx| {
             if joins && let Some(join) = &join {
                 join(window, cx);

@@ -7,11 +7,12 @@
 //! fills them. Copy the shape of `root/community.rs` (W5-app): one state struct here, feeds that
 //! read core when they run, continuations that hold a ticket.
 //!
-//! - **Choosing a voice channel never joins it.** Every way there (a voice room card's name, a deep
-//!   link, the keyboard, Home's voice section) is a navigation to `Route::Channel`;
-//!   `prejoin_navigated` builds the panel for it once core knows the channel is a voice one.
-//! - **A voice room card's Join joins from where you are** (`join_from_card`, design PA-2): no
-//!   navigation, and a failed join says so with the voice notice in the call slot (B11).
+//! - **A voice channel reached by navigation doesn't join it.** A deep link, the keyboard, Home's
+//!   voice section and the like go to `Route::Channel`; `prejoin_navigated` builds the panel for
+//!   it once core knows the channel is a voice one.
+//! - **A press on a voice room's row joins it and opens it** (`join_from_card`, then the row's
+//!   navigation), so the call view shows rather than the pre-join. A room you're in, or may not
+//!   join, only opens. A failed join says so with the voice notice in the call slot (B11).
 //! - **The call you're in shows the stage**, as before: `root.rs` checks that before asking here.
 //! - **Feeds**: the panel reads `Core::voice_prejoin` on navigation and on `ViewChanged { Voice }`
 //!   (presence, my mute) and `ViewChanged { Channels }` of its community (names, capabilities).
@@ -297,8 +298,8 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// A voice room card's Join (the Lounge's left island): joins the room and stays on the
-    /// screen, as the web's card does (design PA-2). A failure is the pre-join Join's toast.
+    /// A voice room row's press (the Lounge's left island), for a room you aren't in: joins the
+    /// room; the row then navigates to it. A failure is the pre-join Join's toast.
     pub(crate) fn join_from_card(
         &mut self,
         channel_id: String,
@@ -311,7 +312,7 @@ impl AppRoot {
         self.join_from_card_with(channel_id, options, window, cx);
     }
 
-    /// The card's Join, with the mute and deafen it starts (and Retry starts) with.
+    /// The row's join, with the mute and deafen it starts (and Retry starts) with.
     pub(super) fn join_from_card_with(
         &mut self,
         channel_id: String,

@@ -118,6 +118,9 @@ impl ContentProps {
 }
 
 /// The sign-out question's words, the web's `signOutText.ts`.
+/// How long a row's join press holds off a repeat for the same room while core says nothing.
+pub(crate) const JOIN_REPEAT_GUARD: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub const SIGN_OUT_TITLE: &str = "Sign out?";
 pub const SIGN_OUT_DESCRIPTION: &str =
     "You'll leave any call you're in, and you'll need to sign in again on this device.";
@@ -127,12 +130,11 @@ pub const SIGN_OUT_LABEL: &str = "Sign out";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEvent {
     Navigated(Route),
-    /// A voice room's Join: the owner joins it, from here (design PA-2).
+    /// A voice room row's press, for a room you aren't in: the owner joins it (the row opens
+    /// its route too). Leaving is the call bar's.
     JoinVoice {
         channel_id: String,
     },
-    /// A voice room's Leave.
-    LeaveVoice,
     OpenNotifications,
     /// The dock's Inbox: open the inbox on its All tab (even when its route is already current).
     OpenInbox,
@@ -189,6 +191,8 @@ pub struct Shell {
     pub(crate) more_open: bool,
     /// The channel header's More button: where focus goes back to when a panel it opened closes.
     pub(crate) more_focus: FocusHandle,
+    /// Your card's ⋯, the account menu's opener: focus goes back there when it closes unchosen.
+    pub(crate) account_focus: FocusHandle,
     /// The sheet's filter field.
     pub(crate) filter: Entity<InputState>,
     /// The left island's and the right content's scrolling parts.
@@ -213,6 +217,9 @@ pub struct Shell {
     /// What Sign out (the account menu's, the phone sheet's) runs: the confirmation's request,
     /// set each render.
     pub(crate) sign_out_request: Option<lounge::Act>,
+    /// The room a row press last asked to join, and when: a second press (a double-click)
+    /// before core reports the join is ignored. Cleared by core's next voice change.
+    pub(crate) join_pending: Option<(String, std::time::Instant)>,
     /// How many pinned messages the header's badge shows. Fed by the owner.
     pub pinned_count: u32,
     /// Pins, search or a thread, beside the messages. Set by the owner.
@@ -253,6 +260,7 @@ impl Shell {
             menu_open: false,
             more_open: false,
             more_focus: cx.focus_handle(),
+            account_focus: cx.focus_handle(),
             filter,
             left_scroll: ScrollHandle::new(),
             right_scroll: ScrollHandle::new(),
@@ -266,6 +274,7 @@ impl Shell {
             update_banner: None,
             account_menu_open: false,
             sign_out_request: None,
+            join_pending: None,
             pinned_count: 0,
             side_panel: None,
             side_panel_covers_centre: false,
@@ -474,6 +483,10 @@ impl Shell {
                 // A channel list may just have arrived for the community on screen.
                 if matches!(view, ViewKey::Channels { .. }) {
                     self.settle_route();
+                }
+                // Core has the join (or its failure): a row may ask again.
+                if matches!(view, ViewKey::Voice) {
+                    self.join_pending = None;
                 }
                 // The account menu goes with the session.
                 if matches!(view, ViewKey::Session) {

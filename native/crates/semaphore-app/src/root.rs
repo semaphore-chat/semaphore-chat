@@ -1467,15 +1467,10 @@ impl AppRoot {
             ShellEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
-            // A voice room card's Join joins from where you are (design PA-2); its name opens
-            // the room's pre-join or call view.
+            // A voice room row's press, for a room you aren't in: join it; the row opens its
+            // route as well, so the call view follows.
             ShellEvent::JoinVoice { channel_id } => {
                 self.join_from_card(channel_id.clone(), window, cx)
-            }
-            ShellEvent::LeaveVoice => {
-                if let Some(voice) = &self.voice {
-                    voice.leave();
-                }
             }
             ShellEvent::OpenPins => {
                 if let Some(pane) = &self.pane {

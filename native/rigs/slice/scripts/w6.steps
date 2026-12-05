@@ -266,7 +266,12 @@ app 420 900
 wait core session signed-in
 wait core connection connected
 wait idle
-navigate /admin
+# No account menu on a phone: the sheet's foot holds Admin for someone allowed in.
+wait core element dock-all
+click dock-all
+wait core element sheet-admin
+click sheet-admin
+wait core route /admin
 wait core w6 page dashboard
 wait core element admin-back
 wait idle
@@ -300,9 +305,10 @@ wait idle
 wait core element dock-all
 click dock-all
 wait core element sheet-sign-out
+# diego holds no admin permission: the sheet's foot has no Admin row.
+expect core no-element sheet-admin
 click sheet-sign-out
 wait core label "Sign out"
-wait core no-element account-admin
 wait idle
 shot 27-phone-diego-account
 click confirm-cancel
