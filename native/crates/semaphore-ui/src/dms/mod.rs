@@ -2,9 +2,9 @@
 //! `CreateDmDialog.tsx`, plus the old W2 list still shown by its stories. Reads `DmList` and
 //! `DmRow`.
 //!
-//! - `DmSidebar` and `DmListView`: W2's list with Messages and Friends tabs. B14 replaced them on
-//!   screen with the Lounge inbox (`shell::lounge::InboxLeft`, `/notifications` as its Mentions
-//!   tab); they stay for their stories until the Friends flow has a Lounge home.
+//! - `DmSidebar` and `DmListView`: W2's conversation list. B14 replaced them on screen with the
+//!   Lounge inbox (`shell::lounge::InboxLeft`, `/notifications` as its Mentions tab); they stay
+//!   for their stories. Friends have their own page (`friends`, `/friends`).
 //! - `DmHeader`: the top of an open conversation.
 //! - `CreateDmDialog`: pick users for a DM (one) or a group (several, optionally named).
 //! - `names`: what a row says, with no GPUI in it. `picker`: the user search both dialogs use.
@@ -28,7 +28,6 @@ mod tests;
 pub use create::create_request;
 pub use picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 
-use crate::friends::{FriendsEvent, FriendsPanel};
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
 use gpui_kit::component::input::InputState;
@@ -243,40 +242,22 @@ pub struct CreateDmDialog {
 
 impl EventEmitter<CreateDmEvent> for CreateDmDialog {}
 
-/// The sidebar's tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DmTab {
-    #[default]
-    Messages,
-    Friends,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DmSidebarEvent {
     List(DmListEvent),
-    Friends(FriendsEvent),
-    TabChanged(DmTab),
 }
 
-/// `DirectMessagesPage`'s sidebar: holds a `DmListView` and a `FriendsPanel`; feed them through
-/// `list()` and `friends()`.
+/// `DirectMessagesPage`'s sidebar: holds a `DmListView`; feed it through `list()`.
 pub struct DmSidebar {
     list: Entity<DmListView>,
-    friends: Entity<FriendsPanel>,
-    tab: DmTab,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DmSidebar {
-    /// The display clock its list and friends panel measure ages against (`TimeFormat`'s zone
-    /// writes a request's date): the app's, unless a story fixes them.
+    /// The display clock its list measures ages against: the app's, unless a story fixes it.
     pub fn set_time(&mut self, time: TimeFormat, cx: &mut Context<Self>) {
         self.list
             .update(cx, |list, cx| list.set_clock(time.now, cx));
-        self.friends.update(cx, |friends, cx| {
-            friends.set_clock(time.now, cx);
-            friends.set_time(time, cx);
-        });
     }
 }
 

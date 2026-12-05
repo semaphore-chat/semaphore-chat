@@ -296,25 +296,16 @@ fn the_empty_list_offers_a_new_conversation_and_a_failed_one_a_retry(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn the_sidebar_plus_asks_for_a_new_conversation_and_tabs_switch(cx: &mut TestAppContext) {
+fn the_sidebar_plus_asks_for_a_new_conversation(cx: &mut TestAppContext) {
     let rig = rig(cx, 800., |_, cx| DmSidebar::new(cx));
     rig.click(cx, "dm-new");
-    rig.click(cx, "dm-tab-friends");
     assert_eq!(
         rig.events(),
-        [
-            DmSidebarEvent::List(DmListEvent::NewMessage),
-            DmSidebarEvent::TabChanged(DmTab::Friends)
-        ]
+        [DmSidebarEvent::List(DmListEvent::NewMessage)]
     );
-    assert!(!rig.has(cx, "dm-new"), "no + on the Friends tab");
-    assert!(rig.has(cx, "friends-panel"));
-    rig.click(cx, "friends-add");
-    assert_eq!(
-        rig.events().last(),
-        Some(&DmSidebarEvent::Friends(
-            crate::friends::FriendsEvent::AddFriend
-        ))
+    assert!(
+        !rig.has(cx, "dm-tab-friends"),
+        "friends have their own page"
     );
 }
 

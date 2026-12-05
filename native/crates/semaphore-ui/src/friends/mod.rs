@@ -120,7 +120,6 @@ pub struct FriendsPanel {
     tab: FriendsTab,
     /// "Add friend" is open in place of the list.
     adding: bool,
-    show_title: bool,
     /// The instance the friends live on, for the group header and the add search ("moss.social").
     instance: SharedString,
     /// The friend whose More menu is open, by friendship.
@@ -164,7 +163,6 @@ impl FriendsPanel {
             view: FriendsView::default(),
             tab: FriendsTab::Online,
             adding: false,
-            show_title: true,
             instance: SharedString::default(),
             menu: None,
             confirming: None,
@@ -220,12 +218,6 @@ impl FriendsPanel {
         let form = self.add_form(window, cx);
         form.update(cx, |form, cx| form.focus_field(window, cx));
         cx.emit(FriendsEvent::AddFriend);
-        cx.notify();
-    }
-
-    /// The "Friends" heading; off where something above already says it (the DM sidebar).
-    pub fn set_show_title(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.show_title = show;
         cx.notify();
     }
 

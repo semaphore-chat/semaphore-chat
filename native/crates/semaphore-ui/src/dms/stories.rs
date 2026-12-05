@@ -3,8 +3,7 @@
 //! shared with the friends and notification stories.
 
 use super::picker::Found;
-use super::{CreateDmDialog, DmHeader, DmHeaderState, DmSidebar, DmTab};
-use crate::friends::FriendsPanel;
+use super::{CreateDmDialog, DmHeader, DmHeaderState, DmSidebar};
 use crate::kit::{Variant, text};
 use crate::messages::fixture::NOW_MS;
 use crate::panel::PanelClock;
@@ -14,10 +13,7 @@ use crate::stories::Story;
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{
-    DmList, DmPreview, DmRow, ErrorView, FriendRequestRow, FriendRow, FriendsView, LoadState,
-    UserView,
-};
+use semaphore_core::model::{DmList, DmPreview, DmRow, ErrorView, LoadState, UserView};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -162,35 +158,6 @@ pub(crate) fn long_rows() -> Vec<DmRow> {
     ]
 }
 
-pub(crate) fn sample_friends() -> FriendsView {
-    let friend = |user: UserView, online: bool, busy: bool| FriendRow {
-        friendship_id: format!("f-{}", user.id),
-        user,
-        online,
-        status: None,
-        last_seen_ms: (!online).then_some(NOW_MS - 3 * HOUR),
-        busy,
-    };
-    let request = |user: UserView, ago: i64| FriendRequestRow {
-        friendship_id: format!("r-{}", user.id),
-        user,
-        sent_at_ms: NOW_MS - ago,
-        busy: false,
-    };
-    FriendsView {
-        state: LoadState::Ready,
-        friends: vec![
-            friend(ava(), true, false),
-            friend(ben(), false, false),
-            friend(cleo(), true, true),
-            friend(long_user(), false, false),
-        ],
-        incoming: vec![request(dev(), 2 * HOUR), request(emma(), 3 * DAY)],
-        outgoing: vec![request(finn(), 20 * DAY)],
-        blocked: Vec::new(),
-    }
-}
-
 /// Puts a sidebar in the shell's column at its width beside a stand-in, or fills a phone.
 pub(crate) struct SidebarFrame {
     pub view: AnyView,
@@ -265,8 +232,6 @@ fn sidebar(
     state: LoadState,
     rows: Vec<DmRow>,
     selected: Option<&str>,
-    tab: DmTab,
-    friends: FriendsView,
     cx: &mut App,
 ) -> Entity<DmSidebar> {
     let selected = selected.map(str::to_owned);
@@ -280,14 +245,6 @@ fn sidebar(
             list.set_online(HashSet::from(["u-ava".to_owned()]), cx);
         });
         sidebar
-            .friends()
-            .update(cx, |panel: &mut FriendsPanel, cx| {
-                panel.set_clock(PanelClock::fixed(NOW_MS), cx);
-                panel.set_view(friends, cx);
-            });
-        let mut sidebar = sidebar;
-        sidebar.set_tab(tab, cx);
-        sidebar
     })
 }
 
@@ -295,10 +252,9 @@ fn sidebar_story(
     state: LoadState,
     rows: Vec<DmRow>,
     selected: Option<&str>,
-    tab: DmTab,
     cx: &mut App,
 ) -> AnyView {
-    let view = sidebar(state, rows, selected, tab, sample_friends(), cx);
+    let view = sidebar(state, rows, selected, cx);
     sidebar_framed(view.into(), cx)
 }
 
@@ -397,14 +353,7 @@ fn found_people() -> Found {
 
 /// The DM sidebar in the real shell, on `/direct-messages`, with a header over the conversation.
 fn in_shell(env: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    let view = sidebar(
-        LoadState::Ready,
-        mixed_rows(),
-        Some("dm-launch"),
-        DmTab::Messages,
-        sample_friends(),
-        cx,
-    );
+    let view = sidebar(LoadState::Ready, mixed_rows(), Some("dm-launch"), cx);
     let header = cx.new(|cx| {
         let mut header = DmHeader::new(cx);
         header.set_state(DmHeaderState::Ready(mixed_rows()[1].clone()), cx);
@@ -443,28 +392,19 @@ fn in_shell(env: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("dms-list-loading", |_, _, cx| {
-            sidebar_story(LoadState::Loading, Vec::new(), None, DmTab::Messages, cx)
+            sidebar_story(LoadState::Loading, Vec::new(), None, cx)
         }),
         Story::new("dms-list-empty", |_, _, cx| {
-            sidebar_story(LoadState::Ready, Vec::new(), None, DmTab::Messages, cx)
+            sidebar_story(LoadState::Ready, Vec::new(), None, cx)
         }),
         Story::new("dms-list-failed", |_, _, cx| {
-            sidebar_story(failed(), Vec::new(), None, DmTab::Messages, cx)
+            sidebar_story(failed(), Vec::new(), None, cx)
         }),
         Story::new("dms-list-mixed", |_, _, cx| {
-            sidebar_story(
-                LoadState::Ready,
-                mixed_rows(),
-                Some("dm-ben"),
-                DmTab::Messages,
-                cx,
-            )
+            sidebar_story(LoadState::Ready, mixed_rows(), Some("dm-ben"), cx)
         }),
         Story::new("dms-list-long", |_, _, cx| {
-            sidebar_story(LoadState::Ready, long_rows(), None, DmTab::Messages, cx)
-        }),
-        Story::new("dms-sidebar-friends", |_, _, cx| {
-            sidebar_story(LoadState::Ready, mixed_rows(), None, DmTab::Friends, cx)
+            sidebar_story(LoadState::Ready, long_rows(), None, cx)
         }),
         Story::new("dms-header-loading", |_, window, cx| {
             header_story(DmHeaderState::Loading, None, window, cx)
