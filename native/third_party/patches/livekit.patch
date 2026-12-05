@@ -1,0 +1,24 @@
+diff -ruN a/src/room/mod.rs b/src/room/mod.rs
+--- a/src/room/mod.rs
++++ b/src/room/mod.rs
+@@ -1215,6 +1215,20 @@
+         let _ = handle.room_handle.await;
+ 
+         self.dispatcher.clear();
++
++        // Semaphore patch: each remote publication's handlers hold its participant, and the
++        // participant holds the publication, so only unpublishing frees the pair, and closing
++        // didn't for participants still in the room. The participant holds the RTC engine, which
++        // holds `LkRuntime`, so the WebRTC runtime and its threads outlived every call that had
++        // anyone else in it. Unpublish them as if they had left, after the dispatcher is cleared
++        // so nothing hears about it.
++        let participants: Vec<RemoteParticipant> =
++            self.remote_participants.write().drain().map(|(_, participant)| participant).collect();
++        for participant in participants {
++            for (sid, _) in participant.track_publications() {
++                participant.unpublish_track(&sid);
++            }
++        }
+         Ok(())
+     }
+ 

@@ -1,4 +1,4 @@
-# Our patches to `webrtc-sys` 0.3.53 and `libwebrtc` 0.4.0
+# Our patches to `webrtc-sys` 0.3.53, `libwebrtc` 0.4.0 and `livekit` 0.10.1
 
 Both are LiveKit's crates (Apache-2.0), vendored from crates.io through `series` and `vendor.sh`
 like the GPUI crates (see [README.md](README.md)). The patches add only what screen and camera
@@ -25,6 +25,12 @@ Every change is marked `Semaphore patch` in the source.
 |---|---|---|
 | `src/desktop_capturer.rs`, `src/native/desktop_capturer.rs` | `DesktopCapturerOptions::set_allow_wgc`, `set_target_size`; `DesktopCapturer::set_max_frame_rate` | The safe API over the `webrtc-sys` additions above |
 | `src/native/camera_capturer.rs` (new), `src/native/mod.rs`, `src/lib.rs` | `libwebrtc::native::camera_capturer`: `CameraCapturer::new(CameraBackend, timeout)`, `devices()`, `start(id, mode, on_frame)`, `stop()` | The safe API over the camera bridge. `CameraBackend::PipeWire { fd }` takes an fd that libwebrtc then owns (it passes it to `pw_context_connect_fd`); `None` asks the xdg camera portal, which a sandbox needs |
+
+## `patches/livekit.patch`
+
+| File | Change | Why |
+|---|---|---|
+| `src/room/mod.rs` | `RoomSession::close` ends by unpublishing every remote participant's tracks and emptying the participant map, after the dispatcher is cleared | Each remote publication's handlers hold its participant and the participant holds the publication, so closing a room with anyone else still in it leaked both. The participant holds the RTC engine and that holds `LkRuntime`, so the `PeerConnectionFactory`, its threads (`signaling_thread`, `network_thread`, `SyntheticAudioDevice`) and their memory outlived every call. `tests/teardown.rs` in `semaphore-media-livekit` (run by `proof/test-teardown.sh`) proves it goes now. A single participant alone in a room never leaked, which is why upstream's own lifecycle tests don't see it |
 
 ## Things learned while writing them
 
