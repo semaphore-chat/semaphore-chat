@@ -1196,15 +1196,25 @@ impl Inner {
     /// background (`close_lost`), holding the runtime until it finishes. Stops as soon as another
     /// call begins, which has the runtime and its memory now.
     fn release_after(&self, call: u64) {
-        let Some(inner) = self.me.upgrade() else {
+        // A call ran on the media runtime, so it has started; never start one just for this.
+        let Some(runtime) = self.runtime.started() else {
             return;
         };
-        self.runtime.spawn(async move {
+        // Weak: the watch must not keep the engine (its sources, audio device and sockets) alive
+        // for the two minutes it may run.
+        let me = self.me.clone();
+        runtime.spawn(async move {
             let started = tokio::time::Instant::now();
-            while inner.webrtc_alive() {
-                if !inner.idle_since(call) {
-                    log::debug!("call {call}: another call began before the runtime went");
+            loop {
+                let Some(inner) = me.upgrade() else {
                     return;
+                };
+                if !inner.idle_since(call) {
+                    log::debug!("call {call}: another call began; not trimming");
+                    return;
+                }
+                if !inner.webrtc_alive() {
+                    break;
                 }
                 if started.elapsed() >= RELEASE_WATCH {
                     log::info!(
@@ -1213,19 +1223,17 @@ impl Inner {
                     );
                     return;
                 }
+                drop(inner);
                 tokio::time::sleep(RELEASE_POLL).await;
             }
             log::info!(
                 "call {call}: the WebRTC runtime is gone {} ms after the call ended",
                 started.elapsed().as_millis()
             );
-            if !inner.idle_since(call) {
-                log::debug!("call {call}: not trimming, another call began");
-                return;
-            }
             if tokio::task::spawn_blocking(trim_allocator)
                 .await
                 .unwrap_or(false)
+                && let Some(inner) = me.upgrade()
             {
                 inner.allocator_trims.fetch_add(1, Ordering::Relaxed);
             }
