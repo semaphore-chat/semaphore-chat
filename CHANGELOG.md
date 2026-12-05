@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **One database migration for appearance settings.** `20261119014603_add_load_remote_content` adds `loadRemoteContent` (true/false, default true) to `UserAppearanceSettings`. Every existing user keeps today's behaviour (pictures load). No other data changes.
 - **A data migration ends friendships between blocked users.** `20261204235653_remove_friendships_between_blocked_users` deletes every friendship and every pending friend request between two users where either has blocked the other, matching what blocking now does (see Changed). These rows are deleted for good, and unblocking does not bring them back. No schema change.
+- **One new table for the spelling dictionary.** `20261205180000_user_dictionary_words` creates `UserDictionaryWord` (empty to start). No existing data changes.
 
 ### Added
+
+- **A personal spelling dictionary per user.** `GET /api/dictionary/words`, `PUT` and `DELETE /api/dictionary/words/:word` keep the words a user's spellchecker should accept, so they reach that user's other devices. Each user sees and changes only their own words; nothing is shared. At most 5000 words of up to 64 characters, no whitespace. The migration `20261205180000_user_dictionary_words` adds the new `UserDictionaryWord` table; no existing data changes. The native desktop client uses it for its spellcheck.
 
 - **Settings > Privacy: "Load pictures and previews from other sites".** On by default. Turn it off and the app stops loading pictures from other sites on its own: link previews show their title, site and description with a plain link icon, a GIF link stays a link, and webhooks show their initial instead of their avatar. Other sites then never see your IP address because of a message. GIFs you browse in the GIF picker still load. Both the current and the new design honour it. The setting is `loadRemoteContent` on `GET`/`PATCH /appearance-settings`; older app versions ignore it and keep loading pictures.
 
