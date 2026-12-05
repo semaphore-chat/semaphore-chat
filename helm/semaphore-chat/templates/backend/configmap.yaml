@@ -50,6 +50,8 @@ data:
   {{- if .encoderDevice }}
   REPLAY_ENCODER_DEVICE: {{ .encoderDevice | quote }}
   {{- end }}
+  REPLAY_HW_QUALITY: {{ .hwQuality | toString | quote }}
+  REPLAY_ENCODER_FALLBACK: {{ .encoderFallback | toString | quote }}
   REPLAY_X264_PRESET: {{ .x264.preset | quote }}
   REPLAY_X264_CRF: {{ .x264.crf | toString | quote }}
   {{- end }}

@@ -26,7 +26,8 @@
     "test:e2e": "NODE_OPTIONS=\"--experimental-vm-modules --max-old-space-size=8192\" jest --config ./test/jest-e2e.json",
     "seed:e2e": "ts-node prisma/seed-e2e.ts",
     "migrate:instance-roles": "ts-node prisma/migrate-instance-roles.ts",
-    "generate:openapi": "nest build && node dist/src/generate-openapi.js"
+    "generate:openapi": "nest build && node dist/src/generate-openapi.js",
+    "bundle:worker": "node scripts/bundle-worker.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1152.0",
@@ -77,6 +78,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
     "@nestjs/cli": "^12.0.8",

@@ -2,6 +2,99 @@
 # Multi-stage build for optimized image size and security
 
 # ============================================
+# Replay worker build stages (target replay-worker, below)
+# ============================================
+# These two don't depend on the source, so the FFmpeg build stays cached
+# until its version or flags change. They come first so a build of one of
+# them alone (--target ffmpeg-build) needs nothing else.
+
+# FFmpeg, built from the release tarball (GPL), checked twice: by sha256, and
+# by its signature against FFmpeg's release signing key, checked in at
+# backend/docker/ffmpeg-release-key.asc and pinned here by fingerprint. Only
+# the hardware libraries the encoders need are enabled; the NVIDIA ones come
+# from the host driver at run time (the NVIDIA container toolkit mounts
+# them), so nothing from CUDA is in the image. nv-codec-headers 12.1 works
+# with NVIDIA drivers 530 and newer. One RUN that also removes the build tree
+# and the build tools, so the cached stage is the base plus /opt/ffmpeg.
+# To bump FFmpeg: change FFMPEG_VERSION and FFMPEG_SHA256 (sha256sum of
+# ffmpeg-<version>.tar.xz from ffmpeg.org); the build checks the signature.
+# .github/workflows/ffmpeg-release-check.yml reports new point releases.
+FROM debian:trixie-slim AS ffmpeg-build
+ARG FFMPEG_VERSION=8.1.4
+ARG FFMPEG_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+ARG FFMPEG_KEY_FINGERPRINT=FCF986EA15E6E293A5644F10B4322F04D67658D8
+ARG NV_CODEC_HEADERS_VERSION=12.1.14.0
+ARG NV_CODEC_HEADERS_SHA256=2fefaa227d2a3b4170797796425a59d1dd2ed5fd231db9b4244468ba327acd0b
+COPY backend/docker/ffmpeg-release-key.asc /tmp/ffmpeg-release-key.asc
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl gpg gpgv nasm pkg-config xz-utils \
+      libx264-dev libva-dev libdrm-dev libvpl-dev zlib1g-dev; \
+    export GNUPGHOME="$(mktemp -d)"; \
+    fpr="$(gpg --show-keys --with-colons /tmp/ffmpeg-release-key.asc | awk -F: '$1 == "fpr" { print $10; exit }')"; \
+    test "$fpr" = "$FFMPEG_KEY_FINGERPRINT"; \
+    gpg --dearmor < /tmp/ffmpeg-release-key.asc > /tmp/ffmpeg-release-key.gpg; \
+    mkdir /src; cd /src; \
+    curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"; \
+    curl -fsSL -o ffmpeg.tar.xz.asc "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz.asc"; \
+    echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c -; \
+    gpgv --keyring /tmp/ffmpeg-release-key.gpg ffmpeg.tar.xz.asc ffmpeg.tar.xz; \
+    curl -fsSL -o nv-codec-headers.tar.gz "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n${NV_CODEC_HEADERS_VERSION}.tar.gz"; \
+    echo "${NV_CODEC_HEADERS_SHA256}  nv-codec-headers.tar.gz" | sha256sum -c -; \
+    mkdir nvh ffmpeg; \
+    tar -xzf nv-codec-headers.tar.gz -C nvh --strip-components=1; \
+    tar -xJf ffmpeg.tar.xz -C ffmpeg --strip-components=1; \
+    make -C nvh PREFIX=/usr/local install; \
+    cd ffmpeg; \
+    ./configure \
+      --prefix=/opt/ffmpeg \
+      --enable-gpl \
+      --disable-autodetect \
+      --disable-debug --disable-doc --disable-ffplay \
+      --enable-libx264 \
+      --enable-ffnvcodec --enable-nvenc \
+      --enable-vaapi --enable-libdrm \
+      --enable-libvpl \
+      --enable-zlib; \
+    make -j"$(nproc)"; \
+    make install; \
+    strip /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe; \
+    rm -rf /opt/ffmpeg/include /opt/ffmpeg/lib /opt/ffmpeg/share; \
+    mkdir -p /opt/ffmpeg/source; \
+    cp /src/ffmpeg.tar.xz "/opt/ffmpeg/source/ffmpeg-${FFMPEG_VERSION}.tar.xz"; \
+    cp /src/ffmpeg.tar.xz.asc "/opt/ffmpeg/source/ffmpeg-${FFMPEG_VERSION}.tar.xz.asc"; \
+    cp /src/nv-codec-headers.tar.gz "/opt/ffmpeg/source/nv-codec-headers-${NV_CODEC_HEADERS_VERSION}.tar.gz"; \
+    cp /src/ffmpeg/COPYING.GPLv2 /src/ffmpeg/COPYING.GPLv3 /src/ffmpeg/LICENSE.md /opt/ffmpeg/source/; \
+    cd /; \
+    rm -rf /src /tmp/* /usr/local/include/ffnvcodec /usr/local/lib/pkgconfig "$GNUPGHOME"; \
+    apt-get purge -y --auto-remove \
+      build-essential curl gpg gpgv nasm pkg-config xz-utils \
+      libx264-dev libva-dev libdrm-dev libvpl-dev zlib1g-dev; \
+    rm -rf /var/lib/apt/lists/*
+
+# The encoder benchmark's sample (node dist/src/encode-bench.js): 15 s of a
+# 3440x1440 screen share, VP8/Opus WebM like the recorder writes. Scrolling
+# monospace text (the GPL), a smaller static text pane, a playing video
+# window and a moving pointer: the mix of fine text and motion real shares
+# have. Debian's ffmpeg (drawtext, libvpx) makes it; it isn't in the image.
+# libvpx in "good" mode on one thread, so every build makes the same sample
+# (realtime mode drops quality on a slower builder).
+FROM debian:trixie-slim AS replay-sample
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+RUN FONT=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
+    TEXT=/usr/share/common-licenses/GPL-3 \
+    && ffmpeg -v error -nostdin \
+      -f lavfi -i "color=c=0x1e1e1e:s=3440x1440:r=30:d=15" \
+      -f lavfi -i "testsrc2=s=1280x720:r=30:d=15" \
+      -f lavfi -i "sine=f=440:b=4:d=15:sample_rate=48000" \
+      -f lavfi -i "color=c=white:s=18x28:r=30:d=15" \
+      -filter_complex "[0:v]drawtext=fontfile=${FONT}:textfile=${TEXT}:expansion=none:fontsize=22:fontcolor=0xd4d4d4:line_spacing=6:x=40:y=40-t*90,drawtext=fontfile=${FONT}:textfile=${TEXT}:expansion=none:fontsize=14:fontcolor=0x9cdcfe:line_spacing=4:x=1880:y=30[bg];[bg][1:v]overlay=x=2080:y=640[v1];[v1][3:v]overlay=x=600+t*120:y=300+t*40[v]" \
+      -map "[v]" -map 2:a -c:v libvpx -deadline good -cpu-used 5 -threads 1 -b:v 4M -g 300 \
+      -c:a libopus -b:a 96k -ac 2 /sample.webm
+
+# ============================================
 # Stage 1: Dependencies and Build
 # ============================================
 # Pinned at or above 24.22.1 for CVE-2026-111497 (Node2Shell); bump the patch version, never drop below.
@@ -37,8 +130,9 @@ WORKDIR /app/backend
 # Generate Prisma Client
 RUN pnpm exec prisma generate --schema=prisma/schema.prisma
 
-# Build the application
-RUN pnpm run build
+# Build the application, and the replay worker's single-file bundle
+# (dist-worker/, used only by the replay-worker target below)
+RUN pnpm run build && pnpm run bundle:worker
 
 # Prune dev dependencies but preserve prisma CLI (devDependency needed at runtime for db push).
 # Done in a single RUN to guarantee /tmp persistence across the save/prune/restore cycle.
@@ -49,6 +143,65 @@ RUN cp -rL /app/node_modules/.bin/prisma /tmp/prisma-cli && \
     mkdir -p /app/node_modules/.bin && \
     cp /tmp/prisma-cli /app/node_modules/.bin/prisma && \
     cp -r /tmp/prisma-pkg /app/node_modules/prisma
+
+# ============================================
+# Replay worker image (target replay-worker)
+# ============================================
+# A separate image for the replay worker (`docker build --target
+# replay-worker`): the worker bundle plus the FFmpeg built above, with every
+# clip encoder (libx264; NVENC; QSV and VAAPI with the Intel driver). AMD
+# VAAPI needs Mesa's VA driver, left out for its size (about 165 MB with
+# LLVM): derive an image that adds mesa-va-drivers. The default target
+# (production, the last stage) doesn't use it.
+
+FROM node:24.22.1-trixie-slim AS replay-worker
+ARG GITHUB_REPOSITORY=user/semaphore-chat
+ARG BUILD_DATE
+# The runtime libraries of the FFmpeg above, the Intel VA driver (iHD; MIT
+# licensed, in Debian's non-free section for its prebuilt GPU kernels), the
+# oneVPL GPU runtime for QSV (Tiger Lake and newer Intel GPUs; older ones
+# use VAAPI).
+# The GPL needs x264's source next to its binary (FFmpeg's is copied below):
+# Debian's source package of the installed libx264, from the same archive.
+# npm, corepack and yarn go: the worker runs bundled, with no package manager.
+RUN set -eux; \
+    sed -i -e 's/^Components: main$/Components: main non-free/' \
+      -e 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
+    apt-get update; \
+    apt-get upgrade -y; \
+    apt-get install -y --no-install-recommends \
+      libx264-164 libva2 libva-drm2 libdrm2 libvpl2 zlib1g \
+      intel-media-va-driver-non-free libmfx-gen1.2; \
+    mkdir -p /usr/share/doc/ffmpeg/source/x264; \
+    cd /usr/share/doc/ffmpeg/source/x264; \
+    apt-get source --download-only \
+      "$(dpkg-query -W -f='${source:Package}=${source:Version}' libx264-164)"; \
+    chmod -R a+rX .; \
+    rm -rf /var/lib/apt/lists/* \
+      /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+      /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
+      /opt/yarn-v* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+COPY --from=ffmpeg-build /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /usr/local/bin/
+# FFmpeg's corresponding source (GPL), its signature and licenses
+COPY --from=ffmpeg-build /opt/ffmpeg/source/ /usr/share/doc/ffmpeg/source/
+COPY --from=replay-sample /sample.webm /app/replay-bench/sample.webm
+WORKDIR /app/backend
+# The worker, the encoder benchmark and the queue check, each one bundled
+# file (no node_modules), at the same paths as in the backend image; the
+# license texts of the npm packages bundled into them
+COPY --from=builder /app/backend/dist-worker/*.js ./dist/src/
+COPY --from=builder /app/backend/dist-worker/licenses/ /usr/share/licenses/semaphore-replay-worker/
+# NVIDIA's runtime mounts the NVENC library only with "video"
+ENV NODE_ENV=production \
+    NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+LABEL org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}"
+LABEL org.opencontainers.image.description="Semaphore Chat replay worker - encodes replay clips (libx264, NVENC, QSV, VAAPI)"
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-2.0-or-later"
+LABEL org.opencontainers.image.created="${BUILD_DATE}"
+# Same user and group as the backend: they share the replay volume
+RUN groupadd -g 1001 nodejs && useradd -u 1001 -g nodejs -M -s /usr/sbin/nologin nestjs
+USER nestjs
+CMD ["node", "dist/src/worker.js"]
 
 # ============================================
 # Stage 2: Production Runtime

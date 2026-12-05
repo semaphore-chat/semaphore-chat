@@ -39,49 +39,61 @@ replayWorker:
       cpu: "4"
       memory: 2Gi
 
-# --- Optional: encode on a hardware encoder instead of the CPU ---
+# --- Optional: encode on a GPU instead of the CPU ---
 #
-# The published backend image encodes with libx264 only. Every hardware
-# encoder needs a derived image (replayWorker.image) with its driver and
-# libraries, and the device in the pod. The worker encodes one test frame at
-# start and exits with the reason if that fails.
+# The replay worker image (replayWorker.image, the default) has the drivers
+# for every encoder: set replay.encoder and give the pod the GPU. The worker
+# encodes one test frame at start and exits with the reason if that fails;
+# a clip the GPU fails on is encoded again with libx264
+# (replay.encoderFallback). Fewer CPUs are enough: the CPU still decodes and
+# scales, the GPU encodes.
 #
-# NVIDIA (NVENC), with the NVIDIA device plugin. The image needs an
-# NVENC-enabled ffmpeg (the published one has no h264_nvenc), and the NVIDIA
-# runtime mounts the encode library only when NVIDIA_DRIVER_CAPABILITIES
-# includes "video" (the default is compute,utility):
+# An NVIDIA GPU (NVENC), with the NVIDIA device plugin. The image sets
+# NVIDIA_DRIVER_CAPABILITIES=compute,video,utility.
 #
 # replay:
 #   encoder: h264_nvenc
 # replayWorker:
-#   image:
-#     repository: registry.example.com/semaphore-chat-backend-nvenc
-#   extraEnv:
-#     - name: NVIDIA_DRIVER_CAPABILITIES
-#       value: compute,video,utility
 #   extraResources:
 #     nvidia.com/gpu: 1
-#   runtimeClassName: nvidia        # where the NVIDIA runtime isn't the default
+#   runtimeClassName: nvidia        # only where the NVIDIA runtime isn't the default
 #   resources:
-#     requests: { cpu: 250m, memory: 512Mi }
+#     requests: { cpu: 500m, memory: 512Mi }
 #     limits: { cpu: "2", memory: 2Gi }
 #
-# Intel or AMD render node (VAAPI or QSV), with a device plugin that exposes
-# /dev/dri (the resource name depends on the plugin). The image needs a VA
-# driver for your hardware (e.g. intel-media-driver or mesa-va-gallium) and,
-# for QSV, a oneVPL runtime; the published image has neither.
-# LIBVA_DRIVER_NAME picks the VA driver if it isn't detected:
+# An Intel GPU, with the Intel GPU device plugin: h264_qsv on Tiger Lake and
+# newer, h264_vaapi on any. The render node is root:render on the node, so
+# give the worker the node's render group (its ID differs between
+# distributions: `stat -c %g /dev/dri/renderD128` on the node), or set
+# containerd's device_ownership_from_security_context = true instead.
 #
 # replay:
-#   encoder: h264_vaapi             # or h264_qsv
-#   encoderDevice: /dev/dri/renderD128
+#   encoder: h264_qsv               # or h264_vaapi
+# replayWorker:
+#   extraResources:
+#     gpu.intel.com/i915: 1         # gpu.intel.com/xe for GPUs on the xe driver
+#   podSecurityContext:
+#     runAsNonRoot: true
+#     runAsUser: 1001
+#     runAsGroup: 1001
+#     fsGroup: 1001
+#     supplementalGroups: [109]     # the node's render group ID
+#
+# An AMD GPU (VAAPI), with the AMD GPU device plugin and the render group as
+# for Intel. The replay worker image has no AMD VA driver (Mesa's is about
+# 165 MB): build one that adds it and point replayWorker.image at it:
+#
+#   FROM ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version>
+#   USER root
+#   RUN apt-get update && apt-get install -y --no-install-recommends mesa-va-drivers \
+#       && rm -rf /var/lib/apt/lists/*
+#   USER nestjs
+#
+# replay:
+#   encoder: h264_vaapi
 # replayWorker:
 #   image:
-#     repository: registry.example.com/semaphore-chat-backend-vaapi
+#     repository: <your registry>/replay-worker-amd
+#     tag: <version>
 #   extraResources:
-#     gpu.intel.com/i915: 1
-#   extraEnv:
-#     - name: LIBVA_DRIVER_NAME
-#       value: iHD
-#   nodeSelector:
-#     example.com/hardware-encoder: "true"
+#     amd.com/gpu: 1

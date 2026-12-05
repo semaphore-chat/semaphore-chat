@@ -1,0 +1,54 @@
+name: FFmpeg Release Check
+
+# The replay worker image builds FFmpeg from a pinned release
+# (FFMPEG_VERSION in backend/Dockerfile.prod), which Dependabot can't track
+# and Trivy can't see inside the image. This checks ffmpeg.org weekly for a
+# newer point release of the same major.minor and opens an issue (once) to
+# bump it: point releases carry the security fixes.
+on:
+  schedule:
+    - cron: '0 7 * * 1' # weekly, Monday 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Newer FFmpeg point release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Compare with ffmpeg.org
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          current=$(sed -nE 's/^ARG FFMPEG_VERSION=([0-9.]+)$/\1/p' backend/Dockerfile.prod)
+          [ -n "$current" ] || { echo "FFMPEG_VERSION not found in backend/Dockerfile.prod"; exit 1; }
+          series="${current%.*}"
+          latest=$(curl -fsSL https://ffmpeg.org/releases/ \
+            | grep -oE "ffmpeg-${series//./\\.}\.[0-9]+\.tar\.xz" \
+            | sed -E 's/^ffmpeg-(.*)\.tar\.xz$/\1/' | sort -uV | tail -1)
+          echo "pinned $current, latest in $series: ${latest:-none}"
+          if [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)" = "$current" ]; then
+            echo "Up to date."
+            exit 0
+          fi
+          title="Replay worker image: bump FFmpeg $current to $latest"
+          if gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number' | grep -q .; then
+            echo "Issue already open."
+            exit 0
+          fi
+          gh issue create --title "$title" --body "FFmpeg $latest is out (the replay worker image pins $current, \`FFMPEG_VERSION\` in \`backend/Dockerfile.prod\`).
+
+          To bump: set \`FFMPEG_VERSION=$latest\` and \`FFMPEG_SHA256\` to the sha256sum of \`https://ffmpeg.org/releases/ffmpeg-$latest.tar.xz\`. The build checks the tarball's \`.asc\` signature against the checked-in release key (\`backend/docker/ffmpeg-release-key.asc\`, pinned by fingerprint FCF986EA15E6E293A5644F10B4322F04D67658D8 in \`FFMPEG_KEY_FINGERPRINT\`), so don't replace that key without checking a new one out of band. The image check in docker-publish runs on the PR.
+
+          Release notes: https://ffmpeg.org/download.html#releases"

@@ -97,8 +97,8 @@ app.kubernetes.io/component: replay-worker
 {{- end }}
 
 {{/*
-Replay worker image: the backend's unless replayWorker.image.repository is set
-(e.g. an image built from it with an ffmpeg that has another encoder)
+Replay worker image: replayWorker.image.repository (the replay worker image,
+tagged like the backend), or the backend image when that is empty
 */}}
 {{- define "semaphore-chat.replayWorker.image" -}}
 {{- with .Values.replayWorker.image.repository -}}
@@ -482,6 +482,10 @@ backend would refuse at start, and on a passthrough setup missing a part.
 {{- end -}}
 {{- if not (has (toString $r.x264.preset) (list "ultrafast" "superfast" "veryfast" "faster" "fast" "medium" "slow" "slower" "veryslow")) -}}
 {{- fail (printf "semaphore-chat: replay.x264.preset must be an x264 preset, ultrafast to veryslow (got %q)." (toString $r.x264.preset)) -}}
+{{- end -}}
+{{- $hwq := int $r.hwQuality -}}
+{{- if or (lt $hwq 1) (gt $hwq 51) -}}
+{{- fail (printf "semaphore-chat: replay.hwQuality must be from 1 to 51 (got %v)." $r.hwQuality) -}}
 {{- end -}}
 {{- $crf := int $r.x264.crf -}}
 {{- if or (lt $crf 0) (gt $crf 51) -}}

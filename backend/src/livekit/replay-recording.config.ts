@@ -8,12 +8,21 @@
  *   in the replay worker (`node dist/src/worker.js`).
  * - REPLAY_CHUNK_SECONDS (default 30): the recorder's chunk length. Each chunk
  *   starts on a keyframe.
- * - REPLAY_ENCODER (default libx264): the clip encoder. h264_nvenc, h264_vaapi
- *   and h264_qsv use a hardware encoder; the worker refuses to start unless a
- *   one-frame test encode with it works. REPLAY_ENCODER_DEVICE is the render
- *   node for VAAPI/QSV (default /dev/dri/renderD128).
+ * - REPLAY_ENCODER (default libx264): the clip encoder. h264_nvenc (NVIDIA),
+ *   h264_qsv (Intel) and h264_vaapi (Intel or AMD) use a hardware encoder; the
+ *   replay worker image has the drivers for all but AMD (derive an image that
+ *   adds mesa-va-drivers). The worker picks the best settings tier the GPU
+ *   can do (EncoderTier) and refuses to start unless a one-frame test encode
+ *   with one works.
+ * - REPLAY_ENCODER_DEVICE: the render node for VAAPI/QSV. Empty (default) =
+ *   the first Intel (QSV) or Intel/AMD (VAAPI) one under /dev/dri.
+ * - REPLAY_HW_QUALITY (default 25): the hardware encoders' constant quality
+ *   (NVENC -cq, QSV/VAAPI ICQ -global_quality or -qp; lower is better). 25 is
+ *   a little above libx264 crf 18 on screen content with NVENC.
+ * - REPLAY_ENCODER_FALLBACK (default true): a clip the hardware encoder fails
+ *   on is encoded again with libx264.
  * - REPLAY_X264_PRESET (default faster) and REPLAY_X264_CRF (default 18): the
- *   libx264 quality. Hardware encoders use a fixed constant-quality setting.
+ *   libx264 quality.
  */
 export type ReplayRecordingMode = 'composite' | 'passthrough';
 
@@ -27,10 +36,28 @@ export type ReplayEncoder = (typeof REPLAY_ENCODERS)[number];
 
 export interface ReplayEncoderSettings {
   encoder: ReplayEncoder;
+  /** VAAPI/QSV render node; '' until the worker picks one (see render-node.ts) */
   device: string;
   x264Preset: string;
   x264Crf: number;
+  hwQuality: number;
+  fallback: boolean;
+  /**
+   * The hardware encoder's settings tier (ENCODER_TIERS in replay-media.ts):
+   * the worker's startup test encode picks the first one the GPU and driver
+   * can do. Unset = the first tier.
+   */
+  tier?: EncoderTier;
 }
+
+/**
+ * Hardware encoder tiers, best first. NVENC: `full` (B-frames as references,
+ * temporal AQ: Turing and newer), `no-bref` (B-frames, not as references),
+ * `no-bframes`, `no-temporal-aq` (older GPUs). VAAPI/QSV: `icq` (intelligent
+ * constant quality), `cqp` (constant QP) where the driver has no ICQ.
+ */
+export type EncoderTier =
+  'full' | 'no-bref' | 'no-bframes' | 'no-temporal-aq' | 'icq' | 'cqp';
 
 type Env = Record<string, string | undefined>;
 
@@ -90,11 +117,19 @@ export function replayEncoderSettings(env: Env): ReplayEncoderSettings {
       `REPLAY_X264_PRESET must be one of ${X264_PRESETS.join(', ')} (got "${x264Preset}")`,
     );
   }
+  const fallback = env.REPLAY_ENCODER_FALLBACK?.trim().toLowerCase();
+  if (fallback && !['true', 'false', '1', '0'].includes(fallback)) {
+    throw new Error(
+      `REPLAY_ENCODER_FALLBACK must be true or false (got "${env.REPLAY_ENCODER_FALLBACK}")`,
+    );
+  }
   return {
     encoder,
-    device: env.REPLAY_ENCODER_DEVICE?.trim() || '/dev/dri/renderD128',
+    device: env.REPLAY_ENCODER_DEVICE?.trim() || '',
     x264Preset,
     x264Crf: intSetting(env, 'REPLAY_X264_CRF', 18, 0, 51),
+    hwQuality: intSetting(env, 'REPLAY_HW_QUALITY', 25, 1, 51),
+    fallback: !fallback || fallback === 'true' || fallback === '1',
   };
 }
 

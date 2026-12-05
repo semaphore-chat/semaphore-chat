@@ -221,6 +221,8 @@ cm=$(echo "$OUT" | doc ConfigMap -backend-config)
 check "replay: REPLAY_RECORDING composite" has "$cm" 'REPLAY_RECORDING: "composite"'
 check "replay: chunk and x264 settings" has "$cm" 'REPLAY_CHUNK_SECONDS: "30"'
 check "replay: x264 crf" has "$cm" 'REPLAY_X264_CRF: "18"'
+check "replay: hardware quality" has "$cm" 'REPLAY_HW_QUALITY: "25"'
+check "replay: libx264 fallback on" has "$cm" 'REPLAY_ENCODER_FALLBACK: "true"'
 check "replay: no encoder device unless set" lacks "$cm" 'REPLAY_ENCODER_DEVICE'
 check "replay: no worker objects" lacks "$OUT" 'name: t-semaphore-chat-replay-worker'
 expect_fail "replay.recording checked" 'replay.recording must be composite or passthrough' $VALID --set replay.recording=hls
@@ -228,6 +230,7 @@ expect_fail "replay.chunkSeconds checked" 'replay.chunkSeconds must be from 10 t
 expect_fail "replay.encoder checked" 'replay.encoder must be' $VALID --set replay.encoder=libx265
 expect_fail "replay.x264.preset checked" 'replay.x264.preset must be' $VALID --set replay.x264.preset=quick
 expect_fail "replay.x264.crf checked" 'replay.x264.crf must be from 0 to 51' $VALID --set replay.x264.crf=60
+expect_fail "replay.hwQuality checked" 'replay.hwQuality must be from 1 to 51' $VALID --set replay.hwQuality=0
 expect_fail "worker needs replay storage" 'replayWorker.enabled=true needs replayStorage.enabled=true' \
   $VALID --set replayWorker.enabled=true
 expect_fail "passthrough needs the recorder and worker" 'replay.recording=passthrough needs' \
@@ -245,7 +248,7 @@ check "passthrough: chunk seconds" has "$cm" 'REPLAY_CHUNK_SECONDS: "20"'
 check "passthrough: encoder" has "$cm" 'REPLAY_ENCODER: "h264_vaapi"'
 check "passthrough: encoder device" has "$cm" 'REPLAY_ENCODER_DEVICE: "/dev/dri/renderD129"'
 wk=$(echo "$OUT" | doc Deployment -replay-worker)
-check "worker: backend image" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+check "worker: replay worker image, the chart's version" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-replay-worker:[0-9]'
 check "worker: runs worker.js" has "$wk" 'args: \["node", "dist/src/worker.js"\]'
 check "worker: backend ConfigMap" has "$wk" 'name: t-semaphore-chat-backend-config'
 check "worker: Redis password from the chart Secret" has "$wk" 'name: t-semaphore-chat-secrets'
@@ -278,7 +281,7 @@ check "worker: runtime class" has "$wk" 'runtimeClassName: nvidia'
 check "worker: node selector" has "$wk" 'encoder: nvenc'
 check "worker: tolerations" has "$wk" 'operator: Exists'
 check "worker: concurrency set" has "$wk" 'value: "2"'
-check "worker: backend image by default" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+check "worker: replay worker image with a hardware encoder" has "$wk" 'image: ghcr.io/semaphore-chat/semaphore-chat-replay-worker:'
 check "worker: PDB with 2 replicas" has "$(echo "$OUT" | doc PodDisruptionBudget -replay-worker)" 'maxUnavailable: 1'
 expect_ok "worker with its own image" $VALID $PT --set replayWorker.image.repository=registry.example.com/backend-nvenc \
   --set replayWorker.image.tag=1.2.3 --set replayWorker.image.pullPolicy=IfNotPresent
@@ -286,6 +289,10 @@ wk=$(echo "$OUT" | doc Deployment -replay-worker)
 check "worker: own image" has "$wk" 'image: registry.example.com/backend-nvenc:1.2.3'
 check "worker: own pull policy" has "$wk" 'imagePullPolicy: IfNotPresent'
 check "worker: backend keeps its image" has "$(echo "$OUT" | doc Deployment -backend)" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:'
+expect_ok "worker on the backend image" $VALID $PT --set replayWorker.image.repository= --set backend.image.tag=9.9.9
+check "worker: empty repository = the backend image" has "$(echo "$OUT" | doc Deployment -replay-worker)" 'image: ghcr.io/semaphore-chat/semaphore-chat-backend:9.9.9'
+expect_ok "worker follows the backend tag" $VALID $PT --set backend.image.tag=9.9.9
+check "worker: backend tag" has "$(echo "$OUT" | doc Deployment -replay-worker)" 'image: ghcr.io/semaphore-chat/semaphore-chat-replay-worker:9.9.9'
 expect_ok "worker with a hostPath device and egress policy" $VALID $PT --set networkPolicy.enabled=true \
   --set networkPolicy.replayWorkerEgress.enabled=true \
   --set 'replayWorker.extraVolumes[0].name=dri' --set 'replayWorker.extraVolumes[0].hostPath.path=/dev/dri' \

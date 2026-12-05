@@ -32,10 +32,12 @@ describe('ReplayClipFinalizeProcessor', () => {
     releaseClip: jest.fn(),
   };
   const ws = { sendToRoom: jest.fn() };
+  const metrics = { recordEncode: jest.fn() };
   const processor = new ReplayClipFinalizeProcessor(
     replay as any,
     passthrough as any,
     ws as any,
+    metrics as any,
   );
 
   beforeEach(() => {
@@ -56,6 +58,10 @@ describe('ReplayClipFinalizeProcessor', () => {
     replay.finalizePassthroughClip.mockResolvedValue({ clip });
     const j = job({}, { 'encode:1': { outputPath: '/c.mp4' } });
     await expect(processor.process(j)).resolves.toBe(clip);
+    expect(metrics.recordEncode).toHaveBeenCalledWith(
+      { outputPath: '/c.mp4' },
+      undefined,
+    );
     // its hold on the snapshot is dropped
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', j.data);
     expect(replay.finalizePassthroughClip).toHaveBeenCalledWith(
@@ -84,8 +90,18 @@ describe('ReplayClipFinalizeProcessor', () => {
 
   it('reports a failed encode', async () => {
     await expect(
-      processor.process(job({}, {}, { 'encode:1': 'ffmpeg exited with 1' })),
+      processor.process(
+        job(
+          {},
+          {},
+          { 'encode:1': 'h264_nvenc encode failed: ffmpeg exited with 1' },
+        ),
+      ),
     ).rejects.toThrow('could not be encoded');
+    expect(metrics.recordEncode).toHaveBeenCalledWith(
+      undefined,
+      'h264_nvenc encode failed: ffmpeg exited with 1',
+    );
     expect(ws.sendToRoom).toHaveBeenCalledWith(
       expect.stringContaining('user-1'),
       ServerEvents.REPLAY_CLIP_FAILED,

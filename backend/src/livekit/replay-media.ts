@@ -19,7 +19,12 @@
  * are off by the sender's clock offset). Segments are played back to back:
  * the gap collapses, and each chunk stays in sync by itself.
  */
-import type { ReplayEncoderSettings } from './replay-recording.config';
+import {
+  REPLAY_ENCODERS,
+  type EncoderTier,
+  type ReplayEncoder,
+  type ReplayEncoderSettings,
+} from './replay-recording.config';
 
 /** One finished chunk, as reported by the recorder. */
 export interface PlanChunk {
@@ -230,14 +235,56 @@ export function snapshotArgs(
   ];
 }
 
-/** Video encoder arguments: H.264 High in 8-bit 4:2:0 for every encoder. */
+/**
+ * Video encoder arguments: H.264 High in 8-bit 4:2:0 for every encoder (VP8
+ * is always 8-bit 4:2:0, so the input never needs more). Frames are decoded,
+ * scaled and padded on the CPU, then handed over in system memory: NVENC and
+ * QSV take them as they are, VAAPI after `hwupload`.
+ *
+ * Quality: libx264 uses its CRF; the hardware encoders a constant quality
+ * (`hwQuality`, default 25). On the bundled screen-capture sample NVENC at 25
+ * measured a little above the SSIM of x264 crf 18, at about 1.3x the size
+ * (hardware encoders spend more bits for the same quality). NVENC preset p4
+ * matched p5's SSIM and size there and encoded about 1.65x faster.
+ */
+/**
+ * A failed encode job's message: it names the worker's configured encoder, so
+ * the API (which sees only the message) can label the failure metric.
+ */
+export function encodeFailureMessage(
+  encoder: ReplayEncoder,
+  message: string,
+): string {
+  return `${encoder} encode failed: ${message}`;
+}
+
+/** The configured encoder an encode failure message names, if any. */
+export function failedEncoder(
+  reason: string | undefined,
+): ReplayEncoder | undefined {
+  const name = /^(\S+) encode failed: /.exec(reason ?? '')?.[1];
+  return REPLAY_ENCODERS.find((encoder) => encoder === name);
+}
+
+/** The hardware encoders' settings tiers, best first (see EncoderTier). */
+export const ENCODER_TIERS: Record<ReplayEncoder, readonly EncoderTier[]> = {
+  libx264: [],
+  h264_nvenc: ['full', 'no-bref', 'no-bframes', 'no-temporal-aq'],
+  h264_vaapi: ['icq', 'cqp'],
+  h264_qsv: ['icq', 'cqp'],
+};
+
 export function encoderArgs(settings: ReplayEncoderSettings): {
   global: string[];
   video: string[];
   filter: string;
 } {
+  const q = String(settings.hwQuality);
   switch (settings.encoder) {
-    case 'h264_nvenc':
+    case 'h264_nvenc': {
+      // Each tier drops what an older NVENC lacks (ffmpeg refuses to open
+      // the encoder when a requested feature is missing)
+      const tier = settings.tier ?? 'full';
       return {
         global: [],
         filter: 'format=yuv420p',
@@ -245,34 +292,60 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
           '-c:v',
           'h264_nvenc',
           '-preset',
-          'p6',
+          'p4',
           '-tune',
           'hq',
           '-rc',
           'vbr',
           '-cq',
-          '19',
+          q,
           '-b:v',
           '0',
+          '-spatial-aq',
+          '1',
+          ...(tier === 'no-temporal-aq' ? [] : ['-temporal-aq', '1']),
+          '-rc-lookahead',
+          '20',
+          '-bf',
+          tier === 'full' || tier === 'no-bref' ? '3' : '0',
+          ...(tier === 'full' ? ['-b_ref_mode', 'middle'] : []),
           '-profile:v',
           'high',
         ],
       };
+    }
     case 'h264_vaapi':
       return {
         global: ['-vaapi_device', settings.device],
         filter: 'format=nv12,hwupload',
-        video: ['-c:v', 'h264_vaapi', '-qp', '19', '-profile:v', 'high'],
+        video: [
+          '-c:v',
+          'h264_vaapi',
+          ...(settings.tier === 'cqp'
+            ? ['-rc_mode', 'CQP', '-qp', q]
+            : ['-rc_mode', 'ICQ', '-global_quality', q]),
+          '-profile:v',
+          'high',
+        ],
       };
     case 'h264_qsv':
       return {
-        global: ['-qsv_device', settings.device],
+        // QSV on Linux runs on a VAAPI device; derive it so the render node
+        // is the one asked for
+        global: [
+          '-init_hw_device',
+          `vaapi=va:${settings.device}`,
+          '-init_hw_device',
+          'qsv=qs@va',
+          '-filter_hw_device',
+          'qs',
+        ],
         filter: 'format=nv12',
         video: [
           '-c:v',
           'h264_qsv',
-          '-global_quality',
-          '19',
+          // -q:v selects constant QP; -global_quality alone selects ICQ
+          ...(settings.tier === 'cqp' ? ['-q:v', q] : ['-global_quality', q]),
           '-profile:v',
           'high',
         ],
@@ -294,6 +367,31 @@ export function encoderArgs(settings: ReplayEncoderSettings): {
         ],
       };
   }
+}
+
+/**
+ * The size a clip is encoded at: the recording's size, made even, scaled
+ * down (aspect kept) to what the encoder can do in H.264, and at least
+ * 256x144. NVENC: 4096 a side. Intel (QSV/VAAPI): 4096x2304. libx264: level
+ * 5.2's frame size (36864 macroblocks, about 4096x2304) and 8192 a side, so
+ * every H.264 decoder plays it.
+ */
+export function clipSize(
+  width: number,
+  height: number,
+  encoder: ReplayEncoderSettings['encoder'],
+): { width: number; height: number } {
+  const maxW = encoder === 'libx264' ? 8192 : 4096;
+  const maxH =
+    encoder === 'libx264' ? 8192 : encoder === 'h264_nvenc' ? 4096 : 2304;
+  const maxArea = 36864 * 256;
+  let scale = Math.min(1, maxW / width, maxH / height);
+  if (encoder !== 'h264_nvenc') {
+    scale = Math.min(scale, Math.sqrt(maxArea / (width * height)));
+  }
+  const even = (v: number, min: number) =>
+    Math.max(min, Math.floor((v * scale) / 2 + 1e-6) * 2);
+  return { width: even(width, 256), height: even(height, 144) };
 }
 
 /**
@@ -327,7 +425,8 @@ export function encoderTestArgs(settings: ReplayEncoderSettings): string[] {
  * The clip: `[start, end)` of the plan's timeline, encoded to H.264 High +
  * AAC-LC MP4 with faststart. Read from the chunks themselves, not the preview
  * snapshot. The picture is scaled into a fixed `width` x `height` (the
- * largest the plan has), so a mid-share size change can't change the
+ * largest the plan has, within what the encoder can do: clipSize), so a
+ * mid-share size change can't change the
  * encoder's size. Frames keep their recorded timestamps, and audio gaps (lost
  * packets) are filled with silence, so audio and video can't drift apart.
  */
@@ -340,8 +439,7 @@ export function clipEncodeArgs(params: {
   outputPath: string;
 }): string[] {
   const { plan, concatPath, startSeconds, endSeconds, settings } = params;
-  const width = Math.max(2, Math.floor(plan.width / 2) * 2);
-  const height = Math.max(2, Math.floor(plan.height / 2) * 2);
+  const { width, height } = clipSize(plan.width, plan.height, settings.encoder);
   const enc = encoderArgs(settings);
   const fit =
     `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
