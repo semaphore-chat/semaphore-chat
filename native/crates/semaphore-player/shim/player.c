@@ -217,6 +217,10 @@ int64_t sp_duration_us(const sp_media *media) {
   return media->format->duration == AV_NOPTS_VALUE ? -1 : media->format->duration;
 }
 
+int64_t sp_start_us(const sp_media *media) {
+  return media->format->start_time == AV_NOPTS_VALUE ? 0 : media->format->start_time;
+}
+
 int sp_stream_count(const sp_media *media) { return media->count; }
 
 int sp_stream_info_get(const sp_media *media, int index, sp_stream_info *out) {

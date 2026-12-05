@@ -30,6 +30,10 @@ aac='-c:a aac -b:a 24k'
   av h264-aac.mp4 2 $x264 $aac -movflags +faststart
   av h264-aac-moov-at-end.mp4 2 $x264 $aac
   av h264-aac.mov 2 $x264 $aac
+  # Fragmented, a fragment a second, each storing its 10 video frames before its audio: the audio
+  # is more than the engine's 8-frame video cap behind in the file. No B-frames, so the video
+  # needs no edit list (a fragmented file has none).
+  av h264-aac-audio-behind.mp4 2 $x264 -bf 0 $aac -movflags frag_keyframe+empty_moov+default_base_moof
   av vp8-vorbis.webm 2 -c:v libvpx -b:v 40k -g 10 -c:a libvorbis -q:a 0
   av vp9-opus.webm 2 -c:v libvpx-vp9 -crf 50 -b:v 0 -g 10 -c:a libopus -b:a 16k
   av av1-opus.mkv 2 -c:v libaom-av1 -cpu-used 8 -crf 55 -g 10 -c:a libopus -b:a 16k
@@ -56,6 +60,19 @@ python3 aac_fixtures.py mp4-he h264-aac.mp4 h264-aac-he.mp4
 
 # The faststart MP4 cut inside its moov box: a known container that fails to open.
 head -c 600 h264-aac.mp4 > truncated.mp4
+
+# Timelines that don't start at zero, stream copies of h264-aac.mp4:
+# - h264-aac-late-start.mp4: every timestamp 1.661 s late, like the backend's replay clips (cut by
+#   stream copy). The player counts time from the file's start, so it plays from 0.
+# - h264-aac-audio-late.mp4: the audio starts 1 s after the video and is cut where the video ends.
+#   The engine plays silence for the gap, so the clock still runs.
+ff -i h264-aac.mp4 -c copy -output_ts_offset 1.661 -movflags +faststart h264-aac-late-start.mp4
+# - vp9-opus-late-start.webm: the same for Matroska, whose duration is where the file ends on its
+#   timeline (3.669 s here), so the player subtracts the start.
+ff -i vp9-opus.webm -c copy -output_ts_offset 1.661 vp9-opus-late-start.webm
+ff -i h264-aac.mp4 -itsoffset 1 -i h264-aac.mp4 -map 0:v -map 1:a -c copy -shortest \
+  -movflags +faststart \
+  h264-aac-audio-late.mp4
 
 # The replay preview (src/ts.rs, src/segments.rs): an HLS cut into three 10 s MPEG-TS segments,
 # as the backend serves the replay buffer (H.264 and stereo AAC, timestamps continuing across

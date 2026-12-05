@@ -46,6 +46,40 @@ const PLAYABLE: &[Playable] = &[
         Some(Codec::H264),
         Some((Codec::Aac, 48_000, 2.0)),
     ),
+    // Every timestamp 1.661 s late, as the backend's replay clips (h264-aac.mp4 copied with an
+    // offset); the duration is the file's own, not its last timestamp. The copy's edit list no
+    // longer trims the encoder's 1024 priming samples, so they decode too.
+    file(
+        "h264-aac-late-start.mp4",
+        MP4,
+        2021,
+        Some(Codec::H264),
+        Some((Codec::Aac, 48_000, 2.0 + 1024.0 / 48_000.0)),
+    ),
+    // Fragmented, each second's audio stored after its 10 video frames. No edit list: the
+    // audio's priming stays in.
+    file(
+        "h264-aac-audio-behind.mp4",
+        MP4,
+        2021,
+        Some(Codec::H264),
+        Some((Codec::Aac, 48_000, 2.0 + 1024.0 / 48_000.0)),
+    ),
+    file(
+        "vp9-opus-late-start.webm",
+        MKV,
+        2008,
+        Some(Codec::Vp9),
+        Some((Codec::Opus, 48_000, 2.0)),
+    ),
+    // The audio starts 1 s after the video and ends with it: 47 AAC frames, priming untrimmed.
+    file(
+        "h264-aac-audio-late.mp4",
+        MP4,
+        2000,
+        Some(Codec::H264),
+        Some((Codec::Aac, 48_000, 47.0 * 1024.0 / 48_000.0)),
+    ),
     file(
         "h264-aac-moov-at-end.mp4",
         MP4,
@@ -417,10 +451,64 @@ fn media_moves_to_another_thread() {
     assert_eq!(frames, FRAMES);
 }
 
+/// The first video and audio timestamps, in microseconds.
+fn first_timestamps(file: &str) -> (i64, i64) {
+    let mut media = open(file).expect("opens");
+    media.enable(0).expect("video");
+    let audio = media.enable(1).is_ok();
+    let (mut video_at, mut audio_at) = (None, None);
+    while let Some(frame) = media.next_frame().expect("decodes") {
+        match frame {
+            Frame::Video(f) => video_at = video_at.or(f.pts_us),
+            Frame::Audio(f) => audio_at = audio_at.or(f.pts_us),
+        }
+        if video_at.is_some() && (audio_at.is_some() || !audio) {
+            break;
+        }
+    }
+    (video_at.expect("a video frame"), audio_at.unwrap_or(0))
+}
+
+#[test]
+fn a_file_whose_timeline_starts_late_is_timed_from_its_start() {
+    // The file starts at its audio (1.640 s, before the video's 1.661 s): that is zero.
+    let (video, audio) = first_timestamps("h264-aac-late-start.mp4");
+    assert!(
+        (0..=30_000).contains(&video),
+        "first video frame at {video} us"
+    );
+    if cfg!(feature = "aac") {
+        assert!(audio.abs() <= 1_000, "first audio frame at {audio} us");
+    }
+    // Matroska, whose duration FFmpeg gives as the end of its timeline (3.669 s).
+    let (video, audio) = first_timestamps("vp9-opus-late-start.webm");
+    assert!(video.abs() <= 30_000, "first video frame at {video} us");
+    assert!(audio.abs() <= 30_000, "first audio frame at {audio} us");
+    let duration = open("vp9-opus-late-start.webm")
+        .expect("opens")
+        .duration()
+        .expect("a duration");
+    assert!(
+        duration.as_millis().abs_diff(2008) <= 20,
+        "duration {duration:?}"
+    );
+    // A file starting at zero is unchanged: its audio still starts a second in.
+    let (video, audio) = first_timestamps("h264-aac-audio-late.mp4");
+    assert!(video.abs() <= 1_000, "first video frame at {video} us");
+    if cfg!(feature = "aac") {
+        assert!(
+            (950_000..=1_000_000).contains(&audio),
+            "first audio frame at {audio} us"
+        );
+    }
+}
+
 #[test]
 fn seeking_lands_on_the_keyframe_before_and_decodes_to_the_target() {
     for file in [
         "h264-aac.mp4",
+        "h264-aac-late-start.mp4",
+        "vp9-opus-late-start.webm",
         "vp8-vorbis.webm",
         "vp9-opus.webm",
         "av1-opus.mkv",

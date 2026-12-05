@@ -804,3 +804,136 @@ fn a_failed_fetch_is_a_network_error() {
         *e == PlayerEvent::State(PlaybackState::Failed(PlayerError::Network))
     });
 }
+
+/// Played through the engine, the 440 to 660 Hz change lands at 10 s, with the colour, as in the
+/// source. Segment 1's audio starts 0.187 s before its video (ffmpeg's HLS cut), carrying the
+/// last of the 440 Hz tone, and follows segment 0's (which ends at 9.792 s) with no gap to fill
+/// and no overlap to trim.
+#[cfg(feature = "aac")]
+#[test]
+fn the_engine_plays_across_a_segment_boundary_with_the_tone_change_in_place() {
+    let start = Duration::from_millis(9_300);
+    let (players, speaker) = players(Segments::fixtures(), start);
+    let (events, rx) = events();
+    let player = players.open_with_sink(source(), events, None);
+    until(&rx, "paused", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    player.play();
+    until(
+        &rx,
+        "a position past the boundary",
+        |e| matches!(e, PlayerEvent::Position(p) if *p >= Duration::from_millis(10_300)),
+    );
+    player.pause();
+    until(&rx, "paused again", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    // The left channel from the first sound (the start, 9.3 s) on.
+    let all = speaker.lock().unwrap().clone();
+    let first = all.iter().position(|s| *s != 0).expect("a sound") / 2 * 2;
+    let left: Vec<i16> = all[first..].iter().step_by(2).copied().collect();
+    // Zero crossings in 40 ms windows every 5 ms: 35 for 440 Hz, 53 for 660 Hz.
+    let (window, step) = (1_920, 240);
+    let change = (0..left.len().saturating_sub(window))
+        .step_by(step)
+        .find(|&at| {
+            let crossings = left[at..at + window]
+                .windows(2)
+                .filter(|w| (w[0] < 0) != (w[1] < 0))
+                .count();
+            crossings > 44
+        })
+        .expect("the tone changes");
+    let at = start.as_secs_f64() + (change + window / 2) as f64 / 48_000.0;
+    assert!(
+        (at - 10.0).abs() <= 0.05,
+        "the tone changes at {at:.3} s, want 10 s"
+    );
+}
+
+/// `bytes` (188-byte TS) with the packets of `pid` before the `count`th packet of `behind` held
+/// back and stored there, all at once; the rest stay in place.
+fn hold_pid(bytes: &[u8], pid: u16, behind: u16, count: usize) -> Vec<u8> {
+    let pid_of = |p: &[u8; 188]| (u16::from(p[1] & 0x1f) << 8) | u16::from(p[2]);
+    let (mut out, mut held) = (Vec::new(), Vec::new());
+    let mut seen = 0;
+    for packet in bytes.as_chunks::<188>().0 {
+        if pid_of(packet) == pid && seen < count {
+            held.extend_from_slice(packet);
+            continue;
+        }
+        out.extend_from_slice(packet);
+        if pid_of(packet) == behind {
+            seen += 1;
+            if seen == count {
+                out.append(&mut held);
+            }
+        }
+    }
+    out.append(&mut held);
+    out
+}
+
+/// Segment 1's first 3 s of audio stored after its first 3 s of video (30 of its 100 video
+/// packets), then interleaved as before: the video decodes to its 2 s bound with no audio, silence
+/// runs the clock past segment 0's sound, and segment 1's audio then arrives overlapping that
+/// silence by many 21 ms frames. Every overlapping frame is dropped, so the sound resumes on its
+/// own timestamps: past 10 s, at 660 Hz. (Dropping only the first frame left it more than a
+/// second late, playing the 440 Hz tail first.)
+#[cfg(feature = "aac")]
+#[test]
+fn audio_overlapping_filled_silence_by_many_frames_resumes_on_time() {
+    let seg1 = hold_pid(&fixture("seg1.ts"), 0x101, 0x100, 30);
+    let fetch = Segments::new(vec![
+        Ok(fixture("seg0.ts")),
+        Ok(seg1),
+        Ok(fixture("seg2.ts")),
+    ]);
+    let start = Duration::from_millis(9_000);
+    let (players, speaker) = players(fetch, start);
+    let (events, rx) = events();
+    let player = players.open_with_sink(source(), events, None);
+    until(&rx, "paused", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    player.play();
+    until(
+        &rx,
+        "a position well past the boundary",
+        |e| matches!(e, PlayerEvent::Position(p) if *p >= Duration::from_millis(12_200)),
+    );
+    player.pause();
+    until(&rx, "paused again", |e| {
+        *e == PlayerEvent::State(PlaybackState::Paused)
+    });
+    let all = speaker.lock().unwrap().clone();
+    let first = all.iter().position(|s| *s != 0).expect("a sound") / 2 * 2;
+    let last = all.iter().rposition(|s| *s != 0).unwrap_or(first);
+    let left: Vec<i16> = all[first..=last].iter().step_by(2).copied().collect();
+    // The silence filled for the missing audio: the longest run of zeros inside the sound.
+    let (mut run, mut longest) = (0, (0, 0));
+    for (i, s) in left.iter().enumerate() {
+        run = if *s == 0 { run + 1 } else { 0 };
+        if run > longest.1 - longest.0 {
+            longest = (i + 1 - run, i + 1);
+        }
+    }
+    let (gap_start, resumed) = longest;
+    assert!(
+        resumed - gap_start >= 4_800,
+        "a gap of {} ms at {:.3} s",
+        (resumed - gap_start) / 48,
+        start.as_secs_f64() + gap_start as f64 / 48_000.0
+    );
+    let at = start.as_secs_f64() + resumed as f64 / 48_000.0;
+    assert!(at > 10.05, "the sound resumes at {at:.3} s");
+    let crossings = left[resumed..resumed + 1_920]
+        .windows(2)
+        .filter(|w| (w[0] < 0) != (w[1] < 0))
+        .count();
+    assert!(
+        crossings > 44,
+        "the sound resumes at {at:.3} s with {crossings} crossings in 40 ms (440 Hz is 35, 660 Hz 53)"
+    );
+}

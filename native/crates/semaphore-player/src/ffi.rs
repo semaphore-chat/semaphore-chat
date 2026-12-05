@@ -109,6 +109,7 @@ unsafe extern "C" {
     pub fn sp_close(media: *mut sp_media);
     pub fn sp_container(media: *const sp_media) -> *const c_char;
     pub fn sp_duration_us(media: *const sp_media) -> i64;
+    pub fn sp_start_us(media: *const sp_media) -> i64;
     pub fn sp_stream_count(media: *const sp_media) -> c_int;
     pub fn sp_stream_info_get(
         media: *const sp_media,

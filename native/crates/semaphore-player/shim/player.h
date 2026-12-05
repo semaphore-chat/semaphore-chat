@@ -90,6 +90,8 @@ sp_media *sp_open(sp_read_fn read, sp_seek_fn seek, void *opaque, int *error);
 void sp_close(sp_media *media);
 const char *sp_container(const sp_media *media);
 int64_t sp_duration_us(const sp_media *media); /* -1 when unknown */
+/* The earliest timestamp of any stream, in microseconds; 0 when unknown. */
+int64_t sp_start_us(const sp_media *media);
 int sp_stream_count(const sp_media *media);
 int sp_stream_info_get(const sp_media *media, int index, sp_stream_info *out);
 /* Opens the stream's decoder. Frames come only from enabled streams. */
