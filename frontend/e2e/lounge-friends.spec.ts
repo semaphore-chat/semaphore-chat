@@ -86,7 +86,7 @@ test.describe('The Lounge Friends page', () => {
       await field.fill(world.friend.username);
       const results = page.getByRole('region', { name: /1 person on / });
       await expect(results).toBeVisible(EVENTUAL);
-      await results.getByRole('button', { name: 'Send request' }).click();
+      await results.getByRole('button', { name: `Send request to ${world.friend.username}` }).click();
       await expect(results.getByText('Request sent')).toBeVisible(EVENTUAL);
       await expect(page.getByRole('region', { name: 'Waiting for an answer' }).getByText(world.friend.username, { exact: true })).toBeVisible(EVENTUAL);
       await shot(page, testInfo, 'i3-friends-add-wide');
@@ -116,7 +116,7 @@ test.describe('The Lounge Friends page', () => {
       // Blocked lists F; Unblock clears it.
       await friendsTab(page, 'Blocked').click();
       await expect(page.getByText(world.friend.username, { exact: true })).toBeVisible(EVENTUAL);
-      await page.getByRole('button', { name: 'Unblock' }).click();
+      await page.getByRole('button', { name: `Unblock ${world.friend.username}` }).click();
       await expect.poll(() => blockedIds(request, world.member.token), EVENTUAL).not.toContain(world.friend.id);
       await expect(page.getByRole('heading', { name: "You haven't blocked anyone" })).toBeVisible(EVENTUAL);
     } finally {

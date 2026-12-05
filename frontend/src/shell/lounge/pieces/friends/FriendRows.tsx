@@ -129,7 +129,7 @@ export function BlockedRow({ person, busy = false, onUnblock }: BlockedRowProps)
       leading={<PersonAvatar person={person} />}
       busy={busy}
       trailing={
-        <Button variant="soft" size={size} disabled={busy} onClick={() => onUnblock(person)}>
+        <Button variant="soft" size={size} disabled={busy} aria-label={`Unblock ${person.name}`} onClick={() => onUnblock(person)}>
           Unblock
         </Button>
       }
@@ -162,13 +162,20 @@ export function MatchRow({ match, busy = false, onSend, onAccept }: MatchRowProp
   let trailing: JSX.Element;
   if (relationship === 'none') {
     trailing = (
-      <Button variant="primary" size={size} loading={busy} onClick={() => onSend(match)}>
+      <Button variant="primary" size={size} loading={busy} aria-label={`Send request to ${person.name}`} onClick={() => onSend(match)}>
         {phone ? 'Send' : 'Send request'}
       </Button>
     );
   } else if (relationship === 'received') {
     trailing = (
-      <Button variant="soft" size={size} loading={busy} startIcon={<Icon name="Check" size="sm" />} onClick={() => onAccept(match)}>
+      <Button
+        variant="soft"
+        size={size}
+        loading={busy}
+        startIcon={<Icon name="Check" size="sm" />}
+        aria-label={`Accept ${person.name}`}
+        onClick={() => onAccept(match)}
+      >
         Accept
       </Button>
     );

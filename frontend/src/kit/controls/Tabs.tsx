@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type JSX } from 'react';
 import { useDescribedBy } from '../overlays/tooltipDescription';
+import { Badge } from '../display/Badge';
 import ButtonBase from '@mui/material/ButtonBase';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
@@ -13,6 +14,8 @@ export interface TabItem {
   id: string;
   label: string;
   count?: number;
+  /** `danger`: the count is a red badge that asks for attention (friend requests), not a plain number. */
+  countTone?: 'plain' | 'danger';
   disabled?: boolean;
   /** The id of this tab's panel, rendered as `aria-controls`. */
   panelId?: string;
@@ -258,7 +261,13 @@ export function Tabs({
             $fullWidth={fullWidth}
           >
             {tab.label}
-            {tab.count !== undefined && <Count>{tab.count}</Count>}
+            {tab.count !== undefined &&
+              (tab.countTone === 'danger' ? (
+                // The tab's own label already reads "Pending, 2".
+                <Badge count={tab.count} tone="danger" label={String(tab.count)} />
+              ) : (
+                <Count>{tab.count}</Count>
+              ))}
           </Tab>
         );
       })}

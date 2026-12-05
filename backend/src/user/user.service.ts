@@ -19,6 +19,7 @@ import {
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { escapeLikePattern } from '@/common/utils/escape-like.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { lockUserPair } from '@/common/utils/user-pair-lock.util';
 import { AdminUserEntity } from './dto/admin-user-response.dto';
 import * as bcrypt from 'bcrypt';
 import { DatabaseService } from '../database/database.service';
@@ -807,20 +808,15 @@ export class UserService {
       throw new NotFoundException('User to block not found');
     }
 
-    // Check if already blocked
-    const existingBlock = await this.databaseService.userBlock.findUnique({
-      where: {
-        blockerId_blockedId: { blockerId, blockedId },
-      },
-    });
-
-    if (existingBlock) {
-      return; // Already blocked, no-op
-    }
-
+    // One transaction under the pair's lock (the same lock a friend request takes): the block and the cleanup are
+    // atomic, and no request between the two can slip in between them. Blocking again is a no-op for the block row
+    // (skipDuplicates, so concurrent blocks don't hit P2002) but still clears any friendship left over from before
+    // blocking ended friendships.
     const removed = await this.databaseService.$transaction(async (tx) => {
-      await tx.userBlock.create({
-        data: { blockerId, blockedId },
+      await lockUserPair(tx, blockerId, blockedId);
+      await tx.userBlock.createMany({
+        data: [{ blockerId, blockedId }],
+        skipDuplicates: true,
       });
       const between = {
         OR: [

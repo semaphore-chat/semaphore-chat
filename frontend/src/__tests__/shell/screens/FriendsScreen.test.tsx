@@ -164,7 +164,7 @@ describe('The Friends page', () => {
 
   it('Unblock unblocks', async () => {
     const { user: u } = renderFriends('/friends?tab=blocked');
-    await u.click(await screen.findByRole('button', { name: 'Unblock' }));
+    await u.click(await screen.findByRole('button', { name: 'Unblock troll' }));
     await waitFor(() => expect(calls).toContain('unblock u-troll'));
   });
 
@@ -212,9 +212,9 @@ describe('The Friends page', () => {
     expect(within(results).getByText('Friends')).toBeInTheDocument();
     expect(within(results).queryByText('alexk')).not.toBeInTheDocument();
 
-    await u.click(within(results).getByRole('button', { name: 'Send request' }));
+    await u.click(within(results).getByRole('button', { name: 'Send request to tomb.raider' }));
     await waitFor(() => expect(calls).toContain('send u-tomb'));
-    await u.click(within(results).getByRole('button', { name: 'Accept' }));
+    await u.click(within(results).getByRole('button', { name: 'Accept tomatillo' }));
     await waitFor(() => expect(calls).toContain('accept r-tom'));
 
     // The requests still waiting, below the search.

@@ -158,6 +158,20 @@ describe('Tabs', () => {
     expect(screen.getByRole('tab', { name: 'Mentions, 3' })).toBeInTheDocument();
   });
 
+  it("a danger count is the red badge, still named \"<label>, <count>\"; a plain count stays text", () => {
+    const tabs: TabItem[] = [
+      { id: 'all', label: 'All', count: 4 },
+      { id: 'pending', label: 'Pending', count: 2, countTone: 'danger' },
+      { id: 'blocked', label: 'Blocked', count: 0, countTone: 'danger' },
+    ];
+    renderWithKit(<Tabs label="X" tabs={tabs} value="all" onChange={() => {}} />);
+    const pending = screen.getByRole('tab', { name: 'Pending, 2' });
+    expect(pending.querySelector('[role="img"]')).toHaveTextContent('2');
+    expect(screen.getByRole('tab', { name: 'All, 4' }).querySelector('[role="img"]')).toBeNull();
+    // A zero badge draws nothing, as Badge does everywhere.
+    expect(screen.getByRole('tab', { name: 'Blocked, 0' })).toHaveTextContent(/^Blocked$/);
+  });
+
   it('a value that names no tab leaves the first enabled tab reachable', () => {
     renderWithKit(<Tabs label="X" tabs={TABS} value="missing" onChange={() => {}} />);
     expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('tabindex', '0');

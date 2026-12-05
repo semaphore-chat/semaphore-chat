@@ -565,6 +565,7 @@ export function FriendsBody(): JSX.Element {
         id,
         label: TAB_LABEL[id],
         count: id === 'pending' && incoming > 0 ? incoming : undefined,
+        countTone: 'danger',
         panelId,
       })),
     [incoming, panelId],

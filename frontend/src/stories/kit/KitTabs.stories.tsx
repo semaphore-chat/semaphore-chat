@@ -13,6 +13,12 @@ const COUNTS: TabItem[] = [
   { id: 'threads', label: 'Threads', count: 0 },
   { id: 'muted', label: 'Muted', disabled: true },
 ];
+const ATTENTION: TabItem[] = [
+  { id: 'online', label: 'Online' },
+  { id: 'all', label: 'All' },
+  { id: 'pending', label: 'Pending', count: 2, countTone: 'danger' },
+  { id: 'blocked', label: 'Blocked' },
+];
 const MANY: TabItem[] = ['General', 'Voice', 'Members', 'Roles', 'Invites', 'Integrations', 'Moderation', 'Audit log'].map(
   (label) => ({ id: label, label }),
 );
@@ -71,6 +77,33 @@ export const WithCounts = () => (
     </Row>
     <Row label="segmented">
       <Demo tabs={COUNTS} initial="mentions" variant="segmented" />
+    </Row>
+  </KitStage>
+);
+
+/** A count that asks for attention (friend requests): the red badge, on a plain tab and on the selected pill. */
+export const AttentionCount = () => (
+  <KitStage mode="dark">
+    <Row label="segmented">
+      <Demo tabs={ATTENTION} initial="online" variant="segmented" />
+    </Row>
+    <Row label="segmented, selected">
+      <Demo tabs={ATTENTION} initial="pending" variant="segmented" />
+    </Row>
+    <Row label="underline">
+      <Demo tabs={ATTENTION} initial="all" />
+    </Row>
+  </KitStage>
+);
+
+/** The same, light. */
+export const AttentionCountLight = () => (
+  <KitStage mode="light">
+    <Row label="segmented">
+      <Demo tabs={ATTENTION} initial="online" variant="segmented" />
+    </Row>
+    <Row label="segmented, selected">
+      <Demo tabs={ATTENTION} initial="pending" variant="segmented" />
     </Row>
   </KitStage>
 );
