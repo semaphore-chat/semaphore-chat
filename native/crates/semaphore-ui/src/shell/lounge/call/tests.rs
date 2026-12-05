@@ -946,11 +946,11 @@ fn joining_has_no_bars_and_no_row_of_buttons(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn keyboard_focus_shows_the_numbers_and_escape_hides_them(cx: &mut TestAppContext) {
     let (rig, _) = bar_rig(cx, bar(|_| {}));
-    let label = "Checking connection";
+    // By id: while the panel shows, its title shares the bars' label.
     let focused = |rig: &Rig<Host, ()>, cx: &mut TestAppContext| {
         rig.with(cx, move |_, window, _| {
             window
-                .try_find_by_label(label)
+                .try_find("call-bar-connection")
                 .and_then(|node| node.focused())
                 == Some(true)
         })
@@ -966,4 +966,16 @@ fn keyboard_focus_shows_the_numbers_and_escape_hides_them(cx: &mut TestAppContex
     assert!(rig.has(cx, "connection-panel"), "keyboard focus shows it");
     rig.with(cx, |_, window, cx| window.press("escape", cx));
     assert!(!rig.has(cx, "connection-panel"), "Escape hides it");
+    // Tab away and back: it shows again.
+    rig.with(cx, |_, window, cx| window.focus_next(cx));
+    rig.with(cx, |_, window, cx| window.press("shift", cx));
+    assert!(!focused(&rig, cx), "focus moved on");
+    assert!(!rig.has(cx, "connection-panel"));
+    rig.with(cx, |_, window, cx| window.focus_prev(cx));
+    rig.with(cx, |_, window, cx| window.press("shift", cx));
+    assert!(focused(&rig, cx), "back on the bars");
+    assert!(
+        rig.has(cx, "connection-panel"),
+        "focus coming back shows it again"
+    );
 }

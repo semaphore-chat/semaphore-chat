@@ -178,6 +178,8 @@ struct BarsState {
     pinned: bool,
     /// Escape hid it; showing again needs the pointer or focus to come back.
     dismissed: bool,
+    /// Keyboard focus on the last frame: losing it ends a dismissal.
+    was_focused: bool,
 }
 
 /// The bars, with their panel on hover, focus or a press. `id` must be unique in the window.
@@ -218,10 +220,14 @@ impl RenderOnce for ConnectionBars {
         );
         // Keyboard focus only: a press focuses the bars too, and the pin decides that case.
         let focused = shows_focus(&focus, window);
-        let (hovered, pinned, dismissed) = {
-            let state = state.read(cx);
+        // Focus leaving ends an Escape's dismissal, so tabbing back shows the numbers again.
+        let (hovered, pinned, dismissed) = state.update(cx, |state, _| {
+            if state.was_focused && !focused {
+                state.dismissed = false;
+            }
+            state.was_focused = focused;
             (state.hovered, state.pinned, state.dismissed)
-        };
+        });
         let open = self.open || (!dismissed && (hovered || focused || pinned));
         let ring = focused;
         let label = connection_label(self.quality, self.stats.as_ref());
