@@ -1,6 +1,7 @@
 package mux
 
 import (
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -359,5 +360,119 @@ func TestLossAsksForAKeyframeAtOnceAndRepeats(t *testing.T) {
 		if asks[k] != want[k] {
 			t.Fatalf("keyframe requests at frames %v, want %v", asks, want)
 		}
+	}
+}
+
+type failingWriter struct {
+	writes, failWriteAt int // fail the write with this index (-1 = never)
+	failClose           bool
+	closed              bool
+}
+
+func (w *failingWriter) WriteVideo(bool, int64, []byte) error {
+	w.writes++
+	if w.writes-1 == w.failWriteAt {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
+func (w *failingWriter) WriteAudio(int64, []byte) error { return nil }
+
+func (w *failingWriter) Close() error {
+	w.closed = true
+	if w.failClose {
+		return errors.New("close failed")
+	}
+	return nil
+}
+
+func feedVideo(m *Mux, n int, frame func(i int) []byte) {
+	for i := 0; i < n; i++ {
+		m.Frame(Video, framer.Frame{Timestamp: uint32(i * 3000), Data: frame(i)}, time.Unix(0, frameNs(i)))
+		if i == 0 {
+			m.SenderReport(Video, 0, ntpOf(frameNs(0)))
+		}
+	}
+}
+
+// A write error stops the mux, and the open chunk is still closed (its file
+// and writer released) but not reported.
+func TestWriteErrorStillClosesTheChunk(t *testing.T) {
+	var writers []*failingWriter
+	closed := 0
+	m := New(DefaultConfig(time.Minute), Hooks{
+		Open: func(Chunk) (Writer, error) {
+			w := &failingWriter{failWriteAt: 5}
+			writers = append(writers, w)
+			return w, nil
+		},
+		Closed: func(Chunk) { closed++ },
+	})
+	m.AddTrack(Video, 90000)
+	feedVideo(m, 20, func(i int) []byte {
+		if i == 0 {
+			return keyframe(640, 360)
+		}
+		return interframe()
+	})
+	if err := m.Close(); err == nil {
+		t.Fatal("no error")
+	}
+	if len(writers) != 1 || !writers[0].closed || writers[0].writes != 6 || closed != 0 {
+		t.Fatalf("writers %d, closed %v, writes %d, reported %d", len(writers), writers[0].closed, writers[0].writes, closed)
+	}
+}
+
+// When closing a chunk fails at a rollover, no next chunk is opened.
+func TestFailedCloseDoesNotOpenAnotherChunk(t *testing.T) {
+	var writers []*failingWriter
+	m := New(DefaultConfig(time.Second), Hooks{
+		Open: func(Chunk) (Writer, error) {
+			w := &failingWriter{failWriteAt: -1, failClose: true}
+			writers = append(writers, w)
+			return w, nil
+		},
+	})
+	m.AddTrack(Video, 90000)
+	feedVideo(m, 60, func(i int) []byte {
+		if i%30 == 0 {
+			return keyframe(640, 360)
+		}
+		return interframe()
+	})
+	if err := m.Close(); err == nil {
+		t.Fatal("no error")
+	}
+	if len(writers) != 1 || !writers[0].closed {
+		t.Fatalf("opened %d chunks", len(writers))
+	}
+}
+
+// Past its length with no keyframe, a chunk asks for one again every 2 s
+// (a PLI can be lost, throttled, or swallowed by the rate limit).
+func TestChunkLengthKeyframeRequestRepeats(t *testing.T) {
+	var asks []int
+	i := 0
+	cfg := DefaultConfig(time.Second)
+	cfg.KeyframeWait = 200 * time.Millisecond
+	m := New(cfg, Hooks{
+		Open:     func(c Chunk) (Writer, error) { return &fakeWriter{r: &rec{}, index: c.Index}, nil },
+		Keyframe: func(reason string) { asks = append(asks, i) },
+	})
+	m.AddTrack(Video, 90000)
+	for ; i < 180; i++ { // 6 s, keyframe only at the start
+		data := interframe()
+		if i == 0 {
+			data = keyframe(640, 360)
+		}
+		m.Frame(Video, framer.Frame{Timestamp: uint32(i * 3000), Data: data}, time.Unix(0, frameNs(i)))
+		if i == 0 {
+			m.SenderReport(Video, 0, ntpOf(frameNs(0)))
+		}
+	}
+	// 1.2 s, then every 2 s: frames 36, 96, 156
+	if want := []int{36, 96, 156}; len(asks) != 3 || asks[0] != want[0] || asks[1] != want[1] || asks[2] != want[2] {
+		t.Fatalf("requests at frames %v, want %v", asks, want)
 	}
 }

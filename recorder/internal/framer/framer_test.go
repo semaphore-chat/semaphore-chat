@@ -119,3 +119,32 @@ func TestAudioOnePacketPerFrame(t *testing.T) {
 		}
 	}
 }
+
+// Padding-only packets (bandwidth probes) between frames are neither frames
+// nor losses.
+func TestVideoPaddingIsNotLoss(t *testing.T) {
+	f := NewVideo(90000, 100*time.Millisecond)
+	var ps []*rtp.Packet
+	seq := uint16(65533) // and across the wrap
+	for i := 0; i < 8; i++ {
+		fp := vp8Packets(seq, uint32(i*3000), frameData(250, byte(i+1)), 100)
+		seq += uint16(len(fp))
+		ps = append(ps, fp...)
+		if i == 1 || i == 4 {
+			for k := 0; k < 3; k++ { // probes carry the last frame's timestamp
+				ps = append(ps, &rtp.Packet{Header: rtp.Header{Version: 2, Padding: true, SequenceNumber: seq,
+					Timestamp: uint32(i * 3000), PayloadType: 96}, PaddingSize: 255})
+				seq++
+			}
+		}
+	}
+	got := pushAll(f, ps)
+	if len(got) != 7 { // the last frame waits for the next one
+		t.Fatalf("got %d frames", len(got))
+	}
+	for i, fr := range got {
+		if fr.Timestamp != uint32(i*3000) || fr.Lost != 0 || !bytes.Equal(fr.Data, frameData(250, byte(i+1))) {
+			t.Fatalf("frame %d: ts %d lost %d", i, fr.Timestamp, fr.Lost)
+		}
+	}
+}

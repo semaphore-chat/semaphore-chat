@@ -83,6 +83,49 @@ spec:
   {{- else }}
   ingress: []
   {{- end }}
+{{- with .Values.networkPolicy.recorderEgress }}
+{{- if .enabled }}
+{{- if not .livekit }}
+{{- fail "semaphore-chat: networkPolicy.recorderEgress.enabled=true needs networkPolicy.recorderEgress.livekit (the peers where LiveKit signalling and media go)." }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-recorder-egress
+  labels:
+    {{- include "semaphore-chat.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "semaphore-chat.recorder.selectorLabels" $ | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - {{- toYaml .dns | nindent 10 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- if $.Values.redis.bundled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+      ports:
+        - port: 6379
+          protocol: TCP
+    {{- end }}
+    - to:
+        {{- toYaml .livekit | nindent 8 }}
+    {{- with .extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- range $component := list "postgresql" "redis" }}
 {{- if (index $.Values $component).bundled }}

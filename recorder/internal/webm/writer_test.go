@@ -2,6 +2,7 @@ package webm
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,5 +166,32 @@ func TestWriterReportsAWriteError(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("a failed chunk was renamed into place")
+	}
+}
+
+// A chunk file is never overwritten, finished or still being written.
+func TestCreateNeverOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c-000000.webm")
+	w, err := Create(path, 640, 360, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(path, 640, 360, false); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second create while writing: %v", err)
+	}
+	if err := w.WriteVideo(true, 0, vp8Key(640, 360)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if _, err := Create(path, 640, 360, false); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("create over a finished chunk: %v", err)
+	}
+	after, _ := os.ReadFile(path)
+	if len(before) == 0 || string(before) != string(after) {
+		t.Fatal("the finished chunk changed")
 	}
 }

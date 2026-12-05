@@ -196,6 +196,16 @@ check "recorder: service for metrics" has "$(echo "$OUT" | doc Service -recorder
 check "recorder: one replica, no PDB" lacks "$(echo "$OUT" | doc PodDisruptionBudget -recorder)" 'kind'
 check "recorder: Redis policy admits it" has "$(echo "$OUT" | doc NetworkPolicy -semaphore-chat-redis-ingress)" 'app.kubernetes.io/component: recorder'
 check "recorder: own policy admits nothing by default" has "$(echo "$OUT" | doc NetworkPolicy -recorder-ingress)" 'ingress: \[\]'
+check "recorder: no egress policy unless asked" lacks "$OUT" 'name: t-semaphore-chat-recorder-egress$'
+expect_fail "recorder egress needs LiveKit peers" 'recorderEgress.livekit' \
+  $VALID $REC --set networkPolicy.enabled=true --set networkPolicy.recorderEgress.enabled=true
+expect_ok "recorder egress policy renders" $VALID $REC --set networkPolicy.enabled=true \
+  --set networkPolicy.recorderEgress.enabled=true --set 'networkPolicy.recorderEgress.livekit[0].ipBlock.cidr=203.0.113.0/24'
+egress=$(echo "$OUT" | doc NetworkPolicy -recorder-egress)
+check "recorder egress: DNS" has "$egress" 'k8s-app: kube-dns'
+check "recorder egress: bundled Redis" has "$egress" 'app.kubernetes.io/name: redis'
+check "recorder egress: LiveKit peers" has "$egress" 'cidr: 203.0.113.0/24'
+check "recorder egress: Egress only" lacks "$egress" '- Ingress'
 expect_ok "recorder with an in-cluster LiveKit URL and 2 replicas" $VALID $REC \
   --set recorder.livekitUrl=ws://livekit.lk.svc:7880 --set recorder.replicaCount=2
 check "recorder: livekitUrl used" has "$(echo "$OUT" | doc Deployment -recorder)" 'value: "ws://livekit.lk.svc:7880"'

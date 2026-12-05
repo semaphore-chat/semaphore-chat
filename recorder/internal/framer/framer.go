@@ -23,6 +23,9 @@ type Frame struct {
 // Framer turns one track's RTP packets into frames.
 type Framer struct {
 	sb *samplebuilder.SampleBuilder
+	// Padding-only packets seen so far: later sequence numbers are shifted
+	// down by this many
+	padding uint16
 }
 
 // Packets kept waiting for a missing one, by kind. Video at the bitrates
@@ -46,7 +49,23 @@ func NewAudio(clockRate uint32, maxDelay time.Duration) *Framer {
 }
 
 // Push adds a packet and returns the frames it completes, in order.
+//
+// Padding-only packets (no payload: the SFU's bandwidth probes) are dropped
+// and the sequence numbers after them shifted down to close the gap, since
+// the sample builder would count them as lost and so drop the frame after
+// them. A media packet reordered across a padding packet would be shifted
+// one too far; the SFU sends padding between frames, so that is rare, and
+// it costs at most that frame.
 func (f *Framer) Push(p *rtp.Packet) []Frame {
+	if len(p.Payload) == 0 {
+		f.padding++
+		return nil
+	}
+	if f.padding != 0 {
+		q := *p
+		q.SequenceNumber -= f.padding
+		p = &q
+	}
 	f.sb.Push(p)
 	var out []Frame
 	for s := f.sb.Pop(); s != nil; s = f.sb.Pop() {

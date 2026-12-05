@@ -96,6 +96,10 @@ func DefaultConfig(chunk time.Duration) Config {
 	}
 }
 
+// While a chunk is past its length and no keyframe has come, the request
+// for one is repeated this often (a PLI can be lost or throttled).
+const lengthAskInterval = 2 * time.Second
+
 // The least time between two keyframe requests. While frames are being
 // dropped for want of a keyframe, the request is repeated at this pace (a
 // PLI can be lost too), so a lost packet costs about a round trip of video,
@@ -132,11 +136,12 @@ type Mux struct {
 	sync   clock.Sync // set once every track is anchored, or on the fallback
 	err    error
 
-	cur         Writer
-	chunk       Chunk
-	index       int
-	wantKey     string // why frames are dropped until a keyframe ("" if not)
-	askedLength bool
+	cur     Writer
+	chunk   Chunk
+	index   int
+	wantKey string // why frames are dropped until a keyframe ("" if not)
+	// When the chunk-length keyframe was last asked for (timeline ns, 0 = not yet)
+	lengthAskNs int64
 	lastKeyAsk  time.Time
 	lastVideoNs int64
 	videoStepNs int64
@@ -232,7 +237,9 @@ func (m *Mux) Close() error {
 	if m.sync != "" {
 		m.drain(true)
 	}
-	if m.cur != nil && m.err == nil {
+	// Close the open chunk even after an error, so its file and writer
+	// are released (its Closed hook only runs if it closes cleanly)
+	if m.cur != nil {
 		end := max(m.lastVideoNs+max(m.videoStepNs, int64(time.Second/30)), m.lastAudioNs+int64(20*time.Millisecond))
 		m.closeChunk(end)
 	}
@@ -372,10 +379,13 @@ func (m *Mux) write(k Kind, it item) {
 		m.openChunk(it)
 	case f.Key && (time.Duration(it.ns-m.chunk.StartNs) >= m.cfg.ChunkLength ||
 		f.Width != m.chunk.Width || f.Height != m.chunk.Height):
-		m.closeChunk(it.ns)
+		if m.closeChunk(it.ns); m.err != nil {
+			return // don't start another chunk after a failed one
+		}
 		m.openChunk(it)
-	case !m.askedLength && time.Duration(it.ns-m.chunk.StartNs) >= m.cfg.ChunkLength+m.cfg.KeyframeWait:
-		m.askedLength = true
+	case time.Duration(it.ns-m.chunk.StartNs) >= m.cfg.ChunkLength+m.cfg.KeyframeWait &&
+		(m.lengthAskNs == 0 || time.Duration(it.ns-m.lengthAskNs) >= lengthAskInterval):
+		m.lengthAskNs = it.ns
 		m.askKeyframe("chunk length")
 	}
 	if m.err != nil {
@@ -410,15 +420,15 @@ func (m *Mux) openChunk(it item) {
 		return
 	}
 	m.index++
-	m.cur, m.chunk, m.askedLength = w, c, false
+	m.cur, m.chunk, m.lengthAskNs = w, c, 0
 }
 
 func (m *Mux) closeChunk(endNs int64) {
 	m.chunk.EndNs = endNs
 	err := m.cur.Close()
 	m.cur = nil
-	if err != nil {
-		m.check(err)
+	if err != nil || m.err != nil {
+		m.check(err) // a chunk that failed is not reported
 		return
 	}
 	if m.hooks.Closed != nil {

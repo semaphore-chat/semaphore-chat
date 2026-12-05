@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -123,17 +124,26 @@ func TestSequenceEpochOpenChunkAndEvents(t *testing.T) {
 			t.Fatalf("seq %d: got %d %v", want, n, err)
 		}
 	}
-	// The first epoch wins
-	if e, _ := a.Epoch(ctx, "s1", 1000); e != 1000 {
-		t.Fatalf("epoch %d", e)
+	// The first epoch wins, with its clock
+	if e, clk, _ := a.Epoch(ctx, "s1", 1000, "sr"); e != 1000 || clk != "sr" {
+		t.Fatalf("epoch %d %s", e, clk)
 	}
-	if e, _ := b.Epoch(ctx, "s1", 2000); e != 1000 {
-		t.Fatalf("epoch after a second set %d", e)
+	if e, clk, _ := b.Epoch(ctx, "s1", 2000, "arrival"); e != 1000 || clk != "sr" {
+		t.Fatalf("epoch after a second set %d %s", e, clk)
 	}
-	// An open chunk is handed over once
-	o := OpenChunk{Seq: 3, File: "c-000003.webm", StartSeconds: 90.5, Width: 3440, Height: 1440, HasAudio: true, Sync: "sr"}
+	// An open chunk is handed over once, to the next lease holder
+	if ok, _ := a.Claim(ctx, "s1"); !ok {
+		t.Fatal("claim")
+	}
+	o := OpenChunk{Seq: 3, File: "c-000003.webm", StartSeconds: 90.5, Width: 3440, Height: 1440, HasAudio: true, Sync: "sr", EpochSync: "sr"}
 	if err := a.SetOpenChunk(ctx, "s1", o); err != nil {
 		t.Fatal(err)
+	}
+	if err := a.Release(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := b.Claim(ctx, "s1"); !ok {
+		t.Fatal("claim by b")
 	}
 	got, err := b.TakeOpenChunk(ctx, "s1")
 	if err != nil || got == nil || *got != o {
@@ -143,9 +153,19 @@ func TestSequenceEpochOpenChunkAndEvents(t *testing.T) {
 		t.Fatal("open chunk taken twice")
 	}
 
-	if err := a.Publish(ctx, Event{Type: EventChunk, SessionID: "s1", Seq: 3, File: "c-000003.webm",
-		StartSeconds: 90.5, DurationSeconds: 30.033, Width: 3440, Height: 1440, HasAudio: true, Sync: "sr"}); err != nil {
+	if err := b.Release(ctx, "s1"); err != nil {
 		t.Fatal(err)
+	}
+	if ok, _ := a.Claim(ctx, "s1"); !ok {
+		t.Fatal("claim by a")
+	}
+	if err := a.Publish(ctx, Event{Type: EventChunk, SessionID: "s1", Seq: 3, File: "c-000003.webm",
+		StartSeconds: 90.5, DurationSeconds: 30.033, Width: 3440, Height: 1440, HasAudio: true, Sync: "sr", EpochSync: "sr"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Release(ctx, "s1")
+	if ok, _ := b.Claim(ctx, "s1"); !ok {
+		t.Fatal("claim by b")
 	}
 	if err := b.Publish(ctx, Event{Type: EventEnded, SessionID: "s1", Reason: "stopped"}); err != nil {
 		t.Fatal(err)
@@ -156,7 +176,8 @@ func TestSequenceEpochOpenChunkAndEvents(t *testing.T) {
 	}
 	m := msgs[0].Values
 	if m["type"] != "chunk" || m["seq"] != "3" || m["startSeconds"] != "90.500000" ||
-		m["durationSeconds"] != "30.033000" || m["recorder"] != "rec-a" || m["sync"] != "sr" || m["hasAudio"] != "true" {
+		m["durationSeconds"] != "30.033000" || m["recorder"] != "rec-a" || m["sync"] != "sr" || m["hasAudio"] != "true" ||
+		m["epochSync"] != "sr" {
 		t.Fatalf("chunk event %v", m)
 	}
 	if e := msgs[1].Values; e["type"] != "ended" || e["reason"] != "stopped" || e["recorder"] != "rec-b" {
@@ -227,5 +248,48 @@ func TestMarkEndedBlocksClaims(t *testing.T) {
 	}
 	if v := rdb.Get(ctx, prefix+"lease:s2").Val(); v != "rec-b" {
 		t.Fatalf("lease s2 = %q", v)
+	}
+}
+
+// A recorder that lost its lease writes nothing about the session: it can't
+// overwrite or delete the new owner's open chunk, take it, or report events.
+func TestOnlyTheLeaseHolderWritesSessionState(t *testing.T) {
+	rdb, prefix := redisClient(t)
+	ctx := context.Background()
+	old := New(rdb, prefix, "rec-old", 200*time.Millisecond)
+	cur := New(rdb, prefix, "rec-new", time.Minute)
+	if ok, _ := old.Claim(ctx, "s1"); !ok {
+		t.Fatal("claim")
+	}
+	// old stops renewing; its lease expires and cur takes the session
+	deadline := time.Now().Add(3 * time.Second)
+	for ok := false; !ok; {
+		if time.Now().After(deadline) {
+			t.Fatal("lease never expired")
+		}
+		ok, _ = cur.Claim(ctx, "s1")
+	}
+	mine := OpenChunk{Seq: 7, File: "c-000007.webm", Sync: "sr", EpochSync: "sr"}
+	if err := cur.SetOpenChunk(ctx, "s1", mine); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"set":     old.SetOpenChunk(ctx, "s1", OpenChunk{Seq: 6, File: "c-000006.webm"}),
+		"clear":   old.ClearOpenChunk(ctx, "s1"),
+		"publish": old.Publish(ctx, Event{Type: EventChunk, SessionID: "s1", Seq: 6, File: "c-000006.webm"}),
+	} {
+		if !errors.Is(err, ErrNotOwner) {
+			t.Fatalf("%s by the old owner: %v", name, err)
+		}
+	}
+	if _, err := old.TakeOpenChunk(ctx, "s1"); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("take by the old owner: %v", err)
+	}
+	if n := rdb.XLen(ctx, prefix+"events").Val(); n != 0 {
+		t.Fatalf("%d events from the old owner", n)
+	}
+	got, err := cur.TakeOpenChunk(ctx, "s1")
+	if err != nil || got == nil || *got != mine {
+		t.Fatalf("new owner's open chunk: %+v %v", got, err)
 	}
 }

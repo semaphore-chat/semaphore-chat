@@ -436,6 +436,25 @@ networkPolicy:
   # Peers allowed to reach the replay recorder's metrics (port 8090),
   # e.g. Prometheus. Nothing else calls it.
   extraRecorderFrom: []
+  # Egress for the replay recorder (opt-in: the chart's other policies are
+  # ingress-only). It then reaches only DNS, the bundled Redis, and the
+  # peers below. LiveKit media goes to the SFU's advertised addresses and
+  # UDP/TCP port range, which the chart can't know: list them in livekit
+  # (e.g. an ipBlock per SFU node, or a namespace/pod selector for an
+  # in-cluster LiveKit), with no ports to allow signalling and media.
+  recorderEgress:
+    enabled: false
+    dns:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    livekit: []
+    # More egress rules (full NetworkPolicyEgressRule schema), e.g. an
+    # external Redis
+    extraEgress: []
 
 # ============================================
 # Metrics (Prometheus)

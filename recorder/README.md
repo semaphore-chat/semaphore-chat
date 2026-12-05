@@ -7,9 +7,9 @@ It is a small Go service, `cmd/recorder`. It takes its work from Redis, so any n
 ## How a recording is made
 
 - **One clock.** Each track's RTP time is mapped to the sender's clock through its **first** RTCP sender report. Later reports are only measured, as drift: video and audio stay on the mapping receivers lip-sync by, so the recording's A/V matches what viewers saw. Media that arrives before a track's first report waits for it. If a track's first report hasn't come within 15 s, every track is mapped by arrival time instead. The chunk events carry `sync=arrival` in that case.
-- **Frames.** Packets are reordered (NACK retransmissions get up to 1 s for video and 300 ms for audio). A frame that can't be completed is dropped, and so is every video frame after it until the next keyframe. A VP8 frame shorter than its own first-partition size (truncated, as can happen at a simulcast layer switch) counts as lost. After a loss, the recorder sends a PLI at once and repeats it every 500 ms until a keyframe arrives.
-- **Chunks.** A chunk starts on a keyframe. It rolls over on the first keyframe after the chunk length. If none comes within 2 s of that, the recorder sends a PLI. A chunk also rolls over at once on a keyframe of another size (a layer switch). Chunks don't overlap: each chunk's duration is the next chunk's start minus its own. So the chunks join with a plain ffconcat that uses `duration` lines, with no gap and no repeat.
-- **Files.** `<dir>/c-<seq>.webm`, written as `.part` and renamed when the chunk closes. Video is track 1 (VP8). Audio, when the share has it, is track 2 (Opus, 48 kHz stereo header).
+- **Frames.** Packets are reordered (NACK retransmissions get up to 1 s for video and 300 ms for audio). Padding-only packets (the SFU's bandwidth probes) are dropped and don't count as loss. A frame that can't be completed is dropped, and so is every video frame after it until the next keyframe. A VP8 frame shorter than its own first-partition size (truncated, as can happen at a simulcast layer switch) counts as lost. After a loss, the recorder sends a PLI at once and repeats it every 500 ms until a keyframe arrives.
+- **Chunks.** A chunk starts on a keyframe. It rolls over on the first keyframe after the chunk length. If none comes within 2 s of that, the recorder sends a PLI, and repeats it every 2 s while the chunk is overdue. A chunk also rolls over at once on a keyframe of another size (a layer switch). Chunks don't overlap: each chunk's duration is the next chunk's start minus its own. So the chunks join with a plain ffconcat that uses `duration` lines, with no gap and no repeat.
+- **Files.** `<dir>/c-<seq>.webm`, written as `.part` and renamed when the chunk closes. A chunk never overwrites a file: if a sequence number's file exists, that number is skipped. A chunk that fails to write is removed and not reported. Video is track 1 (VP8). Audio, when the share has it, is track 2 (Opus, 48 kHz stereo header).
 
 ## Redis contract
 
@@ -19,11 +19,13 @@ All keys start with `replay:rec:` (`RECORDER_KEY_PREFIX`).
 |---|---|---|
 | `want` (hash) | backend | session id → spec JSON (below). Set an entry to start a recording; delete it to stop one. |
 | `changed` (pub/sub) | backend | Publish after changing `want`, so recorders act at once instead of at their next poll (every 2 s). |
-| `lease:<session>` | recorder | Id of the recorder holding the session (10 s, renewed every 3 s). The value `ended` means the share ended on its own; nobody claims it again until it expires (1 h). |
+| `lease:<session>` | recorder | Id of the recorder holding the session (10 s, renewed every 2 s). A recorder that can't renew stops recording 4 s after its last renewal, before the lease can expire and another recorder take it. The value `ended` means the share ended on its own; nobody claims it again until it expires (1 h). |
 | `seq:<session>` | recorder | Chunk sequence counter, continued by whichever recorder holds the session. |
-| `epoch:<session>` | recorder | The session's timeline zero (Unix ns, the first chunk's start). |
+| `epoch:<session>` | recorder | `<unix ns> <sync>`: the session's timeline zero (the first chunk's start) and the clock it is on. |
 | `open:<session>` | recorder | The chunk being written. After a crash, the next owner renames its `.part` and reports it with `recovered=true` and no duration (read it from the file). |
 | `events` (stream) | recorder | What happened (below), capped at about 10000 entries. |
+
+A recorder writes `open:<session>` and events only while it holds the session's lease, which is checked in the same Redis script. So a recorder that lost its lease can't touch the new owner's state or report a chunk that overlaps the new owner's. It drops its last chunk instead.
 | `node:<recorder>` | recorder | Heartbeat `{active, capacity}`, 15 s TTL. |
 
 Spec:
@@ -38,7 +40,7 @@ Events (stream fields, all strings):
 | `type` | Fields | Meaning |
 |---|---|---|
 | `started` | | The first chunk opened. |
-| `chunk` | `seq`, `file` (in `dir`), `startSeconds` (from the epoch), `durationSeconds` (absent if recovered), `width`, `height`, `hasAudio`, `sync` (`sr` or `arrival`), `recovered` | A chunk is complete. |
+| `chunk` | `seq`, `file` (in `dir`), `startSeconds` (from the epoch), `durationSeconds` (absent if recovered), `width`, `height`, `hasAudio`, `sync` (`sr` or `arrival`), `epochSync`, `recovered` | A chunk is complete. If `sync` differs from `epochSync` (another recorder took over and had to use the other clock), `startSeconds` is off by the difference between the sender's clock and the recorder's: treat the chunk as the start of a new segment, not a continuation. |
 | `ended` | `reason`: `stopped` (removed from `want`), `unpublished`, `left` | The recording is over. On `unpublished` or `left`, remove the session from `want`. |
 | `failed` | `error` | The recording couldn't run (e.g. the track isn't in the room). It is retried every 10 s while it stays in `want`. |
 
@@ -57,7 +59,7 @@ Every event also carries `sessionId` and `recorder`. When a recorder shuts down 
 | `RECORDER_REPORT_WAIT_SECONDS` | 15 | How long to wait for a first sender report before mapping by arrival time. |
 | `LOG_LEVEL` | info | JSON logs on stdout. |
 
-In the Helm chart it is `recorder.enabled` (off by default; it needs `replayStorage.enabled`). In Docker Compose it is the `passthrough` profile: `docker compose --profile passthrough up -d --build recorder`.
+In the Helm chart it is `recorder.enabled` (off by default; it needs `replayStorage.enabled`). With `networkPolicy.enabled`, the recorder accepts no ingress except a metrics scraper (`networkPolicy.extraRecorderFrom`). Its egress can be limited with `networkPolicy.recorderEgress` (opt-in) to DNS, Redis, and the LiveKit peers you list. In Docker Compose it is the `passthrough` profile: `docker compose --profile passthrough up -d --build recorder`.
 
 ## Development (Docker only)
 

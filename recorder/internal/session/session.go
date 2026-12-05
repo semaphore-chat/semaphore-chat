@@ -24,7 +24,6 @@ import (
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/framer"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/mux"
-	"github.com/semaphore-chat/semaphore-chat/recorder/internal/webm"
 )
 
 // Why a recording stopped. Cancel the context with one of the first three
@@ -56,7 +55,7 @@ type Config struct {
 // Store is the part of control.Control a recording uses.
 type Store interface {
 	NextSeq(ctx context.Context, session string) (int, error)
-	Epoch(ctx context.Context, session string, candidate int64) (int64, error)
+	Epoch(ctx context.Context, session string, candidate int64, sync string) (int64, string, error)
 	SetOpenChunk(ctx context.Context, session string, o control.OpenChunk) error
 	ClearOpenChunk(ctx context.Context, session string) error
 	TakeOpenChunk(ctx context.Context, session string) (*control.OpenChunk, error)
@@ -89,12 +88,6 @@ type reportEvent struct {
 
 type endEvent struct{ err error }
 
-type openChunk struct {
-	seq  int
-	file string
-	w    *webm.Writer
-}
-
 // Run records spec until ctx is cancelled or the share ends. It returns
 // the reason (one of the Err values, or another error for a failure).
 func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error {
@@ -103,12 +96,8 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return err
 	}
-	// Redis calls get their own deadline, not ctx: the last chunk is still
-	// reported while the recording is being cancelled
-	rctx := func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	}
-	if err := recoverChunk(rctx, store, spec, dir, log); err != nil {
+	sink := newChunkSink(store, spec, dir, log)
+	if err := sink.recover(); err != nil {
 		log.Warn("could not recover the previous owner's chunk", "err", err)
 	}
 
@@ -205,10 +194,6 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 	var (
 		rp        *lksdk.RemoteParticipant
 		videoSSRC webrtc.SSRC
-		chunks    = map[int]openChunk{}
-		epoch     int64
-		haveEpoch bool
-		started   bool
 		subAt     = map[mux.Kind]time.Time{}
 	)
 	m := mux.New(mux.Config{
@@ -218,61 +203,8 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 		StaleTrack:   time.Second,
 		MaxQueue:     3 * time.Second,
 	}, mux.Hooks{
-		Open: func(c mux.Chunk) (mux.Writer, error) {
-			ctx, cancel := rctx()
-			defer cancel()
-			if !haveEpoch {
-				e, err := store.Epoch(ctx, spec.SessionID, c.StartNs)
-				if err != nil {
-					return nil, err
-				}
-				epoch, haveEpoch = e, true
-			}
-			seq, err := store.NextSeq(ctx, spec.SessionID)
-			if err != nil {
-				return nil, err
-			}
-			file := ChunkFile(seq)
-			w, err := webm.Create(filepath.Join(dir, file), c.Width, c.Height, c.HasAudio)
-			if err != nil {
-				return nil, err
-			}
-			chunks[c.Index] = openChunk{seq: seq, file: file, w: w}
-			if err := store.SetOpenChunk(ctx, spec.SessionID, control.OpenChunk{
-				Seq: seq, File: file, StartSeconds: seconds(c.StartNs - epoch),
-				Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync),
-			}); err != nil {
-				log.Warn("could not record the open chunk", "err", err)
-			}
-			if !started {
-				started = true
-				if c.Sync == "arrival" {
-					metrics.ArrivalSync.Inc()
-					log.Warn("no sender report for every track: mapping by arrival time")
-				}
-				_ = store.Publish(ctx, control.Event{Type: control.EventStarted, SessionID: spec.SessionID})
-			}
-			log.Debug("chunk open", "seq", seq, "w", c.Width, "h", c.Height, "audio", c.HasAudio)
-			return w, nil
-		},
-		Closed: func(c mux.Chunk) {
-			ctx, cancel := rctx()
-			defer cancel()
-			oc := chunks[c.Index]
-			delete(chunks, c.Index)
-			metrics.Chunks.Inc()
-			metrics.DroppedFrames.Add(float64(c.DroppedFrames))
-			if err := store.Publish(ctx, control.Event{
-				Type: control.EventChunk, SessionID: spec.SessionID, Seq: oc.seq, File: oc.file,
-				StartSeconds: seconds(c.StartNs - epoch), DurationSeconds: seconds(c.EndNs - c.StartNs),
-				Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync),
-			}); err != nil {
-				log.Error("could not report a chunk", "seq", oc.seq, "err", err)
-			}
-			_ = store.ClearOpenChunk(ctx, spec.SessionID)
-			log.Info("chunk", "seq", oc.seq, "seconds", seconds(c.EndNs-c.StartNs), "frames", c.Frames,
-				"audio_packets", c.AudioPackets, "dropped", c.DroppedFrames)
-		},
+		Open:   sink.open,
+		Closed: sink.closed,
 		Keyframe: func(reason string) {
 			if rp != nil && videoSSRC != 0 {
 				rp.WritePLI(videoSSRC)
@@ -339,19 +271,17 @@ loop:
 				break loop
 			}
 		}
-		if err := m.Err(); err != nil {
-			metrics.WriteErrors.Inc()
-			stop = err
-			break
+		if m.Err() != nil {
+			break // returned by Close below
 		}
 	}
 	stopInner()
 	room.Disconnect()
-	if err := m.Close(); err != nil {
+	err = m.Close() // closes the open chunk, also after an error
+	sink.abandon()  // and removes the chunks that failed
+	if err != nil {
+		metrics.WriteErrors.Inc()
 		return err
-	}
-	for _, oc := range chunks { // a chunk whose close failed: its .part stays
-		log.Warn("chunk left unfinished", "file", oc.file)
 	}
 	return stop
 }
@@ -375,31 +305,6 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 			send(frameEvent{kind: kind, frame: fr, at: now})
 		}
 	}
-}
-
-// recoverChunk finishes a chunk an earlier owner left open (it crashed):
-// the .part file is renamed and reported without a duration, which the
-// backend reads from the file.
-func recoverChunk(rctx func() (context.Context, context.CancelFunc), store Store, spec control.Spec, dir string, log *slog.Logger) error {
-	ctx, cancel := rctx()
-	defer cancel()
-	o, err := store.TakeOpenChunk(ctx, spec.SessionID)
-	if err != nil || o == nil {
-		return err
-	}
-	path := filepath.Join(dir, o.File)
-	if err := os.Rename(path+webm.PartSuffix, path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	log.Info("recovered an unfinished chunk", "file", o.File)
-	return store.Publish(ctx, control.Event{
-		Type: control.EventChunk, SessionID: spec.SessionID, Seq: o.Seq, File: o.File,
-		StartSeconds: o.StartSeconds, Width: o.Width, Height: o.Height, HasAudio: o.HasAudio,
-		Sync: o.Sync, Recovered: true,
-	})
 }
 
 func seconds(ns int64) float64 { return float64(ns) / 1e9 }

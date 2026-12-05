@@ -7,9 +7,15 @@
 //	                    want, so recorders don't wait for their next poll.
 //	lease:<session>     the recorder id holding the session (PX lease, renewed).
 //	seq:<session>       INCR counter: chunk sequence numbers across owners.
-//	epoch:<session>     the session's timeline zero (Unix ns), set once.
+//	epoch:<session>     the session's timeline zero, "<unix ns> <sync>", set once.
 //	open:<session>      JSON of the chunk being written (to recover it after a crash).
 //	events              stream of Event (XADD), read by the backend.
+//
+// Everything a recorder writes about a session (open chunk, events) is
+// written only while it holds the session's lease, checked in the same
+// script, so a recorder that lost its lease can't overwrite or delete the
+// new owner's state or report a chunk that overlaps the new owner's.
+//
 //	node:<recorder>     heartbeat JSON {active, capacity}, with a TTL.
 package control
 
@@ -19,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -70,7 +77,12 @@ type Event struct {
 	Width, Height   int
 	HasAudio        bool
 	Sync            string // "sr" or "arrival"
-	Recovered       bool
+	// The clock the session's epoch was taken on. When it differs from Sync
+	// (another recorder took over and mapped by the other clock), this
+	// chunk's StartSeconds is off by the sender's clock offset from the
+	// recorder's: treat it as a discontinuity.
+	EpochSync string
+	Recovered bool
 	// ended / failed
 	Reason string
 	Error  string
@@ -90,6 +102,7 @@ func (e Event) values() map[string]any {
 		v["height"] = e.Height
 		v["hasAudio"] = strconv.FormatBool(e.HasAudio)
 		v["sync"] = e.Sync
+		v["epochSync"] = e.EpochSync
 		v["recovered"] = strconv.FormatBool(e.Recovered)
 	case EventEnded:
 		v["reason"] = e.Reason
@@ -109,6 +122,7 @@ type OpenChunk struct {
 	Height       int     `json:"height"`
 	HasAudio     bool    `json:"hasAudio"`
 	Sync         string  `json:"sync"`
+	EpochSync    string  `json:"epochSync"`
 }
 
 // Control talks to Redis for one recorder.
@@ -251,36 +265,88 @@ func (c *Control) NextSeq(ctx context.Context, session string) (int, error) {
 	return int(n - 1), err
 }
 
-// Epoch returns the session's timeline zero, setting it to candidate (Unix
-// ns) if it isn't set yet.
-func (c *Control) Epoch(ctx context.Context, session string, candidate int64) (int64, error) {
+// Epoch returns the session's timeline zero (Unix ns) and the clock it was
+// taken on ("sr" or "arrival"), setting them to the candidates if they
+// aren't set yet.
+func (c *Control) Epoch(ctx context.Context, session string, candidate int64, sync string) (int64, string, error) {
 	k := c.key("epoch", session)
-	if err := c.rdb.SetNX(ctx, k, candidate, 0).Err(); err != nil {
-		return 0, err
+	if err := c.rdb.SetNX(ctx, k, fmt.Sprintf("%d %s", candidate, sync), 0).Err(); err != nil {
+		return 0, "", err
 	}
-	return c.rdb.Get(ctx, k).Int64()
+	v, err := c.rdb.Get(ctx, k).Result()
+	if err != nil {
+		return 0, "", err
+	}
+	ns, clk, _ := strings.Cut(v, " ")
+	n, err := strconv.ParseInt(ns, 10, 64)
+	if err != nil {
+		return 0, "", fmt.Errorf("epoch %q: %w", v, err)
+	}
+	return n, clk, nil
 }
 
-// SetOpenChunk records the chunk being written.
+// ErrNotOwner means the recorder no longer holds the session's lease, so
+// nothing was written.
+var ErrNotOwner = errors.New("not the lease holder")
+
+var setIfOwnerScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("SET", KEYS[2], ARGV[2])
+return 1`)
+
+var delIfOwnerScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("DEL", KEYS[2])
+return 1`)
+
+var takeIfOwnerScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return {0} end
+local v = redis.call("GET", KEYS[2])
+redis.call("DEL", KEYS[2])
+if v then return {1, v} end
+return {1}`)
+
+var publishIfOwnerScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("XADD", KEYS[2], "MAXLEN", "~", ARGV[2], "*", unpack(ARGV, 3))
+return 1`)
+
+func (c *Control) ownerScript(ctx context.Context, s *redis.Script, session string, keys []string, args ...any) error {
+	n, err := s.Run(ctx, c.rdb, append([]string{c.key("lease", session)}, keys...), append([]any{c.id}, args...)...).Int()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrNotOwner
+	}
+	return nil
+}
+
+// SetOpenChunk records the chunk being written (ErrNotOwner without the lease).
 func (c *Control) SetOpenChunk(ctx context.Context, session string, o OpenChunk) error {
 	b, _ := json.Marshal(o)
-	return c.rdb.Set(ctx, c.key("open", session), b, 0).Err()
+	return c.ownerScript(ctx, setIfOwnerScript, session, []string{c.key("open", session)}, string(b))
 }
 
-// ClearOpenChunk forgets the chunk being written.
+// ClearOpenChunk forgets the chunk being written (ErrNotOwner without the lease).
 func (c *Control) ClearOpenChunk(ctx context.Context, session string) error {
-	return c.rdb.Del(ctx, c.key("open", session)).Err()
+	return c.ownerScript(ctx, delIfOwnerScript, session, []string{c.key("open", session)})
 }
 
-// TakeOpenChunk returns and forgets a chunk left open by an earlier owner.
+// TakeOpenChunk returns and forgets a chunk left open by an earlier owner
+// (ErrNotOwner without the lease).
 func (c *Control) TakeOpenChunk(ctx context.Context, session string) (*OpenChunk, error) {
-	b, err := c.rdb.GetDel(ctx, c.key("open", session)).Bytes()
-	if errors.Is(err, redis.Nil) {
-		return nil, nil
-	}
+	res, err := takeIfOwnerScript.Run(ctx, c.rdb, []string{c.key("lease", session), c.key("open", session)}, c.id).Slice()
 	if err != nil {
 		return nil, err
 	}
+	if len(res) == 0 || res[0] != int64(1) {
+		return nil, ErrNotOwner
+	}
+	if len(res) < 2 {
+		return nil, nil
+	}
+	b := []byte(fmt.Sprint(res[1]))
 	var o OpenChunk
 	if err := json.Unmarshal(b, &o); err != nil {
 		return nil, err
@@ -294,15 +360,15 @@ func (c *Control) Forget(ctx context.Context, session string) error {
 	return c.rdb.Del(ctx, c.key("seq", session), c.key("epoch", session), c.key("open", session)).Err()
 }
 
-// Publish appends an event to the events stream.
+// Publish appends an event to the events stream, only while holding the
+// session's lease (ErrNotOwner otherwise).
 func (c *Control) Publish(ctx context.Context, e Event) error {
 	e.Recorder = c.id
-	return c.rdb.XAdd(ctx, &redis.XAddArgs{
-		Stream: c.key("events"),
-		MaxLen: c.maxEvents,
-		Approx: true,
-		Values: e.values(),
-	}).Err()
+	args := []any{c.maxEvents}
+	for k, v := range e.values() {
+		args = append(args, k, fmt.Sprint(v))
+	}
+	return c.ownerScript(ctx, publishIfOwnerScript, e.SessionID, []string{c.key("events")}, args...)
 }
 
 // Heartbeat advertises this recorder and its free capacity for ttl.

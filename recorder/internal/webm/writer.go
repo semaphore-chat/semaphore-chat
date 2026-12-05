@@ -88,7 +88,12 @@ func OpusHead() []byte {
 // Create starts a chunk at path (written to path+PartSuffix) with a VP8
 // track of the given size and, if audio, an Opus track.
 func Create(path string, width, height int, audio bool) (*Writer, error) {
-	f, err := os.Create(path + PartSuffix)
+	// Never overwrite a chunk, finished or not (an error wrapping
+	// os.ErrExist if one is there)
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fmt.Errorf("creating %s: %w", path, os.ErrExist)
+	}
+	f, err := os.OpenFile(path+PartSuffix, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o664)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +165,9 @@ func (w *Writer) Close() error {
 	}
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", w.path, err)
+	}
+	if _, err := os.Lstat(w.path); err == nil {
+		return fmt.Errorf("finishing %s: %w", w.path, os.ErrExist)
 	}
 	return os.Rename(w.path+PartSuffix, w.path)
 }
