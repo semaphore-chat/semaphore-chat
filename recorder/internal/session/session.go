@@ -239,6 +239,7 @@ loop:
 			}
 		case now := <-tick.C:
 			m.Tick(now)
+			sink.retry(now)
 		case e := <-events:
 			switch e := e.(type) {
 			case trackEvent:
@@ -279,6 +280,7 @@ loop:
 	room.Disconnect()
 	err = m.Close() // closes the open chunk, also after an error
 	sink.abandon()  // and removes the chunks that failed
+	sink.flush()    // a last try for chunks not reported yet
 	if err != nil {
 		metrics.WriteErrors.Inc()
 		return err

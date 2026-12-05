@@ -23,6 +23,8 @@ type fakeStore struct {
 	open      *control.OpenChunk
 	events    []control.Event
 	clearOpen int
+	failNext  int   // the next Publish calls failing with a Redis error
+	setSeqs   []int // seq of every SetOpenChunk
 }
 
 func newStore() *fakeStore { return &fakeStore{owner: true} }
@@ -41,6 +43,7 @@ func (s *fakeStore) SetOpenChunk(_ context.Context, _ string, o control.OpenChun
 		return control.ErrNotOwner
 	}
 	s.open = &o
+	s.setSeqs = append(s.setSeqs, o.Seq)
 	return nil
 }
 
@@ -62,6 +65,10 @@ func (s *fakeStore) TakeOpenChunk(context.Context, string) (*control.OpenChunk, 
 func (s *fakeStore) Publish(_ context.Context, e control.Event) error {
 	if !s.owner {
 		return control.ErrNotOwner
+	}
+	if s.failNext > 0 {
+		s.failNext--
+		return errors.New("i/o timeout")
 	}
 	s.events = append(s.events, e)
 	return nil
@@ -276,6 +283,85 @@ func TestRecoverOnlyAcceptsChunkNames(t *testing.T) {
 		t.Fatal("not renamed")
 	}
 	if len(st.events) != 1 || !st.events[0].Recovered || st.events[0].DurationSeconds != 0 {
+		t.Fatalf("events %+v", st.events)
+	}
+}
+
+// A chunk whose report fails with a Redis error stays pending and is
+// reported later, in order; meanwhile open:<session> keeps its record.
+func TestUnreportedChunkIsRetriedInOrder(t *testing.T) {
+	dir := t.TempDir()
+	st := newStore()
+	sink := newChunkSink(st, testSpec(), dir, quiet())
+	opens := 0
+	err := record(sink, 75, func(inner mux.Writer) mux.Writer {
+		if opens++; opens == 1 {
+			st.failNext = 1 // chunk 0's report fails
+		}
+		return inner
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int
+	for _, e := range st.events[1:] {
+		seqs = append(seqs, e.Seq)
+	}
+	if len(seqs) != 3 || seqs[0] != 0 || seqs[1] != 1 || seqs[2] != 2 {
+		t.Fatalf("reported %v", seqs)
+	}
+	// Chunk 1 opened while chunk 0 was pending: its record didn't replace
+	// chunk 0's; chunk 2 opened after both were reported
+	if len(st.setSeqs) != 2 || st.setSeqs[0] != 0 || st.setSeqs[1] != 2 || st.open != nil {
+		t.Fatalf("open records %v, left %+v", st.setSeqs, st.open)
+	}
+	if len(sink.pending) != 0 {
+		t.Fatalf("%d still pending", len(sink.pending))
+	}
+}
+
+// Without another chunk close, the session's ticks retry the report.
+func TestPendingChunkIsRetriedOnTicks(t *testing.T) {
+	st := newStore()
+	sink := newChunkSink(st, testSpec(), t.TempDir(), quiet())
+	opens := 0
+	if err := record(sink, 20, func(inner mux.Writer) mux.Writer {
+		if opens++; opens == 1 {
+			st.failNext = 3 // the report and the last try at the end fail
+		}
+		return inner
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.pending) != 1 || st.open == nil || st.open.Seq != 0 {
+		t.Fatalf("pending %d, open %+v", len(sink.pending), st.open)
+	}
+	now := time.Now()
+	sink.retry(now) // too soon after the last try
+	if len(sink.pending) != 1 {
+		t.Fatal("retried before the interval")
+	}
+	for i := 1; len(sink.pending) > 0 && i < 5; i++ {
+		sink.retry(now.Add(time.Duration(i) * retryInterval))
+	}
+	if len(sink.pending) != 0 || len(st.events) != 2 || st.events[1].Seq != 0 || st.open != nil {
+		t.Fatalf("pending %d, events %+v, open %+v", len(sink.pending), st.events, st.open)
+	}
+}
+
+// A chunk finished but never reported (its recorder stopped while the
+// report was pending) is recovered from open:<session>.
+func TestRecoverAFinishedUnreportedChunk(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ChunkFile(2)), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newStore()
+	st.open = &control.OpenChunk{Seq: 2, File: ChunkFile(2), Sync: "sr", EpochSync: "sr"}
+	if err := newChunkSink(st, testSpec(), dir, quiet()).recover(); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.events) != 1 || st.events[0].Seq != 2 || !st.events[0].Recovered {
 		t.Fatalf("events %+v", st.events)
 	}
 }

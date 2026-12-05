@@ -23,9 +23,16 @@ type Frame struct {
 // Framer turns one track's RTP packets into frames.
 type Framer struct {
 	sb *samplebuilder.SampleBuilder
-	// Padding-only packets seen so far: later sequence numbers are shifted
-	// down by this many
-	padding uint16
+	// The window (in packets) padding positions are kept for: as far back
+	// as the sample builder waits for a packet
+	window int64
+
+	seqStarted bool
+	highest    int64 // the highest unwrapped sequence number seen
+	// Unwrapped sequence numbers of padding-only packets within the window,
+	// ascending, and how many older ones were let go
+	padding    []int64
+	oldPadding int64
 }
 
 // Packets kept waiting for a missing one, by kind. Video at the bitrates
@@ -38,32 +45,72 @@ const (
 // NewVideo returns a framer for VP8 that waits up to maxDelay (of RTP time)
 // for a missing packet, e.g. a NACK retransmission.
 func NewVideo(clockRate uint32, maxDelay time.Duration) *Framer {
-	return &Framer{sb: samplebuilder.New(videoMaxLatePackets, &codecs.VP8Packet{}, clockRate,
+	return &Framer{window: videoMaxLatePackets, sb: samplebuilder.New(videoMaxLatePackets, &codecs.VP8Packet{}, clockRate,
 		samplebuilder.WithMaxTimeDelay(maxDelay))}
 }
 
 // NewAudio returns a framer for Opus (one packet per frame).
 func NewAudio(clockRate uint32, maxDelay time.Duration) *Framer {
-	return &Framer{sb: samplebuilder.New(audioMaxLatePackets, &codecs.OpusPacket{}, clockRate,
+	return &Framer{window: audioMaxLatePackets, sb: samplebuilder.New(audioMaxLatePackets, &codecs.OpusPacket{}, clockRate,
 		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
+// unwrap extends a sequence number to 64 bits around the highest seen.
+func (f *Framer) unwrap(seq uint16) int64 {
+	if !f.seqStarted {
+		f.seqStarted, f.highest = true, int64(seq)
+		return f.highest
+	}
+	ext := f.highest + int64(int16(seq-uint16(f.highest)))
+	f.highest = max(f.highest, ext)
+	return ext
+}
+
+// paddingBefore counts the padding packets older than ext.
+func (f *Framer) paddingBefore(ext int64) int64 {
+	n := f.oldPadding
+	for _, p := range f.padding {
+		if p >= ext {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // Push adds a packet and returns the frames it completes, in order.
 //
 // Padding-only packets (no payload: the SFU's bandwidth probes) are dropped
-// and the sequence numbers after them shifted down to close the gap, since
-// the sample builder would count them as lost and so drop the frame after
-// them. A media packet reordered across a padding packet would be shifted
-// one too far; the SFU sends padding between frames, so that is rare, and
-// it costs at most that frame.
+// and each media packet's sequence number is shifted down by the number of
+// padding packets older than it, closing the gaps: the sample builder would
+// count padding as lost and drop the frame after it. The shift depends on
+// the packet's own position, so a retransmission of a packet sent before a
+// padding burst lands in its own slot. (A padding packet that arrives after
+// newer media packets were already shifted leaves those one slot off; the
+// SFU sends padding in order between frames, so that is rare.)
 func (f *Framer) Push(p *rtp.Packet) []Frame {
+	ext := f.unwrap(p.SequenceNumber)
 	if len(p.Payload) == 0 {
-		f.padding++
+		k := len(f.padding)
+		for k > 0 && f.padding[k-1] >= ext {
+			k--
+		}
+		if k == len(f.padding) || f.padding[k] != ext { // not a duplicate
+			f.padding = append(f.padding, 0)
+			copy(f.padding[k+1:], f.padding[k:])
+			f.padding[k] = ext
+		}
+		// Let go of positions older than the window: every packet that
+		// still matters is newer than them
+		for len(f.padding) > 0 && f.padding[0] < f.highest-f.window {
+			f.padding = f.padding[1:]
+			f.oldPadding++
+		}
 		return nil
 	}
-	if f.padding != 0 {
+	if shift := f.paddingBefore(ext); shift != 0 {
 		q := *p
-		q.SequenceNumber -= f.padding
+		q.SequenceNumber = uint16(ext - shift)
 		p = &q
 	}
 	f.sb.Push(p)

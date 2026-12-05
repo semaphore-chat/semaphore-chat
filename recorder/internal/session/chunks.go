@@ -23,6 +23,16 @@ type openChunk struct {
 	file string
 }
 
+type pendingChunk struct {
+	event         control.Event
+	frames        int
+	audioPackets  int
+	droppedFrames int
+}
+
+// How often reporting pending chunks is retried between chunk closes.
+const retryInterval = 2 * time.Second
+
 // chunkSink turns the mux's chunks into files and events: it is the mux's
 // Open and Closed hooks, plus the clean-up of chunks that failed.
 type chunkSink struct {
@@ -31,7 +41,15 @@ type chunkSink struct {
 	dir   string
 	log   *slog.Logger
 
-	chunks    map[int]openChunk
+	chunks map[int]openChunk
+	// The open chunk's record, for open:<session>
+	current *control.OpenChunk
+	// Finished chunks not yet reported (a Redis error), oldest first. They
+	// are retried in order; while any is pending, open:<session> keeps the
+	// oldest one's record, so a crash still leaves it to be recovered.
+	pending   []pendingChunk
+	lastRetry time.Time
+
 	epoch     int64
 	epochSync string
 	haveEpoch bool
@@ -87,8 +105,12 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 		s.log.Warn("chunk file exists, skipping its number", "file", file)
 	}
 	s.chunks[c.Index] = openChunk{seq: seq, file: file}
-	if err := s.store.SetOpenChunk(ctx, s.spec.SessionID, s.openRecord(c, seq, file)); err != nil {
-		s.log.Warn("could not record the open chunk", "err", err)
+	rec := s.openRecord(c, seq, file)
+	s.current = &rec
+	if len(s.pending) == 0 {
+		if err := s.store.SetOpenChunk(ctx, s.spec.SessionID, rec); err != nil {
+			s.log.Warn("could not record the open chunk", "err", err)
+		}
 	}
 	if !s.started {
 		s.started = true
@@ -112,34 +134,70 @@ func (s *chunkSink) openRecord(c mux.Chunk, seq int, file string) control.OpenCh
 }
 
 func (s *chunkSink) closed(c mux.Chunk) {
-	ctx, cancel := rctx()
-	defer cancel()
 	oc := s.chunks[c.Index]
 	delete(s.chunks, c.Index)
-	err := s.store.Publish(ctx, control.Event{
-		Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: oc.seq, File: oc.file,
-		StartSeconds: seconds(c.StartNs - s.epoch), DurationSeconds: seconds(c.EndNs - c.StartNs),
-		Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync), EpochSync: s.epochSync,
+	s.current = nil
+	s.pending = append(s.pending, pendingChunk{
+		event: control.Event{
+			Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: oc.seq, File: oc.file,
+			StartSeconds: seconds(c.StartNs - s.epoch), DurationSeconds: seconds(c.EndNs - c.StartNs),
+			Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync), EpochSync: s.epochSync,
+		},
+		frames: c.Frames, audioPackets: c.AudioPackets, droppedFrames: c.DroppedFrames,
 	})
-	switch {
-	case errors.Is(err, control.ErrNotOwner):
-		// Another recorder owns the session now and records this stretch
-		// itself: an unreported chunk would only be clutter
-		s.log.Warn("lease lost: dropping the last chunk", "file", oc.file)
-		_ = os.Remove(filepath.Join(s.dir, oc.file))
-		return
-	case err != nil:
-		// Left on disk and in open:<session>: the next owner reports it
-		s.log.Error("could not report a chunk", "seq", oc.seq, "err", err)
+	s.flush()
+}
+
+// retry reports pending chunks again, at most every retryInterval (the
+// session calls it on its ticks).
+func (s *chunkSink) retry(now time.Time) {
+	if len(s.pending) > 0 && now.Sub(s.lastRetry) >= retryInterval {
+		s.flush()
+	}
+}
+
+// flush reports the pending chunks in order. It stops at a Redis error
+// (they stay pending) and drops them all if the lease is lost. Once none is
+// pending, open:<session> holds the open chunk again (or nothing).
+func (s *chunkSink) flush() {
+	if len(s.pending) == 0 {
 		return
 	}
-	metrics.Chunks.Inc()
-	metrics.DroppedFrames.Add(float64(c.DroppedFrames))
-	if err := s.store.ClearOpenChunk(ctx, s.spec.SessionID); err != nil {
-		s.log.Warn("could not clear the open chunk", "err", err)
+	s.lastRetry = time.Now()
+	ctx, cancel := rctx()
+	defer cancel()
+	for len(s.pending) > 0 {
+		pc := s.pending[0]
+		err := s.store.Publish(ctx, pc.event)
+		if errors.Is(err, control.ErrNotOwner) {
+			// Another recorder owns the session now and records from where
+			// it took over; these chunks can't be reported any more
+			for _, p := range s.pending {
+				s.log.Warn("lease lost: dropping an unreported chunk", "file", p.event.File)
+				_ = os.Remove(filepath.Join(s.dir, p.event.File))
+			}
+			s.pending = nil
+			return
+		}
+		if err != nil {
+			s.log.Error("could not report a chunk, will retry", "seq", pc.event.Seq, "pending", len(s.pending), "err", err)
+			return
+		}
+		s.pending = s.pending[1:]
+		metrics.Chunks.Inc()
+		metrics.DroppedFrames.Add(float64(pc.droppedFrames))
+		s.log.Info("chunk", "seq", pc.event.Seq, "seconds", pc.event.DurationSeconds, "frames", pc.frames,
+			"audio_packets", pc.audioPackets, "dropped", pc.droppedFrames)
 	}
-	s.log.Info("chunk", "seq", oc.seq, "seconds", seconds(c.EndNs-c.StartNs), "frames", c.Frames,
-		"audio_packets", c.AudioPackets, "dropped", c.DroppedFrames)
+	var err error
+	if s.current != nil {
+		err = s.store.SetOpenChunk(ctx, s.spec.SessionID, *s.current)
+	} else {
+		err = s.store.ClearOpenChunk(ctx, s.spec.SessionID)
+	}
+	if err != nil {
+		s.log.Warn("could not update the open chunk", "err", err)
+	}
 }
 
 // abandon removes the chunks that failed (a write or close error; the mux
@@ -157,6 +215,10 @@ func (s *chunkSink) abandon() {
 		_ = os.Remove(path + webm.PartSuffix)
 		_ = os.Remove(path) // its writer may have closed cleanly after the error
 		delete(s.chunks, i)
+	}
+	s.current = nil
+	if len(s.pending) > 0 {
+		return // open:<session> holds the oldest unreported chunk
 	}
 	if err := s.store.ClearOpenChunk(ctx, s.spec.SessionID); err != nil && !errors.Is(err, control.ErrNotOwner) {
 		s.log.Warn("could not clear the open chunk", "err", err)
@@ -179,16 +241,20 @@ func (s *chunkSink) recover() error {
 		return fmt.Errorf("open chunk with an unexpected file name %q (seq %d)", o.File, o.Seq)
 	}
 	path := filepath.Join(s.dir, o.File)
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("open chunk %s: the file already exists", o.File)
-	}
-	if err := os.Rename(path+webm.PartSuffix, path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	_, finalErr := os.Lstat(path)
+	_, partErr := os.Lstat(path + webm.PartSuffix)
+	switch {
+	case partErr == nil && finalErr == nil:
+		return fmt.Errorf("open chunk %s: both %s and the finished file exist", o.File, webm.PartSuffix)
+	case partErr == nil: // being written when its recorder stopped
+		if err := os.Rename(path+webm.PartSuffix, path); err != nil {
+			return err
 		}
-		return err
+	case finalErr == nil: // finished, but its report never got through
+	default:
+		return nil // nothing was written
 	}
-	s.log.Info("recovered an unfinished chunk", "file", o.File)
+	s.log.Info("recovered an unreported chunk", "file", o.File)
 	return s.store.Publish(ctx, control.Event{
 		Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: o.Seq, File: o.File,
 		StartSeconds: o.StartSeconds, Width: o.Width, Height: o.Height, HasAudio: o.HasAudio,

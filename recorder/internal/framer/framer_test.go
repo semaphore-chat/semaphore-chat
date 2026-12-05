@@ -148,3 +148,45 @@ func TestVideoPaddingIsNotLoss(t *testing.T) {
 		}
 	}
 }
+
+// A NACK retransmission of a packet sent before a padding burst lands in its
+// own slot: the lost packet is recovered, no frame is lost.
+func TestRetransmissionAcrossPadding(t *testing.T) {
+	f := NewVideo(90000, time.Second)
+	pkt := func(seq uint16, ts uint32, first, marker bool, data []byte) *rtp.Packet {
+		desc := byte(0)
+		if first {
+			desc = 0x10
+		}
+		return &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: marker, PayloadType: 96},
+			Payload: append([]byte{desc}, data...)}
+	}
+	pad := func(seq uint16, ts uint32) *rtp.Packet {
+		return &rtp.Packet{Header: rtp.Header{Version: 2, Padding: true, SequenceNumber: seq, Timestamp: ts, PayloadType: 96}, PaddingSize: 255}
+	}
+	base := uint16(65530) // and across the wrap
+	a := []byte("aaaa")
+	b1, b2, b3 := []byte("bb1"), []byte("bb2"), []byte("bb3")
+	order := []*rtp.Packet{
+		pkt(base+1, 1000, true, false, a[:2]), pkt(base+2, 1000, false, true, a[2:]), // A
+		pkt(base+3, 4000, true, false, b1), pkt(base+4, 4000, false, false, b2), // B, its tail (5) lost
+		pad(base+6, 4000), pad(base+7, 4000), pad(base+8, 4000),
+		pkt(base+9, 7000, true, true, []byte("c")), // C
+		pkt(base+5, 4000, false, true, b3),         // the retransmission of 5
+		pkt(base+10, 10000, true, true, []byte("d")),
+		pkt(base+11, 13000, true, true, []byte("e")),
+	}
+	got := pushAll(f, order)
+	want := []struct {
+		ts   uint32
+		data string
+	}{{1000, "aaaa"}, {4000, "bb1bb2bb3"}, {7000, "c"}, {10000, "d"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d frames: %+v", len(got), got)
+	}
+	for i, w := range want {
+		if got[i].Timestamp != w.ts || string(got[i].Data) != w.data || got[i].Lost != 0 {
+			t.Fatalf("frame %d: ts %d %q lost %d, want ts %d %q", i, got[i].Timestamp, got[i].Data, got[i].Lost, w.ts, w.data)
+		}
+	}
+}
