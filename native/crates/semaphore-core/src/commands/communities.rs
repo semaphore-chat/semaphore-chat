@@ -1,6 +1,7 @@
 //! Communities, channels, members, emoji and mention candidates.
 
 use super::SPECIAL_MENTIONS;
+use super::community_admin::admin_keys;
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, user_view};
 use crate::model::{
@@ -10,6 +11,9 @@ use crate::model::{
 };
 use semaphore_wire::enums::ChannelType;
 use semaphore_wire::types as wire;
+
+/// How many mention groups the `@` list offers, as the web's `useMentionAutocomplete` does.
+const MENTION_GROUPS_OFFERED: usize = 5;
 
 /// W5: the wire preset as the model's.
 pub(crate) fn channel_preset(preset: &semaphore_wire::enums::ChannelPreset) -> ChannelPreset {
@@ -263,8 +267,10 @@ impl Core {
         })
     }
 
-    /// Completions for what's typed after `@` or `#`, with or without its trigger. Mention groups
-    /// aren't offered yet: they aren't in `Backend`.
+    /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and
+    /// `@channel`, the community's mention groups, then people, or its channels after `#`. A group
+    /// is matched by name and inserted as `@name`; the list ranks it as the web's
+    /// `useMentionAutocomplete` does (exact name, then starts with, then alphabetical).
     pub fn mention_candidates(&self, community_id: String, query: String) -> Vec<MentionCandidate> {
         self.write(|state, _| {
             if let Some(channel_query) = query.strip_prefix('#') {
@@ -298,6 +304,48 @@ impl Core {
                     avatar_file_id: None,
                 })
                 .collect();
+            let groups_key = keys::scoped(admin_keys::ALIAS_GROUPS, &community_id);
+            state.ensure_query(groups_key.clone());
+            let mut groups: Vec<(String, &wire::AliasGroupSummaryDto)> = state
+                .w5a_alias_groups(&groups_key)
+                .into_iter()
+                .flatten()
+                .filter_map(|group| {
+                    let name = group.name.to_lowercase();
+                    (needle.is_empty() || name.contains(&needle)).then_some((name, group))
+                })
+                .collect();
+            groups.sort_by(|(a, _), (b, _)| {
+                if !needle.is_empty() {
+                    let a_exact = *a == needle;
+                    let b_exact = *b == needle;
+                    if a_exact != b_exact {
+                        return b_exact.cmp(&a_exact);
+                    }
+                    let a_starts = a.starts_with(&needle);
+                    let b_starts = b.starts_with(&needle);
+                    if a_starts != b_starts {
+                        return b_starts.cmp(&a_starts);
+                    }
+                }
+                a.cmp(b)
+            });
+            candidates.extend(
+                groups
+                    .into_iter()
+                    .take(MENTION_GROUPS_OFFERED)
+                    .map(|(_, group)| MentionCandidate {
+                        kind: MentionKind::Alias,
+                        id: group.id.clone(),
+                        label: format!(
+                            "{} member{}",
+                            group.member_count,
+                            if group.member_count == 1 { "" } else { "s" }
+                        ),
+                        insert_text: format!("@{}", group.name),
+                        avatar_file_id: None,
+                    }),
+            );
             let key = QueryKey::new(&[keys::MEMBER_SEARCH, &community_id, &needle]);
             state.ensure_query(key.clone());
             state.cache.touch(&key);

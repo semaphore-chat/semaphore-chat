@@ -2,12 +2,13 @@
 
 mod common;
 
+use common::w5a::summary_json;
 use common::*;
 use semaphore_core::Core;
 use semaphore_core::cache::{QueryKey, keys};
 use semaphore_core::lifecycle::{ConnectionState, NetworkState, ResyncPlan};
 use semaphore_core::model::{
-    ChannelKind, Conversation, ListOp, MessageDraft, SendState, SessionState, ViewKey,
+    ChannelKind, Conversation, ListOp, MentionKind, MessageDraft, SendState, SessionState, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent, EventSink};
 use semaphore_core::realtime::{RealtimeError, RealtimeEvent};
@@ -810,6 +811,76 @@ async fn mentions_offer_specials_members_and_channels() {
     assert_eq!(
         rig.core.mention_candidates("comm".into(), "#gen".into())[0].insert_text,
         "#general"
+    );
+}
+
+#[tokio::test]
+async fn mention_groups_follow_specials_and_rank_by_name() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "alias_groups",
+        json!([
+            summary_json("g0", "crew", 2),
+            summary_json("g1", "cal", 4),
+            summary_json("g2", "alpha", 3),
+            summary_json("g3", "al", 1),
+            summary_json("g4", "alpine", 5),
+            summary_json("g5", "alto", 7),
+            summary_json("g6", "bal", 6),
+        ]),
+    );
+
+    // The first look asks for the list; until it arrives only specials can be offered.
+    assert!(
+        rig.core
+            .mention_candidates("comm".into(), "@al".into())
+            .iter()
+            .all(|candidate| candidate.kind != MentionKind::Alias)
+    );
+    rig.core.run_until_idle().await;
+
+    let found = rig.core.mention_candidates("comm".into(), "@al".into());
+    let aliases: Vec<_> = found
+        .iter()
+        .filter(|candidate| candidate.kind == MentionKind::Alias)
+        .collect();
+    // Exact, then starts-with, then the rest; the web offers at most five.
+    assert_eq!(
+        aliases
+            .iter()
+            .map(|candidate| candidate.insert_text.as_str())
+            .collect::<Vec<_>>(),
+        ["@al", "@alpha", "@alpine", "@alto", "@bal"]
+    );
+    // Inserted as `@name`; the row says how many it reaches, as the web's subtitle does.
+    assert_eq!(aliases[0].id, "g3");
+    assert_eq!(aliases[0].label, "1 member");
+    assert_eq!(aliases[1].label, "3 members");
+
+    // People come after every group (the fake's member search answers Ava whatever the query).
+    let kinds: Vec<MentionKind> = found.iter().map(|candidate| candidate.kind).collect();
+    let last_alias = kinds
+        .iter()
+        .rposition(|kind| *kind == MentionKind::Alias)
+        .unwrap();
+    let first_user = kinds
+        .iter()
+        .position(|kind| *kind == MentionKind::User)
+        .unwrap();
+    assert!(last_alias < first_user);
+
+    // With no query the specials stay in front of the groups.
+    let all = rig.core.mention_candidates("comm".into(), "@".into());
+    assert_eq!(
+        all.iter()
+            .take(3)
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [
+            MentionKind::Special,
+            MentionKind::Special,
+            MentionKind::Alias
+        ]
     );
 }
 

@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    Conversation, FriendshipState, LoadState, NotificationKind, NotificationSettingsPatch,
-    NotifyLevel, NotifySound, ViewKey,
+    Conversation, FriendshipState, LoadState, MentionKind, NotificationKind,
+    NotificationSettingsPatch, NotifyLevel, NotifySound, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
@@ -71,6 +71,15 @@ fn member(user: &str) -> Value {
     json!({
         "id": format!("m-{user}"), "userId": user, "joinedAt": "2026-09-22T18:00:00.000Z",
         "user": { "id": user, "username": format!("user-{}", &user[user.len() - 2..]), "displayName": null, "avatarUrl": null },
+    })
+}
+
+fn named_member(user: &str, username: &str, display_name: Option<&str>) -> Value {
+    json!({
+        "id": format!("m-{user}"), "userId": user, "joinedAt": "2026-09-22T18:00:00.000Z",
+        "user": {
+            "id": user, "username": username, "displayName": display_name, "avatarUrl": null,
+        },
     })
 }
 
@@ -263,6 +272,52 @@ async fn the_dm_list_shows_members_unread_and_presence() {
     rig.core
         .ingest(event("userOnline", json!({ "userId": ALICE })));
     assert!(rig.core.dm(DM_ALICE.into()).unwrap().online);
+}
+
+#[tokio::test]
+async fn dm_mentions_offer_the_groups_members_by_name_or_username() {
+    let rig = w2_unsigned();
+    rig.backend.w2.answer(
+        "dms",
+        json!([{
+            "id": GROUP, "name": "Trip", "isGroup": true,
+            "createdAt": "2026-09-20T10:00:00.000Z", "lastMessage": null,
+            "members": [
+                named_member(ME, "me", Some("Me")),
+                named_member(ALICE, "alice", Some("Alice")),
+                named_member(BOB, "bob", Some("Bobby")),
+            ],
+        }]),
+    );
+    let rig = rig.signed_in().await;
+
+    assert!(
+        rig.core
+            .dm_mention_candidates(GROUP.into(), "ali".into())
+            .is_empty(),
+        "nothing until the DM list arrives"
+    );
+    rig.core.run_until_idle().await;
+
+    let texts = |query: &str| {
+        rig.core
+            .dm_mention_candidates(GROUP.into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    // By display name and by username, case-insensitive, with or without the trigger.
+    assert_eq!(texts("ali"), ["@alice"]);
+    assert_eq!(texts("@ALI"), ["@alice"]);
+    assert_eq!(texts("bobb"), ["@bob"]);
+    assert_eq!(texts("ali bob"), Vec::<String>::new());
+    assert_eq!(texts("BO"), ["@bob"]);
+
+    let found = rig.core.dm_mention_candidates(GROUP.into(), "ali".into());
+    assert_eq!(found[0].kind, MentionKind::User);
+    assert_eq!(found[0].label, "Alice");
+    // The web's DM list includes this user among the group's members.
+    assert_eq!(texts(""), ["@me", "@alice", "@bob"]);
 }
 
 #[tokio::test]
