@@ -100,6 +100,22 @@ pub struct ReplaySnapshot {
     pub start_ms: i64,
 }
 
+/// `Core::replay_snapshot`'s answer: the snapshot, or the server is still making one for this
+/// user (429, one at a time: an earlier dialog's, say), so ask again shortly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplaySnapshotResult {
+    Ready { snapshot: ReplaySnapshot },
+    Busy { message: String },
+}
+
+/// `Core::queue_replay_capture`'s answer: queued, or the trim's snapshot is no use any more
+/// (expired, 404, or of an earlier share, 400): take a fresh one and capture again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedCapture {
+    Queued { job_id: String },
+    SnapshotGone { message: String },
+}
+
 /// How a queued clip (`Core::queue_replay_capture`) ended (`replayClipReady` or
 /// `replayClipFailed`).
 #[derive(Debug, Clone, PartialEq, Eq)]

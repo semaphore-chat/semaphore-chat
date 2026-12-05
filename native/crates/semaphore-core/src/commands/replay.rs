@@ -12,8 +12,9 @@ use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, PreviewSegment,
-    REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
-    ReplaySnapshot, ReplayState, SegmentFailure, ViewKey, VoiceRoom,
+    QueuedCapture, REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind,
+    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, SegmentFailure, ViewKey,
+    VoiceRoom,
 };
 use crate::platform::CoreError;
 use crate::platform::CoreEvent;
@@ -531,33 +532,53 @@ impl Core {
     /// encode and answers with its job id at once. Its end comes as
     /// `CoreEvent::ReplayClipFinished` with that id, once, even when it beat this answer home.
     /// Checked as [`Core::capture_replay`] checks.
-    pub async fn queue_replay_capture(&self, request: CaptureRequest) -> Result<String, CoreError> {
+    pub async fn queue_replay_capture(
+        &self,
+        request: CaptureRequest,
+    ) -> Result<QueuedCapture, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
-        let job = services
+        let with_snapshot = body.snapshot_id.is_some();
+        let job = match services
             .backend
             .livekit_controller_capture_replay_async(body)
             .await
-            .map_err(|error| self.backend_failed(error))?;
+        {
+            Ok(job) => job,
+            Err(error) if with_snapshot && snapshot_gone(&error) => {
+                return Ok(QueuedCapture::SnapshotGone {
+                    message: error.message,
+                });
+            }
+            Err(error) => return Err(self.backend_failed(error)),
+        };
         self.write(|state, _| state.w4_clip_queued(&job.job_id));
-        Ok(job.job_id)
+        Ok(QueuedCapture::Queued { job_id: job.job_id })
     }
 
     /// A passthrough buffer's preview: the server copies the buffer as it is now into one WebM.
     /// One at a time per user (a second while one is made: 429).
-    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshot, CoreError> {
+    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshotResult, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("the replay preview"))?;
-        let snapshot = services
+        let snapshot = match services
             .backend
             .livekit_controller_create_preview_snapshot()
             .await
-            .map_err(|error| self.backend_failed(error))?;
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) if error.status == 429 => {
+                return Ok(ReplaySnapshotResult::Busy {
+                    message: error.message,
+                });
+            }
+            Err(error) => return Err(self.backend_failed(error)),
+        };
         let seconds = snapshot.duration_seconds;
-        Ok(ReplaySnapshot {
+        let snapshot = ReplaySnapshot {
             snapshot_id: snapshot.snapshot_id,
             duration_seconds: if seconds.is_finite() {
                 seconds.clamp(0.0, f64::from(u32::MAX)).floor() as u32
@@ -565,7 +586,8 @@ impl Core {
                 0
             },
             start_ms: snapshot.buffer_start_time.as_millisecond(),
-        })
+        };
+        Ok(ReplaySnapshotResult::Ready { snapshot })
     }
 
     /// My clip library (`ViewKey::Clips`).
@@ -690,6 +712,12 @@ impl Core {
         .await?;
         Ok(())
     }
+}
+
+/// The capture's snapshot can't be used: expired or unknown (404, `getSnapshot`), or of an
+/// earlier share (400; the server says so only in its message, which this reads).
+fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
+    error.status == 404 || (error.status == 400 && error.message.contains("earlier screen share"))
 }
 
 #[cfg(test)]

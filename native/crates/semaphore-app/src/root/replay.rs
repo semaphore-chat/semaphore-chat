@@ -23,13 +23,16 @@
 //! - **Sessions**: everything here is the session's. Results that land after a sign-out find their
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
+mod jobs;
+
 use super::AppRoot;
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
-    ChannelKind, ClipDestination, LoadState, ReplayClipResult, ReplayMinutes, ReplayPreviewKind,
-    ViewKey, VoiceRoom,
+    ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
+    ReplayPreviewKind, ViewKey, VoiceRoom,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -61,14 +64,9 @@ pub(super) struct Replay {
     audio_wait: Option<(u64, Task<()>)>,
     /// The start retry the timer is for, and the timer.
     retry: Option<(u64, Task<()>)>,
-    /// Queued clips (`Core::queue_replay_capture`) whose end hasn't come.
-    jobs: Vec<String>,
-    /// Ends that came before their job's 202 reached here, kept for it (a few).
-    early: Vec<(String, ReplayClipResult)>,
+    /// Queued clips (`Core::queue_replay_capture`) and ends that beat their 202 here.
+    jobs: ClipJobs,
 }
-
-/// Ends kept for jobs not yet heard of.
-const EARLY_KEPT: usize = 8;
 
 struct Capture {
     dialog: Entity<CaptureReplayDialog>,
@@ -384,7 +382,7 @@ impl AppRoot {
                 let choices = dm_choices(&core);
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
             }
-            CaptureEvent::NeedSnapshot => {
+            CaptureEvent::NeedSnapshot(generation) => {
                 let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
                 };
@@ -399,7 +397,7 @@ impl AppRoot {
                         }
                         let result = result
                             .map_err(|error| refusal(semaphore_ui::replay::PREVIEW_ERROR, &error));
-                        weak.update(cx, |dialog, cx| dialog.set_snapshot(result, cx))
+                        weak.update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx))
                             .ok();
                     },
                 );
@@ -465,8 +463,8 @@ impl AppRoot {
             CaptureEvent::Retry => core.retry_failed(),
             CaptureEvent::Close => {
                 // Closed while a queued clip is made: it still is, and its end comes as a toast.
-                if dialog.read(cx).processing() {
-                    self.show_toast(semaphore_ui::replay::PROCESSING, cx);
+                if let Some(line) = jobs::closing_toast(dialog.read(cx).processing()) {
+                    self.show_toast(line, cx);
                 }
                 self.close_capture(&dialog.downgrade(), cx)
             }
@@ -501,7 +499,11 @@ impl AppRoot {
                     return;
                 }
                 match result {
-                    Ok(job_id) => root.clip_queued(&weak, job_id, cx),
+                    Ok(QueuedCapture::Queued { job_id }) => root.clip_queued(&weak, job_id, cx),
+                    Ok(QueuedCapture::SnapshotGone { message }) => {
+                        log::info!("the trim's snapshot is gone ({message}): taking a fresh one");
+                        weak.update(cx, |dialog, cx| dialog.snapshot_gone(cx)).ok();
+                    }
                     Err(error) => {
                         let message = refusal("Failed to capture replay", &error);
                         weak.update(cx, |dialog, cx| {
@@ -533,43 +535,36 @@ impl AppRoot {
                 .dialog
                 .update(cx, |dialog, cx| dialog.set_processing(true, cx));
         }
-        if let Some(at) = self.replay.early.iter().position(|(id, _)| *id == job_id) {
-            let (_, result) = self.replay.early.remove(at);
+        if let Some(result) = self.replay.jobs.queued(&job_id) {
             self.end_clip(&job_id, result, cx);
-        } else {
-            self.replay.jobs.push(job_id);
         }
     }
 
     /// `CoreEvent::ReplayClipFinished`: a queued clip was saved or failed.
     fn clip_finished(&mut self, job_id: &str, result: ReplayClipResult, cx: &mut Context<Self>) {
-        if let Some(at) = self.replay.jobs.iter().position(|id| id == job_id) {
-            self.replay.jobs.remove(at);
+        if let Some(result) = self.replay.jobs.finished(job_id, result) {
             self.end_clip(job_id, result, cx);
-        } else {
-            // Its 202 hasn't reached here yet.
-            if self.replay.early.len() >= EARLY_KEPT {
-                self.replay.early.remove(0);
-            }
-            self.replay.early.push((job_id.to_owned(), result));
         }
     }
 
-    /// A queued clip's end: in its dialog if that's open, else as a toast.
+    /// A queued clip's end: in its dialog if that's open and waits for it, else as a toast.
     fn end_clip(&mut self, job_id: &str, result: ReplayClipResult, cx: &mut Context<Self>) {
         let waiting = self
             .replay
             .capture
             .as_ref()
-            .filter(|capture| capture.job.as_deref() == Some(job_id))
+            .and_then(|capture| capture.job.clone());
+        let dialog = self
+            .replay
+            .capture
+            .as_ref()
             .map(|capture| capture.dialog.clone());
-        match (result, waiting) {
-            (ReplayClipResult::Saved { .. }, Some(dialog)) => {
+        match (jobs::route(job_id, result, waiting.as_deref()), dialog) {
+            (ClipEnd::CloseSaved, Some(dialog)) => {
                 self.close_capture(&dialog.downgrade(), cx);
                 self.show_toast("Recording saved", cx);
             }
-            (ReplayClipResult::Saved { .. }, None) => self.show_toast("Recording saved", cx),
-            (ReplayClipResult::Failed { message }, Some(dialog)) => {
+            (ClipEnd::DialogFailed(message), Some(dialog)) => {
                 if let Some(capture) = &mut self.replay.capture {
                     capture.job = None;
                 }
@@ -578,8 +573,11 @@ impl AppRoot {
                     dialog.set_failed(Some(message), cx);
                 });
             }
-            (ReplayClipResult::Failed { message }, None) => {
-                self.show_failure_toast(&message, cx);
+            (ClipEnd::CloseSaved | ClipEnd::SavedToast, _) => {
+                self.show_toast("Recording saved", cx)
+            }
+            (ClipEnd::DialogFailed(message) | ClipEnd::FailureToast(message), _) => {
+                self.show_failure_toast(&message, cx)
             }
         }
     }

@@ -9,9 +9,10 @@ use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
-    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, RING_MS, ReplayClipResult,
-    ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplayState, ReplayTrim, ScreenShareRequest,
-    ShareTracks, SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
+    ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayState, ReplayTrim, ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -2307,10 +2308,12 @@ async fn a_snapshot_is_its_id_whole_seconds_and_start() {
     let snapshot = rig.core.replay_snapshot().await.unwrap();
     assert_eq!(
         snapshot,
-        ReplaySnapshot {
-            snapshot_id: SNAPSHOT_ID.into(),
-            duration_seconds: 61,
-            start_ms: 1_793_491_200_000,
+        ReplaySnapshotResult::Ready {
+            snapshot: ReplaySnapshot {
+                snapshot_id: SNAPSHOT_ID.into(),
+                duration_seconds: 61,
+                start_ms: 1_793_491_200_000,
+            }
         }
     );
     rig.backend.w4.fail_next("snapshot", {
@@ -2318,8 +2321,76 @@ async fn a_snapshot_is_its_id_whole_seconds_and_start() {
         error.message = "A replay preview is already being made.".into();
         error
     });
+    // One is being made (an earlier dialog's): busy, for the UI to ask again shortly.
+    assert_eq!(
+        rig.core.replay_snapshot().await.unwrap(),
+        ReplaySnapshotResult::Busy {
+            message: "A replay preview is already being made.".into()
+        }
+    );
+    rig.backend.w4.fail_next("snapshot", {
+        let mut error = refusal(400, "BAD_REQUEST");
+        error.message = "Your replay is still warming up.".into();
+        error
+    });
     let error = rig.core.replay_snapshot().await.unwrap_err();
-    assert!(error.to_string().contains("already being made"), "{error}");
+    assert!(error.to_string().contains("warming up"), "{error}");
+}
+
+fn refused_with(status: u16, message: &str) -> semaphore_core::backend::BackendError {
+    let mut error = refusal(status, "REFUSED");
+    error.message = message.into();
+    error
+}
+
+#[tokio::test]
+async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
+    let rig = signed_in().await;
+    let with_snapshot = || CaptureRequest {
+        snapshot_id: Some(SNAPSHOT_ID.into()),
+        ..trim(10, 40)
+    };
+    let expired = "This replay preview has expired. Open the preview again.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, expired));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: expired.into()
+        }
+    );
+    let earlier = "This replay preview belongs to an earlier screen share. Open the preview again.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(400, earlier));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: earlier.into()
+        }
+    );
+    // Any other 400 is the capture's failure, and so is a 404 without a snapshot.
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(400, "That part of the replay is no longer available."),
+    );
+    assert!(
+        rig.core
+            .queue_replay_capture(with_snapshot())
+            .await
+            .is_err()
+    );
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, "Channel not found"));
+    assert!(rig.core.queue_replay_capture(trim(10, 40)).await.is_err());
 }
 
 #[tokio::test]
@@ -2340,7 +2411,12 @@ async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
         })
         .await
         .unwrap();
-    assert_eq!(job, "job-1");
+    assert_eq!(
+        job,
+        QueuedCapture::Queued {
+            job_id: "job-1".into()
+        }
+    );
     let call = rig
         .backend
         .w4
@@ -2434,7 +2510,12 @@ async fn an_end_that_beats_the_202_home_is_kept_for_it() {
         .ingest(event("replayClipReady", ready("someone-elses")));
     assert!(clip_events(&rig.settle().await).is_empty(), "not ours yet");
     hold.send(()).unwrap();
-    assert_eq!(queued.await.unwrap().unwrap(), "job-3");
+    assert_eq!(
+        queued.await.unwrap().unwrap(),
+        QueuedCapture::Queued {
+            job_id: "job-3".into()
+        }
+    );
     let ended = clip_events(&rig.settle().await);
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].0, "job-3");

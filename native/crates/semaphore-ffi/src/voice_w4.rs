@@ -6,10 +6,10 @@ use semaphore_core::CoreError;
 use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
     JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, PushedCallRing,
-    ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot,
-    ReplayState, ReplayTrim, ShareTracks, SoundCue, SoundboardSound, SoundboardView, UserView,
-    VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions,
-    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
+    QueuedCapture, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ShareTracks, SoundCue,
+    SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView,
+    VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -217,6 +217,18 @@ pub struct ReplaySnapshot {
 }
 
 #[uniffi::remote(Enum)]
+pub enum ReplaySnapshotResult {
+    Ready { snapshot: ReplaySnapshot },
+    Busy { message: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum QueuedCapture {
+    Queued { job_id: String },
+    SnapshotGone { message: String },
+}
+
+#[uniffi::remote(Enum)]
 pub enum ReplayClipResult {
     Saved { clip: CapturedClip },
     Failed { message: String },
@@ -397,12 +409,15 @@ impl SemaphoreCore {
             .await
     }
 
-    pub async fn queue_replay_capture(&self, request: CaptureRequest) -> Result<String, CoreError> {
+    pub async fn queue_replay_capture(
+        &self,
+        request: CaptureRequest,
+    ) -> Result<QueuedCapture, CoreError> {
         self.run(move |core| async move { core.queue_replay_capture(request).await })
             .await
     }
 
-    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshot, CoreError> {
+    pub async fn replay_snapshot(&self) -> Result<ReplaySnapshotResult, CoreError> {
         self.run(move |core| async move { core.replay_snapshot().await })
             .await
     }

@@ -12,6 +12,13 @@
 //!   and its length is the track's. The first sets the last minute; a later one (Refresh, or
 //!   Retry after a failure) keeps the selection's length, ending at its new end. The capture
 //!   sends the snapshot's id with the trim ([`TrimTimeline::snapshot_id`]).
+//!   - Each request has a generation: an answer to an older one (asked before the share
+//!     changed, say) is dropped.
+//!   - The server makes one snapshot per user at a time (429, "already being made", e.g. an
+//!     earlier dialog's): the spinner stays and it asks again after [`BUSY_RETRIES`] before
+//!     saying so.
+//!   - A capture that finds the snapshot gone (expired, or of an earlier share) takes a fresh
+//!     one ([`TrimTimeline::renew_snapshot`]).
 
 use super::model::{self, Handle, TrimRange};
 use super::preview::{PreviewEvent, PreviewSource, TrimPreview};
@@ -22,7 +29,8 @@ use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot, ReplayTrim,
+    LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayTrim,
 };
 use semaphore_design::LoungeIcon;
 use std::cell::Cell;
@@ -36,9 +44,20 @@ pub enum TrimEvent {
     Changed(ReplayTrim),
     /// The session view failed and the user asked again: `Core::retry_failed`.
     Retry,
-    /// A passthrough buffer's preview: `Core::replay_snapshot()`, answered with `set_snapshot`.
-    NeedSnapshot,
+    /// A passthrough buffer's preview: `Core::replay_snapshot()`, answered with `set_snapshot`
+    /// and this generation.
+    NeedSnapshot(u64),
 }
+
+/// The waits before asking again while the server is still making another snapshot (429):
+/// about 30 s in all, then its message shows.
+pub const BUSY_RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+];
 
 /// Seconds the arrow keys move a handle, and with shift.
 const STEP: i64 = 1;
@@ -69,6 +88,11 @@ pub struct TrimTimeline {
     fetching: bool,
     /// Why the last snapshot couldn't be made.
     snapshot_error: Option<String>,
+    /// The latest snapshot request's: only its answer counts.
+    generation: u64,
+    /// Busy answers to this request so far, and the wait before the next ask.
+    busy_tries: usize,
+    busy_wait: Option<Task<()>>,
 }
 
 impl EventEmitter<TrimEvent> for TrimTimeline {}
@@ -90,6 +114,9 @@ impl TrimTimeline {
             snapshot: None,
             fetching: false,
             snapshot_error: None,
+            generation: 0,
+            busy_tries: 0,
+            busy_wait: None,
         }
     }
 
@@ -110,6 +137,11 @@ impl TrimTimeline {
         self.fetching
     }
 
+    /// The generation of the snapshot request on its way, if one is.
+    pub fn pending_snapshot(&self) -> Option<u64> {
+        self.fetching.then_some(self.generation)
+    }
+
     /// Asks for a snapshot when one is wanted: shown, recording, none yet, none asked for and
     /// none failed (a failure waits for Retry).
     fn want_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -125,29 +157,59 @@ impl TrimTimeline {
         }
     }
 
+    /// A new snapshot request (the first, Refresh, Retry, a renewal).
     fn request_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.busy_tries = 0;
+        self.busy_wait = None;
+        self.ask(cx);
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
         self.fetching = true;
         self.snapshot_error = None;
+        self.generation += 1;
         if let Some((preview, _)) = &self.preview {
             preview.update(cx, |preview, cx| preview.set_fetching(true, cx));
         }
-        cx.emit(TrimEvent::NeedSnapshot);
+        cx.emit(TrimEvent::NeedSnapshot(self.generation));
         cx.notify();
     }
 
-    /// `Core::replay_snapshot()`'s answer to [`TrimEvent::NeedSnapshot`], or why it failed.
-    pub fn set_snapshot(&mut self, result: Result<ReplaySnapshot, String>, cx: &mut Context<Self>) {
-        if !self.fetching {
+    /// The capture found the snapshot gone (expired, or of an earlier share): take a fresh one,
+    /// keeping the selection's length, as Refresh does.
+    pub fn renew_snapshot(&mut self, cx: &mut Context<Self>) {
+        if !self.snapshot_mode() {
             return;
         }
-        self.fetching = false;
+        self.snapshot = None;
+        self.request_snapshot(cx);
+    }
+
+    /// `Core::replay_snapshot()`'s answer to [`TrimEvent::NeedSnapshot`] of `generation`, or why
+    /// it failed. An answer to an older request is dropped.
+    pub fn set_snapshot(
+        &mut self,
+        generation: u64,
+        result: Result<ReplaySnapshotResult, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.fetching || generation != self.generation {
+            return;
+        }
         let snapshot = match result {
-            Ok(snapshot) if snapshot.duration_seconds > 0 => snapshot,
-            Ok(_) => {
-                return self.snapshot_failed(super::PREVIEW_ERROR.to_owned(), cx);
+            Ok(ReplaySnapshotResult::Busy { message }) => {
+                return self.busy(message, cx);
             }
-            Err(message) => return self.snapshot_failed(message, cx),
+            Ok(ReplaySnapshotResult::Ready { snapshot }) => snapshot,
+            Err(message) => {
+                self.fetching = false;
+                return self.snapshot_failed(message, cx);
+            }
         };
+        self.fetching = false;
+        if snapshot.duration_seconds == 0 {
+            return self.snapshot_failed(super::PREVIEW_ERROR.to_owned(), cx);
+        }
         let max = snapshot.duration_seconds;
         let range = match self.range {
             // A later stretch: the selection's length, ending at the new end.
@@ -175,6 +237,27 @@ impl TrimTimeline {
         self.sync_preview(cx);
         self.sync_selection(cx);
         cx.notify();
+    }
+
+    /// The server is making another snapshot: wait and ask again, the spinner kept, until the
+    /// waits run out.
+    fn busy(&mut self, message: String, cx: &mut Context<Self>) {
+        let Some(wait) = BUSY_RETRIES.get(self.busy_tries).copied() else {
+            self.fetching = false;
+            return self.snapshot_failed(message, cx);
+        };
+        self.busy_tries += 1;
+        let generation = self.generation;
+        self.busy_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |trim, cx| {
+                trim.busy_wait = None;
+                if trim.fetching && trim.generation == generation {
+                    trim.ask(cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     fn snapshot_failed(&mut self, message: String, cx: &mut Context<Self>) {
@@ -210,11 +293,15 @@ impl TrimTimeline {
         self.want_snapshot(cx);
     }
 
+    /// Drops the snapshot and its range; an answer still on its way is for nothing now.
     fn forget_snapshot(&mut self) {
         self.snapshot = None;
         self.snapshot_error = None;
         self.fetching = false;
         self.range = None;
+        self.generation += 1;
+        self.busy_tries = 0;
+        self.busy_wait = None;
     }
 
     /// Whether the timeline is on screen. Hidden, the preview closes and frees its player.

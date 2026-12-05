@@ -19,6 +19,10 @@ use semaphore_core::model::{
 };
 use semaphore_design::LoungeIcon;
 
+/// After a capture found its snapshot expired or of an earlier share, and a fresh one was asked.
+pub const SNAPSHOT_RENEWED: &str =
+    "The replay preview was out of date, so it was made again. Check the trim and capture again.";
+
 /// While a queued clip is made, as the web's snackbar says it.
 pub const PROCESSING: &str = "Making your clip. We'll let you know when it's saved.";
 
@@ -35,6 +39,8 @@ pub struct CaptureReplayDialog {
     /// A queued clip is being made: the dialog waits for its event.
     processing: bool,
     failed: Option<String>,
+    /// Said, not failed: the snapshot was made again ([`SNAPSHOT_RENEWED`]).
+    notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -50,7 +56,9 @@ impl CaptureReplayDialog {
             cx.subscribe(&trim, |_, _, event: &TrimEvent, cx| match event {
                 TrimEvent::Changed(_) => cx.notify(),
                 TrimEvent::Retry => cx.emit(CaptureEvent::Retry),
-                TrimEvent::NeedSnapshot => cx.emit(CaptureEvent::NeedSnapshot),
+                TrimEvent::NeedSnapshot(generation) => {
+                    cx.emit(CaptureEvent::NeedSnapshot(*generation))
+                }
             }),
             cx.subscribe(&channels.state, |dialog, _, event, cx| {
                 if confirmed(&mut dialog.channels, event, cx) {
@@ -77,6 +85,7 @@ impl CaptureReplayDialog {
             busy: false,
             processing: false,
             failed: None,
+            notice: None,
             _subscriptions: subscriptions,
         }
     }
@@ -140,14 +149,25 @@ impl CaptureReplayDialog {
         self.processing
     }
 
-    /// The trim's snapshot came, or failed (`CaptureEvent::NeedSnapshot`).
+    /// The trim's snapshot came, or failed (`CaptureEvent::NeedSnapshot` of `generation`).
     pub fn set_snapshot(
         &mut self,
-        result: Result<semaphore_core::model::ReplaySnapshot, String>,
+        generation: u64,
+        result: Result<semaphore_core::model::ReplaySnapshotResult, String>,
         cx: &mut Context<Self>,
     ) {
         self.trim
-            .update(cx, |trim, cx| trim.set_snapshot(result, cx));
+            .update(cx, |trim, cx| trim.set_snapshot(generation, result, cx));
+    }
+
+    /// The capture found its snapshot gone (`QueuedCapture::SnapshotGone`): the trim takes a fresh
+    /// one, and the dialog says to capture again.
+    pub fn snapshot_gone(&mut self, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.failed = None;
+        self.notice = Some(SNAPSHOT_RENEWED.to_owned());
+        self.trim.update(cx, |trim, cx| trim.renew_snapshot(cx));
+        cx.notify();
     }
 
     /// The controls wait: a capture on its way or a clip being made.
@@ -213,6 +233,7 @@ impl CaptureReplayDialog {
         if self.waiting() || !self.status().can_capture() {
             return;
         }
+        self.notice = None;
         let destination = match self.target {
             CaptureTarget::Download => {
                 // The stream endpoint takes a preset only (`/livekit/replay/stream`), as on the web.
@@ -237,6 +258,9 @@ impl CaptureReplayDialog {
         };
         let (trim, snapshot_id) = if self.trim_on {
             let timeline = self.trim.read(cx);
+            if timeline.snapshot_mode() && timeline.snapshot_id().is_none() {
+                return self.refuse("The replay preview is still loading", cx);
+            }
             match timeline.range() {
                 // A snapshot's range counts from the snapshot's start: its id goes with it.
                 Some(range) => (
@@ -550,6 +574,17 @@ impl Render for CaptureReplayDialog {
             .children(download_note)
             .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
             .children(note)
+            .children(self.notice.clone().map(|message| {
+                div()
+                    .id("capture-notice")
+                    .test_support()
+                    .mt(px(16.))
+                    .child(Alert::new(
+                        "replay-capture-alert-5",
+                        Severity::Info,
+                        message,
+                    ))
+            }))
             .children(self.failed.clone().map(|message| {
                 div().mt(px(16.)).child(Alert::new(
                     "replay-capture-alert-4",

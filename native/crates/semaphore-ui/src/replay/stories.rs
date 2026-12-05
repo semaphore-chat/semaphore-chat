@@ -14,7 +14,7 @@ use crate::voice::VideoFrames;
 use gpui_kit::*;
 use semaphore_core::model::{
     Clip, ClipsView, ErrorView, LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot,
-    ReplayState,
+    ReplaySnapshotResult, ReplayState,
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
 use std::time::Duration;
@@ -51,11 +51,13 @@ fn passthrough(seconds: u32) -> ReplaySessionView {
     }
 }
 
-fn snapshot(seconds: u32) -> Option<Result<ReplaySnapshot, String>> {
-    Some(Ok(ReplaySnapshot {
-        snapshot_id: "0b5c8f0e-2a63-4f43-9d1b-5e1f6a0c7d11".into(),
-        duration_seconds: seconds,
-        start_ms: CAPTURED,
+fn snapshot(seconds: u32) -> Option<Result<ReplaySnapshotResult, String>> {
+    Some(Ok(ReplaySnapshotResult::Ready {
+        snapshot: ReplaySnapshot {
+            snapshot_id: "0b5c8f0e-2a63-4f43-9d1b-5e1f6a0c7d11".into(),
+            duration_seconds: seconds,
+            start_ms: CAPTURED,
+        },
     }))
 }
 
@@ -96,7 +98,7 @@ struct Capture {
     failed: Option<&'static str>,
     preview: Option<Preview>,
     /// The answer to the trim's snapshot request, if it has come.
-    snapshot: Option<Result<ReplaySnapshot, String>>,
+    snapshot: Option<Result<ReplaySnapshotResult, String>>,
     processing: bool,
 }
 
@@ -167,7 +169,10 @@ impl Capture {
             }
             dialog.set_trim_on(self.trim_on, cx);
             if let Some(result) = self.snapshot {
-                dialog.set_snapshot(result, cx);
+                let pending = dialog.trim().read(cx).pending_snapshot();
+                if let Some(generation) = pending {
+                    dialog.set_snapshot(generation, result, cx);
+                }
             }
             if let Some((start, end)) = self.trim {
                 dialog.trim().update(cx, |trim, cx| {

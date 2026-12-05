@@ -869,7 +869,11 @@ async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
     // The HLS routes are refused for good.
     assert!(core.replay_preview().await.is_err());
 
-    let snapshot = core.replay_snapshot().await.unwrap();
+    let semaphore_core::model::ReplaySnapshotResult::Ready { snapshot } =
+        core.replay_snapshot().await.unwrap()
+    else {
+        panic!("no snapshot");
+    };
     assert_eq!(snapshot.duration_seconds, 60);
     let backend = HttpBackend::new(Arc::new(MemSecrets::default()), ClientInfo::desktop());
     // A backend with no session reads nothing.
@@ -901,6 +905,9 @@ async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
         })
         .await
         .unwrap();
+    let semaphore_core::model::QueuedCapture::Queued { job_id: job } = job else {
+        panic!("{job:?}");
+    };
     assert_eq!(
         statuses(&server, "LivekitController_captureReplayAsync"),
         [202]
@@ -945,6 +952,9 @@ async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
         })
         .await
         .unwrap();
+    let semaphore_core::model::QueuedCapture::Queued { job_id: job } = job else {
+        panic!("{job:?}");
+    };
     assert_eq!(server.finish_clip_jobs(Some("Encoding failed")), 1);
     until("the failure", || !finished().is_empty()).await;
     assert_eq!(
