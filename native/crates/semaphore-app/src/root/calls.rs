@@ -28,7 +28,7 @@ use semaphore_ui::kit::{CallSlot, CallStack};
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar,
-    VoiceNoticeModel, ended_notice, join_failed_notice, shows_surface, surface_tiles,
+    VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface, surface_tiles,
 };
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
@@ -181,11 +181,6 @@ impl Calls {
     /// The call view's Stop watching on one tile.
     fn unwatch(&mut self, watch: &Watch) {
         self.watched.remove(watch);
-    }
-
-    /// The surface's Stop watching: nothing is received until Watch again.
-    fn stop_watching(&mut self) {
-        self.watched.clear();
     }
 
     /// The tracks the watched streams are now.
@@ -763,6 +758,29 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// The call surface's Watch, or a click on its picture: the stream is watched, and the call
+    /// view opens with it alone (Spotlight), as Discord's mini stream returns to the call.
+    pub(super) fn open_stream_by_track(&mut self, sid: &str, cx: &mut Context<Self>) {
+        let Some(voice) = self.core().map(|core| core.voice()) else {
+            return;
+        };
+        let Some(watch) = Watch::of_track(&voice, sid) else {
+            return;
+        };
+        self.open_stream(watch, cx);
+    }
+
+    /// Watch it, spotlight it in the call view, and go there.
+    pub(super) fn open_stream(&mut self, watch: Watch, cx: &mut Context<Self>) {
+        if !self.calls.watched.contains(&watch) {
+            self.set_watching(watch.clone(), true, cx);
+        }
+        if let Some(stage) = &self.stage {
+            stage.update(cx, |stage, cx| stage.focus_stream(&watch, cx));
+        }
+        self.open_call_view(cx);
+    }
+
     /// A screen share's volume from its tile's speaker, kept like the participant menu's slider.
     pub(super) fn set_screen_share_volume(&mut self, identity: String, percent: u32) {
         let Some(core) = self.core() else {
@@ -825,7 +843,14 @@ impl AppRoot {
         if !joining && shows_surface(&tiles, sharing) {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();
-            let (watch_root, stop_root) = (root.clone(), root.clone());
+            // A row's Watch and the picture's Open both lead to the call view, with it alone.
+            let open_on = |root: WeakEntity<AppRoot>| -> WatchAct {
+                Rc::new(move |sid, _, cx| {
+                    root.update(cx, |root, cx| root.open_stream_by_track(sid, cx))
+                        .ok();
+                })
+            };
+            let stop_root = root.clone();
             let (open, share) = (controller.clone(), controller.clone());
             let last = self.calls.surface_demands.clone();
             let demands = controller.clone();
@@ -834,25 +859,17 @@ impl AppRoot {
                 sharing,
                 self.frames.clone(),
                 SurfaceActions {
-                    watch: Rc::new(move |sid, _, cx| {
-                        let sid = sid.to_owned();
-                        watch_root
+                    watch: open_on(root.clone()),
+                    open_stream: open_on(root),
+                    stop_watching: Rc::new(move |sid, _, cx| {
+                        stop_root
                             .update(cx, |root, cx| {
                                 let voice = root.core().map(|core| core.voice());
                                 if let Some(watch) =
-                                    voice.and_then(|voice| Watch::of_track(&voice, &sid))
+                                    voice.and_then(|voice| Watch::of_track(&voice, sid))
                                 {
-                                    root.set_watching(watch, true, cx);
+                                    root.set_watching(watch, false, cx);
                                 }
-                            })
-                            .ok();
-                    }),
-                    stop_watching: Rc::new(move |_, cx| {
-                        stop_root
-                            .update(cx, |root, cx| {
-                                root.calls.stop_watching();
-                                root.refresh_stage(cx);
-                                cx.notify();
                             })
                             .ok();
                     }),
@@ -1271,7 +1288,7 @@ mod tests {
         assert_eq!(calls.watch_generation, 9);
         calls.unwatch(&cam("a"));
         assert_eq!(calls.watched.len(), 1, "the call view stops one");
-        calls.stop_watching();
+        calls.unwatch(&cam("b"));
         assert!(calls.watched.is_empty());
         calls.watch(cam("a"), 1);
         calls.on_voice(&VoiceView::default());

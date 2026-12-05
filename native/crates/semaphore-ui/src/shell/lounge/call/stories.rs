@@ -125,7 +125,8 @@ impl Render for Demo {
                     Some(self.frames.clone()),
                     SurfaceActions {
                         watch: Rc::new(|_, _, _| {}),
-                        stop_watching: nothing.clone(),
+                        open_stream: Rc::new(|_, _, _| {}),
+                        stop_watching: Rc::new(|_, _, _| {}),
                         stop_sharing: nothing.clone(),
                         open_call_view: nothing,
                         demands: Rc::new(|_| {}),
@@ -264,6 +265,21 @@ pub fn stories() -> Vec<Story> {
         )),
         story!("shell-call-surface-not-watched-light", || light(
             with_tiles(vec![screen(false), camera(false)], false)
+        )),
+        // Mike's screenshot: one share watched, two more offered, long names. The column shows
+        // the picture (Open and X on it) and two-line rows; the phone, rows only.
+        story!("shell-call-surface-away-watching", || with_tiles(
+            vec![
+                tile("tip-screen", "TipYourLLM", TileKind::Screen, true),
+                tile("sharla-screen", "Sharla", TileKind::Screen, false),
+                tile(
+                    "goob-screen",
+                    "supergoob_the_magnificent",
+                    TileKind::Screen,
+                    false
+                ),
+            ],
+            false
         )),
         story!("shell-call-surface-ten-cameras", || with_tiles(
             cameras(10, 0),

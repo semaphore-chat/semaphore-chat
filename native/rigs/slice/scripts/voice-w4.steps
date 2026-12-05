@@ -57,7 +57,7 @@ tick 100
 snap 01-live-dm-call
 
 # Elsewhere, the call bar in the frame's call slot, and her camera offered above it (B11): Watch
-# shows it there, Stop watching stops it.
+# opens the call with it alone, and the X on its picture stops it.
 click community-$ID(c-couch)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
@@ -69,8 +69,17 @@ click call-stop-watching
 wait core watching 0
 tick 100
 snap 02-live-surface
+# Watch opens the DM's call with her camera alone (Spotlight).
 click call-watch-0
 wait core watching 1
+wait core route dm/$ID(dm-priya)
+wait core surface hidden
+wait core spotlit camera
+# Elsewhere again, her picture; its X stops it.
+click community-$ID(c-couch)
+click channel-$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core surface shown
 wait core element call-stop-watching
 wait core surface-frames within 30
 tick 100

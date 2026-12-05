@@ -470,6 +470,9 @@ enum W4 {
     Watching(usize),
     /// `surface-frames`: every watched track has a frame to show, and frames came in since Watch.
     SurfaceFrames,
+    /// `spotlit camera|screen`: the call view is in Spotlight on someone's camera or screen (the
+    /// call surface's Watch and picture open it so).
+    Spotlit(&'static str),
     /// `saved NAME`: a download reached `<data dir>/saved/NAME`, not empty.
     Saved(String),
 }
@@ -845,6 +848,13 @@ fn condition(words: &[&str]) -> Result<Condition> {
         }),
         ["surface", state @ ("shown" | "hidden")] => Condition::W4(W4::Surface(*state == "shown")),
         ["surface-frames"] => Condition::W4(W4::SurfaceFrames),
+        ["spotlit", kind @ ("camera" | "screen")] => {
+            Condition::W4(W4::Spotlit(if *kind == "camera" {
+                "-camera"
+            } else {
+                "-screen"
+            }))
+        }
         ["watching", count] => Condition::W4(W4::Watching(
             count.parse().map_err(|_| anyhow!("watching N"))?,
         )),
@@ -1631,6 +1641,19 @@ impl Rig {
                 })
             }));
         }
+        if let W4::Spotlit(suffix) = condition {
+            let app = self.app()?.clone();
+            return Ok(self.driver.cx.update(|cx| {
+                app.read(cx).stage().is_some_and(|stage| {
+                    let view = stage.read(cx).view();
+                    view.mode == semaphore_ui::voice::StageMode::Spotlight
+                        && view
+                            .spotlit
+                            .as_deref()
+                            .is_some_and(|key| key.ends_with(suffix))
+                })
+            }));
+        }
         if let W4::Watching(count) = condition {
             let app = self.app()?.clone();
             let watched = self
@@ -1722,6 +1745,7 @@ impl Rig {
                 | W4::Surface(_)
                 | W4::Watching(_)
                 | W4::SurfaceFrames
+                | W4::Spotlit(_)
                 | W4::Saved(_) => {
                     unreachable!("answered above")
                 }
