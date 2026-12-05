@@ -3,6 +3,9 @@
 //! names (`shell-call-bar--muted` is `shell-call-bar-muted` here). Each fills the window, so the
 //! UI review's phone, tablet and desktop sizes show the slot under the left island and above the
 //! dock bar. Watched tiles show test cards.
+//!
+//! `shell-call-card-*`: the floating call card over the same frame, as the shell draws it away
+//! from the call view (no card at phone width: those shots show the surface instead).
 
 use super::super::stories::sample_centre;
 use super::super::{Act, column, text_line};
@@ -31,6 +34,15 @@ struct Scene {
     frames: bool,
     notice: Option<VoiceNoticeModel>,
     extras: BarExtras,
+    card: Option<CardScene>,
+}
+
+/// The floating card over the frame: what it shows, where, and a drag held mid-way.
+#[derive(Clone)]
+struct CardScene {
+    model: CallCardModel,
+    place: CardPlace,
+    drag: Option<(f32, f32)>,
 }
 
 /// The call bar's open menus and forced width, for its stories.
@@ -86,6 +98,7 @@ fn scene(bar: impl FnOnce(&mut CallBarModel)) -> Scene {
         frames: true,
         notice: None,
         extras: BarExtras::default(),
+        card: None,
     }
 }
 
@@ -128,16 +141,33 @@ fn notice(model: VoiceNoticeModel) -> Scene {
         frames: false,
         notice: Some(model),
         extras: BarExtras::default(),
+        card: None,
     }
 }
 
 struct Demo {
     scene: Scene,
     frames: Arc<VideoFrames>,
+    card: Option<Entity<CallCard>>,
 }
 
 impl Render for Demo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // As the app: no card on a phone, where the surface keeps its own picture.
+        let card = self
+            .card
+            .clone()
+            .filter(|_| !crate::kit::WidthRange::current(window).is_phone());
+        div()
+            .size_full()
+            .relative()
+            .child(self.frame(card.is_some(), cx))
+            .children(card)
+    }
+}
+
+impl Demo {
+    fn frame(&self, beside_card: bool, cx: &mut Context<Self>) -> AppFrame {
         let s = &self.scene;
         let secondary = cx.sem().role.text_secondary;
         let left = column().gap(px(SPACE_SM)).children(
@@ -161,22 +191,30 @@ impl Render for Demo {
                 call_bar = call_bar.inner_width(width);
             }
             let mut stack = CallStack::new(call_bar);
-            if shows_surface(&s.tiles, s.sharing) && bar.phase != CallPhase::Connecting {
+            let shows = if beside_card {
+                shows_surface_beside_card(&s.tiles, s.sharing)
+            } else {
+                shows_surface(&s.tiles, s.sharing)
+            };
+            if shows && bar.phase != CallPhase::Connecting {
                 let nothing: Act = Rc::new(|_, _| {});
-                stack = stack.surface(CallSurface::new(
-                    s.tiles.clone(),
-                    s.sharing,
-                    Some(self.frames.clone()),
-                    SurfaceActions {
-                        watch: Rc::new(|_, _, _| {}),
-                        open_stream: Rc::new(|_, _, _| {}),
-                        stop_watching: Rc::new(|_, _, _| {}),
-                        stop_sharing: nothing.clone(),
-                        open_call_view: nothing.clone(),
-                        open_watched: nothing,
-                        demands: Rc::new(|_| {}),
-                    },
-                ));
+                stack = stack.surface(
+                    CallSurface::new(
+                        s.tiles.clone(),
+                        s.sharing,
+                        Some(self.frames.clone()),
+                        SurfaceActions {
+                            watch: Rc::new(|_, _, _| {}),
+                            open_stream: Rc::new(|_, _, _| {}),
+                            stop_watching: Rc::new(|_, _, _| {}),
+                            stop_sharing: nothing.clone(),
+                            open_call_view: nothing.clone(),
+                            open_watched: nothing,
+                            demands: Rc::new(|_| {}),
+                        },
+                    )
+                    .beside_card(beside_card),
+                );
             }
             islands = islands.call_bar(stack);
         } else if let Some(model) = &s.notice {
@@ -206,7 +244,53 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
             test_card(&frames, &tile.id, index * 37 + 11, width, height);
         }
     }
-    cx.new(|_| Demo { scene, frames }).into()
+    let card = scene.card.clone().map(|card| {
+        let frames = frames.clone();
+        cx.new(|cx| {
+            let mut view = CallCard::new(card.model, card.place, Some(frames), Rc::new(|_| {}), cx);
+            if let Some(by) = card.drag {
+                view.preview_move(by, cx);
+            }
+            view
+        })
+    });
+    cx.new(|_| Demo {
+        scene,
+        frames,
+        card,
+    })
+    .into()
+}
+
+/// A call with `tiles`, the first watched one on the card.
+fn with_card(tiles: Vec<SurfaceTile>, card: impl FnOnce(&mut CardScene)) -> Scene {
+    let mut scene = with_tiles(tiles, false);
+    let first = scene
+        .tiles
+        .iter()
+        .find(|tile| tile.watched)
+        .expect("a watched tile")
+        .clone();
+    let mut shown = CardScene {
+        model: CallCardModel {
+            stream: CardStream {
+                sid: first.id,
+                name: first.name,
+                kind: first.kind,
+                speaking: false,
+                audio_muted: None,
+            },
+            room: "Squad Up".into(),
+            count: 4,
+            reconnecting: false,
+            always_show_controls: false,
+        },
+        place: CardPlace::default(),
+        drag: None,
+    };
+    card(&mut shown);
+    scene.card = Some(shown);
+    scene
 }
 
 fn cameras(count: usize, watched: usize) -> Vec<SurfaceTile> {
@@ -480,6 +564,81 @@ pub fn stories() -> Vec<Story> {
             }
             scene
         }),
+        // The floating call card, away from the call view while watching.
+        story!("shell-call-card-screen", || with_card(
+            vec![screen(true)],
+            |_| {}
+        )),
+        story!("shell-call-card-screen-light", || light(with_card(
+            vec![screen(true)],
+            |_| {}
+        ))),
+        story!("shell-call-card-camera", || with_card(
+            vec![camera(true)],
+            |_| {}
+        )),
+        story!("shell-call-card-controls", || with_card(
+            vec![screen(true)],
+            |card| {
+                card.model.always_show_controls = true;
+                card.model.stream.audio_muted = Some(false);
+            }
+        )),
+        story!("shell-call-card-controls-light", || light(with_card(
+            vec![screen(true)],
+            |card| {
+                card.model.always_show_controls = true;
+                card.model.stream.audio_muted = Some(false);
+            }
+        ))),
+        story!("shell-call-card-stream-muted", || with_card(
+            vec![screen(true)],
+            |card| {
+                card.model.always_show_controls = true;
+                card.model.stream.audio_muted = Some(true);
+            }
+        )),
+        story!("shell-call-card-dragging", || with_card(
+            vec![screen(true)],
+            |card| card.drag = Some((-420., -260.))
+        )),
+        story!("shell-call-card-top-left-min", || with_card(
+            vec![camera(true)],
+            |card| card.place = CardPlace {
+                corner: CardCorner::TopLeft,
+                width: CARD_MIN_WIDTH,
+            }
+        )),
+        story!("shell-call-card-max", || with_card(
+            vec![screen(true)],
+            |card| { card.place.width = CARD_MAX_WIDTH }
+        )),
+        story!("shell-call-card-reconnecting", || {
+            let mut scene = with_card(vec![screen(true)], |card| card.model.reconnecting = true);
+            if let Some(bar) = &mut scene.bar {
+                bar.phase = CallPhase::Reconnecting(2);
+            }
+            scene
+        }),
+        // The card plays one; the surface keeps the rest: one more watched, one offered.
+        story!("shell-call-card-with-surface", || with_card(
+            vec![
+                screen(true),
+                camera(true),
+                tile("aiko-screen", "aiko", TileKind::Screen, false),
+            ],
+            |_| {}
+        )),
+        story!("shell-call-card-long-name", || with_card(
+            vec![tile(
+                "long-screen",
+                "a-person-with-a-very-long-display-name",
+                TileKind::Screen,
+                true,
+            )],
+            |card| card.model.room =
+                "The extremely long voice room name for the Friday night raid".into()
+        )),
         // The voice notice.
         story!("shell-voice-notice-join-failed", || notice(
             join_failed_notice()

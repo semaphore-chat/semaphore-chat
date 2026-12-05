@@ -15,6 +15,9 @@
 //!   phone there is no picture at all, only rows: tapping a watched one (or its Open) opens the
 //!   full-screen call view with it alone.
 //! - Your own share: a row with Stop sharing.
+//! - While the floating call card plays a watched stream ([`CallSurface::beside_card`]), the
+//!   surface has no picture: the rows only, and it hides when nothing is left
+//!   ([`shows_surface_beside_card`]).
 
 use super::super::Act;
 use crate::kit::{
@@ -123,6 +126,14 @@ pub fn shows_surface(tiles: &[SurfaceTile], sharing_screen: bool) -> bool {
     !tiles.is_empty() || sharing_screen
 }
 
+/// Whether the slot shows a surface while the floating call card plays one of the watched
+/// streams: the card replaces the surface's picture, so only what is left counts (something
+/// offered, more watched streams than the card's, or our own share).
+pub fn shows_surface_beside_card(tiles: &[SurfaceTile], sharing_screen: bool) -> bool {
+    let watched = tiles.iter().filter(|tile| tile.watched).count();
+    watched > 1 || tiles.len() > watched || sharing_screen
+}
+
 /// Watch, Open or Stop watching, with the track's sid.
 pub type WatchAct = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
@@ -149,6 +160,8 @@ pub struct CallSurface {
     sharing_screen: bool,
     frames: Option<Arc<VideoFrames>>,
     actions: SurfaceActions,
+    /// The floating call card plays a watched stream: no picture here.
+    card: bool,
 }
 
 impl CallSurface {
@@ -163,7 +176,15 @@ impl CallSurface {
             sharing_screen,
             frames,
             actions,
+            card: false,
         }
+    }
+
+    /// The floating call card plays one of the watched streams: the surface draws no picture
+    /// (and asks for none); "Watching N more" counts the others.
+    pub fn beside_card(mut self, card: bool) -> Self {
+        self.card = card;
+        self
     }
 }
 
@@ -226,8 +247,10 @@ impl RenderOnce for CallSurface {
         let visible: Rc<RefCell<Vec<TileDemand>>> = Rc::default();
 
         // The first watched stream (shares come first): its picture, which opens the call view.
-        // On a phone, no picture: the call view is a tap away and fills the screen.
-        let shown = (!phone).then(|| watched.first()).flatten().map(|tile| {
+        // On a phone, no picture: the call view is a tap away and fills the screen. Nor beside the
+        // floating card, which plays it.
+        let picture = !phone && !self.card;
+        let shown = picture.then(|| watched.first()).flatten().map(|tile| {
             let sid = tile.id.clone();
             let open = self.actions.open_stream.clone();
             let open_button = self.actions.open_stream.clone();

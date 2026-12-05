@@ -240,6 +240,8 @@ pub struct Settings {
     /// The personal dictionary on a server older than its synced one, by `"<server URL> <user
     /// id>"`: kept on this device for that account only, and handed to core after each sign-in.
     pub device_dictionaries: BTreeMap<String, Vec<String>>,
+    /// The floating call card's corner and width. `None`: bottom right, the default width.
+    pub call_card: Option<StoredCallCard>,
 }
 
 /// The app's sounds on this device.
@@ -309,8 +311,17 @@ impl Default for Settings {
             check_spelling: true,
             spell_languages: Vec::new(),
             device_dictionaries: BTreeMap::new(),
+            call_card: None,
         }
     }
+}
+
+/// Where the floating call card sits: `corner` is `CardCorner::key` ("bottom-right"); one that
+/// doesn't parse is the default corner. `width` is bounded when it is used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredCallCard {
+    pub corner: String,
+    pub width: f32,
 }
 
 /// The old float card's placement, one per `semaphore_ui::voice::dock::viewport_bucket`.
@@ -702,6 +713,10 @@ mod tests {
                 s.close_to_tray = true;
                 s.last_channel = Some("cc-general".into());
                 s.third_party_media = true;
+                s.call_card = Some(StoredCallCard {
+                    corner: "top-left".into(),
+                    width: 400.,
+                });
                 s.window = Some(WindowState {
                     x: -5,
                     y: 10,
