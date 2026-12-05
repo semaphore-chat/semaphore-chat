@@ -9,8 +9,10 @@
 //! - **Dismiss** is per version (saved in the settings), so a card for 1.4.0 stays away until
 //!   1.4.1. A dismissed failure stays away until the next attempt.
 //! - **Restart** goes through `AppConfig::restart`, the seam the binary implements: it starts the
-//!   new file (which waits for this app's single-instance lock) and quits, or reports why it
-//!   couldn't, and the app keeps running. Refused during a call: restarting would end it.
+//!   new AppImage (which waits for this app's single-instance lock), or the Windows installer
+//!   (silent; it starts the app again), and quits, or reports why it couldn't, and the app keeps
+//!   running. An installer that can't be started also links the release page. Refused during a
+//!   call: restarting would end it.
 //!
 //! The update itself is `semaphore-platform-desktop`'s: nothing here downloads, hashes or
 //! installs.
@@ -36,6 +38,11 @@ pub(super) struct Updates {
     dismissed_version: Option<String>,
     /// A failure's message the user put away; this run only.
     dismissed_failure: Option<String>,
+    /// The release page a restart failure links, until the updater's next state.
+    failure_release_url: Option<String>,
+    /// The Windows installer's last silent run failed (its marker was there at start): the first
+    /// ready installer is shown as that failure instead, with the release page.
+    install_failed: bool,
     /// Why this build doesn't check for updates.
     pub(super) off: Option<WhyNoUpdates>,
     /// Ends the schedule when the app quits.
@@ -79,6 +86,8 @@ impl Default for Updates {
             state: UpdateState::Idle,
             dismissed_version: None,
             dismissed_failure: None,
+            failure_release_url: None,
+            install_failed: false,
             off: None,
             stop: None,
             synced: SyncedActions::default(),
@@ -136,6 +145,7 @@ impl AppRoot {
         };
         // What an earlier run left: the replaced AppImage (this process proves its successor
         // starts) and a download killed half way.
+        self.updates.install_failed = updater.take_install_failure();
         updater.clear_leftovers();
         let (sender, receiver) = async_channel::unbounded();
         let activity = self.activity.clone();
@@ -183,6 +193,20 @@ impl AppRoot {
     }
 
     fn on_update_state(&mut self, state: UpdateState, cx: &mut Context<Self>) {
+        self.updates.failure_release_url = None;
+        let state = match (self.updates.install_failed, failed_install_notice(&state)) {
+            (true, Some((message, release_url))) => {
+                // Once: Retry brings "Restart to update" back.
+                self.updates.install_failed = false;
+                self.updates.failure_release_url = release_url;
+                self.updates.dismissed_failure = None;
+                UpdateState::Failed {
+                    message,
+                    retryable: true,
+                }
+            }
+            _ => state,
+        };
         self.updates.state = state;
         self.show_update_banner(cx);
         self.sync_update_actions(cx);
@@ -253,14 +277,18 @@ impl AppRoot {
                 }
             }
             UpdateBannerEvent::ReleaseNotes => {
-                if let UpdateState::Available {
-                    notes_url: Some(url),
-                    ..
-                } = &self.updates.state
-                {
-                    let url = url.clone();
-                    crate::open_url(&url, cx);
-                }
+                let url = match self.banner_status() {
+                    Some(UpdateStatus::Available {
+                        notes_url: Some(url),
+                        ..
+                    })
+                    | Some(UpdateStatus::Failed {
+                        release_url: Some(url),
+                        ..
+                    }) => url,
+                    _ => return,
+                };
+                crate::open_url(&url, cx);
             }
         }
     }
@@ -280,20 +308,27 @@ impl AppRoot {
             );
             return;
         }
+        let UpdateState::Ready { action, .. } = self.updates.state.clone() else {
+            return;
+        };
         let Some(restart) = self.config.restart.clone() else {
             log::warn!(
                 "the update is in place but this build has no way to restart: it runs next start"
             );
             return;
         };
-        if let Err(problem) = restart(cx) {
+        if let Err(problem) = restart(&action, cx) {
             log::warn!("restart to update failed: {problem}");
-            self.show_restart_problem(
-                format!(
-                    "The app couldn't restart ({problem}). The update runs the next time you start it."
-                ),
-                cx,
-            );
+            // An installer that couldn't start (gone, changed, refused) is not offered again:
+            // the file goes, and Retry downloads the release afresh.
+            if matches!(action, ReadyAction::Installer { .. })
+                && let Some(updater) = &self.updates.updater
+            {
+                updater.forget_ready();
+            }
+            let (message, release_url) = restart_problem(&action, &problem);
+            self.updates.failure_release_url = release_url;
+            self.show_restart_problem(message, cx);
         }
     }
 
@@ -328,7 +363,10 @@ impl AppRoot {
 
     /// What the card should show, or `None` when there is nothing (or it was dismissed).
     fn banner_status(&self) -> Option<UpdateStatus> {
-        let status = crate::update::status_of(&self.updates.state);
+        let mut status = crate::update::status_of(&self.updates.state);
+        if let UpdateStatus::Failed { release_url, .. } = &mut status {
+            release_url.clone_from(&self.updates.failure_release_url);
+        }
         (!card_is_hidden(
             &status,
             self.updates.dismissed_version.as_deref(),
@@ -382,6 +420,44 @@ impl AppRoot {
     }
 }
 
+/// What the card says when "Restart to update" couldn't happen, and the release page it links
+/// (only when the update can be finished by hand from there). The AppImage is already in place,
+/// so it runs on the next start; the Windows installer isn't, so the user is pointed at the
+/// release.
+fn restart_problem(action: &ReadyAction, problem: &str) -> (String, Option<String>) {
+    match action {
+        ReadyAction::Installer { release_url, .. } => (
+            format!(
+                "The installer couldn't be started ({problem}). Retry downloads it again, or get the update from the release page."
+            ),
+            release_url.clone(),
+        ),
+        ReadyAction::Restart { .. } | ReadyAction::Package { .. } => (
+            format!(
+                "The app couldn't restart ({problem}). The update runs the next time you start it."
+            ),
+            None,
+        ),
+    }
+}
+
+/// For a ready installer, what the card says when the previous silent install of it failed (the
+/// installer's marker), and the release page it links. `None` for any other state.
+fn failed_install_notice(state: &UpdateState) -> Option<(String, Option<String>)> {
+    match state {
+        UpdateState::Ready {
+            version,
+            action: ReadyAction::Installer { release_url, .. },
+        } => Some((
+            format!(
+                "The update to version {version} didn't install. Get it from the release page, or Retry to run the installer again."
+            ),
+            release_url.clone(),
+        )),
+        _ => None,
+    }
+}
+
 /// Whether the card stays away for this state. A version the user dismissed hides every notice
 /// about it; a dismissed failure hides only that failure's message, so a new one shows.
 fn card_is_hidden(
@@ -403,6 +479,68 @@ fn card_is_hidden(
 mod tests {
     use super::SyncedActions;
     use super::card_is_hidden;
+    use super::{failed_install_notice, restart_problem};
+
+    #[test]
+    fn a_failed_install_is_told_with_the_release_page() {
+        let version = semver::Version::parse("1.4.0").unwrap();
+        let ready = super::UpdateState::Ready {
+            version: version.clone(),
+            action: ReadyAction::Installer {
+                path: "C:/cache/updates/Setup.exe".into(),
+                sha256: Sha256Digest::from_bytes([1; 32]),
+                release_url: Some("https://example.org/releases/v1.4.0".into()),
+            },
+        };
+        assert_eq!(
+            failed_install_notice(&ready),
+            Some((
+                "The update to version 1.4.0 didn't install. Get it from the release page, or Retry to run the installer again."
+                    .into(),
+                Some("https://example.org/releases/v1.4.0".into())
+            ))
+        );
+        // Only a ready installer carries the notice.
+        let appimage = super::UpdateState::Ready {
+            version,
+            action: ReadyAction::Restart {
+                path: "/a.AppImage".into(),
+            },
+        };
+        assert_eq!(failed_install_notice(&appimage), None);
+        assert_eq!(failed_install_notice(&super::UpdateState::Checking), None);
+    }
+    use semaphore_platform_desktop::update::{ReadyAction, Sha256Digest};
+
+    /// An installer that couldn't be started says so and links the release; an AppImage that
+    /// couldn't restart is in place, so it says the next start runs it.
+    #[test]
+    fn a_restart_problem_says_what_happens_next() {
+        let installer = ReadyAction::Installer {
+            path: "C:/cache/updates/Setup.exe".into(),
+            sha256: Sha256Digest::from_bytes([1; 32]),
+            release_url: Some("https://example.org/releases/v1.4.0".into()),
+        };
+        assert_eq!(
+            restart_problem(&installer, "access denied"),
+            (
+                "The installer couldn't be started (access denied). Retry downloads it again, or get the update from the release page."
+                    .into(),
+                Some("https://example.org/releases/v1.4.0".into())
+            )
+        );
+        let appimage = ReadyAction::Restart {
+            path: "/home/mike/Semaphore.AppImage".into(),
+        };
+        assert_eq!(
+            restart_problem(&appimage, "no such file"),
+            (
+                "The app couldn't restart (no such file). The update runs the next time you start it."
+                    .into(),
+                None
+            )
+        );
+    }
 
     /// A download reports progress many times a second; each report re-runs the sync, and only a
     /// changed item rebuilds the menu bar or messages the tray.
@@ -453,6 +591,7 @@ mod tests {
         let failed = |message: &str| UpdateStatus::Failed {
             message: message.into(),
             retryable: true,
+            release_url: None,
         };
         assert!(card_is_hidden(
             &failed("The download stopped after 3 of 4 bytes."),

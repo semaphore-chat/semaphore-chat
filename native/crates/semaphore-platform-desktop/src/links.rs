@@ -599,6 +599,13 @@ pub fn same_windows_path(a: &str, b: &str) -> bool {
     normal(a) == normal(b)
 }
 
+/// One `REG_SZ` value under `HKEY_CURRENT_USER\<subkey>`, as text. The updater reads the
+/// installer's `InstallLocation` with it.
+#[cfg(windows)]
+pub(crate) fn registry_value(subkey: &str, name: &str) -> Option<String> {
+    windows::value(subkey, name)
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -646,7 +653,7 @@ mod windows {
     }
 
     /// One value, as text.
-    fn value(subkey: &str, name: &str) -> Option<String> {
+    pub(super) fn value(subkey: &str, name: &str) -> Option<String> {
         let subkey_w = wide(subkey);
         let mut key: HKEY = std::ptr::null_mut();
         // SAFETY: a valid string, and `key` is closed below.
@@ -792,6 +799,76 @@ mod windows {
             }
         }
         Ok(Registered::Ours)
+    }
+
+    /// Windows only (the `windows-link` CI job): [`registry_value`] against a real, temporary
+    /// HKCU key, as the updater reads the installer's `InstallLocation`.
+    #[cfg(test)]
+    mod windows_only_tests {
+        use super::*;
+
+        fn set(subkey: &str, name: &str, data: &str) {
+            let subkey_w = wide(subkey);
+            let mut key: HKEY = std::ptr::null_mut();
+            // SAFETY: valid strings; `key` is closed below.
+            let status = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    subkey_w.as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_SET_VALUE,
+                    std::ptr::null(),
+                    &mut key,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(status, ERROR_SUCCESS);
+            let name_w = wide(name);
+            let data_w = wide(data);
+            // SAFETY: `data_w` is `len * 2` bytes, NUL included.
+            let status = unsafe {
+                RegSetValueExW(
+                    key,
+                    name_w.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data_w.as_ptr().cast(),
+                    (data_w.len() * 2) as u32,
+                )
+            };
+            // SAFETY: opened above.
+            unsafe { RegCloseKey(key) };
+            assert_eq!(status, ERROR_SUCCESS);
+        }
+
+        #[test]
+        fn windows_only_reads_a_value_from_a_temporary_hkcu_key() {
+            let subkey = format!(r"Software\semaphore-test-registry-{}", std::process::id());
+            set(
+                &subkey,
+                "InstallLocation",
+                r"C:\Users\Someone\Programs\Semaphore Chat",
+            );
+            assert_eq!(
+                crate::links::registry_value(&subkey, "InstallLocation").as_deref(),
+                Some(r"C:\Users\Someone\Programs\Semaphore Chat")
+            );
+            assert_eq!(crate::links::registry_value(&subkey, "Missing"), None);
+            assert_eq!(
+                crate::links::registry_value(&format!(r"{subkey}\nope"), "InstallLocation"),
+                None
+            );
+            let base = wide(&subkey);
+            // SAFETY: a valid string; the key this test made.
+            let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, base.as_ptr()) };
+            assert_eq!(status, ERROR_SUCCESS);
+            assert_eq!(
+                crate::links::registry_value(&subkey, "InstallLocation"),
+                None
+            );
+        }
     }
 }
 

@@ -8,13 +8,16 @@
 //! `LinuxUpdater.runCommandWithSudoIfNeeded` in electron-updater 6.8.3; see `patches/README.md`).
 //! Native keeps the same trust model and schedule, and the same states, but never elevates:
 //! an AppImage is replaced in place and the app restarts; a package is downloaded and the app
-//! says how to install it; a Windows portable zip is only announced. See
+//! says how to install it; a copy the Windows installer installed downloads the (per-user)
+//! installer and runs it silently on restart; a Windows portable zip is only announced. See
 //! [`docs/packaging.md`](../../../../../docs/packaging.md), "Auto-update".
 //!
 //! - [`version`]: what a release calls itself, and which of two is newer.
 //! - [`manifest`]: the JSON release document, validated strictly.
 //! - [`signature`]: the feed's Ed25519 signature, the keys it is checked against, and when.
 //! - [`install`]: what kind of install this is, from an injectable environment.
+//! - [`acl`]: Windows' "is this folder the user's own" (owner and access list).
+//! - [`installer`]: checking and starting the downloaded Windows installer.
 //! - [`download`]: streaming to a temporary file, the SHA-256 check, and the AppImage swap.
 //! - [`state`]: [`state::UpdateState`], [`state::Updater`] and the check schedule.
 //!
@@ -23,8 +26,10 @@
 //! version, so tests and rigs never see this machine's environment. No UI types either: the app
 //! maps [`state::UpdateState`] to the view its banner and settings row draw.
 
+pub mod acl;
 pub mod download;
 pub mod install;
+pub mod installer;
 pub mod manifest;
 pub mod signature;
 pub mod state;
@@ -45,5 +50,7 @@ pub use signature::{
     BadOverrideKey, Ed25519Verify, FeedSource, MAX_SIGNATURE_BYTES, PublicKey, SignatureCheck,
     SignatureError, TrustedKeys, signature_policy, signature_url, verify_signature,
 };
-pub use state::{Schedule, UpdateConfig, UpdateSink, UpdateState, Updater, drive};
+pub use state::{
+    INSTALL_FAILED_MARKER, Schedule, UpdateConfig, UpdateSink, UpdateState, Updater, drive,
+};
 pub use version::{VersionError, is_newer, parse_version};

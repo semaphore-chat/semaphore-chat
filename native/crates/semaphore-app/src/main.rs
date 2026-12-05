@@ -5,7 +5,7 @@ use gpui_kit::*;
 use semaphore_app::AppConfig;
 use semaphore_app::desktop::DesktopServices;
 use semaphore_core::platform::AppPaths as _;
-use semaphore_platform_desktop::update::InstallKind;
+use semaphore_platform_desktop::update::{InstallKind, ReadyAction};
 use semaphore_platform_desktop::{
     DesktopEvent, DesktopPaths, KeyringSecrets, SystemClock, instance, links,
 };
@@ -247,6 +247,12 @@ fn main() -> ExitCode {
                 },
                 semaphore_app::update::UpdateStart::Off(_) => None,
             };
+            // Only the installer copy runs a downloaded installer.
+            let restart_installer = matches!(
+                &update,
+                semaphore_app::update::UpdateStart::On(options)
+                    if matches!(options.install, InstallKind::WindowsInstaller { .. })
+            );
             let desktop = DesktopServices::start(settings.get().close_to_tray, true, cx);
             if let Some(primary) = primary {
                 let sink = desktop.sink.clone();
@@ -263,29 +269,49 @@ fn main() -> ExitCode {
             let cold_start_links = desktop.sink.clone();
             let config = AppConfig {
                 update,
-                // The new build starts now, while this app still holds the lock; it waits for the
-                // lock (`--after-update`), which this process releases after shutting down. A
-                // build that can't be started leaves this app running and says why.
-                restart: Some(Rc::new(move |cx: &mut App| {
-                    let Some(path) = &restart_path else {
-                        return Err("this installation doesn't restart itself".into());
-                    };
-                    let mut command = semaphore_app::update::restart_command(
-                        path,
-                        restart_server_url.as_deref(),
-                        std::env::vars_os(),
-                    );
-                    match command.spawn() {
-                        Ok(_child) => {
-                            log::info!("started {}; quitting to hand over", path.display());
+                // An AppImage: the new build starts now, while this app still holds the lock; it
+                // waits for the lock (`--after-update`), which this process releases after shutting
+                // down. The Windows installer: it is checked again (folder, SHA-256) and started
+                // silently with `/S /RELAUNCH`; it waits for this app to quit, upgrades, and starts
+                // the app again. Anything that can't be started leaves this app running and says
+                // why.
+                restart: Some(Rc::new(
+                    move |action: &ReadyAction, cx: &mut App| match action {
+                        ReadyAction::Installer { path, sha256, .. } => {
+                            if !restart_installer {
+                                return Err("this installation doesn't run an installer".into());
+                            }
+                            semaphore_platform_desktop::update::installer::launch(path, sha256)
+                                .map_err(|error| error.to_string())?;
+                            log::info!(
+                                "started the installer {}; quitting so it can update",
+                                path.display()
+                            );
                             cx.quit();
                             Ok(())
                         }
-                        Err(error) => {
-                            Err(format!("{} could not be started: {error}", path.display()))
+                        ReadyAction::Restart { .. } | ReadyAction::Package { .. } => {
+                            let Some(path) = &restart_path else {
+                                return Err("this installation doesn't restart itself".into());
+                            };
+                            let mut command = semaphore_app::update::restart_command(
+                                path,
+                                restart_server_url.as_deref(),
+                                std::env::vars_os(),
+                            );
+                            match command.spawn() {
+                                Ok(_child) => {
+                                    log::info!("started {}; quitting to hand over", path.display());
+                                    cx.quit();
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    Err(format!("{} could not be started: {error}", path.display()))
+                                }
+                            }
                         }
-                    }
-                })),
+                    },
+                )),
                 secrets: Arc::new(KeyringSecrets::new()),
                 clock: Arc::new(SystemClock),
                 server_url,

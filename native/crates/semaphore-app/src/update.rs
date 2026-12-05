@@ -303,7 +303,8 @@ pub fn status_of(state: &UpdateState) -> UpdateStatus {
         UpdateState::Ready { version, action } => UpdateStatus::Ready {
             version: version.to_string(),
             how: match action {
-                ReadyAction::Restart { .. } => ReadyHow::Restart,
+                // The Windows installer runs on restart: the same card as the AppImage's.
+                ReadyAction::Restart { .. } | ReadyAction::Installer { .. } => ReadyHow::Restart,
                 ReadyAction::Package { command, .. } => ReadyHow::Package {
                     command: command.clone(),
                 },
@@ -312,6 +313,7 @@ pub fn status_of(state: &UpdateState) -> UpdateStatus {
         UpdateState::Failed { message, retryable } => UpdateStatus::Failed {
             message: message.clone(),
             retryable: *retryable,
+            release_url: None,
         },
     }
 }
@@ -383,6 +385,22 @@ mod tests {
             UpdateStatus::Failed {
                 message: "the server answered 503".into(),
                 retryable: true,
+                release_url: None,
+            }
+        );
+        // The installer copy's ready update is "Restart to update" too.
+        assert_eq!(
+            status_of(&UpdateState::Ready {
+                version: semver::Version::parse("1.4.0").unwrap(),
+                action: ReadyAction::Installer {
+                    path: "C:/cache/updates/Semaphore-Chat-Native-Setup-1.4.0-x64.exe".into(),
+                    sha256: semaphore_platform_desktop::update::Sha256Digest::from_bytes([7; 32]),
+                    release_url: None,
+                },
+            }),
+            UpdateStatus::Ready {
+                version: "1.4.0".into(),
+                how: ReadyHow::Restart,
             }
         );
     }

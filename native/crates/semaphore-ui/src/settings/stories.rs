@@ -813,6 +813,7 @@ pub fn stories() -> Vec<Story> {
                             "The download didn't match the release's SHA-256, so it was discarded."
                                 .into(),
                         retryable: true,
+                        release_url: None,
                     },
                     ..sample_desktop(LinkHandler::PackageOwned)
                 },

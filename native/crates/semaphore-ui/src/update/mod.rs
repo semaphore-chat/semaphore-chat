@@ -12,7 +12,7 @@
 //! | downloading | "Downloading update... N%" and a progress bar |
 //! | ready, AppImage | "Update downloaded! Version X is ready to install." with Restart to update |
 //! | ready, package | "Version X is downloaded." and the install command, with Show in folder |
-//! | failed | the message, with Retry when asking again could work |
+//! | failed | the message, with Retry when asking again could work, and Release page when the app couldn't start an update it had (the installer) |
 //! | up to date, checking | nothing (the settings row says so) |
 //!
 //! Dismissing is per version: the app remembers the version and stops showing the card for it.
@@ -55,6 +55,8 @@ pub enum UpdateStatus {
     Failed {
         message: String,
         retryable: bool,
+        /// The release's page, when the user can finish the update by hand from there.
+        release_url: Option<String>,
     },
 }
 
@@ -151,6 +153,9 @@ impl UpdateBanner {
         self.notes_url = match &status {
             Some(UpdateStatus::Available { notes_url, .. }) => {
                 notes_url.clone().map(SharedString::from)
+            }
+            Some(UpdateStatus::Failed { release_url, .. }) => {
+                release_url.clone().map(SharedString::from)
             }
             _ => None,
         };
@@ -340,6 +345,15 @@ impl UpdateBanner {
                 ));
             }
             UpdateStatus::Failed { retryable, .. } => {
+                if self.notes_url.is_some() {
+                    row = row.child(Self::button(
+                        "update-release-notes",
+                        "Release page",
+                        false,
+                        UpdateBannerEvent::ReleaseNotes,
+                        cx,
+                    ));
+                }
                 if *retryable {
                     row = row.child(Self::button(
                         "update-retry",
@@ -422,6 +436,7 @@ mod tests {
             summary(&UpdateStatus::Failed {
                 message: "The download stopped after 3 of 4 bytes.".into(),
                 retryable: true,
+                release_url: None,
             }),
             "The download stopped after 3 of 4 bytes."
         );
@@ -429,6 +444,7 @@ mod tests {
             UpdateStatus::Failed {
                 message: "x".into(),
                 retryable: false,
+                release_url: None,
             }
             .summary()
             .0,

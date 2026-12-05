@@ -120,6 +120,40 @@ check "uninstall recognises the old registration as its own" \
   grep -qF '${OrIf} $0 == '"'"'"$INSTDIR\${APP_EXE_NAME}" "%1"'"'" <<<"$section_uninstall"
 check "semaphore:// marked as a URL protocol" grep -qF 'URL Protocol' "$SCRIPT"
 
+# /S /RELAUNCH: the updater's run (crates/semaphore-platform-desktop/src/update/installer.rs).
+# The flag is read with GetOptions only when silent, the app is waited for before it is closed,
+# and the installed exe is started (with Exec: as this user, never elevated) only after a
+# successful install, with no arguments.
+INSTALLER_RS="$NATIVE_DIR/crates/semaphore-platform-desktop/src/update/installer.rs"
+on_init="$(awk '/^Function \.onInit/{f=1} f{print} /^FunctionEnd/{if(f)exit}' "$SCRIPT")"
+on_success="$(awk '/^Function \.onInstSuccess/{f=1} f{print} /^FunctionEnd/{if(f)exit}' "$SCRIPT")"
+check "the updater passes /S /RELAUNCH and nothing else (installer.rs)" \
+  grep -qF 'pub const INSTALLER_ARGS: [&str; 2] = ["/S", "/RELAUNCH"];' "$INSTALLER_RS"
+check "/RELAUNCH is read with GetOptions" grep -qF '${GetOptions} $R0 "/RELAUNCH" $R1' <<<"$on_init"
+relaunch_when_silent() { grep -A3 -F '${If} ${Silent}' <<<"$on_init" | grep -qF '"/RELAUNCH"'; }
+check "/RELAUNCH counts only when silent" relaunch_when_silent
+check "relaunch starts the installed exe on success" \
+  grep -qxF "    Exec '\"\$INSTDIR\\\${APP_EXE_NAME}\"'" <<<"$on_success"
+check "relaunch only when asked" grep -qF '${If} $Relaunch = 1' <<<"$on_success"
+# A failed /RELAUNCH install starts what is still installed and leaves the marker the app reads
+# (state.rs INSTALL_FAILED_MARKER), in the installer's own folder: the app's update cache.
+on_failed="$(awk '/^Function \.onInstFailed/{f=1} f{print} /^FunctionEnd/{if(f)exit}' "$SCRIPT")"
+STATE_RS="$NATIVE_DIR/crates/semaphore-platform-desktop/src/update/state.rs"
+check "a failed install acts only for the updater's run" grep -qF '${If} $Relaunch = 1' <<<"$on_failed"
+check "a failed install leaves the install-failed marker" grep -qF 'FileOpen $0 "$EXEDIR\install-failed" w' <<<"$on_failed"
+check "the app reads that marker (state.rs)" grep -qF 'pub const INSTALL_FAILED_MARKER: &str = "install-failed";' "$STATE_RS"
+check "a failed install starts the installed copy if it is still there" \
+  grep -qF '${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"' <<<"$on_failed"
+check "a failed install's relaunch is the same plain Exec" \
+  grep -qxF "      Exec '\"\$INSTDIR\\\${APP_EXE_NAME}\"'" <<<"$on_failed"
+if grep -v '^ *;' "$SCRIPT" | grep -qE 'ExecShell[^;]*runas|UAC\.nsh|RequestExecutionLevel (admin|highest)'; then
+  bad "relaunch never elevates"
+else
+  ok "relaunch never elevates"
+fi
+check "the updater's run waits for the app before closing it" \
+  grep -qF 'Call WaitForUpdatingApp' <<<"$section_install"
+
 if grep -v '^ *;' "$SCRIPT" | grep -qE 'nsProcess|WinShell|StdUtils|SpiderBanner|FileAssociation|UAC\.nsh'; then
   bad "only stock NSIS plug-ins and headers"
 else
