@@ -190,6 +190,8 @@ pub(crate) struct Options {
     pub update: Option<AnyView>,
     /// The account menu open over your own card.
     pub account_menu: bool,
+    /// The left island scrolled to its end (a long list under the update card).
+    pub left_at_end: bool,
     /// Real views in place of the stand-ins, for the W2 stories that show them in the shell.
     pub route_sidebar: Option<RouteSidebarSlot>,
     pub accessory: Option<AnyView>,
@@ -218,6 +220,7 @@ impl Default for Options {
             more_open: false,
             update: None,
             account_menu: false,
+            left_at_end: false,
             route_sidebar: None,
             accessory: None,
             content: None,
@@ -283,6 +286,7 @@ pub(crate) fn shell_view(
 
     let more_open = options.more_open;
     let account_menu = options.account_menu;
+    let left_at_end = options.left_at_end;
     let (connection, members_open, phone_content, side_panel) = (
         options.connection,
         options.members_open,
@@ -329,6 +333,9 @@ pub(crate) fn shell_view(
         shell.pinned_count = 1;
         shell.more_open = more_open;
         shell.account_menu_open = account_menu;
+        if left_at_end {
+            shell.left_scroll.scroll_to_bottom();
+        }
         shell.side_panel = panel;
         shell.side_panel_covers_centre = panel_covers_centre;
         shell
@@ -406,6 +413,21 @@ impl Render for PlaceholderAccessory {
 }
 
 /// Mirrors `unreadCommunityScenario`: `resources` unread, and two mentions in `help-desk`.
+/// Twenty more text channels in the first community: a list longer than the left island.
+fn many_channels(fixture: &mut Fixture) {
+    let community = fixture.first_community();
+    let Some(template) = fixture.channel_named(&community, "events").cloned() else {
+        return;
+    };
+    for index in 0..20 {
+        let mut channel = template.clone();
+        channel.id = format!("{}-more-{index}", template.id);
+        channel.name = format!("more-channel-{index}");
+        channel.position = 100 + index;
+        fixture.views.channels.push(channel);
+    }
+}
+
 fn mark_unread(fixture: &mut Fixture) {
     let community = fixture.first_community();
     if let Some(channel) = fixture.channel_named(&community, "resources") {
@@ -583,6 +605,21 @@ pub fn stories() -> Vec<Story> {
                 env,
                 Options {
                     update: Some(update_card(ready_appimage(), false, cx)),
+                    ..Options::default()
+                },
+                window,
+                cx,
+            )
+        }),
+        // The card is in the left island's flow: a long channel list scrolls above it, and its end
+        // (the voice rooms) is reachable, not hidden under the card.
+        Story::new("shell-update-ready-long-list", |env, window, cx| {
+            shell_view(
+                env,
+                Options {
+                    update: Some(update_card(ready_appimage(), false, cx)),
+                    edit: many_channels,
+                    left_at_end: true,
                     ..Options::default()
                 },
                 window,

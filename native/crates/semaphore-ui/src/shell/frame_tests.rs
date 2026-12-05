@@ -309,6 +309,43 @@ fn the_account_menu_opens_over_the_card_and_sign_out_is_asked_first(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn the_update_card_sits_under_the_left_islands_list_not_over_it(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    cx.update(|_, cx| {
+        let banner = cx.new(|cx| {
+            let mut banner = crate::update::UpdateBanner::new(cx);
+            banner.set_status(
+                Some(crate::update::UpdateStatus::Ready {
+                    version: "1.4.0".into(),
+                    how: crate::update::ReadyHow::Restart,
+                }),
+                cx,
+            );
+            banner
+        });
+        view.update(cx, |shell, _| {
+            shell.update_banner = Some(Rc::new(move |_: &mut Window, _: &mut App| {
+                Some(banner.clone().into_any_element())
+            }));
+        });
+    });
+    draw(cx);
+    let card = bounds_of(cx, "update-banner");
+    // The left island's scrolling list: the left scroll handle's viewport.
+    let body = view.read_with(cx, |shell, _| shell.left_scroll.bounds());
+    let user = bounds_of(cx, "user-card");
+    assert!(body.size.height > px(100.), "the list keeps room: {body:?}");
+    assert!(
+        body.bottom() <= card.top(),
+        "the list ends above the card: {body:?} / {card:?}"
+    );
+    assert!(
+        card.bottom() <= user.top(),
+        "the card is above your own card"
+    );
+}
+
+#[gpui_kit::test]
 fn the_phone_sheets_sign_out_is_asked_first_too(cx: &mut TestAppContext) {
     let (_, cx, events, _) = shell(cx, 390., general());
     click(cx, "dock-all");
