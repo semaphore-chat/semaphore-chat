@@ -19,6 +19,6 @@ pub use notice::{
     NoticeSeverity, VoiceNoticeBar, VoiceNoticeModel, ended_notice, join_failed_notice,
 };
 pub use surface::{
-    CallSurface, OFFERED_ROWS, SurfaceActions, SurfaceTile, TileKind, offered_summary,
-    shows_surface, surface_tiles, tile_label,
+    CallSurface, OFFERED_ROWS, SurfaceActions, SurfaceTile, TileKind, WatchAct, offer_status,
+    offered_summary, shows_surface, surface_tiles, tile_label, watching_more,
 };

@@ -8,8 +8,8 @@ use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
     QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent, TileDemand,
-    VoiceController, VoiceStageModel, build_tiles, choose_layout, display_name, grid_columns,
-    initial, tile_hue,
+    VoiceController, VoiceStageModel, Watch, build_tiles, choose_layout, display_name,
+    grid_columns, initial, tile_hue,
 };
 use super::soundboard::SoundboardBar;
 use crate::kit::{
@@ -218,6 +218,19 @@ impl VoiceStage {
     /// The layout and the rest of the view's own state, for stories and tests.
     pub fn set_view(&mut self, view: StageView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// The call surface's thumbnail or Watch: that stream alone in Spotlight when the call view
+    /// shows. A fill it clears gives its focus back at the next draw.
+    pub fn focus_stream(&mut self, watch: &Watch, cx: &mut Context<Self>) {
+        self.view.spotlight(&watch.tile_key());
+        cx.notify();
+    }
+
+    /// The call surface's "Watching N more": the grid, every watched picture on it.
+    pub fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.view.show_all();
         cx.notify();
     }
 

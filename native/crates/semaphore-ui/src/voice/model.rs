@@ -91,6 +91,11 @@ impl Watch {
         Some(&track.track_sid)
     }
 
+    /// Its tile's key in the call view, what the stage's spotlight and pin name.
+    pub fn tile_key(&self) -> String {
+        stream_key(&self.identity, self.kind)
+    }
+
     /// The watch for a track the view lists, by its sid.
     pub fn of_track(voice: &VoiceView, sid: &str) -> Option<Self> {
         voice.participants.iter().find_map(|person| {
@@ -189,6 +194,21 @@ impl StageView {
     pub fn pin(&mut self, key: &str) {
         self.pinned = Some(key.to_owned());
         self.mode = StageMode::Sidebar;
+    }
+
+    /// Opened from the call surface (a thumbnail or Watch): this picture alone, never toggled off,
+    /// and nothing filling the window over it.
+    pub fn spotlight(&mut self, key: &str) {
+        self.spotlit = Some(key.to_owned());
+        self.mode = StageMode::Spotlight;
+        self.fill = None;
+    }
+
+    /// The call surface's "Watching N more": every picture on the grid, nothing filling the
+    /// window.
+    pub fn show_all(&mut self) {
+        self.set_mode(StageMode::Grid);
+        self.fill = None;
     }
 
     /// A click on a picture in Grid (or the large one): it alone; again, back to Grid.
@@ -849,6 +869,32 @@ mod tests {
         assert_eq!(view.pinned.as_deref(), Some("c"), "the pin stays");
         view.set_mode(StageMode::Spotlight);
         assert_eq!(view.mode, StageMode::Spotlight);
+    }
+
+    /// The call surface's thumbnail and Watch: that stream alone, however often it is opened, and
+    /// over any fill; its key is the stage's tile key.
+    #[test]
+    fn opening_a_stream_spotlights_it_and_never_toggles_it_off() {
+        let watch = Watch::new("pri", StreamKind::Screen);
+        assert_eq!(watch.tile_key(), "pri-screen");
+        let mut view = StageView {
+            fill: Some("ben-camera".into()),
+            pinned: Some("ben-camera".into()),
+            ..StageView::default()
+        };
+        view.spotlight(&watch.tile_key());
+        view.spotlight(&watch.tile_key());
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref(), view.fill.as_deref()),
+            (StageMode::Spotlight, Some("pri-screen"), None)
+        );
+        assert_eq!(view.pinned.as_deref(), Some("ben-camera"), "the pin stays");
+        view.show_all();
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref(), view.fill.as_deref()),
+            (StageMode::Grid, None, None),
+            "Watching N more: every watched picture on the grid"
+        );
     }
 
     #[test]

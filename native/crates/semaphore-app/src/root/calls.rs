@@ -28,7 +28,7 @@ use semaphore_ui::kit::{CallSlot, CallStack};
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar,
-    VoiceNoticeModel, ended_notice, join_failed_notice, shows_surface, surface_tiles,
+    VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface, surface_tiles,
 };
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
@@ -185,9 +185,28 @@ impl Calls {
         self.watched.remove(watch);
     }
 
-    /// The surface's Stop watching: nothing is received until Watch again.
-    fn stop_watching(&mut self) {
-        self.watched.clear();
+    /// The surface's Watch or picture, by track: the stream it is, watched from here on (if it
+    /// wasn't already). `None` for a track the view no longer lists.
+    fn open(
+        &mut self,
+        voice: &semaphore_core::model::VoiceView,
+        sid: &str,
+        generation: u64,
+    ) -> Option<Watch> {
+        let watch = Watch::of_track(voice, sid)?;
+        if !self.watched.contains(&watch) {
+            self.watch(watch.clone(), generation);
+        }
+        Some(watch)
+    }
+
+    /// The surface asks core for video now (a picture on screen), so its frames are worth
+    /// drawing as they come. A phone's surface, or the call view, asks for none.
+    fn surface_wants_video(&self) -> bool {
+        self.surface_demands
+            .borrow()
+            .sent()
+            .is_some_and(|sent| !sent.is_empty())
     }
 
     /// The tracks the watched streams are now.
@@ -781,6 +800,32 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// The call surface's Watch, or a click on its picture: the stream is watched, and the call
+    /// view opens with it alone (Spotlight), as Discord's mini stream returns to the call.
+    pub(super) fn open_stream_by_track(&mut self, sid: &str, cx: &mut Context<Self>) {
+        let Some(voice) = self.core().map(|core| core.voice()) else {
+            return;
+        };
+        let generation = self.frames.as_ref().map_or(0, |frames| frames.generation());
+        let Some(watch) = self.calls.open(&voice, sid, generation) else {
+            return;
+        };
+        self.refresh_stage(cx);
+        if let Some(stage) = &self.stage {
+            stage.update(cx, |stage, cx| stage.focus_stream(&watch, cx));
+        }
+        self.open_call_view(cx);
+    }
+
+    /// The surface's "Watching N more": the call view on the grid, so every watched stream it
+    /// counted is on screen.
+    pub(super) fn open_watched_streams(&mut self, cx: &mut Context<Self>) {
+        if let Some(stage) = &self.stage {
+            stage.update(cx, |stage, cx| stage.show_all(cx));
+        }
+        self.open_call_view(cx);
+    }
+
     /// A screen share's volume from its tile's speaker, kept like the participant menu's slider.
     pub(super) fn set_screen_share_volume(&mut self, identity: String, percent: u32) {
         let Some(core) = self.core() else {
@@ -843,7 +888,14 @@ impl AppRoot {
         if !joining && shows_surface(&tiles, sharing) {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();
-            let (watch_root, stop_root) = (root.clone(), root.clone());
+            // A row's Watch and the picture's Open both lead to the call view, with it alone.
+            let open_on = |root: WeakEntity<AppRoot>| -> WatchAct {
+                Rc::new(move |sid, _, cx| {
+                    root.update(cx, |root, cx| root.open_stream_by_track(sid, cx))
+                        .ok();
+                })
+            };
+            let (stop_root, all_root) = (root.clone(), root.clone());
             let (open, share) = (controller.clone(), controller.clone());
             let last = self.calls.surface_demands.clone();
             let demands = controller.clone();
@@ -852,30 +904,27 @@ impl AppRoot {
                 sharing,
                 self.frames.clone(),
                 SurfaceActions {
-                    watch: Rc::new(move |sid, _, cx| {
-                        let sid = sid.to_owned();
-                        watch_root
+                    watch: open_on(root.clone()),
+                    open_stream: open_on(root),
+                    stop_watching: Rc::new(move |sid, _, cx| {
+                        stop_root
                             .update(cx, |root, cx| {
                                 let voice = root.core().map(|core| core.voice());
                                 if let Some(watch) =
-                                    voice.and_then(|voice| Watch::of_track(&voice, &sid))
+                                    voice.and_then(|voice| Watch::of_track(&voice, sid))
                                 {
-                                    root.set_watching(watch, true, cx);
+                                    root.set_watching(watch, false, cx);
                                 }
-                            })
-                            .ok();
-                    }),
-                    stop_watching: Rc::new(move |_, cx| {
-                        stop_root
-                            .update(cx, |root, cx| {
-                                root.calls.stop_watching();
-                                root.refresh_stage(cx);
-                                cx.notify();
                             })
                             .ok();
                     }),
                     stop_sharing: Rc::new(move |_, _| share.toggle_screen_share()),
                     open_call_view: Rc::new(move |_, _| open.open_call_view()),
+                    open_watched: Rc::new(move |_, cx| {
+                        all_root
+                            .update(cx, |root, cx| root.open_watched_streams(cx))
+                            .ok();
+                    }),
                     demands: Rc::new(move |list: Vec<TileDemand>| {
                         let changed = last.borrow_mut().painted(list);
                         if let Some(list) = changed {
@@ -904,7 +953,7 @@ impl AppRoot {
             let mut seen = frames.generation();
             loop {
                 let busy = this
-                    .read_with(cx, |root, _| !root.calls.watched.is_empty())
+                    .read_with(cx, |root, _| root.calls.surface_wants_video())
                     .unwrap_or(false);
                 let poll = if busy {
                     Duration::from_millis(8)
@@ -921,7 +970,7 @@ impl AppRoot {
                 let stalled = this.update_in(cx, |root, window, cx| {
                     let keeper = root.calls.surface_demands.clone();
                     if arrived
-                        && !root.calls.watched.is_empty()
+                        && root.calls.surface_wants_video()
                         && let Some(shell) = &root.shell
                     {
                         shell.update(cx, |_, cx| cx.notify());
@@ -1289,12 +1338,56 @@ mod tests {
         assert_eq!(calls.watch_generation, 9);
         calls.unwatch(&cam("a"));
         assert_eq!(calls.watched.len(), 1, "the call view stops one");
-        calls.stop_watching();
+        calls.unwatch(&cam("b"));
         assert!(calls.watched.is_empty());
         calls.watch(cam("a"), 1);
         calls.on_voice(&VoiceView::default());
         assert!(calls.watched.is_empty(), "a leave forgets every picture");
         assert!(calls.surface_demands.borrow().sent().is_none());
+    }
+
+    /// The surface's Watch and picture: the track is the person's stream, watched once (a
+    /// second open doesn't restart its generation), and a track that went opens nothing.
+    #[test]
+    fn opening_a_track_watches_its_stream_once() {
+        let mut calls = Calls::default();
+        let voice = connected(vec![
+            person("pri", Some("cam-p"), None),
+            person("ben", Some("cam-b"), Some("scr-b")),
+        ]);
+        assert_eq!(
+            calls.open(&voice, "scr-b", 5),
+            Some(Watch::new("ben", semaphore_ui::voice::StreamKind::Screen))
+        );
+        assert_eq!(calls.open(&voice, "cam-p", 9), Some(cam("pri")));
+        assert_eq!(calls.watch_generation, 9);
+        assert_eq!(calls.open(&voice, "cam-p", 12), Some(cam("pri")));
+        assert_eq!(calls.watch_generation, 9, "already watched: no new Watch");
+        assert_eq!(calls.open(&voice, "gone", 20), None);
+        assert_eq!(calls.watched.len(), 2);
+    }
+
+    /// The surface's redraw loop runs fast only while the surface asks for video: never for a
+    /// watch set alone (a phone's rows, or the call view drawing its own).
+    #[test]
+    fn the_surface_wants_video_only_while_it_asks_for_some() {
+        let mut calls = Calls::default();
+        calls.watch(cam("pri"), 0);
+        assert!(!calls.surface_wants_video(), "watched, nothing asked yet");
+        calls.surface_demands.borrow_mut().painted(Vec::new());
+        assert!(
+            !calls.surface_wants_video(),
+            "a phone's surface asks for none"
+        );
+        calls.surface_demands.borrow_mut().painted(vec![TileDemand {
+            track_sid: "cam".into(),
+            width_px: 288,
+            height_px: 162,
+            focused: false,
+        }]);
+        assert!(calls.surface_wants_video());
+        calls.surface_demands.borrow_mut().forget();
+        assert!(!calls.surface_wants_video(), "the call view took over");
     }
 
     fn cam(identity: &str) -> Watch {
