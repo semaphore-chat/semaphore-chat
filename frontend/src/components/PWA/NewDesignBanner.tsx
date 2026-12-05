@@ -1,12 +1,11 @@
-import React, { startTransition, useState } from 'react';
-import { Box, Button, Snackbar, Typography } from '@mui/material';
+import React, { lazy, startTransition, Suspense, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useElectronAPI } from '../../contexts/ElectronContext';
 import { useNewDesignSwitch } from '../../contexts/ThemeContext';
 import {
   BOTTOM_CHROME_ORDER,
+  SNACKBAR_GAP,
   TOAST_PRIORITY,
-  snackbarBottomSx,
   useBottomChromeOffset,
   useMeasuredChromeItem,
   useSnackbarGap,
@@ -19,8 +18,13 @@ import { INBOX_PATH } from '../../shell/loungeRoutes';
 import { useShellWidthRange } from '../../shell/widthRange';
 import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shell/newDesignBanner';
 
+const NewDesignBannerCard = lazy(() => import('./NewDesignBannerCard'));
+
+/** MUI's left inset for a bottom-left snackbar from `sm` up (the desktop layout's toast column). */
+const DESKTOP_INSET = 24;
+
 /**
- * "Try the new design?" offer in the classic shell. A snackbar like the install prompt: it queues behind
+ * "Try the new design?" offer in the classic shell. A toast like the install prompt (same place, no MUI): it queues behind
  * the update and install toasts (one at a time) and sits above the nav, voice bar and composer, so it
  * never pushes the layout. Web only (the desktop app does not show real screens in the new shell yet),
  * and only until "Try it" or "No thanks" is chosen. "Try it" turns the account setting on, which
@@ -52,67 +56,53 @@ export const NewDesignBanner: React.FC = () => {
 
   if (!wanted || !isMyTurn) return null;
 
+  const narrow = gap === SNACKBAR_GAP.xs;
+  const centred = placement.anchorOrigin.horizontal === 'center';
+  const bottom = `calc(${offset.css} + ${gap}px)`;
+  // The place MUI's bottom Snackbar had: full width less 8px on a phone, then centred or at the left corner.
+  const position: React.CSSProperties = narrow
+    ? { left: 8, right: 8 }
+    : centred
+      ? { left: '50%', transform: 'translateX(-50%)' }
+      : { left: DESKTOP_INSET };
+
   return (
-    <Snackbar
+    <div
       ref={measureRef}
-      open
-      anchorOrigin={placement.anchorOrigin}
+      role="status"
+      aria-live="polite"
       data-chrome-offset={offset.px}
-      sx={{ ...snackbarBottomSx(offset, gap), maxWidth: placement.maxWidth }}
+      style={{
+        position: 'fixed',
+        bottom,
+        zIndex: 1400,
+        boxSizing: 'border-box',
+        maxWidth: narrow ? undefined : placement.maxWidth,
+        ...position,
+        // The kit's card has no shadow of its own: a floating notice needs one.
+        filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35))',
+      }}
     >
-      <Box
-        role="status"
-        aria-live="polite"
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 1,
-          width: '100%',
-          boxSizing: 'border-box',
-          bgcolor: 'background.paper',
-          borderRadius: 2,
-          px: 2,
-          py: 1.5,
-          boxShadow: 8,
-          border: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
-          <Typography variant="body2" fontWeight={600}>
-            Try the new design?
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-            A cleaner, denser look. You can switch back any time in Settings &gt; Appearance.
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'flex', gap: 1, ml: 'auto' }}>
-          <Button
-            size="small"
-            onClick={() => {
-              dismissNewDesignBanner();
-              setDismissed(true);
-            }}
-          >
-            No thanks
-          </Button>
-          <Button size="small" variant="contained" onClick={() => {
-              // Any choice is remembered: the offer never returns here, even after switching back.
-              dismissNewDesignBanner();
-              design.setNewDesign(true);
-              // A page the new shell does not show yet (Home) would stay as it is: land on the inbox instead,
-              // so "Try it" visibly does what it says.
-              if (chooseShell({ pathname, enabled: true, width, electron: false }).kind === 'classic') {
-                startTransition(() => {
-                  void navigate(INBOX_PATH);
-                });
-              }
-            }}>
-            Try it
-          </Button>
-        </Box>
-      </Box>
-    </Snackbar>
+      <Suspense fallback={null}>
+        <NewDesignBannerCard
+          onNoThanks={() => {
+            dismissNewDesignBanner();
+            setDismissed(true);
+          }}
+          onTry={() => {
+            // Any choice is remembered: the offer never returns here, even after switching back.
+            dismissNewDesignBanner();
+            design.setNewDesign(true);
+            // A page the new shell does not show yet (Home) would stay as it is: land on the inbox instead,
+            // so "Try it" visibly does what it says.
+            if (chooseShell({ pathname, enabled: true, width, electron: false }).kind === 'classic') {
+              startTransition(() => {
+                void navigate(INBOX_PATH);
+              });
+            }
+          }}
+        />
+      </Suspense>
+    </div>
   );
 };
