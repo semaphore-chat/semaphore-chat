@@ -1,8 +1,8 @@
 /**
  * Render counts for the community left island (review I5): channel rows and voice room cards are memoised, so an
  * unread change re-renders the one row it touched, a presence event no channel row, and a speaking change in your
- * room only that room's card. Real data hooks (useCommunityPresence included) on MSW, the real socket handlers; the
- * kit's ListRow and AvatarStack are wrapped to count renders (by channel name / first person).
+ * room only that room's rows. Real data hooks (useCommunityPresence included) on MSW, the real socket handlers; the
+ * kit's ListRow and Avatar are wrapped to count renders (by channel name / person).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState, type ReactNode } from 'react';
@@ -23,7 +23,7 @@ vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-const counts = vi.hoisted(() => ({ rows: new Map<string, number>(), stacks: new Map<string, number>() }));
+const counts = vi.hoisted(() => ({ rows: new Map<string, number>(), avatars: new Map<string, number>() }));
 vi.mock('../../../kit', async (importOriginal) => {
   const kit = await importOriginal<typeof import('../../../kit')>();
   const { createElement } = await import('react');
@@ -35,10 +35,9 @@ vi.mock('../../../kit', async (importOriginal) => {
       if (props.focus !== undefined) counts.rows.set(props.primary, (counts.rows.get(props.primary) ?? 0) + 1);
       return createElement(kit.ListRow, props);
     },
-    AvatarStack: (props: Parameters<typeof kit.AvatarStack>[0]) => {
-      const key = props.people[0]?.name ?? '';
-      counts.stacks.set(key, (counts.stacks.get(key) ?? 0) + 1);
-      return createElement(kit.AvatarStack, props);
+    Avatar: (props: Parameters<typeof kit.Avatar>[0]) => {
+      counts.avatars.set(props.name, (counts.avatars.get(props.name) ?? 0) + 1);
+      return createElement(kit.Avatar, props);
     },
   };
 });
@@ -109,8 +108,11 @@ function serve() {
 /** A LiveKit room as far as useVoiceRoomPeople reads it: you and dropbear. */
 function fakeRoom() {
   return {
-    localParticipant: { identity: 'u-alexk', name: 'alexk', metadata: undefined },
-    remoteParticipants: new Map([['u-dropbear', { identity: 'u-dropbear', name: 'dropbear' }]]),
+    localParticipant: { identity: 'u-alexk', name: 'alexk', metadata: undefined, trackPublications: new Map() },
+    // dropbear's microphone is on, so a speaking ring shows (a muted person wears none).
+    remoteParticipants: new Map([
+      ['u-dropbear', { identity: 'u-dropbear', name: 'dropbear', trackPublications: new Map([['m', { source: 'microphone', isMuted: false }]]) }],
+    ]),
     on: () => undefined,
     off: () => undefined,
   };
@@ -148,7 +150,7 @@ function renderLeft() {
 beforeEach(() => {
   resetCommunityPresenceThrottle();
   counts.rows.clear();
-  counts.stacks.clear();
+  counts.avatars.clear();
   unread = [];
   online = ['u-dropbear'];
   voice.state = { isConnected: false, isConnecting: false, currentChannelId: null, room: null };
@@ -182,19 +184,20 @@ describe('CommunityLeft render counts', () => {
     expect([...counts.rows.values()].reduce((a, b) => a + b, 0)).toBe(0);
   });
 
-  it('a speaking change in your room re-renders that room card only', async () => {
+  it("a speaking change in your room re-renders that room's rows only", async () => {
     voice.state = { isConnected: true, isConnecting: false, currentChannelId: 'vc-squad', room: fakeRoom() };
     serve();
     renderLeft();
-    await screen.findByText('You and dropbear');
+    await screen.findByText('alexk (you)');
+    await screen.findByText('dropbear');
     await screen.findByText('kwam3');
-    counts.stacks.clear();
+    counts.avatars.clear();
     counts.rows.clear();
     act(() => setSpeaking(new Map([['u-dropbear', true]])));
-    await screen.findByText('dropbear is talking');
-    // Squad Up's stack starts with you (alexk); AFK's with kwam3
-    expect(counts.stacks.get('alexk')).toBeGreaterThanOrEqual(1);
-    expect(counts.stacks.get('kwam3') ?? 0).toBe(0);
+    await waitFor(() => expect(document.querySelector('[data-room-person="u-dropbear"] [data-kit-speaking]')).not.toBeNull());
+    // Squad Up's rows render again; AFK's (kwam3) do not.
+    expect(counts.avatars.get('dropbear')).toBeGreaterThanOrEqual(1);
+    expect(counts.avatars.get('kwam3') ?? 0).toBe(0);
     expect([...counts.rows.values()].reduce((a, b) => a + b, 0)).toBe(0);
   });
 });
@@ -203,6 +206,7 @@ describe('sanity', () => {
   it('the wrapped kit still renders real rows', async () => {
     serve();
     renderLeft();
-    await waitFor(() => expect(screen.getAllByRole('link').length).toBe(5));
+    // The three channel links (the voice rooms' rows are buttons).
+    await waitFor(() => expect(screen.getAllByRole('link').length).toBe(3));
   });
 });

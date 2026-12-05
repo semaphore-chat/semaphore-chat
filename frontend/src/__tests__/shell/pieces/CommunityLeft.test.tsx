@@ -89,7 +89,7 @@ import { UserCard, UserCardConnected } from '../../../shell/lounge/pieces/commun
 import { SignOutQuestionHost } from '../../../shell/lounge/pieces/signOutConfirm';
 import { ChannelSection } from '../../../shell/lounge/pieces/community/ChannelSection';
 import { callFromModel, callState } from '../../../shell/lounge/pieces/community/lines';
-import { peopleLine, talkingLine, aroundLine } from '../../../shell/lounge/pieces/community/lines';
+import { aroundLine } from '../../../shell/lounge/pieces/community/lines';
 import { setPendingVoiceJoin } from '../../../data/voiceJoin';
 
 /** A load face for a view (the connected pieces get theirs from useQueryLoadState). */
@@ -238,8 +238,9 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
       '#/community/c-1/channel/ch-general',
       '#/community/c-1/channel/ch-clips',
-      '#/community/c-1/channel/vc-squad',
     ]);
+    // The voice room is there too (its row is a button: it joins).
+    expect(screen.getByRole('button', { name: 'Join Squad Up' })).toBeInTheDocument();
     expect(screen.queryByText('mods')).toBeNull();
   });
 
@@ -295,8 +296,8 @@ describe('CommunityLeft (connected)', () => {
     expect(await screen.findByRole('img', { name: '1 mention' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /3 mentions/ })).toBeNull();
     expect(screen.getAllByRole('img', { name: /mention/ })).toHaveLength(1);
-    const card = screen.getByRole('link', { name: 'Squad Up' }).closest('div')!.parentElement!;
-    expect(within(card).queryByText(/\b[35]\b/)).toBeNull();
+    const room = screen.getByRole('button', { name: 'Join Squad Up' }).closest('[data-voice-room]')!;
+    expect(within(room as HTMLElement).queryByText(/\b[35]\b/)).toBeNull();
   });
 
   it('the selected channel shows no unread or mention even with counts', async () => {
@@ -326,7 +327,7 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getByRole('link', { name: 'lfg, unread' })).toBeInTheDocument();
   });
 
-  it('a voice join (the real socket handler) adds the person to the room card', async () => {
+  it('a voice join (the real socket handler) adds the person to the room\'s rows', async () => {
     serve();
     const { queryClient } = renderLeft();
     expect(await screen.findByText('dropbear')).toBeInTheDocument();
@@ -336,8 +337,9 @@ describe('CommunityLeft (connected)', () => {
         queryClient,
       );
     });
-    expect(await screen.findByText('dropbear and aiko')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'dropbear and aiko' })).toBeInTheDocument();
+    const rows = await screen.findByRole('list', { name: 'In Squad Up' });
+    await waitFor(() => expect(within(rows).getAllByRole('listitem').map((row) => row.getAttribute('data-room-person'))).toEqual(['u-dropbear', 'u-aiko']));
+    expect(within(rows).getByText('aiko')).toBeInTheDocument();
   });
 
   it('Join joins once through the shared join and opens the room\'s stage', async () => {
@@ -371,11 +373,11 @@ describe('CommunityLeft (connected)', () => {
     expect(navigationType).toBe('REPLACE');
   });
 
-  it("the room's name is a link to its stage, and it joins nothing", async () => {
+  it('the room on screen is the selected row, and it still joins (its pre-join is open)', async () => {
     serve();
-    renderLeft();
-    const link = await screen.findByRole('link', { name: 'Squad Up' });
-    expect(link).toHaveAttribute('href', '#/community/c-1/channel/vc-squad');
+    renderLeft('vc-squad', undefined, '/community/c-1/channel/vc-squad');
+    const row = await screen.findByRole('button', { name: 'Join Squad Up' });
+    expect(row).toHaveAttribute('aria-current', 'true');
     expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
   });
 
@@ -387,26 +389,33 @@ describe('CommunityLeft (connected)', () => {
     await waitFor(() => expect(mockPlaySound).toHaveBeenCalledWith('error'));
     expect(screen.queryByText(/Couldn't join/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    // The card is usable again (no spinner left behind).
-    expect(screen.getByRole('button', { name: 'Join Squad Up' })).not.toHaveAttribute('aria-busy');
+    // The row is usable again (no spinner left behind).
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Joining Squad Up' })).toBeNull());
+    expect(screen.getByRole('button', { name: 'Join Squad Up' })).toBeInTheDocument();
   });
 
-  it('no Join where the classic pre-join screen would refuse (no connect permission)', async () => {
+  it('no Join where the classic pre-join screen would refuse (no connect permission): the row only opens the room', async () => {
     mocks.connect = false;
     serve();
-    renderLeft();
-    expect(await screen.findByText("You can't join this room")).toBeInTheDocument();
+    const { user } = renderLeft();
+    await user.click(await screen.findByRole('button', { name: "Squad Up, you can't join this room" }));
     expect(screen.queryByRole('button', { name: 'Join Squad Up' })).toBeNull();
+    expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
+    expect(location).toBe('/community/c-1/channel/vc-squad');
   });
 
-  it('in the room: the card is outlined (current) and Leave leaves', async () => {
+  it('in the room: the row only opens the stage (no join, no Leave: leaving is the call bar\'s)', async () => {
     mocks.voiceState = { isConnected: true, isConnecting: false, currentChannelId: 'vc-squad', room: null };
     serve();
     const { user } = renderLeft();
-    await user.click(await screen.findByRole('button', { name: 'Leave Squad Up' }));
-    expect(mocks.leaveVoiceChannel).toHaveBeenCalled();
-    expect(screen.getByText("You're here")).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Squad Up' }).closest('[aria-current="true"]')).not.toBeNull();
+    const row = await screen.findByRole('button', { name: 'Squad Up, open the room' });
+    // Connected while a text channel is on screen: strong, not the selected pill.
+    expect(row).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('button', { name: /^Leave/ })).toBeNull();
+    await user.click(row);
+    expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
+    expect(mocks.leaveVoiceChannel).not.toHaveBeenCalled();
+    expect(location).toBe('/community/c-1/channel/vc-squad');
   });
 
   it('the channel list is one Tab stop; Down, End and Home move along it', async () => {
@@ -580,12 +589,12 @@ describe('CommunityLeft (review fixes)', () => {
     expect(await screen.findByRole('link', { name: 'news, announcement channel' })).toBeInTheDocument();
   });
 
-  it('in the room on another device: presence lists you, this device is not connected: "You on another device", Join stays', async () => {
+  it('in the room on another device: presence lists you, this device is not connected: "(you)", Join stays', async () => {
     serve({ squadPeople: [presenceUser('u-alexk', 'alexk'), presenceUser('u-dropbear', 'dropbear')] });
     renderLeft();
-    expect(await screen.findByText('You on another device and dropbear')).toBeInTheDocument();
+    expect(await screen.findByText('alexk (you)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Join Squad Up' })).toBeInTheDocument();
-    expect(screen.queryByText("You're here")).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Squad Up, open the room' })).toBeNull();
   });
 });
 
@@ -609,39 +618,101 @@ describe('the pieces (views)', () => {
     expect(aroundLine(1204)).toBe('1,204 online');
   });
 
-  it('voice card: speaking only in your own room, named in the stack and the line', () => {
+  const roomProps = {
+    name: 'Squad Up',
+    youId: 'me',
+    speaking: new Set<string>(),
+    youAreHere: false,
+    open: false,
+    canJoin: true,
+    joining: false,
+    onJoin: noop,
+    onOpen: noop,
+  };
+
+  it('voice room: one row per person, "(you)" for you, rings only in your own room and never on a muted or deafened person', () => {
     const people = [
       { id: 'u-dropbear', name: 'dropbear' },
-      { id: 'u-pri', name: 'pri' },
+      { id: 'u-pri', name: 'pri', muted: true },
+      { id: 'u-aiko', name: 'aiko', deafened: true },
       { id: 'me', name: 'alexk' },
     ];
-    const props = { name: 'Squad Up', href: '#/community/c-1/channel/vc-squad', people, youId: 'me', speaking: new Set(['u-dropbear']), canJoin: true, joining: false, onJoin: noop, onLeave: noop };
+    const speaking = new Set(['u-dropbear', 'u-pri', 'u-aiko', 'me']);
+    const rings = () => [...document.querySelectorAll('[data-kit-speaking]')].map((ring) => ring.closest('li')?.getAttribute('data-room-person'));
     const { rerender } = render(
       <Kit>
-        <VoiceRoomCard {...props} youAreHere={false} />
+        <VoiceRoomCard {...roomProps} people={people} speaking={speaking} />
       </Kit>,
     );
-    expect(screen.queryByText(/talking/)).toBeNull();
+    const rows = within(screen.getByRole('list', { name: 'In Squad Up' })).getAllByRole('listitem');
+    expect(rows.map((row) => row.getAttribute('data-room-person'))).toEqual(['u-dropbear', 'u-pri', 'u-aiko', 'me']);
+    expect(within(rows[3]).getByText('alexk (you)')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('dropbear')).toBeInTheDocument();
+    expect(rings()).toEqual([]);
     expect(screen.getByRole('button', { name: 'Join Squad Up' })).toBeInTheDocument();
     rerender(
       <Kit>
-        <VoiceRoomCard {...props} youAreHere />
+        <VoiceRoomCard {...roomProps} people={people} speaking={speaking} youAreHere />
       </Kit>,
     );
-    expect(screen.getByText('dropbear is talking')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /dropbear is talking/ })).toBeInTheDocument();
-    expect(screen.getByText('You, dropbear and pri')).toBeInTheDocument();
+    expect(rings()).toEqual(['u-dropbear', 'me']);
+    expect(screen.getByRole('button', { name: 'Squad Up, open the room' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Join Squad Up' })).toBeNull();
   });
 
-  it('voice card: empty room and a busy Join', () => {
+  it("voice room: a person's marks in native's order (Live, mic off, headphones off); a moderator's mute in red", () => {
+    const people = [
+      { id: 'u-tomatillo', name: 'tomatillo', streaming: true, muted: true, deafened: true },
+      { id: 'u-aiko', name: 'aiko', serverMuted: true, muted: true },
+      { id: 'u-gracie', name: 'gracie' },
+    ];
     render(
       <Kit>
-        <VoiceRoomCard name="AFK" href="#/community/c-1/channel/vc-afk" people={[]} youId="me" speaking={new Set()} youAreHere={false} canJoin joining onJoin={noop} onLeave={noop} />
+        <VoiceRoomCard {...roomProps} people={people} youAreHere />
       </Kit>,
     );
-    expect(screen.getByText('Nobody here')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Join AFK' })).toHaveAttribute('aria-busy', 'true');
+    const [tomatillo, aiko, gracie] = within(screen.getByRole('list', { name: 'In Squad Up' })).getAllByRole('listitem');
+    expect(within(tomatillo).getByText('Live')).toBeInTheDocument();
+    expect(within(tomatillo).getAllByRole('img').map((icon) => icon.getAttribute('aria-label'))).toEqual(['Muted', 'Deafened']);
+    const live = within(tomatillo).getByText('Live');
+    const muted = within(tomatillo).getByRole('img', { name: 'Muted' });
+    expect(live.compareDocumentPosition(muted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Server mute wins over a self-mute: one mic, the moderator's.
+    expect(within(aiko).getAllByRole('img').map((icon) => icon.getAttribute('aria-label'))).toEqual(['Muted by a moderator']);
+    expect(within(gracie).queryAllByRole('img')).toEqual([]);
+  });
+
+  it('voice room: a click joins when you may and are not here, otherwise only opens', async () => {
+    const onJoin = vi.fn();
+    const onOpen = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Kit>
+        <VoiceRoomCard {...roomProps} people={[]} onJoin={onJoin} onOpen={onOpen} />
+      </Kit>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Join Squad Up' }));
+    expect(onJoin).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    rerender(
+      <Kit>
+        <VoiceRoomCard {...roomProps} people={[]} canJoin={false} onJoin={onJoin} onOpen={onOpen} />
+      </Kit>,
+    );
+    await user.click(screen.getByRole('button', { name: "Squad Up, you can't join this room" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onJoin).toHaveBeenCalledTimes(1);
+  });
+
+  it('voice room: empty (no rows) and joining (a spinner, the row still pressable)', () => {
+    render(
+      <Kit>
+        <VoiceRoomCard {...roomProps} name="AFK" people={[]} joining />
+      </Kit>,
+    );
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Joining AFK' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join AFK' })).not.toHaveAttribute('aria-busy');
   });
 
   it("voice card and user card: each person's avatar takes personColour(their id)", () => {
@@ -652,21 +723,13 @@ describe('the pieces (views)', () => {
     ];
     render(
       <Kit>
-        <VoiceRoomCard name="Squad Up" href="#/community/c-1/channel/vc-squad" people={people} youId="me" speaking={new Set()} youAreHere={false} canJoin joining={false} onJoin={noop} onLeave={noop} />
+        <VoiceRoomCard {...roomProps} people={people} />
         <UserCard name="alexk" colour={personColour('me')} online line={null} call={null} onSettings={noop} onProfile={noop} onSignOut={noop} />
       </Kit>,
     );
     expect(screen.getByText('DR')).toHaveStyle({ backgroundColor: personColour('u-dropbear') });
     expect(screen.getByText('PR')).toHaveStyle({ backgroundColor: personColour('u-pri') });
     expect(screen.getByText('AL')).toHaveStyle({ backgroundColor: personColour('me') });
-  });
-
-  it('people and talking lines', () => {
-    const twelve = Array.from({ length: 12 }, (_, i) => ({ id: `u-${i}`, name: `p${i}` }));
-    expect(peopleLine(twelve, 'u-3')).toBe('You, p0 and 10 more');
-    expect(peopleLine([{ id: 'me', name: 'alexk' }], 'me')).toBe('You');
-    expect(talkingLine(twelve, new Set(['u-1', 'u-2', 'u-3', 'u-4']), 'u-4')).toBe('p1, p2 and 1 more are talking');
-    expect(talkingLine(twelve, new Set(['me']), 'me')).toBeNull();
   });
 
   it('user card: status only, never a call control; the account menu always', async () => {

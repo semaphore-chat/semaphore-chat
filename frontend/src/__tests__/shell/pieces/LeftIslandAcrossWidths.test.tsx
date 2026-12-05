@@ -74,15 +74,15 @@ function Frame() {
               <VoiceRoomCard
                 key="squad"
                 name="Squad Up"
-                href="#/community/c-1/channel/vc-squad"
                 people={[]}
                 youId="me"
                 speaking={new Set()}
                 youAreHere={false}
+                open={false}
                 canJoin
                 joining
                 onJoin={noop}
-                onLeave={noop}
+                onOpen={noop}
               />,
             ]}
             onLeave={noop}
@@ -116,7 +116,7 @@ describe('the left island across widths', () => {
     await user.click(screen.getByRole('button', { name: 'Couch Co-op, community menu' }));
     expect(screen.getByRole('menu', { name: 'Couch Co-op menu' })).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'channel-5', hidden: true });
-    expect(screen.getByRole('button', { name: 'Join Squad Up', hidden: true })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status', { name: 'Joining Squad Up', hidden: true })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Account menu', hidden: true })).toBeInTheDocument();
 
     for (const [width, footer] of [
@@ -130,7 +130,7 @@ describe('the left island across widths', () => {
       expect(body.scrollTop).toBe(120);
       expect(screen.getByRole('menu', { name: 'Couch Co-op menu' })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'channel-5', hidden: true })).toBe(link);
-      expect(screen.getByRole('button', { name: 'Join Squad Up', hidden: true })).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByRole('status', { name: 'Joining Squad Up', hidden: true })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Account menu', hidden: true }) !== null).toBe(footer);
     }
   });
