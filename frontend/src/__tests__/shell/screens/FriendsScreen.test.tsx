@@ -149,7 +149,8 @@ describe('The Friends page', () => {
     const { user: u } = renderFriends('/friends?tab=pending');
     const incoming = await screen.findByRole('region', { name: 'Incoming' });
     expect(within(incoming).getByText('tomatillo')).toBeInTheDocument();
-    expect(within(incoming).getByText('moss.social · today')).toBeInTheDocument();
+    // An hour ago is "yesterday" just after midnight; the day words themselves are tested in data/friends.
+    expect(within(incoming).getByText(/^moss\.social · (today|yesterday)$/)).toBeInTheDocument();
     const sent = screen.getByRole('region', { name: 'Sent' });
     expect(within(sent).getByText('moss.social · 3 days ago')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Pending/ })).toHaveTextContent('1');
