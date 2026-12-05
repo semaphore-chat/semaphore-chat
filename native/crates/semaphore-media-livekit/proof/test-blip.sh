@@ -30,7 +30,7 @@ done
 
 export NATIVE_DOCKER_ARGS="-e LK_URL=ws://$LK_STACK_NAME:7880 -e BLIP_DIR=$BLIP_DIR -e RUST_LOG=${RUST_LOG:-warn}"
 status=0
-"$NATIVE/scripts/in-image.sh" cargo test -p semaphore-media-livekit --test blip "${@:-}" -- --test-threads=1 --nocapture || status=$?
+"$NATIVE/scripts/in-image.sh" cargo test -p semaphore-media-livekit --test blip "${@:-}" -- --ignored --test-threads=1 --nocapture || status=$?
 echo "== fault daemon log" >&2
 cat "$BLIP_DIR/daemon.log" >&2
 exit "$status"

@@ -1379,7 +1379,12 @@ impl Inner {
                 .unwrap_or_else(|p| p.into_inner())
                 .clone();
             if let Some(source) = &source {
-                match source.token().await {
+                // A token fetch against a frozen backend can take its whole 30 s read timeout.
+                let fetched = tokio::select! {
+                    fetched = source.token() => fetched,
+                    _ = leave.changed() => return Err(RejoinEnd::Left),
+                };
+                match fetched {
                     Ok(fresh) => *token = fresh,
                     // Core has no call to give a token for: it ended it (access lost, the channel
                     // gone, the session over), so there's nothing to rejoin.
@@ -1451,14 +1456,10 @@ impl Inner {
             let event = tokio::select! {
                 event = events.recv() => event,
                 _ = leave.changed() => return RoomEnd::Left,
-                _ = self.lose_room.notified() => {
-                    close_lost(room).await;
-                    return RoomEnd::Lost;
-                }
+                _ = self.lose_room.notified() => return close_lost(room, leave).await,
                 _ = stuck => {
                     log::warn!("the SDK has been reconnecting for {stuck_after:?}: rejoining instead");
-                    close_lost(room).await;
-                    return RoomEnd::Lost;
+                    return close_lost(room, leave).await;
                 }
             };
             let Some(event) = event else {
@@ -2092,15 +2093,27 @@ enum RejoinEnd {
     GaveUp(String),
 }
 
-/// Closes a room we're abandoning. The SDK must stop its own reconnecting, or a late success there
-/// would join a second session as us and throw the rejoined one out (`DuplicateIdentity`), so the
-/// close is awaited; but a close stuck on a dead connection mustn't hold up the rejoin forever.
-async fn close_lost(room: &Room) {
-    if tokio::time::timeout(Duration::from_secs(10), room.close())
-        .await
-        .is_err()
-    {
-        log::warn!("closing the lost room took over 10 s; rejoining anyway");
+/// Closes a room we're abandoning, then says how `run_room` ends: `Lost` (rejoin), or `Left` if
+/// the user hung up meanwhile.
+///
+/// The close must finish: only its end (`RtcEngine::close`) cancels the SDK's own reconnect, and an
+/// SDK reconnect that succeeded later would join a second session as us and throw the rejoined one
+/// out (`DuplicateIdentity`, which ends the call). So it runs as its own task, never dropped: a
+/// close stuck on a dead connection goes on in the background while the rejoin starts after 10 s,
+/// and hanging up isn't held up by it at all.
+async fn close_lost(room: &Arc<Room>, leave: &mut watch::Receiver<bool>) -> RoomEnd {
+    let room = room.clone();
+    let closing = tokio::spawn(async move {
+        let _ = room.close().await;
+    });
+    tokio::select! {
+        closed = tokio::time::timeout(Duration::from_secs(10), closing) => {
+            if closed.is_err() {
+                log::warn!("closing the lost room takes over 10 s; it goes on in the background");
+            }
+            RoomEnd::Lost
+        }
+        _ = leave.changed() => RoomEnd::Left,
     }
 }
 

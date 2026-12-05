@@ -7,9 +7,10 @@
 //! The faults are the server's: LiveKit frozen (`docker pause`) for 10, 45 and 90 s, and LiveKit
 //! killed and answered by a "503 no available server" stand-in for 20 s before it starts again with
 //! no rooms (what node `ace` did on 2026-12-05). The test can't run docker inside the build image,
-//! so it asks `scripts/voice-fault.sh` on the host through files in `BLIP_DIR`. Each test skips,
-//! loudly, without `LK_URL` and `BLIP_DIR`; they must run one at a time (`--test-threads=1`),
-//! because a fault hits every room on the server.
+//! so it asks `scripts/voice-fault.sh` on the host through files in `BLIP_DIR`. The tests are
+//! `#[ignore]`d, so a plain `cargo test` reports them as skipped; `test-blip.sh` runs them with
+//! `--ignored`. Without `LK_URL` and `BLIP_DIR` each still returns early, loudly. They must run one
+//! at a time (`--test-threads=1`), because a fault hits every room on the server.
 
 #[path = "../examples/common/token.rs"]
 mod token;
@@ -249,6 +250,7 @@ async fn blip(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs LiveKit and scripts/voice-fault.sh: run proof/test-blip.sh"]
 async fn a_10s_server_freeze_is_survived() {
     let rig = rig!();
     let (a, b) = blip(
@@ -265,6 +267,7 @@ async fn a_10s_server_freeze_is_survived() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs LiveKit and scripts/voice-fault.sh: run proof/test-blip.sh"]
 async fn a_45s_server_freeze_is_survived() {
     let rig = rig!();
     let (a, b) = blip(
@@ -282,6 +285,7 @@ async fn a_45s_server_freeze_is_survived() {
 
 /// Past the SDK's 60 s budget: only the engine's own rejoin brings the call back.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs LiveKit and scripts/voice-fault.sh: run proof/test-blip.sh"]
 async fn a_90s_server_freeze_is_survived_by_rejoining() {
     let rig = rig!();
     let (a, b) = blip(
@@ -303,6 +307,7 @@ async fn a_90s_server_freeze_is_survived_by_rejoining() {
 
 /// The 2026-12-05 shape: the server dies with its rooms, and the first handshakes get 503s.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs LiveKit and scripts/voice-fault.sh: run proof/test-blip.sh"]
 async fn a_server_restart_behind_503s_is_survived() {
     let rig = rig!();
     let (a, b) = blip(
@@ -322,6 +327,7 @@ async fn a_server_restart_behind_503s_is_survived() {
 /// off, and the engine's own rejoin (closing a room on a frozen server first) brings the call back.
 /// 5 s here so a 45 s freeze trips it; the app's is 75 s.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs LiveKit and scripts/voice-fault.sh: run proof/test-blip.sh"]
 async fn a_reconnect_stuck_past_the_watchdog_is_replaced_by_a_rejoin() {
     let rig = rig!();
     let policy = RejoinPolicy {

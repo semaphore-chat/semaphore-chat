@@ -7,6 +7,8 @@ use semaphore_core::model::{
     ConnectionQuality, LocalMediaView, LocalShare, ParticipantView, UserView, VideoDemand,
     VideoTrackView, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::platform::CoreError;
+use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
@@ -723,20 +725,27 @@ async fn a_share_that_finishes_starting_after_leaving_changes_nothing() {
     assert_eq!(local(&rig), LocalMediaView::default());
 }
 
-/// A rejoin whose token the server refuses for good (access lost, 403; the channel gone, 404)
-/// ends the call at once and stops the engine, as the web does, instead of "Reconnecting" for
-/// minutes against a refusal that can't change.
+/// A rejoin whose token the API refuses for good (access lost, 403; the channel gone, 404) ends
+/// the call at once and stops the engine, as the web does, instead of "Reconnecting" for minutes
+/// against a refusal that can't change.
 #[tokio::test]
 async fn a_rejoin_token_refused_for_good_ends_the_call_and_stops_the_engine() {
-    for status in [403, 404] {
+    for (status, code) in [(403, ErrorCode::Forbidden), (404, ErrorCode::NotFound)] {
         let mut rig = in_call(&["me"]).await;
         rig.core
             .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
         rig.core
             .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
-        *rig.backend.token_error.lock().unwrap() = Some(backend_error(status, "no access"));
+        *rig.backend.token_error.lock().unwrap() = Some(api_error(status, code, "no access"));
 
-        assert!(rig.core.voice_token().await.is_err());
+        // `Unavailable`, so the engine stops before connecting again with its old token.
+        assert!(
+            matches!(
+                rig.core.voice_token().await,
+                Err(CoreError::Unavailable { .. })
+            ),
+            "{status}"
+        );
         rig.settle().await;
 
         let voice = rig.core.voice();
@@ -749,36 +758,47 @@ async fn a_rejoin_token_refused_for_good_ends_the_call_and_stops_the_engine() {
             "the engine stops rejoining ({status})"
         );
         assert!(voice_calls(&rig).contains(&"leave".to_owned()), "{status}");
-        // The engine's next ask finds no call, and stops on that too.
         assert!(matches!(
             rig.core.voice_token().await,
-            Err(semaphore_core::platform::CoreError::Unavailable { .. })
+            Err(CoreError::Unavailable { .. })
         ));
     }
 }
 
-/// A passing failure (the server down, a 5xx) is the engine's to retry: the call stays.
+/// A passing failure is the engine's to retry, and the call stays: the server down, a 5xx, a
+/// rate limit, and a 404 or 403 that a proxy wrote rather than the API (Traefik answers
+/// `404 page not found` while a restarting backend has no ready endpoint), as the web counts only
+/// the API's own body.
 #[tokio::test]
 async fn a_rejoin_token_that_fails_for_now_leaves_the_call_rejoining() {
-    for status in [0, 500, 503, 429] {
+    let passing = [
+        unparsed_error(0, "connection refused"),
+        api_error(500, ErrorCode::Internal, "boom"),
+        api_error(503, ErrorCode::Unavailable, "try later"),
+        api_error(429, ErrorCode::RateLimited, "slow down"),
+        unparsed_error(404, "404 page not found"),
+        unparsed_error(403, "<html>Forbidden</html>"),
+        unparsed_error(503, "no available server"),
+    ];
+    for error in passing {
+        let what = format!("{} {}", error.status, error.message);
         let mut rig = in_call(&["me"]).await;
         rig.core
             .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
         rig.core
             .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
-        *rig.backend.token_error.lock().unwrap() = Some(backend_error(status, "try later"));
+        *rig.backend.token_error.lock().unwrap() = Some(error);
 
-        assert!(rig.core.voice_token().await.is_err());
+        assert!(
+            matches!(rig.core.voice_token().await, Err(CoreError::Failed { .. })),
+            "{what}: the engine keeps trying"
+        );
         rig.settle().await;
 
-        assert_eq!(
-            rig.core.voice().status,
-            VoiceStatus::Reconnecting,
-            "{status}"
-        );
+        assert_eq!(rig.core.voice().status, VoiceStatus::Reconnecting, "{what}");
         assert!(
             !media_calls(&rig).contains(&"disconnect".to_owned()),
-            "{status}"
+            "{what}"
         );
     }
 }

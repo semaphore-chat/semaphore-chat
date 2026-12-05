@@ -181,14 +181,21 @@ pub fn refused() -> BackendError {
     }
 }
 
-pub fn backend_error(status: u16, message: &str) -> BackendError {
+/// An error the API wrote: its `ErrorResponseDto`, parsed, with this code.
+pub fn api_error(status: u16, code: ErrorCode, message: &str) -> BackendError {
     BackendError {
         status,
-        code: ErrorCode::Unknown(format!("HTTP_{status}")),
+        code,
         message: message.into(),
         retryable: status >= 500,
         retry_after_ms: None,
     }
+}
+
+/// What `semaphore_api` makes of a body that isn't the API's (a proxy's page, a dropped request):
+/// the status kept, the code `UNKNOWN`, the body as the message.
+pub fn unparsed_error(status: u16, body: &str) -> BackendError {
+    api_error(status, ErrorCode::Unknown("UNKNOWN".into()), body)
 }
 
 pub fn user_json(id: &str) -> Value {

@@ -132,9 +132,19 @@ impl State {
 /// A token refusal no retry can change: access to the room is gone (403: banned, removed, the
 /// channel made private) or the room is (404). The web ends the call at once on these too
 /// (`definitiveRejoinFailure`). A 401 has already ended the whole session (`backend_failed`).
+///
+/// Only an answer the API itself wrote counts, as the web counts only a parsed NestJS body
+/// (`httpStatusOf`): a proxy's own 404 or 403 is passing. Traefik with no ready backend (a
+/// single-replica backend restarting, the very blip a rejoin rides out) answers
+/// `404 page not found`. `semaphore_api`'s `unparsed()` keeps such a body's status with the code
+/// `UNKNOWN`, which the API never sends for these: its filter gives them `FORBIDDEN`, `NOT_FOUND`
+/// or a more specific code.
 fn token_refused_for_good(error: &BackendError) -> bool {
-    matches!(error.status, 403 | 404)
+    matches!(error.status, 403 | 404) && error.code.as_str() != UNPARSED_CODE
 }
+
+/// The code `semaphore_api` gives a body that isn't the API's `ErrorResponseDto`.
+const UNPARSED_CODE: &str = "UNKNOWN";
 
 fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto {
     wire::CreateTokenDto {
@@ -772,7 +782,14 @@ impl Core {
             if token_refused_for_good(&error) {
                 self.end_refused_call(&room, &error);
             }
-            self.backend_failed(error)
+            let failure = self.backend_failed(error);
+            // Refused for good, or a 401 that ended the session: the call is gone, and
+            // `Unavailable` stops the engine's rejoin before it connects again with the old token.
+            if self.read(|state| state.voice.room.is_none()) {
+                unavailable("voice: the server won't let this call back in")
+            } else {
+                failure
+            }
         })?;
         Ok(token.token)
     }
