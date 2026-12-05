@@ -168,8 +168,9 @@ export const CannotJoin = () => (
 );
 
 /**
- * The marks in your own room, native's order: Live (screen share), muted, muted by a moderator (red), deafened, all
- * three at once. dropbear, pri and you are in the speaking set: pri is muted, so only dropbear and you wear the ring.
+ * The marks in your own room, native's order: Live (screen share), muted, muted by a moderator (the same mic off),
+ * deafened, all three at once. dropbear, pri and you are in the speaking set: pri is muted, so only dropbear and you
+ * wear the ring (inside the avatar).
  */
 export const PeopleMarks = () => (
   <Left rooms={[room({ name: 'Squad Up', people: MARKED, youAreHere: true, speaking: new Set(['u-dropbear', 'u-alexk', 'u-pri']) }), AFK]} />

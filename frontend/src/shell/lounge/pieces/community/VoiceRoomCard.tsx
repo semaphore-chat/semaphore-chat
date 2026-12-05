@@ -5,16 +5,18 @@
  *
  * The row on screen is selected; the room you are connected to elsewhere is strong, its speaker in the positive
  * colour. A press on the row joins the room (when you aren't in it and may) and opens its stage; in the room
- * already, it only opens the stage. Leaving is the call bar's (or the stage's). Speaking rings show only in the
- * room you are connected to, the only room whose speaking is known; marks other than deafened and server mute
- * are known there only too (other rooms' people come from the server's presence).
+ * already, it only opens the stage. Leaving is the call bar's (or the stage's). Speaking rings (inside the avatar,
+ * as native's) show only in the room you are connected to, the only room whose speaking is known; a speaker's row
+ * also says ", talking" to assistive technology. Mic off and Live are known there only too. Deliberate divergence
+ * from native: other rooms still show mic off (a moderator's mute) and headphones off from the server's presence,
+ * where native shows no marks outside your own room.
  *
  * Join is offered only when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`);
  * without it the speaker is a lock and the row only opens the room.
  */
 import { memo, useCallback, useMemo, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useWidthRange } from '../../../../kit';
+import { Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
 import { useRoomMarks } from '../../../../data/roomMarks';
@@ -67,12 +69,12 @@ export interface VoiceRoomCardProps {
   onEdit?(): void;
 }
 
-/** A person's row: under the room's name, past the row's icon (native's 28 px, less the avatar slot's ring room). */
-const PERSON_INDENT = 24;
+/** A person's row: under the room's name, past the row's icon (native's `PERSON_INDENT`). */
+const PERSON_INDENT = 28;
 /** A person's row height (native's). */
 const PERSON_ROW = 28;
-/** Room for the speaking ring round the avatar (two `border.selected`), so it stays in the row and never shifts it. */
-const RING_ROOM = 4;
+/** The speaking ring's width: the kit's `border.selected` (2 px; the kit does not export its tokens to the shell). */
+const RING_WIDTH = 2;
 
 const personRowStyle = {
   display: 'flex',
@@ -83,31 +85,42 @@ const personRowStyle = {
   paddingInlineStart: PERSON_INDENT,
   paddingInlineEnd: 8,
 } as const;
-const ringSlotStyle = { display: 'inline-flex', flexShrink: 0, padding: RING_ROOM } as const;
+const faceStyle = { position: 'relative', display: 'inline-flex', flexShrink: 0 } as const;
 const nameStyle = { flex: '1 1 auto', minWidth: 0, display: 'flex' } as const;
 const marksStyle = { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 } as const;
 const listStyle = { listStyle: 'none', margin: 0, padding: 0 } as const;
 
-function PersonRow({ person, you, speaking }: { person: VoiceRoomPersonView; you: boolean; speaking: boolean }): JSX.Element {
+/**
+ * The speaking ring as native draws it in a voice room's row: inside the avatar's own box (an inset ring over the
+ * face), so the avatar stays 20 px and nothing round it moves.
+ */
+function InsetRing(): JSX.Element {
+  const { positive } = useKitPalette();
+  return (
+    <span
+      aria-hidden="true"
+      data-room-speaking=""
+      style={{ position: 'absolute', inset: 0, borderRadius: '50%', boxShadow: `inset 0 0 0 ${RING_WIDTH}px ${positive}`, pointerEvents: 'none' }}
+    />
+  );
+}
+
+function PersonRowView({ person, you, speaking }: { person: VoiceRoomPersonView; you: boolean; speaking: boolean }): JSX.Element {
   const loaded = useAuthenticatedImage(person.src === undefined ? (person.avatarFileId ?? null) : null).blobUrl ?? undefined;
+  // Native folds a moderator's mute into the same mic-off mark.
   const micOff = person.serverMuted === true || person.muted === true;
   // A muted or deafened person shows no ring (the speaking set can lag their mute by a moment).
   const ring = speaking && !micOff && person.deafened !== true;
   return (
     <li style={personRowStyle} data-room-person={person.id}>
-      <span style={ringSlotStyle}>
-        <Avatar
-          name={person.name}
-          src={person.src ?? loaded}
-          colour={personColour(person.id)}
-          size="xs"
-          presence={ring ? 'speaking' : undefined}
-          decorative
-        />
+      <span style={faceStyle}>
+        <Avatar name={person.name} src={person.src ?? loaded} colour={personColour(person.id)} size="xs" decorative />
+        {ring && <InsetRing />}
       </span>
       <span style={nameStyle}>
         <Text variant="meta" tone={ring ? 'default' : 'secondary'} truncate>
           {you ? `${person.name} (you)` : person.name}
+          {ring && <span style={visuallyHidden}>, talking</span>}
         </Text>
       </span>
       <span style={marksStyle}>
@@ -116,16 +129,15 @@ function PersonRow({ person, you, speaking }: { person: VoiceRoomPersonView; you
             Live
           </Pill>
         )}
-        {person.serverMuted === true ? (
-          <Icon name="MicOff" size="sm" tone="danger" label="Muted by a moderator" />
-        ) : (
-          person.muted === true && <Icon name="MicOff" size="sm" tone="secondary" label="Muted" />
-        )}
+        {micOff && <Icon name="MicOff" size="sm" tone="secondary" label="Muted" />}
         {person.deafened === true && <Icon name="HeadphoneOff" size="sm" tone="secondary" label="Deafened" />}
       </span>
     </li>
   );
 }
+
+/** Memoised: a speaking change renders only the rows whose speaking changed (each `person` keeps its identity). */
+const PersonRow = memo(PersonRowView);
 
 function VoiceRoomCardView({
   name,
@@ -203,13 +215,12 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
   const open = pathname === route;
 
   // The row joins and opens the room's stage in the same press: the stage then shows the join (its pending
-  // join) and, on a failure, its pre-join with the call slot's notice. A second press is 'busy' in the shared
-  // join. A join already running for another room does nothing here: this press neither joins nor moves you.
-  // On the room's own route, arrive is a replace, not a duplicate entry.
+  // join) and, on a failure, its pre-join with the call slot's notice. A repeat press on this room is 'busy' in
+  // the shared join. While another room's join runs, the press only opens this room (native's guard: no second
+  // join starts). On the room's own route, arrive is a replace, not a duplicate entry.
   const onJoin = useCallback(() => {
     const pending = getPendingVoiceJoin();
-    if (pending !== null && pending !== room.id) return;
-    void join(room, communityId);
+    if (pending === null || pending === room.id) void join(room, communityId);
     navigate(route, { replace: open });
   }, [join, room, communityId, route, open, navigate]);
   const onOpen = useCallback(() => navigate(route, { replace: open }), [navigate, route, open]);

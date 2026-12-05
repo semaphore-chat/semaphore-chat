@@ -194,7 +194,7 @@ describe('CommunityLeft render counts', () => {
     counts.avatars.clear();
     counts.rows.clear();
     act(() => setSpeaking(new Map([['u-dropbear', true]])));
-    await waitFor(() => expect(document.querySelector('[data-room-person="u-dropbear"] [data-kit-speaking]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-room-person="u-dropbear"] [data-room-speaking]')).not.toBeNull());
     // Squad Up's rows render again; AFK's (kwam3) do not.
     expect(counts.avatars.get('dropbear')).toBeGreaterThanOrEqual(1);
     expect(counts.avatars.get('kwam3') ?? 0).toBe(0);

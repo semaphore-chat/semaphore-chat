@@ -125,7 +125,7 @@ const threeIslandsInCall = (mode: ModeName, route: LoungeRoute) =>
   );
 
 /**
- * Everything real at once, in a call: the dock, the community left island (Squad Up outlined "You're here", the
+ * Everything real at once, in a call: the dock, the community left island (Squad Up's row strong with a green speaker, the
  * user card in its footer), the members, and the call slot (the surface with a watched share and an offered
  * camera, above the call bar). Compact and wide: the slot under the left island's footer; phone: between the pane
  * and the dock.

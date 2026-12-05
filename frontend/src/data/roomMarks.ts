@@ -1,7 +1,8 @@
 /**
  * The marks beside each person in the room you are connected to, read from LiveKit: their microphone is off,
  * they are deafened, they share their screen. Other rooms' people come from the server's voice presence, which
- * carries only deafened and server mute, so their marks are those two (the native client's rule too).
+ * carries only deafened and server mute, so their marks are those two. That is a deliberate divergence from the
+ * native client, which shows no marks outside your own room (a follow-up gives native the same).
  *
  * Headless and free of livekit-client values (event names and track sources are the string mirrors in
  * features/voice/livekitEvents), like `useCallVideo`. The listener on the room is this hook's own; it changes

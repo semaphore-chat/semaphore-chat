@@ -355,14 +355,13 @@ describe('CommunityLeft (connected)', () => {
     await act(async () => finish());
   });
 
-  it("a Join does nothing while another room's join is pending", async () => {
+  it("while another room's join is pending, a press opens this room without joining it (native's guard)", async () => {
     serve();
     setPendingVoiceJoin('vc-other');
     const { user } = renderLeft();
     await user.click(await screen.findByRole('button', { name: 'Join Squad Up' }));
     expect(mocks.joinVoiceChannel).not.toHaveBeenCalled();
-    expect(location).toBe('/community/c-1');
-    expect(navigationType).toBe('POP');
+    expect(location).toBe('/community/c-1/channel/vc-squad');
   });
 
   it('Join on the room already on screen replaces the history entry, not a duplicate one', async () => {
@@ -638,7 +637,7 @@ describe('the pieces (views)', () => {
       { id: 'me', name: 'alexk' },
     ];
     const speaking = new Set(['u-dropbear', 'u-pri', 'u-aiko', 'me']);
-    const rings = () => [...document.querySelectorAll('[data-kit-speaking]')].map((ring) => ring.closest('li')?.getAttribute('data-room-person'));
+    const rings = () => [...document.querySelectorAll('[data-room-speaking]')].map((ring) => ring.closest('li')?.getAttribute('data-room-person'));
     const { rerender } = render(
       <Kit>
         <VoiceRoomCard {...roomProps} people={people} speaking={speaking} />
@@ -656,11 +655,13 @@ describe('the pieces (views)', () => {
       </Kit>,
     );
     expect(rings()).toEqual(['u-dropbear', 'me']);
+    // Said to assistive technology too, on the speakers' rows only.
+    expect(rows.map((row) => row.textContent?.endsWith(', talking'))).toEqual([true, false, false, true]);
     expect(screen.getByRole('button', { name: 'Squad Up, open the room' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Join Squad Up' })).toBeNull();
   });
 
-  it("voice room: a person's marks in native's order (Live, mic off, headphones off); a moderator's mute in red", () => {
+  it("voice room: a person's marks in native's order (Live, mic off, headphones off); a moderator's mute is the same mic off", () => {
     const people = [
       { id: 'u-tomatillo', name: 'tomatillo', streaming: true, muted: true, deafened: true },
       { id: 'u-aiko', name: 'aiko', serverMuted: true, muted: true },
@@ -677,8 +678,8 @@ describe('the pieces (views)', () => {
     const live = within(tomatillo).getByText('Live');
     const muted = within(tomatillo).getByRole('img', { name: 'Muted' });
     expect(live.compareDocumentPosition(muted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Server mute wins over a self-mute: one mic, the moderator's.
-    expect(within(aiko).getAllByRole('img').map((icon) => icon.getAttribute('aria-label'))).toEqual(['Muted by a moderator']);
+    // A moderator's mute (with or without a self-mute) is one mic off, as native's.
+    expect(within(aiko).getAllByRole('img').map((icon) => icon.getAttribute('aria-label'))).toEqual(['Muted']);
     expect(within(gracie).queryAllByRole('img')).toEqual([]);
   });
 
