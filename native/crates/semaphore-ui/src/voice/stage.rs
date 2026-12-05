@@ -4,6 +4,7 @@
 //! asked for. A picture can also fill the whole window, until Esc.
 
 use super::bar::voice_bar;
+use super::connection::quality_bars;
 use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
@@ -1719,31 +1720,6 @@ fn tile_marks(tile: &Tile) -> Vec<MediaStatus> {
             VoiceBadgeKind::ServerMuted => MediaStatus::ServerMuted,
         })
         .collect()
-}
-
-pub(super) fn quality_bars(quality: QualityLevel, sem: &Sem) -> impl IntoElement {
-    let lit = match quality {
-        QualityLevel::Excellent | QualityLevel::Good => sem.role.positive,
-        QualityLevel::Poor => sem.role.warning,
-        QualityLevel::Lost => sem.role.danger,
-        QualityLevel::Unknown => sem.role.text_dim,
-    };
-    div()
-        .flex()
-        .items_end()
-        .gap(px(2.))
-        .h(px(14.))
-        .children([6., 10., 14.].iter().enumerate().map(|(index, height)| {
-            div()
-                .w(px(4.))
-                .h(px(*height))
-                .rounded(px(1.))
-                .bg(if index < quality.bars() {
-                    lit
-                } else {
-                    sem.role.hairline
-                })
-        }))
 }
 
 impl Render for VoiceStage {

@@ -1,6 +1,7 @@
 //! Voice bar and video tiles. Unit U11.
 
 mod bar;
+mod connection;
 mod debug;
 /// Giving back the pictures a view asked for while it isn't drawing.
 pub mod demands;
@@ -25,13 +26,17 @@ pub(crate) use stories::test_card;
 #[cfg(feature = "stories")]
 mod stories_w4;
 #[cfg(feature = "stories")]
-pub(crate) use stories_w4::recording_stage;
+pub(crate) use stories_w4::{recording_stage, sample_soundboard};
 
+pub use connection::{
+    CallStats, ConnectionBars, connection_label, connection_panel, quality_title, stat_rows,
+};
 pub use debug::{DebugActions, voice_debug_panel};
 pub use demands::DemandKeeper;
 pub(crate) use frames::Fit;
 pub use frames::VideoFrames;
 
+pub(crate) use bar::soundboard_anchor;
 pub use incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner, incoming_subtitle,

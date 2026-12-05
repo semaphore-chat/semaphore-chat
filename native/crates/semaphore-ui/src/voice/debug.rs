@@ -328,6 +328,18 @@ pub fn voice_debug_panel(
                 cx,
             ))
             .child(row(
+                "Jitter",
+                media.jitter_ms.map_or_else(dash, |ms| format!("{ms} ms")),
+                cx,
+            ))
+            .children(media.sending.map(|video| {
+                row(
+                    "Sending",
+                    format!("{}x{} \u{b7} {} fps", video.width, video.height, video.fps),
+                    cx,
+                )
+            }))
+            .child(row(
                 "Audio codec",
                 media.audio_codec.clone().unwrap_or_else(dash),
                 cx,

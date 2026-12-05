@@ -662,6 +662,11 @@ fn soundboard_story(view: SoundboardView, window: &mut Window, cx: &mut App) -> 
     stage.into()
 }
 
+/// A ready soundboard, for other modules' stories (the call bar's More).
+pub(crate) fn sample_soundboard() -> SoundboardView {
+    board(LoadState::Ready, some_sounds())
+}
+
 fn board(state: LoadState, sounds: Vec<SoundboardSound>) -> SoundboardView {
     SoundboardView {
         community_id: "c1".into(),
@@ -755,6 +760,8 @@ fn diagnostics(status: VoiceStatus) -> VoiceDiagnosticsView {
             candidate_types: vec!["host".into(), "srflx".into()],
             rtt_ms: Some(42),
             packet_loss_pct: Some(0.4),
+            jitter_ms: Some(3),
+            sending: None,
             audio_codec: Some("opus".into()),
             bitrate_in_kbps: Some(96),
             bitrate_out_kbps: Some(48),

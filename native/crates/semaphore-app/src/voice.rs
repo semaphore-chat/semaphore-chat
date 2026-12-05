@@ -146,6 +146,8 @@ pub enum VoiceRequest {
     OpenMore,
     /// B11: the call bar's room name: the call view.
     OpenCallView,
+    /// The call bar's Connection details: the voice debug panel, opened (never toggled shut).
+    OpenVoiceDebug,
     /// The call view's Watch or Stop watching on someone's tile.
     Watching {
         watch: semaphore_ui::voice::Watch,
@@ -284,6 +286,10 @@ impl VoiceController for AppVoice {
 
     fn open_call_view(&self) {
         let _ = self.requests.try_send(VoiceRequest::OpenCallView);
+    }
+
+    fn open_voice_debug(&self) {
+        let _ = self.requests.try_send(VoiceRequest::OpenVoiceDebug);
     }
 
     fn set_watching(&self, watch: semaphore_ui::voice::Watch, on: bool) {

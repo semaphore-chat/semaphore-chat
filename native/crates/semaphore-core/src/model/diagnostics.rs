@@ -31,9 +31,21 @@ pub struct MediaDiagnostics {
     pub candidate_types: Vec<String>,
     pub rtt_ms: Option<u32>,
     pub packet_loss_pct: Option<f32>,
+    /// Interarrival jitter of the audio we receive, in ms.
+    pub jitter_ms: Option<u32>,
+    /// The largest video we send (camera or screen), while we send one.
+    pub sending: Option<SendingVideo>,
     pub audio_codec: Option<String>,
     pub bitrate_in_kbps: Option<u32>,
     pub bitrate_out_kbps: Option<u32>,
+}
+
+/// The video we send, as the encoder last reported it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SendingVideo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 /// One line of the panel's event log.

@@ -1,12 +1,12 @@
 //! The bar along the bottom of a call: where you are, how the connection is, and the controls.
 //! The bar is one rounded kit Card; its controls are kit IconButtons with the shared icon set.
 
+use super::connection::ConnectionBars;
 use super::model::{
     ShareLook, VoiceController, VoiceStageModel, bar_subtitle, camera_label, mic_blocked_reason,
     screen_label,
 };
 use super::soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
-use super::stage::quality_bars;
 use crate::kit::{
     Card, Icon, IconButton, IconButtonVariant, LiveElement, Padding, Politeness, announce,
     type_text,
@@ -95,10 +95,28 @@ fn soundboard_button(
                 toggle.toggle_soundboard(true);
             }
         });
-    let popover = open.then(|| {
-        let play = controller.clone();
-        let retry = controller.clone();
-        let close = controller.clone();
+    let popover = open.then(|| soundboard_anchor(view, controller, cx));
+    Some(
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .children(popover)
+            .into_any_element(),
+    )
+}
+
+/// The soundboard's popover, its bottom-right corner at the top-right of the button it is put in
+/// (a relative parent): the call view's soundboard button, or the call bar's More.
+pub(crate) fn soundboard_anchor(
+    view: &semaphore_core::model::SoundboardView,
+    controller: Arc<dyn VoiceController>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let play = controller.clone();
+    let retry = controller.clone();
+    let close = controller;
+    div().absolute().top_0().right_0().child(
         deferred(
             anchored()
                 .anchor(Anchor::BottomRight)
@@ -113,18 +131,7 @@ fn soundboard_button(
                     cx,
                 ))),
         )
-        .with_priority(1)
-    });
-    Some(
-        div()
-            .relative()
-            .flex_shrink_0()
-            .child(button)
-            .children(popover.map(|popover| {
-                // Its bottom-right corner at the button's top-right.
-                div().absolute().top_0().right_0().child(popover)
-            }))
-            .into_any_element(),
+        .with_priority(1),
     )
 }
 
@@ -246,16 +253,16 @@ pub(super) fn voice_bar(
                         }),
                 ),
         )
-        .children((!narrow).then(|| {
-            quality_bars(
-                if reconnecting.is_some() {
-                    super::model::QualityLevel::Poor
-                } else {
-                    model.local_quality
-                },
-                &sem,
-            )
-        }));
+        // Always on screen, phone widths too: its panel has the numbers.
+        .child(ConnectionBars::new(
+            "voice-connection",
+            if reconnecting.is_some() {
+                super::model::QualityLevel::Poor
+            } else {
+                model.local_quality
+            },
+            model.stats,
+        ));
 
     let blocked = mic_blocked_reason(voice);
     let live = blocked.is_none() && (!(voice.muted || ptt_idle) || ptt_held);

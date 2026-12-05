@@ -7,9 +7,10 @@ use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
     JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, PushedCallRing,
     QueuedCapture, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
-    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ShareTracks, SoundCue,
-    SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView,
-    VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, SendingVideo, ShareTracks,
+    SoundCue, SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent,
+    VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView,
+    VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -269,9 +270,18 @@ pub struct MediaDiagnostics {
     pub candidate_types: Vec<String>,
     pub rtt_ms: Option<u32>,
     pub packet_loss_pct: Option<f32>,
+    pub jitter_ms: Option<u32>,
+    pub sending: Option<SendingVideo>,
     pub audio_codec: Option<String>,
     pub bitrate_in_kbps: Option<u32>,
     pub bitrate_out_kbps: Option<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SendingVideo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[uniffi::remote(Record)]

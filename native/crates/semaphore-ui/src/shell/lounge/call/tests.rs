@@ -1,10 +1,13 @@
 //! The call slot: its words (pure, the web's `callBarLine` and `callSurfaceText` cases) and what
 //! the bar, the surface and the notice draw and do.
 
+use super::bar::{bar_quality, folds_shares};
 use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::kit::BehaviourRoot;
-use crate::voice::{PttState, TileDemand, VoiceController, VoiceStageModel};
+use crate::voice::{
+    CallStats, PttState, QualityLevel, ShareLook, TileDemand, VoiceController, VoiceStageModel,
+};
 use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -169,6 +172,31 @@ fn the_line_says_the_most_important_thing_first() {
         s("dropbear is talking", Accent, false)
     );
     assert_eq!(text(&bar(|_| {})), s("Voice connected", Secondary, false));
+    let measured = |m: &mut CallBarModel| {
+        m.stats = Some(CallStats {
+            rtt_ms: Some(38),
+            ..CallStats::default()
+        })
+    };
+    assert_eq!(
+        text(&bar(measured)),
+        s("Voice connected \u{b7} 38 ms", Secondary, false)
+    );
+    assert_eq!(
+        text(&bar(|m| {
+            measured(m);
+            m.is_dm = true;
+        })),
+        s("Call connected \u{b7} 38 ms", Secondary, false)
+    );
+    // The round trip is only ever on the connected line.
+    assert_eq!(
+        text(&bar(|m| {
+            measured(m);
+            m.muted = true;
+        })),
+        s("Muted", Secondary, false)
+    );
     assert_eq!(
         text(&bar(|m| m.is_dm = true)),
         s("Call connected", Secondary, false)
@@ -321,6 +349,24 @@ impl VoiceController for Recorder {
     fn open_call_view(&self) {
         self.push("open");
     }
+    fn set_camera(&self, on: bool) {
+        self.push(format!("camera {on}"));
+    }
+    fn toggle_screen_share(&self) {
+        self.push("share");
+    }
+    fn open_capture(&self) {
+        self.push("capture");
+    }
+    fn toggle_soundboard(&self, open: bool) {
+        self.push(format!("soundboard {open}"));
+    }
+    fn open_settings(&self) {
+        self.push("settings");
+    }
+    fn open_voice_debug(&self) {
+        self.push("debug");
+    }
 }
 
 type Body = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -336,14 +382,35 @@ impl Render for Host {
 }
 
 fn bar_rig(cx: &mut TestAppContext, model: CallBarModel) -> (Rig<Host, ()>, Arc<Recorder>) {
+    bar_rig_with(cx, model, |bar| bar)
+}
+
+fn bar_rig_with(
+    cx: &mut TestAppContext,
+    model: CallBarModel,
+    edit: impl Fn(CallBar) -> CallBar + 'static,
+) -> (Rig<Host, ()>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let controller = recorder.clone();
     let rig = rig(cx, 900., move |_, _| {
         Host(Box::new(move |_, _| {
-            CallBar::new(model.clone(), controller.clone()).into_any_element()
+            edit(CallBar::new(model.clone(), controller.clone())).into_any_element()
         }))
     });
     (rig, recorder)
+}
+
+fn with_soundboard(bar: CallBar) -> CallBar {
+    bar.soundboard(crate::voice::SoundboardBar {
+        view: Some(semaphore_core::model::SoundboardView {
+            community_id: "c".into(),
+            state: semaphore_core::model::LoadState::Ready,
+            sounds: Vec::new(),
+            playing: None,
+            error: None,
+        }),
+        open: false,
+    })
 }
 
 #[gpui_kit::test]
@@ -676,4 +743,227 @@ fn the_notice_retries_only_when_it_can_help(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "voice-notice-action"));
     rig.click(cx, "voice-notice-dismiss");
     assert_eq!(entries(&log), ["retry", "dismiss"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Row two, More and the connection
+
+#[test]
+fn the_model_reads_the_shares_replay_quality_and_numbers() {
+    let mut model = stage(VoiceStatus::Connected);
+    model.voice.local.may_camera = true;
+    model.voice.local.camera = LocalShare::On;
+    model.voice.local.may_share = false;
+    model.voice.replay = semaphore_core::model::ReplayState::Recording {
+        session_id: "r".into(),
+    };
+    model.local_quality = QualityLevel::Poor;
+    model.stats = Some(CallStats {
+        rtt_ms: Some(80),
+        ..CallStats::default()
+    });
+    let bar = CallBarModel::from_stage(&model).expect("a call");
+    assert_eq!(bar.camera, ShareLook::On);
+    assert_eq!(bar.screen, ShareLook::NotAllowed);
+    assert!(bar.replay_recording);
+    assert_eq!(bar.quality, QualityLevel::Poor);
+    assert_eq!(bar.stats.and_then(|stats| stats.rtt_ms), Some(80));
+}
+
+#[test]
+fn rejoining_reads_as_poor_whatever_the_engine_said() {
+    let model = bar(|m| {
+        m.quality = QualityLevel::Excellent;
+        m.phase = CallPhase::Reconnecting(1);
+    });
+    assert_eq!(bar_quality(&model), QualityLevel::Poor);
+    assert_eq!(
+        bar_quality(&bar(|m| m.quality = QualityLevel::Good)),
+        QualityLevel::Good
+    );
+}
+
+#[test]
+fn camera_and_share_fold_only_when_six_cannot_fit() {
+    // The left column (288 less the card's padding) and a 360 phone keep all six.
+    assert!(!folds_shares(264.));
+    assert!(!folds_shares(320.));
+    // Six at 32 with five 4 px gaps is 212.
+    assert!(!folds_shares(212.));
+    assert!(folds_shares(211.));
+}
+
+#[gpui_kit::test]
+fn camera_and_share_do_what_the_call_view_does(cx: &mut TestAppContext) {
+    let (rig, calls) = bar_rig(
+        cx,
+        bar(|m| {
+            m.camera = ShareLook::On;
+            m.screen = ShareLook::Off;
+        }),
+    );
+    rig.click(cx, "call-bar-camera");
+    rig.click(cx, "call-bar-share");
+    assert_eq!(calls.calls(), ["camera false", "share"]);
+    // Starting or not allowed: shown, and nothing happens.
+    let (rig, calls) = bar_rig(
+        cx,
+        bar(|m| {
+            m.camera = ShareLook::Starting;
+            m.screen = ShareLook::NotAllowed;
+        }),
+    );
+    rig.click(cx, "call-bar-camera");
+    rig.click(cx, "call-bar-share");
+    assert!(calls.calls().is_empty());
+}
+
+#[gpui_kit::test]
+fn more_offers_settings_the_call_view_and_details(cx: &mut TestAppContext) {
+    let (rig, calls) = bar_rig(cx, bar(|_| {}));
+    assert!(!rig.has(cx, "call-bar-more-menu"));
+    rig.click(cx, "call-bar-more");
+    assert!(rig.has(cx, "call-bar-more-settings"));
+    assert!(!rig.has(cx, "call-bar-more-capture"), "no replay running");
+    assert!(
+        !rig.has(cx, "call-bar-more-soundboard"),
+        "no soundboard offered"
+    );
+    assert!(!rig.has(cx, "call-bar-more-camera"), "camera is on the row");
+    rig.click(cx, "call-bar-more-settings");
+    assert!(
+        !rig.has(cx, "call-bar-more-settings"),
+        "a choice closes the menu"
+    );
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-open");
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-details");
+    assert_eq!(calls.calls(), ["settings", "open", "debug"]);
+}
+
+#[gpui_kit::test]
+fn more_offers_replay_and_the_soundboard_when_there_are_any(cx: &mut TestAppContext) {
+    let (rig, calls) = bar_rig_with(cx, bar(|m| m.replay_recording = true), with_soundboard);
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-capture");
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-soundboard");
+    assert_eq!(calls.calls(), ["capture", "soundboard true"]);
+}
+
+#[gpui_kit::test]
+fn too_narrow_camera_and_share_move_into_more(cx: &mut TestAppContext) {
+    let shares = |m: &mut CallBarModel| {
+        m.camera = ShareLook::Off;
+        m.screen = ShareLook::Off;
+    };
+    let (rig, calls) = bar_rig_with(cx, bar(shares), |bar| bar.inner_width(180.));
+    assert!(!rig.has(cx, "call-bar-camera"));
+    assert!(!rig.has(cx, "call-bar-share"));
+    for id in [
+        "call-bar-mic",
+        "call-bar-deafen",
+        "call-bar-more",
+        "call-bar-leave",
+    ] {
+        assert!(rig.has(cx, id), "{id} stays on the row");
+    }
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-camera");
+    rig.click(cx, "call-bar-more");
+    rig.click(cx, "call-bar-more-share");
+    assert_eq!(calls.calls(), ["camera true", "share"]);
+}
+
+#[gpui_kit::test]
+fn the_bars_show_their_numbers_on_hover_and_on_a_press(cx: &mut TestAppContext) {
+    let measured = bar(|m| {
+        m.quality = QualityLevel::Good;
+        m.stats = Some(CallStats {
+            rtt_ms: Some(38),
+            loss_tenths: Some(4),
+            jitter_ms: Some(3),
+            sending: None,
+        })
+    });
+    let (rig, _) = bar_rig(cx, measured);
+    assert!(rig.has(cx, "call-bar-connection"));
+    assert!(!rig.has(cx, "connection-panel"), "hidden until asked");
+    rig.with(cx, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label("Good connection, 38 ms round trip")
+                .is_some()
+        );
+    });
+    rig.with(cx, |_, window, cx| window.hover("call-bar-connection", cx));
+    assert!(rig.has(cx, "connection-panel"), "hover shows it");
+    rig.with(cx, |_, window, _| {
+        for words in [
+            "Good connection",
+            "Round trip: 38 ms",
+            "Packet loss: 0.4%",
+            "Jitter: 3 ms",
+        ] {
+            assert!(window.try_find_by_label(words).is_some(), "{words}");
+        }
+        assert!(
+            window.try_find_by_label("Sending").is_none(),
+            "no video goes out"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_press_pins_the_numbers_for_touch(cx: &mut TestAppContext) {
+    let (rig, _) = bar_rig(cx, bar(|_| {}));
+    rig.click(cx, "call-bar-connection");
+    assert!(rig.has(cx, "connection-panel"), "pressed open");
+    rig.with(cx, |_, window, cx| window.hover("call-bar-mic", cx));
+    assert!(
+        rig.has(cx, "connection-panel"),
+        "pinned past the pointer leaving"
+    );
+    rig.click(cx, "call-bar-connection");
+    rig.with(cx, |_, window, cx| window.hover("call-bar-mic", cx));
+    assert!(!rig.has(cx, "connection-panel"), "a second press unpins it");
+}
+
+#[gpui_kit::test]
+fn joining_has_no_bars_and_no_row_of_buttons(cx: &mut TestAppContext) {
+    let (rig, _) = bar_rig(cx, bar(|m| m.phase = CallPhase::Connecting));
+    for id in [
+        "call-bar-connection",
+        "call-bar-controls",
+        "call-bar-more",
+        "call-bar-camera",
+    ] {
+        assert!(!rig.has(cx, id), "{id}");
+    }
+}
+
+#[gpui_kit::test]
+fn keyboard_focus_shows_the_numbers_and_escape_hides_them(cx: &mut TestAppContext) {
+    let (rig, _) = bar_rig(cx, bar(|_| {}));
+    let label = "Checking connection";
+    let focused = |rig: &Rig<Host, ()>, cx: &mut TestAppContext| {
+        rig.with(cx, move |_, window, _| {
+            window
+                .try_find_by_label(label)
+                .and_then(|node| node.focused())
+                == Some(true)
+        })
+    };
+    let mut steps = 0;
+    while !focused(&rig, cx) && steps < 12 {
+        rig.with(cx, |_, window, cx| window.focus_next(cx));
+        steps += 1;
+    }
+    assert!(focused(&rig, cx), "Tab reaches the bars");
+    // A key press makes it keyboard focus, as a real Tab is.
+    rig.with(cx, |_, window, cx| window.press("shift", cx));
+    assert!(rig.has(cx, "connection-panel"), "keyboard focus shows it");
+    rig.with(cx, |_, window, cx| window.press("escape", cx));
+    assert!(!rig.has(cx, "connection-panel"), "Escape hides it");
 }

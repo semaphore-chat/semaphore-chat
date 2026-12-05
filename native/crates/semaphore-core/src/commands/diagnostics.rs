@@ -146,6 +146,14 @@ fn report_text(view: &VoiceDiagnosticsView) -> String {
             .packet_loss_pct
             .map_or_else(|| "unknown".to_owned(), |loss| format!("{loss:.1} %"));
         let _ = writeln!(report, "Packet loss: {loss}");
+        let _ = writeln!(report, "Jitter: {}", number(media.jitter_ms, "ms"));
+        if let Some(video) = media.sending {
+            let _ = writeln!(
+                report,
+                "Sending: {}x{} at {} fps",
+                video.width, video.height, video.fps
+            );
+        }
         let _ = writeln!(
             report,
             "Audio codec: {}",
