@@ -72,7 +72,7 @@ class RemoteContentFlowJvmTest {
     }
 
     private class MemoryPrefs : RemoteContentPrefs {
-        override var deviceSwitch = false
+        override var deviceSwitch = true
         val pending = ConcurrentHashMap.newKeySet<String>()
         override fun pendingOff(key: String) = key in pending
         override fun setPendingOff(key: String, pending: Boolean) {
@@ -431,13 +431,13 @@ class RemoteContentFlowJvmTest {
             signIn(app)
             until("the settings read") { app.remote.privacy.value.ready }
             assertTrue("kept on the device", app.remote.privacy.value.deviceOnly)
-            assertFalse("the device's switch is off by default", app.remote.allowed.value)
+            until("the device's switch is on by default") { app.remote.allowed.value }
             val before = saves()
-            app.remote.set(true)
-            until("on from the device's switch") { app.remote.allowed.value }
-            assertTrue(prefs.deviceSwitch)
             app.remote.set(false)
-            until("off again") { !app.remote.allowed.value }
+            until("off from the device's switch") { !app.remote.allowed.value }
+            assertFalse(prefs.deviceSwitch)
+            app.remote.set(true)
+            until("on again") { app.remote.allowed.value }
             assertEquals("nothing sent", before, saves())
         } finally {
             control("legacy_appearance", """{"on":false}""")

@@ -262,7 +262,7 @@ interface ThirdPartySwitch {
 
 /** What the Privacy setting keeps on the device. */
 interface RemoteContentPrefs {
-    /** The switch for a server older than the setting (desktop's `third_party_media`). Off by default. */
+    /** The switch for a server older than the setting (desktop's `third_party_media`). On until the user turns it off, as the web treats a server without the setting. */
     var deviceSwitch: Boolean
     /** A refused "off" for this account waits to be saved (desktop's `remote_off_pending`). */
     fun pendingOff(key: String): Boolean
@@ -272,7 +272,7 @@ interface RemoteContentPrefs {
 /** [RemoteContentPrefs] in SharedPreferences. */
 class PrefsRemoteContent(private val prefs: android.content.SharedPreferences) : RemoteContentPrefs {
     override var deviceSwitch: Boolean
-        get() = prefs.getBoolean(DEVICE, false)
+        get() = prefs.getBoolean(DEVICE, true)
         set(value) {
             prefs.edit().putBoolean(DEVICE, value).commit()
         }
