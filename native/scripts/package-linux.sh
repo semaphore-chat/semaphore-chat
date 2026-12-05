@@ -98,7 +98,9 @@ in_image() {
   file "$bin"
   # libwebrtc's VA-API encoder is patched out (third_party/PATCHES.md): its probe made a CUDA
   # context on NVIDIA. This image has libva-dev, the case where upstream builds it back in.
-  if strings -a "$bin" | grep -qE 'libva(-drm)?\.so|vaInitialize'; then
+  # grep the file itself: `strings | grep -q` exits on the first match, strings dies of SIGPIPE
+  # and pipefail turns the match into a pass.
+  if grep -qaE 'libva(-drm)?\.so|vaInitialize' "$bin"; then
     die "$bin references VA-API (libva); webrtc-sys built its VA-API encoder"
   fi
 
