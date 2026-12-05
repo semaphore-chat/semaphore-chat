@@ -147,6 +147,11 @@ impl ShellSource for FixtureSource {
     fn can_create_community(&self) -> bool {
         true
     }
+
+    /// The scenarios' `me` owns the instance.
+    fn show_instance_admin(&self) -> bool {
+        true
+    }
 }
 
 impl Fixture {

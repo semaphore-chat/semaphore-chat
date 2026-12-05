@@ -713,8 +713,8 @@ pub fn stack_label(people: &[StackPerson], max: usize) -> String {
 
 /// Overlapping avatars, each ringed in the colour of the layer it sits on, with the rest as a
 /// "+N" circle. One accessible name for the whole group, as an image; the avatars inside are
-/// decorative. A speaker wears the speaking ring and does not overlap its neighbours. No people,
-/// nothing drawn.
+/// decorative. A speaker wears the speaking ring, drawn over the stack so the layout never moves
+/// when speaking starts or stops. No people, nothing drawn.
 #[derive(IntoElement)]
 pub struct AvatarStack {
     id: ElementId,
@@ -773,26 +773,18 @@ impl RenderOnce for AvatarStack {
             .unwrap_or_else(|| stack_label(&self.people, self.max).into());
         let shown = self.people.len().min(self.max);
         let extra = self.people.len() - shown;
-        let speaking: Vec<bool> = self.people[..shown].iter().map(|p| p.speaking).collect();
-        // The slot's ring separates overlapping avatars; one after a speaker does not overlap it,
-        // and its ring would paint over the speaker's (the web lifts the speaker above it).
-        let slot = |index: usize, is_speaker: bool| {
-            let after_speaker = index > 0 && speaking.get(index - 1) == Some(&true);
+        // Every slot overlaps the one before by the same amount, speaking or not, so nothing
+        // moves when someone starts or stops talking. The slot's ring separates the faces.
+        let side = self.size.px();
+        let step = side - SPACE_SM;
+        let slot = |index: usize| {
             div()
                 .relative()
                 .flex()
                 .flex_shrink_0()
                 .rounded_full()
-                .when(!after_speaker, |slot| {
-                    slot.child(outline(behind, BORDER_SELECTED, RADIUS_FULL))
-                })
-                .when(index > 0, |slot| {
-                    if is_speaker || after_speaker {
-                        slot.ml(px(BORDER_SELECTED * 2.))
-                    } else {
-                        slot.ml(px(-SPACE_SM))
-                    }
-                })
+                .child(outline(behind, BORDER_SELECTED, RADIUS_FULL))
+                .when(index > 0, |slot| slot.ml(px(-SPACE_SM)))
         };
         let faces = self.people[..shown]
             .iter()
@@ -802,7 +794,6 @@ impl RenderOnce for AvatarStack {
                     .size(self.size)
                     .colour(person.colour)
                     .file(person.file.as_deref())
-                    .presence(person.speaking.then_some(Presence::Speaking))
                     .on_surface(Surface::or_current(self.on, cx))
                     .decorative(true);
                 let face = match &person.id {
@@ -814,7 +805,31 @@ impl RenderOnce for AvatarStack {
                         .into_any_element(),
                     None => face.into_any_element(),
                 };
-                slot(index, person.speaking).child(face)
+                slot(index).child(face)
+            })
+            .collect::<Vec<_>>();
+        // The speakers' rings, drawn last over the stack (the web lifts the speaker above its
+        // neighbour): border-only, at the speaker's slot, outside the face, taking no room.
+        let rings = self.people[..shown]
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| person.speaking)
+            .map(|(index, _)| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(index as f32 * step))
+                    .size(px(side))
+                    .child(
+                        outset(BORDER_SELECTED, RADIUS_FULL)
+                            .border(px(BORDER_SELECTED))
+                            .border_color(behind),
+                    )
+                    .child(
+                        outset(BORDER_SELECTED * 2., RADIUS_FULL)
+                            .border(px(BORDER_SELECTED))
+                            .border_color(sem.role.positive),
+                    )
             })
             .collect::<Vec<_>>();
         let more = (extra > 0).then(|| {
@@ -822,7 +837,7 @@ impl RenderOnce for AvatarStack {
                 AvatarSize::Xs | AvatarSize::Sm => tokens::TEXT_TAG,
                 _ => tokens::TEXT_META,
             };
-            slot(shown, false).child(
+            slot(shown).child(
                 div()
                     .size(px(self.size.px()))
                     .flex()
@@ -842,11 +857,13 @@ impl RenderOnce for AvatarStack {
             .test_support()
             .role(Role::Image)
             .aria_label(label)
+            .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
             .children(faces)
             .children(more)
+            .children(rings)
             .into_any_element()
     }
 }

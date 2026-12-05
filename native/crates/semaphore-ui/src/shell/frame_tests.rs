@@ -264,6 +264,65 @@ fn the_sheets_foot_has_notifications_everywhere_and_the_account_on_a_phone(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The account menu
+
+#[gpui_kit::test]
+fn the_account_menu_opens_over_the_card_and_sign_out_is_asked_first(cx: &mut TestAppContext) {
+    let (view, cx, events, _) = shell(cx, 1280., general());
+    assert!(!has(cx, "account-menu"));
+    click(cx, "user-card-menu");
+    assert!(has(cx, "account-menu"));
+    for item in [
+        "account-profile",
+        "account-settings",
+        "account-about",
+        "account-sign-out",
+    ] {
+        assert!(has(cx, item), "{item}");
+    }
+    assert!(
+        !has(cx, "account-admin"),
+        "no admin entry without the permission"
+    );
+    assert!(
+        !has(cx, "account-cancel"),
+        "a menu, not a dialog with Cancel"
+    );
+    click(cx, "account-settings");
+    assert!(!has(cx, "account-menu"), "a choice closes the menu");
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert!(matches!(route, Route::Settings { .. }));
+
+    click(cx, "user-card-menu");
+    click(cx, "account-sign-out");
+    assert!(!has(cx, "account-menu"));
+    assert!(has(cx, "confirm-run"), "Sign out asks first");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        0
+    );
+    click(cx, "confirm-run");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn the_phone_sheets_sign_out_is_asked_first_too(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell(cx, 390., general());
+    click(cx, "dock-all");
+    click(cx, "sheet-sign-out");
+    assert!(has(cx, "confirm-run"));
+    click(cx, "confirm-cancel");
+    assert!(!has(cx, "confirm-run"));
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::SignOut)),
+        0
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // The members and the right content
 
 #[gpui_kit::test]

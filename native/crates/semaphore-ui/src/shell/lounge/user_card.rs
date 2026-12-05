@@ -32,6 +32,8 @@ pub struct UserCard {
     line: Option<SharedString>,
     call: Option<CallStatus>,
     on_account: Option<Act>,
+    /// The open account menu, anchored above the account button.
+    account_menu: Option<AnyElement>,
 }
 
 impl UserCard {
@@ -44,6 +46,7 @@ impl UserCard {
             line: None,
             call: None,
             on_account: None,
+            account_menu: None,
         }
     }
 
@@ -71,6 +74,13 @@ impl UserCard {
         self
     }
 
+    /// The account menu, while it is open: drawn over the page, its bottom-right corner at the
+    /// account button's top-right, so it opens upward from the card.
+    pub fn account_menu(mut self, menu: Option<AnyElement>) -> Self {
+        self.account_menu = menu;
+        self
+    }
+
     pub fn on_account(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_account = Some(Rc::new(handler));
         self
@@ -81,13 +91,28 @@ impl RenderOnce for UserCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
         let account = self.on_account.clone();
-        let menu = IconButton::new("user-card-menu", LoungeIcon::Ellipsis, ACCOUNT_MENU_LABEL)
+        let button = IconButton::new("user-card-menu", LoungeIcon::Ellipsis, ACCOUNT_MENU_LABEL)
             .size(ControlSize::Sm)
             .on_click(move |_, window, cx| {
                 if let Some(open) = &account {
                     open(window, cx);
                 }
             });
+        let menu = div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .children(self.account_menu.map(|menu| {
+                div().absolute().top_0().right_0().child(
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::BottomRight)
+                            .snap_to_window_with_margin(px(SPACE_SM))
+                            .child(div().pb(px(SPACE_XS)).child(menu)),
+                    )
+                    .with_priority(1),
+                )
+            }));
         let Some(name) = self.name else {
             return Card::new("user-card").padding(Padding::Md).child(
                 div()

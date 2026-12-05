@@ -186,8 +186,10 @@ pub(crate) struct Options {
     pub header_accessory: bool,
     /// The channel header's More menu open.
     pub more_open: bool,
-    /// W13: the update card over the bottom-left notice corner.
+    /// W13: the update card at the foot of the left island.
     pub update: Option<AnyView>,
+    /// The account menu open over your own card.
+    pub account_menu: bool,
     /// Real views in place of the stand-ins, for the W2 stories that show them in the shell.
     pub route_sidebar: Option<RouteSidebarSlot>,
     pub accessory: Option<AnyView>,
@@ -215,6 +217,7 @@ impl Default for Options {
             header_accessory: false,
             more_open: false,
             update: None,
+            account_menu: false,
             route_sidebar: None,
             accessory: None,
             content: None,
@@ -279,6 +282,7 @@ pub(crate) fn shell_view(
     cx.set_global(GlobalStub(stub));
 
     let more_open = options.more_open;
+    let account_menu = options.account_menu;
     let (connection, members_open, phone_content, side_panel) = (
         options.connection,
         options.members_open,
@@ -324,6 +328,7 @@ pub(crate) fn shell_view(
         };
         shell.pinned_count = 1;
         shell.more_open = more_open;
+        shell.account_menu_open = account_menu;
         shell.side_panel = panel;
         shell.side_panel_covers_centre = panel_covers_centre;
         shell
@@ -530,6 +535,8 @@ pub fn stories() -> Vec<Story> {
             shell_view(env, Options::default(), window, cx)
         }),
         shell_story!("shell-offline", connection: ConnectionState::Offline),
+        // The account menu over your own card (the web's `AccountMenu`): places, then Sign out.
+        shell_story!("shell-account-menu", account_menu: true),
         // W13: the update card beside the connection chip's corner; the settings row draws "up to
         // date" (there is no card for it).
         Story::new("shell-update-available", |env, window, cx| {

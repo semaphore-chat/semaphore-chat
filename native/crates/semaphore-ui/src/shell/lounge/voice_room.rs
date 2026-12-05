@@ -1,22 +1,19 @@
-//! A voice room in the community's left island (design §3.3, the web's `VoiceRoomCard`): a plain
-//! Card with the room's name, who is in it and Join or Leave. The room you are in wears the accent
-//! outline ("You're here") and says who is talking. Join joins from here (design PA-2).
+//! A voice room in the community's left island, Discord-style (native diverges from the web's
+//! `VoiceRoomCard` here): a channel row like the text channels' (a speaker icon and the name, the
+//! same hit area and hover), and under it one row per person in the room.
 //!
-//! Native (B10 decision): the room's name opens the room's route (its pre-join or call view)
-//! until the call bar (B11) and the voice room (B15) bring the web's way there. It keeps the old
-//! row's id, `channel-<id>`.
+//! A click on the row joins the room (when you aren't in it and may) and opens its route; in the
+//! room already, it only opens the route. The room you are in is the selected row. Leaving is the
+//! call bar's. The row keeps the old id, `channel-<id>`; a speaker's avatar keeps
+//! `voice-user-speaking-<id>`, which the voice steps wait on.
 
-use super::lines::{people_line, talking_line};
 use super::{Act, RoomPerson, column, text_line};
-use crate::kit::{
-    AvatarSize, AvatarStack, Button, ButtonSize, Card, Icon, Pill, PillSize, PillTone, StackPerson,
-    WidthRange,
-};
+use crate::kit::{Avatar, AvatarSize, Icon, ListRow, Pill, PillSize, PillTone, Presence, RowSize};
 use crate::theme::SemTheme;
-use gpui_kit::base;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::lounge::{self as t, BORDER_FOCUS, RADIUS_SM, SPACE_SM, SPACE_XS};
+use semaphore_design::lounge::{self as t, ICON_SM, SPACE_SM, SPACE_XS};
 use semaphore_design::{LoungeIcon, person_colour};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -32,7 +29,6 @@ pub struct VoiceRoomCard {
     can_join: bool,
     joining: bool,
     on_join: Option<Act>,
-    on_leave: Option<Act>,
     on_open: Option<Act>,
 }
 
@@ -53,7 +49,6 @@ impl VoiceRoomCard {
             can_join: true,
             joining: false,
             on_join: None,
-            on_leave: None,
             on_open: None,
         }
     }
@@ -93,175 +88,144 @@ impl VoiceRoomCard {
         self
     }
 
-    pub fn on_leave(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_leave = Some(Rc::new(handler));
-        self
-    }
-
-    /// The name opens the room's route.
+    /// The row opens the room's route (after `on_join`, when it joins).
     pub fn on_open(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(Rc::new(handler));
         self
     }
 }
 
+/// Indent of a person's row: under the channel name, past the row's icon.
+const PERSON_INDENT: f32 = 28.;
+/// A person's row height.
+const PERSON_ROW: f32 = 28.;
+
 impl RenderOnce for VoiceRoomCard {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
-        let phone = WidthRange::current(window).is_phone();
-        let size = if phone {
-            ButtonSize::Md
-        } else {
-            ButtonSize::Sm
-        };
-        let you = self.you.as_deref();
         let here = self.you_are_here;
-        let talking = here
-            .then(|| talking_line(&self.people, &self.speaking, you))
-            .flatten();
-        let action = if here {
-            let leave = self.on_leave.clone();
-            Some(
-                Button::new(
-                    SharedString::from(format!("room-leave-{}", self.id)),
-                    "Leave",
-                )
-                .accessibility_label(format!("Leave {}", self.name))
-                .soft()
-                .size(size)
-                .on_click(move |_, window, cx| {
-                    if let Some(leave) = &leave {
-                        leave(window, cx);
-                    }
-                }),
-            )
-        } else if self.can_join {
-            let join = self.on_join.clone();
-            Some(
-                Button::new(SharedString::from(format!("room-join-{}", self.id)), "Join")
-                    .accessibility_label(format!("Join {}", self.name))
-                    .soft()
-                    .size(size)
-                    .loading(self.joining)
-                    .on_click(move |_, window, cx| {
-                        if let Some(join) = &join {
-                            join(window, cx);
-                        }
-                    }),
-            )
+        let joins = !here && self.can_join;
+        let (join, open) = (self.on_join.clone(), self.on_open.clone());
+        let label = if here {
+            format!("{}, open the room", self.name)
+        } else if joins {
+            format!("Join {}", self.name)
         } else {
-            None
+            format!("{}, you can't join this room", self.name)
         };
-        let open = self.on_open.clone();
-        let hover = sem.role.accent;
-        let focus = sem.role.focus;
-        let name = base::Button::new(SharedString::from(format!("channel-{}", self.id)))
-            .accessibility_label(format!("{}, open the room", self.name))
-            // The kit's row ring: a constant-width border, the focus colour while focused.
-            .rounded(px(RADIUS_SM))
-            .border(px(BORDER_FOCUS))
-            .border_color(transparent_black())
-            .focus_visible(move |style| style.border_color(focus))
-            .flex()
-            .w_full()
-            .min_w_0()
-            .justify_start()
-            .overflow_hidden()
-            .cursor_pointer()
-            .text_color(sem.role.text)
-            .hover(move |style| style.text_color(hover))
-            .child(
-                text_line(t::TEXT_NAME, self.name.clone())
-                    .min_w_0()
-                    .truncate(),
-            )
-            .on_click(move |_, window, cx| {
-                if let Some(open) = &open {
-                    open(window, cx);
-                }
-            });
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .child(Icon::new(LoungeIcon::Volume2).color(sem.role.text_secondary))
-            .child(
-                column()
-                    .flex_1()
-                    .items_start()
-                    .gap(px(SPACE_XS))
-                    .child(name)
-                    .when(here, |column| {
-                        column.child(
-                            Pill::new("You're here")
-                                .tone(PillTone::Accent)
-                                .size(PillSize::Sm),
-                        )
-                    }),
-            )
-            .children(action);
-        let people = if self.people.is_empty() {
-            text_line(t::TEXT_META, "Nobody here")
-                .text_color(sem.role.text_secondary)
-                .into_any_element()
+        let icon = if !here && !self.can_join {
+            LoungeIcon::Lock
         } else {
-            let stack: Vec<StackPerson> = self
-                .people
-                .iter()
-                .map(|person| {
-                    let speaking = here && self.speaking.contains(&person.id);
-                    let face = StackPerson::new(person.name.clone())
-                        .colour(person_colour(Some(&person.id)))
-                        .speaking(speaking)
-                        .file(person.file.as_deref());
-                    // The old voice row's id for a speaker's ring, which the voice steps wait on.
-                    if speaking {
-                        face.id(format!("voice-user-speaking-{}", person.id))
-                    } else {
-                        face
-                    }
-                })
-                .collect();
+            LoungeIcon::Volume2
+        };
+        let row = ListRow::new(
+            SharedString::from(format!("channel-{}", self.id)),
+            self.name.clone(),
+        )
+        .size(RowSize::Sm)
+        .selected(here)
+        .leading(Icon::new(icon))
+        .label(label)
+        .busy(self.joining)
+        .on_click(move |window, cx| {
+            if joins && let Some(join) = &join {
+                join(window, cx);
+            }
+            if let Some(open) = &open {
+                open(window, cx);
+            }
+        });
+        let you = self.you.as_deref();
+        let people = self.people.iter().map(|person| {
+            let speaking = here && self.speaking.contains(&person.id);
+            let face = Avatar::new(person.name.clone())
+                .size(AvatarSize::Xs)
+                .colour(person_colour(Some(&person.id)))
+                .file(person.file.as_deref())
+                .presence(speaking.then_some(Presence::Speaking))
+                .decorative(true);
+            // The old voice row's id for a speaker's ring, which the voice steps wait on.
+            let face = if speaking {
+                div()
+                    .id(SharedString::from(format!(
+                        "voice-user-speaking-{}",
+                        person.id
+                    )))
+                    .test_support()
+                    .flex()
+                    .child(face)
+                    .into_any_element()
+            } else {
+                face.into_any_element()
+            };
+            let name = if you == Some(person.id.as_str()) {
+                format!("{} (you)", person.name)
+            } else {
+                person.name.clone()
+            };
+            let mut marks: Vec<AnyElement> = Vec::new();
+            if person.streaming {
+                marks.push(
+                    Pill::new("Live")
+                        .tone(PillTone::Danger)
+                        .size(PillSize::Sm)
+                        .into_any_element(),
+                );
+            }
+            if person.muted {
+                marks.push(
+                    Icon::new(LoungeIcon::MicOff)
+                        .size(ICON_SM)
+                        .color(sem.role.text_secondary)
+                        .into_any_element(),
+                );
+            }
+            if person.deafened {
+                marks.push(
+                    Icon::new(LoungeIcon::HeadphoneOff)
+                        .size(ICON_SM)
+                        .color(sem.role.text_secondary)
+                        .into_any_element(),
+                );
+            }
             div()
+                .id(SharedString::from(format!(
+                    "room-person-{}-{}",
+                    self.id, person.id
+                )))
+                .test_support()
+                .h(px(PERSON_ROW))
+                .pl(px(PERSON_INDENT))
+                .pr(px(SPACE_SM))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
+                .min_w_0()
+                .child(face)
                 .child(
-                    AvatarStack::new(
-                        SharedString::from(format!("room-people-{}", self.id)),
-                        stack,
-                    )
-                    .size(AvatarSize::Sm),
-                )
-                .child(
-                    column()
+                    text_line(t::TEXT_META, name)
                         .flex_1()
-                        .gap(px(SPACE_XS))
-                        .child(
-                            text_line(t::TEXT_META, people_line(&self.people, you, here))
-                                .text_color(sem.role.text_secondary)
-                                .truncate(),
-                        )
-                        .when_some(talking, |column, talking| {
-                            column.child(
-                                text_line(t::TEXT_META, talking)
-                                    .text_color(sem.role.accent)
-                                    .truncate(),
-                            )
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if speaking {
+                            sem.role.text
+                        } else {
+                            sem.role.text_secondary
                         }),
                 )
-                .into_any_element()
-        };
-        Card::new(SharedString::from(format!("room-{}", self.id)))
-            .selected(here)
-            .child(column().gap(px(SPACE_SM)).child(header).child(people).when(
-                !here && !self.can_join,
-                |column| {
-                    column.child(
-                        text_line(t::TEXT_META, "You can't join this room")
-                            .text_color(sem.role.text_dim),
-                    )
-                },
-            ))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .children(marks),
+                )
+        });
+        column()
+            .id(SharedString::from(format!("room-{}", self.id)))
+            .test_support()
+            .child(row)
+            .children(people)
     }
 }

@@ -117,6 +117,12 @@ impl ContentProps {
     }
 }
 
+/// The sign-out question's words, the web's `signOutText.ts`.
+pub const SIGN_OUT_TITLE: &str = "Sign out?";
+pub const SIGN_OUT_DESCRIPTION: &str =
+    "You'll leave any call you're in, and you'll need to sign in again on this device.";
+pub const SIGN_OUT_LABEL: &str = "Sign out";
+
 /// What the owner acts on. Core's commands are the owner's to call, so stories need no core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEvent {
@@ -130,7 +136,10 @@ pub enum ShellEvent {
     OpenNotifications,
     /// The dock's Inbox: open the inbox on its All tab (even when its route is already current).
     OpenInbox,
-    OpenAccountMenu,
+    /// Sign out, after the user confirmed it.
+    SignOut,
+    /// The account menu's About Semaphore Chat.
+    OpenAbout,
     OpenCommunitySettings {
         community_id: String,
     },
@@ -199,6 +208,11 @@ pub struct Shell {
     pub(crate) voice_bar: Option<VoiceBarSlot>,
     /// The update card, in the frame's banner row (W13).
     pub(crate) update_banner: Option<UpdateBannerSlot>,
+    /// The account menu over your own card (the web's `AccountMenu`).
+    pub account_menu_open: bool,
+    /// What Sign out (the account menu's, the phone sheet's) runs: the confirmation's request,
+    /// set each render.
+    pub(crate) sign_out_request: Option<lounge::Act>,
     /// How many pinned messages the header's badge shows. Fed by the owner.
     pub pinned_count: u32,
     /// Pins, search or a thread, beside the messages. Set by the owner.
@@ -250,6 +264,8 @@ impl Shell {
             content,
             voice_bar: None,
             update_banner: None,
+            account_menu_open: false,
+            sign_out_request: None,
             pinned_count: 0,
             side_panel: None,
             side_panel_covers_centre: false,
@@ -458,6 +474,10 @@ impl Shell {
                 // A channel list may just have arrived for the community on screen.
                 if matches!(view, ViewKey::Channels { .. }) {
                     self.settle_route();
+                }
+                // The account menu goes with the session.
+                if matches!(view, ViewKey::Session) {
+                    self.account_menu_open = false;
                 }
             }
             CoreEvent::QueriesInvalidated { .. }

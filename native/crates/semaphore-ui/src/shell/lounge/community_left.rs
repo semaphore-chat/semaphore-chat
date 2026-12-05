@@ -13,7 +13,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
+use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_LG, SPACE_MD, SPACE_XS};
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------------------------
@@ -493,7 +493,7 @@ impl RenderOnce for CommunityLeft {
             .when(has_rooms, |column_| {
                 column_.child(
                     column()
-                        .gap(px(SPACE_SM))
+                        .gap(px(SPACE_XS))
                         .child(text_line(t::TEXT_SECTION, "Voice rooms").text_color(secondary))
                         .children(self.rooms),
                 )

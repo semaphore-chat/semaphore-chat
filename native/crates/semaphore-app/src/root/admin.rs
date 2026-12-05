@@ -30,7 +30,6 @@ use semaphore_ui::admin::roles::{InstanceRolesEvent, InstanceRolesPage};
 use semaphore_ui::admin::settings::{InstanceSettingsEvent, InstanceSettingsPage};
 use semaphore_ui::admin::storage::{StorageEvent, StoragePage};
 use semaphore_ui::admin::users::{UsersEvent, UsersPage};
-use semaphore_ui::kit::Button;
 use semaphore_ui::nav::Route;
 
 /// What the open page shows, which decides what each `ViewChanged` feeds.
@@ -233,19 +232,6 @@ fn phone(window: &Window) -> bool {
     f32::from(window.viewport_size().width) < semaphore_ui::shell::PHONE
 }
 
-/// The account menu's "Admin" button, when `caps` say this user holds an admin permission
-/// (`InstanceAdminCaps::show_admin`).
-fn account_admin_button(
-    caps: &InstanceAdminCaps,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Option<Button> {
-    caps.show_admin.then(|| {
-        Button::new("account-admin", "Admin")
-            .text()
-            .on_click(on_click)
-    })
-}
-
 impl AppRoot {
     /// The admin area on show: its page and what it has open, for the rig.
     pub fn admin_open(&self) -> Option<OpenState> {
@@ -260,10 +246,6 @@ impl AppRoot {
         let CoreEvent::ViewChanged { view } = event else {
             return;
         };
-        // The account menu's entry appears once the caps land, and goes with the session.
-        if matches!(view, ViewKey::InstancePermissions) && self.account_open {
-            cx.notify();
-        }
         if matches!(view, ViewKey::Session)
             && !matches!(
                 self.core().map(|core| core.session()),
@@ -340,26 +322,6 @@ impl AppRoot {
     /// Dialogs this module draws over the shell: none (each page draws its own).
     pub(super) fn admin_overlays(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
-    }
-
-    /// The account menu's "Admin" button, when this user holds any admin permission
-    /// (`InstanceAdminCaps::show_admin`); it opens `Route::Admin { page: Dashboard }`.
-    pub(super) fn admin_account_action(&self, cx: &mut Context<Self>) -> Option<Button> {
-        let caps = self.core()?.instance_permissions().admin;
-        let root = cx.weak_entity();
-        account_admin_button(&caps, move |_, _, cx| {
-            root.update(cx, |root, cx| {
-                root.account_open = false;
-                root.shell_navigate(
-                    Route::Admin {
-                        page: AdminPage::Dashboard,
-                    },
-                    cx,
-                );
-                cx.notify();
-            })
-            .ok();
-        })
     }
 
     // ---- The screen. ----
@@ -962,8 +924,8 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui_kit's glob brings its own `test` attribute.
-    use super::{Feed, OpenState, ViewKey, account_admin_button, feeds};
-    use semaphore_core::model::{AdminPage, AdminUserQuery, InstanceAdminCaps};
+    use super::{Feed, OpenState, ViewKey, feeds};
+    use semaphore_core::model::{AdminPage, AdminUserQuery};
 
     fn for_page(page: AdminPage) -> OpenState {
         OpenState::new(page)
@@ -1207,16 +1169,5 @@ mod tests {
             vec![Feed::Storage]
         );
         assert!(feeds(&ViewKey::AdminStorage { min_percent: 0 }, &open).is_empty());
-    }
-
-    #[test]
-    fn the_admin_entry_shows_only_with_an_admin_permission() {
-        let none = account_admin_button(&InstanceAdminCaps::default(), |_, _, _| {});
-        assert!(none.is_none());
-        let caps = InstanceAdminCaps {
-            show_admin: true,
-            ..InstanceAdminCaps::default()
-        };
-        assert!(account_admin_button(&caps, |_, _, _| {}).is_some());
     }
 }

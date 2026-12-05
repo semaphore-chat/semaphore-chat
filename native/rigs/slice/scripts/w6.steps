@@ -228,6 +228,8 @@ shot 21-storage-over-90
 click user-card-menu
 wait core label "Sign out"
 click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 click auth-username
@@ -282,8 +284,8 @@ shot 26-phone-users
 click dock-all
 wait core element sheet-sign-out
 click sheet-sign-out
-wait core label "Sign out"
-click account-sign-out
+wait core element confirm-run
+click confirm-run
 wait core session signed-out
 wait core label "Username"
 click auth-username
@@ -303,5 +305,5 @@ wait core label "Sign out"
 wait core no-element account-admin
 wait idle
 shot 27-phone-diego-account
-click account-cancel
-wait core no-element account-cancel
+click confirm-cancel
+wait core no-element confirm-cancel

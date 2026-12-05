@@ -113,7 +113,7 @@ fn people(names: &[(&str, &str)]) -> Vec<RoomPerson> {
         .map(|(id, name)| RoomPerson {
             id: (*id).into(),
             name: (*name).into(),
-            file: None,
+            ..RoomPerson::default()
         })
         .collect()
 }
@@ -631,13 +631,17 @@ fn left_island(log: &Log) -> CommunityLeft {
     let channels = ChannelSection::new(items(), Face::Ready)
         .selected(Some("ch-general".into()))
         .on_channel(move |id, _, _| on_channel.borrow_mut().push(id.to_owned()));
-    let (join, leave, open) = (logs(log, "join"), logs(log, "leave"), logs(log, "open"));
-    let squad = VoiceRoomCard::new("vc-squad", "Squad Up", Vec::new())
-        .on_join(move |window, cx| join(window, cx))
-        .on_open(move |window, cx| open(window, cx));
+    let (join, open, open_here) = (logs(log, "join"), logs(log, "open"), logs(log, "open-here"));
+    let squad = VoiceRoomCard::new(
+        "vc-squad",
+        "Squad Up",
+        people(&[("u-pri", "pri"), ("u-kwam3", "kwam3")]),
+    )
+    .on_join(move |window, cx| join(window, cx))
+    .on_open(move |window, cx| open(window, cx));
     let here = VoiceRoomCard::new("vc-afk", "AFK", Vec::new())
         .you_are_here(true)
-        .on_leave(move |window, cx| leave(window, cx));
+        .on_open(move |window, cx| open_here(window, cx));
     let closed = VoiceRoomCard::new("vc-mods", "Mods", Vec::new()).can_join(false);
     CommunityLeft::new(header, channels).rooms(vec![squad, here, closed])
 }
@@ -648,20 +652,22 @@ fn the_left_island_reports_channels_rooms_and_the_menu(cx: &mut TestAppContext) 
         left_island(log).into_any_element()
     });
     rig.click(cx, "channel-ch-clips");
-    rig.click(cx, "room-join-vc-squad");
+    // A room you aren't in: the row joins, then opens the room.
     rig.click(cx, "channel-vc-squad");
-    rig.click(cx, "room-leave-vc-afk");
+    // The room you are in: the row only opens it.
+    rig.click(cx, "channel-vc-afk");
     rig.click(cx, "community-menu");
     rig.click(cx, "community-settings");
     assert_eq!(
         entries(&log),
-        ["ch-clips", "join", "open", "leave", "menu", "settings"]
+        ["ch-clips", "join", "open", "open-here", "menu", "settings"]
     );
     assert!(
-        !rig.has(cx, "room-join-vc-afk"),
-        "the room you are in offers Leave"
+        !rig.has(cx, "room-join-vc-squad") && !rig.has(cx, "room-leave-vc-afk"),
+        "no Join or Leave buttons in the sidebar: the row joins, the call bar leaves"
     );
-    assert!(!rig.has(cx, "room-join-vc-mods"), "no Join without CONNECT");
+    assert!(rig.has(cx, "room-person-vc-squad-u-pri"));
+    assert!(rig.has(cx, "room-person-vc-squad-u-kwam3"));
 }
 
 #[gpui_kit::test]
@@ -856,17 +862,21 @@ fn the_members_button_is_named_as_an_action(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn join_and_leave_name_their_room(cx: &mut TestAppContext) {
+fn a_room_row_says_what_a_press_does(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, 1280., |log, _, _, _| {
         left_island(log).into_any_element()
     });
     assert_eq!(
-        label_of(&rig, cx, "room-join-vc-squad").as_deref(),
+        label_of(&rig, cx, "channel-vc-squad").as_deref(),
         Some("Join Squad Up")
     );
     assert_eq!(
-        label_of(&rig, cx, "room-leave-vc-afk").as_deref(),
-        Some("Leave AFK")
+        label_of(&rig, cx, "channel-vc-afk").as_deref(),
+        Some("AFK, open the room")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "channel-vc-mods").as_deref(),
+        Some("Mods, you can't join this room")
     );
 }
 

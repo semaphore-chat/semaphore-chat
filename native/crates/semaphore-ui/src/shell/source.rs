@@ -58,6 +58,10 @@ pub trait ShellSource {
     fn can_create_community(&self) -> bool {
         false
     }
+    /// The account menu offers the admin area (`InstanceAdminCaps::show_admin`).
+    fn show_instance_admin(&self) -> bool {
+        false
+    }
 }
 
 /// The app's source: core's reads, with `Core::load_state` saying whether each list is there yet.
@@ -145,5 +149,9 @@ impl ShellSource for CoreSource {
 
     fn can_create_community(&self) -> bool {
         self.0.instance_permissions().can_create_community
+    }
+
+    fn show_instance_admin(&self) -> bool {
+        self.0.instance_permissions().admin.show_admin
     }
 }

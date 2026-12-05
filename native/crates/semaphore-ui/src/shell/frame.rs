@@ -4,6 +4,7 @@
 //! else the community's members) and the call slot. Each piece is a `lounge` view built here from
 //! the source, as the web's `ThreeIslandsFrame` builds its `*Connected` pieces.
 
+use super::lounge::ACCOUNT_MENU_LABEL;
 use super::lounge::inbox::unread_total;
 use super::lounge::lines::{CallStatus, Mic, around_count, group_members};
 use super::lounge::{
@@ -15,7 +16,8 @@ use super::lounge::{
 use super::{Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent};
 use crate::community_settings::rules::opens_settings;
 use crate::kit::{
-    Alert, AppFrame, IconButton, PhonePane, Severity, ThreeIslands, Variant, WidthRange, text,
+    Alert, AppFrame, IconButton, Menu, MenuEntry, MenuItem, MenuTone, PhonePane, Severity,
+    ThreeIslands, Variant, WidthRange, text,
 };
 use crate::nav::Route;
 use crate::theme::SemTheme;
@@ -27,6 +29,7 @@ use semaphore_core::model::{
     ChannelKind, ChannelPreset, ChannelRow, CommunityRow, SessionState, VoiceRoom, VoiceStatus,
 };
 use semaphore_design::LoungeIcon;
+use semaphore_design::lounge::SPACE_SM;
 use std::collections::HashSet;
 
 /// Which pane a phone shows for a route: a place's list (a community without a channel, the DM
@@ -181,7 +184,7 @@ impl Shell {
                 })
                 .ok();
             })
-            .on_foot(move |row, _, cx| {
+            .on_foot(move |row, window, cx| {
                 foot.update(cx, |shell, cx| {
                     shell.sheet_open = false;
                     match row {
@@ -194,9 +197,12 @@ impl Shell {
                             cx,
                         ),
                         FootRow::Profile => shell.navigate(Route::OwnProfile, cx),
-                        // The app's account menu, where signing out is confirmed (B16/B18 bring
-                        // the web's question).
-                        FootRow::SignOut => cx.emit(ShellEvent::OpenAccountMenu),
+                        // Asked first, as the account menu's Sign out.
+                        FootRow::SignOut => {
+                            if let Some(request) = shell.sign_out_request.clone() {
+                                request(window, cx);
+                            }
+                        }
                     }
                     cx.notify();
                 })
@@ -356,10 +362,24 @@ impl Shell {
                 let people = row
                     .voice_users
                     .iter()
-                    .map(|user| RoomPerson {
-                        id: user.id.clone(),
-                        name: shown_name(user.display_name.as_deref(), &user.username),
-                        file: user.avatar_file_id.clone(),
+                    .map(|user| {
+                        // Your own room's call knows each person's mic, ears and screen.
+                        let live = here
+                            .then(|| {
+                                voice
+                                    .participants
+                                    .iter()
+                                    .find(|participant| participant.user.id == user.id)
+                            })
+                            .flatten();
+                        RoomPerson {
+                            id: user.id.clone(),
+                            name: shown_name(user.display_name.as_deref(), &user.username),
+                            file: user.avatar_file_id.clone(),
+                            muted: live.is_some_and(|p| p.muted || p.server_muted),
+                            deafened: live.is_some_and(|p| p.deafened),
+                            streaming: live.is_some_and(|p| p.screen_share.is_some()),
+                        }
                     })
                     .collect();
                 let (join_id, open_route) = (
@@ -369,7 +389,7 @@ impl Shell {
                         channel_id: row.id.clone(),
                     },
                 );
-                let (join, leave, open) = (view.clone(), view.clone(), view.clone());
+                let (join, open) = (view.clone(), view.clone());
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
                     .you(me.clone())
                     .you_are_here(here)
@@ -386,11 +406,6 @@ impl Shell {
                     .on_join(move |_, cx| {
                         let channel_id = join_id.clone();
                         join.update(cx, |_, cx| cx.emit(ShellEvent::JoinVoice { channel_id }))
-                            .ok();
-                    })
-                    .on_leave(move |_, cx| {
-                        leave
-                            .update(cx, |_, cx| cx.emit(ShellEvent::LeaveVoice))
                             .ok();
                     })
                     .on_open(move |_, cx| {
@@ -541,12 +556,158 @@ impl Shell {
                 .person(me.id.clone(), me.avatar_file_id.clone())
                 .line(line)
                 .call(call)
+                .account_menu(
+                    self.account_menu_open
+                        .then(|| self.account_menu(cx).into_any_element()),
+                )
                 .on_account(move |_, cx| {
                     account
-                        .update(cx, |_, cx| cx.emit(ShellEvent::OpenAccountMenu))
+                        .update(cx, |shell, cx| {
+                            shell.account_menu_open = !shell.account_menu_open;
+                            cx.notify();
+                        })
                         .ok();
                 }),
         )
+    }
+
+    /// The account menu (the web's `AccountMenu`): your places, then Sign out, asked first.
+    /// Escape, a press outside and a choice close it.
+    fn account_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        // Closes the menu, then does what the item is for.
+        let item = |id: &'static str,
+                    label: &'static str,
+                    icon: LoungeIcon,
+                    act: fn(&mut Shell, &mut Window, &mut Context<Shell>)| {
+            let view = view.clone();
+            MenuItem::new(id, label, move |window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.account_menu_open = false;
+                    act(shell, window, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .icon(icon)
+        };
+        let mut entries: Vec<MenuEntry> = vec![
+            item(
+                "account-profile",
+                "Your profile",
+                LoungeIcon::User,
+                |shell, _, cx| shell.navigate(Route::OwnProfile, cx),
+            )
+            .into(),
+            item(
+                "account-settings",
+                "Settings",
+                LoungeIcon::Settings,
+                |shell, _, cx| {
+                    shell.navigate(
+                        Route::Settings {
+                            tab: Default::default(),
+                        },
+                        cx,
+                    )
+                },
+            )
+            .into(),
+        ];
+        if self.source.show_instance_admin() {
+            entries.push(
+                item(
+                    "account-admin",
+                    "Admin",
+                    LoungeIcon::Shield,
+                    |shell, _, cx| {
+                        shell.navigate(
+                            Route::Admin {
+                                page: semaphore_core::model::AdminPage::Dashboard,
+                            },
+                            cx,
+                        )
+                    },
+                )
+                .into(),
+            );
+        }
+        entries.push(
+            item(
+                "account-about",
+                "About Semaphore Chat",
+                LoungeIcon::Info,
+                |_, _, cx| cx.emit(ShellEvent::OpenAbout),
+            )
+            .into(),
+        );
+        entries.push(MenuEntry::divider("account-divider"));
+        entries.push(
+            item(
+                "account-sign-out",
+                super::SIGN_OUT_LABEL,
+                LoungeIcon::LogOut,
+                |shell, window, cx| {
+                    if let Some(request) = shell.sign_out_request.clone() {
+                        request(window, cx);
+                    }
+                },
+            )
+            .tone(MenuTone::Danger)
+            .into(),
+        );
+        let (close, outside) = (view.clone(), view);
+        div()
+            .id("account-menu")
+            .test_support()
+            .w(px(240.))
+            .occlude()
+            .on_mouse_down_out(move |_, _, cx| {
+                outside
+                    .update(cx, |shell, cx| {
+                        shell.account_menu_open = false;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .child(
+                Menu::new(ACCOUNT_MENU_LABEL, entries)
+                    .id("account-menu-list")
+                    .on_close(move |_, _, cx| {
+                        close
+                            .update(cx, |shell, cx| {
+                                shell.account_menu_open = false;
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+            )
+    }
+
+    /// Sign out, asked first (the web's `SignOutQuestionHost`): stores the request for the
+    /// account menu and the phone sheet, and returns the dialog while it is open.
+    fn sign_out_confirm(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::kit::ConfirmDialog> {
+        let view = cx.entity().downgrade();
+        let confirm = crate::kit::confirm_destructive(
+            "sign-out-confirm",
+            crate::kit::ConfirmOptions::new(
+                super::SIGN_OUT_TITLE,
+                super::SIGN_OUT_DESCRIPTION,
+                super::SIGN_OUT_LABEL,
+                move |_, cx| {
+                    view.update(cx, |_, cx| cx.emit(ShellEvent::SignOut)).ok();
+                    Task::ready(Ok(()))
+                },
+            ),
+            window,
+            cx,
+        );
+        self.sign_out_request = Some(confirm.request);
+        confirm.dialog
     }
 
     /// The inbox's left island: the DM list the owner draws for the DM routes, the settings nav
@@ -573,7 +734,16 @@ impl Shell {
             })
     }
 
-    fn banners(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The update card, when the app has one to show.
+    fn update_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.update_banner
+            .as_ref()
+            .and_then(|slot| slot(window, cx))
+    }
+
+    /// Notices over the whole layout: the connection's, and on a phone (no left island foot) the
+    /// update card's.
+    fn banners(&self, update: Option<AnyElement>) -> Vec<AnyElement> {
         let mut banners = Vec::new();
         let connection = match self.connection {
             ConnectionState::Connected | ConnectionState::Suspended => None,
@@ -599,13 +769,7 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        if let Some(update) = self
-            .update_banner
-            .as_ref()
-            .and_then(|slot| slot(window, cx))
-        {
-            banners.push(update);
-        }
+        banners.extend(update);
         banners
     }
 }
@@ -643,6 +807,7 @@ impl Render for Shell {
         }
         let range = WidthRange::current(window);
         let phone = range.is_phone();
+        let sign_out_dialog = self.sign_out_confirm(window, cx);
         let route = self.nav.current().clone();
         let community_id = route.community_id().map(str::to_owned);
         // Community settings draws its nav in the left island in place of the community's
@@ -735,8 +900,25 @@ impl Render for Shell {
             .left_scroll(&self.left_scroll)
             .right_scroll(&self.right_scroll)
             .right_open(Some(right_shown));
-        if !phone && let Some(card) = self.user_card(cx) {
-            islands = islands.left_footer(card);
+        // The update card sits at the foot of the left island, over your own card, where it
+        // pushes nothing but the (scrolling) channel list. A phone has no foot: it goes over the
+        // layout as a strip.
+        let update = self.update_notice(window, cx);
+        let (update_foot, update_banner) = if phone {
+            (None, update)
+        } else {
+            (update, None)
+        };
+        let card = (!phone).then(|| self.user_card(cx)).flatten();
+        if update_foot.is_some() || card.is_some() {
+            islands = islands.left_footer(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .children(update_foot)
+                    .children(card),
+            );
         }
         let close = cx.entity().downgrade();
         islands = islands.on_right_close(move |_, cx| {
@@ -774,7 +956,7 @@ impl Render for Shell {
         }
 
         let mut frame = AppFrame::new(islands);
-        for banner in self.banners(window, cx) {
+        for banner in self.banners(update_banner) {
             frame = frame.banner(banner);
         }
         let sheet = self.sheet_open.then(|| self.sheet(window, cx));
@@ -787,6 +969,7 @@ impl Render for Shell {
             .child(frame)
             .children(drawer)
             .children(sheet)
+            .children(sign_out_dialog)
     }
 }
 

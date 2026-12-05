@@ -541,7 +541,7 @@ impl VoiceStage {
     /// Our own screen as a small live tile, with the way to stop it. The engine already sends
     /// preview frames under the share's sid (the same path as our camera), so this only draws
     /// them.
-    fn self_share_preview(&self, tile: &Tile, narrow: bool) -> AnyElement {
+    fn self_share_preview(&self, tile: &Tile, narrow: bool, sem: &Sem) -> AnyElement {
         let Some(sid) = tile.track_sid().map(str::to_owned) else {
             return div().into_any_element();
         };
@@ -550,45 +550,64 @@ impl VoiceStage {
         let controller = self.controller.clone();
         let width = if narrow { 148. } else { 240. };
         let inset = if narrow { SPACE_SM } else { 16. };
-        div()
+        // A card of its own over the stage: GPUI clips the video to the tile's rectangle, and the
+        // tile paints its rounded corners in the colour of the surface it is on. Floating over
+        // other tiles, that colour has to be what is really behind it: this card's.
+        let card = crate::kit::overlay_surface(div(), sem)
             .id("voice-self-share")
             .test_support()
             .absolute()
             .right(px(inset))
             .bottom(px(inset))
             .w(px(width))
+            // Padding enough that the tile's square corner (where its masks paint) stays inside
+            // this card's concentric rounded corner: sqrt(2) * RADIUS_CARD <= RADIUS_CARD + pad.
+            .p(px(SPACE_SM))
+            .rounded(px(RADIUS_CARD + SPACE_SM))
             .flex()
             .flex_col()
             .gap(px(SPACE_XS))
             .child(
-                MediaTile::new("voice-self-share-tile", "Your screen", MediaKind::Screen).video(
-                    move |slot| {
-                        let frames = frames.clone();
-                        let visible = visible.clone();
-                        let demand_sid = sid.clone();
-                        canvas(
-                            move |bounds, window, _| {
-                                let on_screen = window.content_mask().bounds.intersect(&bounds);
-                                if f32::from(on_screen.size.width) > 0.0
-                                    && f32::from(on_screen.size.height) > 0.0
-                                {
-                                    let scale = window.scale_factor();
-                                    visible.borrow_mut().push(TileDemand {
-                                        track_sid: demand_sid.clone(),
-                                        width_px: (f32::from(bounds.size.width) * scale) as u32,
-                                        height_px: (f32::from(bounds.size.height) * scale) as u32,
-                                        focused: false,
-                                    });
-                                }
-                            },
-                            move |bounds, _, window, cx| {
-                                frames.paint(&sid, bounds, slot.radius, Fit::Contain, window, cx);
-                            },
-                        )
-                        .absolute()
-                        .size_full()
-                        .into_any_element()
-                    },
+                // Clipped to the tile's box: the corner masks reach past it, and nothing is
+                // outside it here (a preview never wears the speaking ring).
+                div().w_full().overflow_hidden().child(
+                    MediaTile::new("voice-self-share-tile", "Your screen", MediaKind::Screen)
+                        .on_surface(Surface::Surface)
+                        .video(move |slot| {
+                            let frames = frames.clone();
+                            let visible = visible.clone();
+                            let demand_sid = sid.clone();
+                            canvas(
+                                move |bounds, window, _| {
+                                    let on_screen = window.content_mask().bounds.intersect(&bounds);
+                                    if f32::from(on_screen.size.width) > 0.0
+                                        && f32::from(on_screen.size.height) > 0.0
+                                    {
+                                        let scale = window.scale_factor();
+                                        visible.borrow_mut().push(TileDemand {
+                                            track_sid: demand_sid.clone(),
+                                            width_px: (f32::from(bounds.size.width) * scale) as u32,
+                                            height_px: (f32::from(bounds.size.height) * scale)
+                                                as u32,
+                                            focused: false,
+                                        });
+                                    }
+                                },
+                                move |bounds, _, window, cx| {
+                                    frames.paint(
+                                        &sid,
+                                        bounds,
+                                        slot.radius,
+                                        Fit::Contain,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )
+                            .absolute()
+                            .size_full()
+                            .into_any_element()
+                        }),
                 ),
             )
             .child(
@@ -597,8 +616,8 @@ impl VoiceStage {
                     .size(ControlSize::Sm)
                     .full_width()
                     .on_click(move |_, _, _| controller.toggle_screen_share()),
-            )
-            .into_any_element()
+            );
+        SurfaceScope::new(Surface::Surface, card).into_any_element()
     }
 
     fn empty(&self, sem: &Sem) -> impl IntoElement {
@@ -840,7 +859,7 @@ impl Render for VoiceStage {
         };
         let preview = own_screen
             .as_ref()
-            .map(|tile| self.self_share_preview(tile, narrow));
+            .map(|tile| self.self_share_preview(tile, narrow, &sem));
         let visible = self.visible.clone();
         let demands = self.demands.clone();
         let controller = self.controller.clone();
