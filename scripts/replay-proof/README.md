@@ -6,11 +6,16 @@ script.
 
 What it does:
 
-1. Builds the production backend image (`backend/Dockerfile.prod`), the replay recorder image
-   (`recorder/`, target `production`) and a small Python image (LiveKit SDK, numpy, ffmpeg).
+1. Builds the production backend image (`backend/Dockerfile.prod`), the replay worker image (same
+   file, target `replay-worker`), the replay recorder image (`recorder/`, target `production`) and a
+   small Python image (LiveKit SDK, numpy, ffmpeg).
 2. Starts Redis, Postgres, LiveKit and the recorder with plain `docker run` on host networking (no
    Compose project, no Docker network), then the backend with `REPLAY_RECORDING=passthrough` and the
-   replay worker (`node dist/src/worker.js`, same image), and seeds the e2e fixtures.
+   replay worker (read-only root, Redis and `REPLAY_*` only, as the Helm chart runs it), and seeds
+   the e2e fixtures. `REPLAY_ENCODER` picks the worker's encoder (default `libx264`) and
+   `WORKER_DOCKER_ARGS` gives it a GPU, e.g.
+   `REPLAY_ENCODER=h264_nvenc WORKER_DOCKER_ARGS="--gpus all" scripts/replay-proof/proof.sh`, or
+   `REPLAY_ENCODER=h264_qsv WORKER_DOCKER_ARGS="--device /dev/dri --group-add <render gid>"`.
 3. `pub.py` publishes a synthetic 3440x1440@30 VP8 simulcast screen share with share audio (DTX off,
    RED on, like the clients) as the seeded `admin` user. Every 5 s the picture flashes white while the
    audio beeps, from the same capture instant; under the beeps runs a continuous 440 Hz tone; a box
@@ -43,3 +48,21 @@ Known limits of the check: the synthetic publisher drops or repeats a frame now 
 load it can fall to about half its frame rate, which shows up as steps of 2 everywhere. The join
 check looks only at the frames within 200 ms of each join, so a join that coincides with a flash or
 with a degraded stretch is judged on few frames.
+
+## Encoder benchmark (no stack needed)
+
+The replay worker image carries an encoder benchmark and a 15-second 3440x1440 screen-share sample
+(scrolling text, a text pane, a playing video window, a moving pointer; VP8/Opus like the recorder
+writes). It encodes the sample with the worker's own arguments and prints the encode time, size,
+SSIM against the sample and the A/V start/duration differences, for one encoder or several quality
+settings:
+
+```bash
+docker build -f backend/Dockerfile.prod --target replay-worker -t replay-worker .
+docker run --rm --gpus all replay-worker node dist/src/encode-bench.js --encoder h264_nvenc --compare --quality 23,25,27
+docker run --rm --device /dev/dri --group-add <render gid> replay-worker node dist/src/encode-bench.js --encoder h264_qsv --compare
+```
+
+`--compare` adds a libx264 run at the x264 settings. It exits 1, with the worker's start-up reason,
+when the encoder can't run. On Kubernetes, run it as a one-off pod with the worker's GPU resources
+(see the Helm chart's README).

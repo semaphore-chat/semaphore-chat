@@ -9,7 +9,17 @@ describe('ReplayWorkerHeartbeatService', () => {
       set: jest.fn().mockResolvedValue('OK'),
       del: jest.fn().mockResolvedValue(1),
     };
-    const service = new ReplayWorkerHeartbeatService(redis as any);
+    const service = new ReplayWorkerHeartbeatService(redis as any, {
+      settings: {
+        encoder: 'h264_qsv',
+        device: '/dev/dri/renderD128',
+        x264Preset: 'faster',
+        x264Crf: 18,
+        hwQuality: 23,
+        fallback: true,
+      },
+      ffmpegVersion: '8.1.4',
+    });
     service.onApplicationBootstrap();
     expect(redis.set).toHaveBeenCalledWith(
       expect.stringMatching(/^replay:worker:.+-\d+$/),
@@ -17,6 +27,12 @@ describe('ReplayWorkerHeartbeatService', () => {
       'EX',
       30,
     );
+    expect(JSON.parse(redis.set.mock.calls[0][1])).toEqual({
+      at: expect.any(Number),
+      encoder: 'h264_qsv',
+      device: '/dev/dri/renderD128',
+      ffmpeg: '8.1.4',
+    });
     jest.advanceTimersByTime(20_000);
     expect(redis.set).toHaveBeenCalledTimes(3);
 

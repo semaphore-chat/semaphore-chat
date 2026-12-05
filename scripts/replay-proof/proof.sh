@@ -2,7 +2,9 @@
 # End-to-end proof of passthrough replay recording (REPLAY_RECORDING=passthrough):
 # a synthetic 3440x1440 screen share is recorded by the replay recorder (built
 # from recorder/) for the production backend image, previewed through a
-# snapshot, and clipped by the replay worker (same image, `node dist/src/worker.js`).
+# snapshot, and clipped by the replay worker (the replay worker image,
+# backend/Dockerfile.prod target replay-worker; REPLAY_ENCODER picks its
+# encoder and WORKER_DOCKER_ARGS gives it a GPU, e.g. "--gpus all").
 # drive.py checks the clip: H.264 High + AAC-LC, its length, A/V flat across
 # the clip, frame continuity and tone continuity across the chunk joins. See
 # README.md.
@@ -13,6 +15,7 @@
 # (livekit), 18091 (recorder health and metrics).
 #
 # Usage: scripts/replay-proof/proof.sh        (KEEP=1 leaves the containers up)
+#        REPLAY_ENCODER=h264_nvenc WORKER_DOCKER_ARGS="--gpus all" scripts/replay-proof/proof.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -61,6 +64,7 @@ chmod 777 "$OUT/replay" "$OUT/proof" # the recorder and the backend write as uid
 log "building images"
 docker build -q -t $P-py "$HERE" >/dev/null
 docker build -q -f "$ROOT/backend/Dockerfile.prod" -t $P-backend "$ROOT" >/dev/null
+docker build -q -f "$ROOT/backend/Dockerfile.prod" --target replay-worker -t $P-worker "$ROOT" >/dev/null
 docker build -q --target production -t $P-recorder "$ROOT/recorder" >/dev/null
 
 log "starting redis, postgres, livekit, the recorder"
@@ -118,9 +122,14 @@ docker run --rm --network host -e DATABASE_URL=$DB_URL \
   -v /app/backend/node_modules -v /app/shared/node_modules -w /app/backend \
   "$DEV_IMAGE" sh -c 'pnpm exec prisma generate >/dev/null && pnpm run seed:e2e >/dev/null'
 
-log "starting the replay worker (same image, node dist/src/worker.js)"
+log "starting the replay worker (replay worker image, REPLAY_ENCODER=${REPLAY_ENCODER:-libx264})"
+# Like the Helm chart: Redis and the REPLAY_* settings only, read-only root
+# shellcheck disable=SC2086 # WORKER_DOCKER_ARGS is a list of docker flags
 docker run -d --name $P-worker --network host -v "$OUT/replay:/replay" \
-  -e SKIP_PRISMA_MIGRATE=true "${COMMON_ENV[@]}" $P-backend node dist/src/worker.js >/dev/null
+  --read-only --tmpfs /tmp:rw,uid=1001,gid=1001 ${WORKER_DOCKER_ARGS:-} \
+  -e REDIS_HOST=127.0.0.1 -e REDIS_PORT=6391 -e REPLAY_SEGMENTS_PATH=/replay \
+  -e REPLAY_RECORDING=passthrough -e REPLAY_ENCODER="${REPLAY_ENCODER:-libx264}" \
+  $P-worker >/dev/null
 wait_for "replay worker" 60 sh -c "docker logs $P-worker 2>&1 | grep -q 'Replay worker encoding clips'" || {
   docker logs --tail 40 $P-worker
   exit 1

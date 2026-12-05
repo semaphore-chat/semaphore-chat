@@ -25,10 +25,24 @@ describe('replay recording config', () => {
   it('reads the encoder settings', () => {
     expect(replayEncoderSettings({})).toEqual({
       encoder: 'libx264',
-      device: '/dev/dri/renderD128',
+      device: '',
       x264Preset: 'faster',
       x264Crf: 18,
+      hwQuality: 25,
+      fallback: true,
     });
+    expect(
+      replayEncoderSettings({
+        REPLAY_HW_QUALITY: '20',
+        REPLAY_ENCODER_FALLBACK: 'false',
+      }),
+    ).toMatchObject({ hwQuality: 20, fallback: false });
+    expect(() =>
+      replayEncoderSettings({ REPLAY_ENCODER_FALLBACK: 'maybe' }),
+    ).toThrow(/REPLAY_ENCODER_FALLBACK/);
+    expect(() => replayEncoderSettings({ REPLAY_HW_QUALITY: '0' })).toThrow(
+      /REPLAY_HW_QUALITY/,
+    );
     expect(
       replayEncoderSettings({
         REPLAY_ENCODER: 'h264_vaapi',

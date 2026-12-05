@@ -69,6 +69,10 @@ export interface ReplayClipEncodeJobData {
 /** Result of a `replay-clip-encode` job. */
 export interface ReplayClipEncodeResult {
   outputPath: string;
+  /** The encoder that made it (absent from workers before it was added) */
+  encoder?: string;
+  /** True when the hardware encoder failed and libx264 made it */
+  fallback?: boolean;
 }
 
 /** Payload for the `replay-clip-finalize` queue (API), the encode's parent. */

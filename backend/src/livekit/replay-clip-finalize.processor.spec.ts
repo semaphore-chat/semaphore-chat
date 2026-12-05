@@ -32,10 +32,12 @@ describe('ReplayClipFinalizeProcessor', () => {
     releaseClip: jest.fn(),
   };
   const ws = { sendToRoom: jest.fn() };
+  const metrics = { recordEncode: jest.fn() };
   const processor = new ReplayClipFinalizeProcessor(
     replay as any,
     passthrough as any,
     ws as any,
+    metrics as any,
   );
 
   beforeEach(() => {
@@ -56,6 +58,9 @@ describe('ReplayClipFinalizeProcessor', () => {
     replay.finalizePassthroughClip.mockResolvedValue({ clip });
     const j = job({}, { 'encode:1': { outputPath: '/c.mp4' } });
     await expect(processor.process(j)).resolves.toBe(clip);
+    expect(metrics.recordEncode).toHaveBeenCalledWith({
+      outputPath: '/c.mp4',
+    });
     // its hold on the snapshot is dropped
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', j.data);
     expect(replay.finalizePassthroughClip).toHaveBeenCalledWith(

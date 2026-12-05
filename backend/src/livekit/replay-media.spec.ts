@@ -1,4 +1,5 @@
 import {
+  clipSize,
   PlanChunk,
   buildRecordingPlan,
   clipEncodeArgs,
@@ -15,6 +16,8 @@ const x264: ReplayEncoderSettings = {
   device: '/dev/dri/renderD128',
   x264Preset: 'faster',
   x264Crf: 18,
+  hwQuality: 25,
+  fallback: true,
 };
 
 /** A chunk as the recorder reports it: 30 s, on the sender's clock. */
@@ -214,6 +217,77 @@ describe('encoderArgs and clipEncodeArgs', () => {
     const vaapi = encoderArgs({ ...x264, encoder: 'h264_vaapi' });
     expect(vaapi.global).toEqual(['-vaapi_device', '/dev/dri/renderD128']);
     expect(vaapi.filter).toBe('format=nv12,hwupload');
+  });
+
+  it('gives each hardware encoder its constant-quality settings', () => {
+    const nvenc = encoderArgs({
+      ...x264,
+      encoder: 'h264_nvenc',
+      hwQuality: 21,
+    });
+    expect(nvenc.global).toEqual([]);
+    expect(nvenc.video.join(' ')).toContain(
+      '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 21 -b:v 0 -spatial-aq 1 -temporal-aq 1',
+    );
+    const vaapi = encoderArgs({ ...x264, encoder: 'h264_vaapi' });
+    expect(vaapi.video.join(' ')).toContain('-rc_mode ICQ -global_quality 25');
+    const cqp = encoderArgs({
+      ...x264,
+      encoder: 'h264_vaapi',
+      vaapiRateControl: 'CQP',
+    });
+    expect(cqp.video.join(' ')).toContain('-rc_mode CQP -qp 25');
+    const qsv = encoderArgs({
+      ...x264,
+      encoder: 'h264_qsv',
+      device: '/dev/dri/renderD129',
+    });
+    expect(qsv.global).toEqual([
+      '-init_hw_device',
+      'vaapi=va:/dev/dri/renderD129',
+      '-init_hw_device',
+      'qsv=qs@va',
+      '-filter_hw_device',
+      'qs',
+    ]);
+    expect(qsv.filter).toBe('format=nv12');
+    expect(qsv.video.join(' ')).toContain('-c:v h264_qsv -global_quality 25');
+  });
+
+  it('limits the clip size to what the encoder can do', () => {
+    // as recorded, made even
+    expect(clipSize(3441, 1439, 'libx264')).toEqual({
+      width: 3440,
+      height: 1438,
+    });
+    expect(clipSize(3440, 1440, 'h264_qsv')).toEqual({
+      width: 3440,
+      height: 1440,
+    });
+    // NVENC: 4096 a side, aspect kept
+    expect(clipSize(5120, 1440, 'h264_nvenc')).toEqual({
+      width: 4096,
+      height: 1152,
+    });
+    // Intel: 4096x2304
+    expect(clipSize(3840, 3840, 'h264_vaapi')).toEqual({
+      width: 2304,
+      height: 2304,
+    });
+    // libx264: level 5.2's frame size
+    expect(clipSize(7680, 4320, 'libx264')).toEqual({
+      width: 4096,
+      height: 2304,
+    });
+    expect(clipSize(5120, 1440, 'libx264')).toEqual({
+      width: 5120,
+      height: 1440,
+    });
+    // at least 256x144
+    expect(clipSize(120, 60, 'h264_nvenc')).toEqual({
+      width: 256,
+      height: 144,
+    });
   });
 
   it('encodes [start, end) into a fixed even size with AAC-LC', () => {

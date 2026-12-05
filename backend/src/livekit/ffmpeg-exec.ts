@@ -2,12 +2,17 @@ import { spawn } from 'child_process';
 
 /**
  * Runs ffmpeg (or ffprobe) with exact arguments, no shell. Resolves with
- * stdout; rejects with the tail of stderr on a non-zero exit, a spawn error,
- * or when `timeoutMs` passes (the process is killed).
+ * stdout (or, with `stderr`, the tail of stderr, where ffmpeg prints filter
+ * statistics); rejects with the tail of stderr on a non-zero exit, a spawn
+ * error, or when `timeoutMs` passes (the process is killed).
  */
 export async function runFfmpeg(
   args: string[],
-  options: { timeoutMs: number; binary?: 'ffmpeg' | 'ffprobe' },
+  options: {
+    timeoutMs: number;
+    binary?: 'ffmpeg' | 'ffprobe';
+    stderr?: boolean;
+  },
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(options.binary ?? 'ffmpeg', args, {
@@ -30,7 +35,7 @@ export async function runFfmpeg(
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) {
-        resolve(Buffer.concat(out).toString());
+        resolve(options.stderr ? err : Buffer.concat(out).toString());
       } else {
         reject(
           new Error(

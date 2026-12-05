@@ -13,6 +13,7 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { getErrorMessage } from '@/common/utils/error.utils';
 import { LivekitReplayService } from './livekit-replay.service';
 import { ReplayPassthroughService } from './replay-passthrough.service';
+import { ReplayWorkerMetricsService } from './replay-worker-metrics.service';
 import { CaptureReplayResponseDto } from './dto/capture-replay.dto';
 
 /**
@@ -33,6 +34,7 @@ export class ReplayClipFinalizeProcessor extends WorkerHost {
     private readonly livekitReplayService: LivekitReplayService,
     private readonly passthrough: ReplayPassthroughService,
     private readonly websocketService: WebsocketService,
+    private readonly metrics: ReplayWorkerMetricsService,
   ) {
     super();
   }
@@ -52,6 +54,7 @@ export class ReplayClipFinalizeProcessor extends WorkerHost {
   ): Promise<CaptureReplayResponseDto | ReplayClipEncodeResult> {
     const values = await job.getChildrenValues<ReplayClipEncodeResult>();
     const encoded = Object.values(values)[0];
+    this.metrics.recordEncode(encoded);
     if (!(await this.passthrough.claimClipOutcome(job.id!))) {
       if (encoded) await fs.rm(encoded.outputPath, { force: true });
       this.logger.log(`Clip ${job.id} discarded: its request gave up on it`);

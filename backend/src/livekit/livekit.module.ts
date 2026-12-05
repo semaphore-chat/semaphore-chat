@@ -24,6 +24,7 @@ import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { ReplayPassthroughService } from './replay-passthrough.service';
 import { ReplayRecorderEventsService } from './replay-recorder-events.service';
+import { ReplayWorkerMetricsService } from './replay-worker-metrics.service';
 import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
 
 @Module({
@@ -59,6 +60,7 @@ import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
     ReplayPassthroughService,
     ReplayRecorderEventsService,
     ReplayClipFinalizeProcessor,
+    ReplayWorkerMetricsService,
   ],
   exports: [
     LivekitCoreModule,

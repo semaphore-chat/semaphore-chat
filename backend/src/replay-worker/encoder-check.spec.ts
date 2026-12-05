@@ -1,8 +1,12 @@
-import { checkEncoder } from './encoder-check';
+import { describeEncoder, ffmpegReason, prepareEncoder } from './encoder-check';
 import type { ReplayEncoderSettings } from '../livekit/replay-recording.config';
 
+const VERSION =
+  'ffmpeg version 8.1.4 Copyright (c) 2000-2026 the FFmpeg developers';
 const ENCODERS = `Encoders:
  V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC (codec h264)
+ V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)
+ V..... h264_qsv             H.264 (Intel Quick Sync Video acceleration) (codec h264)
  V....D h264_vaapi           H.264/AVC (VAAPI) (codec h264)
 `;
 
@@ -10,82 +14,179 @@ const settings = (
   overrides: Partial<ReplayEncoderSettings> = {},
 ): ReplayEncoderSettings => ({
   encoder: 'libx264',
-  device: '/dev/dri/renderD128',
+  device: '',
   x264Preset: 'faster',
   x264Crf: 18,
+  hwQuality: 23,
+  fallback: true,
   ...overrides,
 });
 
-describe('checkEncoder', () => {
-  it('passes after listing the encoder and a one-frame test encode', async () => {
-    const run = jest.fn().mockResolvedValue(ENCODERS);
-    await expect(checkEncoder(settings(), run)).resolves.toBeNull();
-    expect(run).toHaveBeenCalledTimes(2);
-    const testArgs: string[] = run.mock.calls[1][0];
-    const line = testArgs.join(' ');
+/** run() answering -version and -encoders, then the given test encodes */
+function ffmpeg(...encodes: (Error | null)[]) {
+  const run = jest
+    .fn()
+    .mockResolvedValueOnce(VERSION)
+    .mockResolvedValueOnce(ENCODERS);
+  for (const result of encodes) {
+    if (result) run.mockRejectedValueOnce(result);
+    else run.mockResolvedValueOnce('');
+  }
+  return run;
+}
+
+const testArgs = (run: jest.Mock, call: number) =>
+  (run.mock.calls[call][0] as string[]).join(' ');
+
+describe('prepareEncoder', () => {
+  it('passes after a one-frame test encode, with the ffmpeg version', async () => {
+    const run = ffmpeg(null);
+    const result = await prepareEncoder(settings(), run);
+    expect(result).toEqual({
+      ok: true,
+      prepared: { settings: settings(), ffmpegVersion: '8.1.4' },
+    });
+    const line = testArgs(run, 2);
     expect(line).toContain('-f lavfi -i color=c=black:s=256x144:r=30:d=1');
     expect(line).toContain('-frames:v 1');
     expect(line).toContain('-c:v libx264 -preset faster -crf 18');
     expect(line).toMatch(/-f null -$/);
   });
 
-  it('test-encodes on the configured device for VAAPI', async () => {
-    const run = jest.fn().mockResolvedValue(ENCODERS);
-    await checkEncoder(
-      settings({ encoder: 'h264_vaapi', device: '/dev/dri/renderD129' }),
+  it('finds the render node for QSV and test-encodes on it', async () => {
+    const run = ffmpeg(null);
+    const findNode = jest.fn().mockReturnValue('/dev/dri/renderD129');
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_qsv' }),
+      run,
+      findNode,
+    );
+    expect(findNode).toHaveBeenCalledWith('h264_qsv');
+    expect(result.ok && result.prepared.settings.device).toBe(
+      '/dev/dri/renderD129',
+    );
+    expect(testArgs(run, 2)).toContain(
+      '-init_hw_device vaapi=va:/dev/dri/renderD129 -init_hw_device qsv=qs@va',
+    );
+  });
+
+  it('keeps a configured render node', async () => {
+    const run = ffmpeg(null);
+    const findNode = jest.fn();
+    await prepareEncoder(
+      settings({ encoder: 'h264_vaapi', device: '/dev/dri/renderD130' }),
+      run,
+      findNode,
+    );
+    expect(findNode).not.toHaveBeenCalled();
+    expect(testArgs(run, 2)).toMatch(
+      /^-v error -nostdin -vaapi_device \/dev\/dri\/renderD130 /,
+    );
+  });
+
+  it('falls back to constant QP when VAAPI has no ICQ', async () => {
+    const run = ffmpeg(
+      new Error('ffmpeg exited with 1: rc mode not supported'),
+      null,
+    );
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_vaapi', device: '/dev/dri/renderD128' }),
       run,
     );
-    const line = (run.mock.calls[1][0] as string[]).join(' ');
-    expect(line).toMatch(
-      /^-v error -nostdin -vaapi_device \/dev\/dri\/renderD129 /,
+    expect(testArgs(run, 2)).toContain('-rc_mode ICQ -global_quality 23');
+    expect(testArgs(run, 3)).toContain('-rc_mode CQP -qp 23');
+    expect(result.ok && result.prepared.settings.vaapiRateControl).toBe('CQP');
+  });
+
+  it('fails without a render node', async () => {
+    const run = ffmpeg();
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_qsv' }),
+      run,
+      () => null,
     );
-    expect(line).toContain('-vf format=nv12,hwupload -c:v h264_vaapi');
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.problem).toMatch(
+      /^REPLAY_ENCODER=h264_qsv: no Intel render node in \/dev\/dri\. QSV needs an Intel GPU/,
+    );
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it('fails without a test encode when ffmpeg lacks the encoder', async () => {
-    const run = jest.fn().mockResolvedValue(ENCODERS);
-    await expect(
-      checkEncoder(settings({ encoder: 'h264_nvenc' }), run),
-    ).resolves.toBe(
-      'REPLAY_ENCODER=h264_nvenc, but this ffmpeg has no such encoder',
-    );
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it('fails with the device and the ffmpeg error when the test encode fails', async () => {
     const run = jest
       .fn()
-      .mockResolvedValueOnce(ENCODERS)
-      .mockRejectedValueOnce(
-        new Error(
-          'ffmpeg exited with 234: [AVHWDeviceContext] Failed to initialise VAAPI connection: -1 (unknown libva error).\nDevice creation failed: -5.',
-        ),
-      );
-    const problem = await checkEncoder(
-      settings({ encoder: 'h264_vaapi' }),
-      run,
-    );
-    expect(problem).toContain(
-      'REPLAY_ENCODER=h264_vaapi: a test encode on /dev/dri/renderD128 (REPLAY_ENCODER_DEVICE) failed',
-    );
-    expect(problem).toContain('Failed to initialise VAAPI connection');
-    expect(problem).toContain('Device creation failed: -5.');
-  });
-
-  it('names no device for a failing NVENC or libx264 test encode', async () => {
-    const run = jest
-      .fn()
-      .mockResolvedValueOnce(` V....D h264_nvenc  NVIDIA NVENC H.264 encoder`)
-      .mockRejectedValueOnce(
-        new Error('ffmpeg exited with 1: Cannot load libnvidia-encode.so.1'),
-      );
-    const problem = await checkEncoder(
+      .mockResolvedValueOnce(VERSION)
+      .mockResolvedValueOnce(' V....D libx264  libx264 H.264');
+    const result = await prepareEncoder(
       settings({ encoder: 'h264_nvenc' }),
       run,
     );
-    expect(problem).toMatch(
-      /^REPLAY_ENCODER=h264_nvenc: a test encode failed\./,
+    expect(!result.ok && result.problem).toBe(
+      'REPLAY_ENCODER=h264_nvenc, but this ffmpeg (8.1.4) has no such encoder. The replay worker image has every supported encoder.',
     );
-    expect(problem).toContain('Cannot load libnvidia-encode.so.1');
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the reason, not the noise, when the test encode fails', async () => {
+    const run = ffmpeg(
+      new Error(
+        [
+          'ffmpeg exited with 255: [h264_nvenc @ 0x1] Cannot load libcuda.so.1',
+          '[h264_nvenc @ 0x1] Failed loading CUDA library',
+          '[vost#0:0/h264_nvenc @ 0x2] Task finished with error code: -22 (Invalid argument)',
+          '[vost#0:0/h264_nvenc @ 0x2] Terminating thread with return code -22 (Invalid argument)',
+          '[out#0/null @ 0x3] Nothing was written into output file, because at least one of its streams received no packets.',
+        ].join('\n'),
+      ),
+    );
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_nvenc' }),
+      run,
+    );
+    expect(!result.ok && result.problem).toBe(
+      'REPLAY_ENCODER=h264_nvenc: a test encode failed: [h264_nvenc @ 0x1] Cannot load libcuda.so.1 | [h264_nvenc @ 0x1] Failed loading CUDA library. NVENC needs an NVIDIA GPU in the container (e.g. the nvidia.com/gpu resource, or the NVIDIA runtime) with NVIDIA_DRIVER_CAPABILITIES including "video".',
+    );
+  });
+
+  it('names the render node when a VAAPI test encode fails both ways', async () => {
+    const vaError = new Error(
+      'ffmpeg exited with 234: [AVHWDeviceContext @ 0x1] No VA display found for device /dev/dri/renderD128.\nDevice creation failed: -22.',
+    );
+    const run = ffmpeg(vaError, vaError);
+    const result = await prepareEncoder(
+      settings({ encoder: 'h264_vaapi', device: '/dev/dri/renderD128' }),
+      run,
+    );
+    expect(!result.ok && result.problem).toContain(
+      'REPLAY_ENCODER=h264_vaapi: a test encode on /dev/dri/renderD128 failed: [AVHWDeviceContext @ 0x1] No VA display found for device /dev/dri/renderD128. | Device creation failed: -22.',
+    );
+  });
+});
+
+describe('ffmpegReason', () => {
+  it('keeps the last lines when none says why', () => {
+    expect(ffmpegReason(new Error('ffmpeg exited with 1: a\nb\nc\nd'))).toBe(
+      'b | c | d',
+    );
+  });
+});
+
+describe('describeEncoder', () => {
+  it('says what the worker encodes with', () => {
+    expect(
+      describeEncoder({ settings: settings(), ffmpegVersion: '8.1.4' }),
+    ).toBe('libx264 (preset faster, crf 18), ffmpeg 8.1.4');
+    expect(
+      describeEncoder({
+        settings: settings({
+          encoder: 'h264_vaapi',
+          device: '/dev/dri/renderD128',
+          vaapiRateControl: 'ICQ',
+        }),
+        ffmpegVersion: '8.1.4',
+      }),
+    ).toBe(
+      'h264_vaapi on /dev/dri/renderD128 (ICQ) (quality 23, libx264 fallback on), ffmpeg 8.1.4',
+    );
   });
 });
