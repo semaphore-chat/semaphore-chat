@@ -47,6 +47,8 @@ test.describe('Shell switch', () => {
     const world = await createWorld(request);
     const { context, page, token } = await openSession(browser, TEST_USER);
     try {
+      // The banner's kit card is the one way the old shell loads kit code: this test is about people who are not offered it.
+      await context.addInitScript(() => localStorage.setItem('semaphore-new-design-banner-dismissed', 'true'));
       await setAccountNewDesign(page, token, false);
       const urls = recordRequests(page);
       await page.goto('/#/');
