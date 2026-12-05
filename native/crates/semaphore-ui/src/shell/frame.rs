@@ -393,6 +393,7 @@ impl Shell {
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
                     .you(me.clone())
                     .you_are_here(here)
+                    .open(self.nav.current().channel_id() == Some(row.id.as_str()))
                     .speaking(if here {
                         speaking.clone()
                     } else {

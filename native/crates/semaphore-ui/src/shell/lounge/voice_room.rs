@@ -1,6 +1,7 @@
 //! A voice room in the community's left island, Discord-style (native diverges from the web's
 //! `VoiceRoomCard` here): a channel row like the text channels' (a speaker icon and the name, the
-//! same hit area and hover), and under it one row per person in the room.
+//! same hit area and hover), and under it one row per person in the room. The row on screen is
+//! selected; the room you are connected to elsewhere is strong, its speaker in the positive colour.
 //!
 //! A click on the row joins the room (when you aren't in it and may) and opens its route; in the
 //! room already, it only opens the route. The room you are in is the selected row. Leaving is the
@@ -26,6 +27,7 @@ pub struct VoiceRoomCard {
     you: Option<String>,
     speaking: HashSet<String>,
     you_are_here: bool,
+    open: bool,
     can_join: bool,
     joining: bool,
     on_join: Option<Act>,
@@ -46,6 +48,7 @@ impl VoiceRoomCard {
             you: None,
             speaking: HashSet::new(),
             you_are_here: false,
+            open: false,
             can_join: true,
             joining: false,
             on_join: None,
@@ -68,6 +71,12 @@ impl VoiceRoomCard {
     /// This device is in the room's call.
     pub fn you_are_here(mut self, here: bool) -> Self {
         self.you_are_here = here;
+        self
+    }
+
+    /// The room's route is the one on screen: the selected row.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
         self
     }
 
@@ -123,8 +132,15 @@ impl RenderOnce for VoiceRoomCard {
             self.name.clone(),
         )
         .size(RowSize::Sm)
-        .selected(here)
-        .leading(Icon::new(icon))
+        // On screen: the selected pill, as a text channel's. Connected elsewhere: strong, with
+        // the speaker in the positive colour, so the open channel stays the only pill.
+        .selected(self.open)
+        .strong(here && !self.open)
+        .leading(if here && !self.open {
+            Icon::new(icon).color(sem.role.positive)
+        } else {
+            Icon::new(icon)
+        })
         .label(label)
         .busy(self.joining)
         .on_click(move |window, cx| {

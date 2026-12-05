@@ -612,6 +612,7 @@ impl Render for Demo {
                 VoiceRoomCard::new(room.id, room.name.clone(), room.people.clone())
                     .you(Some(YOU.into()))
                     .you_are_here(room.here)
+                    .open(s.selected == Some(room.id))
                     .can_join(room.can_join)
                     .speaking(
                         room.speaking
