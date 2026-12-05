@@ -50,8 +50,6 @@ export interface ThemeContextValue {
   matchSystem: boolean;
   /** Whether the new design is on. */
   newDesign: boolean;
-  /** True once the account's appearance settings have been applied (`applyServerSettings`); false again after a local forget (sign-out). */
-  serverSettingsApplied: boolean;
   /** `mode`, unless `matchSystem` is on, in which case the OS preference wins. */
   effectiveMode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
@@ -68,6 +66,12 @@ export interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
+
+/**
+ * True once the account's appearance settings have been applied (`applyServerSettings`); false again after a local
+ * forget (sign-out). Its own context, so the one flip never re-renders every `useTheme()` consumer.
+ */
+const ServerSettingsAppliedContext = createContext(false);
 
 /**
  * Stored JSON into current settings. An object written before `baseColor`
@@ -277,7 +281,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       baseColor: settings.baseColor,
       matchSystem: settings.matchSystem,
       newDesign: settings.newDesign,
-      serverSettingsApplied,
       effectiveMode,
       setMode,
       setAccentColor,
@@ -291,7 +294,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     }),
     [
       settings,
-      serverSettingsApplied,
       effectiveMode,
       setMode,
       setAccentColor,
@@ -307,7 +309,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
 
   return (
     <ThemeContext.Provider value={contextValue}>
-      <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      <ServerSettingsAppliedContext.Provider value={serverSettingsApplied}>
+        <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      </ServerSettingsAppliedContext.Provider>
     </ThemeContext.Provider>
   );
 }
@@ -342,7 +346,6 @@ export function useNewDesignSwitch(): {
   serverSettingsApplied: boolean;
 } | null {
   const context = useContext(ThemeContext);
-  return context
-    ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied: context.serverSettingsApplied }
-    : null;
+  const serverSettingsApplied = useContext(ServerSettingsAppliedContext);
+  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied } : null;
 }
