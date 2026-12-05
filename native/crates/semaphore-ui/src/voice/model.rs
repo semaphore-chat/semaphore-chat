@@ -165,9 +165,9 @@ pub struct StageView {
     pub spotlit: Option<String>,
     /// A picture filling the whole window, until Esc.
     pub fill: Option<String>,
-    /// Your own camera, hidden: a "Show your camera" tile instead.
+    /// Your own camera, hidden: no tile at all, and the layout bar's "You · hidden · Show" pill.
     pub hide_camera: bool,
-    /// Your own screen's preview, collapsed.
+    /// Your own screen's preview, hidden the same way.
     pub hide_screen: bool,
 }
 
@@ -440,22 +440,24 @@ fn stream_key(identity: &str, kind: StreamKind) -> String {
 }
 
 /// One tile per stream, and an avatar for anyone with none, in the order the view lists people.
-/// Someone else's stream is a picture only while watched; your own, unless you hid it.
+/// Someone else's stream is a picture only while watched. Your own camera, once you hid it, is left
+/// out altogether (no avatar in its place either): only the layout bar's pill brings it back.
 pub fn build_tiles(voice: &VoiceView, watched: &WatchSet, view: &StageView) -> Vec<Tile> {
     let mut tiles = Vec::new();
     for participant in &voice.participants {
         let before = tiles.len();
+        let hid_camera = participant.is_self && view.hide_camera && participant.camera.is_some();
         let streams = [
             (StreamKind::Camera, &participant.camera),
             (StreamKind::Screen, &participant.screen_share),
         ];
         for (kind, track) in streams {
             let Some(track) = track else { continue };
-            let shown = if participant.is_self {
-                !(kind == StreamKind::Camera && view.hide_camera)
-            } else {
-                watched.contains(&Watch::new(&participant.identity, kind))
-            };
+            if kind == StreamKind::Camera && hid_camera {
+                continue;
+            }
+            let shown =
+                participant.is_self || watched.contains(&Watch::new(&participant.identity, kind));
             let content = match (shown, kind) {
                 (false, _) => TileContent::Placeholder(kind),
                 (true, StreamKind::Camera) => TileContent::Camera(track.clone()),
@@ -467,7 +469,7 @@ pub fn build_tiles(voice: &VoiceView, watched: &WatchSet, view: &StageView) -> V
                 content,
             });
         }
-        if tiles.len() == before {
+        if tiles.len() == before && !hid_camera {
             tiles.push(Tile {
                 key: format!("{}-avatar", participant.identity),
                 participant: participant.clone(),
@@ -493,6 +495,19 @@ pub enum StageLayout {
     Spotlight {
         main: String,
     },
+}
+
+/// [`choose_layout`], except that you alone with your camera hidden are still Solo ("You're the
+/// only one here"), with no tile in its corner, rather than an empty stage.
+pub fn stage_layout(voice: &VoiceView, tiles: &[Tile], view: &StageView) -> StageLayout {
+    let alone_hidden = tiles.is_empty()
+        && view.hide_camera
+        && matches!(voice.participants.as_slice(), [me] if me.is_self && me.camera.is_some() && me.screen_share.is_none());
+    if alone_hidden {
+        StageLayout::Solo
+    } else {
+        choose_layout(tiles, view)
+    }
 }
 
 /// The web's layout choice (`VideoTiles.tsx`): the mode the buttons chose, never one a share
@@ -652,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn your_own_hidden_camera_is_a_show_tile() {
+    fn your_own_hidden_camera_leaves_the_grid() {
         let mut me = person("me", true);
         me.camera = Some(track("cam"));
         let voice = VoiceView {
@@ -664,11 +679,34 @@ mod tests {
             ..Default::default()
         };
         let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+        assert_eq!(keys(&tiles), [("b-avatar", true)], "no camera, no avatar");
+        // Hidden with no camera on: nothing to hide, so you are your avatar as ever.
+        let mut voice = voice;
+        voice.participants[0].camera = None;
+        let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+        assert_eq!(keys(&tiles), [("me-avatar", true), ("b-avatar", true)]);
+    }
+
+    #[test]
+    fn alone_with_your_camera_hidden_is_still_solo() {
+        let mut me = person("me", true);
+        me.camera = Some(track("cam"));
+        let voice = VoiceView {
+            participants: vec![me],
+            ..Default::default()
+        };
+        let view = StageView {
+            hide_camera: true,
+            ..Default::default()
+        };
+        let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+        assert!(tiles.is_empty());
+        assert_eq!(stage_layout(&voice, &tiles, &view), StageLayout::Solo);
+        // Nobody at all is still empty.
         assert_eq!(
-            tiles[0].content,
-            TileContent::Placeholder(StreamKind::Camera)
+            stage_layout(&VoiceView::default(), &[], &view),
+            StageLayout::Empty
         );
-        assert_eq!(tiles[0].watch(), Some(watch("me", StreamKind::Camera)));
     }
 
     #[test]

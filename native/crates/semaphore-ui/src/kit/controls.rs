@@ -1494,6 +1494,9 @@ pub(crate) fn field_label(label: impl Into<SharedString>, p: &Palette) -> Div {
     .text_color(c(p.text_secondary))
 }
 
+/// How tall a [`Slider::tick`] is.
+const TICK_HEIGHT: f32 = 12.;
+
 /// A number in a range by dragging (`Slider`), on gpui-kit's own: dragging, keys and the role come
 /// with it. Hold a `kit_slider::SliderState` entity in your view. The label row (the label, and
 /// the formatted value at the right) shows unless `label_hidden`.
@@ -1504,6 +1507,7 @@ pub struct Slider {
     label_hidden: bool,
     format_value: Option<Rc<dyn Fn(f32) -> SharedString>>,
     disabled: bool,
+    tick: Option<f32>,
 }
 
 impl Slider {
@@ -1514,7 +1518,15 @@ impl Slider {
             label_hidden: false,
             format_value: None,
             disabled: false,
+            tick: None,
         }
+    }
+
+    /// A small mark across the rail at `fraction` (0 to 1) of its length, for a value worth finding
+    /// again: 100% on a 0 to 200% volume.
+    pub fn tick(mut self, fraction: f32) -> Self {
+        self.tick = Some(fraction.clamp(0., 1.));
+        self
     }
 
     /// The value as text beside the label: "80%".
@@ -1563,12 +1575,30 @@ impl RenderOnce for Slider {
                 )
             })
             .child(
-                div().h(px(CONTROL_MD)).flex().items_center().child(
-                    kit_slider::Slider::new(&self.state)
-                        .horizontal()
-                        .disabled(self.disabled)
-                        .accessibility_label(self.label),
-                ),
+                div()
+                    .relative()
+                    .h(px(CONTROL_MD))
+                    .flex()
+                    .items_center()
+                    // Under the rail and thumb, and taller than the rail so it shows either side.
+                    // The rail spans the whole width, the thumb centred on its value.
+                    .children(self.tick.map(|fraction| {
+                        div()
+                            .absolute()
+                            .left(relative(fraction))
+                            .ml(px(-1.))
+                            .top(px((CONTROL_MD - TICK_HEIGHT) / 2.))
+                            .w(px(2.))
+                            .h(px(TICK_HEIGHT))
+                            .rounded(px(1.))
+                            .bg(c(p.text_secondary))
+                    }))
+                    .child(
+                        kit_slider::Slider::new(&self.state)
+                            .horizontal()
+                            .disabled(self.disabled)
+                            .accessibility_label(self.label),
+                    ),
             )
     }
 }
