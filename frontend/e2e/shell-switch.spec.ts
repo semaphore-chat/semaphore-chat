@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, Request } from '@playwright/test';
-import { test, expect, TEST_USER, API_BASE, MEMBER_USER, createWorld, openSession, shot, deleteWorlds } from './fixtures';
+import { test, expect, bannerControl, TEST_USER, API_BASE, MEMBER_USER, createWorld, openSession, shot, deleteWorlds } from './fixtures';
 import { NEW_SHELL_REQUEST } from './fixtures/lounge';
 
 test.describe.configure({ mode: 'serial' });
@@ -37,7 +37,10 @@ async function setAccountNewDesign(page: Page, token: string, on: boolean): Prom
 }
 
 // Drop the communities this test's worlds created so the shared `testuser` does not pile them up
-test.afterEach(async ({ request }) => deleteWorlds(request));
+test.afterEach(async ({ request }) => {
+  bannerControl.show = false;
+  await deleteWorlds(request);
+});
 
 test.describe('Shell switch', () => {
   test('with the new design off, nothing changes and nothing of the new shell is fetched', async ({
@@ -47,8 +50,6 @@ test.describe('Shell switch', () => {
     const world = await createWorld(request);
     const { context, page, token } = await openSession(browser, TEST_USER);
     try {
-      // The banner's kit card is the one way the old shell loads kit code: this test is about people who are not offered it.
-      await context.addInitScript(() => localStorage.setItem('semaphore-new-design-banner-dismissed', 'true'));
       await setAccountNewDesign(page, token, false);
       const urls = recordRequests(page);
       await page.goto('/#/');
@@ -154,6 +155,8 @@ test.describe('Shell switch', () => {
     test.setTimeout(120_000);
     const lounge = (page: Page) => page.locator('[data-shell="lounge"]');
     const eventually = { timeout: 30_000 };
+    // Every other spec starts with the banner dismissed; this one is about the banner.
+    bannerControl.show = true;
     const { context, page, token } = await openSession(browser, MEMBER_USER);
     try {
       await setAccountNewDesign(page, token, false);
@@ -163,6 +166,20 @@ test.describe('Shell switch', () => {
       const offer = page.getByText('Try the new design?');
       await expect(offer).toBeVisible();
       await shot(page, testInfo, '5-new-design-banner');
+
+      // The banner never hides the account menu, and an open menu is above the banner.
+      await page.getByRole('button', { name: 'Account menu' }).click();
+      const logOut = page.getByRole('menuitem', { name: 'Log out' });
+      await expect(logOut).toBeVisible();
+      await logOut.hover();
+      const box = (await logOut.boundingBox())!;
+      const topmost = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="menuitem"]')?.textContent ?? null,
+        { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      );
+      expect(topmost).toContain('Log out');
+      await page.keyboard.press('Escape');
+      await expect(logOut).toHaveCount(0);
 
       await page.getByRole('button', { name: 'No thanks' }).click();
       await expect(offer).toHaveCount(0);

@@ -33,6 +33,6 @@ BannerPhoneLight.meta = { viewports: ['phone'] };
 export const BannerPhoneShort = edgeScreen(s, '/direct-messages', { overlay: banner });
 BannerPhoneShort.meta = { viewports: ['phone-short'] };
 
-/** Tablet and desktop: bottom-left card in the sidebar column (desktop), beside the chat (tablet). */
+/** Tablet and desktop: bottom-right card above the composer, clear of the sidebar user card. */
 export const BannerWide = edgeScreen(s, chatPath, { overlay: banner });
 BannerWide.meta = { viewports: ['tablet', 'desktop'] };

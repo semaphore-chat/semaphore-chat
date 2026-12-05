@@ -8,7 +8,18 @@
 /* eslint-disable react-hooks/rules-of-hooks */
 // Note: Playwright's `use` function is not a React hook, disable the rule for this file
 
-import { test as base, expect, Page, APIRequestContext } from '@playwright/test';
+import { test as base, expect, Browser, BrowserContext, Page, APIRequestContext } from '@playwright/test';
+
+/**
+ * The "Try the new design?" banner floats over the classic shell, so unrelated specs must not meet it: every browser
+ * context starts with it dismissed. Only the banner's own test removes the key (see shell-switch.spec.ts).
+ */
+export const NEW_DESIGN_BANNER_KEY = 'semaphore-new-design-banner-dismissed';
+export const bannerControl = { show: false };
+async function dismissBanner(context: BrowserContext): Promise<void> {
+  if (bannerControl.show) return;
+  await context.addInitScript((key) => localStorage.setItem(key, 'true'), NEW_DESIGN_BANNER_KEY);
+}
 
 // Test user credentials - should match what's seeded in test database
 export const TEST_USER = {
@@ -143,7 +154,31 @@ interface AuthFixtures {
  * });
  * ```
  */
-export const test = base.extend<AuthFixtures>({
+export const test = base.extend<AuthFixtures, { browser: Browser }>({
+  // Contexts a spec opens itself (`browser.newContext()`, `openSession`) get the dismissed banner too.
+  browser: [
+    async ({ browser }, use) => {
+      const wrapped = new Proxy(browser, {
+        get(target, prop) {
+          if (prop === 'newContext') {
+            return async (...args: Parameters<Browser['newContext']>) => {
+              const context = await target.newContext(...args);
+              await dismissBanner(context);
+              return context;
+            };
+          }
+          const value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      await use(wrapped);
+    },
+    { scope: 'worker' },
+  ],
+  context: async ({ context }, use) => {
+    await dismissBanner(context);
+    await use(context);
+  },
   // Authenticated page fixture - reuses storageState auth or falls back to API login
   authenticatedPage: async ({ page, request }, use) => {
     try {

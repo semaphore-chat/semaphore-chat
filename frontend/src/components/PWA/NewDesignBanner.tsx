@@ -9,7 +9,6 @@ import {
   useBottomChromeOffset,
   useMeasuredChromeItem,
   useSnackbarGap,
-  useToastPlacement,
   useToastQueue,
 } from '../../contexts/BottomChromeContext';
 import { parseDesignParam, useDesignPreview } from '../../shell/designPreview';
@@ -20,11 +19,14 @@ import { dismissNewDesignBanner, readNewDesignBannerDismissed } from '../../shel
 
 const NewDesignBannerCard = lazy(() => import('./NewDesignBannerCard'));
 
-/** MUI's left inset for a bottom-left snackbar from `sm` up (the desktop layout's toast column). */
-const DESKTOP_INSET = 24;
+/** Right inset of the card from `sm` up: bottom-right of the main content, clear of the sidebar's user card. */
+const WIDE_INSET = 24;
+const WIDE_MAX_WIDTH = 360;
+/** MUI's appBar (1100) + 1, like the offline banner: above the page chrome, below menus, popovers and dialogs (modal, 1300). */
+const BANNER_Z_INDEX = 1101;
 
 /**
- * "Try the new design?" offer in the classic shell. A toast like the install prompt (same place, no MUI): it queues behind
+ * "Try the new design?" offer in the classic shell. A toast like the install prompt (no MUI): it queues behind
  * the update and install toasts (one at a time) and sits above the nav, voice bar and composer, so it
  * never pushes the layout. Web only (the desktop app does not show real screens in the new shell yet),
  * and only until "Try it" or "No thanks" is chosen. "Try it" turns the account setting on, which
@@ -43,8 +45,8 @@ export const NewDesignBanner: React.FC = () => {
   const wanted =
     design !== null && design.serverSettingsApplied && !design.newDesign && !isElectron && !dismissed && preview === null && !hasParam;
   const isMyTurn = useToastQueue('new-design', TOAST_PRIORITY.NEW_DESIGN, wanted);
-  const placement = useToastPlacement();
-  const offset = useBottomChromeOffset(BOTTOM_CHROME_ORDER.TOAST, { skipOrders: placement.skipOrders });
+  // Bottom-right of the content on tablet and desktop, so it is above the composer (not skipped) and never over the sidebar.
+  const offset = useBottomChromeOffset(BOTTOM_CHROME_ORDER.TOAST);
   const gap = useSnackbarGap();
   const measureRef = useMeasuredChromeItem({
     extraHeight: gap,
@@ -57,14 +59,9 @@ export const NewDesignBanner: React.FC = () => {
   if (!wanted || !isMyTurn) return null;
 
   const narrow = gap === SNACKBAR_GAP.xs;
-  const centred = placement.anchorOrigin.horizontal === 'center';
   const bottom = `calc(${offset.css} + ${gap}px)`;
-  // The place MUI's bottom Snackbar had: full width less 8px on a phone, then centred or at the left corner.
-  const position: React.CSSProperties = narrow
-    ? { left: 8, right: 8 }
-    : centred
-      ? { left: '50%', transform: 'translateX(-50%)' }
-      : { left: DESKTOP_INSET };
+  // Full width less 8px on a phone, then at the right corner of the content.
+  const position: React.CSSProperties = narrow ? { left: 8, right: 8 } : { right: WIDE_INSET };
 
   return (
     <div
@@ -75,9 +72,9 @@ export const NewDesignBanner: React.FC = () => {
       style={{
         position: 'fixed',
         bottom,
-        zIndex: 1400,
+        zIndex: BANNER_Z_INDEX,
         boxSizing: 'border-box',
-        maxWidth: narrow ? undefined : placement.maxWidth,
+        maxWidth: narrow ? undefined : WIDE_MAX_WIDTH,
         ...position,
         // The kit's card has no shadow of its own: a floating notice needs one.
         filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35))',
