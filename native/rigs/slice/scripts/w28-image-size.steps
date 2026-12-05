@@ -4,15 +4,17 @@
 # (drawn 320 x 240 at most). Each 2000 px still is 16 MB decoded at full size.
 #
 # `expect image-cache` adds up what every decoded image cache alive holds (`LruImageCache::bytes`)
-# and prints it. The rig draws at scale 2, so an avatar decodes at 220 px (88 x 1.25 x 2) and the
-# attachment at 800 x 800 (it covers 320 x 240 x 1.25 x 2). The banner stays whole: the page draws
-# it 900 px wide at scale 2, cropped to fill, so a square 2000 px banner is needed at 1800 px.
+# and prints it. The rig draws at scale 2, so an avatar decodes at 220 px (88 x 1.25 x 2), the
+# attachment at 600 x 600 (fitted inside 320 x 240 x 1.25 x 2) and the square banner at
+# 2000 x 1000: cropped to the 2:1 that the narrowest banner box can show, and still under the
+# 2250 px the page's 900 px column needs at scale 2 with the margin.
 #
 #   check            main (full-size decodes)   with W28
-#   01-general       351.0 MiB                  6.5 MiB
-#   02-profile-page  289.9 MiB                  21.8 MiB (16 MB of it the banner)
+#   01-general       351.0 MiB                  5.4 MiB
+#   02-profile-page  289.9 MiB                  13.1 MiB (7.6 MiB of it the banner)
 #
-# The ceilings leave room over what it holds now and none for a full-size decode coming back.
+# One 2000 px still decoded at full size is 15.3 MiB, so each ceiling is below what it holds now
+# plus one such decode coming back (20.7 and 28.4 MiB), with room for small changes.
 
 app 1280 800
 server large_images "{\"side\": 2000}"
@@ -47,4 +49,4 @@ wait core element profile-edit
 wait core file-ready sc-banner-me within 15
 wait idle
 shot 02-profile-page
-expect image-cache <= 40 MiB
+expect image-cache <= 24 MiB
