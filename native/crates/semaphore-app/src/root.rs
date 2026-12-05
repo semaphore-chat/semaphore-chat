@@ -167,12 +167,15 @@ pub struct AppRoot {
     /// What the server said about itself when it was last probed.
     server_info: Option<semaphore_core::model::ServerInfo>,
     window: AnyWindowHandle,
+    /// A voice room is in the view: the idle memory trim holds off while it's true.
+    call_live: Arc<std::sync::atomic::AtomicBool>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AppRoot {
     pub fn new(config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = Arc::new(Activity::default());
+        let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let started = services::start(
             StartOptions {
                 secrets: config.secrets.clone(),
@@ -210,7 +213,7 @@ impl AppRoot {
         })
         .detach();
         on_core_event(cx.entity().downgrade(), Self::on_core, cx);
-        crate::memory::trim_when_idle(activity.clone(), cx);
+        crate::memory::trim_when_idle(activity.clone(), call_live.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             if let Some(core) = this.core() {
@@ -315,6 +318,7 @@ impl AppRoot {
             account: account::Account::default(),
             onboarding: onboarding::Onboarding::default(),
             calls: calls::Calls::default(),
+            call_live,
             replay: replay::Replay::default(),
             community: community::CommunityAdmin::default(),
             admin: admin::AdminArea::default(),

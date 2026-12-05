@@ -93,5 +93,10 @@ wait idle
 
 # 4. More GIFs fetched on the way up, the check, then the shot.
 expect core w7 new-requests Fixture_image >= 6
+# Image and GIF decodes run as background tasks: `wait idle` drains the queue and then needs two
+# identical frames, so they have landed (and their old entries been evicted) before the heap is read.
+wait idle
+# TODO: the 60 MiB ceiling is a first guess; reset it from the nightly numbers (the log prints the
+# live figure every run).
 expect rust-heap <= 60 MiB
 shot 01-browsed

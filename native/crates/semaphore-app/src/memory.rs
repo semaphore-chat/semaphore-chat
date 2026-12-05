@@ -11,6 +11,7 @@
 use crate::runtime::Activity;
 use gpui_kit::App;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long core must say nothing before an idle trim.
@@ -35,7 +36,14 @@ pub fn tune_process() {
 pub fn trim() {
     let started = Instant::now();
     let released = semaphore_ui::messages::trim_allocator();
-    log::info!(
+    // Where the trim is a no-op (not Linux, or not glibc) there is nothing worth a line in the log.
+    let level = if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        log::Level::Info
+    } else {
+        log::Level::Debug
+    };
+    log::log!(
+        level,
         "allocator trim: released {released} in {:?}",
         started.elapsed()
     );
@@ -64,8 +72,13 @@ pub struct IdleTrim {
 
 impl IdleTrim {
     /// The counter as it reads at `now`. True once it has held still for [`IDLE_TRIM_AFTER`],
-    /// and only once per quiet spell.
-    pub fn should_trim(&mut self, count: u64, now: Instant) -> bool {
+    /// and only once per quiet spell. A live call is never quiet: the minute starts over when it
+    /// ends (the after-call trim covers what it held).
+    pub fn should_trim(&mut self, count: u64, in_call: bool, now: Instant) -> bool {
+        if in_call {
+            self.since = None;
+            return false;
+        }
         let since = match self.since {
             Some((seen, since)) if seen == count => since,
             _ => {
@@ -83,14 +96,18 @@ impl IdleTrim {
 
 /// Looks at core's activity counter every [`IDLE_LOOK_EVERY`], and trims once it hasn't moved
 /// for [`IDLE_TRIM_AFTER`]. Then not again until something happens and goes quiet again.
-pub fn trim_when_idle(activity: Arc<Activity>, cx: &App) {
+pub fn trim_when_idle(activity: Arc<Activity>, in_call: Arc<AtomicBool>, cx: &App) {
     let executor = cx.background_executor().clone();
     executor
         .clone()
         .spawn(async move {
             let mut idle = IdleTrim::default();
             loop {
-                if idle.should_trim(activity.current(), Instant::now()) {
+                if idle.should_trim(
+                    activity.current(),
+                    in_call.load(Ordering::Relaxed),
+                    Instant::now(),
+                ) {
                     trim();
                 }
                 executor.timer(IDLE_LOOK_EVERY).await;
@@ -109,17 +126,32 @@ mod tests {
         let t0 = Instant::now();
         let at = |seconds: u64| t0 + Duration::from_secs(seconds);
         // The first look only notes the counter.
-        assert!(!idle.should_trim(5, at(0)));
-        assert!(!idle.should_trim(5, at(45)));
+        assert!(!idle.should_trim(5, false, at(0)));
+        assert!(!idle.should_trim(5, false, at(45)));
         // Still for a minute: trim.
-        assert!(idle.should_trim(5, at(60)));
+        assert!(idle.should_trim(5, false, at(60)));
         // Still quiet: already trimmed this spell.
-        assert!(!idle.should_trim(5, at(75)));
-        assert!(!idle.should_trim(5, at(600)));
+        assert!(!idle.should_trim(5, false, at(75)));
+        assert!(!idle.should_trim(5, false, at(600)));
         // Activity restarts the minute.
-        assert!(!idle.should_trim(9, at(615)));
-        assert!(!idle.should_trim(9, at(660)));
-        assert!(idle.should_trim(9, at(675)));
+        assert!(!idle.should_trim(9, false, at(615)));
+        assert!(!idle.should_trim(9, false, at(660)));
+        assert!(idle.should_trim(9, false, at(675)));
+    }
+
+    #[test]
+    fn a_live_call_holds_the_idle_trim_off_and_restarts_the_minute() {
+        let mut idle = IdleTrim::default();
+        let t0 = Instant::now();
+        let at = |seconds: u64| t0 + Duration::from_secs(seconds);
+        assert!(!idle.should_trim(5, false, at(0)));
+        // In a call for ten minutes with a still counter: no trim.
+        assert!(!idle.should_trim(5, true, at(60)));
+        assert!(!idle.should_trim(5, true, at(600)));
+        // The call ends: a whole quiet minute from here.
+        assert!(!idle.should_trim(5, false, at(615)));
+        assert!(!idle.should_trim(5, false, at(660)));
+        assert!(idle.should_trim(5, false, at(675)));
     }
 
     #[test]
@@ -127,7 +159,7 @@ mod tests {
         let mut idle = IdleTrim::default();
         let t0 = Instant::now();
         for look in 0..20 {
-            assert!(!idle.should_trim(look, t0 + Duration::from_secs(look * 15)));
+            assert!(!idle.should_trim(look, false, t0 + Duration::from_secs(look * 15)));
         }
     }
 }

@@ -267,6 +267,8 @@ impl AppRoot {
     /// Signed out: no ring timer, menu, card or panel of this session stays, and no ring sounds.
     pub(super) fn drop_calls(&mut self) {
         self.calls = Calls::default();
+        self.call_live
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         if let Some(sounds) = self.inbox.sounds() {
             sounds.stop_ring();
         }
@@ -706,6 +708,8 @@ impl AppRoot {
         self.calls.menu = None;
         // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
         // or in a moment, and glibc would keep it in the arenas of the threads that used it.
+        self.call_live
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         if std::mem::take(&mut self.calls.in_room) {
             crate::memory::trim_soon(cx);
         }
@@ -714,6 +718,8 @@ impl AppRoot {
     /// The voice view has a room: the next one without is a call ending.
     pub(super) fn call_in_room(&mut self) {
         self.calls.in_room = true;
+        self.call_live
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     // ---- The call slot (B11). ----
