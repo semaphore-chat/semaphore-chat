@@ -426,6 +426,8 @@ struct Inner {
     /// Never a strong reference: the runtime lives exactly as long as some room's engine holds it,
     /// and must go when the call does.
     webrtc: Mutex<Weak<LkRuntime>>,
+    /// Allocator trims run after a call's runtime went (`release_after`), for tests.
+    allocator_trims: AtomicU64,
 }
 
 struct PlayingSound {
@@ -564,6 +566,7 @@ impl LiveKitEngine {
                 camera_starting: AtomicUsize::new(0),
                 mic_asked_muted: AtomicBool::new(false),
                 webrtc: Mutex::new(Weak::new()),
+                allocator_trims: AtomicU64::new(0),
             }),
         }
     }
@@ -571,6 +574,13 @@ impl LiveKitEngine {
     /// Whether LiveKit's WebRTC runtime from our last call is still alive. Never makes one.
     pub fn webrtc_alive(&self) -> bool {
         self.inner.webrtc_alive()
+    }
+
+    /// How many times the engine has trimmed the allocator after a call's WebRTC runtime went.
+    /// For tests.
+    #[doc(hidden)]
+    pub fn allocator_trims(&self) -> u64 {
+        self.inner.allocator_trims.load(Ordering::Relaxed)
     }
 
     /// Set this before `connect`. Frames only flow to a track that is also demanded.
@@ -1181,37 +1191,44 @@ impl Inner {
         lock(&self.webrtc).strong_count() > 0
     }
 
-    /// After `call` ended: waits for the WebRTC runtime to go, says whether it did, and gives the
-    /// freed memory back to the OS, unless a call began meanwhile.
+    /// After `call` ended: waits for the WebRTC runtime to go, then gives the freed memory back to
+    /// the OS. Trimming earlier would miss it: a lost room's close can still be running in the
+    /// background (`close_lost`), holding the runtime until it finishes. Stops as soon as another
+    /// call begins, which has the runtime and its memory now.
     fn release_after(&self, call: u64) {
         let Some(inner) = self.me.upgrade() else {
             return;
         };
         self.runtime.spawn(async move {
             let started = tokio::time::Instant::now();
-            while inner.webrtc_alive() && started.elapsed() < RELEASE_WAIT {
+            while inner.webrtc_alive() {
                 if !inner.idle_since(call) {
-                    // The next call has the runtime now, and needs its memory.
                     log::debug!("call {call}: another call began before the runtime went");
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                if started.elapsed() >= RELEASE_WATCH {
+                    log::info!(
+                        "call {call}: the WebRTC runtime is still alive {RELEASE_WATCH:?} after \
+                         the call ended; not trimming"
+                    );
+                    return;
+                }
+                tokio::time::sleep(RELEASE_POLL).await;
             }
-            if inner.webrtc_alive() {
-                log::warn!(
-                    "call {call}: the WebRTC runtime is still alive {RELEASE_WAIT:?} after the call ended"
-                );
-            } else {
-                log::info!(
-                    "call {call}: the WebRTC runtime is gone {} ms after the call ended",
-                    started.elapsed().as_millis()
-                );
-            }
+            log::info!(
+                "call {call}: the WebRTC runtime is gone {} ms after the call ended",
+                started.elapsed().as_millis()
+            );
             if !inner.idle_since(call) {
                 log::debug!("call {call}: not trimming, another call began");
                 return;
             }
-            let _blocking = tokio::task::spawn_blocking(trim_allocator).await;
+            if tokio::task::spawn_blocking(trim_allocator)
+                .await
+                .unwrap_or(false)
+            {
+                inner.allocator_trims.fetch_add(1, Ordering::Relaxed);
+            }
         });
     }
 
@@ -2227,18 +2244,25 @@ async fn close_lost(room: &Arc<Room>, leave: &mut watch::Receiver<bool>) -> Room
     }
 }
 
-/// How long after a call ends the WebRTC runtime may take to go before that's worth a warning.
-const RELEASE_WAIT: Duration = Duration::from_secs(10);
+/// How long after a call ends the engine keeps watching for the WebRTC runtime to go. Past a
+/// lost room's background close, it goes within a second.
+const RELEASE_WATCH: Duration = Duration::from_secs(120);
+/// How often it looks.
+const RELEASE_POLL: Duration = Duration::from_secs(1);
 
 /// Hands what the call freed back to the OS: glibc keeps a thread's freed memory in its arena, and
-/// a call's WebRTC threads are gone by now. A few milliseconds.
-fn trim_allocator() {
+/// a call's WebRTC threads are gone by now. A few milliseconds. Whether there was a trim to do
+/// (glibc only).
+fn trim_allocator() -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         // SAFETY: `malloc_trim` takes each arena's lock itself and only releases free pages.
         let released = unsafe { libc::malloc_trim(0) } == 1;
         log::info!("allocator trim after a call: released {released}");
+        true
     }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    false
 }
 
 #[derive(Debug, PartialEq, Eq)]

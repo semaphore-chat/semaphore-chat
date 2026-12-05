@@ -4,7 +4,9 @@
 //!   native/crates/semaphore-media-livekit/proof/test-teardown.sh
 //!
 //! A publisher and a viewer in this one process join a real room, the viewer decodes the camera,
-//! both leave, three times over. Each stage prints a `TEARDOWN` line for the proof script. With
+//! both leave, three times over. After each call the runtime and its threads must be gone, and
+//! each engine must have trimmed the allocator itself (the memory is sampled after that trim, never
+//! one of the test's). Each stage prints a `TEARDOWN` line for the proof script. With
 //! `TEARDOWN_REPORT=1` it only reports, for measuring a build that doesn't release everything.
 //!
 //! Its own test binary with a single test: it reads this process's threads and memory.
@@ -24,8 +26,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);
-/// How long the runtime may take to go after both have left.
-const RELEASE: Duration = Duration::from_secs(10);
+/// How long the runtime may take to go, and the engines to trim after it, once both have left.
+/// It is usually gone within 50 ms; once in a few dozen calls a thread took about 10 s to exit,
+/// so the bound is generous.
+const RELEASE: Duration = Duration::from_secs(30);
+/// Past this, the threads still there are printed.
+const SLOW_RELEASE: Duration = Duration::from_secs(2);
 const CYCLES: u32 = 3;
 /// Generous on purpose: a call's anonymous memory after leaving may not keep growing call to call
 /// by more than this. A leaked runtime with decoders costs far more.
@@ -112,13 +118,6 @@ fn anonymous_kb() -> i64 {
         .unwrap()
 }
 
-fn trim() {
-    // SAFETY: `malloc_trim` takes each arena's lock itself and only releases free pages.
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Sample {
     alive: bool,
@@ -180,7 +179,6 @@ async fn leaving_a_call_releases_the_webrtc_runtime_and_its_memory() {
     let sender = Peer::new();
     let viewer = Peer::new();
     let engines = [&sender.engine, &viewer.engine];
-    trim();
     let baseline = sample(&Weak::new(), &engines);
     assert!(!baseline.alive && baseline.webrtc_threads == 0);
     report(0, "baseline", baseline, "");
@@ -244,40 +242,74 @@ async fn leaving_a_call_releases_the_webrtc_runtime_and_its_memory() {
         assert!(in_call.alive && in_call.webrtc_threads > 0);
         report(cycle, "in_call", in_call, "");
 
+        let trims_before = engines.map(LiveKitEngine::allocator_trims);
         sender.engine.disconnect().await;
         viewer.engine.disconnect().await;
         let left = Instant::now();
-        let mut released_ms = None;
+        let (mut released_ms, mut trimmed_ms) = (None, None);
+        let mut lingering_reported = false;
         while left.elapsed() < RELEASE {
-            if runtime.strong_count() == 0 && webrtc_threads(&thread_names()) == 0 {
+            if released_ms.is_none()
+                && runtime.strong_count() == 0
+                && webrtc_threads(&thread_names()) == 0
+            {
                 released_ms = Some(left.elapsed().as_millis());
+            }
+            // Each engine trims once the runtime is gone, after its own look (once a second).
+            if trimmed_ms.is_none()
+                && engines
+                    .iter()
+                    .zip(trims_before)
+                    .all(|(engine, before)| engine.allocator_trims() > before)
+            {
+                trimmed_ms = Some(left.elapsed().as_millis());
+            }
+            if released_ms.is_none() && !lingering_reported && left.elapsed() > SLOW_RELEASE {
+                lingering_reported = true;
+                let names = thread_names();
+                println!(
+                    "TEARDOWN cycle={cycle} slow_release alive={} webrtc_threads={:?}",
+                    runtime.strong_count() > 0,
+                    names
+                        .iter()
+                        .filter(|name| WEBRTC_THREADS.contains(&name.as_str()))
+                        .collect::<Vec<_>>()
+                );
+            }
+            if released_ms.is_some() && trimmed_ms.is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let raw = sample(&runtime, &engines);
-        trim();
-        let trimmed = sample(&runtime, &engines);
-        let released = released_ms.map_or("never".to_owned(), |ms| ms.to_string());
+        let left_behind = sample(&runtime, &engines);
+        let ms = |at: Option<u128>| at.map_or("never".to_owned(), |ms| ms.to_string());
         report(
             cycle,
             "after_leave",
-            trimmed,
-            &format!(" untrimmed_anon_kb={} released_ms={released}", raw.anon_kb),
+            left_behind,
+            &format!(
+                " released_ms={} engine_trimmed_ms={}",
+                ms(released_ms),
+                ms(trimmed_ms)
+            ),
         );
         if !report_only {
             assert!(
-                !trimmed.alive,
+                !left_behind.alive,
                 "cycle {cycle}: the WebRTC runtime outlived the call"
             );
             assert_eq!(
-                trimmed.webrtc_threads,
+                left_behind.webrtc_threads,
                 0,
                 "cycle {cycle}: WebRTC threads outlived the call: {:?}",
                 thread_names()
             );
+            assert!(
+                trimmed_ms.is_some(),
+                "cycle {cycle}: the engines didn't trim after the runtime went"
+            );
         }
-        after_leave.push(trimmed);
+        after_leave.push(left_behind);
     }
 
     let growth = after_leave.last().unwrap().anon_kb - after_leave[0].anon_kb;
