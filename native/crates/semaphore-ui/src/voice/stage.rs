@@ -2,6 +2,7 @@
 //! with a strip when someone shares a screen.
 
 use super::bar::voice_bar;
+use super::demands::DemandKeeper;
 use super::frames::{Fit, VideoFrames};
 use super::model::{
     QualityLevel, StageLayout, Tile, TileContent, TileDemand, VoiceController, VoiceStageModel,
@@ -82,7 +83,8 @@ pub struct VoiceStage {
     soundboard: SoundboardBar,
     /// Filled while tiles prepaint, read at the end of paint.
     visible: Rc<RefCell<Vec<TileDemand>>>,
-    last_demands: Rc<RefCell<Option<Vec<TileDemand>>>>,
+    /// What the stage asked core for, given back while it doesn't draw.
+    demands: Rc<RefCell<DemandKeeper>>,
     _redraw: Task<()>,
 }
 
@@ -94,9 +96,13 @@ impl VoiceStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Frames arrive off-thread and write their textures directly, so all the UI has to do is
-        // draw again, and only if something came in.
+        // Frames arrive off-thread and park for the next draw, so all the UI has to do is draw
+        // again, and only if something came in. A stage that doesn't draw them (the window hidden,
+        // or the stage off screen) gives its pictures back: see `DemandKeeper`.
         let watched = frames.clone();
+        let demands: Rc<RefCell<DemandKeeper>> = Rc::default();
+        let keeper = demands.clone();
+        let give_back = controller.clone();
         let redraw = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let poll = match this.read_with(cx, |stage, _| stage.has_video()) {
@@ -105,8 +111,16 @@ impl VoiceStage {
                     Err(_) => return,
                 };
                 cx.background_executor().timer(poll).await;
-                if watched.take_dirty() && this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
+                let now = cx.background_executor().now();
+                if watched.take_dirty() {
+                    keeper.borrow_mut().frames_arrived(now);
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+                let stalled = keeper.borrow_mut().check(now);
+                if let Some(nothing) = stalled {
+                    give_back.set_video_demands(nothing);
                 }
             }
         });
@@ -117,7 +131,7 @@ impl VoiceStage {
             pinned: None,
             soundboard: SoundboardBar::default(),
             visible: Rc::default(),
-            last_demands: Rc::default(),
+            demands,
             _redraw: redraw,
         }
     }
@@ -140,7 +154,7 @@ impl VoiceStage {
     /// Something else (the call surface) asked core for other pictures: ask again for the stage's
     /// the next time it draws, even if they're the same as before.
     pub fn forget_demands(&mut self) {
-        *self.last_demands.borrow_mut() = None;
+        self.demands.borrow_mut().forget();
     }
 
     pub fn frames(&self) -> &Arc<VideoFrames> {
@@ -829,7 +843,7 @@ impl Render for VoiceStage {
             .as_ref()
             .map(|tile| self.self_share_preview(tile, narrow));
         let visible = self.visible.clone();
-        let last = self.last_demands.clone();
+        let demands = self.demands.clone();
         let controller = self.controller.clone();
         // No call, no bar, as on the web. A reconnect keeps it: that's where Cancel lives.
         let in_call = matches!(
@@ -866,12 +880,9 @@ impl Render for VoiceStage {
                 canvas(
                     |_, _, _| (),
                     move |_, _, _, _| {
-                        let mut demands = visible.borrow().clone();
-                        demands.sort_by(|a, b| a.track_sid.cmp(&b.track_sid));
-                        let mut last = last.borrow_mut();
-                        if last.as_ref() != Some(&demands) {
-                            controller.set_video_demands(demands.clone());
-                            *last = Some(demands);
+                        let changed = demands.borrow_mut().painted(visible.borrow().clone());
+                        if let Some(list) = changed {
+                            controller.set_video_demands(list);
                         }
                     },
                 )

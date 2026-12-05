@@ -2,6 +2,8 @@
 
 mod bar;
 mod debug;
+/// Giving back the pictures a view asked for while it isn't drawing.
+pub mod demands;
 pub(crate) mod frames;
 mod icons;
 mod incoming;
@@ -14,6 +16,8 @@ pub mod prejoin;
 pub mod ptt;
 mod soundboard;
 mod stage;
+#[cfg(test)]
+mod stage_demand_tests;
 #[cfg(feature = "stories")]
 mod stories;
 #[cfg(feature = "stories")]
@@ -24,6 +28,7 @@ mod stories_w4;
 pub(crate) use stories_w4::recording_stage;
 
 pub use debug::{DebugActions, voice_debug_panel};
+pub use demands::DemandKeeper;
 pub(crate) use frames::Fit;
 pub use frames::VideoFrames;
 

@@ -221,6 +221,36 @@ impl Wanted {
     fn mic_open(&self) -> bool {
         !self.muted && (!self.ptt_mode || self.ptt_pressed)
     }
+
+    /// Whether a tile on screen asked for `track_sid`.
+    fn shows(&self, track_sid: &str) -> bool {
+        self.demands.contains_key(track_sid)
+    }
+}
+
+/// Our own camera or screen, on its way to our preview tile. It is made and sent only while a tile
+/// asks for it, as the stage does with a `VideoDemand` under our publication's sid, the same as for
+/// anyone else's picture. A window that isn't drawing it (the call view closed, the window hidden)
+/// costs no preview frames.
+struct DemandedPreview {
+    sink: Arc<dyn VideoSink>,
+    engine: Weak<Inner>,
+}
+
+impl VideoSink for DemandedPreview {
+    fn on_frame(&self, track_sid: &str, frame: &crate::VideoFrameRef<'_>) {
+        self.sink.on_frame(track_sid, frame);
+    }
+
+    fn on_track_ended(&self, track_sid: &str) {
+        self.sink.on_track_ended(track_sid);
+    }
+
+    fn wants(&self, track_sid: &str) -> bool {
+        self.engine
+            .upgrade()
+            .is_some_and(|engine| lock(&engine.wanted).shows(track_sid))
+    }
 }
 
 struct Session {
@@ -2439,7 +2469,13 @@ impl Inner {
             .video_sink
             .read()
             .unwrap_or_else(|p| p.into_inner())
-            .clone();
+            .clone()
+            .map(|sink| {
+                Arc::new(DemandedPreview {
+                    sink,
+                    engine: Arc::downgrade(&self),
+                }) as Arc<dyn VideoSink>
+            });
         type First = Result<(NativeVideoSource, (u32, u32)), String>;
         let (first_tx, first_rx) = tokio::sync::oneshot::channel::<First>();
         let first = Arc::new(Mutex::new(Some(first_tx)));

@@ -62,4 +62,9 @@ pub struct VideoFrameRef<'a> {
 pub trait VideoSink: Send + Sync {
     fn on_frame(&self, track_sid: &str, frame: &VideoFrameRef<'_>);
     fn on_track_ended(&self, track_sid: &str);
+    /// Whether anything shows `track_sid` now. Our own preview is skipped, before it's scaled,
+    /// while this is false; frames we receive come only for demanded tracks anyway.
+    fn wants(&self, _track_sid: &str) -> bool {
+        true
+    }
 }

@@ -123,8 +123,12 @@ impl PreviewFrame {
     }
 
     /// Sends `buffer` to `sink` as `sid`, scaled and converted to NV12. False when the frame came
-    /// too soon after the last one and was dropped.
+    /// too soon after the last one, or nothing shows `sid` (`VideoSink::wants`), and was dropped.
     pub(crate) fn send(&mut self, sink: &dyn VideoSink, sid: &str, buffer: &I420Buffer) -> bool {
+        // Nothing shows it (the call view closed, the window hidden): don't make it.
+        if !sink.wants(sid) {
+            return false;
+        }
         let now = Instant::now();
         if self.last.is_some_and(|last| now - last < PREVIEW_INTERVAL) {
             return false;
@@ -415,6 +419,30 @@ mod tests {
         assert_eq!(sink.0.load(std::sync::atomic::Ordering::Relaxed), 1);
         preview.last = Some(Instant::now() - PREVIEW_INTERVAL);
         assert!(preview.due());
+    }
+
+    #[test]
+    fn a_preview_nothing_shows_is_not_made() {
+        struct Shown(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicU32);
+        impl VideoSink for Shown {
+            fn on_frame(&self, _: &str, _: &crate::VideoFrameRef<'_>) {
+                self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            fn on_track_ended(&self, _: &str) {}
+            fn wants(&self, _: &str) -> bool {
+                self.0.load(std::sync::atomic::Ordering::Relaxed)
+            }
+        }
+        let sink = Shown(Default::default(), Default::default());
+        let mut preview = PreviewFrame::new();
+        let buffer = I420Buffer::new(64, 36);
+        assert!(!preview.send(&sink, "sid", &buffer), "no tile asked for it");
+        assert_eq!(sink.1.load(std::sync::atomic::Ordering::Relaxed), 0);
+        // Skipping one doesn't hold back the next once a tile shows it.
+        assert!(preview.due());
+        sink.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(preview.send(&sink, "sid", &buffer));
+        assert_eq!(sink.1.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]

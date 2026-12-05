@@ -32,9 +32,9 @@ use semaphore_ui::shell::lounge::call::{
 };
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
-    DebugActions, IncomingActions, IncomingProps, ParticipantMenu, ParticipantMenuEvent,
-    ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController, incoming_call_banner,
-    voice_debug_panel,
+    DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
+    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
+    incoming_call_banner, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -90,8 +90,9 @@ pub(super) struct Calls {
     soundboard_open: bool,
     /// The tracks the call surface shows (Watch), by sid. Cleared when the call ends.
     watched: std::collections::BTreeSet<String>,
-    /// What the surface last asked core for, so a frame that asks the same sends nothing.
-    surface_demands: Rc<std::cell::RefCell<Option<Vec<TileDemand>>>>,
+    /// What the surface last asked core for, so a frame that asks the same sends nothing, given
+    /// back while the surface doesn't draw.
+    surface_demands: Rc<std::cell::RefCell<DemandKeeper>>,
     /// The frames' count when Watch was last pressed, for the rig (`surface-frames`).
     watch_generation: u64,
     /// The voice notice, while it shows.
@@ -181,7 +182,7 @@ impl Calls {
     fn on_voice(&mut self, voice: &semaphore_core::model::VoiceView) {
         if voice.room.is_none() {
             self.watched.clear();
-            *self.surface_demands.borrow_mut() = None;
+            self.surface_demands.borrow_mut().forget();
         } else {
             let present: std::collections::BTreeSet<String> = voice
                 .participants
@@ -729,7 +730,7 @@ impl AppRoot {
         let model = self.stage_model();
         if stage_shown {
             // The stage asks for its own pictures; the surface asks again when it next shows.
-            *self.calls.surface_demands.borrow_mut() = None;
+            self.calls.surface_demands.borrow_mut().forget();
             return None;
         }
         let Some(bar) = CallBarModel::from_stage(&model) else {
@@ -795,10 +796,9 @@ impl AppRoot {
                     stop_sharing: Rc::new(move |_, _| share.toggle_screen_share()),
                     open_call_view: Rc::new(move |_, _| open.open_call_view()),
                     demands: Rc::new(move |list: Vec<TileDemand>| {
-                        let mut last = last.borrow_mut();
-                        if last.as_ref() != Some(&list) {
-                            demands.set_video_demands(list.clone());
-                            *last = Some(list);
+                        let changed = last.borrow_mut().painted(list);
+                        if let Some(list) = changed {
+                            demands.set_video_demands(list);
                         }
                     }),
                 },
@@ -831,19 +831,29 @@ impl AppRoot {
                     Duration::from_millis(100)
                 };
                 cx.background_executor().timer(poll).await;
-                let now = frames.generation();
-                if now != seen {
-                    seen = now;
-                    let redrawn = this.update(cx, |root, cx| {
+                let now = cx.background_executor().now();
+                let generation = frames.generation();
+                let arrived = generation != seen;
+                seen = generation;
+                // Frames for what the surface asked for: it must draw them, or give them back
+                // (the window hidden, or the surface gone from the frame).
+                let stalled = this.update(cx, |root, cx| {
+                    let keeper = root.calls.surface_demands.clone();
+                    if arrived {
+                        keeper.borrow_mut().frames_arrived(now);
                         if !root.calls.watched.is_empty()
                             && let Some(shell) = &root.shell
                         {
                             shell.update(cx, |_, cx| cx.notify());
                         }
-                    });
-                    if redrawn.is_err() {
-                        return;
                     }
+                    let stalled = keeper.borrow_mut().check(now);
+                    stalled.zip(root.voice.clone())
+                });
+                match stalled {
+                    Err(_) => return,
+                    Ok(Some((nothing, voice))) => voice.set_video_demands(nothing),
+                    Ok(None) => {}
                 }
             }
         });
@@ -1204,7 +1214,7 @@ mod tests {
         calls.watch("s1".into(), 1);
         calls.on_voice(&VoiceView::default());
         assert!(calls.watched.is_empty(), "a leave forgets every picture");
-        assert!(calls.surface_demands.borrow().is_none());
+        assert!(calls.surface_demands.borrow().sent().is_none());
     }
 
     /// A track that goes stops being watched, so nothing is received for it.

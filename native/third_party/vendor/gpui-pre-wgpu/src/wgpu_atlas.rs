@@ -24,9 +24,50 @@ fn etagere_point_to_device(point: etagere::Point) -> Point<DevicePixels> {
 pub struct WgpuAtlas(Mutex<AtlasState<WgpuAtlasTextures>>, Arc<WgpuVideoStore>);
 
 /// NV12 textures, written in place, keyed by surface.
+///
+/// `VideoUploader::upload` runs on media threads and only parks the surface's latest frame, in a
+/// buffer reused from frame to frame. [`WgpuVideoStore::flush`] writes the parked frames into the
+/// textures on the render thread, just before a draw, as the Windows renderer does.
+///
+/// Never `queue.write_texture` from `upload`: wgpu keeps every write's staging buffer (host-visible
+/// memory, mapped from the driver) until the next `queue.submit`, and only a draw submits. A window
+/// that didn't draw (closed to the tray, on a hidden workspace, or just not redrawing) while a
+/// share or a camera came in kept every frame since its last draw: 44 GB on NVIDIA in 52 minutes.
+/// Parked, a surface holds one frame however long the window goes without drawing.
 pub struct WgpuVideoStore {
+    parked: Mutex<ParkedFrames>,
     state: Mutex<WgpuVideoState>,
     next_generation: std::sync::atomic::AtomicU64,
+}
+
+/// What came in since the last flush: at most one frame per surface.
+#[derive(Default)]
+struct ParkedFrames {
+    pending: collections::FxHashMap<gpui::VideoSurfaceId, ParkedFrame>,
+    removed: Vec<gpui::VideoSurfaceId>,
+    /// Buffers a flush wrote, for the next uploads to reuse.
+    spare: Vec<ParkedFrame>,
+}
+
+/// More than this many spare buffers only keeps memory for surfaces that went away.
+const MAX_SPARE_FRAMES: usize = 4;
+
+#[derive(Default)]
+struct ParkedFrame {
+    width: u32,
+    height: u32,
+    y: Vec<u8>,
+    y_stride: u32,
+    uv: Vec<u8>,
+    uv_stride: u32,
+}
+
+impl ParkedFrames {
+    fn recycle(&mut self, frame: ParkedFrame) {
+        if self.spare.len() < MAX_SPARE_FRAMES {
+            self.spare.push(frame);
+        }
+    }
 }
 
 struct WgpuVideoState {
@@ -47,6 +88,7 @@ pub struct WgpuVideoTexture {
 impl WgpuVideoStore {
     fn new(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Self {
         Self {
+            parked: Mutex::new(ParkedFrames::default()),
             state: Mutex::new(WgpuVideoState {
                 device,
                 queue,
@@ -85,6 +127,50 @@ impl WgpuVideoStore {
         self.state.lock().surfaces.get(&id).cloned()
     }
 
+    /// Writes each surface's parked frame into its textures, making or remaking them at the frame's
+    /// size. Runs on the render thread before a draw, whose submit takes the writes with it.
+    pub fn flush(&self) {
+        let (pending, removed) = {
+            let mut parked = self.parked.lock();
+            if parked.pending.is_empty() && parked.removed.is_empty() {
+                return;
+            }
+            (std::mem::take(&mut parked.pending), std::mem::take(&mut parked.removed))
+        };
+        let mut written = Vec::with_capacity(pending.len());
+        {
+            let mut guard = self.state.lock();
+            let state = &mut *guard;
+            for id in removed {
+                state.surfaces.remove(&id);
+            }
+            for (id, frame) in pending {
+                let texture = match state.surfaces.get(&id) {
+                    Some(t) if t.size == (frame.width, frame.height) => t.clone(),
+                    _ => {
+                        let t = self.create(&state.device, frame.width, frame.height);
+                        state.surfaces.insert(id, t.clone());
+                        t
+                    }
+                };
+                Self::write(&state.queue, &texture.y, frame.width, frame.height, frame.y_stride, &frame.y);
+                Self::write(
+                    &state.queue,
+                    &texture.uv,
+                    frame.width.div_ceil(2),
+                    frame.height.div_ceil(2),
+                    frame.uv_stride,
+                    &frame.uv,
+                );
+                written.push(frame);
+            }
+        }
+        let mut parked = self.parked.lock();
+        for frame in written {
+            parked.recycle(frame);
+        }
+    }
+
     /// Textures died with the old device. The next upload to each surface recreates them.
     fn handle_device_lost(&self, device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) {
         let mut state = self.state.lock();
@@ -113,34 +199,40 @@ impl WgpuVideoStore {
 }
 
 impl gpui::VideoUploader for WgpuVideoStore {
+    /// Parks the frame: no GPU work, and no lock held across the copy.
     fn upload(&self, id: gpui::VideoSurfaceId, frame: &gpui::Nv12Frame<'_>) {
-        let (texture, queue) = {
-            let mut guard = self.state.lock();
-            let state = &mut *guard;
-            let texture = match state.surfaces.get(&id) {
-                Some(t) if t.size == (frame.width, frame.height) => t.clone(),
-                _ => {
-                    let t = self.create(&state.device, frame.width, frame.height);
-                    state.surfaces.insert(id, t.clone());
-                    t
-                }
-            };
-            (texture, state.queue.clone())
-        };
-        // No lock is held across the staging copy.
-        Self::write(&queue, &texture.y, frame.width, frame.height, frame.y_stride, frame.y);
-        Self::write(
-            &queue,
-            &texture.uv,
-            frame.width.div_ceil(2),
-            frame.height.div_ceil(2),
-            frame.uv_stride,
-            frame.uv,
-        );
+        let chroma_height = frame.height.div_ceil(2) as usize;
+        if frame.width == 0
+            || frame.height == 0
+            || frame.y_stride < frame.width
+            || frame.uv_stride < frame.width.div_ceil(2) * 2
+            || frame.y.len() < frame.y_stride as usize * frame.height as usize
+            || frame.uv.len() < frame.uv_stride as usize * chroma_height
+        {
+            log::error!("video frame planes are smaller than its dimensions");
+            return;
+        }
+        let mut parked = self.parked.lock().spare.pop().unwrap_or_default();
+        parked.width = frame.width;
+        parked.height = frame.height;
+        parked.y_stride = frame.y_stride;
+        parked.uv_stride = frame.uv_stride;
+        parked.y.clear();
+        parked.y.extend_from_slice(&frame.y[..frame.y_stride as usize * frame.height as usize]);
+        parked.uv.clear();
+        parked.uv.extend_from_slice(&frame.uv[..frame.uv_stride as usize * chroma_height]);
+        let mut state = self.parked.lock();
+        if let Some(superseded) = state.pending.insert(id, parked) {
+            state.recycle(superseded);
+        }
     }
 
     fn remove(&self, id: gpui::VideoSurfaceId) {
-        self.state.lock().surfaces.remove(&id);
+        let mut state = self.parked.lock();
+        if let Some(pending) = state.pending.remove(&id) {
+            state.recycle(pending);
+        }
+        state.removed.push(id);
     }
 }
 
@@ -198,8 +290,11 @@ impl WgpuAtlas {
     }
 
     pub fn before_frame(&self) {
-        let mut lock = self.0.lock();
-        lock.backend.flush_uploads();
+        {
+            let mut lock = self.0.lock();
+            lock.backend.flush_uploads();
+        }
+        self.1.flush();
     }
 
     /// Returns the view backing `id`, or `None` once every tile in it has been

@@ -2,9 +2,13 @@
 //! On Windows it also uploads a frame no texture can hold, and checks that it costs only that tile:
 //! the window still draws, the red tile is still there, and `VideoUploader::failed()` is true.
 //!
+//! Then 200 frames of 720p arrive while nothing draws, as they do for a window closed to the tray
+//! or on a hidden workspace: the process may grow by one parked frame, not by a GPU staging buffer
+//! per frame (`PARKED_GROWTH_LIMIT_MB`), and the next draw shows the last of them.
+//!
 //!   rig-surface-smoke
 //!
-//! Prints one line, `SURFACE_SMOKE result=... renderer="..." software=...`, and exits:
+//! Prints one line, `SURFACE_SMOKE result=... renderer="..." software=... parked_growth=...`, and exits:
 //! 0 when the pixels are right, 3 when there's no surface path to test (no window, no device, or no
 //! uploader), and 1 when the path ran and drew wrongly. A pass with `software=true` ran on a
 //! software rasterizer (WARP on Windows, lavapipe on Linux): it proves the code, not a GPU. GPUI
@@ -24,6 +28,15 @@ const FRAME: u32 = 64;
 /// BT.601 limited range red: what the patch reads every frame as.
 const RED_YUV: (u8, u8, u8) = (81, 90, 240);
 const TOLERANCE: i32 = 24;
+
+/// BT.601 limited range green: the last of the frames that arrive while nothing draws.
+const GREEN_YUV: (u8, u8, u8) = (145, 54, 34);
+/// The parked-frame check: 720p frames, as a camera or a share sends, uploaded with no draw.
+const PARKED_SIZE: (u32, u32) = (1280, 720);
+const PARKED_FRAMES: usize = 200;
+/// 200 frames written straight to the GPU keep 264 MB of staging until the next draw; one parked
+/// frame is 1.4 MB.
+const PARKED_GROWTH_LIMIT_MB: u64 = 64;
 
 const NO_PATH: i32 = 3;
 /// WARP, Direct3D's software rasterizer: "Microsoft Basic Render Driver".
@@ -102,6 +115,9 @@ struct Outcome {
     /// "vendor:device" of the DXGI adapter, on Windows when it was found.
     adapter: Option<String>,
     isolation: &'static str,
+    /// How much the process grew while frames came in and nothing drew; `None` where the rig
+    /// can't read its own memory.
+    parked_growth_mb: Option<u64>,
 }
 
 enum Failure {
@@ -114,16 +130,70 @@ fn red_frame(y: &mut Vec<u8>, uv: &mut Vec<u8>) {
     *uv = [RED_YUV.1, RED_YUV.2].repeat((FRAME * FRAME / 4) as usize);
 }
 
+fn solid_frame(colour: (u8, u8, u8), (width, height): (u32, u32)) -> (Vec<u8>, Vec<u8>) {
+    let y = vec![colour.0; (width * height) as usize];
+    let uv = [colour.1, colour.2].repeat((width.div_ceil(2) * height.div_ceil(2)) as usize);
+    (y, uv)
+}
+
+/// The process's resident memory (Linux) or private bytes (Windows), in MB.
+#[cfg(target_os = "linux")]
+fn process_memory_mb() -> Option<u64> {
+    let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
+    let kb: u64 = rollup
+        .lines()
+        .find_map(|line| line.strip_prefix("Rss:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb / 1024)
+}
+
+#[cfg(target_os = "windows")]
+fn process_memory_mb() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    // SAFETY: the pseudo-handle needs no closing, and the struct is ours, with its size given.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        )
+    };
+    ok.as_bool()
+        .then(|| counters.PrivateUsage as u64 / (1024 * 1024))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn process_memory_mb() -> Option<u64> {
+    None
+}
+
 fn near(pixel: [u8; 4], want: [u8; 3]) -> bool {
     (0..3).all(|i| (i32::from(pixel[i]) - i32::from(want[i])).abs() <= TOLERANCE)
 }
 
 fn check_red(image: &RgbaImage, when: &str) -> std::result::Result<(), Failure> {
+    check_tile(image, [255, 0, 0], "red", when)
+}
+
+fn check_tile(
+    image: &RgbaImage,
+    want: [u8; 3],
+    name: &str,
+    when: &str,
+) -> std::result::Result<(), Failure> {
     let (w, h) = image.dimensions();
     let centre = image.get_pixel(w / 2, h / 2).0;
-    if !near(centre, [255, 0, 0]) {
+    if !near(centre, want) {
         return Err(Failure::Wrong(format!(
-            "{when}: the tile's centre is {centre:?}, not red"
+            "{when}: the tile's centre is {centre:?}, not {name}"
         )));
     }
     // Outside every tile: the background, so the tile kept to its bounds.
@@ -134,6 +204,63 @@ fn check_red(image: &RgbaImage, when: &str) -> std::result::Result<(), Failure> 
         )));
     }
     Ok(())
+}
+
+/// Frames that come in while the window doesn't draw (closed to the tray, on a hidden workspace)
+/// must cost one parked frame, not one GPU staging buffer each until the next draw, and the draw
+/// that follows must show the last of them. Returns how much the process grew, where it can tell.
+fn parked_frames(
+    surface: VideoSurfaceId,
+    uploader: &dyn VideoUploader,
+    window: &mut Window,
+    cx: &mut App,
+) -> std::result::Result<Option<u64>, Failure> {
+    let wrong = |error: anyhow::Error| Failure::Wrong(format!("{error:#}"));
+    let (width, height) = PARKED_SIZE;
+    let red = solid_frame(RED_YUV, PARKED_SIZE);
+    let green = solid_frame(GREEN_YUV, PARKED_SIZE);
+    let upload = |planes: &(Vec<u8>, Vec<u8>)| {
+        uploader.upload(
+            surface,
+            &Nv12Frame {
+                width,
+                height,
+                y: &planes.0,
+                y_stride: width,
+                uv: &planes.1,
+                uv_stride: width.div_ceil(2) * 2,
+            },
+        );
+    };
+    // Warm up at this size (textures, the first draw's buffers), then measure from there.
+    upload(&red);
+    window.render_frame(cx);
+    window.render_to_image().map_err(wrong)?;
+    let before = process_memory_mb();
+    for _ in 1..PARKED_FRAMES {
+        upload(&red);
+    }
+    upload(&green);
+    let growth = before
+        .zip(process_memory_mb())
+        .map(|(before, after)| after.saturating_sub(before));
+    if let Some(growth) = growth
+        && growth > PARKED_GROWTH_LIMIT_MB
+    {
+        return Err(Failure::Wrong(format!(
+            "{PARKED_FRAMES} frames of {width}x{height} with no draw grew the process by {growth} MB \
+             (limit {PARKED_GROWTH_LIMIT_MB} MB): frames are kept until a draw, not parked"
+        )));
+    }
+    window.render_frame(cx);
+    let image = window.render_to_image().map_err(wrong)?;
+    check_tile(
+        &image,
+        [0, 255, 0],
+        "green",
+        "the draw after frames that came in while nothing drew",
+    )?;
+    Ok(growth)
 }
 
 fn smoke(
@@ -201,11 +328,13 @@ fn smoke(
         } else {
             "skipped"
         };
+        let parked_growth_mb = parked_frames(smoke.red, uploader.as_ref(), window, cx)?;
         Ok(Outcome {
             renderer,
             software,
             adapter,
             isolation,
+            parked_growth_mb,
         })
     })
     .map_err(|error| Failure::Wrong(format!("{error:#}")))?
@@ -254,8 +383,11 @@ fn report(result: std::result::Result<Outcome, Failure>) -> i32 {
                 .adapter
                 .map(|ids| format!(" adapter={ids}"))
                 .unwrap_or_default();
+            let parked = outcome
+                .parked_growth_mb
+                .map_or_else(|| "unmeasured".to_owned(), |mb| format!("{mb}MB"));
             println!(
-                "SURFACE_SMOKE result=pass renderer=\"{}\" software={software}{adapter} isolation={}",
+                "SURFACE_SMOKE result=pass renderer=\"{}\" software={software}{adapter} isolation={} parked_growth={parked}",
                 outcome.renderer, outcome.isolation
             );
             0
