@@ -95,12 +95,13 @@ const listStyle = { listStyle: 'none', margin: 0, padding: 0 } as const;
  * face), so the avatar stays 20 px and nothing round it moves.
  */
 function InsetRing(): JSX.Element {
-  const { positive } = useKitPalette();
+  // The ring, then a hairline gap in the island's colour inside it, so a green face still shows its ring.
+  const { positive, surface } = useKitPalette();
   return (
     <span
       aria-hidden="true"
       data-room-speaking=""
-      style={{ position: 'absolute', inset: 0, borderRadius: '50%', boxShadow: `inset 0 0 0 ${RING_WIDTH}px ${positive}`, pointerEvents: 'none' }}
+      style={{ position: 'absolute', inset: 0, borderRadius: '50%', boxShadow: `inset 0 0 0 ${RING_WIDTH}px ${positive}, inset 0 0 0 ${RING_WIDTH + 1}px ${surface}`, pointerEvents: 'none' }}
     />
   );
 }
