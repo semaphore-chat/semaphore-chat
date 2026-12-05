@@ -1616,6 +1616,7 @@ fn failure(what: &str, error: &CoreError) -> String {
     match error {
         CoreError::Failed { message } => format!("{what}: {message}"),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
+        cancelled @ CoreError::Cancelled { .. } => format!("{what}: {cancelled}"),
     }
 }
 

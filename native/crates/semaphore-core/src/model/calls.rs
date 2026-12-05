@@ -49,6 +49,16 @@ pub enum SoundCue {
     IncomingRingStop,
     /// The DM call I was in ended because everyone else left (`callEnded`).
     CallEnded,
+    /// I muted my mic myself (`toggleOff`). Not push to talk, not a moderator's mute.
+    MicMuted,
+    /// I unmuted it myself (`toggleOn`).
+    MicUnmuted,
+    /// My screen share started (`screenShareStarted`).
+    ScreenShareStarted,
+    /// I stopped it, or it ended on its own (`screenShareStopped`).
+    ScreenShareStopped,
+    /// It failed to start, or its audio did (`error`). Never a cancelled picker.
+    ScreenShareFailed,
 }
 
 /// What this user may do to others in a voice channel, from their community roles (as the web's

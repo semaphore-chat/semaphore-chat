@@ -253,7 +253,7 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
                     match rx.recv_timeout(period) {
                         Err(RecvTimeoutError::Timeout) => {}
                         Ok(why) => {
-                            on_ended(why);
+                            on_ended(crate::video::local::Ended::Lost(why));
                             return;
                         }
                         Err(RecvTimeoutError::Disconnected) => return,

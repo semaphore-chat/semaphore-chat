@@ -2534,3 +2534,109 @@ async fn a_queued_trim_must_still_end_after_it_starts() {
     assert!(refused.is_err());
     assert_eq!(rig.backend.w4.count("capture_async"), 0);
 }
+
+#[tokio::test]
+async fn my_own_mic_toggles_have_their_cues() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    rig.core.set_muted(true).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::MicMuted]);
+    // Muting again changes nothing, so it says nothing.
+    rig.core.set_muted(true).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    rig.core.set_muted(false).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::MicUnmuted]);
+}
+
+#[tokio::test]
+async fn a_moderators_mute_is_not_my_toggle_so_it_has_no_cue() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    let mut me = presence(ME);
+    me["isServerMuted"] = json!(true);
+    rig.core.ingest(event(
+        "voiceChannelUserUpdated",
+        json!({ "channelId": VOICE, "userId": ME, "user": me }),
+    ));
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    // My refused unmute isn't heard either.
+    assert!(rig.core.set_muted(false).await.is_err());
+    assert_eq!(cues(&rig.settle().await), vec![]);
+}
+
+#[tokio::test]
+async fn a_share_has_its_cues_and_a_cancelled_picker_none() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    // The picker closed: nothing shared, nothing failed, nothing to hear.
+    *rig.media.screen_cancels.lock().unwrap() = true;
+    let cancelled = rig
+        .core
+        .start_screen_share(ScreenShareRequest::default())
+        .await;
+    assert!(matches!(cancelled, Err(CoreError::Cancelled { .. })));
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    assert_eq!(rig.core.voice().local.screen, LocalShare::Off);
+    // A real failure.
+    *rig.media.screen_fails.lock().unwrap() = Some("the window is gone".into());
+    assert!(
+        rig.core
+            .start_screen_share(ScreenShareRequest::default())
+            .await
+            .is_err()
+    );
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::ScreenShareFailed]);
+    // Started, then stopped.
+    rig.core
+        .start_screen_share(ScreenShareRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        cues(&rig.settle().await),
+        vec![SoundCue::ScreenShareStarted]
+    );
+    rig.core.stop_screen_share().await.unwrap();
+    assert_eq!(
+        cues(&rig.settle().await),
+        vec![SoundCue::ScreenShareStopped]
+    );
+    // Stopping with nothing shared is silent.
+    rig.core.stop_screen_share().await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![]);
+}
+
+#[tokio::test]
+async fn a_share_whose_audio_fails_says_so_after_it_starts() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    *rig.media.screen_audio_fails.lock().unwrap() = Some("no system audio".into());
+    rig.core
+        .start_screen_share(ScreenShareRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        cues(&rig.settle().await),
+        vec![SoundCue::ScreenShareStarted, SoundCue::ScreenShareFailed]
+    );
+}
+
+#[tokio::test]
+async fn a_share_that_ends_on_its_own_is_heard_stopping() {
+    let mut rig = in_channel_call(&[ME]).await;
+    sharing_in(&mut rig).await;
+    rig.core.ingest_media(
+        1,
+        VoiceView {
+            status: VoiceStatus::Connected,
+            local: LocalMediaView {
+                may_share: true,
+                ..LocalMediaView::default()
+            },
+            ..VoiceView::default()
+        },
+    );
+    assert_eq!(
+        cues(&rig.settle().await),
+        vec![SoundCue::ScreenShareStopped]
+    );
+}

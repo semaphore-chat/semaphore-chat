@@ -263,8 +263,13 @@ impl AppRoot {
     pub(super) fn calls_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         match event {
             CoreEvent::Sound { cue } => {
-                if let Some(sounds) = self.inbox.sounds() {
-                    sounds.cue(*cue, self.settings.get().voice.output_device.clone());
+                // A row switched off in Settings › Notifications › Sounds stays quiet (stopping the
+                // ring always gets through).
+                let settings = self.settings.get();
+                if let Some(sounds) = self.inbox.sounds()
+                    && settings.sounds.model().plays(*cue)
+                {
+                    sounds.cue(*cue, settings.voice.output_device.clone());
                 }
             }
             CoreEvent::ViewChanged {

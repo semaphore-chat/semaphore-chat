@@ -199,6 +199,8 @@ impl NotificationSettingsSection {
             sound,
             saving: false,
             local_timezone: None,
+            call_sounds: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -406,6 +408,7 @@ impl Render for NotificationSettingsSection {
             .child(
                 div()
                     .id("notification-settings-scroll")
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -540,7 +543,8 @@ impl NotificationSettingsSection {
                         )))
                         .child(preview),
                 )
-            });
+            })
+            .children(self.call_sounds_block(cx));
         let dnd = div()
             .flex()
             .flex_col()

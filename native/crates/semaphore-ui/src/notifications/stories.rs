@@ -490,6 +490,25 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new("notifications-settings-call-sounds", |_, window, cx| {
+            settings_story(
+                LoadState::Ready,
+                NotificationSettings::default(),
+                |section, _, cx| {
+                    let mut model = super::CallSoundsModel {
+                        volume: 70,
+                        ..Default::default()
+                    };
+                    model.off.insert(super::CueRow::MicUnmuted);
+                    model.off.insert(super::CueRow::ShareStopped);
+                    section.set_call_sounds(model, cx);
+                    // Scrolled to the Sounds group, where they are.
+                    section.scroll.set_offset(point(px(0.), px(-700.)));
+                },
+                window,
+                cx,
+            )
+        }),
         Story::new("notifications-settings-schedule", |_, window, cx| {
             settings_story(LoadState::Ready, schedule(), |_, _, _| {}, window, cx)
         }),

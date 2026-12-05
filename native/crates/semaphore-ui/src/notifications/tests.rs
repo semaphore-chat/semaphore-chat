@@ -528,3 +528,57 @@ fn save_sends_the_changes_and_only_when_there_are_some(cx: &mut TestAppContext) 
         Some(&SettingsEvent::PreviewSound(NotifySound::Default))
     );
 }
+
+#[gpui_kit::test]
+fn call_sounds_save_at_once_apart_from_the_form(cx: &mut TestAppContext) {
+    // Tall enough for the whole form: the rows sit under the notification sound.
+    let rig = crate::dms::rig::rig_sized(cx, 900., 2000., |window, cx| {
+        let mut section = NotificationSettingsSection::new(window, cx);
+        section.set_view(
+            NotificationSettingsView {
+                state: LoadState::Ready,
+                settings: NotificationSettings::default(),
+            },
+            window,
+            cx,
+        );
+        section.set_call_sounds(CallSoundsModel::default(), cx);
+        section
+    });
+    assert!(rig.has(cx, "call-sounds"));
+    rig.click(cx, "call-sound-mic-muted-on");
+    rig.click(cx, "call-sound-share-failed-play");
+    assert_eq!(
+        rig.events(),
+        [
+            SettingsEvent::SetCueSound {
+                row: CueRow::MicMuted,
+                on: false
+            },
+            SettingsEvent::PreviewCue(CueRow::ShareFailed),
+        ]
+    );
+    // Not the form's: no Save bar for them.
+    assert!(!rig.has(cx, "notification-settings-save"));
+    let off = rig.with(cx, |section, _, cx| {
+        section.read(cx).call_sounds().unwrap().off.clone()
+    });
+    assert!(off.contains(&CueRow::MicMuted));
+}
+
+#[gpui_kit::test]
+fn without_call_sounds_the_block_isnt_drawn(cx: &mut TestAppContext) {
+    let rig = rig(cx, 900., |window, cx| {
+        let mut section = NotificationSettingsSection::new(window, cx);
+        section.set_view(
+            NotificationSettingsView {
+                state: LoadState::Ready,
+                settings: NotificationSettings::default(),
+            },
+            window,
+            cx,
+        );
+        section
+    });
+    assert!(!rig.has(cx, "call-sounds"));
+}

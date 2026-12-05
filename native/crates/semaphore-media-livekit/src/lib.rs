@@ -19,7 +19,8 @@ pub use engine::{
 };
 pub use input_test::InputTest;
 pub use video::local::{
-    Capturing, NoVideoSources, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources,
+    Capturing, Ended, NoVideoSources, OnEnded, OnFrame, SourceFrame, VideoCaptureSource,
+    VideoSources,
 };
 pub use video::platform::{DesktopScreenCapture, PlatformVideoSources};
 pub use video::publish;

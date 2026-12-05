@@ -5,10 +5,10 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
     JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode, VoiceJoinOptions,
+    SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode, VoiceJoinOptions,
     VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView,
 };
-use crate::platform::CoreError;
+use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
 use semaphore_wire::enums::RbacAction;
 use semaphore_wire::types as wire;
@@ -596,6 +596,17 @@ impl Core {
             });
         }
         self.write(|state, _| {
+            // My own toggle: its cue, as the web's `toggleOff`/`toggleOn`. Push to talk and a
+            // moderator's mute don't come through here.
+            if state.voice.muted != muted && in_call(state.voice.status) {
+                state.push_event(CoreEvent::Sound {
+                    cue: if muted {
+                        SoundCue::MicMuted
+                    } else {
+                        SoundCue::MicUnmuted
+                    },
+                });
+            }
             state.voice.muted = muted;
             // Shown now, not when the engine's report comes back.
             if let Some(media) = &mut state.media {
@@ -712,7 +723,7 @@ impl Core {
             }
             if state.screen_ask == ask {
                 let local = &mut state.voice.local;
-                match &result {
+                let cue = match &result {
                     Ok(started) => {
                         local.screen = LocalShare::On;
                         local.screen_audio = match &started.audio {
@@ -722,11 +733,27 @@ impl Core {
                                 message: message.clone(),
                             },
                         };
+                        // Shared, but its audio didn't start: the web's error sound after it.
+                        if matches!(started.audio, Some(Err(_))) {
+                            vec![SoundCue::ScreenShareStarted, SoundCue::ScreenShareFailed]
+                        } else {
+                            vec![SoundCue::ScreenShareStarted]
+                        }
+                    }
+                    // The user closed the picker: nothing was shared, nothing failed.
+                    Err(CoreError::Cancelled { .. }) => {
+                        local.screen = LocalShare::Off;
+                        local.screen_audio = LocalShare::Off;
+                        Vec::new()
                     }
                     Err(error) => {
                         local.screen = failed(error);
                         local.screen_audio = LocalShare::Off;
+                        vec![SoundCue::ScreenShareFailed]
                     }
+                };
+                for cue in cue {
+                    state.push_event(CoreEvent::Sound { cue });
                 }
                 state.view_changed(ViewKey::Voice);
             }
@@ -738,6 +765,11 @@ impl Core {
     pub async fn stop_screen_share(&self) -> Result<(), CoreError> {
         self.write(|state, _| {
             state.screen_ask += 1;
+            if state.voice.local.screen == LocalShare::On {
+                state.push_event(CoreEvent::Sound {
+                    cue: SoundCue::ScreenShareStopped,
+                });
+            }
             state.voice.local.screen = LocalShare::Off;
             state.voice.local.screen_audio = LocalShare::Off;
             state.view_changed(ViewKey::Voice);
@@ -898,6 +930,7 @@ impl Core {
             // closed, the system's "stop sharing". Only an `On` it reported counts, so a report from
             // before a start finished doesn't turn the start off.
             let before = state.media.as_ref().map(|media| media.local.clone());
+            let mut stopped_on_its_own = false;
             if let Some(before) = before {
                 let local = &mut state.voice.local;
                 if ended(&local.camera, &before.camera, &media.local.camera) {
@@ -906,7 +939,14 @@ impl Core {
                 if ended(&local.screen, &before.screen, &media.local.screen) {
                     local.screen = media.local.screen.clone();
                     local.screen_audio = LocalShare::Off;
+                    // It ended on its own (the window closed, the system's "stop sharing").
+                    stopped_on_its_own = true;
                 }
+            }
+            if stopped_on_its_own {
+                state.push_event(CoreEvent::Sound {
+                    cue: SoundCue::ScreenShareStopped,
+                });
             }
             let sound_before = state
                 .media

@@ -71,6 +71,53 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+/// Why a camera or screen didn't start: a failure, or the user closing the system's picker.
+#[derive(Debug)]
+enum StartError {
+    Failed(String),
+    Cancelled,
+}
+
+impl From<String> for StartError {
+    fn from(message: String) -> Self {
+        StartError::Failed(message)
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(message: &str) -> Self {
+        StartError::Failed(message.to_owned())
+    }
+}
+
+impl From<crate::video::local::Ended> for StartError {
+    fn from(ended: crate::video::local::Ended) -> Self {
+        match ended {
+            crate::video::local::Ended::Cancelled => StartError::Cancelled,
+            crate::video::local::Ended::Lost(why) => StartError::Failed(why),
+        }
+    }
+}
+
+impl From<StartError> for String {
+    fn from(error: StartError) -> Self {
+        match error {
+            StartError::Failed(message) => message,
+            StartError::Cancelled => crate::video::local::Ended::Cancelled.to_string(),
+        }
+    }
+}
+
+/// A share's start, as core takes it: a cancelled picker is `Cancelled`, typed, not a failure.
+fn share_start_error(error: StartError) -> CoreError {
+    match error {
+        StartError::Cancelled => CoreError::Cancelled {
+            what: "screen share".into(),
+        },
+        StartError::Failed(message) => failed(message),
+    }
+}
+
 fn failed(message: impl ToString) -> CoreError {
     CoreError::Failed {
         message: message.to_string(),
@@ -1018,7 +1065,7 @@ impl MediaEngine for LiveKitEngine {
             .spawn(async move { inner.start_screen_share(request).await })
             .await
             .map_err(failed)?
-            .map_err(failed)
+            .map_err(share_start_error)
     }
 
     async fn stop_screen_share(&self) {
@@ -2681,14 +2728,15 @@ impl Inner {
         let video = self
             .clone()
             .start_video(source, TrackSource::Camera, None)
-            .await?;
+            .await
+            .map_err(String::from)?;
         self.go_live(&room, &self.camera, video).await
     }
 
     async fn start_screen_share(
         self: Arc<Self>,
         request: ScreenShareRequest,
-    ) -> Result<ScreenShareStarted, String> {
+    ) -> Result<ScreenShareStarted, StartError> {
         let _one_at_a_time = self.local_ops.lock().await;
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
@@ -2730,7 +2778,7 @@ impl Inner {
         source: Box<dyn VideoCaptureSource>,
         kind: TrackSource,
         screen: Option<&ScreenShareRequest>,
-    ) -> Result<LocalVideo, String> {
+    ) -> Result<LocalVideo, StartError> {
         let id = self.next_capture.fetch_add(1, Ordering::Relaxed);
         let resolution = screen.map_or(ShareResolution::P720, |request| request.resolution);
         let fps = screen.map(|request| publish::normalize_fps(request.fps));
@@ -2746,7 +2794,7 @@ impl Inner {
                     engine: Arc::downgrade(&self),
                 }) as Arc<dyn VideoSink>
             });
-        type First = Result<(NativeVideoSource, (u32, u32)), String>;
+        type First = Result<(NativeVideoSource, (u32, u32)), crate::video::local::Ended>;
         let (first_tx, first_rx) = tokio::sync::oneshot::channel::<First>();
         let first = Arc::new(Mutex::new(Some(first_tx)));
         let mut pipeline: Option<FramePipeline> = None;
@@ -2778,13 +2826,14 @@ impl Inner {
         });
         let weak = Arc::downgrade(&self);
         let runtime = self.runtime.handle().clone();
-        let on_ended = Box::new(move |why: String| {
+        let on_ended = Box::new(move |why: crate::video::local::Ended| {
             // Before the first frame, the start fails with why (a cancelled picker).
             if let Some(first) = lock(&first).take() {
                 let _ = first.send(Err(why));
                 return;
             }
             if let Some(inner) = weak.upgrade() {
+                let why = why.to_string();
                 runtime.spawn(async move { inner.local_ended(kind, id, why).await });
             }
         });

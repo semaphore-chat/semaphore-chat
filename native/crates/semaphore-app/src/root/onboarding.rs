@@ -50,6 +50,7 @@ fn message(error: &CoreError) -> String {
     match error {
         CoreError::Failed { message } => message.clone(),
         CoreError::Unavailable { what } => format!("not available: {what}"),
+        cancelled @ CoreError::Cancelled { .. } => cancelled.to_string(),
     }
 }
 

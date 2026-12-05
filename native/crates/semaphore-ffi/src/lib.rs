@@ -794,6 +794,7 @@ pub enum CoreEvent {
 pub enum CoreError {
     Unavailable { what: String },
     Failed { message: String },
+    Cancelled { what: String },
 }
 
 /// Pushed out of core to the app, across the language boundary.

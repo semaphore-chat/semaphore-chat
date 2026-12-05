@@ -10,7 +10,7 @@
 //! drive it without the SDK.
 
 use crate::video::local::{
-    Capturing, OnEnded, OnFrame, PreviewFrame, SourceFrame, VideoCaptureSource, to_i420,
+    Capturing, Ended, OnEnded, OnFrame, PreviewFrame, SourceFrame, VideoCaptureSource, to_i420,
 };
 use crate::video::publish::fit_capture;
 use crate::{LiveKitEngine, VideoSink};
@@ -165,7 +165,7 @@ impl LiveKitEngine {
         };
         let on_ended: OnEnded = {
             let shared = shared.clone();
-            Box::new(move |why: String| shared.ended(why))
+            Box::new(move |why: Ended| shared.ended(why.to_string()))
         };
         // Registered before the (slow) open, so a call asking for the camera meanwhile stops this
         // test and waits for the open to finish, instead of opening the device alongside it.

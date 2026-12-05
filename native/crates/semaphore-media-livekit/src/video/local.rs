@@ -49,8 +49,26 @@ impl SourceFrame<'_> {
 
 /// Called on the source's thread for every frame.
 pub type OnFrame = Box<dyn FnMut(SourceFrame<'_>) + Send>;
-/// The source stopped on its own (a window closed, a camera unplugged), and why.
-pub type OnEnded = Box<dyn FnOnce(String) + Send>;
+/// Why a source stopped on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// The user closed the system's picker before anything was shared: not a failure.
+    Cancelled,
+    /// It went away (a window closed, a camera unplugged), and why.
+    Lost(String),
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ended::Cancelled => f.write_str("the picker was closed"),
+            Ended::Lost(why) => f.write_str(why),
+        }
+    }
+}
+
+/// The source stopped on its own (a window closed, a camera unplugged, its picker closed).
+pub type OnEnded = Box<dyn FnOnce(Ended) + Send>;
 
 /// A running capture. Dropping it stops the source.
 pub struct Capturing {

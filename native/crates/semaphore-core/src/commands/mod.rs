@@ -168,6 +168,12 @@ fn core_error_view(error: &CoreError) -> ErrorView {
             retryable: true,
             retry_after_ms: None,
         },
+        CoreError::Cancelled { .. } => ErrorView {
+            code: "CANCELLED".into(),
+            message: error.to_string(),
+            retryable: true,
+            retry_after_ms: None,
+        },
     }
 }
 

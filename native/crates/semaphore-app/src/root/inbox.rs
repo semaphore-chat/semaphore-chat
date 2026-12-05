@@ -125,6 +125,7 @@ fn error_view(error: &CoreError) -> ErrorView {
         message: match error {
             CoreError::Failed { message } => message.clone(),
             CoreError::Unavailable { what } => what.clone(),
+            CoreError::Cancelled { what } => what.clone(),
         },
         retryable: false,
         retry_after_ms: None,
@@ -189,7 +190,9 @@ impl AppRoot {
         audio: std::sync::Arc<dyn semaphore_media_livekit::audio::AudioIo>,
         cx: &mut Context<Self>,
     ) {
-        self.inbox.sounds = Some(Sounds::start(audio));
+        let sounds = Sounds::start(audio);
+        sounds.set_volume(self.settings.get().sounds.volume);
+        self.inbox.sounds = Some(sounds);
         self.inbox
             .last_input
             .set(Some(cx.background_executor().now()));
@@ -1120,6 +1123,9 @@ impl AppRoot {
         self.inbox
             .subscriptions
             .push(cx.subscribe_in(&section, window, Self::on_settings));
+        // This device's call sounds, beside the server's settings.
+        let model = self.settings.get().sounds.model();
+        section.update(cx, |section, cx| section.set_call_sounds(model, cx));
         self.inbox.settings = Some(section);
         self.refresh_settings(cx);
     }
@@ -1159,6 +1165,27 @@ impl AppRoot {
                 );
             }
             SettingsEvent::PreviewSound(sound) => self.play(sound),
+            SettingsEvent::SetSoundVolume(volume) => {
+                self.update_settings(|settings| settings.sounds.volume = volume.min(100));
+                if let Some(sounds) = self.inbox.sounds() {
+                    sounds.set_volume(volume);
+                }
+            }
+            SettingsEvent::SetCueSound { row, on } => {
+                self.update_settings(|settings| {
+                    if on {
+                        settings.sounds.off.remove(row.key());
+                    } else {
+                        settings.sounds.off.insert(row.key().to_owned());
+                    }
+                });
+            }
+            SettingsEvent::PreviewCue(row) => {
+                if let Some(sounds) = self.inbox.sounds() {
+                    let device = self.settings.get().voice.output_device.clone();
+                    sounds.preview_cue(row.preview(), device);
+                }
+            }
             SettingsEvent::SendTest => {
                 if let Some(notifier) = &self.config.notifier
                     && let Err(error) = notifier.notify(TEST_TITLE.into(), TEST_BODY.into())

@@ -10,6 +10,7 @@
 //! - `NotificationSettingsSection` (`Settings/NotificationSettings.tsx`): the settings form, saved
 //!   with a Save button. `SettingsForm` is its draft and the patch it saves, with no GPUI in it.
 
+mod call_sounds;
 mod center;
 mod menu;
 /// US2: the notifications page (frozen API).
@@ -20,6 +21,7 @@ pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 
+pub use call_sounds::{CallSoundsModel, CueRow};
 pub use center::{kind_label, notification_label};
 pub use menu::{level_label, level_tooltip};
 pub use settings::{SettingsError, SettingsForm, valid_time};
@@ -154,6 +156,12 @@ pub enum SettingsEvent {
     Save(NotificationSettingsPatch),
     /// The sound type's play button: the owner plays it.
     PreviewSound(NotifySound),
+    /// The call sounds' volume moved (0 to 100): this device's setting, saved at once.
+    SetSoundVolume(u8),
+    /// A call sound's switch: this device's setting, saved at once.
+    SetCueSound { row: CueRow, on: bool },
+    /// A call sound's play button: the owner plays it once, at the volume.
+    PreviewCue(CueRow),
     /// "Send Test Notification": the owner raises one through the OS.
     SendTest,
     /// The settings failed to load and the user asked again: `Core::retry_failed`.
@@ -168,6 +176,10 @@ pub struct NotificationSettingsSection {
     sound: Entity<SelectState<Vec<SharedString>>>,
     saving: bool,
     local_timezone: Option<String>,
+    /// This device's call sounds, when the owner has them (`set_call_sounds`).
+    call_sounds: Option<call_sounds::CallSounds>,
+    /// The form's scroll, for the stories to show the foot of it.
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
