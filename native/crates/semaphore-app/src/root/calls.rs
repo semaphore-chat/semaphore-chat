@@ -265,6 +265,22 @@ impl Calls {
     }
 }
 
+/// The menu's Timeout and Ban from the moderation target. A timeout counts only until it ends:
+/// the cached status can outlive a 60-second one, which then offers "Timeout ›" again.
+fn voice_menu_moderation(
+    target: &semaphore_core::model::ModerationTargetView,
+    now_ms: i64,
+) -> VoiceMenuModeration {
+    VoiceMenuModeration {
+        can_timeout: target.can_timeout,
+        can_remove_timeout: target.can_remove_timeout,
+        can_ban: target.can_ban,
+        timed_out: target
+            .timed_out_until_ms
+            .is_some_and(|until| until > now_ms),
+    }
+}
+
 impl AppRoot {
     pub(super) fn calls_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         match event {
@@ -608,12 +624,7 @@ impl AppRoot {
             .filter(|_| !participant.is_self)
             .map(|community| {
                 let target = core.moderation_target(community, participant.user.id.clone());
-                VoiceMenuModeration {
-                    can_timeout: target.can_timeout,
-                    can_remove_timeout: target.can_remove_timeout,
-                    can_ban: target.can_ban,
-                    timed_out: target.timed_out_until_ms.is_some(),
-                }
+                voice_menu_moderation(&target, self.config.clock.now_ms() as i64)
             })
             .unwrap_or_default();
         Some(ParticipantMenuModel {
@@ -1363,6 +1374,33 @@ mod tests {
     use super::*;
     use semaphore_core::model::{ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceView};
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn the_menu_takes_the_targets_permissions_and_a_running_timeout() {
+        use semaphore_core::model::ModerationTargetView;
+        let now = 1_000_000;
+        let target = ModerationTargetView {
+            can_timeout: true,
+            can_remove_timeout: true,
+            can_ban: false,
+            timed_out_until_ms: Some(now + 30_000),
+            ..Default::default()
+        };
+        let running = voice_menu_moderation(&target, now);
+        assert!(running.can_timeout && running.can_remove_timeout && !running.can_ban);
+        assert!(running.timed_out);
+        // A 60-second timeout two minutes on: over, though the status says otherwise.
+        let expired = ModerationTargetView {
+            timed_out_until_ms: Some(now - 60_000),
+            ..target.clone()
+        };
+        assert!(!voice_menu_moderation(&expired, now).timed_out);
+        let none = ModerationTargetView {
+            timed_out_until_ms: None,
+            ..target
+        };
+        assert!(!voice_menu_moderation(&none, now).timed_out);
+    }
 
     fn channel_room() -> VoiceRoom {
         VoiceRoom::Channel {

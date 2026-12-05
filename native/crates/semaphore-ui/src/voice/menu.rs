@@ -149,6 +149,19 @@ const SUBMENU_W: f32 = 180.;
 /// The window margin the menu keeps (`snap_to_window_with_margin`).
 const EDGE: f32 = 8.;
 
+/// The submenu's height: six lengths, its padding and border.
+const SUBMENU_H: f32 = 6. * 36. + 16. + 2.;
+/// How long the pointer may rest on another row before the submenu folds: long enough to cross
+/// Ban on the way down to a length, short enough to read as a hover.
+pub const FOLD_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Where the submenu starts, from the Timeout row's top (`row_top`, in the window): level with
+/// the row, or moved up as far as it would run past the window's bottom, never past its top.
+pub fn submenu_top(viewport_h: f32, row_top: f32) -> f32 {
+    let top = (row_top - 8.).min(viewport_h - EDGE - SUBMENU_H).max(EDGE);
+    top - row_top
+}
+
 /// Where the submenu starts, from the menu's left edge: to its right, else to its left, else
 /// over it against the window's right edge (a phone has room for neither side).
 pub fn submenu_left(viewport_w: f32, menu_x: f32) -> f32 {
@@ -183,6 +196,10 @@ pub struct ParticipantMenu {
     timeout_open: bool,
     /// Where the submenu was drawn last, so a press on it isn't a press outside the menu.
     submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The Timeout row's top in the window, as last drawn, to keep the submenu inside it.
+    timeout_row_top: Rc<Cell<Option<f32>>>,
+    /// The pending fold after the pointer moved on to another row (`fold_soon`).
+    fold: Option<Task<()>>,
 }
 
 impl EventEmitter<ParticipantMenuEvent> for ParticipantMenu {}
@@ -210,12 +227,15 @@ impl ParticipantMenu {
             _screen_share_slider_events: screen_share_events,
             timeout_open: false,
             submenu_bounds: Rc::default(),
+            timeout_row_top: Rc::default(),
+            fold: None,
         }
     }
 
     /// Opens or closes the Timeout submenu (a hover or a press on "Timeout ›").
     pub fn set_timeout_open(&mut self, open: bool, cx: &mut Context<Self>) {
         let open = open && self.model.shows_timeout();
+        self.fold = None;
         if open != self.timeout_open {
             self.timeout_open = open;
             if !open {
@@ -227,6 +247,35 @@ impl ParticipantMenu {
 
     pub fn timeout_open(&self) -> bool {
         self.timeout_open
+    }
+
+    /// The pointer rests on another row: the submenu folds after `FOLD_DELAY`, unless the pointer
+    /// reaches the submenu or "Timeout ›" first (a diagonal move crosses Ban on the way).
+    pub fn fold_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.timeout_open || self.fold.is_some() {
+            return;
+        }
+        self.fold = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOLD_DELAY).await;
+            this.update(cx, |menu, cx| menu.set_timeout_open(false, cx))
+                .ok();
+        }));
+    }
+
+    /// The pointer reached the submenu: a pending fold is dropped.
+    pub fn keep_open(&mut self) {
+        self.fold = None;
+    }
+
+    /// A hover on `id`'s block folds the submenu soon, as another row's does.
+    fn folds(id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(id)
+            .on_hover(cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
+                if *hovered {
+                    menu.fold_soon(cx);
+                }
+            }))
     }
 
     fn make_slider(
@@ -329,10 +378,19 @@ impl ParticipantMenu {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        self.item_with(id, glyph, colors, label, cx, on_click, |row| row)
+        // Every row but "Timeout ›" folds the submenu.
+        let fold = cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
+            if *hovered {
+                menu.fold_soon(cx);
+            }
+        });
+        self.item_with(id, glyph, colors, label, cx, on_click, move |row| {
+            row.on_hover(fold)
+        })
     }
 
-    /// An item, with `extend` adding to its row (a trailing chevron, a hover).
+    /// An item, with `extend` adding to its row (a trailing chevron, a hover). Unlike `item`, its
+    /// hover is `extend`'s to give.
     #[allow(clippy::too_many_arguments)]
     fn item_with(
         &self,
@@ -473,13 +531,15 @@ impl ParticipantMenu {
                     cx.emit(ParticipantMenuEvent::Close);
                 },
             ))
-            .child(Self::volume_block(
-                "User Volume",
-                model.volume_percent,
-                &self.slider,
-                format!("Volume for {name}"),
-                cx,
-            ));
+            .child(
+                Self::folds("participant-volume-block", cx).child(Self::volume_block(
+                    "User Volume",
+                    model.volume_percent,
+                    &self.slider,
+                    format!("Volume for {name}"),
+                    cx,
+                )),
+            );
         if let Some(share_slider) = self
             .screen_share_slider
             .as_ref()
@@ -487,12 +547,14 @@ impl ParticipantMenu {
         {
             // The share's audio, apart from their mic, as the web's tile control: only while the
             // share carries audio at all.
-            list = list.child(Self::volume_block(
-                "Screen share volume",
-                model.screen_share_volume_percent,
-                share_slider,
-                format!("Screen share volume for {name}"),
-                cx,
+            list = list.child(Self::folds("participant-share-volume-block", cx).child(
+                Self::volume_block(
+                    "Screen share volume",
+                    model.screen_share_volume_percent,
+                    share_slider,
+                    format!("Screen share volume for {name}"),
+                    cx,
+                ),
             ));
         }
         if model.shows_server_mute() {
@@ -556,9 +618,26 @@ impl ParticipantMenu {
                         .on_hover(hover)
                 },
             );
-            let mut wrap = div().relative().child(row);
+            // The row's place in the window, for the submenu's vertical clamp. A change is drawn
+            // again at once, so the submenu never shows a frame past the window's bottom.
+            let row_top = self.timeout_row_top.clone();
+            let measure = canvas(
+                move |drawn, window, _| {
+                    let top = f32::from(drawn.origin.y);
+                    if row_top.get() != Some(top) {
+                        row_top.set(Some(top));
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full();
+            let mut wrap = div().relative().child(measure).child(row);
             if open {
-                wrap = wrap.child(self.timeout_submenu(window, cx));
+                // Painted after the menu, so the menu's own border never crosses it where they
+                // overlap (a phone's narrow window puts it over the menu).
+                wrap = wrap.child(deferred(self.timeout_submenu(window, cx)).with_priority(2));
             }
             list = list.child(wrap);
         }
@@ -578,13 +657,7 @@ impl ParticipantMenu {
             ));
         }
         if model.shows_ban() {
-            // Moving on to Ban folds the lengths away.
-            let leave = cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
-                if *hovered {
-                    menu.set_timeout_open(false, cx);
-                }
-            });
-            list = list.child(self.item_with(
+            list = list.child(self.item(
                 "participant-ban",
                 LoungeIcon::Ban,
                 danger,
@@ -596,19 +669,22 @@ impl ParticipantMenu {
                     });
                     cx.emit(ParticipantMenuEvent::Close);
                 },
-                move |row| row.on_hover(leave),
             ));
         }
         list
     }
 
-    /// The lengths, beside "Timeout ›": to its right, or its left where the window ends first.
+    /// The lengths, beside "Timeout ›": to its right, or its left where the window ends first, and
+    /// moved up where the window ends below it.
     fn timeout_submenu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let left = submenu_left(
             f32::from(window.viewport_size().width),
             f32::from(self.position.x),
         );
+        let top = self.timeout_row_top.get().map_or(-8., |row_top| {
+            submenu_top(f32::from(window.viewport_size().height), row_top)
+        });
         let bounds = self.submenu_bounds.clone();
         let mut submenu = div()
             .id("participant-timeout-menu")
@@ -616,7 +692,7 @@ impl ParticipantMenu {
             .role(Role::Menu)
             .aria_label("Timeout length")
             .absolute()
-            .top(px(-8.))
+            .top(px(top))
             .w(px(SUBMENU_W))
             .py(px(8.))
             .rounded(px(4.))
@@ -626,6 +702,11 @@ impl ParticipantMenu {
             .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
+            .on_hover(cx.listener(|menu: &mut Self, hovered: &bool, _, _| {
+                if *hovered {
+                    menu.keep_open();
+                }
+            }))
             .child(
                 canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, _, _, _| {})
                     .absolute()
@@ -839,6 +920,42 @@ mod tests {
         let rig = menu_rig(cx, model(false, true, false, false));
         assert!(!rig.has(cx, "participant-timeout"));
         assert!(!rig.has(cx, "participant-ban"));
+    }
+
+    #[test]
+    fn the_submenu_stays_inside_the_windows_height() {
+        // Room below: level with the row.
+        assert_eq!(submenu_top(720., 200.), -8.);
+        // Near the bottom: moved up so it ends at the margin.
+        let row_top = 632.;
+        let top = row_top + submenu_top(720., row_top);
+        assert_eq!(top + SUBMENU_H, 720. - EDGE);
+        // A window shorter than the submenu: from the top margin.
+        assert_eq!(30. + submenu_top(200., 30.), EDGE);
+    }
+
+    #[gpui_kit::test]
+    fn another_row_folds_the_submenu_after_a_moment(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, moderator(false, true, false));
+        let act = |cx: &mut gpui_kit::TestAppContext,
+                   f: fn(&mut ParticipantMenu, &mut Context<ParticipantMenu>)| {
+            rig.with(cx, move |view, _, cx| view.update(cx, f));
+        };
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            rig.with(cx, |view, _, cx| view.read(cx).timeout_open())
+        };
+        act(cx, |menu, cx| menu.set_timeout_open(true, cx));
+        // Crossing Ban on the way to a length: the submenu is reached in time.
+        act(cx, |menu, cx| menu.fold_soon(cx));
+        act(cx, |menu, _| menu.keep_open());
+        cx.executor().advance_clock(FOLD_DELAY * 2);
+        assert!(open(cx));
+        // Resting on another row: it folds.
+        act(cx, |menu, cx| menu.fold_soon(cx));
+        cx.executor().advance_clock(FOLD_DELAY / 2);
+        assert!(open(cx), "not yet");
+        cx.executor().advance_clock(FOLD_DELAY);
+        assert!(!open(cx));
     }
 
     #[test]

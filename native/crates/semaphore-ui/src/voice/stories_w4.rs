@@ -264,6 +264,7 @@ fn menu_story(
         in_channel,
         kick,
         false,
+        false,
         window,
         cx,
     )
@@ -278,6 +279,7 @@ fn menu_story_with(
     in_channel: bool,
     kick: Option<(&'static str, bool, Option<&'static str>)>,
     timeout_open: bool,
+    bottom: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -325,7 +327,15 @@ fn menu_story_with(
                 in_channel,
                 moderation,
             },
-            point(px(if phone { 80. } else { 360. }), px(140.)),
+            point(
+                px(if phone { 80. } else { 360. }),
+                // At the bottom: the window pushes the menu up, and the submenu with it.
+                if bottom {
+                    window.viewport_size().height - px(40.)
+                } else {
+                    px(140.)
+                },
+            ),
             window,
             cx,
         );
@@ -375,12 +385,40 @@ fn menu_mute_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     menu_story(person(2), 100, caps, true, None, window, cx)
 }
 
+/// May kick and nothing else: no Timeout or Ban either.
 fn menu_kick_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let caps = VoiceModerationCaps {
         can_server_mute: false,
         can_kick: true,
     };
-    menu_story(person(2), 100, caps, true, None, window, cx)
+    menu_story_with(
+        person(2),
+        100,
+        caps,
+        VoiceMenuModeration::default(),
+        true,
+        None,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
+/// Opened low in the window: the lengths move up to stay inside it.
+fn menu_timeout_bottom(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    menu_story_with(
+        person(2),
+        100,
+        MODERATOR,
+        ALL_MODERATION,
+        true,
+        None,
+        true,
+        true,
+        window,
+        cx,
+    )
 }
 
 fn menu_silenced(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -420,6 +458,7 @@ fn menu_timeout_open(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView
         true,
         None,
         true,
+        false,
         window,
         cx,
     )
@@ -439,6 +478,7 @@ fn menu_timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         true,
         None,
         false,
+        false,
         window,
         cx,
     )
@@ -457,6 +497,7 @@ fn menu_ban_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         moderation,
         true,
         None,
+        false,
         false,
         window,
         cx,
@@ -858,6 +899,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-menu-dm", menu_dm),
         Story::new("voice-menu-screen-share", menu_screen_share),
         Story::new("voice-menu-timeout-open", menu_timeout_open),
+        Story::new("voice-menu-timeout-bottom", menu_timeout_bottom),
         Story::new("voice-menu-timed-out", menu_timed_out),
         Story::new("voice-menu-ban-only", menu_ban_only),
         Story::new("voice-menu-ban-confirm", ban_confirm),
