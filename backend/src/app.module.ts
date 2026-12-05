@@ -43,6 +43,7 @@ import { PushNotificationsModule } from './push-notifications/push-notifications
 import { InstanceModule } from './instance/instance.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { AppearanceSettingsModule } from './appearance-settings/appearance-settings.module';
+import { DictionaryModule } from './dictionary/dictionary.module';
 import { FriendsModule } from './friends/friends.module';
 import { ThreadsModule } from './threads/threads.module';
 import { StorageQuotaModule } from './storage-quota/storage-quota.module';
@@ -127,6 +128,7 @@ import { JobsModule } from './jobs/jobs.module';
     InstanceModule,
     ModerationModule,
     AppearanceSettingsModule,
+    DictionaryModule,
     FriendsModule,
     ThreadsModule,
     StorageQuotaModule,

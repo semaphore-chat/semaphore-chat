@@ -267,6 +267,19 @@ model UserAppearanceSettings {
   user User @relation("UserAppearanceSettings", fields: [userId], references: [id], onDelete: Cascade)
 }
 
+// The user's own spelling dictionary: words their spellchecker accepts. Private to the user, read
+// and written only through /api/dictionary by the user themself; never shared or exported.
+model UserDictionaryWord {
+  id        String   @id @default(uuid())
+  userId    String
+  word      String // NFC, no whitespace, at most 64 characters
+  createdAt DateTime @default(now())
+
+  user User @relation("UserDictionaryWords", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, word])
+}
+
 model ChannelNotificationOverride {
   id        String   @id @default(uuid())
   userId    String
@@ -345,6 +358,7 @@ model User {
 
   // Appearance settings
   appearanceSettings UserAppearanceSettings? @relation("UserAppearanceSettings")
+  dictionaryWords    UserDictionaryWord[]    @relation("UserDictionaryWords")
 
   // Replay buffer relations
   egressSessions EgressSession[]
