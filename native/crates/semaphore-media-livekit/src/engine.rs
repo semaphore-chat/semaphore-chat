@@ -4,6 +4,14 @@
 //! **Why an app-level rejoin.** The SDK retries a dead connection for about 60 s and then emits
 //! `Disconnected` and stops. T7 proved that a longer outage (a laptop lid, a train) otherwise ends
 //! the call silently, so this crate treats any disconnect it didn't ask for as "try again".
+//! Only a kick, a deleted room or a second session for the same user end the call, as on the web.
+//!
+//! **What starts a rejoin:** the SDK's `Disconnected`, or the SDK stuck in `Reconnecting` for
+//! `RejoinPolicy::stuck_after` (75 s: its own 60 s budget is checked only between attempts). A
+//! rejoin fetches a fresh token each attempt, waits while the host says the network is down
+//! (`connectivity_changed`, spending no attempts), tries at once when it comes back or the machine
+//! wakes, and gives up after `max_attempts` (about 4 minutes, as the web). Proof against a real
+//! server that is frozen or restarted mid-call: `proof/test-blip.sh`.
 
 use crate::VideoSink;
 use crate::audio::apm::{Apm, AudioProcessing};
@@ -126,6 +134,9 @@ pub struct MediaSnapshot {
 
 /// Mints a new token for a rejoin, because the one from `connect` may have expired by then. Without
 /// one, the engine reuses that token, and a server that refuses it ends the call.
+///
+/// `CoreError::Unavailable` means there is no call to rejoin any more (core ended it, or the
+/// session went): the engine stops. Any other error is passing, and the old token is tried.
 pub trait TokenSource: Send + Sync {
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>>;
 }
@@ -134,9 +145,15 @@ pub trait TokenSource: Send + Sync {
 pub struct RejoinPolicy {
     pub first_delay: Duration,
     pub max_delay: Duration,
-    /// Consecutive failures before giving up when there's no `TokenSource`: past this the token has
-    /// surely expired or been revoked. With one, the engine keeps trying until `disconnect`.
-    pub attempts_without_token_source: u32,
+    /// Failed attempts in a row before the call ends, "could not reconnect". 20 is about 4 minutes
+    /// of waits (0.5, 1, 2, 4, 8, then 15 s), where the web gives up. No attempt is spent while
+    /// the network is down (`connectivity_changed`), so time offline alone never ends the call.
+    pub max_attempts: u32,
+    /// How long the SDK may stay `Reconnecting` before the engine closes the room and rejoins with
+    /// a fresh token. The SDK's own budget is 60 s, but it checks it only between attempts, so one
+    /// hung attempt can hold the call there with nothing to end it. Under the server's 90 s presence
+    /// TTL, because the heartbeat pauses while reconnecting.
+    pub stuck_after: Duration,
 }
 
 impl Default for RejoinPolicy {
@@ -144,7 +161,8 @@ impl Default for RejoinPolicy {
         Self {
             first_delay: Duration::from_millis(500),
             max_delay: Duration::from_secs(15),
-            attempts_without_token_source: 20,
+            max_attempts: 20,
+            stuck_after: Duration::from_secs(75),
         }
     }
 }
@@ -313,6 +331,10 @@ struct Inner {
     local_ops: tokio::sync::Mutex<()>,
     /// `drop_room_for_test`: the room is treated as lost, and the engine rejoins.
     lose_room: tokio::sync::Notify,
+    /// The network as the host last said (`connectivity_changed`). A rejoin waits while it's down.
+    network_up: watch::Sender<bool>,
+    /// The network came back or the machine woke: a rejoin waiting out its backoff tries now.
+    retry_now: tokio::sync::Notify,
     next_capture: AtomicU64,
     /// Ourselves, for tasks spawned from `&self` that report back.
     me: Weak<Inner>,
@@ -476,6 +498,8 @@ impl LiveKitEngine {
                 screen: Mutex::new(None),
                 local_ops: tokio::sync::Mutex::new(()),
                 lose_room: tokio::sync::Notify::new(),
+                network_up: watch::channel(true).0,
+                retry_now: tokio::sync::Notify::new(),
                 next_capture: AtomicU64::new(1),
                 me: me.clone(),
                 vad_threshold: Arc::new(AtomicU32::new(0)),
@@ -678,6 +702,17 @@ impl LiveKitEngine {
     #[doc(hidden)]
     pub fn drop_room_for_test(&self) {
         self.inner.lose_room.notify_one();
+    }
+
+    /// The network came or went, or the machine woke (`available`: the network as the host knows
+    /// it). While it's down a rejoin waits and spends no attempts; when it's up, one waiting out its
+    /// backoff tries at once, as the web's rejoin does on `online` and on wake.
+    pub fn connectivity_changed(&self, available: bool) {
+        self.inner.network_up.send_replace(available);
+        if available {
+            // Only a wait in progress: nothing is stored for a later one.
+            self.inner.retry_now.notify_waiters();
+        }
     }
 
     /// Cameras for a settings list: unique id and name.
@@ -894,6 +929,10 @@ impl MediaEngine for LiveKitEngine {
 
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         LiveKitEngine::set_video_demands(self, demands);
+    }
+
+    fn connectivity_changed(&self, available: bool) {
+        LiveKitEngine::connectivity_changed(self, available);
     }
 
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
@@ -1275,12 +1314,15 @@ impl Inner {
             self.clear_media();
             self.set_room(None);
             self.set_status(call, VoiceStatus::Reconnecting, None);
-            let Some((next_room, next_events)) = self.rejoin(&url, &mut token, &mut leave).await
-            else {
-                if !*leave.borrow() {
-                    self.end_call(call, "the server kept refusing us".to_owned());
+            let (next_room, next_events) = match self.rejoin(&url, &mut token, &mut leave).await {
+                Ok(joined) => joined,
+                Err(RejoinEnd::Left) => return,
+                Err(RejoinEnd::GaveUp(reason)) => {
+                    if !*leave.borrow() {
+                        self.end_call(call, reason);
+                    }
+                    return;
                 }
-                return;
             };
             room = next_room;
             events = next_events;
@@ -1307,21 +1349,30 @@ impl Inner {
         self.set_status(call, VoiceStatus::Disconnected, Some(reason));
     }
 
-    /// `None` means the user left meanwhile, or the server has refused us for too long.
+    /// Joins the room again with backoff, until it works, the user leaves, or it's hopeless.
     async fn rejoin(
         self: &Arc<Self>,
         url: &str,
         token: &mut String,
         leave: &mut watch::Receiver<bool>,
-    ) -> Option<(Arc<Room>, mpsc::UnboundedReceiver<RoomEvent>)> {
+    ) -> Result<(Arc<Room>, mpsc::UnboundedReceiver<RoomEvent>), RejoinEnd> {
         let policy = self.rejoin_policy;
         let mut delay = policy.first_delay;
         let mut failures = 0u32;
+        let mut network = self.network_up.subscribe();
         loop {
             if *leave.borrow() {
-                return None;
+                return Err(RejoinEnd::Left);
             }
             self.update_snapshot(|snapshot| snapshot.rejoin_attempt = Some(failures + 1));
+            // Offline: an attempt could only fail, so wait for the network without spending one.
+            if !*network.borrow_and_update() {
+                log::info!("rejoin: waiting for the network");
+                tokio::select! {
+                    _ = network.wait_for(|up| *up) => {}
+                    _ = leave.changed() => return Err(RejoinEnd::Left),
+                }
+            }
             let source = self
                 .token_source
                 .read()
@@ -1330,20 +1381,26 @@ impl Inner {
             if let Some(source) = &source {
                 match source.token().await {
                     Ok(fresh) => *token = fresh,
+                    // Core has no call to give a token for: it ended it (access lost, the channel
+                    // gone, the session over), so there's nothing to rejoin.
+                    Err(CoreError::Unavailable { what }) => {
+                        log::warn!("rejoin: no call to rejoin ({what})");
+                        return Err(RejoinEnd::GaveUp(format!("not available: {what}")));
+                    }
                     Err(error) => log::warn!("rejoin: no fresh token: {error}"),
                 }
             }
             // A connect can take its whole timeout, and hanging up mustn't wait for that.
             let attempt = tokio::select! {
                 attempt = Room::connect(url, token, room_options()) => attempt,
-                _ = leave.changed() => return None,
+                _ = leave.changed() => return Err(RejoinEnd::Left),
             };
             let error = match attempt {
                 Ok((room, events)) => {
                     let room = Arc::new(room);
                     self.set_room(Some(room.clone()));
                     match self.setup_room(&room).await {
-                        Ok(()) => return Some((room, events)),
+                        Ok(()) => return Ok((room, events)),
                         Err(error) => {
                             let _ = room.close().await;
                             self.set_room(None);
@@ -1356,14 +1413,17 @@ impl Inner {
             failures += 1;
             log::warn!("rejoin attempt {failures} failed: {error}");
             self.update_snapshot(|snapshot| snapshot.last_error = Some(error.clone()));
-            if source.is_none() && failures >= policy.attempts_without_token_source {
-                return None;
+            if failures >= policy.max_attempts {
+                return Err(RejoinEnd::GaveUp(format!(
+                    "could not reconnect after {failures} attempts: {error}"
+                )));
             }
             // ±20% so a room that lost the same server doesn't come back in step.
             let jitter = f64::from(jitter_percent(80, 120)) / 100.0;
             tokio::select! {
                 _ = tokio::time::sleep(delay.mul_f64(jitter)) => {}
-                _ = leave.changed() => return None,
+                _ = self.retry_now.notified() => log::info!("rejoin: trying now"),
+                _ = leave.changed() => return Err(RejoinEnd::Left),
             }
             delay = (delay * 2).min(policy.max_delay);
         }
@@ -1378,12 +1438,26 @@ impl Inner {
         call: u64,
     ) -> RoomEnd {
         self.publish_snapshot();
+        // Since when the SDK has been reconnecting, for `RejoinPolicy::stuck_after`.
+        let mut reconnecting_since: Option<tokio::time::Instant> = None;
+        let stuck_after = self.rejoin_policy.stuck_after;
         loop {
+            let stuck = async {
+                match reconnecting_since {
+                    Some(since) => tokio::time::sleep_until(since + stuck_after).await,
+                    None => std::future::pending().await,
+                }
+            };
             let event = tokio::select! {
                 event = events.recv() => event,
                 _ = leave.changed() => return RoomEnd::Left,
                 _ = self.lose_room.notified() => {
-                    let _ = room.close().await;
+                    close_lost(room).await;
+                    return RoomEnd::Lost;
+                }
+                _ = stuck => {
+                    log::warn!("the SDK has been reconnecting for {stuck_after:?}: rejoining instead");
+                    close_lost(room).await;
                     return RoomEnd::Lost;
                 }
             };
@@ -1458,8 +1532,12 @@ impl Inner {
                     self.on_local_mic_mute(publication.is_muted());
                 }
                 RoomEvent::TokenRefreshed { token: fresh } => *token = fresh,
-                RoomEvent::Reconnecting => self.set_status(call, VoiceStatus::Reconnecting, None),
+                RoomEvent::Reconnecting => {
+                    reconnecting_since.get_or_insert_with(tokio::time::Instant::now);
+                    self.set_status(call, VoiceStatus::Reconnecting, None);
+                }
                 RoomEvent::Reconnected => {
+                    reconnecting_since = None;
                     self.set_status(call, VoiceStatus::Connected, None);
                     // The SDK's full reconnect doesn't tell the new server session about tracks we
                     // subscribed to by hand, and every layer choice went with the old one.
@@ -2005,6 +2083,27 @@ impl Inner {
     }
 }
 
+/// Why a rejoin stopped without a room.
+#[derive(Debug, PartialEq, Eq)]
+enum RejoinEnd {
+    /// We asked to leave.
+    Left,
+    /// It's hopeless, and this says why: the call ends.
+    GaveUp(String),
+}
+
+/// Closes a room we're abandoning. The SDK must stop its own reconnecting, or a late success there
+/// would join a second session as us and throw the rejoined one out (`DuplicateIdentity`), so the
+/// close is awaited; but a close stuck on a dead connection mustn't hold up the rejoin forever.
+async fn close_lost(room: &Room) {
+    if tokio::time::timeout(Duration::from_secs(10), room.close())
+        .await
+        .is_err()
+    {
+        log::warn!("closing the lost room took over 10 s; rejoining anyway");
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum RoomEnd {
     /// We asked to leave.
@@ -2016,15 +2115,17 @@ enum RoomEnd {
 }
 
 /// A kick has to stick, a deleted room is gone, and with a second session for the same user, the
-/// two clients would otherwise take turns throwing each other out forever.
+/// two clients would otherwise take turns throwing each other out forever. The web's list exactly
+/// (`useVoiceForegroundResync`'s `FINAL_DISCONNECT_REASONS`). Everything else rejoins:
+/// `ClientInitiated` here was never ours (our own leave ends the room as `RoomEnd::Left` before
+/// any event), and `RoomClosed` is a room that emptied, e.g. when everyone in it lost the
+/// server at once: rejoining opens it again.
 fn server_meant_it(reason: DisconnectReason) -> bool {
     matches!(
         reason,
-        DisconnectReason::ClientInitiated
-            | DisconnectReason::DuplicateIdentity
+        DisconnectReason::DuplicateIdentity
             | DisconnectReason::ParticipantRemoved
             | DisconnectReason::RoomDeleted
-            | DisconnectReason::RoomClosed
     )
 }
 
@@ -2836,6 +2937,190 @@ mod tests {
             .find(|(call, ..)| *call == 2)
             .unwrap_or_else(|| panic!("no report for call 2: {seen:?}"));
         assert_eq!(first.1, VoiceStatus::Connecting, "{seen:?}");
+    }
+
+    /// Only a decision someone made ends the call; a failure rejoins. The web's list exactly.
+    #[test]
+    fn only_a_kick_a_deleted_room_or_a_second_session_ends_the_call() {
+        for reason in [
+            DisconnectReason::DuplicateIdentity,
+            DisconnectReason::ParticipantRemoved,
+            DisconnectReason::RoomDeleted,
+        ] {
+            assert!(server_meant_it(reason), "{reason:?} ends the call");
+        }
+        for reason in [
+            // Never our own: our leave ends the room before any event.
+            DisconnectReason::ClientInitiated,
+            // A room everyone dropped out of at once (a server restart): rejoining reopens it.
+            DisconnectReason::RoomClosed,
+            DisconnectReason::UnknownReason,
+            DisconnectReason::ServerShutdown,
+            DisconnectReason::SignalClose,
+            DisconnectReason::StateMismatch,
+            DisconnectReason::JoinFailure,
+            DisconnectReason::Migration,
+            DisconnectReason::ConnectionTimeout,
+            DisconnectReason::MediaFailure,
+        ] {
+            assert!(!server_meant_it(reason), "{reason:?} rejoins");
+        }
+    }
+
+    /// Nothing listens here, so every rejoin attempt fails at once.
+    const DEAD: &str = "ws://127.0.0.1:1";
+
+    fn engine_with(policy: RejoinPolicy) -> LiveKitEngine {
+        LiveKitEngine::new(EngineOptions {
+            audio_io: Arc::new(crate::audio::virtual_io::VirtualIo::new()),
+            rejoin: policy,
+            ..EngineOptions::default()
+        })
+    }
+
+    fn quick(max_attempts: u32) -> RejoinPolicy {
+        RejoinPolicy {
+            first_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(1),
+            max_attempts,
+            ..RejoinPolicy::default()
+        }
+    }
+
+    /// Runs a rejoin against `DEAD` in the background, as `supervise` would after a lost room.
+    fn rejoining(engine: &LiveKitEngine) -> (JoinHandle<RejoinEnd>, watch::Sender<bool>) {
+        let inner = engine.inner.clone();
+        let (leave, mut leave_rx) = watch::channel(false);
+        let task = tokio::spawn(async move {
+            let mut token = "token".to_owned();
+            match inner.rejoin(DEAD, &mut token, &mut leave_rx).await {
+                Ok(_) => panic!("nothing listens there"),
+                Err(end) => end,
+            }
+        });
+        (task, leave)
+    }
+
+    /// The web gives up after about 4 minutes; so does this, with or without a token source, and
+    /// the call ends saying why instead of "Reconnecting" forever.
+    #[tokio::test]
+    async fn a_rejoin_gives_up_after_its_attempts_and_says_why() {
+        let engine = engine_with(quick(3));
+        let (task, _leave) = rejoining(&engine);
+        let end = tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("gives up in time")
+            .unwrap();
+        let RejoinEnd::GaveUp(why) = end else {
+            panic!("gave up, not left: {end:?}");
+        };
+        assert!(why.contains("after 3 attempts"), "{why}");
+    }
+
+    /// Offline, an attempt could only fail: none is made or counted until the network is back.
+    #[tokio::test]
+    async fn a_rejoin_waits_for_the_network_without_spending_attempts() {
+        let engine = engine_with(quick(2));
+        engine.connectivity_changed(false);
+        let (task, _leave) = rejoining(&engine);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!task.is_finished(), "still waiting for the network");
+        assert_eq!(engine.snapshot().last_error, None, "no attempt was made");
+        assert_eq!(engine.snapshot().rejoin_attempt, Some(1));
+
+        engine.connectivity_changed(true);
+        let end = tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("tries once the network is back")
+            .unwrap();
+        assert!(
+            matches!(&end, RejoinEnd::GaveUp(why) if why.contains("after 2 attempts")),
+            "{end:?}"
+        );
+    }
+
+    /// The network coming back (or the machine waking) cuts the backoff short.
+    #[tokio::test]
+    async fn the_network_coming_back_skips_the_rest_of_the_backoff() {
+        let engine = engine_with(RejoinPolicy {
+            first_delay: Duration::from_secs(120),
+            max_delay: Duration::from_secs(120),
+            max_attempts: 2,
+            ..RejoinPolicy::default()
+        });
+        let (task, _leave) = rejoining(&engine);
+        let started = Instant::now();
+        while engine.snapshot().last_error.is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the first attempt never failed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Now in a two-minute wait.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!task.is_finished());
+        engine.connectivity_changed(true);
+        let end = tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("the second attempt ran without waiting out the backoff")
+            .unwrap();
+        assert!(matches!(end, RejoinEnd::GaveUp(_)), "{end:?}");
+    }
+
+    /// Hanging up ends a rejoin at once, even in the middle of a long wait.
+    #[tokio::test]
+    async fn leaving_ends_a_rejoin_in_its_backoff() {
+        let engine = engine_with(RejoinPolicy {
+            first_delay: Duration::from_secs(120),
+            max_delay: Duration::from_secs(120),
+            ..RejoinPolicy::default()
+        });
+        let (task, leave) = rejoining(&engine);
+        let started = Instant::now();
+        while engine.snapshot().last_error.is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the first attempt never failed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = leave.send(true);
+        let end = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("left at once")
+            .unwrap();
+        assert_eq!(end, RejoinEnd::Left);
+    }
+
+    struct NoCall;
+
+    impl TokenSource for NoCall {
+        fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+            Box::pin(async {
+                Err(CoreError::Unavailable {
+                    what: "a voice token outside a call".into(),
+                })
+            })
+        }
+    }
+
+    /// Core ended the call (access lost, channel gone): the token source says there's no call, and
+    /// the rejoin stops without another attempt.
+    #[tokio::test]
+    async fn a_rejoin_stops_when_core_has_no_call_left() {
+        let engine = engine_with(quick(20));
+        engine.set_token_source(Arc::new(NoCall));
+        let (task, _leave) = rejoining(&engine);
+        let end = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("stops at once")
+            .unwrap();
+        assert!(
+            matches!(&end, RejoinEnd::GaveUp(why) if why.contains("outside a call")),
+            "{end:?}"
+        );
+        assert_eq!(engine.snapshot().last_error, None, "no connect was tried");
     }
 
     /// A first join has nothing to tear down, but the engine's last word is still a `Disconnected`

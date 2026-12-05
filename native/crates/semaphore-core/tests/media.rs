@@ -722,3 +722,77 @@ async fn a_share_that_finishes_starting_after_leaving_changes_nothing() {
     assert!(start.await.unwrap().is_err());
     assert_eq!(local(&rig), LocalMediaView::default());
 }
+
+/// A rejoin whose token the server refuses for good (access lost, 403; the channel gone, 404)
+/// ends the call at once and stops the engine, as the web does, instead of "Reconnecting" for
+/// minutes against a refusal that can't change.
+#[tokio::test]
+async fn a_rejoin_token_refused_for_good_ends_the_call_and_stops_the_engine() {
+    for status in [403, 404] {
+        let mut rig = in_call(&["me"]).await;
+        rig.core
+            .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+        rig.core
+            .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
+        *rig.backend.token_error.lock().unwrap() = Some(backend_error(status, "no access"));
+
+        assert!(rig.core.voice_token().await.is_err());
+        rig.settle().await;
+
+        let voice = rig.core.voice();
+        assert_eq!(voice.status, VoiceStatus::Disconnected, "{status}");
+        let ended = voice.ended.expect("the call says how it ended");
+        assert!(ended.while_reconnecting, "{status}");
+        assert_eq!(ended.error.as_deref(), Some("no access"), "{status}");
+        assert!(
+            media_calls(&rig).contains(&"disconnect".to_owned()),
+            "the engine stops rejoining ({status})"
+        );
+        assert!(voice_calls(&rig).contains(&"leave".to_owned()), "{status}");
+        // The engine's next ask finds no call, and stops on that too.
+        assert!(matches!(
+            rig.core.voice_token().await,
+            Err(semaphore_core::platform::CoreError::Unavailable { .. })
+        ));
+    }
+}
+
+/// A passing failure (the server down, a 5xx) is the engine's to retry: the call stays.
+#[tokio::test]
+async fn a_rejoin_token_that_fails_for_now_leaves_the_call_rejoining() {
+    for status in [0, 500, 503, 429] {
+        let mut rig = in_call(&["me"]).await;
+        rig.core
+            .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+        rig.core
+            .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
+        *rig.backend.token_error.lock().unwrap() = Some(backend_error(status, "try later"));
+
+        assert!(rig.core.voice_token().await.is_err());
+        rig.settle().await;
+
+        assert_eq!(
+            rig.core.voice().status,
+            VoiceStatus::Reconnecting,
+            "{status}"
+        );
+        assert!(
+            !media_calls(&rig).contains(&"disconnect".to_owned()),
+            "{status}"
+        );
+    }
+}
+
+/// The engine hears the network as core knows it, and a wake from sleep, so a rejoin waits while
+/// offline and tries at once when the network is back (the web listens to `online` and to wake).
+#[tokio::test]
+async fn the_engine_hears_the_network_and_waking() {
+    let rig = in_call(&["me"]).await;
+    rig.core
+        .network_changed(semaphore_core::NetworkState::Unavailable);
+    rig.core
+        .network_changed(semaphore_core::NetworkState::Available);
+    rig.core.suspend();
+    rig.core.resume();
+    assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true, true]);
+}

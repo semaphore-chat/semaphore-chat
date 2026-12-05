@@ -181,6 +181,16 @@ pub fn refused() -> BackendError {
     }
 }
 
+pub fn backend_error(status: u16, message: &str) -> BackendError {
+    BackendError {
+        status,
+        code: ErrorCode::Unknown(format!("HTTP_{status}")),
+        message: message.into(),
+        retryable: status >= 500,
+        retry_after_ms: None,
+    }
+}
+
 pub fn user_json(id: &str) -> Value {
     json!({ "id": id, "username": id, "role": "USER", "displayName": null })
 }
@@ -244,6 +254,8 @@ pub struct FakeBackend {
     pub capability_requests: AtomicU64,
     pub voice_users: Mutex<Vec<Value>>,
     pub tokens_minted: AtomicU64,
+    /// What a channel voice token request fails with, while set.
+    pub token_error: Mutex<Option<BackendError>>,
     /// What each voice presence call was, in order: `join`, `refresh`, `leave`, `deafen`.
     pub voice_calls: Mutex<Vec<String>>,
     pub emojis: Mutex<Vec<Value>>,
@@ -776,6 +788,9 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        if let Some(error) = self.token_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         let minted = self.tokens_minted.fetch_add(1, Ordering::SeqCst) + 1;
         decoded(json!({
             "token": format!("token-{minted}"), "identity": body.identity, "roomId": body.room_id,
@@ -1133,6 +1148,8 @@ pub struct FakeMedia {
     /// W4: the next `connect`, and the next `diagnostics`, wait for these.
     pub hold_connect: Mutex<Option<oneshot::Receiver<()>>>,
     pub hold_diagnostics: Mutex<Option<oneshot::Receiver<()>>>,
+    /// What `connectivity_changed` was told, in order.
+    pub connectivity: Mutex<Vec<bool>>,
 }
 
 #[async_trait]
@@ -1178,6 +1195,9 @@ impl MediaEngine for FakeMedia {
     }
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;
+    }
+    fn connectivity_changed(&self, available: bool) {
+        self.connectivity.lock().unwrap().push(available);
     }
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
         self.calls.lock().unwrap().push(format!("camera {on}"));
