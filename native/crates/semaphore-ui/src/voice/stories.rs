@@ -730,7 +730,7 @@ fn stage_with_view(
 }
 
 /// A share doesn't take the stage: the grid stays until the layout buttons say otherwise. The
-/// pointer is over the share: Stop watching, its audio's speaker, Fill.
+/// pointer is over the share: Stop watching and Fill, and its audio's speaker bottom-right.
 fn share_grid(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let stage = stage_entity(sharing_call(), window, cx);
     stage.update(cx, |stage, cx| {
@@ -774,7 +774,8 @@ fn fill(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_with_view(sharing_call(), view, window, cx)
 }
 
-/// Your own camera hidden (a Show tile) and your screen's preview collapsed.
+/// Your own camera and your screen's preview hidden: no tile for either, and the layout bar's
+/// "You · hidden · Show" pill.
 fn self_hidden(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(cameras(3));
     call.voice.participants[0].screen_share = Some(VideoTrackView {
@@ -790,6 +791,53 @@ fn self_hidden(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         ..StageView::default()
     };
     stage_with_view(call, view, window, cx)
+}
+
+/// Alone with your camera hidden: still "You're the only one here", no corner tile, and the pill
+/// (on a phone too, where the layout buttons aren't).
+fn self_hidden_solo(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(cameras(1));
+    call.voice.local.camera = LocalShare::On;
+    let view = StageView {
+        hide_camera: true,
+        ..StageView::default()
+    };
+    stage_with_view(call, view, window, cx)
+}
+
+/// The pointer over your own screen's preview: Hide, where every tile has it.
+fn self_preview_hover(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage_entity(own_share(LocalShare::On), window, cx);
+    stage.update(cx, |stage, cx| {
+        stage.set_hovered(Some("self-share-preview".into()), cx)
+    });
+    stage.into()
+}
+
+/// The share's sound turned down to 60%, the pointer elsewhere: the percentage stays shown.
+fn share_volume_pill(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.voice.participants[2].screen_share_volume_percent = 60;
+    stage_entity(call, window, cx).into()
+}
+
+/// The share alone at 140%, the pointer on its speaker: the slider open, with its mark at 100%.
+fn share_volume_open(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.voice.participants[2].screen_share_volume_percent = 140;
+    let mut view = StageView::default();
+    view.toggle_spotlight(SHARE_KEY);
+    let stage = stage_with_view(call, view, window, cx);
+    let stage: Entity<VoiceStage> = stage.downcast().expect("the stage");
+    stage.update(cx, |stage, cx| {
+        stage.set_volume_hover(Some("priya.raman".into()), cx)
+    });
+    stage.into()
+}
+
+fn share_volume_open_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    share_volume_open(env, window, cx)
 }
 
 fn crowd(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -880,5 +928,10 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-share-unwatched", share_unwatched),
         Story::new("voice-fill", fill),
         Story::new("voice-self-hidden", self_hidden),
+        Story::new("voice-self-hidden-solo", self_hidden_solo),
+        Story::new("voice-self-preview-hover", self_preview_hover),
+        Story::new("voice-share-volume-pill", share_volume_pill),
+        Story::new("voice-share-volume-open", share_volume_open),
+        Story::new("voice-share-volume-open-light", share_volume_open_light),
     ]
 }

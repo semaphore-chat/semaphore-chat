@@ -23,7 +23,11 @@ use std::time::Duration;
 const SHARE: &str = "TR_share";
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Vec<TileDemand>>>, Mutex<Vec<(Watch, bool)>>);
+struct Recorder(
+    Mutex<Vec<Vec<TileDemand>>>,
+    Mutex<Vec<(Watch, bool)>>,
+    Mutex<Vec<u32>>,
+);
 
 impl Recorder {
     fn last(&self) -> Option<Vec<TileDemand>> {
@@ -44,6 +48,9 @@ impl VoiceController for Recorder {
     }
     fn set_watching(&self, watch: Watch, on: bool) {
         self.1.lock().unwrap().push((watch, on));
+    }
+    fn set_screen_share_volume(&self, _: String, percent: u32) {
+        self.2.lock().unwrap().push(percent);
     }
 }
 
@@ -472,6 +479,146 @@ fn moving_to_another_room_starts_the_view_over(cx: &mut TestAppContext) {
         community_id: None,
     });
     set_model(cx, &open, in_b);
+    assert_eq!(
+        cx.update(|cx| stage.read(cx).view().clone()),
+        super::model::StageView::default()
+    );
+}
+
+// ---- The screen share's volume on its tile, and your own hidden tile. ----
+
+fn sharing_at(percent: u32) -> VoiceStageModel {
+    let mut model = sharing();
+    model.voice.participants[0].screen_share_audio = true;
+    model.voice.participants[0].screen_share_volume_percent = percent;
+    model
+}
+
+fn volumes(open: &Open) -> Vec<u32> {
+    open.recorder.2.lock().unwrap().clone()
+}
+
+fn emit_slider(
+    cx: &mut TestAppContext,
+    open: &Open,
+    event: gpui_kit::component::slider::SliderEvent,
+) {
+    let stage = stage_of(open, cx);
+    let slider = cx
+        .update(|cx| stage.read(cx).volume_slider_state())
+        .expect("the slider is open");
+    cx.update(|cx| slider.update(cx, |_, cx| cx.emit(event)));
+    draw(cx, open.window);
+}
+
+/// A drag down to 0 mutes from where the drag began, and the speaker brings that back.
+#[gpui_kit::test]
+fn a_drag_to_0_then_the_speaker_gives_back_the_volume_before(cx: &mut TestAppContext) {
+    use gpui_kit::component::slider::{SliderEvent, SliderValue};
+    let open = open_with(cx, sharing_at(140));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_volume_hover(Some("pri".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    emit_slider(cx, &open, SliderEvent::Change(SliderValue::Single(70.)));
+    emit_slider(cx, &open, SliderEvent::Change(SliderValue::Single(0.)));
+    emit_slider(cx, &open, SliderEvent::Release(SliderValue::Single(0.)));
+    // Core echoes what the tile sent, out of step with the drag.
+    set_model(cx, &open, sharing_at(70));
+    set_model(cx, &open, sharing_at(0));
+    click(cx, &open, "tile-pri-screen-volume");
+    assert_eq!(volumes(&open), [70, 0, 140]);
+}
+
+/// The participant menu changed the volume after the tile's mute: the speaker no longer brings
+/// back the old one. An echo of the tile's own mute keeps it.
+#[gpui_kit::test]
+fn a_volume_set_elsewhere_forgets_the_one_before_the_mute(cx: &mut TestAppContext) {
+    let open = open_with(cx, sharing_at(140));
+    draw(cx, open.window);
+    click(cx, &open, "tile-pri-screen-volume");
+    set_model(cx, &open, sharing_at(0));
+    click(cx, &open, "tile-pri-screen-volume");
+    assert_eq!(volumes(&open), [0, 140], "the echo of the mute kept it");
+    set_model(cx, &open, sharing_at(140));
+    click(cx, &open, "tile-pri-screen-volume");
+    set_model(cx, &open, sharing_at(0));
+    // The menu: 50, then 0.
+    set_model(cx, &open, sharing_at(50));
+    set_model(cx, &open, sharing_at(0));
+    click(cx, &open, "tile-pri-screen-volume");
+    assert_eq!(volumes(&open), [0, 140, 0, 100], "not the stale 140");
+}
+
+/// The speaker is a Tab stop even while it isn't drawn; with the focus, the arrows, Home and End
+/// set the volume, and its name says what it is.
+#[gpui_kit::test]
+fn the_speaker_takes_keys_and_says_its_volume(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let open = open_with(cx, sharing_at(140));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    let focus = cx
+        .update(|cx| stage.read(cx).volume_focus_of("pri"))
+        .expect("a focus for the speaker");
+    cx.update_window(open.window, |_, window, cx| window.focus(&focus, cx))
+        .expect("window");
+    draw(cx, open.window);
+    let named = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(open.window, |_, window, _| {
+            window.try_find_by_label(label).is_some()
+        })
+        .expect("window")
+    };
+    assert!(named(cx, "Screen volume, 140%. Mute"));
+    let mut vcx = VisualTestContext::from_window(open.window, cx);
+    vcx.simulate_keystrokes("right");
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    assert_eq!(volumes(&open), [150, 200, 0]);
+    set_model(cx, &open, sharing_at(0));
+    assert!(named(cx, "Screen volume, muted. Unmute"));
+}
+
+/// Your hidden camera leaves the grid for the layout bar's pill, and Show brings it back.
+#[gpui_kit::test]
+fn the_hidden_pill_shows_and_show_brings_you_back(cx: &mut TestAppContext) {
+    let mut model = sharing();
+    model.voice.participants.insert(
+        0,
+        ParticipantView {
+            identity: "me".into(),
+            is_self: true,
+            camera: Some(VideoTrackView {
+                track_sid: "TR_me".into(),
+                width: 1280,
+                height: 720,
+            }),
+            ..Default::default()
+        },
+    );
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    let has = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(open.window, |_, window, _| window.try_find(id).is_some())
+            .expect("window")
+    };
+    assert!(has(cx, "tile-me-camera") && !has(cx, "voice-self-hidden"));
+    let stage = stage_of(&open, cx);
+    let view = super::model::StageView {
+        hide_camera: true,
+        ..Default::default()
+    };
+    cx.update(|cx| stage.update(cx, |stage, cx| stage.set_view(view, cx)));
+    draw(cx, open.window);
+    assert!(!has(cx, "tile-me-camera") && has(cx, "voice-self-hidden"));
+    click(cx, &open, "voice-self-show");
+    assert!(has(cx, "tile-me-camera") && !has(cx, "voice-self-hidden"));
     assert_eq!(
         cx.update(|cx| stage.read(cx).view().clone()),
         super::model::StageView::default()
