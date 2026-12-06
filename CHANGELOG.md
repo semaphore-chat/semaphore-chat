@@ -15,6 +15,7 @@ This release brings the native clients into the main release: from now on a `vX.
 
 - **One database migration for appearance settings.** `20261119014603_add_load_remote_content` adds `loadRemoteContent` (true/false, default true) to `UserAppearanceSettings`. Every existing user keeps today's behaviour (pictures load). No other data changes.
 - **A data migration ends friendships between blocked users.** `20261204235653_remove_friendships_between_blocked_users` deletes every friendship and every pending friend request between two users where either has blocked the other, matching what blocking now does (see Changed). These rows are deleted for good, and unblocking does not bring them back. No schema change.
+- **One database migration for passthrough replay.** `20261205120000_replay_passthrough_recording` adds `EgressSession.recording` (default `composite`, so existing sessions are unchanged) and a new, empty `ReplayChunk` table. No existing data changes. (#1093)
 - **One new table for the spelling dictionary.** `20261205180000_user_dictionary_words` creates `UserDictionaryWord` (empty to start). No existing data changes.
 
 ### Added
@@ -34,11 +35,21 @@ This release brings the native clients into the main release: from now on a `vX.
 - **Call sound cues and Settings > Sounds.** Muting and unmuting, starting and stopping a screen share, and a failed share now play the same sounds as the web. A cancelled share picker plays nothing. (#1114)
 - **Screen-share quality presets.** The share dialog offers 480p, 720p, 1080p, 1440p, 4K and Source, as the web does, with 15, 30 and 60 fps and a line that shows the expected upload. A preset bigger than the picked source is disabled. (#1116)
 - **Spellcheck in the composer**, with a personal dictionary that follows you across devices (see above). (#1115)
+- **Replay buffers in passthrough mode.** The trim previews a snapshot of the buffer, and a clip is made in the background and saved with a notification when it is ready. The composite path is unchanged. (#1104)
 - **App icons.** The Windows app now has its own icon, version information and shortcut icon instead of the generic one. Every icon in the repository is rendered from one source in `branding/` by `scripts/brand-assets.sh`, and a new check keeps them in step. (#1121)
 
 **Android**
 
 - **A new launcher icon, notification icon and splash screen** replace the default ones. (#1121)
+
+- **The Android app gained these features** (the app is built on the same core as the desktop app and ships in the release APK):
+  - Threads, with a Follow/Unfollow bell, and thread-reply notifications that open their thread. (#1045)
+  - Link cards, GIFs and pictures from other sites, with Settings > Privacy. (#1061)
+  - Voice & video settings that make sense on a phone, applied at once. (#1058)
+  - DM calls, ringing on a call notification, and a push that rings a closed app. (#1013, #1001)
+  - Push through UnifiedPush (ntfy or any other distributor), with the connection to the server as the fallback. (#948)
+  - A notification setup guide and troubleshooter in Settings > Notifications, with a status card and a test button. (#1076)
+  - A signed release APK, `semaphore-chat-native-X.Y.Z-android-arm64.apk`, on each release, so it can be installed directly or followed with Obtainium. (#1074)
 
 **Web**
 
@@ -47,6 +58,9 @@ This release brings the native clients into the main release: from now on a `vX.
 **Server and ops**
 
 - **Hardware encoding for replay clips.** The replay worker has a new image, `ghcr.io/semaphore-chat/semaphore-chat-replay-worker`, built on our own FFmpeg 8.1.4 (GPL, with the corresponding sources inside the image). `REPLAY_ENCODER` picks the encoder: `libx264` (the default, CPU), `h264_nvenc` (NVIDIA), `h264_qsv` or `h264_vaapi` (Intel, and AMD for VAAPI with a derived image). `REPLAY_HW_QUALITY` (1-51, default 25) sets the quality, and with `REPLAY_ENCODER_FALLBACK` on (the default) a clip the hardware encoder fails on is encoded again with libx264. The Helm chart's `replayWorker.image` now points at it. (#1105)
+- **Passthrough replay recording (off by default).** With `REPLAY_RECORDING=passthrough` (Helm: `replay.recording`), a dedicated replay recorder (its own Go service and image) joins a screen share as a hidden, subscribe-only participant and writes it as the sharer sent it, with no live transcoding. Only the clips people make are encoded, by the replay worker, with `REPLAY_ENCODER`. The recorder lines audio and video up from the sender's own clock, so they stay in step. The default stays `composite`, and nothing changes unless you turn it on. (#1093, #1095)
+- **Helm: replay worker, recorder and `replay.*` values.** `replayWorker.*` runs the clip encoder (with options for GPU device plugins, a runtime class and node placement), `recorder.*` runs the recorder, and `replay.*` (`recording`, `chunkSeconds`, `encoder`, `encoderDevice`, `hwQuality`, `encoderFallback`, `x264.preset`, `x264.crf`) become the backend's `REPLAY_*` settings. An example is in `values-examples/replay-passthrough.yaml`. The chart refuses to render on a combination the backend would refuse. (#1103, #1105)
+- **Private-network push services.** `PUSH_PRIVATE_HOSTS` lets the operator name push services (exact host names, optional `:port`, up to 20) that may live on a private network, such as a self-hosted ntfy. Loopback, link-local and cloud-metadata addresses stay refused. This is what the Android app's UnifiedPush needs on a private network. (#937)
 - **Releases include the native clients.** A `vX.Y.Z` tag now publishes the Electron app, the native Linux packages, Windows zip and installer, and the signed Android APK in one GitHub release titled "Semaphore Chat X.Y.Z", with a single `SHA256SUMS`. The release is published only when every file is attached, so neither updater sees a half-finished release. The native update manifest is now `native-latest.json` on that release. (#1122)
 
 ### Changed
@@ -72,6 +86,8 @@ This release brings the native clients into the main release: from now on a `vX.
 - **Desktop app: the old "third-party media" switch is replaced by the synced Privacy setting.** The native desktop app's local switch for pictures from other sites (Settings > Desktop app, off by default) is gone. The app now follows Settings > Privacy, "Load pictures and previews from other sites", which is stored on the server, synced with the web, and on by default, so pictures from other sites start loading for desktop users who had left the old switch off. The old local value is not copied to the server: anyone who wants them off turns the Privacy setting off once. Until the app has the server's answer it loads nothing from other sites. Against a server older than this setting (before v0.11.0), the Privacy switch is kept on the device only and starts from the old local value. (#1041)
 - **Native clients now have the release's version.** The native desktop app goes from 0.1.1 to 0.12.0 and the Android versionCode from 1001 to 12000. Obtainium users: change the release filter to `^Semaphore Chat`, so the native release is matched by its title. (#1122)
 - **Replay worker image.** If you run the replay worker, the chart now pulls `semaphore-chat-replay-worker`. To keep the backend image with CPU-only encoding, set the repository in `replayWorker.image` to empty. For NVIDIA, Intel or AMD encoding, set `REPLAY_ENCODER` and give the worker the device (see the chart README). Nothing changes if you leave the defaults. (#1105)
+- **Enabling passthrough replay.** It needs three things, all in the chart: a ReadWriteMany volume for the segments (`replayStorage.enabled`, for example NFS-backed), the recorder (`recorder.enabled`, which needs a LiveKit URL, key and secret), and the replay worker (`replayWorker.enabled`). Then set `replay.recording=passthrough`. The chart fails to render if one of the three is missing. Every hardware encoder needs the replay worker image and a GPU given to its pod (see the chart README). Start from `values-examples/replay-passthrough.yaml`. Without Helm, run `node dist/src/worker.js` from the backend image as the worker, run the recorder image, and set `REPLAY_RECORDING=passthrough`. (#1093, #1095, #1103)
+- **The backend pods restart once on `helm upgrade`.** The chart now writes the five `replay.*` keys into the backend ConfigMap even when replay is unused, which changes its checksum. The values equal the built-in defaults, so behaviour does not change. (#1103)
 
 ## [0.11.0] - 2026-11-18
 
