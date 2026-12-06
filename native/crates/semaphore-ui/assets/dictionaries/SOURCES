@@ -1,0 +1,8 @@
+# The bundled Hunspell dictionaries: wooorm/dictionaries' npm packages, unpacked as-is (index.aff,
+# index.dic and license renamed). Licence: (MIT AND BSD), SCOWL-derived; see LICENSE-en_US, LICENSE-en_GB.
+package dictionary-en 4.0.0 sha256 160cba5e6c0230d43d70b0c929e498566ff2c3c4bcf840318d98ce28e31ee756
+package dictionary-en-gb 3.0.0 sha256 67b3ac7f78c31408927b9e4e4f55bbd6a338ae6596a5c09bd937e471694fa218
+file 8ae1f19d4840d957728ad90555d5a8dff6cc5c046279c95ff0c00fc0a0136c7b  en_US.aff
+file f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647  en_US.dic
+file 8ae1f19d4840d957728ad90555d5a8dff6cc5c046279c95ff0c00fc0a0136c7b  en_GB.aff
+file 869fe17ba4ee4b5401c60a666ee2d6a3dcc237f460b7294435df1cc6a799aa57  en_GB.dic

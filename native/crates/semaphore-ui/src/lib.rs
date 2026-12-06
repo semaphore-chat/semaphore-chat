@@ -26,6 +26,7 @@ pub mod roles;
 pub mod settings;
 pub mod shell;
 pub mod shortcuts;
+pub mod spell;
 #[cfg(feature = "stories")]
 pub mod stories;
 pub mod theme;

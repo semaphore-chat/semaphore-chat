@@ -1,0 +1,109 @@
+Semaphore patch: text decorations on a plain textarea (TextareaState::set_text_decorations), for
+the composer's spellcheck underlines. See third_party/PATCHES.md.
+
+--- a/src/input/base/kind.rs
++++ b/src/input/base/kind.rs
+@@ -366,8 +366,53 @@
+ impl InputModeKind for TextareaMode {
+     const MULTI_LINE: bool = true;
+ 
+-    /// Ordinary multi-line text needs nothing beyond the shared engine.
+-    type Extras = ();
++    /// Semaphore patch: ordinary multi-line text carries one layer of
++    /// application text decorations (a spellchecker's underlines).
++    type Extras = TextareaExtras;
++
++    fn reset_annotations(state: &mut InputBaseState<Self>) {
++        state.extras.decorations.clear();
++    }
++
++    /// Semaphore patch: a decoration the edit touches (overlaps or borders)
++    /// is dropped, so a word being retyped loses its mark at once; the ones
++    /// after the edit slide with it.
++    fn adjust_annotations(
++        state: &mut InputBaseState<Self>,
++        range: &std::ops::Range<usize>,
++        new_len: usize,
++    ) {
++        let removed = range.end - range.start;
++        state.extras.decorations.retain_mut(|decoration| {
++            let r = &mut decoration.range;
++            if r.end < range.start {
++                return true;
++            }
++            if r.start > range.end {
++                r.start = r.start - removed + new_len;
++                r.end = r.end - removed + new_len;
++                return true;
++            }
++            false
++        });
++    }
++}
++
++/// Semaphore patch: what a textarea adds on top of the shared engine, the
++/// text decorations set with [`InputBaseState::set_text_decorations`].
++#[derive(Default)]
++pub struct TextareaExtras {
++    pub(crate) decorations: Vec<TextDecoration>,
++}
++
++impl InputExtras for TextareaExtras {
++    fn decoration_layers(&self) -> Vec<&[TextDecoration]> {
++        if self.decorations.is_empty() {
++            Vec::new()
++        } else {
++            vec![self.decorations.as_slice()]
++        }
++    }
+ }
+ // `EditorMode`'s implementation lives with the editor code, next to the
+ // language features it dispatches to.
+--- a/src/input/editor/decorations.rs
++++ b/src/input/editor/decorations.rs
+@@ -845,7 +845,8 @@
+     }
+ }
+ 
+-fn normalize<T: TrackedDecoration>(text: &Rope, decorations: Vec<T>) -> Vec<T> {
++// Semaphore patch: `pub(crate)`, for `TextareaState::set_text_decorations`.
++pub(crate) fn normalize<T: TrackedDecoration>(text: &Rope, decorations: Vec<T>) -> Vec<T> {
+     decorations
+         .into_iter()
+         .filter_map(|mut decoration| {
+--- a/src/input/textarea/mod.rs
++++ b/src/input/textarea/mod.rs
+@@ -9,6 +9,33 @@
+ /// this type — those methods live on [`super::EditorState`].
+ pub type TextareaState = InputBaseState<TextareaMode>;
+ 
++/// Semaphore patch: application text decorations on a textarea.
++impl InputBaseState<TextareaMode> {
++    /// Replace the textarea's text decorations, such as a spellchecker's
++    /// underlines. Ranges are UTF-8 byte ranges into the current text: empty,
++    /// reversed and out-of-range ones are dropped, the rest clipped to
++    /// character boundaries and sorted. An edit drops the decorations it
++    /// touches and slides the later ones; replacing the text clears them.
++    pub fn set_text_decorations(
++        &mut self,
++        decorations: Vec<super::TextDecoration>,
++        cx: &mut gpui::Context<Self>,
++    ) {
++        let mut decorations = super::decorations::normalize(&self.text, decorations);
++        decorations.sort_by_key(|decoration| (decoration.range.start, decoration.range.end));
++        if self.extras.decorations != decorations {
++            self.extras.decorations = decorations;
++            cx.notify();
++        }
++    }
++
++    /// The textarea's text decorations, as they stand after any edits since
++    /// they were set.
++    pub fn text_decorations(&self) -> &[super::TextDecoration] {
++        &self.extras.decorations
++    }
++}
++
+ /// An unstyled ordinary multi-line text input.
+ #[derive(IntoElement)]
+ pub struct Textarea {

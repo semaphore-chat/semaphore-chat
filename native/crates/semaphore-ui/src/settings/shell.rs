@@ -16,6 +16,7 @@ fn tab_icon(tab: SettingsTab) -> LoungeIcon {
         SettingsTab::VoiceVideo => LoungeIcon::Volume2,
         SettingsTab::Appearance => LoungeIcon::SwatchBook,
         SettingsTab::Privacy => LoungeIcon::Shield,
+        SettingsTab::Language => LoungeIcon::Globe,
         SettingsTab::Sessions => LoungeIcon::MonitorSmartphone,
         SettingsTab::DesktopApp => LoungeIcon::Monitor,
     }
@@ -35,6 +36,7 @@ impl SettingsScreen {
             SettingsTab::VoiceVideo => self.voice.clone().into(),
             SettingsTab::Appearance => self.appearance.clone().into(),
             SettingsTab::Privacy => self.privacy.clone().into(),
+            SettingsTab::Language => self.language.clone().into(),
             SettingsTab::Sessions => self.sessions.clone().into(),
             SettingsTab::DesktopApp => self.desktop.clone().into(),
         }

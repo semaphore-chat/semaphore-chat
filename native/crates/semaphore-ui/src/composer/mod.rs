@@ -19,6 +19,7 @@
 mod edit;
 mod model;
 mod rules;
+mod spell;
 mod view;
 
 #[cfg(feature = "stories")]

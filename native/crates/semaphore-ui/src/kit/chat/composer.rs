@@ -16,6 +16,7 @@ use gpui_kit::component::Size;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, MoveDown, MoveUp, Textarea, TextareaState,
 };
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
@@ -45,6 +46,7 @@ pub enum ComposerKey {
 
 type KeyHandler = Rc<dyn Fn(ComposerKey, &mut Window, &mut App) -> bool>;
 type PasteHandler = Rc<dyn Fn(Vec<PastedFile>, &mut Window, &mut App)>;
+type MenuBuilder = Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>;
 
 /// A file among what was pasted into the field (`onPasteFiles`): a picture, or a copied file.
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +169,7 @@ pub struct Composer {
     on_key: Option<KeyHandler>,
     on_caret_move: Option<Action>,
     on_paste_files: Option<PasteHandler>,
+    context_menu: Option<MenuBuilder>,
     on_attach: Option<Action>,
     attach_unavailable: bool,
     on_attach_unavailable_press: Option<Action>,
@@ -203,6 +206,7 @@ impl Composer {
             on_key: None,
             on_caret_move: None,
             on_paste_files: None,
+            context_menu: None,
             on_attach: None,
             attach_unavailable: false,
             on_attach_unavailable_press: None,
@@ -298,6 +302,16 @@ impl Composer {
         handler: impl Fn(Vec<PastedFile>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_paste_files = Some(Rc::new(handler));
+        self
+    }
+
+    /// Builds the field's right-click menu in place of the default one (the spellcheck's
+    /// suggestions, then Cut, Copy and Paste). It gets an empty menu and returns the one to show.
+    pub fn context_menu(
+        mut self,
+        build: impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static,
+    ) -> Self {
+        self.context_menu = Some(Rc::new(build));
         self
     }
 
@@ -612,6 +626,7 @@ impl RenderOnce for Composer {
         let pad_y = px((CONTROL_MD - TEXT_BODY.line_height) / 2.);
         let pad_x = px(SPACE_SM) - Size::XSmall.input_px();
         let on_paste_files = self.on_paste_files.clone();
+        let context_menu = self.context_menu.clone();
         let field = div()
             .relative()
             .flex_1()
@@ -628,6 +643,9 @@ impl RenderOnce for Composer {
                     .line_height(px(TEXT_BODY.line_height))
                     .font_family(TEXT_BODY.family)
                     .aria_label(self.label.clone())
+                    .when_some(context_menu, |field, build| {
+                        field.context_menu(move |menu, window, cx| build(menu, window, cx))
+                    })
                     .when_some(on_paste_files, |field, on_paste_files| {
                         field.on_paste(move |item, window, cx| {
                             let files = pasted_files(item);

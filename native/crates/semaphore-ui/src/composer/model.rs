@@ -191,4 +191,7 @@ pub enum ComposerEvent {
     },
     /// Edit mode's cancel, or Escape: the owner closes the editor.
     CancelEdit { message_id: String },
+    /// "Add to dictionary" on a misspelled word: `Core::add_dictionary_word`. The composer stops
+    /// marking it at once.
+    AddToDictionary { word: String },
 }

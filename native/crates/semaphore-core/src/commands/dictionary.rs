@@ -45,9 +45,11 @@ pub struct DictionaryState {
 
 /// The word as the dictionary stores it, or `None` when the server would refuse it: empty, longer
 /// than [`MAX_WORD_CHARS`], with whitespace or control characters inside, or only dots (`.` and
-/// `..` can't travel in a path: URL parsing resolves them away, onto another route).
+/// `..` can't travel in a path: URL parsing resolves them away, onto another route). A typographic
+/// apostrophe (U+2019) is stored as a plain one, as spellcheckers read it.
 pub fn dictionary_word(word: &str) -> Option<String> {
-    let word = word.trim();
+    let word = word.trim().replace('\u{2019}', "'");
+    let word = word.as_str();
     let ok = !word.is_empty()
         && word.chars().count() <= MAX_WORD_CHARS
         && !word.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -371,6 +373,8 @@ mod tests {
     fn words_the_server_takes() {
         assert_eq!(dictionary_word("  dropbear "), Some("dropbear".into()));
         assert_eq!(dictionary_word("aiko's"), Some("aiko's".into()));
+        assert_eq!(dictionary_word("y\u{2019}allz"), Some("y'allz".into()));
+        assert_eq!(dictionary_word(".."), None);
         assert_eq!(dictionary_word("café"), Some("café".into()));
         assert_eq!(dictionary_word(""), None);
         assert_eq!(dictionary_word("two words"), None);

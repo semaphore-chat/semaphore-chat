@@ -23,6 +23,7 @@ mod appearance;
 mod camera_test;
 mod desktop;
 pub mod key_capture;
+mod language;
 mod privacy;
 mod sessions;
 mod shell;
@@ -35,6 +36,7 @@ mod voice;
 pub use appearance::{accent_name, base_presets, presets_for, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
+pub use language::{DICTIONARY_LOCAL_ONLY, LanguageEvent, LanguageSettings, LanguageState};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
@@ -64,16 +66,18 @@ pub enum SettingsTab {
     VoiceVideo,
     Appearance,
     Privacy,
+    Language,
     Sessions,
     DesktopApp,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         Self::Notifications,
         Self::VoiceVideo,
         Self::Appearance,
         Self::Privacy,
+        Self::Language,
         Self::Sessions,
         Self::DesktopApp,
     ];
@@ -84,6 +88,7 @@ impl SettingsTab {
             Self::VoiceVideo => "Voice & video",
             Self::Appearance => "Appearance",
             Self::Privacy => "Privacy",
+            Self::Language => "Language",
             Self::Sessions => "Sessions",
             Self::DesktopApp => "Desktop app",
         }
@@ -96,6 +101,7 @@ impl SettingsTab {
             Self::VoiceVideo => "voice",
             Self::Appearance => "appearance",
             Self::Privacy => "privacy",
+            Self::Language => "language",
             Self::Sessions => "sessions",
             Self::DesktopApp => "desktop",
         }
@@ -118,6 +124,7 @@ pub struct SettingsScreen {
     voice: Entity<VoiceVideoSettings>,
     appearance: Entity<AppearanceSettings>,
     privacy: Entity<PrivacySettings>,
+    language: Entity<LanguageSettings>,
     sessions: Entity<SessionsSettings>,
     desktop: Entity<DesktopAppSettings>,
     /// Beside a phone's width, the nav drawn in the shell's left island (as the web's settings
@@ -136,6 +143,7 @@ impl SettingsScreen {
             voice: cx.new(|cx| VoiceVideoSettings::new(window, cx)),
             appearance: cx.new(AppearanceSettings::new),
             privacy: cx.new(PrivacySettings::new),
+            language: cx.new(|cx| LanguageSettings::new(window, cx)),
             sessions: cx.new(SessionsSettings::new),
             desktop: cx.new(DesktopAppSettings::new),
             sidebar_nav: None,
@@ -180,6 +188,10 @@ impl SettingsScreen {
 
     pub fn privacy(&self) -> Entity<PrivacySettings> {
         self.privacy.clone()
+    }
+
+    pub fn language(&self) -> Entity<LanguageSettings> {
+        self.language.clone()
     }
 
     pub fn sessions(&self) -> Entity<SessionsSettings> {
