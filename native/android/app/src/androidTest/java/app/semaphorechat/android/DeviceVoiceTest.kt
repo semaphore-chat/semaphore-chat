@@ -211,8 +211,8 @@ class DeviceVoiceTest {
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
-            // It stays subscribed: the room auto-subscribes and nothing in the engine unsubscribes,
-            // so a track on screen must not lose its subscription; check for a while.
+            // The demo's camera tile is on screen, so it is watched: it stays subscribed (streams
+            // are opt-in, and only a tile that leaves the screen unsubscribes); check for a while.
             val stable = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
             while (System.currentTimeMillis() < stable) {
                 assertTrue(

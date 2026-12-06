@@ -17,6 +17,7 @@ import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +66,38 @@ class VoiceFocusTest {
         rule.runOnUiThread { model = model.copy(participants = listOf(me, bobSharing)) }
         rule.waitForIdle()
         assertEquals("a new share opens in the grid", "View large", shareAction())
+    }
+
+    @Test
+    fun leavingTheCallViewWatchesNothing() {
+        var shown by mutableStateOf(true)
+        val sent = mutableListOf<List<app.semaphorechat.android.kit.voice.VideoTileRequest>>()
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    if (shown) {
+                        VoiceCallScreen(
+                            VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobSharing)),
+                            none, none, none, none, none,
+                            onVideoTiles = { sent += it },
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("the share on screen is demanded", "screen-bob", sent.last().single().trackSid)
+
+        // Large and back: the stream is never dropped on the way.
+        rule.onNodeWithContentDescription("Bob's screen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Bob's screen").performClick()
+        rule.waitForIdle()
+        assertTrue("no empty demand while the view is open", sent.none { it.isEmpty() })
+
+        rule.runOnUiThread { shown = false }
+        rule.waitForIdle()
+        assertEquals("leaving the view demands nothing", emptyList<Any>(), sent.last())
     }
 
     /** The action Bob's share tile offers: "View large" in the grid, "Back to all tiles" focused. */

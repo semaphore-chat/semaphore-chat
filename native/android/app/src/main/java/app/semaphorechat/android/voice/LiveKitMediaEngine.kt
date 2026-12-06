@@ -108,11 +108,6 @@ class LiveKitMediaEngine(
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
-    /**
-     * What [applyVideoDemands] last acted on: the demands and the video tracks there were. The
-     * SDK sends the server an update for every subscribe, so a speaker event must not repeat it.
-     */
-    private var appliedVideo: Pair<List<VideoDemand>, Set<String>>? = null
 
     private val volumes = mutableMapOf<String, UInt>()
 
@@ -153,7 +148,6 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedVideo = null
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -190,7 +184,6 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedVideo = null
         gateway.disconnect()
     }
 
@@ -234,11 +227,11 @@ class LiveKitMediaEngine(
         }
     }
 
-    /** Subscribes the tiles on screen; the rest are left to adaptive stream (see [applyVideoDemands]). */
+    /** Subscribes the streams of the tiles on screen, and unsubscribes the rest (see [applySubscriptions]). */
     override fun setVideoDemands(demands: List<VideoDemand>) {
         launchEngine("the video demands could not be set") {
             videoDemands = demands
-            applyVideoDemands()
+            applySubscriptions()
             publish()
         }
     }
@@ -390,7 +383,7 @@ class LiveKitMediaEngine(
             else -> {}
         }
         applyAudio()
-        applyVideoDemands()
+        applySubscriptions()
         publish()
     }
 
@@ -456,26 +449,25 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * The room connects with autoSubscribe, so every remote video track is already subscribed.
-     * The demands decide which tiles attach a renderer; adaptive stream pauses every track with
-     * no renderer at the SFU, so it costs no downlink and no decode. Nothing is unsubscribed, as
-     * on the desktop engine: that would be a round trip each way for nothing. The subscribe call
-     * below is only a guard for a demanded track that somehow is not subscribed.
+     * The room connects with auto-subscribe off, and this decides what downloads
+     * ([subscriptions]): every mic and soundboard track; a camera, or a screen share and its
+     * audio, only while its tile is on screen. A stream that stops being watched is unsubscribed.
      *
-     * Runs only when the demands or the set of video tracks changed: every subscribe sends the
-     * server an update, so it must not repeat for a speaker event. Tracks that arrive late are a
-     * change of that set.
+     * Runs on every event, and changes only a publication whose `desired` differs from the policy:
+     * every change sends the server an update, so a speaker event sends nothing, while a full
+     * reconnect's new publications (same sids, nothing asked for) are subscribed again whatever
+     * order the SDK reports them in.
      */
-    private fun applyVideoDemands(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
-        val tracks = snapshot.participants.flatMapTo(mutableSetOf()) { p -> p.videoTracks.map { it.sid } }
-        val key = videoDemands to tracks
-        if (key == appliedVideo) return
-        appliedVideo = key
-        val wanted = videoDemands.mapTo(mutableSetOf()) { it.trackSid }
-        for (participant in snapshot.participants) {
-            for (track in participant.videoTracks) {
-                if (track.sid in wanted && !track.desired) track.subscribe()
-            }
+    private fun applySubscriptions(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
+        val publications = snapshot.participants.flatMap { participant ->
+            participant.publications.map { participant.identity to it }
+        }
+        val tracks = publications.map { (identity, publication) ->
+            RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
+        }
+        subscriptions(tracks, videoDemands).forEachIndexed { index, wanted ->
+            val publication = publications[index].second
+            if (publication.desired != wanted) publication.setSubscribed(wanted)
         }
     }
 
@@ -485,6 +477,14 @@ class LiveKitMediaEngine(
      */
     private fun applyAudio() {
         val output = settings.outputVolume.toDouble() / 100.0
+        gateway.setPlayback(
+            RoomGateway.Playback(
+                enabled = !deafened,
+                micVolumes = volumes.mapValues { volume(it.value) * output },
+                shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
+                defaultVolume = output,
+            ),
+        )
         for (participant in gateway.snapshot().participants) {
             val micVolume = volume(volumes[participant.identity]) * output
             val shareVolume = volume(screenShareVolumes[participant.identity]) * output
@@ -502,8 +502,7 @@ class LiveKitMediaEngine(
         gateway.applySettings(settings)
         syncMic()
         applyAudio()
-        appliedVideo = null
-        applyVideoDemands()
+        applySubscriptions()
         if (cameraOn) gateway.setCameraEnabled(true)
     }
 
@@ -557,7 +556,9 @@ class LiveKitMediaEngine(
                 // A muted track is a camera (or share) turned off: its last frame must not show.
                 camera = participant.videoTracks.firstOrNull { it.camera && !it.muted }?.cameraView(),
                 screenShare = participant.videoTracks.firstOrNull { !it.camera && !it.muted }?.cameraView(),
-                screenShareAudio = participant.audioTracks.any { it.screenShareAudio },
+                // Published, watched or not: the share's volume can be set before it is watched.
+                screenShareAudio = participant.audioTracks.any { it.screenShareAudio } ||
+                    participant.publications.any { it.source == TrackSource.ScreenShareAudio },
                 quality = participant.quality,
                 serverMuted = false,
             )
