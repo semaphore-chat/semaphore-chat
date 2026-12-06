@@ -3,12 +3,21 @@ then measure A/V against the publisher's flash/beep, frame and tone continuity a
 recorder's metrics, its CPU and memory, and whether other clients could see it. Prints JSON, with a
 "verdict" against the pass criterion: A/V flat (spread within one frame), joins single-step, no tone
 dips. The flash/beep offset itself is information: the recorder reproduces the sender's reports,
-which is what viewers lip-sync by."""
+which is what viewers lip-sync by.
+
+An H.264 run (pub.mjs) also checks the H.264 rules: keyframes at least every RECORDER_KEYFRAME_SECONDS
+(10 s, plus the time the sender takes to answer), the top-layer gap left out of the file (no chunk at
+the lower layer's size, the gap's frames missing rather than upscaled), and a new chunk at the new
+size after the resize. Joins where the size changes, and the step across the gap, are reported apart
+from the single-step check."""
 import json, os, subprocess, sys
 import numpy as np
 
 OUT = sys.argv[1]
-W = 3440
+PUB = json.load(open(f"{OUT}/pub.json"))
+W, H = PUB.get("w", 3440), PUB.get("h", 1440)
+CODEC = PUB.get("codec", "vp8")
+KEYFRAME_MAX_S = 11.0  # the cadence (10 s) plus the sender's answer
 
 
 def run(*a):
@@ -42,10 +51,10 @@ def start_time(path):
                      "-of", "csv=p=0", path).stdout.strip() or 0)
 
 
-def beeps(path):
+def beeps(path, level=3000):
     x = pcm(path)
     s = start_time(path)
-    loud = np.flatnonzero(np.abs(x) > 3000)
+    loud = np.flatnonzero(np.abs(x) > level)
     on, last = [], -10**9
     for i in loud:
         if i - last > 48000 * 0.5:
@@ -73,8 +82,11 @@ def tone_jumps(path, tone=440.0, block=960):
     return out
 
 
-def box_steps(path):
-    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", path, "-vf", f"scale={W}:1440:flags=neighbor,crop={W}:40:0:580,format=gray",
+def box_steps(path, width_at):
+    """Steps of the moving box between frames, in frames (1 = consecutive), with the pts of the later
+    frame and the time since the earlier one. Frames are scaled to W x H for the search and the box's
+    x mapped back to the frame's own width (width_at(pts)); a step across a width change is None."""
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", path, "-vf", f"scale={W}:{H}:flags=neighbor,crop={W}:40:0:580,format=gray",
                              "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     size = W * 40
     xs = []
@@ -101,9 +113,35 @@ def box_steps(path):
     for i, (a, b) in enumerate(zip(xs, xs[1:])):
         if a is None or b is None:
             continue
-        steps.append((round(((b - a) % 2840) / 12), pts[i + 1]))
+        wa, wb = width_at(pts[i]), width_at(pts[i + 1])
+        step = None
+        if wa == wb:
+            step = round(((b - a) * wb / W % (wb - 600)) / 12)
+        steps.append((step, pts[i + 1], pts[i + 1] - pts[i]))
     return steps
 
+
+def codes(path, bits, block):
+    """Each frame's draw index from the publisher's binary strip (pub.mjs), with its pts."""
+    w = bits * block
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop={w}:{block}:0:0,format=gray",
+                             "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+    ns = []
+    while True:
+        buf = proc.stdout.read(w * block)
+        if len(buf) < w * block:
+            break
+        f = np.frombuffer(buf, np.uint8).reshape(block, w)[block // 4:-block // 4]
+        n = 0
+        for b in range(bits):
+            if f[:, b * block + block // 4:(b + 1) * block - block // 4].mean() > 128:
+                n |= 1 << b
+        ns.append(n)
+    proc.wait()
+    pts = [float(f["pts_time"]) for f in json.loads(run(
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "json",
+        path).stdout)["frames"]]
+    return list(zip(pts, ns))
 
 
 res = {}
@@ -117,7 +155,8 @@ man = []
 for c in chunks:
     man.append({"file": c["file"], "start_s": float(c["startSeconds"]),
                 "duration_s": float(c.get("durationSeconds", "nan")),
-                "w": int(c["width"]), "h": int(c["height"]), "sync": c["sync"], "audio": c["hasAudio"]})
+                "w": int(c["width"]), "h": int(c["height"]), "sync": c["sync"], "audio": c["hasAudio"],
+                "codec": c.get("codec", "vp8"), "audio_codec": c.get("audioCodec"), "sps_hash": c.get("spsHash")})
 rec_root = f"{OUT}/rec"
 for root, _, files in os.walk(rec_root):
     if man and man[0]["file"] in files:
@@ -130,20 +169,37 @@ with open(f"{OUT}/list.ffconcat", "w") as f:
     f.write("ffconcat version 1.0\n")
     for c in man:
         f.write(f"file '{session_dir}/{c['file']}'\nduration {c['duration_s']:.6f}\n")
+joined = f"{OUT}/joined.{'mkv' if CODEC == 'h264' else 'webm'}"
 r = run("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{OUT}/list.ffconcat",
-        "-c", "copy", f"{OUT}/joined.webm")
+        "-c", "copy", joined)
 res["concat_stderr"] = r.stderr.strip()[-500:]
-joined = f"{OUT}/joined.webm"
 res["joined_probe"] = json.loads(run("ffprobe", "-v", "error", "-show_entries",
                                      "stream=codec_name,width,height,channels:format=duration", "-of", "json",
                                      joined).stdout)
 dec = run("ffmpeg", "-v", "error", "-i", joined, "-f", "null", "-")
-res["decode_errors"] = dec.stderr.strip().splitlines()[:10]
+# (the null muxer's own complaint about frames closer than its time base isn't a decode error)
+res["decode_errors"] = [l for l in dec.stderr.strip().splitlines() if "non monotonically increasing dts" not in l][:10]
 joins = [c["start_s"] for c in man[1:]]
 res["joins_s"] = joins
 
 av = []
-v, a = flashes(frames(joined)), beeps(joined)
+# pub.mjs's beep is at 12000; its noise (a 37 s loop) peaks past 3000 in places after two lossy codecs
+a = beeps(joined, 6000 if CODEC == "h264" else 3000)
+if CODEC == "h264":
+    # Video time of each beep's draw index n0 = k * period: frame n0's, or the next frame's (the
+    # sender may drop frames) less its time on the schedule
+    scen = PUB["scenario"]
+    fps, period = scen["FPS"], round(scen["beepEvery"] * scen["FPS"])
+    coded = codes(joined, scen["codeBits"], scen["codeBlock"])
+    v = []
+    for k in range(1, max((n for _, n in coded), default=0) // period + 1):
+        n0 = k * period
+        after = [(n, p) for p, n in coded if n0 <= n <= n0 + 3]
+        if after:
+            n, p = min(after)
+            v.append(p - (n - n0) / fps)
+else:
+    v = flashes(frames(joined))
 for t in v:
     m = min(a, key=lambda x: abs(x - t), default=None)
     if m is not None and abs(m - t) < 2.5:
@@ -153,13 +209,45 @@ if av:
     res["av_summary"] = {"min": min(av), "max": max(av), "spread": round(max(av) - min(av), 1),
                          "max_abs": max(abs(x) for x in av), "n": len(av)}
 
-steps = box_steps(joined)
+
+
+def width_at(t):
+    w = man[0]["w"] if man else W
+    for c in man:
+        if t >= c["start_s"] - 0.001:
+            w = c["w"]
+    return w
+
+
+if CODEC == "h264":
+    # Steps between frames' draw indexes; a frame's time against its draw time (residual) shows a
+    # join or the gap shifting the video in time
+    steps = []
+    for (pa, na), (pb, nb) in zip(coded, coded[1:]):
+        steps.append((nb - na, pb, pb - pa))
+    resid = [p - n / fps for p, n in coded]
+    dres = [(round((rb - ra) * 1000, 1), pb) for (ra, rb, (pb, _)) in zip(resid, resid[1:], coded[1:])]
+    res["residual_jump_ms"] = {
+        "p50_abs": round(float(np.median([abs(d) for d, _ in dres])), 1),
+        "p99_abs": round(float(np.percentile([abs(d) for d, _ in dres], 99)), 1),
+        "at_joins": {str(j): [d for d, t in dres if abs(t - j) <= 0.05] for j in joins},
+    }
+else:
+    steps = box_steps(joined, width_at)
+# Frames missing on purpose (the top-layer gap): a step over a long hole, reported apart
+holes = [(s, round(t, 3), round(dt, 3)) for s, t, dt in steps if dt > 0.25]
+steps = [(s, t) for s, t, dt in steps if dt <= 0.25]
+size_joins = [c["start_s"] for a, c in zip(man, man[1:]) if (a["w"], a["h"]) != (c["w"], c["h"])]
+if CODEC == "h264":
+    size_joins = []  # the draw index doesn't depend on the size
 hist = {}
 for s, _ in steps:
     hist[str(s)] = hist.get(str(s), 0) + 1
 res["frame_steps_hist"] = hist
-res["frame_steps_near_joins"] = {str(j): [s for s, t in steps if abs(t - j) <= 0.2] for j in joins}
+res["frame_steps_near_joins"] = {str(j): [s for s, t in steps if abs(t - j) <= 0.2] for j in joins if j not in size_joins}
 res["frame_steps_not_1"] = [(s, round(t, 3)) for s, t in steps if s != 1][:20]
+res["size_change_joins_s"] = size_joins
+res["video_holes"] = holes
 
 jumps = tone_jumps(joined)
 res["tone"] = {
@@ -217,13 +305,68 @@ res["hidden"] = {
     "observer_sees": sorted({i for s in obs["samples"] for i in s["visible"]}),
 }
 
+# H.264 rules
+h264_ok = True
+if CODEC == "h264":
+    pk = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
+                        "-of", "json", joined).stdout)["packets"]
+    keys = [float(p["pts_time"]) for p in pk if "K" in p.get("flags", "")]
+    vid_pts = [float(p["pts_time"]) for p in pk]
+    end = max(vid_pts) if vid_pts else 0
+    # Keyframe intervals, not counting the holes (no frames there to be keyframes)
+    ivs = []
+    for a, b in zip(keys, keys[1:] + [end]):
+        hole = sum(dt for _, t, dt in holes if a < t <= b)
+        ivs.append(round(b - a - hole, 2))
+    pub_log = open(f"{OUT}/pub.log").read() if os.path.exists(f"{OUT}/pub.log") else ""
+    m = res["metrics"]
+    res["h264"] = {
+        "chunk_codecs": sorted({(c["codec"], c["audio_codec"]) for c in man}),
+        "chunk_sizes": [(c["w"], c["h"]) for c in man],
+        "keyframes": len(keys),
+        "keyframe_interval_max_s": max(ivs, default=None),
+        "keyframe_intervals_s": ivs,
+        "keyframe_requests": {k.split('reason="')[1].rstrip('"}'): v for k, v in m.items()
+                              if k.startswith("recorder_keyframe_requests_total")},
+        "layer_gap_frames": m.get("recorder_layer_gap_frames_total"),
+        "silent_audio_frames": m.get("recorder_silent_audio_frames_total"),
+        "aac_encoder_starts": m.get("recorder_aac_encoder_starts_total"),
+        "aac_encoder_failures": m.get("recorder_aac_encoder_failures_total"),
+        "publisher_scenario": [l.split(" ", 1)[1][:200] for l in pub_log.splitlines()
+                               if " gap " in l or " resized " in l or " published " in l],
+    }
+    scen = PUB.get("scenario", {})
+    want_gap = scen.get("gapAt", 0) > 0
+    want_resize = scen.get("resizeAt", 0) > 0
+    small = [c for c in man if c["w"] < W * 0.9 and abs(c["w"] / c["h"] - W / H) < 0.02]
+    checks = {
+        "all_chunks_h264_aac": all(c["codec"] == "h264" and c["audio_codec"] == "aac" for c in man),
+        "keyframe_cadence": bool(ivs) and max(ivs) <= KEYFRAME_MAX_S,
+        "no_lower_layer_chunk": not small,
+        "gap_left_out": (not want_gap) or (bool(holes) and (m.get("recorder_layer_gap_frames_total") or 0) > 0),
+        "chunk_at_new_size": (not want_resize) or any((c["w"], c["h"]) == (scen["resizeW"], scen["resizeH"]) for c in man),
+        "aac_encoder_ok": (m.get("recorder_aac_encoder_failures_total") or 0) == 0,
+        # The top layer's return lands at its time: no jump in frame time against draw time
+        "gap_in_time": all(abs(d) <= 1000 / fps for d, t in dres if any(abs(t - ht) < 0.001 for _, ht, _ in holes)),
+    }
+    res["h264"]["residual_jump_at_holes_ms"] = [d for d, t in dres if any(abs(t - ht) < 0.001 for _, ht, _ in holes)]
+    res["h264"]["checks"] = checks
+    h264_ok = all(checks.values())
+
 av_ok = bool(av) and res["av_summary"]["spread"] <= 33.4
 joins_ok = all(all(s == 1 for s in ss) for ss in res["frame_steps_near_joins"].values())
+if CODEC == "h264":
+    # The sender drops frames when its encoder falls behind, so a step of 2 at a join can be the
+    # sender's; what the recorder must not do is shift the picture in time there: the frame time
+    # against the draw time jumps at no join by more than a frame
+    joins_ok = all(s >= 1 for ss in res["frame_steps_near_joins"].values() for s in ss) and \
+        all(abs(d) <= 1000 / fps for ds in res["residual_jump_ms"]["at_joins"].values() for d in ds)
 tone_ok = not any(res["tone"]["bad_near_joins"].values())
 hidden_ok = res["hidden"]["samples_server_lists_recorder"] > 0 and res["hidden"]["samples_observer_sees_recorder"] == 0 \
     and not any(i.startswith(rec_id) for i in obs["joined_events"])
 res["verdict"] = {"av_flat": av_ok, "joins_single_step": joins_ok, "no_tone_dips_at_joins": tone_ok,
                   "chunks_contiguous": res["chunks_contiguous"], "decodes_clean": not res["decode_errors"],
-                  "recorder_hidden": hidden_ok,
-                  "pass": av_ok and joins_ok and tone_ok and res["chunks_contiguous"] and not res["decode_errors"] and hidden_ok}
+                  "recorder_hidden": hidden_ok, "h264_rules": h264_ok,
+                  "pass": av_ok and joins_ok and tone_ok and res["chunks_contiguous"] and not res["decode_errors"]
+                  and hidden_ok and h264_ok}
 print(json.dumps(res, indent=1, default=lambda o: o.item()))  # numpy scalars

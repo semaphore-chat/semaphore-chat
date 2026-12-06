@@ -83,9 +83,18 @@ type Event struct {
 	// recorder's: treat it as a discontinuity.
 	EpochSync string
 	Recovered bool
+	// The chunk's codecs ("vp8" with "opus", or "h264" with "aac"), and for
+	// H.264 a hash of its parameter sets: a chunk with another hash needs
+	// another decoder configuration
+	Codec      string
+	AudioCodec string
+	SPSHash    string
 	// ended / failed
 	Reason string
 	Error  string
+	// failed: a machine-readable reason, when there is one
+	// ("unsupported_codec": the share's codec can't be recorded)
+	Code string
 }
 
 func (e Event) values() map[string]any {
@@ -104,10 +113,22 @@ func (e Event) values() map[string]any {
 		v["sync"] = e.Sync
 		v["epochSync"] = e.EpochSync
 		v["recovered"] = strconv.FormatBool(e.Recovered)
+		if e.Codec != "" {
+			v["codec"] = e.Codec
+		}
+		if e.HasAudio && e.AudioCodec != "" {
+			v["audioCodec"] = e.AudioCodec
+		}
+		if e.SPSHash != "" {
+			v["spsHash"] = e.SPSHash
+		}
 	case EventEnded:
 		v["reason"] = e.Reason
 	case EventFailed:
 		v["error"] = e.Error
+		if e.Code != "" {
+			v["code"] = e.Code
+		}
 	}
 	return v
 }
@@ -123,6 +144,9 @@ type OpenChunk struct {
 	HasAudio     bool    `json:"hasAudio"`
 	Sync         string  `json:"sync"`
 	EpochSync    string  `json:"epochSync"`
+	// The video codec ("vp8" when absent: records from before H.264)
+	Codec   string `json:"codec,omitempty"`
+	SPSHash string `json:"spsHash,omitempty"`
 }
 
 // Control talks to Redis for one recorder.

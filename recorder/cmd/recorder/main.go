@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/semaphore-chat/semaphore-chat/recorder/internal/aac"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/control"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/session"
@@ -72,7 +73,16 @@ func loadConfig() (config, error) {
 		OutputPath: env("RECORDER_OUTPUT_PATH", "/recordings"),
 		ReportWait: c.reportWait,
 		TrackWait:  20 * time.Second,
+		FFmpeg:     env("RECORDER_FFMPEG", "/ffmpeg"),
 	}
+	if c.session.H264, err = strconv.ParseBool(env("RECORDER_H264", "false")); err != nil {
+		return c, fmt.Errorf("RECORDER_H264: want true or false")
+	}
+	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "10"), 64)
+	if err != nil || keyEvery < 0 {
+		return c, fmt.Errorf("RECORDER_KEYFRAME_SECONDS: want a number of seconds (0: off)")
+	}
+	c.session.KeyframeEvery = time.Duration(keyEvery * float64(time.Second))
 	if c.session.LiveKitURL == "" || c.session.APIKey == "" || c.session.APISecret == "" {
 		return c, errors.New("LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required")
 	}
@@ -100,6 +110,12 @@ func main() {
 		os.Exit(2)
 	}
 	cfg.session.Log = log
+	// VP8 shares don't need it: say so, but keep running
+	if !cfg.session.H264 {
+		log.Info("H.264 recording is off (RECORDER_H264): H.264 shares fail as unsupported")
+	} else if err := aac.Check(context.Background(), cfg.session.FFmpeg); err != nil {
+		log.Warn("no AAC encoder: H.264 shares will record without audio", "err", err)
+	}
 	rdb := redis.NewClient(cfg.redis)
 	defer func() { _ = rdb.Close() }()
 	ctl := control.New(rdb, cfg.prefix, cfg.id, defaultTimings.leaseTTL)

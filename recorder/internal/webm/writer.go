@@ -1,5 +1,5 @@
 // Package webm writes one recording chunk: VP8 video and Opus audio, as
-// received, in a WebM file. The file is written as <name>.part and renamed
+// received, in a WebM file, or H.264 video and AAC audio in a Matroska file. The file is written as <name>.part and renamed
 // when it closes, so a finished chunk is never seen half-written; a .part
 // left by a crash still reads up to its last cluster (live-mode WebM).
 package webm
@@ -88,15 +88,6 @@ func OpusHead() []byte {
 // Create starts a chunk at path (written to path+PartSuffix) with a VP8
 // track of the given size and, if audio, an Opus track.
 func Create(path string, width, height int, audio bool) (*Writer, error) {
-	// Never overwrite a chunk, finished or not (an error wrapping
-	// os.ErrExist if one is there)
-	if _, err := os.Lstat(path); err == nil {
-		return nil, fmt.Errorf("creating %s: %w", path, os.ErrExist)
-	}
-	f, err := os.OpenFile(path+PartSuffix, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o664)
-	if err != nil {
-		return nil, err
-	}
 	tracks := []webm.TrackEntry{{
 		Name: "video", TrackNumber: videoTrack, TrackUID: videoTrack, CodecID: "V_VP8", TrackType: 1,
 		Video: &webm.Video{PixelWidth: uint64(width), PixelHeight: uint64(height)},
@@ -108,13 +99,48 @@ func Create(path string, width, height int, audio bool) (*Writer, error) {
 			Audio: &webm.Audio{SamplingFrequency: 48000, Channels: 2},
 		})
 	}
+	return create(path, tracks)
+}
+
+// CreateH264 starts a Matroska chunk at path (written to path+PartSuffix)
+// with an H.264 track of the given size (avcC: its decoder configuration;
+// frames are length-prefixed NAL units) and, if audio, an AAC track
+// (asc: its AudioSpecificConfig).
+func CreateH264(path string, width, height int, avcC []byte, audio bool, asc []byte) (*Writer, error) {
+	tracks := []webm.TrackEntry{{
+		Name: "video", TrackNumber: videoTrack, TrackUID: videoTrack, CodecID: "V_MPEG4/ISO/AVC", TrackType: 1,
+		CodecPrivate: avcC,
+		Video:        &webm.Video{PixelWidth: uint64(width), PixelHeight: uint64(height)},
+	}}
+	if audio {
+		tracks = append(tracks, webm.TrackEntry{
+			Name: "audio", TrackNumber: audioTrack, TrackUID: audioTrack, CodecID: "A_AAC", TrackType: 2,
+			CodecPrivate: asc,
+			Audio:        &webm.Audio{SamplingFrequency: 48000, Channels: 2},
+		})
+	}
+	header := *webm.DefaultEBMLHeader // a copy: the default is shared
+	header.DocType = "matroska"
+	return create(path, tracks, mkvcore.WithEBMLHeader(&header))
+}
+
+func create(path string, tracks []webm.TrackEntry, opts ...mkvcore.BlockWriterOption) (*Writer, error) {
+	// Never overwrite a chunk, finished or not (an error wrapping
+	// os.ErrExist if one is there)
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fmt.Errorf("creating %s: %w", path, os.ErrExist)
+	}
+	f, err := os.OpenFile(path+PartSuffix, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o664)
+	if err != nil {
+		return nil, err
+	}
 	sf := &stickyFile{f: f}
-	ws, err := webm.NewSimpleBlockWriter(sf, tracks,
+	ws, err := webm.NewSimpleBlockWriter(sf, tracks, append([]mkvcore.BlockWriterOption{
 		// Frames arrive in order already: no reordering buffer
 		mkvcore.WithBlockInterceptor(nil),
 		// A cluster per video keyframe, and at least every 5 s
 		mkvcore.WithMinMaxClusterDuration(videoTrack, 0, 5000),
-	)
+	}, opts...)...)
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(path + PartSuffix)
@@ -124,13 +150,13 @@ func Create(path string, width, height int, audio bool) (*Writer, error) {
 		return nil, fmt.Errorf("starting %s: %w", path, err)
 	}
 	w := &Writer{path: path, file: sf, video: ws[0]}
-	if audio {
+	if len(tracks) > 1 {
 		w.audio = ws[1]
 	}
 	return w, nil
 }
 
-// WriteVideo writes a VP8 frame at ms from the chunk's start.
+// WriteVideo writes a video frame at ms from the chunk's start.
 func (w *Writer) WriteVideo(key bool, ms int64, data []byte) error {
 	if err := w.file.Err(); err != nil {
 		return err
@@ -139,7 +165,7 @@ func (w *Writer) WriteVideo(key bool, ms int64, data []byte) error {
 	return err
 }
 
-// WriteAudio writes an Opus packet at ms from the chunk's start.
+// WriteAudio writes an audio frame at ms from the chunk's start.
 func (w *Writer) WriteAudio(ms int64, data []byte) error {
 	if w.audio == nil {
 		return nil

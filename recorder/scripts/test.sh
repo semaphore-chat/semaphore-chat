@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs the recorder's checks in Docker (no Go toolchain on the host): gofmt,
-# go vet, golangci-lint and go test with a throwaway Redis (control tests)
-# and ffprobe (WebM writer test), so no test is skipped.
+# go vet, golangci-lint, go test with a throwaway Redis (control tests),
+# ffprobe (writer tests) and the image's minimal ffmpeg (AAC tests), so no
+# test is skipped, a short fuzz run of the H.264 parser (FUZZTIME, 10s; 0
+# skips it), and a build. CI runs this script too.
 #
 #   recorder/scripts/test.sh            # everything
 #   recorder/scripts/test.sh -run Mux   # extra args go to go test
@@ -9,6 +11,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 name="recorder-test-redis-$$"
 lint_version=v2.15.0
+fuzztime="${FUZZTIME:-10s}"
 
 docker build -q --target test -t semaphore-recorder-test "$here" >/dev/null
 # The tests share Redis's network namespace instead of a new network
@@ -28,4 +31,9 @@ docker run --rm --network "container:$name" \
     test -x /cache/gopath/bin/golangci-lint || GOBIN=/cache/gopath/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$lint_version
     /cache/gopath/bin/golangci-lint run ./...
     go test -count=1 $* ./...
+    if [ \"$fuzztime\" != 0 ]; then
+      go test -run '^\$' -fuzz '^FuzzParseSPS\$' -fuzztime $fuzztime ./internal/h264
+      go test -run '^\$' -fuzz '^FuzzParse\$' -fuzztime $fuzztime ./internal/h264
+    fi
+    go build -buildvcs=false -o /dev/null ./cmd/recorder
   "

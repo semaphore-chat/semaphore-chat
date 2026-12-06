@@ -43,49 +43,14 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.recorder != 'false' }}
     runs-on: ubuntu-latest
-    # Go runs in the toolchain image, as in local dev (recorder/scripts/test.sh)
-    container: golang:1.26
-    services:
-      redis:
-        image: redis:7-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      CGO_ENABLED: '0'
-      REDIS_ADDR: redis:6379
-      REQUIRE_REDIS: '1'
-      REQUIRE_FFPROBE: '1'
-      GOLANGCI_LINT_VERSION: v2.15.0
-    defaults:
-      run:
-        working-directory: recorder
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install ffmpeg (ffprobe checks the WebM writer)
-        run: apt-get update -y && apt-get install -y --no-install-recommends ffmpeg
-
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then echo "$unformatted"; echo "gofmt: files above need formatting"; exit 1; fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: golangci-lint
-        run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@"$GOLANGCI_LINT_VERSION"
-          "$(go env GOPATH)/bin/golangci-lint" run ./...
-
-      - name: go test
-        run: go test -count=1 ./...
-
-      - name: go build
-        run: go build -buildvcs=false -o /dev/null ./cmd/recorder
+      # The same script as locally: the test image (Go, ffmpeg/ffprobe, and
+      # the recorder image's minimal ffmpeg that the AAC tests run), Redis,
+      # gofmt, vet, golangci-lint, go test, a short fuzz run and a build
+      - name: Lint, test, fuzz and build
+        run: recorder/scripts/test.sh

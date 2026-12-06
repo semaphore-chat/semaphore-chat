@@ -201,7 +201,11 @@ func (m *manager) finish(spec control.Spec, err error, log *slog.Logger) {
 		reason = "lease lost" // not ours to report or release
 	default:
 		log.Error("recording failed", "err", err)
-		_ = m.ctl.Publish(ctx, control.Event{Type: control.EventFailed, SessionID: id, Error: fmt.Sprint(err)})
+		ev := control.Event{Type: control.EventFailed, SessionID: id, Error: fmt.Sprint(err)}
+		if errors.Is(err, session.ErrUnsupportedCodec) {
+			ev.Code = "unsupported_codec"
+		}
+		_ = m.ctl.Publish(ctx, ev)
 		_ = m.ctl.Release(ctx, id)
 	}
 	metrics.Ended.WithLabelValues(reason).Inc()

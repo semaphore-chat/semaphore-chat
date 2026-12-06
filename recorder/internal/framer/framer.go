@@ -18,11 +18,15 @@ type Frame struct {
 	Data      []byte
 	// Packets lost (given up on) just before this frame
 	Lost uint16
+	// H.264: a fragmented NAL unit in it was cut off by another one (an
+	// SFU layer switch mid-frame), and left out: the frame may mix layers
+	Cut bool
 }
 
 // Framer turns one track's RTP packets into frames.
 type Framer struct {
-	sb *samplebuilder.SampleBuilder
+	sb   *samplebuilder.SampleBuilder
+	h264 *h264Depacketizer // H.264 only
 	// The window (in packets) padding positions are kept for: as far back
 	// as the sample builder waits for a packet
 	window int64
@@ -47,6 +51,57 @@ const (
 func NewVideo(clockRate uint32, maxDelay time.Duration) *Framer {
 	return &Framer{window: videoMaxLatePackets, sb: samplebuilder.New(videoMaxLatePackets, &codecs.VP8Packet{}, clockRate,
 		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
+// NewH264 returns a framer for H.264 (Annex B access units) that waits up to
+// maxDelay (of RTP time) for a missing packet.
+func NewH264(clockRate uint32, maxDelay time.Duration) *Framer {
+	d := &h264Depacketizer{}
+	return &Framer{window: videoMaxLatePackets, h264: d, sb: samplebuilder.New(videoMaxLatePackets, d, clockRate,
+		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
+// h264Depacketizer is pion's H.264 depacketizer with FU-A fragments kept
+// apart: pion appends every FU-A fragment to one buffer until an end
+// fragment, so an unfinished NAL unit (when the SFU switches simulcast
+// layers mid-frame, the old layer's fragments stop and the new layer's
+// start, at the same RTP timestamp, with no packet lost) was glued onto
+// the next one: the new layer's IDR began with the old layer's slice data
+// and decoded to garbage. Here a start fragment, or an unfragmented packet,
+// drops an unfinished NAL unit, a fragment without its start is dropped,
+// and each drop is counted (cuts).
+type h264Depacketizer struct {
+	codecs.H264Packet
+	inFU bool
+	cuts int
+}
+
+const naluTypeFUA = 28
+
+func (d *h264Depacketizer) Unmarshal(payload []byte) ([]byte, error) {
+	if len(payload) >= 2 && payload[0]&0x1f == naluTypeFUA {
+		start, end := payload[1]&0x80 != 0, payload[1]&0x40 != 0
+		switch {
+		case start:
+			if d.inFU {
+				d.cuts++
+			}
+			d.H264Packet = codecs.H264Packet{} // drops the unfinished one
+			d.inFU = !end
+		case !d.inFU:
+			d.cuts++
+			return []byte{}, nil // its start went with another frame or layer
+		case end:
+			d.inFU = false
+		}
+		return d.H264Packet.Unmarshal(payload)
+	}
+	if d.inFU {
+		d.cuts++
+		d.H264Packet = codecs.H264Packet{}
+		d.inFU = false
+	}
+	return d.H264Packet.Unmarshal(payload)
 }
 
 // NewAudio returns a framer for Opus (one packet per frame).
@@ -115,8 +170,22 @@ func (f *Framer) Push(p *rtp.Packet) []Frame {
 	}
 	f.sb.Push(p)
 	var out []Frame
-	for s := f.sb.Pop(); s != nil; s = f.sb.Pop() {
-		out = append(out, Frame{Timestamp: s.PacketTimestamp, Data: s.Data, Lost: s.PrevDroppedPackets})
+	for {
+		cuts := 0
+		if f.h264 != nil {
+			cuts = f.h264.cuts
+		}
+		s := f.sb.Pop() // depacketizes the frame it returns
+		if s == nil {
+			return out
+		}
+		fr := Frame{Timestamp: s.PacketTimestamp, Data: s.Data, Lost: s.PrevDroppedPackets}
+		if f.h264 != nil && f.h264.cuts != cuts {
+			fr.Cut = true
+			if f.h264.inFU { // a frame doesn't end inside a NAL unit
+				f.h264.H264Packet, f.h264.inFU = codecs.H264Packet{}, false
+			}
+		}
+		out = append(out, fr)
 	}
-	return out
 }
