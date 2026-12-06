@@ -159,3 +159,22 @@ fn load_cost() {
         after.saturating_sub(before)
     );
 }
+
+#[test]
+fn only_scripts_a_loaded_dictionary_covers_are_checked() {
+    let s = us(&[]);
+    // Cyrillic and Hangul: no bundled dictionary covers them, so nothing is flagged.
+    assert!(flagged("привет, как дела", &s).is_empty());
+    assert!(flagged("안녕하세요 반갑습니다", &s).is_empty());
+    // A mixed-script word is left alone too; Latin around them is still checked.
+    assert_eq!(flagged("wrod привет wrodпривет fine", &s), ["wrod"]);
+    assert!(is_checkable("naïve"));
+    assert!(!is_checkable("дела"));
+}
+
+#[test]
+fn personal_words_with_a_curly_apostrophe_match_either_form() {
+    let s = us(&["y\u{2019}allz"]);
+    assert!(s.accepts("y'allz"));
+    assert!(s.accepts("y\u{2019}allz"));
+}

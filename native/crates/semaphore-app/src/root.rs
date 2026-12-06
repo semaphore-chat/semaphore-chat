@@ -1137,6 +1137,8 @@ impl AppRoot {
                 self.pane_subscription = None;
                 self.drop_inbox();
                 self.drop_account();
+                // Spelling accepts no account's own words until the next one's are read.
+                spelling::forget_personal_words(cx);
                 // Pictures from other sites wait for the next account's own answer: nothing of
                 // this one's switch carries over.
                 self.media_apply_third_party(false, cx);

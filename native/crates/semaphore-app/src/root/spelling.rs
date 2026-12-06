@@ -6,7 +6,7 @@
 use super::AppRoot;
 use crate::settings::Settings;
 use gpui_kit::{App, Context, Entity, Window};
-use semaphore_core::model::{LoadState, SessionState};
+use semaphore_core::model::{DictionaryView, LoadState, SessionState};
 use semaphore_ui::settings::{LanguageEvent, LanguageSettings, LanguageState};
 use semaphore_ui::spell::{SpellLanguage, Spelling};
 
@@ -33,6 +33,19 @@ pub fn language_state(settings: &Settings) -> LanguageState {
         check_spelling: settings.check_spelling,
         languages: languages(settings),
     }
+}
+
+/// The personal words spelling may accept: the signed-in account's, and only once its dictionary
+/// is loaded. Signed out (`None`), loading or failed: none, so no other account's words carry over.
+pub fn personal_words(view: Option<&DictionaryView>) -> Vec<String> {
+    view.filter(|view| view.state == LoadState::Ready)
+        .map(|view| view.words.clone())
+        .unwrap_or_default()
+}
+
+/// Signed out: the last account's words go.
+pub fn forget_personal_words(cx: &mut App) {
+    Spelling::set_personal_words(personal_words(None), cx);
 }
 
 /// Turns spelling on or off and loads its dictionaries, from the settings file.
@@ -73,28 +86,30 @@ impl AppRoot {
     /// has been sent them, the device's copy goes.
     pub(super) fn refresh_dictionary(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
+            forget_personal_words(cx);
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
+            forget_personal_words(cx);
             return;
         }
         let view = core.dictionary();
-        if view.state == LoadState::Ready {
-            Spelling::set_personal_words(view.words.iter().cloned(), cx);
-            if let Some(key) = self.media_account_key() {
-                let kept = self.settings.get().device_dictionaries.get(&key);
-                if !view.synced && kept != Some(&view.words) {
-                    // A server without the dictionary: this device keeps it for the account.
-                    let words = view.words.clone();
-                    self.update_settings(|settings| {
-                        settings.device_dictionaries.insert(key, words);
-                    });
-                } else if view.synced && !view.device_words_left && kept.is_some() {
-                    // The server has it now and core has sent it what was kept here.
-                    self.update_settings(|settings| {
-                        settings.device_dictionaries.remove(&key);
-                    });
-                }
+        Spelling::set_personal_words(personal_words(Some(&view)), cx);
+        if view.state == LoadState::Ready
+            && let Some(key) = self.media_account_key()
+        {
+            let kept = self.settings.get().device_dictionaries.get(&key);
+            if !view.synced && kept != Some(&view.words) {
+                // A server without the dictionary: this device keeps it for the account.
+                let words = view.words.clone();
+                self.update_settings(|settings| {
+                    settings.device_dictionaries.insert(key, words);
+                });
+            } else if view.synced && !view.device_words_left && kept.is_some() {
+                // The server has it now and core has sent it what was kept here.
+                self.update_settings(|settings| {
+                    settings.device_dictionaries.remove(&key);
+                });
             }
         }
         if let Some(tab) = self.language_tab(cx) {
@@ -154,6 +169,32 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn view(state: LoadState) -> DictionaryView {
+        DictionaryView {
+            state,
+            words: vec!["dropbearz".into()],
+            ..DictionaryView::default()
+        }
+    }
+
+    #[test]
+    fn only_a_loaded_dictionary_of_the_signed_in_account_counts() {
+        assert_eq!(personal_words(Some(&view(LoadState::Ready))), ["dropbearz"]);
+        assert!(personal_words(Some(&view(LoadState::Loading))).is_empty());
+        assert!(personal_words(None).is_empty(), "signed out");
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_forgets_the_last_accounts_words(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            Spelling::configure_now(true, vec![SpellLanguage::EnUs], cx);
+            Spelling::set_personal_words(personal_words(Some(&view(LoadState::Ready))), cx);
+            assert!(Spelling::snapshot(cx).unwrap().accepts("dropbearz"));
+            forget_personal_words(cx);
+            assert!(!Spelling::snapshot(cx).unwrap().accepts("dropbearz"));
+        });
+    }
 
     #[test]
     fn languages_come_from_the_file_first() {

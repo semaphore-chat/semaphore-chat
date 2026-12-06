@@ -143,7 +143,7 @@ impl Composer {
             }),
             // Spelling turned on or off, a language loaded, or the personal words changed.
             cx.observe_global_in::<crate::spell::Spelling>(window, |this, window, cx| {
-                this.schedule_spellcheck(window, cx)
+                this.spelling_changed(window, cx)
             }),
         ];
         let mut this = Self {
@@ -670,11 +670,11 @@ impl Composer {
         let (value, _) = self.seen.clone();
         let (new_text, caret) = insert_mention(&value, open.end, &candidate.insert_text);
         self.picked.push(candidate);
-        self.replace_text_keeping_undo(new_text, caret..caret, window, cx);
+        self.replace_keeping_undo(new_text, caret..caret, window, cx);
     }
 
     /// Replaces the text so that Ctrl+Z still works, unlike `set_value`.
-    pub(super) fn replace_text_keeping_undo(
+    fn replace_keeping_undo(
         &mut self,
         text: String,
         selection: std::ops::Range<usize>,
@@ -684,6 +684,24 @@ impl Composer {
         self.text.update(cx, |field, cx| {
             field.replace_all(text, window, cx);
             field.set_selected_range(selection, cx);
+        });
+        self.focus(window, cx);
+        self.field_changed(window, cx);
+    }
+
+    /// Replaces only `range` (bytes) with `text`, as one undoable edit, and puts the caret after
+    /// it. The rest of the text, and its underlines, stay where they are (they shift with it).
+    pub(super) fn replace_range_keeping_undo(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.to_owned();
+        self.text.update(cx, |field, cx| {
+            field.set_selected_range(range, cx);
+            field.replace(text, window, cx);
         });
         self.focus(window, cx);
         self.field_changed(window, cx);
@@ -752,7 +770,7 @@ impl Composer {
         cx.stop_propagation();
         let field = self.text.read(cx);
         let wrapped = wrap_selection(&field.value(), field.selected_range(), marker);
-        self.replace_text_keeping_undo(wrapped.text, wrapped.selection, window, cx);
+        self.replace_keeping_undo(wrapped.text, wrapped.selection, window, cx);
     }
 
     // ---- Sending. ----

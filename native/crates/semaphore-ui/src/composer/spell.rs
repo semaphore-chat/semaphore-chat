@@ -141,6 +141,16 @@ fn underline(cx: &App) -> HighlightStyle {
     }
 }
 
+/// The word as it goes in the dictionary: a plain apostrophe, and without a possessive `'s` (the
+/// check accepts the possessive of a dictionary word).
+pub(super) fn dictionary_form(word: &str) -> String {
+    let word = crate::spell::normalized(word);
+    match word.strip_suffix("'s") {
+        Some(stem) if crate::spell::is_checkable(stem) => stem.to_owned(),
+        _ => word,
+    }
+}
+
 impl Composer {
     /// Checks the text after [`SPELL_DELAY`], off the UI thread. Called whenever the text or the
     /// caret moves, and when the spelling settings change. With spelling off it clears the marks.
@@ -265,10 +275,8 @@ impl Composer {
         if text.get(target.range.clone()) != Some(target.word.as_str()) {
             return;
         }
-        let mut new_text = text;
-        new_text.replace_range(target.range.clone(), replacement);
-        let caret = target.range.start + replacement.len();
-        self.replace_text_keeping_undo(new_text, caret..caret, window, cx);
+        // Only the word's range: the other marks shift with the edit rather than being redrawn.
+        self.replace_range_keeping_undo(target.range.clone(), replacement, window, cx);
     }
 
     /// "Add to dictionary": the owner adds it to the user's own dictionary; it stops being
@@ -278,7 +286,9 @@ impl Composer {
             return;
         };
         self.spell.ignored.insert(target.word.clone());
-        cx.emit(ComposerEvent::AddToDictionary { word: target.word });
+        cx.emit(ComposerEvent::AddToDictionary {
+            word: dictionary_form(&target.word),
+        });
         self.unmark(&target.range, window, cx);
     }
 
@@ -308,10 +318,19 @@ impl Composer {
         self.focus(window, cx);
     }
 
-    /// A new message (sent, or another conversation): "Ignore in this message" starts over.
+    /// A new message (sent, or another conversation): "Ignore in this message" starts over, and so
+    /// do the suggestions worked out for the last one.
     pub(super) fn reset_spelling(&mut self) {
         self.spell.ignored.clear();
         self.spell.target = None;
+        self.spell.suggestions.clear();
+    }
+
+    /// The spelling settings or the personal words changed: suggestions from the old languages go,
+    /// and the text is checked again.
+    pub(super) fn spelling_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.spell.suggestions.clear();
+        self.schedule_spellcheck(window, cx);
     }
 
     /// The actions the menu's rows dispatch, on the composer's root.

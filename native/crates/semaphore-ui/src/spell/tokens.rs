@@ -2,7 +2,9 @@
 //! and `:shortcodes:` are skipped, found with the same parsers core sends a message with, so what is
 //! skipped here is what the message shows as something other than prose. Of the rest, a word is
 //! checked when it reads as one: letters with at most inner apostrophes, two or more of them, no
-//! digits or underscores, not an acronym in capitals and not camelCase.
+//! digits or underscores, not an acronym in capitals and not camelCase. Only words in the Latin
+//! script are checked, the only one the bundled dictionaries cover: a word in Cyrillic, Greek,
+//! Hangul or any other script is left alone, never flagged.
 
 use semaphore_core::text::{code_regions, find_mentions, link_ranges};
 use std::ops::Range;
@@ -104,10 +106,24 @@ fn trim_apostrophes(word: &str, start: usize) -> Option<Range<usize>> {
     (!trimmed.is_empty()).then(|| start + lead..start + lead + trimmed.len())
 }
 
+/// Whether a letter is in the Latin script: the blocks the bundled dictionaries' words use.
+pub fn is_latin(c: char) -> bool {
+    matches!(c,
+        'A'..='Z' | 'a'..='z'
+        | '\u{00AA}' | '\u{00BA}'
+        | '\u{00C0}'..='\u{00D6}' | '\u{00D8}'..='\u{00F6}' | '\u{00F8}'..='\u{024F}'
+        | '\u{1E00}'..='\u{1EFF}'
+        | '\u{2C60}'..='\u{2C7F}'
+        | '\u{A720}'..='\u{A7FF}'
+        | '\u{AB30}'..='\u{AB6F}'
+        | '\u{FB00}'..='\u{FB06}'
+        | '\u{FF21}'..='\u{FF3A}' | '\u{FF41}'..='\u{FF5A}')
+}
+
 /// Whether a word is one a dictionary can judge.
 pub fn is_checkable(word: &str) -> bool {
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
-    if letters < 2 || !word.chars().all(|c| c.is_alphabetic() || is_apostrophe(c)) {
+    if letters < 2 || !word.chars().all(|c| is_latin(c) || is_apostrophe(c)) {
         return false;
     }
     let upper = word.chars().filter(|c| c.is_uppercase()).count();

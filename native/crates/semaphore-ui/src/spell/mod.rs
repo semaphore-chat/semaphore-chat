@@ -106,10 +106,11 @@ pub struct SpellSnapshot {
 }
 
 impl SpellSnapshot {
+    /// `personal` as typed: apostrophes are made plain here, as words are when checked.
     pub fn new(dictionaries: Vec<Arc<spellbook::Dictionary>>, personal: HashSet<String>) -> Self {
         Self {
             dictionaries,
-            personal: Arc::new(personal),
+            personal: Arc::new(personal.iter().map(|word| normalized(word)).collect()),
         }
     }
 
@@ -184,7 +185,8 @@ pub struct Spelling {
     languages: Vec<SpellLanguage>,
     loaded: HashMap<SpellLanguage, Arc<spellbook::Dictionary>>,
     loading: HashSet<SpellLanguage>,
-    personal: HashSet<String>,
+    /// Normalised (`normalized`), and shared with every snapshot rather than copied per check.
+    personal: Arc<HashSet<String>>,
 }
 
 impl Global for Spelling {}
@@ -241,16 +243,18 @@ impl Spelling {
         Self::configure(enabled, languages, cx);
     }
 
-    /// The user's own words, from their personal dictionary.
+    /// The signed-in user's own words, from their personal dictionary; none while signed out or
+    /// while that account's dictionary isn't loaded, so no other account's words are accepted.
+    /// Apostrophes are made plain, as checked words are.
     pub fn set_personal_words(words: impl IntoIterator<Item = String>, cx: &mut App) {
-        let words: HashSet<String> = words.into_iter().collect();
+        let words: HashSet<String> = words.into_iter().map(|word| normalized(&word)).collect();
         if cx
             .try_global::<Spelling>()
-            .is_some_and(|spelling| spelling.personal == words)
+            .is_some_and(|spelling| *spelling.personal == words)
         {
             return;
         }
-        cx.default_global::<Spelling>().personal = words;
+        cx.default_global::<Spelling>().personal = Arc::new(words);
     }
 
     /// Whether spelling is on.
@@ -270,7 +274,9 @@ impl Spelling {
             .iter()
             .filter_map(|language| spelling.loaded.get(language).cloned())
             .collect();
-        (!dictionaries.is_empty())
-            .then(|| SpellSnapshot::new(dictionaries, spelling.personal.clone()))
+        (!dictionaries.is_empty()).then(|| SpellSnapshot {
+            dictionaries,
+            personal: spelling.personal.clone(),
+        })
     }
 }

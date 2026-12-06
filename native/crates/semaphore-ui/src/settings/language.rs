@@ -107,10 +107,11 @@ impl LanguageSettings {
     }
 
     fn add_typed_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let word = self.new_word.read(cx).value().trim().to_owned();
-        if semaphore_core::commands::dictionary::dictionary_word(&word).is_none() {
+        let Some(word) =
+            semaphore_core::commands::dictionary::dictionary_word(&self.new_word.read(cx).value())
+        else {
             return;
-        }
+        };
         self.new_word
             .update(cx, |field, cx| field.set_value("", window, cx));
         cx.emit(LanguageEvent::AddWord(word));

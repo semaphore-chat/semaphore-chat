@@ -1916,6 +1916,62 @@ fn a_suggestion_replaces_the_word(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_suggestion_leaves_the_other_marks_in_place(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "teh wrod is definately here");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["teh", "wrod", "definately"]);
+    rig.right_click_at(cx, 5).expect("on a marked word");
+    rig.act(cx, super::spell::UseSuggestion0);
+    // At once, before any check: the others kept their marks, moved with the edit.
+    let value = rig.value(cx);
+    assert!(!value.contains("wrod"), "{value}");
+    assert_eq!(rig.marked(cx), ["teh", "definately"]);
+    rig.press(cx, "ctrl-z");
+    assert_eq!(rig.value(cx), "teh wrod is definately here");
+}
+
+#[gpui_kit::test]
+fn a_mark_moves_with_an_edit_before_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "one wrod ");
+    rig.pause(cx);
+    assert_eq!(rig.marked(cx), ["wrod"]);
+    let field = rig.field(cx);
+    cx.update(|cx| field.update(cx, |field, cx| field.set_selected_range(0..0, cx)));
+    rig.typed(cx, "and ");
+    // Before any check: the mark slid along with the text after the edit.
+    assert_eq!(rig.marked(cx), ["wrod"]);
+    let ranges = cx.update(|cx| rig.composer.read(cx).misspelled_ranges(cx));
+    assert_eq!(ranges, vec![8..12]);
+}
+
+#[gpui_kit::test]
+fn words_go_to_the_dictionary_with_a_plain_apostrophe_and_no_possessive(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    spelling_on(cx);
+    rig.typed(cx, "y\u{2019}allz and dropbearz's ");
+    rig.pause(cx);
+    rig.right_click_at(cx, 1).expect("marked");
+    rig.act(cx, super::spell::AddToDictionary);
+    let at = rig.value(cx).find("dropbearz").unwrap() + 2;
+    rig.right_click_at(cx, at).expect("marked");
+    rig.act(cx, super::spell::AddToDictionary);
+    assert_eq!(rig.log.borrow().dictionary, ["y'allz", "dropbearz"]);
+    // Once the owner has them, later messages accept every form.
+    cx.update(|cx| {
+        crate::spell::Spelling::set_personal_words(["y'allz".into(), "dropbearz".into()], cx)
+    });
+    rig.press(cx, "enter");
+    rig.typed(cx, "y\u{2019}allz dropbearz dropbearz's ");
+    rig.pause(cx);
+    assert!(rig.marked(cx).is_empty());
+    cx.update(|cx| crate::spell::Spelling::set_personal_words(Vec::<String>::new(), cx));
+}
+
+#[gpui_kit::test]
 fn add_to_dictionary_and_ignore(cx: &mut TestAppContext) {
     let rig = rig(cx);
     spelling_on(cx);
