@@ -637,9 +637,11 @@ recorder:
   # Recordings one replica takes at most. Each is about 5% of a CPU core and
   # 50-70 MiB at a 3 Mbit/s share.
   maxSessions: 8
-  # Record H.264 shares (RECORDER_H264). Off until the backend reads H.264
-  # chunks: while off, an H.264 share fails as unsupported, as before.
-  h264: false
+  # Record H.264 shares (RECORDER_H264) as well as VP8. Their clips are
+  # stream-copied into MP4 by the backend, with no encode and no replay
+  # worker. Needs a backend that reads H.264 chunks (this chart's); off, an
+  # H.264 share fails as unsupported.
+  h264: true
 
   # The LiveKit URL the recorder connects to. Empty = livekit.url (the
   # public one); an in-cluster URL saves the trip through the ingress.

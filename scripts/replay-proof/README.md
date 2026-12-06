@@ -35,7 +35,16 @@ What it does:
    - joins: every frame-to-frame step of the box within 200 ms of a chunk join is exactly one frame
      (no gap, no repeat). The joins come from the snapshot's ffconcat list;
    - audio at the joins: the tone's phase, measured every 20 ms, doesn't jump or dip within 0.5 s of a
-     join.
+     join;
+   - a download of the last minute (`replay/stream`): H.264 + AAC-LC of about 60 s;
+   - the preview decodes from start to end.
+
+`CODEC=h264 scripts/replay-proof/proof.sh` publishes the share in H.264 instead and starts no replay
+worker: the backend stream-copies the clips. The clip and the download must then have the chunks'
+H.264 profile (whatever the publisher sent, not High), an edit list (`elst`) on both tracks, and the
+preview must be an MP4; the backend log must have a `Copied clip ... no encode` line for the sync
+clip, the async clip and the download, and no encode. The other checks are the same. `LK_PORT`,
+`LK_TCP_PORT` and `RTC_PORTS=<first>-<last>` move LiveKit's ports when they are taken.
 
 The recorder's counters (chunks, keyframe requests, dropped frames, lost packets) and its CPU and
 memory while recording (median and peak of `docker stats`) are appended to `result.txt`.

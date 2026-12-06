@@ -66,6 +66,8 @@ import {
   ClipAbandonedError,
   ReplayPassthroughService,
 } from './replay-passthrough.service';
+import { SNAPSHOT_PREVIEW } from './replay-media';
+import { videoCodecOf } from './replay-recorder.util';
 import {
   ReplayClipEncodeResult,
   ReplayClipFinalizeJobData,
@@ -286,6 +288,8 @@ export class LivekitReplayService
         roomName,
         videoTrackId,
         audioTrackId,
+        videoCodec: participant.tracks.find((t) => t.sid === videoTrackId)
+          ?.mimeType,
       });
     }
 
@@ -1596,6 +1600,7 @@ export class LivekitReplayService
     roomName: string;
     videoTrackId: string;
     audioTrackId?: string;
+    videoCodec?: string;
   }) {
     let session: EgressSession;
     try {
@@ -1681,7 +1686,7 @@ export class LivekitReplayService
     return session;
   }
 
-  /** Passthrough preview: snapshot the buffer into one WebM. */
+  /** Passthrough preview: snapshot the buffer into one WebM or MP4. */
   async createPreviewSnapshot(
     userId: string,
   ): Promise<ReplaySnapshotResponseDto> {
@@ -1701,13 +1706,19 @@ export class LivekitReplayService
     };
   }
 
-  /** Path of one of the caller's snapshots (served with range requests). */
+  /**
+   * Path and content type of one of the caller's snapshots (served with
+   * range requests): WebM for a VP8 recording, MP4 for an H.264 one.
+   */
   async getPreviewSnapshotPath(
     userId: string,
     snapshotId: string,
-  ): Promise<string> {
+  ): Promise<{ path: string; contentType: string }> {
     const snapshot = await this.passthrough.getSnapshot(userId, snapshotId);
-    return snapshot.path;
+    return {
+      path: snapshot.path,
+      contentType: SNAPSHOT_PREVIEW[videoCodecOf(snapshot.codec)].contentType,
+    };
   }
 
   /**
@@ -1737,7 +1748,9 @@ export class LivekitReplayService
     session: EgressSession,
     dto: CaptureReplayDto,
   ): Promise<string> {
-    await this.passthrough.assertWorkerRunning();
+    // Before the snapshot, by the codec the share started in; again after,
+    // by its chunks' (which decide how the clip is made)
+    await this.passthrough.assertCanClip(session.videoCodec);
     const snapshot = dto.snapshotId
       ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
       : await this.passthrough.createSnapshot(userId, session);
@@ -1746,6 +1759,7 @@ export class LivekitReplayService
         'This replay preview belongs to an earlier screen share. Open the preview again.',
       );
     }
+    await this.passthrough.assertCanClip(snapshot.codec);
     const isCustomRange =
       dto.startSeconds !== undefined && dto.endSeconds !== undefined;
     const range = this.passthrough.resolveRange(snapshot, dto);
@@ -1769,15 +1783,28 @@ export class LivekitReplayService
     });
   }
 
-  /** replay/stream for a passthrough session: the last N minutes, encoded by the worker. */
+  /**
+   * replay/stream for a passthrough session: the last N minutes, encoded by
+   * the worker (VP8) or copied here and now (H.264).
+   */
   private async streamPassthroughReplay(
     userId: string,
     session: EgressSession,
     durationMinutes: number,
   ): Promise<string> {
-    await this.passthrough.assertWorkerRunning();
+    await this.passthrough.assertCanClip(session.videoCodec);
     const snapshot = await this.passthrough.createSnapshot(userId, session);
     const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
+    if (videoCodecOf(snapshot.codec) === 'h264') {
+      try {
+        return await this.passthrough.copyClipNow(snapshot, range);
+      } catch (error) {
+        throw new BadRequestException(
+          `Could not make the replay: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+    await this.passthrough.assertCanClip(snapshot.codec);
     const jobId = await this.passthrough.enqueueClip({
       snapshot,
       range,

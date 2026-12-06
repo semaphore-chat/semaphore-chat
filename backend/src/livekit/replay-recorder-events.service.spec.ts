@@ -80,12 +80,37 @@ describe('ReplayRecorderEventsService', () => {
           epochSync: 'sr',
           recovered: false,
           recorder: 'rec-a',
+          codec: 'vp8',
+          audioCodec: 'opus',
+          spsHash: null,
         },
         update: {},
       });
       // a chunk resets the failure count
       expect(redis.del).toHaveBeenCalledWith(
         'replay:recorder-failures:session-1',
+      );
+    });
+
+    it('stores an H.264 chunk with its codecs and parameter-set hash', async () => {
+      const { service, db } = setup();
+      await service.handleEvent(
+        chunkEvent({
+          file: 'c-000004.mkv',
+          codec: 'h264',
+          audioCodec: 'aac',
+          spsHash: '9f3c',
+        }),
+      );
+      expect(db.replayChunk.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            filename: 'c-000004.mkv',
+            codec: 'h264',
+            audioCodec: 'aac',
+            spsHash: '9f3c',
+          }),
+        }),
       );
     });
 

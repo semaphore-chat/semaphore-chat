@@ -811,6 +811,9 @@ model EgressSession {
   // "passthrough" (the replay recorder's chunks as published, no transcode; egressId is then a
   // placeholder, "recorder-<id>"). Fixed when the session starts.
   recording   String    @default("composite")
+  // Passthrough: the codec the share was published in when the session started, "vp8" or
+  // "h264" (anything else counts as "vp8"). The chunks' own codec decides how a clip is made.
+  videoCodec  String    @default("vp8")
   startedAt   DateTime
   endedAt     DateTime?
   createdAt   DateTime  @default(now())
@@ -840,6 +843,9 @@ model ReplayChunk {
   epochSync       String // the clock of the session's epoch; differs from sync after a takeover
   recovered       Boolean       @default(false)
   recorder        String? // the recorder that wrote it
+  codec           String        @default("vp8") // video: "vp8" (.webm) or "h264" (.mkv)
+  audioCodec      String        @default("opus") // "opus" (with vp8) or "aac" (with h264)
+  spsHash         String? // h264: the chunk's parameter sets; equal hashes join into one track
   createdAt       DateTime      @default(now())
 
   @@unique([sessionId, seq])

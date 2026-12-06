@@ -66,6 +66,15 @@ export interface ReplayClipEncodeJobData {
   outputPath: string;
 }
 
+/**
+ * Payload for the `replay-clip` queue (API): an H.264 clip, copied from the
+ * chunks (`copy`, as an encode job's data), then finalized like an encoded one.
+ */
+export interface ReplayClipCopyJobData {
+  copy: ReplayClipEncodeJobData;
+  finalize: ReplayClipFinalizeJobData;
+}
+
 /** Result of a `replay-clip-encode` job. */
 export interface ReplayClipEncodeResult {
   outputPath: string;

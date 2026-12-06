@@ -4,7 +4,10 @@
  * worker (clip encode).
  *
  * The replay recorder (recorder/) writes each share as WebM chunks, VP8 video
- * and Opus audio as the publisher sent them. Its chunks don't overlap: each
+ * and Opus audio as the publisher sent them, or, for an H.264 share,
+ * Matroska chunks of H.264 as sent and AAC-LC (transcoded live from the Opus).
+ * A VP8 clip is encoded by the replay worker; an H.264 clip is the chunks
+ * stream-copied into an MP4 (clipCopyArgs). Its chunks don't overlap: each
  * starts on a keyframe, and its reported duration is the next chunk's start
  * minus its own. So the chunks join with a plain ffconcat list that gives
  * every file its `duration`: no splicing, and audio and video stay together
@@ -19,6 +22,7 @@
  * are off by the sender's clock offset). Segments are played back to back:
  * the gap collapses, and each chunk stays in sync by itself.
  */
+import type { ReplayVideoCodec } from './replay-recorder.util';
 import {
   REPLAY_ENCODERS,
   type EncoderTier,
@@ -29,7 +33,7 @@ import {
 /** One finished chunk, as reported by the recorder. */
 export interface PlanChunk {
   seq: number;
-  /** Absolute path of the .webm */
+  /** Absolute path of the chunk (.webm for VP8, .mkv for H.264) */
   path: string;
   /** Start on the session timeline, in seconds from its epoch */
   startSeconds: number;
@@ -162,14 +166,29 @@ export function concatList(plan: RecordingPlan): string {
 }
 
 /**
- * A copy of a chunk with a silent Opus track (48 kHz stereo, like the
- * recorder's) in place of the audio it doesn't have; the video is copied.
+ * A copy of a chunk with a silent track (48 kHz stereo, like the recorder's:
+ * Opus in WebM for VP8, AAC-LC in Matroska for H.264) in place of the audio
+ * it doesn't have; the video is copied.
  */
 export function silenceArgs(
   input: string,
   durationSeconds: number,
   output: string,
+  codec: ReplayVideoCodec = 'vp8',
 ): string[] {
+  const audio =
+    codec === 'h264'
+      ? [
+          '-c:a',
+          'aac',
+          '-profile:a',
+          'aac_low',
+          '-b:a',
+          '160k',
+          '-f',
+          'matroska',
+        ]
+      : ['-c:a', 'libopus', '-b:a', '32k', '-f', 'webm'];
   return [
     '-v',
     'error',
@@ -188,12 +207,7 @@ export function silenceArgs(
     '1:a:0',
     '-c:v',
     'copy',
-    '-c:a',
-    'libopus',
-    '-b:a',
-    '32k',
-    '-f',
-    'webm',
+    ...audio,
     output,
   ];
 }
@@ -216,11 +230,25 @@ function inputArgs(plan: PlanStreams, concatPath: string, from = 0) {
   ];
 }
 
-/** The preview snapshot: the plan's chunks stream-copied into one WebM. */
+/** The container of the preview snapshot (and its file name) per codec. */
+export const SNAPSHOT_PREVIEW: Record<
+  ReplayVideoCodec,
+  { file: string; format: string; contentType: string }
+> = {
+  vp8: { file: 'preview.webm', format: 'webm', contentType: 'video/webm' },
+  h264: { file: 'preview.mp4', format: 'mp4', contentType: 'video/mp4' },
+};
+
+/**
+ * The preview snapshot: the plan's chunks stream-copied into one WebM (VP8)
+ * or MP4 (H.264; one pass, so the index is at the end: the player reads it
+ * with a range request).
+ */
 export function snapshotArgs(
   plan: PlanStreams,
   concatPath: string,
   outputPath: string,
+  codec: ReplayVideoCodec = 'vp8',
 ): string[] {
   return [
     '-v',
@@ -230,8 +258,56 @@ export function snapshotArgs(
     '-c',
     'copy',
     '-f',
-    'webm',
+    SNAPSHOT_PREVIEW[codec].format,
     outputPath,
+  ];
+}
+
+/**
+ * Whether an H.264 download is split where the parameter sets change (a
+ * resolution change or an encoder restart), one MP4 per run of chunks with
+ * the same `spsHash`.
+ *
+ * TODO: decide once the in-band parameter set change has been tried on
+ * Apple players (QuickTime, Safari, iOS Photos). Every clip is one MP4 until
+ * then: its sample entry carries the first chunk's SPS/PPS, and every
+ * keyframe after a change carries its own in-band, which other players
+ * follow.
+ */
+export const SPLIT_DOWNLOADS_AT_SPS_CHANGE = false;
+
+/**
+ * An H.264 clip without an encode: the plan's chunks stream-copied into an
+ * MP4 from `startSeconds` to `endSeconds` of the plan.
+ *
+ * The input is read from the keyframe at or before the start (the recorder
+ * makes one at least every RECORDER_KEYFRAME_SECONDS); FFmpeg keeps the
+ * packets before the start, marked to be discarded, and writes an edit list
+ * (`elst`) on both tracks, so players start at the asked-for time with audio
+ * and video together. The end is cut at the last packet before it.
+ */
+export function clipCopyArgs(params: {
+  plan: PlanStreams;
+  concatPath: string;
+  startSeconds: number;
+  endSeconds: number;
+  outputPath: string;
+}): string[] {
+  const { plan, concatPath, startSeconds, endSeconds } = params;
+  return [
+    '-v',
+    'error',
+    '-y',
+    ...inputArgs(plan, concatPath, startSeconds),
+    '-c',
+    'copy',
+    '-t',
+    (endSeconds - startSeconds).toFixed(3),
+    '-movflags',
+    '+faststart',
+    '-f',
+    'mp4',
+    params.outputPath,
   ];
 }
 

@@ -488,8 +488,8 @@ export class LivekitController {
   }
 
   /**
-   * Passthrough recording: snapshot the replay buffer into one WebM for the
-   * trim preview (stream copy, no encode). See session-info's `recording`.
+   * Passthrough recording: snapshot the replay buffer into one WebM (VP8)
+   * or MP4 (H.264) for the trim preview (stream copy, no encode). See session-info's `recording`.
    * Each copies the whole buffer: 10 a minute, one at a time per user (429).
    */
   @Post('replay/preview/snapshot')
@@ -504,13 +504,15 @@ export class LivekitController {
   }
 
   /**
-   * A preview snapshot's WebM (VP8/Opus), with range requests
+   * A preview snapshot, with range requests: WebM (VP8/Opus) for a VP8
+   * recording, MP4 (H.264/AAC) for an H.264 one
    */
   @Get('replay/preview/snapshot/:snapshotId')
   @ApiOkResponse({
-    description: 'Preview snapshot (WebM)',
+    description: 'Preview snapshot (WebM or MP4)',
     content: {
       'video/webm': { schema: { type: 'string', format: 'binary' } },
+      'video/mp4': { schema: { type: 'string', format: 'binary' } },
     },
   })
   async getPreviewSnapshot(
@@ -518,11 +520,12 @@ export class LivekitController {
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
-    const snapshotPath = await this.livekitReplayService.getPreviewSnapshotPath(
+    const snapshot = await this.livekitReplayService.getPreviewSnapshotPath(
       req.user.id,
       snapshotId,
     );
-    res.setHeader('Content-Type', 'video/webm');
+    const snapshotPath = snapshot.path;
+    res.setHeader('Content-Type', snapshot.contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', STORED_FILE_CSP);
     res.setHeader('Cache-Control', 'private, max-age=3600'); // immutable while it exists

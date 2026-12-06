@@ -1,6 +1,6 @@
 """Synthetic screen-share publisher for the replay passthrough spike.
 
-Publishes a VP8 simulcast screen share (default 3440x1440@30, libwebrtc encoder, answers PLIs like a
+Publishes a VP8 (or, with CODEC=h264, H.264) simulcast screen share (default 3440x1440@30, libwebrtc encoder, answers PLIs like a
 real client) plus a screen-share audio track. Every FLASH_EVERY seconds the video shows white frames and
 the audio plays a 1 kHz beep, both starting at the same capture instant: the clap/flash test. Under
 the beeps the audio is a continuous TONE_HZ tone (phase from the sample count), so a gap or a repeat
@@ -39,7 +39,8 @@ async def main():
     atrack = rtc.LocalAudioTrack.create_audio_track("screen-audio", asrc)
     bitrate = int(round(7.65 * (W * H * FPS) ** 0.75 / 1e5) * 1e5)  # publish.rs screen_share_bitrate
     vpub = await room.local_participant.publish_track(vtrack, rtc.TrackPublishOptions(
-        source=rtc.TrackSource.SOURCE_SCREENSHARE, video_codec=rtc.VideoCodec.VP8, simulcast=True,
+        source=rtc.TrackSource.SOURCE_SCREENSHARE, simulcast=True,
+        video_codec=rtc.VideoCodec.H264 if os.environ.get("CODEC") == "h264" else rtc.VideoCodec.VP8,
         video_encoding=rtc.VideoEncoding(max_bitrate=bitrate, max_framerate=FPS),
         degradation_preference=rtc.DegradationPreference.BALANCED))  # publish.rs, 30 fps
     apub = await room.local_participant.publish_track(atrack, rtc.TrackPublishOptions(
