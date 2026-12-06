@@ -13,7 +13,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-V=0.12.0
+# A version no CHANGELOG.md section will ever have, so the "change list" path is the one tested.
+V=99.0.0
 REPO=semaphore-chat/semaphore-chat
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -60,7 +61,7 @@ jq -r '.artifacts[].url' "$native/release/latest.json" | grep -qv "/releases/dow
   && fail "an artifact URL isn't under the v tag"
 ok "a v$V tag is accepted and every URL points at it"
 refuses "a v tag of another version" python3 native/scripts/assemble-release.py --version "$V" \
-  --tag v0.12.1 --repo "$REPO" --out "$work/x1" "$packages"/*
+  --tag v99.0.1 --repo "$REPO" --out "$work/x1" "$packages"/*
 python3 native/scripts/assemble-release.py --version "$V" --tag "native-v$V" --repo "$REPO" \
   --out "$work/x2" "$packages"/* >/dev/null
 ok "a native-v tag is still accepted"
@@ -222,9 +223,9 @@ ok "the feed moves 0.1.1 -> $V through staged names, the signature swapped first
 grep -q 'release upload' "$work/gh.log" && fail "a feed already serving $V was uploaded again"
 ok "a re-run when the feed already serves $V changes nothing"
 
-mkfeed 0.13.0; : >"$work/gh.log"; feed
+mkfeed 99.1.0; : >"$work/gh.log"; feed
 grep -q 'release upload' "$work/gh.log" && fail "a newer feed was replaced by an older release"
-ok "a newer feed (0.13.0) is left alone"
+ok "a newer feed (99.1.0) is left alone"
 
 mkfeed 0.1.1
 FAIL_ON=latest.json.new feed && fail "a failed upload was reported as success"
