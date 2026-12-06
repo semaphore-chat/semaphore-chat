@@ -1089,6 +1089,10 @@ async fn diagnostics_read_the_engine() {
     assert_eq!(view.server_host.as_deref(), Some("livekit"));
     assert_eq!(view.media.unwrap().rtt_ms, Some(40));
     assert!(!view.events.is_empty());
+    // They were this call's: leaving drops them, so the next call never shows them as its own.
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.voice_diagnostics().media, None);
 }
 
 #[tokio::test]

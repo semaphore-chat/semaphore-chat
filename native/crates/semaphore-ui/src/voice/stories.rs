@@ -87,6 +87,12 @@ pub(super) fn model(people: Vec<ParticipantView>) -> VoiceStageModel {
         ptt: None,
         always_show_overlays: true,
         watched: WatchSet::new(),
+        stats: Some(super::CallStats {
+            rtt_ms: Some(38),
+            loss_tenths: Some(2),
+            jitter_ms: Some(3),
+            sending: None,
+        }),
     }
 }
 

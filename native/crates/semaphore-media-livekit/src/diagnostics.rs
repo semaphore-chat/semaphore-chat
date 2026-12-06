@@ -8,10 +8,12 @@
 //!   of ours (remote-inbound `fractionLost`).
 //! - Codec: what our audio goes out as, else what audio comes in as, `opus` rather than
 //!   `audio/opus`.
+//! - Jitter: the audio we receive, the worst stream's interarrival jitter.
+//! - Sending: the largest video layer we send (camera or screen), while one is going out.
 //! - Bitrates: transport bytes since the previous call of this, so the first is `None`.
 
 use livekit::webrtc::stats::{IceCandidatePairState, IceCandidateType, RtcStats};
-use semaphore_core::model::MediaDiagnostics;
+use semaphore_core::model::{MediaDiagnostics, SendingVideo};
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -131,6 +133,7 @@ pub(crate) fn summarize(
         .collect();
 
     let (mut received, mut lost) = (0u64, 0i64);
+    let mut jitter: Option<f64> = None;
     let mut inbound_codec = None;
     for stat in subscriber {
         if let RtcStats::InboundRtp(inbound) = stat
@@ -138,6 +141,9 @@ pub(crate) fn summarize(
         {
             received += inbound.received.packets_received;
             lost += inbound.received.packets_lost.max(0);
+            if inbound.received.packets_received > 0 {
+                jitter = Some(jitter.unwrap_or(0.0).max(inbound.received.jitter));
+            }
             inbound_codec =
                 inbound_codec.or_else(|| codec_of(subscriber, &inbound.stream.codec_id));
         }
@@ -152,6 +158,24 @@ pub(crate) fn summarize(
             _ => None,
         })
     };
+    let jitter_ms = jitter.map(|seconds| (seconds * 1000.0).round() as u32);
+    let sending = publisher
+        .iter()
+        .filter_map(|stat| match stat {
+            RtcStats::OutboundRtp(outbound)
+                if outbound.stream.kind == "video"
+                    && outbound.outbound.frame_width > 0
+                    && outbound.outbound.frame_height > 0 =>
+            {
+                Some(SendingVideo {
+                    width: outbound.outbound.frame_width,
+                    height: outbound.outbound.frame_height,
+                    fps: outbound.outbound.frames_per_second.round() as u32,
+                })
+            }
+            _ => None,
+        })
+        .max_by_key(|video| (video.width * video.height, video.fps));
     let outbound_codec = publisher.iter().find_map(|stat| match stat {
         RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "audio" => {
             codec_of(publisher, &outbound.stream.codec_id)
@@ -183,6 +207,8 @@ pub(crate) fn summarize(
             candidate_types: candidate_types.into_iter().map(str::to_owned).collect(),
             rtt_ms: publisher_rtt.or(subscriber_rtt),
             packet_loss_pct,
+            jitter_ms,
+            sending,
             audio_codec: outbound_codec.or(inbound_codec),
             bitrate_in_kbps,
             bitrate_out_kbps,
@@ -277,6 +303,7 @@ mod tests {
         inbound.stream.kind = "audio".into();
         inbound.received.packets_received = 95;
         inbound.received.packets_lost = 5;
+        inbound.received.jitter = 0.0124;
         subscriber.push(RtcStats::InboundRtp(inbound));
         let mut video = InboundRtpStats::default();
         video.stream.kind = "video".into();
@@ -288,6 +315,8 @@ mod tests {
         assert_eq!(first.candidate_types, vec!["host", "relay", "srflx"]);
         assert_eq!(first.rtt_ms, Some(42));
         assert_eq!(first.packet_loss_pct, Some(5.0));
+        assert_eq!(first.jitter_ms, Some(12));
+        assert_eq!(first.sending, None);
         assert_eq!(first.audio_codec.as_deref(), Some("opus"));
         assert_eq!(
             (first.bitrate_in_kbps, first.bitrate_out_kbps),
@@ -324,6 +353,39 @@ mod tests {
         assert_eq!(diagnostics.rtt_ms, Some(30));
         let fresh = connection(IceCandidateType::Host, IceCandidateType::Host, 0, 0.0);
         assert_eq!(summarize(&fresh, &[], None, Instant::now()).0.rtt_ms, None);
+    }
+
+    fn video_out(width: u32, height: u32, fps: f64) -> RtcStats {
+        let mut outbound = OutboundRtpStats::default();
+        outbound.stream.kind = "video".into();
+        outbound.outbound.frame_width = width;
+        outbound.outbound.frame_height = height;
+        outbound.outbound.frames_per_second = fps;
+        RtcStats::OutboundRtp(outbound)
+    }
+
+    #[test]
+    fn sending_is_the_largest_video_layer_going_out() {
+        let publisher = vec![
+            video_out(640, 360, 15.0),
+            video_out(1920, 1080, 29.7),
+            // A paused layer reports no size.
+            video_out(0, 0, 0.0),
+        ];
+        let (diagnostics, _) = summarize(&publisher, &[], None, Instant::now());
+        assert_eq!(
+            diagnostics.sending,
+            Some(SendingVideo {
+                width: 1920,
+                height: 1080,
+                fps: 30
+            })
+        );
+        let paused = vec![video_out(0, 0, 0.0)];
+        assert_eq!(
+            summarize(&paused, &[], None, Instant::now()).0.sending,
+            None
+        );
     }
 
     #[test]

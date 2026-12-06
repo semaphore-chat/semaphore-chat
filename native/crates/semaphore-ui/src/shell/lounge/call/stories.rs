@@ -10,9 +10,12 @@ use super::*;
 use crate::kit::{AppFrame, CallStack, PhonePane, ThreeIslands};
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
-use crate::voice::{NoController, VideoFrames, test_card};
+use crate::voice::{
+    CallStats, NoController, QualityLevel, ShareLook, SoundboardBar, VideoFrames, test_card,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::model::SendingVideo;
 use semaphore_design::lounge::{self as t, SPACE_SM};
 use semaphore_design::{Intensity, Mode};
 use std::rc::Rc;
@@ -27,6 +30,17 @@ struct Scene {
     /// Watched tiles have frames (otherwise they wait for their first).
     frames: bool,
     notice: Option<VoiceNoticeModel>,
+    extras: BarExtras,
+}
+
+/// The call bar's open menus and forced width, for its stories.
+#[derive(Clone, Copy, Default)]
+struct BarExtras {
+    soundboard: bool,
+    soundboard_open: bool,
+    more_open: bool,
+    connection_open: bool,
+    inner_width: Option<f32>,
 }
 
 fn connected() -> CallBarModel {
@@ -41,7 +55,24 @@ fn connected() -> CallBarModel {
         deafened: false,
         talking: None,
         sharing_screen: false,
+        camera: ShareLook::Off,
+        screen: ShareLook::Off,
+        replay_recording: false,
+        quality: QualityLevel::Good,
+        stats: Some(CallStats {
+            rtt_ms: Some(38),
+            loss_tenths: Some(2),
+            jitter_ms: Some(3),
+            sending: None,
+        }),
     }
+}
+
+/// A connected bar with `extras`.
+fn extra(bar: impl FnOnce(&mut CallBarModel), extras: BarExtras) -> Scene {
+    let mut scene = scene(bar);
+    scene.extras = extras;
+    scene
 }
 
 fn scene(bar: impl FnOnce(&mut CallBarModel)) -> Scene {
@@ -54,6 +85,7 @@ fn scene(bar: impl FnOnce(&mut CallBarModel)) -> Scene {
         sharing: false,
         frames: true,
         notice: None,
+        extras: BarExtras::default(),
     }
 }
 
@@ -95,6 +127,7 @@ fn notice(model: VoiceNoticeModel) -> Scene {
         sharing: false,
         frames: false,
         notice: Some(model),
+        extras: BarExtras::default(),
     }
 }
 
@@ -116,7 +149,18 @@ impl Render for Demo {
             .phone_pane(PhonePane::Centre);
         if let Some(bar) = &s.bar {
             let controller = Arc::new(NoController);
-            let mut stack = CallStack::new(CallBar::new(bar.clone(), controller));
+            let x = s.extras;
+            let mut call_bar = CallBar::new(bar.clone(), controller)
+                .soundboard(SoundboardBar {
+                    view: x.soundboard.then(crate::voice::sample_soundboard),
+                    open: x.soundboard_open,
+                })
+                .more_open(x.more_open)
+                .connection_open(x.connection_open);
+            if let Some(width) = x.inner_width {
+                call_bar = call_bar.inner_width(width);
+            }
+            let mut stack = CallStack::new(call_bar);
             if shows_surface(&s.tiles, s.sharing) && bar.phase != CallPhase::Connecting {
                 let nothing: Act = Rc::new(|_, _| {});
                 stack = stack.surface(CallSurface::new(
@@ -226,6 +270,129 @@ pub fn stories() -> Vec<Story> {
             bar.room = "pri".into();
             bar.is_dm = true;
         })),
+        // Row two's Camera and Share, More, and the connection's bars.
+        story!("shell-call-bar-camera-on", || scene(
+            |bar| bar.camera = ShareLook::On
+        )),
+        story!("shell-call-bar-sharing", || scene(|bar| {
+            bar.screen = ShareLook::On;
+            bar.sharing_screen = true;
+        })),
+        story!("shell-call-bar-share-failed", || scene(
+            |bar| bar.screen = ShareLook::Failed
+        )),
+        story!("shell-call-bar-shares-not-allowed", || scene(|bar| {
+            bar.camera = ShareLook::NotAllowed;
+            bar.screen = ShareLook::NotAllowed;
+        })),
+        story!("shell-call-bar-more-open", || extra(
+            |_| {},
+            BarExtras {
+                soundboard: true,
+                more_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-more-open-light", || light(extra(
+            |_| {},
+            BarExtras {
+                soundboard: true,
+                more_open: true,
+                ..BarExtras::default()
+            }
+        ))),
+        story!("shell-call-bar-more-open-replay", || extra(
+            |bar| bar.replay_recording = true,
+            BarExtras {
+                soundboard: true,
+                more_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-more-open-dm", || extra(
+            |bar| {
+                bar.room = "pri".into();
+                bar.is_dm = true;
+            },
+            BarExtras {
+                more_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-soundboard", || extra(
+            |_| {},
+            BarExtras {
+                soundboard: true,
+                soundboard_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-narrow-folded", || extra(
+            |bar| bar.camera = ShareLook::On,
+            BarExtras {
+                more_open: true,
+                inner_width: Some(180.),
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-no-stats-yet", || scene(|bar| {
+            bar.quality = QualityLevel::Unknown;
+            bar.stats = None;
+        })),
+        story!("shell-call-bar-poor", || extra(
+            |bar| {
+                bar.quality = QualityLevel::Poor;
+                bar.stats = Some(CallStats {
+                    rtt_ms: Some(240),
+                    loss_tenths: Some(48),
+                    jitter_ms: Some(31),
+                    sending: None,
+                });
+            },
+            BarExtras {
+                connection_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-bad", || scene(|bar| {
+            bar.quality = QualityLevel::Lost;
+            bar.stats = Some(CallStats {
+                rtt_ms: Some(900),
+                loss_tenths: Some(214),
+                jitter_ms: Some(120),
+                sending: None,
+            });
+        })),
+        story!("shell-call-bar-connection", || extra(
+            |_| {},
+            BarExtras {
+                connection_open: true,
+                ..BarExtras::default()
+            }
+        )),
+        story!("shell-call-bar-connection-light", || light(extra(
+            |_| {},
+            BarExtras {
+                connection_open: true,
+                ..BarExtras::default()
+            }
+        ))),
+        story!("shell-call-bar-connection-sending", || extra(
+            |bar| {
+                bar.camera = ShareLook::On;
+                if let Some(stats) = &mut bar.stats {
+                    stats.sending = Some(SendingVideo {
+                        width: 1920,
+                        height: 1080,
+                        fps: 30,
+                    });
+                }
+            },
+            BarExtras {
+                connection_open: true,
+                ..BarExtras::default()
+            }
+        )),
         // The surface (`CallSurface.stories.tsx`).
         story!("shell-call-surface-screen", || with_tiles(
             vec![screen(true)],

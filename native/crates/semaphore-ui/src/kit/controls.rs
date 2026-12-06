@@ -424,6 +424,7 @@ pub struct IconButton {
     badge: Option<(u32, SharedString)>,
     current: bool,
     danger_when_hot: bool,
+    fill: bool,
 }
 
 impl IconButton {
@@ -447,7 +448,14 @@ impl IconButton {
             badge: None,
             current: false,
             danger_when_hot: false,
+            fill: false,
         }
+    }
+
+    /// As wide as its parent (a row of equal buttons), still its size's height.
+    pub fn fill_width(mut self) -> Self {
+        self.fill = true;
+        self
     }
 
     /// A destructive action among quiet ones (a message's Delete in its toolbar): a ghost button at
@@ -621,7 +629,8 @@ impl RenderOnce for IconButton {
             .selected(self.selected)
             .accessibility_label(label)
             .when_some(self.tab_stop, |button, stop| button.tab_stop(stop))
-            .size(px(self.size.height()));
+            .size(px(self.size.height()))
+            .when(self.fill, |button| button.w_full());
         if let Some(handler) = self.on_click.filter(|_| state.acts()) {
             button = button.on_click(move |event, window, cx| handler(event, window, cx));
         } else if let Some(handler) = self.on_unavailable_press.filter(|_| state.unavailable) {

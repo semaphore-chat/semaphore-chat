@@ -113,6 +113,8 @@ impl State {
             ..VoiceView::default()
         };
         self.media = None;
+        // The engine's numbers were this call's: the next one starts without them.
+        self.w4.diagnostics.media = None;
         if let Some(channel_id) = channel_id {
             self.push_effect(Effect::LeavePresence(channel_id));
         }
@@ -486,6 +488,7 @@ impl Core {
                     }
                     state.voice = VoiceView::default();
                     state.media = None;
+                    state.w4.diagnostics.media = None;
                     state.view_changed(ViewKey::Voice);
                     // A failed join may have left the engine in an earlier call (the join failed
                     // before it connected, or it connected and then failed): nobody may stay in
@@ -569,6 +572,7 @@ impl Core {
             let room = state.voice.room.take();
             state.voice = VoiceView::default();
             state.media = None;
+            state.w4.diagnostics.media = None;
             state.view_changed(ViewKey::Voice);
             (channel_id, room)
         });

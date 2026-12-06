@@ -52,6 +52,8 @@ actions!(semaphore_app, [ToggleVoiceDebug]);
 
 /// How often the debug panel asks for fresh stats while it's open.
 const DEBUG_REFRESH: Duration = Duration::from_secs(1);
+/// How often the bars' numbers (round trip, loss, jitter) are measured while connected.
+const STATS_REFRESH: Duration = Duration::from_secs(2);
 /// A due timer core still thinks early (clock skew) tries again this soon.
 const RETRY_EARLY: Duration = Duration::from_millis(50);
 /// The DM stage's share of the column when none is saved, and the bounds a drag keeps to.
@@ -82,6 +84,17 @@ pub fn init(cx: &mut App) {
 pub(super) fn target_debug_panel(cx: &mut Context<AppRoot>) {
     let root = cx.entity().downgrade();
     cx.set_global(DebugTarget(root));
+}
+
+/// The bars' poll runs while there is a call at all: a rejoin (Connected, Reconnecting,
+/// Connected) keeps the one task rather than ending it on the way.
+pub(super) fn polls_stats(voice: &semaphore_core::model::VoiceView) -> bool {
+    voice.room.is_some() && voice.status != VoiceStatus::Disconnected
+}
+
+/// Whether a tick of the poll asks the engine: only a connected call has numbers.
+fn measures_stats(status: VoiceStatus) -> bool {
+    status == VoiceStatus::Connected
 }
 
 /// This session's call UI. Rebuilt empty on sign-out (`drop_calls`).
@@ -116,6 +129,8 @@ pub(super) struct Calls {
     /// Draws the frame again as the watched pictures' frames come in.
     video_redraw: Option<Task<()>>,
     debug: Option<Task<()>>,
+    /// Asks the engine for its numbers every `STATS_REFRESH` while connected, for the bars.
+    stats_poll: Option<Task<()>>,
     /// The DM stage's drag, while it runs: the column's top and height.
     dm_drag: Rc<Cell<Option<(f32, f32)>>>,
     /// The DM stage's split while dragging, saved on release.
@@ -1031,7 +1046,8 @@ impl AppRoot {
         let tiles = surface_tiles(&model.voice, &self.calls.watched_sids(&model.voice));
         let joining = bar.phase == CallPhase::Connecting;
         let sharing = bar.sharing_screen;
-        let mut stack = CallStack::new(CallBar::new(bar, controller.clone()));
+        let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar());
+        let mut stack = CallStack::new(call_bar);
         if !joining && shows_surface(&tiles, sharing) {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();
@@ -1278,6 +1294,48 @@ impl AppRoot {
             .into_any_element())
     }
 
+    // ---- The bars' numbers. ----
+
+    /// In a call (joining, connected or rejoining): one task measures every `STATS_REFRESH`, and
+    /// asks the engine only while connected. It goes when the call does (leave, end, sign-out),
+    /// so an idle app has no timer; a rejoin keeps it.
+    pub(super) fn keep_stats_polled(&mut self, in_call: bool, cx: &mut Context<Self>) {
+        if !in_call {
+            // Dropping the task cancels it.
+            self.calls.stats_poll = None;
+            return;
+        }
+        if self.calls.stats_poll.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                let core = this.update(cx, |this, _| this.core()).ok().flatten();
+                let Some(core) = core else {
+                    return;
+                };
+                // Joining or rejoining: nothing to measure yet, and the bars show no numbers.
+                if measures_stats(core.voice().status) {
+                    // On the core's runtime, as the panel's; `ViewKey::VoiceDiagnostics`
+                    // redraws the bars when the numbers are in.
+                    let refreshed = this
+                        .update(cx, |this, _| {
+                            this.fire_and_report(Box::pin(async move {
+                                core.refresh_voice_diagnostics().await;
+                                Ok(())
+                            }))
+                        })
+                        .ok();
+                    if let Some(refreshed) = refreshed {
+                        let _ = refreshed.await;
+                    }
+                }
+                cx.background_executor().timer(STATS_REFRESH).await;
+            }
+        });
+        self.calls.stats_poll = Some(task);
+    }
+
     // ---- The debug panel. ----
 
     pub(super) fn toggle_voice_debug(&mut self, cx: &mut Context<Self>) {
@@ -1405,6 +1463,33 @@ mod tests {
             ..target
         };
         assert!(!voice_menu_moderation(&none, now).timed_out);
+    }
+
+    #[test]
+    fn a_rejoin_keeps_the_stats_poll_and_measures_only_while_connected() {
+        let view = |status: VoiceStatus, room: bool| VoiceView {
+            status,
+            room: room.then(channel_room),
+            ..VoiceView::default()
+        };
+        // Connected, then a resume (Reconnecting), then Connected again: one task throughout,
+        // asking the engine only while connected.
+        for (status, measures) in [
+            (VoiceStatus::Connected, true),
+            (VoiceStatus::Reconnecting, false),
+            (VoiceStatus::Connected, true),
+        ] {
+            assert!(
+                polls_stats(&view(status, true)),
+                "{status:?} keeps the poll"
+            );
+            assert_eq!(measures_stats(status), measures, "{status:?}");
+        }
+        assert!(polls_stats(&view(VoiceStatus::Connecting, true)));
+        // Left or ended: the task goes.
+        assert!(!polls_stats(&view(VoiceStatus::Disconnected, false)));
+        assert!(!polls_stats(&view(VoiceStatus::Disconnected, true)));
+        assert!(!polls_stats(&view(VoiceStatus::Connected, false)));
     }
 
     fn channel_room() -> VoiceRoom {

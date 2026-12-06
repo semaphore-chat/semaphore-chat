@@ -53,6 +53,8 @@ pub struct VoiceStageModel {
     /// The streams this session chose to receive (Watch), the stage's and the call surface's alike.
     /// Nothing else is drawn or asked for, as on the web (`autoSubscribe: false`).
     pub watched: WatchSet,
+    /// The engine's latest numbers (round trip, loss, jitter, what we send), for the bars' panel.
+    pub stats: Option<super::connection::CallStats>,
 }
 
 /// Which of someone's streams.
@@ -268,6 +270,8 @@ pub trait VoiceController: Send + Sync {
     fn open_capture(&self) {}
     /// B11: the call bar's room name: show the call view (the room's route).
     fn open_call_view(&self) {}
+    /// The call bar's "Connection details": open the voice debug panel (never closes it).
+    fn open_voice_debug(&self) {}
     /// Watch someone's camera or screen (`on`), or stop: the app keeps the one watch list the call
     /// view and the call surface share, and hands it back in [`VoiceStageModel::watched`].
     fn set_watching(&self, _watch: Watch, _on: bool) {}

@@ -571,6 +571,7 @@ impl AppRoot {
                 .map(|key| ptt_key_label(&key))
                 .unwrap_or_default(),
         });
+        let connected = voice.status == VoiceStatus::Connected;
         VoiceStageModel {
             reconnect_attempt: voice.reconnect_attempt,
             voice,
@@ -581,6 +582,12 @@ impl AppRoot {
             ptt,
             always_show_overlays: false,
             watched: self.watched_streams(),
+            // Only a connected call's numbers are current: rejoining shows none rather than old ones.
+            stats: connected
+                .then(|| core.voice_diagnostics().media)
+                .flatten()
+                .as_ref()
+                .map(semaphore_ui::voice::CallStats::from_media),
         }
     }
 
@@ -735,6 +742,7 @@ impl AppRoot {
             self.call_in_room();
         }
         self.apply_server_mute(model.voice.server_muted);
+        self.keep_stats_polled(calls::polls_stats(&model.voice), cx);
         // The call sending the camera ends the test: the engine let go of the camera when it
         // opened its own, and the tab says why it can't start another.
         let camera_published = matches!(
@@ -1563,6 +1571,11 @@ impl AppRoot {
             }
             VoiceRequest::OpenMore => self.more_open = true,
             VoiceRequest::OpenCallView => self.open_call_view(cx),
+            VoiceRequest::OpenVoiceDebug => {
+                if !self.voice_debug_open() {
+                    self.toggle_voice_debug(cx);
+                }
+            }
             VoiceRequest::Watching { watch, on } => self.set_watching(watch, on, cx),
             VoiceRequest::ScreenShareVolume { identity, percent } => {
                 self.set_screen_share_volume(identity, percent)
