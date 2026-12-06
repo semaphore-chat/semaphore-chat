@@ -109,10 +109,11 @@ class LiveKitMediaEngine(
     private var videoDemands: List<VideoDemand> = emptyList()
 
     /**
-     * What [applyVideoDemands] last acted on: the demands and the video tracks there were. The
-     * SDK sends the server an update for every subscribe, so a speaker event must not repeat it.
+     * What [applySubscriptions] last acted on: what was watched and the publications there were.
+     * The SDK sends the server an update for every subscription change, so a speaker event must
+     * not repeat it.
      */
-    private var appliedVideo: Pair<List<VideoDemand>, Set<String>>? = null
+    private var appliedSubscriptions: Pair<Set<Watch>, Set<String>>? = null
 
     private val volumes = mutableMapOf<String, UInt>()
 
@@ -153,7 +154,7 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedVideo = null
+        appliedSubscriptions = null
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -190,7 +191,7 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedVideo = null
+        appliedSubscriptions = null
         gateway.disconnect()
     }
 
@@ -234,11 +235,11 @@ class LiveKitMediaEngine(
         }
     }
 
-    /** Subscribes the tiles on screen; the rest are left to adaptive stream (see [applyVideoDemands]). */
+    /** Subscribes the streams of the tiles on screen, and unsubscribes the rest (see [applySubscriptions]). */
     override fun setVideoDemands(demands: List<VideoDemand>) {
         launchEngine("the video demands could not be set") {
             videoDemands = demands
-            applyVideoDemands()
+            applySubscriptions()
             publish()
         }
     }
@@ -361,7 +362,11 @@ class LiveKitMediaEngine(
             is RoomGateway.Event.Connected -> link = Link.Connected
             is RoomGateway.Event.Reconnecting ->
                 link = Link.Reconnecting((link as? Link.Reconnecting)?.attempt ?: 1u)
-            is RoomGateway.Event.Reconnected -> link = Link.Connected
+            is RoomGateway.Event.Reconnected -> {
+                link = Link.Connected
+                // The server may have a new session: put every subscription back as the policy says.
+                appliedSubscriptions = null
+            }
             is RoomGateway.Event.Disconnected -> {
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
@@ -390,7 +395,7 @@ class LiveKitMediaEngine(
             else -> {}
         }
         applyAudio()
-        applyVideoDemands()
+        applySubscriptions()
         publish()
     }
 
@@ -456,25 +461,25 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * The room connects with autoSubscribe, so every remote video track is already subscribed.
-     * The demands decide which tiles attach a renderer; adaptive stream pauses every track with
-     * no renderer at the SFU, so it costs no downlink and no decode. Nothing is unsubscribed, as
-     * on the desktop engine: that would be a round trip each way for nothing. The subscribe call
-     * below is only a guard for a demanded track that somehow is not subscribed.
+     * The room connects with auto-subscribe off, and this decides what downloads
+     * ([wantsSubscription]): every mic and soundboard track; a camera, or a screen share and its
+     * audio, only while its tile is on screen ([watchedFrom]). A stream that stops being watched is
+     * unsubscribed.
      *
-     * Runs only when the demands or the set of video tracks changed: every subscribe sends the
-     * server an update, so it must not repeat for a speaker event. Tracks that arrive late are a
-     * change of that set.
+     * Runs only when what is watched or the set of publications changed: every subscription change
+     * sends the server an update, so it must not repeat for a speaker event. Tracks that arrive
+     * late are a change of that set.
      */
-    private fun applyVideoDemands(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
-        val tracks = snapshot.participants.flatMapTo(mutableSetOf()) { p -> p.videoTracks.map { it.sid } }
-        val key = videoDemands to tracks
-        if (key == appliedVideo) return
-        appliedVideo = key
-        val wanted = videoDemands.mapTo(mutableSetOf()) { it.trackSid }
+    private fun applySubscriptions(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
+        val watched = watchedFrom(videoDemands, snapshot.participants)
+        val publications = snapshot.participants.flatMapTo(mutableSetOf()) { p -> p.publications.map { it.sid } }
+        val key = watched to publications
+        if (key == appliedSubscriptions) return
+        appliedSubscriptions = key
         for (participant in snapshot.participants) {
-            for (track in participant.videoTracks) {
-                if (track.sid in wanted && !track.desired) track.subscribe()
+            for (publication in participant.publications) {
+                val wanted = wantsSubscription(participant.identity, publication.source, publication.name, watched)
+                if (publication.desired != wanted) publication.setSubscribed(wanted)
             }
         }
     }
@@ -502,8 +507,8 @@ class LiveKitMediaEngine(
         gateway.applySettings(settings)
         syncMic()
         applyAudio()
-        appliedVideo = null
-        applyVideoDemands()
+        appliedSubscriptions = null
+        applySubscriptions()
         if (cameraOn) gateway.setCameraEnabled(true)
     }
 
@@ -557,7 +562,9 @@ class LiveKitMediaEngine(
                 // A muted track is a camera (or share) turned off: its last frame must not show.
                 camera = participant.videoTracks.firstOrNull { it.camera && !it.muted }?.cameraView(),
                 screenShare = participant.videoTracks.firstOrNull { !it.camera && !it.muted }?.cameraView(),
-                screenShareAudio = participant.audioTracks.any { it.screenShareAudio },
+                // Published, watched or not: the share's volume can be set before it is watched.
+                screenShareAudio = participant.audioTracks.any { it.screenShareAudio } ||
+                    participant.publications.any { it.source == TrackSource.ScreenShareAudio },
                 quality = participant.quality,
                 serverMuted = false,
             )

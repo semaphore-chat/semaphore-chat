@@ -1087,7 +1087,7 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
-    fun undemandedTrackIsNotUnsubscribed() = runTest {
+    fun aTileThatLeavesTheScreenIsUnsubscribed() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
         runCurrent()
@@ -1098,13 +1098,127 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertTrue(bob.desired && sam.desired)
 
-        // Sam's tile scrolls off: adaptive stream pauses it, the engine leaves it subscribed.
+        // Sam's tile scrolls off: Sam's camera is no longer watched.
         engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
         runCurrent()
 
-        assertTrue("the tile that left the screen stays subscribed", sam.desired)
-        assertEquals(1, sam.subscribes)
-        assertEquals(1, bob.subscribes)
+        assertFalse("the tile that left the screen downloads nothing", sam.desired)
+        assertEquals(1, sam.unsubscribes)
+        assertTrue(bob.desired)
+        assertEquals("the tile still on screen is not touched", 1, bob.subscribes)
+        assertEquals(0, bob.unsubscribes)
+    }
+
+    @Test
+    fun joiningSubscribesOnlyMicsAndTheSoundboard() = runTest {
+        val gateway = FakeRoomGateway()
+        gateway.addParticipant("bob")
+        val mic = gateway.publishAudio("bob")
+        val soundboard = gateway.publishAudio("bob", "sb-bob", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME)
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        val share = gateway.publishVideo("bob", "share-bob", camera = false)
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        val other = gateway.publishAudio("bob", "other-bob", TrackSource.Unknown, "music")
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+
+        assertTrue("the mic plays", mic.desired)
+        assertTrue("the soundboard plays", soundboard.desired)
+        assertFalse("a camera waits for Watch", camera.desired)
+        assertFalse("a share waits for Watch", share.desired)
+        assertFalse("share audio waits for its share", shareAudio.desired)
+        assertFalse("an unknown track is not subscribed", other.desired)
+        assertEquals("one subscribe each", listOf(1, 1), listOf(mic.subscribes, soundboard.subscribes))
+    }
+
+    @Test
+    fun aMicPublishedMidCallIsSubscribed() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+
+        val mic = gateway.publishAudio("bob")
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        runCurrent()
+
+        assertTrue(mic.desired)
+        assertFalse(shareAudio.desired)
+    }
+
+    @Test
+    fun watchingAShareSubscribesItsAudioAndStoppingUnsubscribesBoth() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val share = gateway.publishVideo("bob", "share-bob", camera = false)
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        runCurrent()
+        assertTrue("share audio is reported before it is watched",
+            core.reports.last().second.participants.last().screenShareAudio)
+
+        engine.setVideoDemands(listOf(VideoDemand("share-bob", 1080u, 1920u, true)))
+        runCurrent()
+        assertTrue(share.desired && shareAudio.desired)
+        assertFalse("watching a screen does not watch the camera", camera.desired)
+
+        engine.setVideoDemands(emptyList())
+        runCurrent()
+        assertFalse(share.desired)
+        assertFalse(shareAudio.desired)
+    }
+
+    @Test
+    fun subscriptionsComeBackAfterAReconnect() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val mic = gateway.publishAudio("bob")
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+        assertTrue(mic.desired && camera.desired)
+
+        gateway.emit(RoomGateway.Event.Reconnecting)
+        gateway.forgetSubscriptions()
+        gateway.emit(RoomGateway.Event.Reconnected)
+        runCurrent()
+
+        assertTrue("the mic is asked for again", mic.desired)
+        assertTrue("the watched camera is asked for again", camera.desired)
+        assertEquals(2, mic.subscribes)
+    }
+
+    @Test
+    fun subscriptionsComeBackAfterARejoin() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val mic = gateway.publishAudio("bob")
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        val share = gateway.publishVideo("bob", "share-bob", camera = false)
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+
+        gateway.forgetSubscriptions()
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals("rejoined", 2, gateway.connects.size)
+        assertTrue(mic.desired)
+        assertTrue("the camera still on screen", camera.desired)
+        assertFalse("the share nobody watches", share.desired)
     }
 
     @Test

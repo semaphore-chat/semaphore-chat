@@ -100,28 +100,46 @@ class FakeRoomGateway : RoomGateway {
     }
 
     /**
-     * A video publication. [desired] is false until [subscribe], as with auto-subscribe off;
-     * [subscribes] counts the calls, since each one is a message to the server in the SDK.
+     * A remote publication. [desired] is false until subscribed, as with auto-subscribe off;
+     * [subscribes] and [unsubscribes] count the calls, since each one is a message to the server
+     * in the SDK.
      */
-    class FakeVideo(
+    open class FakePublication(
         override val sid: String,
+        override val source: TrackSource,
+        override val name: String = "",
+        desired: Boolean = false,
+    ) : RoomGateway.RemotePublication {
+        final override var desired = desired
+            private set
+        var subscribes = 0
+            private set
+        var unsubscribes = 0
+            private set
+
+        override fun setSubscribed(on: Boolean) {
+            if (on) subscribes++ else unsubscribes++
+            desired = on
+        }
+
+        /** A new server session: nothing is asked for any more. */
+        fun forget() {
+            desired = false
+        }
+    }
+
+    /** A video publication: a [FakePublication] (for a remote one) a tile can draw. */
+    class FakeVideo(
+        sid: String,
         override val camera: Boolean = true,
         override val width: Int = 640,
         override val height: Int = 360,
         desired: Boolean = false,
-    ) : RoomGateway.VideoPublication {
-        override var desired = desired
-            private set
+    ) : FakePublication(sid, if (camera) TrackSource.Camera else TrackSource.ScreenShare, desired = desired),
+        RoomGateway.VideoPublication {
         override var muted = false
-        var subscribes = 0
-            private set
 
         override val subscribed: Boolean get() = desired
-
-        override fun subscribe() {
-            subscribes++
-            desired = true
-        }
 
         override fun surface(): VideoSurface? = null
     }
@@ -131,6 +149,7 @@ class FakeRoomGateway : RoomGateway {
         var quality = ConnectionQuality.UNKNOWN
         val tracks = mutableListOf<FakeTrack>()
         val video = mutableListOf<FakeVideo>()
+        val audio = mutableListOf<FakePublication>()
     }
 
     /** Puts someone in the room, as presence would. Emits nothing: tests choose their events. */
@@ -150,6 +169,23 @@ class FakeRoomGateway : RoomGateway {
         return track
     }
 
+    /**
+     * Publishes an audio track from [identity] (not yet subscribed) and tells the engine about it:
+     * a mic by default, or share audio, or the soundboard by its [name].
+     */
+    fun publishAudio(
+        identity: String,
+        sid: String = "mic-$identity",
+        source: TrackSource = TrackSource.Microphone,
+        name: String = "",
+    ): FakePublication {
+        val participant = participants.getOrPut(identity) { FakeParticipant(identity, identity) }
+        val publication = FakePublication(sid, source, name)
+        participant.audio += publication
+        emit(RoomGateway.Event.AudioPublished(identity, sid))
+        return publication
+    }
+
     /** Publishes a video track from [identity] and tells the engine about it. */
     fun publishVideo(
         identity: String,
@@ -163,6 +199,11 @@ class FakeRoomGateway : RoomGateway {
         participant.video += video
         emit(RoomGateway.Event.VideoPublished(identity, sid))
         return video
+    }
+
+    /** Every remote publication forgets its subscription, as a new room session would. */
+    fun forgetSubscriptions() {
+        participants.values.forEach { p -> (p.audio + p.video).forEach { it.forget() } }
     }
 
     /** Mutes or unmutes [identity]'s video track [sid], and tells the engine as the SDK does. */
@@ -317,6 +358,7 @@ class FakeRoomGateway : RoomGateway {
                 quality = participant.quality,
                 audioTracks = participant.tracks.toList(),
                 videoTracks = participant.video.toList(),
+                publications = participant.audio + participant.video,
             )
         },
         localCamera = localCamera?.takeIf { !it.muted },

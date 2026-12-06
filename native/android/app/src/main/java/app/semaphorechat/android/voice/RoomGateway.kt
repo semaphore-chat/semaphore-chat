@@ -37,6 +37,8 @@ interface RoomGateway {
         data class TrackUnsubscribed(val identity: String, val sid: String) : Event
         /** A remote video track was published (or its subscription arrived): a tile may want it. */
         data class VideoPublished(val identity: String, val sid: String) : Event
+        /** A remote audio track was published: a mic or the soundboard to subscribe, or share audio. */
+        data class AudioPublished(val identity: String, val sid: String) : Event
         data class VideoUnpublished(val identity: String, val sid: String) : Event
         data class ActiveSpeakersChanged(val identities: Set<String>) : Event
         data class ConnectionQualityChanged(val identity: String, val quality: ConnectionQuality) : Event
@@ -66,8 +68,27 @@ interface RoomGateway {
     data class Permissions(val canPublish: Boolean)
 
     /**
-     * One published video track, camera or screen. It exists before it is subscribed: core asks
-     * for a tile's frames through [subscribe], and a tile draws it through [surface] once it is.
+     * One remote publication, audio or video, subscribed or not. The room connects with
+     * auto-subscribe off, and the engine subscribes what [wantsSubscription] says.
+     */
+    interface RemotePublication {
+        val sid: String
+        val source: TrackSource
+
+        /** The publication's name: the soundboard is told apart by it. */
+        val name: String
+
+        /** Whether we have asked for it (the SDK's `isDesired`). */
+        val desired: Boolean
+
+        /** Subscribes or unsubscribes it. Every call sends the server an update: call it on a change. */
+        fun setSubscribed(on: Boolean)
+    }
+
+    /**
+     * One published video track, camera or screen. It exists before it is subscribed: a tile on
+     * screen makes the engine subscribe it (through [RemotePublication]), and the tile draws it
+     * through [surface] once it is.
      */
     interface VideoPublication {
         val sid: String
@@ -86,12 +107,6 @@ interface RoomGateway {
          */
         val muted: Boolean
 
-        /** Whether we have asked for its frames (the SDK's `isDesired`). */
-        val desired: Boolean
-
-        /** Subscribes this track's frames. Every call sends the server an update: call it once. */
-        fun subscribe()
-
         /** A surface for a tile to draw, or null until the track is subscribed. */
         fun surface(): VideoSurface?
     }
@@ -105,6 +120,8 @@ interface RoomGateway {
         val quality: ConnectionQuality,
         val audioTracks: List<AudioTrack>,
         val videoTracks: List<VideoPublication> = emptyList(),
+        /** Every publication of theirs, subscribed or not, for the subscription policy. */
+        val publications: List<RemotePublication> = emptyList(),
     )
 
     /** The call as the room sees it: who is in it, what we may send, who is talking. */

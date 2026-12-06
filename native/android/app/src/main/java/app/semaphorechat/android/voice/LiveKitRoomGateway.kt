@@ -16,6 +16,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
+import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
@@ -124,7 +125,9 @@ class LiveKitRoomGateway(
 
     override suspend fun connect(url: String, token: String) {
         mic.newCall()
-        room.connect(url, token)
+        // Streams are opt-in: nothing downloads until the engine subscribes it (see
+        // [wantsSubscription]), so a camera or a share nobody watches costs nothing.
+        room.connect(url, token, ConnectOptions(autoSubscribe = false))
         // The permission event may have arrived during the connect handshake; read it again.
         val canPublish = room.localParticipant.permissions?.canPublish == true
         permissions.set(RoomGateway.Permissions(canPublish))
@@ -313,6 +316,9 @@ class LiveKitRoomGateway(
                     videoTracks = participant.trackPublications.values
                         .filter { it.kind == Track.Kind.VIDEO }
                         .mapNotNull(::videoPublication),
+                    publications = participant.trackPublications.values
+                        .filterIsInstance<RemoteTrackPublication>()
+                        .map(::remotePublication),
                 )
             },
             // A camera turned off is still published, but muted: it is not our camera any more.
@@ -334,19 +340,30 @@ class LiveKitRoomGateway(
             override val height: Int = publication.dimensions?.height ?: 0
             override val subscribed: Boolean get() = publication.track is VideoTrack
             override val muted: Boolean get() = publication.muted
-            override val desired: Boolean
-                get() = (publication as? RemoteTrackPublication)?.isDesired ?: true
-
-            // Adaptive stream pauses a track whose renderer is detached, so there is no
-            // enable/disable here: it is a no-op under adaptive stream.
-            override fun subscribe() {
-                (publication as? RemoteTrackPublication)?.setSubscribed(true)
-            }
 
             override fun surface(): VideoSurface? =
                 (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { LiveKitVideoSurface(room, it) } }
         }
     }
+
+    /** A remote participant's publication, for the engine's subscription policy. */
+    private fun remotePublication(publication: RemoteTrackPublication): RoomGateway.RemotePublication =
+        object : RoomGateway.RemotePublication {
+            override val sid: String = publication.sid
+            override val source: TrackSource = when (publication.source) {
+                Track.Source.MICROPHONE -> TrackSource.Microphone
+                Track.Source.CAMERA -> TrackSource.Camera
+                Track.Source.SCREEN_SHARE -> TrackSource.ScreenShare
+                Track.Source.SCREEN_SHARE_AUDIO -> TrackSource.ScreenShareAudio
+                else -> TrackSource.Unknown
+            }
+            override val name: String = publication.name
+            override val desired: Boolean get() = publication.isDesired
+
+            override fun setSubscribed(on: Boolean) {
+                publication.setSubscribed(on)
+            }
+        }
 
     private fun onEvent(event: RoomEvent) {
         when (event) {
@@ -404,13 +421,11 @@ class LiveKitRoomGateway(
                 }
             }
             is RoomEvent.TrackPublished -> {
+                val identity = event.participant.identity?.value ?: ""
                 if (event.publication.kind == Track.Kind.VIDEO) {
-                    send(
-                        RoomGateway.Event.VideoPublished(
-                            event.participant.identity?.value ?: "",
-                            event.publication.sid,
-                        ),
-                    )
+                    send(RoomGateway.Event.VideoPublished(identity, event.publication.sid))
+                } else {
+                    send(RoomGateway.Event.AudioPublished(identity, event.publication.sid))
                 }
             }
             is RoomEvent.TrackUnpublished -> {
