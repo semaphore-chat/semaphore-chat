@@ -41,9 +41,12 @@
 #include "rtc_base/synchronization/mutex.h"
 #include "rust/cxx.h"
 
-// Semaphore patch: VP8 is the only software encoder. The app publishes VP8 only, and listing the
-// OpenH264, libaom AV1 and VP9 adapters links their encoders (3.8 MB). Decoders are untouched.
+// Semaphore patch: the software encoders are libvpx VP8 and Cisco's OpenH264 binary, loaded at
+// runtime (src/openh264). The template lists VP8 only: listing libwebrtc's OpenH264, libaom AV1
+// and VP9 adapters links their encoders (3.8 MB), and the OpenH264 compiled into the prebuilt
+// libwebrtc is not Cisco's binary, so it must never be linked. Decoders are untouched.
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
+#include "openh264/openh264_encoder.h"
 
 #ifdef WEBRTC_ANDROID
 #include "livekit/android.h"
@@ -287,9 +290,69 @@ void AddVaapiFactory(
 
 }  // namespace
 
-// Semaphore patch: VP8 only, see the include above.
-using Factory =
+// Semaphore patch: the software backend, see the include above. VP8 from libvpx, and H264 from
+// the runtime OpenH264 while a library is loaded (it lists nothing otherwise).
+using Vp8Factory =
     webrtc::VideoEncoderFactoryTemplate<webrtc::LibvpxVp8EncoderTemplateAdapter>;
+
+class Factory : public webrtc::VideoEncoderFactory {
+ public:
+  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
+    std::vector<webrtc::SdpVideoFormat> formats =
+        Vp8Factory().GetSupportedFormats();
+    for (auto& format : OpenH264EncoderFactory().GetSupportedFormats()) {
+      formats.push_back(std::move(format));
+    }
+    return formats;
+  }
+
+  std::vector<webrtc::SdpVideoFormat> GetImplementations() const override {
+    std::vector<webrtc::SdpVideoFormat> formats =
+        Vp8Factory().GetImplementations();
+    for (auto& format : OpenH264EncoderFactory().GetImplementations()) {
+      formats.push_back(std::move(format));
+    }
+    return formats;
+  }
+
+  CodecSupport QueryCodecSupport(
+      const webrtc::SdpVideoFormat& format,
+      std::optional<std::string> scalability_mode) const override {
+    if (EqualsIgnoreAsciiCase(format.name, "H264")) {
+      const bool loaded = !OpenH264EncoderFactory().GetSupportedFormats().empty();
+      return CodecSupport{
+          .is_supported = loaded && format.IsSameCodec(OpenH264Format()) &&
+                          (!scalability_mode || *scalability_mode == "L1T1")};
+    }
+    return Vp8Factory().QueryCodecSupport(format, scalability_mode);
+  }
+
+  std::unique_ptr<webrtc::VideoEncoder> Create(
+      const webrtc::Environment& env,
+      const webrtc::SdpVideoFormat& format) override {
+    if (EqualsIgnoreAsciiCase(format.name, "H264")) {
+      return OpenH264EncoderFactory().Create(env, format);
+    }
+    return Vp8Factory().Create(env, format);
+  }
+};
+
+// Semaphore patch: the SimulcastEncoderAdapter's per-layer fallback. When a hardware encoder
+// produces H264, each layer's encoder is wrapped so that one failing to start or asking for
+// software (a GPU's session limit, a driver error) carries on with OpenH264 instead of failing
+// the track.
+class SoftwareH264FallbackFactory : public webrtc::VideoEncoderFactory {
+ public:
+  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
+    return OpenH264EncoderFactory().GetSupportedFormats();
+  }
+
+  std::unique_ptr<webrtc::VideoEncoder> Create(
+      const webrtc::Environment& env,
+      const webrtc::SdpVideoFormat& format) override {
+    return OpenH264EncoderFactory().Create(env, StripBackendParameter(format));
+  }
+};
 
 rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
   rust::Vec<VideoEncoderBackend> backends;
@@ -379,9 +442,14 @@ VideoEncoderFactory::InternalFactory::GetSupportedFormats() const {
     if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
       continue;
     }
-    auto supported_formats = backend_factory.factory->GetSupportedFormats();
-    formats.insert(formats.end(), supported_formats.begin(),
-                   supported_formats.end());
+    // Semaphore patch: skip exact duplicates. With OpenH264 loaded, the
+    // software backend and a hardware one (VideoToolbox, NVENC) can list the
+    // same H264 format, and each entry would get its own payload type.
+    for (auto& format : backend_factory.factory->GetSupportedFormats()) {
+      if (std::find(formats.begin(), formats.end(), format) == formats.end()) {
+        formats.push_back(std::move(format));
+      }
+    }
   }
 
   // Pre-encoded publishing forwards access units the application already
@@ -663,6 +731,34 @@ VideoEncoderFactory::InternalFactory::Create(
 
 VideoEncoderFactory::VideoEncoderFactory() {
   internal_factory_ = std::make_unique<InternalFactory>();
+  software_fallback_factory_ = std::make_unique<SoftwareH264FallbackFactory>();
+}
+
+// Semaphore patch: whether Create() picks a hardware backend for this H264
+// format, the case the per-layer software fallback is for.
+bool VideoEncoderFactory::InternalFactory::UsesHardwareEncoder(
+    const webrtc::SdpVideoFormat& format) const {
+  if (!EqualsIgnoreAsciiCase(format.name, "H264")) {
+    return false;
+  }
+  auto requested_backend = BackendFromFormat(format);
+  if (requested_backend == VideoEncoderBackend::Software ||
+      requested_backend == VideoEncoderBackend::PreEncoded) {
+    return false;
+  }
+  auto stripped_format = StripBackendParameter(format);
+  for (const auto& backend_factory : factories_) {
+    if (!IsAutomaticFallbackBackend(backend_factory.backend)) {
+      continue;
+    }
+    for (const auto& supported_format :
+         backend_factory.factory->GetSupportedFormats()) {
+      if (supported_format.IsSameCodec(stripped_format)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
@@ -817,8 +913,16 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
     const webrtc::SdpVideoFormat& format) {
   std::unique_ptr<webrtc::VideoEncoder> encoder;
   if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
+    // Semaphore patch: a software fallback per layer when hardware encodes it.
+    webrtc::VideoEncoderFactory* fallback =
+        internal_factory_->UsesHardwareEncoder(format)
+            ? software_fallback_factory_.get()
+            : nullptr;
+    if (fallback && fallback->GetSupportedFormats().empty()) {
+      fallback = nullptr;
+    }
     encoder = std::make_unique<webrtc::SimulcastEncoderAdapter>(
-        env, internal_factory_.get(), nullptr, format);
+        env, internal_factory_.get(), fallback, format);
   }
 
   if (encoder && BackendFromFormat(format) != VideoEncoderBackend::PreEncoded) {

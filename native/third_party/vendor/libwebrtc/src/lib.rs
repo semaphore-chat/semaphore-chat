@@ -75,6 +75,10 @@ pub mod native {
         apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
     };
 
+    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
+    /// (Semaphore patch.)
+    pub use crate::imp::{openh264, video_encoder_probe};
+
     /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub use crate::imp::camera_capturer;

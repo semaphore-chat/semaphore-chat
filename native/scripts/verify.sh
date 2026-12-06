@@ -37,7 +37,17 @@ step() { # <name> <command...>
 step "vendored crates match series" "$NATIVE_DIR/third_party/vendor.sh" --check
 step "contract matches PIN" "$NATIVE_DIR/scripts/pin-contract.sh" --check
 step "cargo build --workspace" "$IN_IMAGE" cargo build --locked --workspace
-step "cargo test --workspace" "$IN_IMAGE" cargo test --locked --workspace
+# Cisco's OpenH264 for the encoder smoke test (crates/semaphore-media-livekit/tests/openh264_smoke.rs),
+# downloaded here on the host and checked against its pinned hashes; REQUIRED makes the test fail
+# rather than skip without it.
+openh264_args=""
+if openh264_lib="$("$NATIVE_DIR/scripts/fetch-openh264.sh" linux-x86_64)"; then
+  openh264_args="-e SEMAPHORE_OPENH264_PATH=$openh264_lib"
+else
+  echo "verify: couldn't fetch OpenH264, so the encoder smoke test will fail" >&2
+fi
+step "cargo test --workspace" env NATIVE_DOCKER_ARGS="$NATIVE_DOCKER_ARGS $openh264_args -e SEMAPHORE_OPENH264_REQUIRED=1" \
+  "$IN_IMAGE" cargo test --locked --workspace
 # The player without AAC: the shipped default has it (docs/player.md), the refusal paths need both.
 step "player without AAC" "$IN_IMAGE" cargo test --locked -p semaphore-player --no-default-features
 step "cargo fmt --check" "$IN_IMAGE" cargo fmt --all --check
@@ -62,6 +72,8 @@ step "capture probe: Xvfb screen and PipeWire camera" "$NATIVE_DIR/scripts/captu
 step "desktop: hide/show on X11 and Wayland, tray and notifier on private buses" "$NATIVE_DIR/scripts/desktop-probe.sh"
 step "T10 harness: screenshot on lavapipe" "$IN_IMAGE" scripts/shot.sh shell-connected 800 480 results/phase0/shots
 step "cargo build --release -p semaphore-app" "$IN_IMAGE" nice -n 10 cargo build --locked --release -p semaphore-app
+step "release binary has no static OpenH264" "$IN_IMAGE" scripts/check-no-static-openh264.sh \
+  /cache/target/release/semaphore-app /cache/target
 step "release binary joins a real LiveKit room" "$NATIVE_DIR/scripts/media-probe.sh"
 step "emit result JSON" "$IN_IMAGE" python3 scripts/emit-result.py \
   /cache/target/release/semaphore-app results/phase0/native-shell.json

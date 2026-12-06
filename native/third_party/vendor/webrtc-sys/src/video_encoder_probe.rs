@@ -1,0 +1,62 @@
+// Semaphore patch: encodes synthetic frames through the same encoder factory
+// the peer connections use, and returns every encoded frame. Tests check the
+// bitstream with it (profile, frame types, keyframes on request) without a
+// peer connection or a network.
+
+#[cxx::bridge(namespace = "livekit_ffi")]
+pub mod ffi {
+    /// One simulcast layer. Layers go low to high, like RTP encodings.
+    #[derive(Debug, Clone)]
+    pub struct EncoderProbeLayer {
+        pub width: u32,
+        pub height: u32,
+        pub max_bitrate_bps: u32,
+        pub max_framerate: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct EncoderProbeConfig {
+        /// "H264" or "VP8".
+        pub codec: String,
+        pub backend: VideoEncoderBackend,
+        /// Screen-share content mode rather than camera.
+        pub screenshare: bool,
+        pub layers: Vec<EncoderProbeLayer>,
+        pub frames: u32,
+        /// Frame indices at which every layer is asked for a keyframe, as a
+        /// PLI does. Frame 0 always asks.
+        pub keyframe_requests: Vec<u32>,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct EncoderProbeFrame {
+        /// The input frame it encodes.
+        pub frame_index: u32,
+        pub simulcast_index: u32,
+        pub width: u32,
+        pub height: u32,
+        pub keyframe: bool,
+        /// Annex B (start codes) for H264.
+        pub data: Vec<u8>,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct EncoderProbeResult {
+        /// The encoder's implementation name, as WebRTC stats report it.
+        pub implementation: String,
+        /// In output order.
+        pub frames: Vec<EncoderProbeFrame>,
+    }
+
+    extern "C++" {
+        include!("livekit/webrtc.h");
+
+        type VideoEncoderBackend = crate::webrtc::ffi::VideoEncoderBackend;
+    }
+
+    unsafe extern "C++" {
+        include!("livekit/video_encoder_probe.h");
+
+        fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
+    }
+}

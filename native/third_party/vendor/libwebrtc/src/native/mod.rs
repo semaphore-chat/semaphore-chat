@@ -29,6 +29,8 @@ pub mod frame_cryptor;
 pub mod ice_candidate;
 pub mod media_stream;
 pub mod media_stream_track;
+// Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe.
+pub mod openh264;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;
@@ -37,6 +39,7 @@ pub mod rtp_receiver;
 pub mod rtp_sender;
 pub mod rtp_transceiver;
 pub mod session_description;
+pub mod video_encoder_probe;
 pub mod video_frame;
 pub mod video_source;
 pub mod video_stream;

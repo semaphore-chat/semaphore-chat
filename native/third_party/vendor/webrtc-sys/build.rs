@@ -56,6 +56,9 @@ fn main() {
         "src/apm.rs",
         "src/audio_mixer.rs",
         "src/packet_trailer.rs",
+        // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
+        "src/openh264.rs",
+        "src/video_encoder_probe.rs",
     ];
 
     if is_desktop {
@@ -104,6 +107,11 @@ fn main() {
         "src/av1_bitstream.cpp",
         "src/packet_trailer.cpp",
         "src/packet_trailer_av1.cpp",
+        // Semaphore patch: see the bridges above.
+        "src/openh264.cpp",
+        "src/openh264/openh264_library.cpp",
+        "src/openh264/openh264_encoder.cpp",
+        "src/video_encoder_probe.cpp",
     ]);
 
     if is_desktop {
@@ -398,6 +406,11 @@ fn main() {
     }
 
     for entry in glob::glob("./src/**/*.mm").unwrap() {
+        println!("cargo:rerun-if-changed={}", entry.unwrap().display());
+    }
+
+    // Semaphore patch: src/openh264 keeps its headers next to its sources.
+    for entry in glob::glob("./src/**/*.h").unwrap() {
         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
     }
 

@@ -223,6 +223,22 @@ jobs:
             echo "::error title=Windows build tail::$(tail -n 40 build.log | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | tail -c 3500)"
           fi
           exit "$rc"
+      # Only Cisco's own OpenH264 binary, loaded at runtime, may encode H.264: the copy compiled into
+      # the prebuilt libwebrtc must never be linked (crates/semaphore-media-livekit/src/openh264.rs).
+      - name: No static OpenH264 in the exe
+        shell: bash
+        run: scripts/check-no-static-openh264.sh target/release/semaphore-app.exe target
+      # The runtime-loaded OpenH264 through the encoder factory, LoadLibrary path included: Cisco's
+      # pinned DLL, checked against both pinned hashes.
+      - name: OpenH264 encoder smoke test
+        shell: bash
+        run: |
+          set -o pipefail
+          export SEMAPHORE_OPENH264_PATH="$(scripts/fetch-openh264.sh windows-x86_64)"
+          export SEMAPHORE_OPENH264_REQUIRED=1
+          cargo test --locked --release -p semaphore-media-livekit --test openh264_smoke 2>&1 | tee oh264.log
+          grep -q 'test result: ok. 1 passed' oh264.log \
+            || { echo "::error title=OpenH264 smoke::the smoke test did not pass"; exit 1; }
       # Runs the D3D11 video surface on whatever the hosted runner has. At best that's WARP, which is
       # software rendering: a pass proves the code, not a GPU. No device is reported, never passed.
       - name: Video surface smoke test (software rendering at best)

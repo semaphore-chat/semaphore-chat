@@ -51,6 +51,9 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
 
     std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
 
+    // Semaphore patch: see video_encoder_factory.cpp.
+    bool UsesHardwareEncoder(const webrtc::SdpVideoFormat& format) const;
+
    private:
     std::vector<VideoEncoderBackendFactory> factories_;
   };
@@ -77,5 +80,7 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
 
  private:
   std::unique_ptr<InternalFactory> internal_factory_;
+  // Semaphore patch: OpenH264 behind hardware H264 encoders, per layer.
+  std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
 };
 }  // namespace livekit_ffi
