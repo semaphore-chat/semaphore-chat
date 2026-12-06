@@ -163,17 +163,24 @@ wait core label "Screen 1"
 click share-cancel
 expect core voice screen off
 
-# Elsewhere in the app, the call bar (B11) stays in the frame's call slot, with demo-peer's camera
-# offered above it: nothing is received until Watch.
+# Elsewhere in the app, the call bar (B11) stays in the frame's call slot. demo-peer's camera,
+# watched in the call view, plays on in the floating call card; the surface has nothing else to
+# offer, so it is gone.
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core element call-bar
 wait core element call-bar-leave
-wait core surface shown
-# Watched in the call view, so watched here too (one list, as the web's): stop it, then Watch.
 wait core watching 1
-click call-stop-watching
+wait core element call-card
+wait core surface hidden
+wait core surface-frames within 30
+# The card's Stop watching (on hover): the card goes, and the surface offers the camera, nothing
+# received until Watch.
+hover call-card
+click call-card-stop
 wait core watching 0
+wait core no-element call-card
+wait core surface shown
 expect core voice connected
 tick 100
 snap 05-live-bar-elsewhere
@@ -182,24 +189,32 @@ click call-watch-0
 wait core watching 1
 wait core element voice-camera
 wait core surface hidden
+wait core no-element call-card
 wait core spotlit camera demo-peer
-# Back elsewhere, the watched picture; a click on it returns to the call view, spotlit.
+# Back elsewhere, the card plays it, at the bottom right.
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
-wait core surface shown
-wait core element call-stop-watching
+wait core element call-card
 wait core surface-frames within 30
 tick 100
 snap 05b-live-watching
-click call-surface-open
+# Dragged up and left (from its centre at the bottom right of 1280 x 800), it snaps to the top
+# left corner, and the corner is saved.
+drag 1104 598 300 200
+expect settings /call_card/corner "top-left"
+# Its Open returns to the call view, spotlit.
+hover call-card
+click call-card-open
 wait core element voice-camera
-wait core surface hidden
+wait core no-element call-card
 wait core spotlit camera demo-peer
 # Its X stops it; the room's name opens the call view.
 click channel-$ID(cc-general)
-wait core surface shown
-click call-stop-watching
+wait core element call-card
+hover call-card
+click call-card-stop
 wait core watching 0
+wait core no-element call-card
 click call-bar-open
 wait core element voice-camera
 wait core surface hidden

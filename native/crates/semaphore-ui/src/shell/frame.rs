@@ -977,6 +977,8 @@ impl Render for Shell {
         if let Some(bar) = self.voice_bar.clone().and_then(|slot| slot(window, cx)) {
             islands = islands.call_bar(bar);
         }
+        // After the call slot, which reads the same call.
+        let call_card = self.call_card.clone().and_then(|slot| slot(window, cx));
 
         let mut frame = AppFrame::new(islands);
         for banner in self.banners(update_banner) {
@@ -990,6 +992,7 @@ impl Render for Shell {
             .relative()
             .track_focus(&self.focus)
             .child(frame)
+            .children(call_card)
             .children(drawer)
             .children(sheet)
             .children(sign_out_dialog)

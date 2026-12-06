@@ -11,9 +11,14 @@
 //! - **The call slot.** Away from the call view, the call bar, with the call surface above it while
 //!   someone shares or has a camera on (or you share). Nothing is received until Watch: the
 //!   watched streams are this session's (`Calls::watched`, by person and kind, so a rejoin keeps
-//!   them), shared with the call view's Watch tiles, and the surface asks core for exactly those. Out of a call, the voice notice: a failed join (set here) or `VoiceView::ended`.
+//!   them), shared with the call view's Watch tiles, and the surface asks core for exactly those.
+//! - **The floating call card** (`card`): away from the call view while watching, one watched
+//!   stream plays in a card over the window, which asks for it at the card's size; the surface
+//!   then keeps only its rows. Out of a call, the voice notice: a failed join (set here) or `VoiceView::ended`.
 //! - **What's kept:** the DM stage's split, in the settings; volumes per user (`Settings::user_volumes`, and `screen_share_volumes` for the
 //!   audio of their screen shares), applied on every join.
+
+mod card;
 
 use super::AppRoot;
 use super::prejoin::was_left;
@@ -30,7 +35,8 @@ use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar,
-    VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface, surface_tiles,
+    VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface,
+    shows_surface_beside_card, surface_tiles,
 };
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
@@ -113,6 +119,21 @@ pub(super) struct Calls {
     watched: WatchSet,
     /// The watched streams core last got: only those are received (`Core::set_watched_streams`).
     watched_sent: Option<WatchSet>,
+    /// When each stream was last watched (by `watch_seq`): the floating card plays the latest.
+    watched_at: std::collections::BTreeMap<Watch, u64>,
+    watch_seq: u64,
+    /// The floating call card, once it has shown.
+    card: Option<(
+        Entity<semaphore_ui::shell::lounge::call::CallCard>,
+        Subscription,
+    )>,
+    /// A share's volume before the card's Mute set it to 0, by identity: Unmute gives it back.
+    muted_from: std::collections::HashMap<String, u32>,
+    /// The call slot's top, in window coordinates, as last laid out: the card's bottom-left
+    /// corner stays above it.
+    slot_top: Rc<Cell<Option<f32>>>,
+    /// The card was drawn last time: its coming and going is announced.
+    card_shown: bool,
     /// The room the watches belong to.
     room: Option<VoiceRoom>,
     /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
@@ -200,6 +221,8 @@ impl Calls {
     /// Watch: this stream is shown, and the frame redraws as its frames come in from here.
     fn watch(&mut self, watch: Watch, generation: u64) {
         self.watch_generation = generation;
+        self.watch_seq += 1;
+        self.watched_at.insert(watch.clone(), self.watch_seq);
         self.watched.insert(watch);
     }
 
@@ -272,6 +295,8 @@ impl Calls {
         if voice.room.is_none() || voice.room != self.room {
             self.room = voice.room.clone();
             self.watched.clear();
+            self.watched_at.clear();
+            self.muted_from.clear();
             self.published = None;
             self.surface_demands.borrow_mut().forget();
         }
@@ -1082,9 +1107,16 @@ impl AppRoot {
         let tiles = surface_tiles(&model.voice, &self.calls.watched_sids(&model.voice));
         let joining = bar.phase == CallPhase::Connecting;
         let sharing = bar.sharing_screen;
+        // The floating card plays a watched stream: the surface keeps only its rows.
+        let card = self.card_watch(&model, stage_shown, window, cx).is_some();
+        let shows = if card {
+            shows_surface_beside_card(&tiles, sharing)
+        } else {
+            shows_surface(&tiles, sharing)
+        };
         let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar());
-        let mut stack = CallStack::new(call_bar);
-        if !joining && shows_surface(&tiles, sharing) {
+        let mut stack = CallStack::new(call_bar).measure_top(self.calls.slot_top.clone());
+        if !joining && shows {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();
             // A row's Watch and the picture's Open both lead to the call view, with it alone.
@@ -1098,40 +1130,48 @@ impl AppRoot {
             let (open, share) = (controller.clone(), controller.clone());
             let last = self.calls.surface_demands.clone();
             let demands = controller.clone();
-            stack = stack.surface(CallSurface::new(
-                tiles,
-                sharing,
-                self.frames.clone(),
-                SurfaceActions {
-                    watch: open_on(root.clone()),
-                    open_stream: open_on(root),
-                    stop_watching: Rc::new(move |sid, _, cx| {
-                        stop_root
-                            .update(cx, |root, cx| {
-                                let voice = root.core().map(|core| core.voice());
-                                if let Some(watch) =
-                                    voice.and_then(|voice| Watch::of_track(&voice, sid))
-                                {
-                                    root.set_watching(watch, false, cx);
-                                }
-                            })
-                            .ok();
-                    }),
-                    stop_sharing: Rc::new(move |_, _| share.toggle_screen_share()),
-                    open_call_view: Rc::new(move |_, _| open.open_call_view()),
-                    open_watched: Rc::new(move |_, cx| {
-                        all_root
-                            .update(cx, |root, cx| root.open_watched_streams(cx))
-                            .ok();
-                    }),
-                    demands: Rc::new(move |list: Vec<TileDemand>| {
-                        let changed = last.borrow_mut().painted(list);
-                        if let Some(list) = changed {
-                            demands.set_video_demands(list);
-                        }
-                    }),
-                },
-            ));
+            stack = stack.surface(
+                CallSurface::new(
+                    tiles,
+                    sharing,
+                    self.frames.clone(),
+                    SurfaceActions {
+                        watch: open_on(root.clone()),
+                        open_stream: open_on(root),
+                        stop_watching: Rc::new(move |sid, _, cx| {
+                            stop_root
+                                .update(cx, |root, cx| {
+                                    let voice = root.core().map(|core| core.voice());
+                                    if let Some(watch) =
+                                        voice.and_then(|voice| Watch::of_track(&voice, sid))
+                                    {
+                                        root.set_watching(watch, false, cx);
+                                    }
+                                })
+                                .ok();
+                        }),
+                        stop_sharing: Rc::new(move |_, _| share.toggle_screen_share()),
+                        open_call_view: Rc::new(move |_, _| open.open_call_view()),
+                        open_watched: Rc::new(move |_, cx| {
+                            all_root
+                                .update(cx, |root, cx| root.open_watched_streams(cx))
+                                .ok();
+                        }),
+                        // With the card up, the card asks (it draws the only picture away from
+                        // the stage).
+                        demands: Rc::new(move |list: Vec<TileDemand>| {
+                            if card {
+                                return;
+                            }
+                            let changed = last.borrow_mut().painted(list);
+                            if let Some(list) = changed {
+                                demands.set_video_demands(list);
+                            }
+                        }),
+                    },
+                )
+                .beside_card(card),
+            );
             // The stage asks again for its own when it next shows.
             if let Some(stage) = &self.stage {
                 stage.update(cx, |stage, _| stage.forget_demands());

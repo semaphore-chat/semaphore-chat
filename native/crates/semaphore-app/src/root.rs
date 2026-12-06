@@ -1361,6 +1361,7 @@ impl AppRoot {
         // the column before the bar, and the bar can't read the shell while the shell is drawing.
         let showing: Rc<std::cell::Cell<bool>> = Rc::default();
         let shown = showing.clone();
+        let card_showing = showing.clone();
         let content = Rc::new(
             move |props: &ContentProps, window: &mut Window, cx: &mut App| {
                 // A phone showing the left pane, or the shell's community home: no conversation is
@@ -1386,6 +1387,7 @@ impl AppRoot {
         });
         let root_update_banner = self.update_banner_slot();
         let bar_root = cx.entity().downgrade();
+        let card_root = cx.entity().downgrade();
         let instance_label = self
             .server
             .as_ref()
@@ -1400,6 +1402,12 @@ impl AppRoot {
                 let stage_shown = showing.get();
                 root.update(cx, |root, cx| root.call_slot(stage_shown, window, cx))
             });
+            // The floating call card, over the frame, while watching a stream away from the stage.
+            let card: semaphore_ui::shell::CallCardSlot = Rc::new(move |window, cx| {
+                let root = card_root.upgrade()?;
+                let stage_shown = card_showing.get();
+                root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
+            });
             Shell::new(
                 Rc::new(CoreSource(core.clone())),
                 Route::Home,
@@ -1410,6 +1418,7 @@ impl AppRoot {
             )
             .with_instance_label(instance_label)
             .with_voice_bar(bar)
+            .with_call_card(card)
             .with_route_sidebar(route_sidebar)
             .with_route_aside(route_aside)
             .with_update_banner(root_update_banner)

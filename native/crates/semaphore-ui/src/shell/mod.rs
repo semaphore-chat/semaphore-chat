@@ -53,6 +53,9 @@ pub type ContentSlot = Rc<dyn Fn(&ContentProps, &mut Window, &mut App) -> AnyEle
 /// Draws the frame's call slot (B11): the call bar with the call surface above it while there is a
 /// call, the voice notice after one, or nothing.
 pub type VoiceBarSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<crate::kit::CallSlot>>;
+/// Draws the floating call card (over the frame, under the shell's drawers and dialogs) while
+/// there is one.
+pub type CallCardSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 /// Draws the update card in the frame's banner row, when there's an update to talk about.
 pub type UpdateBannerSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 
@@ -210,6 +213,7 @@ pub struct Shell {
     pub(crate) focus_content: Cell<bool>,
     pub(crate) content: ContentSlot,
     pub(crate) voice_bar: Option<VoiceBarSlot>,
+    pub(crate) call_card: Option<CallCardSlot>,
     /// The update card, in the frame's banner row (W13).
     pub(crate) update_banner: Option<UpdateBannerSlot>,
     /// The account menu over your own card (the web's `AccountMenu`).
@@ -271,6 +275,7 @@ impl Shell {
             focus_content: Cell::new(true),
             content,
             voice_bar: None,
+            call_card: None,
             update_banner: None,
             account_menu_open: false,
             sign_out_request: None,
@@ -288,6 +293,11 @@ impl Shell {
 
     pub fn with_voice_bar(mut self, slot: VoiceBarSlot) -> Self {
         self.voice_bar = Some(slot);
+        self
+    }
+
+    pub fn with_call_card(mut self, slot: CallCardSlot) -> Self {
+        self.call_card = Some(slot);
         self
     }
 

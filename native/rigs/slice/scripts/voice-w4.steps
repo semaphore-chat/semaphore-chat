@@ -56,17 +56,20 @@ wait core element dm-call-in-call
 tick 100
 snap 01-live-dm-call
 
-# Elsewhere, the call bar in the frame's call slot, and her camera offered above it (B11): Watch
-# opens the call with it alone, and the X on its picture stops it.
+# Elsewhere, the call bar in the frame's call slot (B11), and her camera, watched in the call, in
+# the floating call card. Its Stop watching leaves her camera offered in the surface; Watch opens
+# the call with it alone.
 click community-$ID(c-couch)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core element call-bar
-wait core surface shown
-# Watched in the call view, so watched here too: stop it, then Watch from the surface.
 wait core watching 1
-click call-stop-watching
+wait core element call-card
+wait core surface hidden
+hover call-card
+click call-card-stop
 wait core watching 0
+wait core surface shown
 tick 100
 snap 02-live-surface
 # Watch opens the DM's call with her camera alone (Spotlight).
@@ -74,18 +77,20 @@ click call-watch-0
 wait core watching 1
 wait core route dm/$ID(dm-priya)
 wait core surface hidden
+wait core no-element call-card
 wait core spotlit camera $ID(u-priya)
-# Elsewhere again, her picture; its X stops it.
+# Elsewhere again, her picture in the card; its X stops it.
 click community-$ID(c-couch)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
-wait core surface shown
-wait core element call-stop-watching
+wait core element call-card
 wait core surface-frames within 30
 tick 100
 snap 02b-live-watching
-click call-stop-watching
+hover call-card
+click call-card-stop
 wait core watching 0
+wait core no-element call-card
 
 # Leaving from the bar: the inhibitor goes, the disconnected cue plays.
 click call-bar-leave
