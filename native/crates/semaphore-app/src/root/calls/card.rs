@@ -461,4 +461,24 @@ mod tests {
         assert!(calls.watched_at.is_empty());
         assert!(calls.muted_from.is_empty());
     }
+
+    /// The card's stream is in the list core receives, and its Stop watching takes it out (so
+    /// the video and the share's audio are no longer received).
+    #[test]
+    fn the_cards_stream_is_in_the_list_core_gets_and_stop_takes_it_out() {
+        use semaphore_core::model::{WatchKind, WatchedStream};
+        let mut calls = Calls::default();
+        calls.watch(scr("aiko"), 0);
+        let sent = calls.watched_to_send().expect("sent");
+        assert_eq!(
+            sent,
+            [WatchedStream {
+                identity: "aiko".into(),
+                kind: WatchKind::Screen,
+            }]
+        );
+        calls.unwatch(&scr("aiko"));
+        assert_eq!(calls.watched_to_send(), Some(vec![]), "Stop watching");
+        assert!(calls.watched_list().is_empty(), "nothing left for the card");
+    }
 }
