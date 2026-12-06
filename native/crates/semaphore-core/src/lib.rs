@@ -19,6 +19,7 @@ mod pkce;
 pub mod platform;
 pub mod player;
 pub mod realtime;
+pub mod reception;
 pub mod redact;
 pub mod resync;
 pub mod retry;

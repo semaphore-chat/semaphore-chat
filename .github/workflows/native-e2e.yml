@@ -54,6 +54,12 @@ jobs:
           restore-keys: native-cargo-desktop-
       - name: Run the default suite
         run: scripts/in-image.sh scripts/slice-e2e.sh
+      # The media engine against a real LiveKit server (lk-stack.sh on semaphore-test): camera and
+      # screen share, and which streams are received only while watched. Without LK_URL these
+      # tests skip, so this is the only CI run that exercises them.
+      - name: Media engine against a real LiveKit (video)
+        if: ${{ !cancelled() }}
+        run: crates/semaphore-media-livekit/proof/test-video.sh
       # The rig's own log, the steps, the fake server's log and the shots: what a failing run
       # needs, including the first of the two runs' images.
       - uses: actions/upload-artifact@v7

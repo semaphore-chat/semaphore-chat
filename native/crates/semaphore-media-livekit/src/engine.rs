@@ -58,9 +58,10 @@ use semaphore_core::CoreError;
 pub use semaphore_core::model::ConnectionQuality as ConnectionQualityView;
 use semaphore_core::model::{
     LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView, ScreenShareRequest, ShareTracks,
-    UserView, VideoTrackView, ViewKey, VoiceStatus, VoiceView,
+    UserView, VideoTrackView, ViewKey, VoiceStatus, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, ScreenShareStarted};
+use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
@@ -328,6 +329,8 @@ struct Wanted {
     input_device: Option<String>,
     output_device: Option<String>,
     demands: HashMap<String, VideoDemand>,
+    /// The streams the user watches: only those are received, besides mics and the soundboard.
+    watched: Vec<WatchedStream>,
     preset: MicPreset,
     /// A camera's unique id from `cameras()`, or `None` for the first one.
     camera_device: Option<String>,
@@ -406,6 +409,10 @@ struct Inner {
     video_sink: RwLock<Option<Arc<dyn VideoSink>>>,
     /// What we last told the SFU per track, so a layer isn't re-requested on every UI frame.
     applied_quality: Mutex<HashMap<String, VideoQuality>>,
+    /// Held for the whole of `apply_reception`, from reading `wanted` to the last subscribe: the
+    /// UI thread (a watch, a tile) and the room's task both run it, and a run that read an older
+    /// watch list must not apply it after a newer one.
+    reception: Mutex<()>,
     /// Our own ring, worked out on the mic's thread from the level it already has (as the web does
     /// on its own mic): the server's speaker updates come late, and only for audio it heard loud.
     /// Read only with a voice-activity threshold or in push to talk (`ring_follows_server`).
@@ -577,6 +584,7 @@ impl LiveKitEngine {
                 video_pumps: Mutex::default(),
                 video_sink: RwLock::new(None),
                 applied_quality: Mutex::default(),
+                reception: Mutex::default(),
                 local_speaking: Arc::new(AtomicBool::new(false)),
                 local_speaking_changed: Arc::new(tokio::sync::Notify::new()),
                 ring_config: Arc::new(AtomicU32::new(0)),
@@ -954,7 +962,24 @@ impl LiveKitEngine {
             .into_iter()
             .map(|demand| (demand.track_sid.clone(), demand))
             .collect();
-        self.inner.apply_video_demands();
+        self.inner.apply_reception(false);
+    }
+
+    /// The streams the user watches. Stopping a watch stops receiving the stream (and a screen's
+    /// audio with it).
+    pub fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        let _enter = self.inner.runtime.enter_started();
+        lock(&self.inner.wanted).watched = watched;
+        self.inner.apply_reception(false);
+    }
+
+    /// The remote tracks this engine receives now, by sid: audio playing into the mix and video
+    /// being decoded. For tests.
+    pub fn receiving(&self) -> Vec<String> {
+        let mut sids: Vec<String> = lock(&self.inner.audio_tasks).keys().cloned().collect();
+        sids.extend(lock(&self.inner.video_pumps).keys().cloned());
+        sids.sort();
+        sids
     }
 
     pub fn video_stats(&self) -> Vec<TrackVideoStats> {
@@ -1039,6 +1064,10 @@ impl MediaEngine for LiveKitEngine {
         LiveKitEngine::set_video_demands(self, demands);
     }
 
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        LiveKitEngine::set_watched_streams(self, watched);
+    }
+
     fn connectivity_changed(&self, available: bool) {
         LiveKitEngine::connectivity_changed(self, available);
     }
@@ -1116,8 +1145,9 @@ impl MediaEngine for LiveKitEngine {
 
 fn room_options() -> RoomOptions {
     let mut options = RoomOptions::default();
-    // We subscribe by hand: mics always, video only once a tile on screen asks for it. Otherwise
-    // every camera in the room would decode at its top layer from the moment we join.
+    // We subscribe by hand (`apply_reception`): mics and the soundboard always; a camera, a screen
+    // and the screen's audio only once watched, as the web's `autoSubscribe: false`. Streams are
+    // opt-in: joining doesn't download every share in the room.
     options.auto_subscribe = false;
     // Layers nobody asks for aren't encoded, which matters to whoever is on the other end of this.
     options.dynacast = true;
@@ -1371,6 +1401,9 @@ impl Inner {
     /// Ends `call`: whatever it reports on its way out is stamped with its number, never with the
     /// number of a call that took its place.
     async fn leave_call(self: Arc<Self>, call: u64) {
+        // Watches are by person: one from this call must not receive their stream in the next
+        // (a move from room to room joins without a leave in between).
+        lock(&self.wanted).watched.clear();
         let Some(session) = self.session.lock().await.take() else {
             return;
         };
@@ -1456,8 +1489,7 @@ impl Inner {
                 }
             }
         }
-        self.subscribe_to_everything_audible(room);
-        self.apply_video_demands();
+        self.apply_reception(true);
         Ok(())
     }
 
@@ -1648,12 +1680,7 @@ impl Inner {
                 return RoomEnd::Lost;
             };
             match event {
-                RoomEvent::TrackPublished { publication, .. } => {
-                    if publication.kind() == TrackKind::Audio {
-                        publication.set_subscribed(true);
-                    }
-                    self.apply_video_demands();
-                }
+                RoomEvent::TrackPublished { .. } => self.apply_reception(false),
                 RoomEvent::TrackSubscribed {
                     track,
                     publication,
@@ -1666,6 +1693,8 @@ impl Inner {
                             participant,
                             audio_source_of(publication.source()),
                         );
+                        // One we stopped wanting while it was on its way goes again.
+                        self.apply_reception(false);
                     }
                     RemoteTrack::Video(track) => {
                         let sid = publication.sid().to_string();
@@ -1690,7 +1719,7 @@ impl Inner {
                         }
                         // A layer asked for before the track existed may have been forgotten.
                         lock(&self.applied_quality).remove(&sid);
-                        self.apply_video_demands();
+                        self.apply_reception(false);
                     }
                 },
                 RoomEvent::TrackUnsubscribed { publication, .. } => {
@@ -1725,8 +1754,7 @@ impl Inner {
                     // The SDK's full reconnect doesn't tell the new server session about tracks we
                     // subscribed to by hand, and every layer choice went with the old one.
                     lock(&self.applied_quality).clear();
-                    self.subscribe_to_everything_audible(room);
-                    self.apply_video_demands();
+                    self.apply_reception(true);
                 }
                 RoomEvent::Disconnected { reason } => {
                     log::info!("room disconnected: {reason:?}");
@@ -1739,16 +1767,6 @@ impl Inner {
                 _ => {}
             }
             self.publish_snapshot();
-        }
-    }
-
-    fn subscribe_to_everything_audible(&self, room: &Room) {
-        for participant in room.remote_participants().values() {
-            for publication in participant.track_publications().values() {
-                if publication.kind() == TrackKind::Audio {
-                    publication.set_subscribed(true);
-                }
-            }
         }
     }
 
@@ -1903,56 +1921,102 @@ impl Inner {
         });
     }
 
-    fn apply_video_demands(&self) {
+    /// Subscribes, pauses and unsubscribes by `semaphore_core::reception`: every mic and the
+    /// soundboard; a camera, a screen and the screen's audio only while watched, video flowing only
+    /// while a tile shows it. `resubscribe`: a new room or a full reconnect, after which the server
+    /// knows nothing of what we subscribed to by hand, so everything wanted is asked for again.
+    fn apply_reception(&self, resubscribe: bool) {
+        let _one_at_a_time = lock(&self.reception);
         let Some(room) = self.current_room() else {
             return;
         };
-        let demands = lock(&self.wanted).demands.clone();
+        let (demands, watched) = {
+            let wanted = lock(&self.wanted);
+            (wanted.demands.clone(), wanted.watched.clone())
+        };
+        let publications: Vec<(String, RemoteTrackPublication)> = room
+            .remote_participants()
+            .values()
+            .flat_map(|participant| {
+                let identity = participant.identity().to_string();
+                participant
+                    .track_publications()
+                    .into_values()
+                    .map(move |publication| (identity.clone(), publication))
+            })
+            .collect();
+        let tracks: Vec<RemoteTrackInfo> = publications
+            .iter()
+            .map(|(identity, publication)| RemoteTrackInfo {
+                identity: identity.clone(),
+                track_sid: publication.sid().to_string(),
+                name: publication.name(),
+                source: remote_source(publication.source()),
+                video: publication.kind() == TrackKind::Video,
+            })
+            .collect();
+        let shown: Vec<VideoDemand> = demands.values().cloned().collect();
+        let answers = reception(&tracks, &watched, &shown);
+        let mut stop = Vec::new();
         let mut applied = lock(&self.applied_quality);
-        for participant in room.remote_participants().values() {
-            for (sid, publication) in participant.track_publications() {
-                if publication.kind() != TrackKind::Video {
-                    continue;
-                }
-                let sid = sid.to_string();
-                match demands.get(&sid) {
-                    Some(demand) => {
-                        if !publication.is_desired() {
-                            publication.set_subscribed(true);
-                        }
-                        if publication.is_subscribed() && !publication.is_enabled() {
-                            publication.set_enabled(true);
-                            // SDK: re-enabling sends the track's full dimensions, which resets the
-                            // SFU to the top layer, so the choice below must go out again after it.
-                            applied.remove(&sid);
-                        }
-                        if !publication.simulcasted() {
-                            continue;
-                        }
-                        let TrackDimension(width, height) = publication.dimension();
-                        let quality = layer_for(
-                            width,
-                            height,
-                            demand.width_px,
-                            demand.height_px,
-                            demand.focused,
-                        );
-                        if applied.get(&sid) != Some(&quality) {
-                            publication.set_video_quality(quality);
-                            applied.insert(sid, quality);
-                        }
+        for ((_, publication), answer) in publications.iter().zip(answers) {
+            let sid = publication.sid().to_string();
+            let video = publication.kind() == TrackKind::Video;
+            match answer {
+                Reception::Receive => {
+                    if resubscribe || !publication.is_desired() {
+                        publication.set_subscribed(true);
                     }
-                    None => {
-                        // Pause rather than unsubscribe. Tiles flap as a strip scrolls, and resuming
-                        // is one signal message, against a renegotiation for a new subscription.
-                        if publication.is_subscribed() && publication.is_enabled() {
-                            publication.set_enabled(false);
-                        } else if publication.is_desired() && !publication.is_subscribed() {
-                            publication.set_subscribed(false);
-                        }
+                    let Some(demand) = demands.get(&sid).filter(|_| video) else {
+                        continue;
+                    };
+                    if publication.is_subscribed() && !publication.is_enabled() {
+                        publication.set_enabled(true);
+                        // SDK: re-enabling sends the track's full dimensions, which resets the
+                        // SFU to the top layer, so the choice below must go out again after it.
                         applied.remove(&sid);
                     }
+                    if !publication.simulcasted() {
+                        continue;
+                    }
+                    let TrackDimension(width, height) = publication.dimension();
+                    let quality = layer_for(
+                        width,
+                        height,
+                        demand.width_px,
+                        demand.height_px,
+                        demand.focused,
+                    );
+                    if applied.get(&sid) != Some(&quality) {
+                        publication.set_video_quality(quality);
+                        applied.insert(sid, quality);
+                    }
                 }
+                Reception::Pause => {
+                    // Pause rather than unsubscribe: a watched tile flaps as a strip scrolls, and
+                    // resuming is one signal message, against a renegotiation.
+                    if publication.is_subscribed() && publication.is_enabled() {
+                        publication.set_enabled(false);
+                    } else if resubscribe && publication.is_desired() {
+                        publication.set_subscribed(true);
+                    }
+                    applied.remove(&sid);
+                }
+                Reception::Drop => {
+                    if publication.is_desired() || publication.is_subscribed() {
+                        publication.set_subscribed(false);
+                    }
+                    applied.remove(&sid);
+                    stop.push(sid);
+                }
+            }
+        }
+        drop(applied);
+        for sid in stop {
+            let receiving = lock(&self.audio_tasks).contains_key(&sid)
+                || lock(&self.video_pumps).contains_key(&sid);
+            if receiving {
+                self.stop_track(&sid);
             }
         }
     }
@@ -2365,6 +2429,16 @@ fn user_view(identity: &str, name: &str) -> UserView {
         username: identity.to_owned(),
         display_name: (!name.is_empty()).then(|| name.to_owned()),
         avatar_file_id: None,
+    }
+}
+
+fn remote_source(source: TrackSource) -> RemoteSource {
+    match source {
+        TrackSource::Microphone => RemoteSource::Microphone,
+        TrackSource::Camera => RemoteSource::Camera,
+        TrackSource::Screenshare => RemoteSource::ScreenShare,
+        TrackSource::ScreenshareAudio => RemoteSource::ScreenShareAudio,
+        TrackSource::Unknown => RemoteSource::Unknown,
     }
 }
 

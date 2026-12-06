@@ -11,7 +11,8 @@ mod server_api;
 mod token;
 
 use semaphore_core::model::{
-    LocalShare, ParticipantView, ScreenShareRequest, ShareResolution, VideoDemand,
+    LocalShare, ParticipantView, ScreenShareRequest, ShareResolution, VideoDemand, WatchKind,
+    WatchedStream,
 };
 use semaphore_core::platform::MediaEngine;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
@@ -471,4 +472,182 @@ async fn an_audio_track_that_arrives_after_its_share_stopped_is_taken_down() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::Off);
+}
+
+/// The share's audio sid once it's out, from the sender's own report.
+async fn share_audio_sid(sender: &Peer) -> String {
+    let mut sid = None;
+    eventually("the share's audio is out", WAIT, || {
+        sid = sender
+            .snapshot()
+            .voice
+            .local
+            .screen_tracks
+            .and_then(|tracks| tracks.audio_sid);
+        sid.is_some()
+    })
+    .await;
+    sid.unwrap()
+}
+
+/// Nothing of `sids` reaches the viewer for a while: no new decoded frame, no audio in the mix.
+async fn receives_none_of(viewer: &Peer, sids: &[&str], why: &str) {
+    let before: Vec<u64> = sids.iter().map(|sid| viewer.frames.of(sid).0).collect();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(2000) {
+        let receiving = viewer.engine.receiving();
+        for (sid, before) in sids.iter().zip(&before) {
+            assert!(
+                !receiving.iter().any(|r| r == sid),
+                "{why}: {sid} is received: {receiving:?}"
+            );
+            assert_eq!(viewer.frames.of(sid).0, *before, "{why}: frames of {sid}");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Streams are opt-in, as on the web: joining while someone shares a screen with audio receives
+/// their mic and nothing of the share; watching brings its audio (and its picture once a tile shows
+/// it); Stop watching drops both; a share's audio published after the watch comes with it; a rejoin
+/// brings back what's watched and the mics, nothing else; and leaving forgets the watches.
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_are_received_only_while_watched() {
+    let url = server!();
+    let room = room_name("optin");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("the share starts");
+    me.engine.set_camera(true).await.expect("the camera starts");
+    let audio = share_audio_sid(&me).await;
+
+    // Joining after: the share, its audio and the camera are already published.
+    let viewer = Peer::join(&url, &room, "viewer").await;
+    eventually("the viewer sees the share and the camera", WAIT, || {
+        let them = viewer.person("sender");
+        them.screen_share.is_some() && them.camera.is_some() && them.screen_share_audio
+    })
+    .await;
+    let them = viewer.person("sender");
+    let screen = them.screen_share.unwrap().track_sid;
+    let camera = them.camera.unwrap().track_sid;
+    // The mic is received (the only other audio there is).
+    eventually("the viewer receives the mic", WAIT, || {
+        !viewer.engine.receiving().is_empty()
+    })
+    .await;
+    let mic = viewer.engine.receiving();
+    assert_eq!(mic.len(), 1, "only the mic: {mic:?}");
+    receives_none_of(&viewer, &[&screen, &audio, &camera], "before Watch").await;
+
+    // Watch the screen with no tile showing it (the call view closed): the watch list alone
+    // brings its audio, and its picture stays unsubscribed until a tile shows it.
+    let watched = vec![WatchedStream {
+        identity: "sender".into(),
+        kind: WatchKind::Screen,
+    }];
+    viewer.engine.set_watched_streams(watched.clone());
+    eventually("the share's audio plays with no tile", WAIT, || {
+        viewer.engine.receiving().contains(&audio)
+    })
+    .await;
+    receives_none_of(&viewer, &[&screen, &camera], "watched, no tile").await;
+
+    // A tile shows it: the picture too, still not the camera.
+    viewer.watch(&screen);
+    decodes(&viewer, &screen, (1280, 720), 10).await;
+    receives_none_of(&viewer, &[&camera], "watching the screen only").await;
+
+    // Stop watching: both go.
+    viewer.engine.set_watched_streams(Vec::new());
+    viewer.engine.set_video_demands(Vec::new());
+    eventually(
+        "stop watching drops the picture and the audio",
+        WAIT,
+        || {
+            let receiving = viewer.engine.receiving();
+            !receiving.contains(&screen) && !receiving.contains(&audio)
+        },
+    )
+    .await;
+    assert_eq!(viewer.engine.receiving(), mic, "the mic stays");
+
+    // Watched again, then the sharer restarts with audio: the new share's audio, published
+    // after the watch, comes with it.
+    viewer.engine.set_watched_streams(watched.clone());
+    me.engine.stop_screen_share().await;
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("the share starts again");
+    let late_audio = share_audio_sid(&me).await;
+    assert_ne!(late_audio, audio);
+    eventually("the late share audio plays", WAIT, || {
+        viewer.engine.receiving().contains(&late_audio)
+    })
+    .await;
+
+    // A rejoin while watching: the watched share's audio comes back with the mic.
+    viewer.engine.drop_room_for_test();
+    eventually("the viewer rejoined", WAIT, || {
+        viewer.snapshot().rejoins == 1
+    })
+    .await;
+    eventually(
+        "the watched share's audio is back after the rejoin",
+        WAIT,
+        || {
+            let receiving = viewer.engine.receiving();
+            receiving.contains(&late_audio) && mic.iter().all(|sid| receiving.contains(sid))
+        },
+    )
+    .await;
+
+    // A rejoin while not watching: the mic comes back, the share's audio doesn't.
+    viewer.engine.set_watched_streams(Vec::new());
+    eventually("not watching drops it", WAIT, || {
+        !viewer.engine.receiving().contains(&late_audio)
+    })
+    .await;
+    viewer.engine.drop_room_for_test();
+    eventually("the viewer rejoined again", WAIT, || {
+        viewer.snapshot().rejoins == 2
+    })
+    .await;
+    eventually("the mic is back after the rejoin", WAIT, || {
+        viewer.engine.receiving() == mic
+    })
+    .await;
+    eventually("the viewer sees the share again", WAIT, || {
+        viewer.person("sender").screen_share.is_some()
+    })
+    .await;
+    let screen = viewer.person("sender").screen_share.unwrap().track_sid;
+    receives_none_of(
+        &viewer,
+        &[&screen, &late_audio, &camera],
+        "after the rejoin",
+    )
+    .await;
+
+    // Watched, then a leave and a new join: the engine forgets the watch itself.
+    viewer.engine.set_watched_streams(watched.clone());
+    eventually("watched again", WAIT, || {
+        viewer.engine.receiving().contains(&late_audio)
+    })
+    .await;
+    MediaEngine::disconnect(&viewer.engine).await;
+    let token = token::dev_token_publishing(&room, "viewer", "viewer", None);
+    viewer
+        .engine
+        .connect(url.clone(), token, 2)
+        .await
+        .expect("joins again");
+    eventually("the mic after the new join", WAIT, || {
+        viewer.engine.receiving() == mic
+    })
+    .await;
+    receives_none_of(&viewer, &[&late_audio], "a new call keeps no watch").await;
 }

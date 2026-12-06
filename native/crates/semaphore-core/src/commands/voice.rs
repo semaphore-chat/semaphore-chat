@@ -6,7 +6,7 @@ use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
     JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
     SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode, VoiceJoinOptions,
-    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView,
+    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView, WatchedStream,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -788,6 +788,13 @@ impl Core {
     pub fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_video_demands(demands);
+        }
+    }
+
+    /// The streams the user watches. Goes straight to the media engine, which receives only those.
+    pub fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+            media.set_watched_streams(watched);
         }
     }
 
