@@ -65,6 +65,8 @@ helm uninstall semaphore-chat
 | `frontend.replicaCount` | Number of frontend pods | `2` |
 | `backend.resources` | Backend resource limits/requests | See values.yaml |
 | `frontend.resources` | Frontend resource limits/requests | See values.yaml |
+| `backend.podLabels` | Extra labels on the backend pods, e.g. for a scheduler or admission webhook that selects pods by label (not added to the selector) | `{}` |
+| `frontend.podLabels` | Extra labels on the frontend pods (not added to the selector) | `{}` |
 
 ### Autoscaling
 
@@ -142,6 +144,7 @@ helm uninstall semaphore-chat
 | `replay.encoderFallback` | Encode a clip again with libx264 when the hardware encoder fails on it | `true` |
 | `replay.x264.preset`, `replay.x264.crf` | libx264 quality | `faster`, `18` |
 | `recorder.enabled` | The replay recorder (its own image); see `values.yaml` for its settings | `false` |
+| `recorder.podLabels` | Extra labels on the recorder pods (not added to the selector) | `{}` |
 | `replayWorker.enabled` | The replay worker (its own image, below): the backend's ConfigMap, only `REDIS_PASSWORD` from its Secret, and the replay volume. Read-only root with an `emptyDir` at `/tmp`. No database, no Service | `false` |
 | `replayWorker.image.repository`, `.tag`, `.pullPolicy` | The replay worker image: the worker plus an FFmpeg with every encoder and the Intel VA driver, released with the backend (the tag follows `backend.image.tag`, then the chart's appVersion). An empty repository runs the worker on the backend image instead (libx264 only) | `ghcr.io/semaphore-chat/semaphore-chat-replay-worker` |
 | `replayWorker.replicaCount` | Worker replicas (a PodDisruptionBudget is added above 1) | `1` |
@@ -151,6 +154,7 @@ helm uninstall semaphore-chat
 | `replayWorker.runtimeClassName` | A RuntimeClass for the GPU (e.g. `nvidia` where the NVIDIA runtime isn't the default) | `""` |
 | `replayWorker.extraVolumes`, `replayWorker.extraVolumeMounts` | More volumes (a hostPath `/dev/dri` only works privileged; prefer a device plugin) | `[]` |
 | `replayWorker.nodeSelector`, `tolerations`, `affinity` | Where the worker runs, e.g. the nodes with the GPU | `{}`, `[]`, `{}` |
+| `replayWorker.podLabels` | Extra labels on the worker pods (not added to the selector). A GPU-sharing scheduler that selects pods by label (for example HAMi's `hami.io/vgpu: "true"`) can be enabled with this | `{}` |
 
 While no worker is running, clip requests fail with 503. See
 `values-examples/replay-passthrough.yaml`.
