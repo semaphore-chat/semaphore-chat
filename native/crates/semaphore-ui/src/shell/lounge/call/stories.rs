@@ -638,6 +638,19 @@ pub fn stories() -> Vec<Story> {
             ],
             |_| {}
         )),
+        // Bottom left over the two-row bar (soundboard on) and the surface's rows: it sits above.
+        story!("shell-call-card-bottom-left-surface", || {
+            let mut scene = with_card(
+                vec![
+                    screen(true),
+                    camera(true),
+                    tile("aiko-screen", "aiko", TileKind::Screen, false),
+                ],
+                |card| card.place.corner = CardCorner::BottomLeft,
+            );
+            scene.extras.soundboard = true;
+            scene
+        }),
         story!("shell-call-card-long-name", || with_card(
             vec![tile(
                 "long-screen",
