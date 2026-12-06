@@ -118,6 +118,9 @@ backend:
   #       value: "ntfy.home.arpa"
   extraEnv: []
 
+  # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label
+  podLabels: {}
+
   # Pod annotations
   podAnnotations: {}
 
@@ -220,6 +223,9 @@ frontend:
 
   # Affinity for pod assignment
   affinity: {}
+
+  # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label
+  podLabels: {}
 
   # Pod annotations
   podAnnotations: {}
@@ -649,6 +655,9 @@ recorder:
 
   podAnnotations: {}
 
+  # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label
+  podLabels: {}
+
   # The backend reads the recordings: same user and group as the backend
   podSecurityContext:
     runAsNonRoot: true
@@ -773,6 +782,9 @@ replayWorker:
   terminationGracePeriodSeconds: 120
 
   podAnnotations: {}
+
+  # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label
+  podLabels: {}
 
   # The backend reads the clips: same user and group as the backend. For an
   # Intel or AMD GPU, the render node must be readable by this user: add the

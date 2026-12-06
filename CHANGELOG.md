@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Helm chart: `podLabels` for every component.** `backend.podLabels`, `frontend.podLabels`, `recorder.podLabels` and `replayWorker.podLabels` add extra labels to that component's pods, for example for a scheduler or admission webhook that selects pods by label. They are not added to the selector. Defaults are empty, so the rendered chart is unchanged.
+
 ## [0.12.0] - 2026-12-06
 
 This release brings the native clients into the main release: from now on a `vX.Y.Z` tag ships the native desktop app and the Android app together with the Electron app. Calls get a round of controls and opt-in streams, the native desktop app gets spellcheck and a floating call card, and the replay worker can encode clips on a GPU. Self-hosters should read the checklist and upgrade notes below.
