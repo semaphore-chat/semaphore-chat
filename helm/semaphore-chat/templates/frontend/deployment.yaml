@@ -19,6 +19,9 @@ spec:
         {{- end }}
       labels:
         {{- include "semaphore-chat.frontend.selectorLabels" . | nindent 8 }}
+        {{- with .Values.frontend.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       {{- include "semaphore-chat.imagePullSecrets" . | nindent 6 }}
       serviceAccountName: {{ include "semaphore-chat.serviceAccountName" . }}
