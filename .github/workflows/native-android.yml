@@ -90,9 +90,9 @@ jobs:
             native-cargo-
       - name: Build the APK
         run: scripts/android.sh
-      # The release path of native-release.yml (the unsigned assembleRelease, then the signing step
+      # The release path of release.yml (the unsigned assembleRelease, then the signing step
       # in its own --network none container, apksigner verify and aapt2 badging) with a throwaway
-      # key, so a break there shows on the pull request rather than on the next native-v* tag,
+      # key, so a break there shows on the pull request rather than on the next vX.Y.Z release,
       # where it would also hold back the desktop packages. Reuses the build's target and caches.
       - name: Build and sign the release APK with a throwaway key
         run: scripts/android.sh --release 0.0.1 --throwaway-key

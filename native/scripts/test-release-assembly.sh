@@ -15,7 +15,7 @@ set -euo pipefail
 NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$NATIVE_DIR/scripts"
 VERSION=0.10.0
-TAG="native-v$VERSION"
+TAG="v$VERSION"
 REPO=semaphore-chat/semaphore-chat
 BASE="https://github.com/$REPO/releases/download/$TAG"
 
@@ -75,11 +75,13 @@ ok "check-manifest.py accepts the assembled manifest against the files"
 
 echo "== what assembly refuses"
 refuses "a tag that doesn't match the version" python3 "$SCRIPTS/assemble-release.py" \
-  --version "$VERSION" --tag native-v0.10.1 --repo "$REPO" --out "$work/r1" "${files[@]}"
+  --version "$VERSION" --tag v0.10.1 --repo "$REPO" --out "$work/r1" "${files[@]}"
 refuses "a pre-release version" python3 "$SCRIPTS/assemble-release.py" \
-  --version "$VERSION-rc.1" --tag "native-v$VERSION-rc.1" --repo "$REPO" --out "$work/r2" "${files[@]}"
+  --version "$VERSION-rc.1" --tag "v$VERSION-rc.1" --repo "$REPO" --out "$work/r2" "${files[@]}"
 refuses "a 'v' in the version" python3 "$SCRIPTS/assemble-release.py" \
-  --version "v$VERSION" --tag "native-vv$VERSION" --repo "$REPO" --out "$work/r3" "${files[@]}"
+  --version "v$VERSION" --tag "vv$VERSION" --repo "$REPO" --out "$work/r3" "${files[@]}"
+refuses "a native-v tag (the retired native-only path)" python3 "$SCRIPTS/assemble-release.py" \
+  --version "$VERSION" --tag "native-v$VERSION" --repo "$REPO" --out "$work/r8" "${files[@]}"
 cp "$artifacts/semaphore-chat-native_${VERSION}_amd64.deb" "$work/semaphore-chat-native_0.9.0_amd64.deb"
 refuses "a package built as another version" python3 "$SCRIPTS/assemble-release.py" \
   --version "$VERSION" --tag "$TAG" --repo "$REPO" --out "$work/r4" \
@@ -99,7 +101,7 @@ refuses "an APK built as another version" python3 "$SCRIPTS/assemble-release.py"
 
 echo "== what check-manifest.py refuses"
 refuses "a manifest pointing at another release" python3 "$SCRIPTS/check-manifest.py" \
-  --base-url "https://github.com/$REPO/releases/download/native-v0.9.0" \
+  --base-url "https://github.com/$REPO/releases/download/v0.9.0" \
   "$release/latest.json" "${assembled[@]}"
 refuses "a manifest missing a file that is published" python3 "$SCRIPTS/check-manifest.py" \
   "$release/latest.json" "${assembled[@]:0:4}"
@@ -185,15 +187,15 @@ echo "== release notes"
 # A worktree's .git points outside the checkout, which the build image doesn't mount: there the
 # notes are skipped (say so), and the host run or CI covers them.
 if git -C "$NATIVE_DIR" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
-  "$SCRIPTS/release-notes.sh" "$VERSION" HEAD "$REPO" >"$work/notes.md"
+  "$SCRIPTS/release-notes.sh" --section "$VERSION" HEAD "$REPO" >"$work/notes.md"
   grep -q "Semaphore-Chat-Native-Setup-$VERSION-x64.exe" "$work/notes.md" || fail "the notes don't list the installer"
   grep -q "^| Android (arm64) | \`semaphore-chat-native-$VERSION-android-arm64.apk\`" "$work/notes.md" \
     || fail "the notes don't list the APK"
   grep -q "Obtainium" "$work/notes.md" || fail "the notes don't say how to track the APK with Obtainium"
-  grep -q '^## ' "$work/notes.md" || fail "the notes have no changes section"
-  grep -q '^- .* ([0-9a-f]\{7,\})$' "$work/notes.md" || fail "the notes list no native/ commit"
-  ok "release notes for HEAD ($(grep -c '^- ' "$work/notes.md") lines of changes)"
-  refuses "notes for a commit that doesn't exist" "$SCRIPTS/release-notes.sh" "$VERSION" \
+  grep -q '^## Native clients (preview)$' "$work/notes.md" || fail "the notes have no native section"
+  ok "release notes section for HEAD"
+  refuses "notes without --section (the native-only body is retired)" "$SCRIPTS/release-notes.sh" "$VERSION" HEAD "$REPO"
+  refuses "notes for a commit that doesn't exist" "$SCRIPTS/release-notes.sh" --section "$VERSION" \
     0000000000000000000000000000000000000000 "$REPO"
 else
   echo "skip release notes: no git history in this container (run the script on the host too)"

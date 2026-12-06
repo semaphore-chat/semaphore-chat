@@ -56,7 +56,7 @@ on:
       - '.github/workflows/native-package.yml'
 
 concurrency:
-  # github.workflow is the caller's name when native-release.yml calls this, so a release's
+  # github.workflow is the caller's name when release.yml calls this, so a release's
   # build never cancels (or is cancelled by) a package run on the same ref.
   group: native-package-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

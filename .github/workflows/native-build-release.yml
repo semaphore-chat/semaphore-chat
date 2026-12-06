@@ -6,8 +6,8 @@ name: Native release build
 # native notes section in notes.md. It never writes to the repository: no release, no tag.
 #
 # Callers:
-#   - release.yml, for a `vX.Y.Z` tag (the combined release with Electron), or its dry runs;
-#   - native-release.yml, for a native-only `native-vX.Y.Z` tag (until that path is retired).
+#   - release.yml, for a `vX.Y.Z` tag (the combined release with Electron), or its dry runs.
+#     The native-only `native-vX.Y.Z` path is retired: no other tag is accepted.
 #
 # With sign=false it uses no secret: the APK and latest.json are signed with throwaway keys made
 # on the runner, and the throwaway signature is deleted. With sign=true it signs latest.json with
@@ -23,7 +23,7 @@ on:
         type: string
         required: true
       tag:
-        description: 'The release tag the files will be published under (vX.Y.Z or native-vX.Y.Z)'
+        description: 'The release tag the files will be published under (vX.Y.Z)'
         type: string
         required: true
       sign:
@@ -67,7 +67,7 @@ jobs:
           if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::version '$VERSION' is not X.Y.Z"; exit 1
           fi
-          [ "$TAG" = "v$VERSION" ] || [ "$TAG" = "native-v$VERSION" ] \
+          [ "$TAG" = "v$VERSION" ] \
             || { echo "::error::tag '$TAG' does not name version $VERSION"; exit 1; }
           echo "url=https://github.com/$REPO/releases/download/$FEED_TAG/latest.json" >> "$GITHUB_OUTPUT"
 
@@ -165,12 +165,8 @@ jobs:
       - name: Release notes
         run: |
           set -euo pipefail
-          if [ "$TAG" = "v$VERSION" ]; then
-            # The combined release: release.yml puts this section into its body.
-            native/scripts/release-notes.sh --section "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
-          else
-            native/scripts/release-notes.sh "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
-          fi
+          # release.yml puts this section into the combined release's body.
+          native/scripts/release-notes.sh --section "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
       # An unsigned run proves the signing commands on this runner's OpenSSL with a key made here
       # and thrown away; the signature is deleted, so nothing it signed can be mistaken for a

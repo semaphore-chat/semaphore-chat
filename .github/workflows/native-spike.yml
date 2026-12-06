@@ -52,9 +52,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # release-notes.sh lists the commits that touched native/ since the previous native-v*
-          # tag, and under test-release-assembly.sh below: a shallow checkout has only the pull
-          # request's merge commit, whose changes --no-merges leaves out.
+          # release-notes.sh needs git history to resolve the commit it is given, under
+          # test-release-assembly.sh below: a shallow checkout has only the pull request's merge
+          # commit.
           fetch-depth: 0
           persist-credentials: false
       - name: Image cache helper
@@ -74,7 +74,7 @@ jobs:
             ${{ env.NATIVE_CARGO_CACHE }}/git/db
           key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: native-cargo-desktop-
-      # The release and packaging scripts, which nothing else runs before a native-v* tag goes
+      # The release and packaging scripts, which nothing else runs before a vX.Y.Z release goes
       # out: assembly and the manifest checks with a throwaway key, and the installer compiled in
       # the NSIS image (native/docker/Dockerfile.nsis). First, so a break here shows up in
       # minutes rather than after the build and render steps below.
