@@ -97,6 +97,11 @@ pub enum SoundCue {
     IncomingRingStart,
     IncomingRingStop,
     CallEnded,
+    MicMuted,
+    MicUnmuted,
+    ScreenShareStarted,
+    ScreenShareStopped,
+    ScreenShareFailed,
 }
 
 #[uniffi::remote(Record)]

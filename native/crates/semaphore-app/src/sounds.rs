@@ -1,6 +1,7 @@
 //! The app's own sounds: the notification sounds the web plays (`useSound.ts`'s `channelMessage`,
 //! `directMessage` and `mention`) and W4's call cues core decides (`CoreEvent::Sound`: joins,
-//! leaves, connected, disconnected, the ring, call ended), from the same WAV files.
+//! leaves, connected, disconnected, the ring, call ended, my mic toggles, my screen share
+//! started, stopped or failed), from the same WAV files.
 //!
 //! - **Where they go:** through the call's [`AudioIo`] (cpal in the app, the rig's virtual device in
 //!   rigs and tests, so nothing there reaches a real speaker), on the output the voice settings
@@ -16,12 +17,15 @@
 //!   a stream of its own, so a message's sound doesn't cut it; one at a time, a new one replacing
 //!   it, until it ends or [`Sounds::stop_preview`].
 //!
+//! - **Volume:** one for every sound here but the previews (Settings › Notifications › Sounds),
+//!   0 to 100, applied as each sample is handed over, so a change reaches the ring as it loops.
+//!
 //! The WAV reader is ours and small: RIFF with a `fmt ` chunk of 16-bit integer PCM, any rate and
 //! channel count (mixed down, resampled linearly), which is what the bundled files are.
 
 use semaphore_core::model::{NotifySound, SoundCue};
 use semaphore_media_livekit::audio::{AudioIo, AudioStream, SAMPLE_RATE};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +38,11 @@ const CONNECTED: &[u8] = include_bytes!("../assets/sounds/asc-fifth.wav");
 const DISCONNECTED: &[u8] = include_bytes!("../assets/sounds/desc-fifth.wav");
 const INCOMING_CALL: &[u8] = include_bytes!("../assets/sounds/asc-arpeggio.wav");
 const CALL_ENDED: &[u8] = include_bytes!("../assets/sounds/desc-arpeggio.wav");
+const TOGGLE_OFF: &[u8] = include_bytes!("../assets/sounds/desc-step.wav");
+const TOGGLE_ON: &[u8] = include_bytes!("../assets/sounds/asc-step.wav");
+const SHARE_STARTED: &[u8] = include_bytes!("../assets/sounds/asc-major-third.wav");
+const SHARE_STOPPED: &[u8] = include_bytes!("../assets/sounds/desc-major-third.wav");
+const ERROR: &[u8] = include_bytes!("../assets/sounds/pluck-high.wav");
 
 /// The file a notification sound plays, as the web maps them.
 pub fn file_for(sound: NotifySound) -> &'static [u8] {
@@ -136,7 +145,7 @@ pub enum Sound {
 }
 
 /// Every sound with a file, for decoding once at the thread's start.
-const ALL: [Sound; 9] = [
+const ALL: [Sound; 14] = [
     Sound::Notify(NotifySound::Default),
     Sound::Notify(NotifySound::Dm),
     Sound::Notify(NotifySound::Mention),
@@ -146,6 +155,11 @@ const ALL: [Sound; 9] = [
     Sound::Cue(SoundCue::Disconnected),
     Sound::Cue(SoundCue::IncomingRingStart),
     Sound::Cue(SoundCue::CallEnded),
+    Sound::Cue(SoundCue::MicMuted),
+    Sound::Cue(SoundCue::MicUnmuted),
+    Sound::Cue(SoundCue::ScreenShareStarted),
+    Sound::Cue(SoundCue::ScreenShareStopped),
+    Sound::Cue(SoundCue::ScreenShareFailed),
 ];
 
 /// The file a sound plays, as the web's `useSound.ts` maps them. `IncomingRingStop` has none: it
@@ -159,8 +173,19 @@ pub fn sound_file(sound: Sound) -> Option<&'static [u8]> {
         Sound::Cue(SoundCue::Disconnected) => DISCONNECTED,
         Sound::Cue(SoundCue::IncomingRingStart) => INCOMING_CALL,
         Sound::Cue(SoundCue::CallEnded) => CALL_ENDED,
+        // The web's `toggleOff`/`toggleOn`, `screenShareStarted`/`Stopped` and `error`.
+        Sound::Cue(SoundCue::MicMuted) => TOGGLE_OFF,
+        Sound::Cue(SoundCue::MicUnmuted) => TOGGLE_ON,
+        Sound::Cue(SoundCue::ScreenShareStarted) => SHARE_STARTED,
+        Sound::Cue(SoundCue::ScreenShareStopped) => SHARE_STOPPED,
+        Sound::Cue(SoundCue::ScreenShareFailed) => ERROR,
         Sound::Cue(SoundCue::IncomingRingStop) => return None,
     })
+}
+
+/// `sample` at `volume` percent (0 to 100).
+pub fn at_volume(sample: i16, volume: u8) -> i16 {
+    (i32::from(sample) * i32::from(volume.min(100)) / 100) as i16
 }
 
 /// How often the ring starts again while a call rings: the web's `RING_INTERVAL_MS`.
@@ -215,6 +240,8 @@ pub struct Sounds {
     /// Previews asked for, for the rig.
     previews: AtomicUsize,
     next_preview: AtomicU64,
+    /// Every sound's volume but the previews', 0 to 100.
+    volume: Arc<AtomicU8>,
 }
 
 impl Sounds {
@@ -223,9 +250,11 @@ impl Sounds {
         let looped = commands.clone();
         let preview = Arc::new(AtomicU64::new(0));
         let playing = preview.clone();
+        let volume = Arc::new(AtomicU8::new(100));
+        let level = volume.clone();
         let spawned = std::thread::Builder::new()
             .name("sounds".into())
-            .spawn(move || run(io, looped, receiver, playing));
+            .spawn(move || run(io, looped, receiver, playing, level));
         if let Err(error) = spawned {
             log::warn!("sounds: cannot start their thread: {error}");
         }
@@ -236,7 +265,28 @@ impl Sounds {
             preview,
             previews: AtomicUsize::new(0),
             next_preview: AtomicU64::new(1),
+            volume,
         }
+    }
+
+    /// Every sound's volume but the previews', 0 to 100: Settings › Notifications › Sounds.
+    pub fn set_volume(&self, percent: u8) {
+        self.volume.store(percent.min(100), Ordering::Relaxed);
+    }
+
+    pub fn volume(&self) -> u8 {
+        self.volume.load(Ordering::Relaxed)
+    }
+
+    /// A call cue once, whatever it is (the ring too, not looped): the settings' play buttons.
+    pub fn preview_cue(&self, cue: SoundCue, device: Option<String>) {
+        if cue == SoundCue::IncomingRingStop {
+            return;
+        }
+        let _ = self.commands.send(Command::Play {
+            sound: Sound::Cue(cue),
+            device,
+        });
     }
 
     /// A decoded sound, `samples` of mono at `rate` Hz, on `device` (`None`: the default output):
@@ -342,6 +392,7 @@ fn run(
     commands: mpsc::Sender<Command>,
     receiver: mpsc::Receiver<Command>,
     previewing: Arc<AtomicU64>,
+    volume: Arc<AtomicU8>,
 ) {
     let clips: Vec<(Sound, Arc<[i16]>)> =
         ALL.into_iter().map(|sound| (sound, clip(sound))).collect();
@@ -352,7 +403,10 @@ fn run(
             .map(|(_, samples)| samples.clone())
             .filter(|samples| !samples.is_empty())
     };
-    let mut playing: Option<(u64, AudioStream)> = None;
+    let mut playing: Option<(u64, Sound, AudioStream)> = None;
+    // "Failed" asked for while "Started" plays (a share whose audio failed): it waits its turn,
+    // so both are heard, in order. Any other sound plays over it as usual.
+    let mut queued: Option<(Sound, Option<String>)> = None;
     let mut ring: Option<AudioStream> = None;
     let mut preview: Option<(u64, AudioStream)> = None;
     let mut plays = 0u64;
@@ -378,9 +432,12 @@ fn run(
             Command::Done(play) => {
                 if playing
                     .as_ref()
-                    .is_some_and(|(current, _)| *current == play)
+                    .is_some_and(|(current, _, _)| *current == play)
                 {
                     playing = None;
+                    if let Some((sound, device)) = queued.take() {
+                        let _ = commands.send(Command::Play { sound, device });
+                    }
                 }
             }
             Command::StopRing => drop(ring.take()),
@@ -431,9 +488,11 @@ fn run(
                 let period = (SAMPLE_RATE as u64 * RING_PERIOD_MS / 1000) as usize;
                 let period = period.max(samples.len());
                 let mut position = 0usize;
+                let level = volume.clone();
                 let feed = Box::new(move |out: &mut [i16], _ahead: u32| {
+                    let level = level.load(Ordering::Relaxed);
                     for sample in out.iter_mut() {
-                        *sample = samples.get(position).copied().unwrap_or(0);
+                        *sample = at_volume(samples.get(position).copied().unwrap_or(0), level);
                         position = (position + 1) % period;
                     }
                 });
@@ -442,7 +501,16 @@ fn run(
                 }
             }
             Command::Play { sound, device } => {
+                if sound == Sound::Cue(SoundCue::ScreenShareFailed)
+                    && playing
+                        .as_ref()
+                        .is_some_and(|(_, now, _)| *now == Sound::Cue(SoundCue::ScreenShareStarted))
+                {
+                    queued = Some((sound, device));
+                    continue;
+                }
                 // One at a time: the last one stops first.
+                queued = None;
                 playing = None;
                 plays += 1;
                 let play = plays;
@@ -452,9 +520,11 @@ fn run(
                 let done = commands.clone();
                 let mut position = 0usize;
                 let mut told = false;
+                let level = volume.clone();
                 let feed = Box::new(move |out: &mut [i16], _ahead: u32| {
+                    let level = level.load(Ordering::Relaxed);
                     for sample in out.iter_mut() {
-                        *sample = samples.get(position).copied().unwrap_or(0);
+                        *sample = at_volume(samples.get(position).copied().unwrap_or(0), level);
                         position += 1;
                     }
                     if position >= samples.len() && !told {
@@ -463,7 +533,7 @@ fn run(
                     }
                 });
                 if let Some(stream) = open(device.as_deref(), feed) {
-                    playing = Some((play, stream));
+                    playing = Some((play, sound, stream));
                 }
             }
         }
@@ -554,6 +624,36 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_scales_every_sample_and_stops_at_100() {
+        assert_eq!(at_volume(10_000, 100), 10_000);
+        assert_eq!(at_volume(10_000, 50), 5_000);
+        assert_eq!(at_volume(-10_000, 25), -2_500);
+        assert_eq!(at_volume(i16::MIN, 0), 0);
+        // Past 100 is 100: never louder than the file.
+        assert_eq!(at_volume(i16::MAX, 250), i16::MAX);
+        let sounds = Sounds::start(Arc::new(VirtualIo::new()));
+        sounds.set_volume(180);
+        assert_eq!(sounds.volume(), 100);
+        sounds.set_volume(30);
+        assert_eq!(sounds.volume(), 30);
+    }
+
+    /// A settings play button plays the ring once: nothing loops, nothing counts as core's cue.
+    #[test]
+    fn a_preview_of_the_ring_plays_once() {
+        let io = Arc::new(VirtualIo::new());
+        let sounds = Sounds::start(io.clone());
+        sounds.preview_cue(SoundCue::IncomingRingStart, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while io.opened_outputs().is_empty() {
+            assert!(Instant::now() < deadline, "the preview didn't open");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!sounds.ringing());
+        assert_eq!(sounds.played(SoundCue::IncomingRingStart), 0);
+    }
+
+    #[test]
     fn stereo_is_mixed_down_and_odd_chunks_are_skipped() {
         let (rate, samples) = read_wav(&wav(2, 8000, &[100, 300, -50, -150])).unwrap();
         assert_eq!((rate, samples), (8000, vec![200, -100]));
@@ -628,6 +728,32 @@ mod tests {
 
     /// The virtual device, never a real one: what it heard, until it has heard `count` samples
     /// that aren't silence.
+    #[test]
+    fn a_share_whose_audio_failed_is_heard_starting_then_failing() {
+        let io = Arc::new(VirtualIo::new());
+        let heard = Arc::new(Mutex::new(0usize));
+        let counter = heard.clone();
+        io.set_speaker(Box::new(move |frame: &[i16]| {
+            *counter.lock().unwrap() += frame.iter().filter(|&&s| s != 0).count();
+        }));
+        let loud = |cue| clip(Sound::Cue(cue)).iter().filter(|&&s| s != 0).count();
+        // Both, whole: "Failed" waits for "Started" rather than cutting it off.
+        let both = loud(SoundCue::ScreenShareStarted) + loud(SoundCue::ScreenShareFailed);
+        let sounds = Sounds::start(io.clone());
+        sounds.cue(SoundCue::ScreenShareStarted, None);
+        sounds.cue(SoundCue::ScreenShareFailed, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while *heard.lock().unwrap() < both * 95 / 100 {
+            assert!(
+                Instant::now() < deadline,
+                "only {} of {both} heard",
+                heard.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(io.opened_outputs().len(), 2, "one after the other");
+    }
+
     #[test]
     fn a_sound_plays_on_the_virtual_device_and_a_failing_device_is_quiet() {
         let io = Arc::new(VirtualIo::new());

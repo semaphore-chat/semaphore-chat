@@ -17,6 +17,9 @@ pub enum CoreError {
     Unavailable { what: String },
     #[error("{message}")]
     Failed { message: String },
+    /// The user called it off (a closed screen picker): not a failure, nothing to report.
+    #[error("{what} was cancelled")]
+    Cancelled { what: String },
 }
 
 /// Pushed out of core to whatever UI is attached.

@@ -293,7 +293,7 @@ impl CommunityAdmin {
 fn message(what: &str, error: &CoreError) -> String {
     match error {
         CoreError::Failed { message } if !message.trim().is_empty() => message.clone(),
-        CoreError::Failed { .. } => what.to_owned(),
+        CoreError::Failed { .. } | CoreError::Cancelled { .. } => what.to_owned(),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }

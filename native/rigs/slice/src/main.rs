@@ -491,6 +491,11 @@ fn cue_named(name: &str) -> Result<semaphore_core::model::SoundCue> {
         "ring-start" => SoundCue::IncomingRingStart,
         "ring-stop" => SoundCue::IncomingRingStop,
         "call-ended" => SoundCue::CallEnded,
+        "mic-muted" => SoundCue::MicMuted,
+        "mic-unmuted" => SoundCue::MicUnmuted,
+        "share-started" => SoundCue::ScreenShareStarted,
+        "share-stopped" => SoundCue::ScreenShareStopped,
+        "share-failed" => SoundCue::ScreenShareFailed,
         _ => bail!("unknown sound cue {name}"),
     })
 }

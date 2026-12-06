@@ -1143,6 +1143,8 @@ pub struct FakeMedia {
     /// The next camera or screen start fails with this, as a busy camera or a cancelled picker.
     pub camera_fails: Mutex<Option<String>>,
     pub screen_fails: Mutex<Option<String>>,
+    /// The next start's picker is closed: `CoreError::Cancelled`.
+    pub screen_cancels: Mutex<bool>,
     /// The screen starts, but its system audio fails with this.
     pub screen_audio_fails: Mutex<Option<String>>,
     /// The next screen start waits for this before it returns, as an open picker does.
@@ -1230,6 +1232,11 @@ impl MediaEngine for FakeMedia {
         }
         if let Some(message) = self.screen_fails.lock().unwrap().take() {
             return Err(CoreError::Failed { message });
+        }
+        if std::mem::take(&mut *self.screen_cancels.lock().unwrap()) {
+            return Err(CoreError::Cancelled {
+                what: "screen share".into(),
+            });
         }
         let audio = request
             .audio

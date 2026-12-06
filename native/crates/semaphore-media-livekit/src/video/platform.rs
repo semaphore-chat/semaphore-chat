@@ -8,7 +8,9 @@
 //! - **Cameras:** libwebrtc's capture module: PipeWire over our own connection to the daemon, else
 //!   V4L2, on Linux; DirectShow on Windows.
 
-use super::local::{Capturing, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources};
+use super::local::{
+    Capturing, Ended, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources,
+};
 use livekit::webrtc::desktop_capturer::{
     CaptureError, CaptureSource as LkSource, DesktopCaptureSourceType, DesktopCapturer,
     DesktopCapturerOptions,
@@ -143,6 +145,23 @@ impl Drop for ScreenThread {
     }
 }
 
+/// Why a screen capture stopped: the portal's picker closed before any frame is a cancel, the
+/// rest (a closed window, a lost screen, a portal stopped later) is lost.
+///
+/// A trade-off: the portal answers its request with a response code (1: the user cancelled, 2:
+/// anything else), but libwebrtc folds every portal end into `ErrorPermanent` and passes no code
+/// on. So a portal that refuses before the first frame (no ScreenCast backend, permission denied,
+/// a PipeWire stream that won't start) reads as a cancel too: no "failed" sound, no error text.
+/// `run_screen` logs it at warn, so such a refusal can still be told apart from the log. Errors
+/// that surface while starting (no capturer, a failed start) are still failures.
+fn ended_why(portal: bool, framed: bool) -> Ended {
+    if portal && !framed {
+        Ended::Cancelled
+    } else {
+        Ended::Lost("the shared screen or window went away".into())
+    }
+}
+
 fn run_screen(
     source: ScreenSource,
     on_frame: OnFrame,
@@ -150,6 +169,8 @@ fn run_screen(
     ready: &mpsc::Sender<Result<(), String>>,
     stop: mpsc::Receiver<()>,
 ) {
+    // The portal's picker is the one the user can close before any frame: that's a cancel.
+    let portal = matches!(source.kind, ScreenKind::Portal);
     let (kind, wanted) = match source.kind {
         // The portal's generic capturer; only Linux has one, and only Wayland gets here.
         #[cfg(target_os = "linux")]
@@ -178,12 +199,15 @@ fn run_screen(
         },
     };
     let ended = Arc::new(AtomicBool::new(false));
+    let framed = Arc::new(AtomicBool::new(false));
     let on_frame = Arc::new(Mutex::new(on_frame));
     let callback_ended = ended.clone();
+    let callback_framed = framed.clone();
     let callback_frame = on_frame.clone();
     capturer.set_max_frame_rate(source.fps);
     capturer.start_capture(selected, move |result| match result {
         Ok(frame) => {
+            callback_framed.store(true, Ordering::Relaxed);
             let mut on_frame = callback_frame.lock().unwrap_or_else(|p| p.into_inner());
             on_frame(SourceFrame::Bgra {
                 width: frame.width().max(0) as u32,
@@ -204,7 +228,15 @@ fn run_screen(
     loop {
         capturer.capture_frame();
         if ended.load(Ordering::Relaxed) {
-            on_ended("the shared screen or window went away, or its picker was closed".into());
+            let why = ended_why(portal, framed.load(Ordering::Relaxed));
+            if why == Ended::Cancelled {
+                log::warn!(
+                    "screen share: the portal ended before its first frame; taken as its picker \
+                     cancelled (libwebrtc gives no response code, so a refusing portal looks the \
+                     same)"
+                );
+            }
+            on_ended(why);
             return;
         }
         due += period;
@@ -415,6 +447,16 @@ impl Drop for CameraRunning {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_portal_closed_before_any_frame_is_a_cancel() {
+        use super::{Ended, ended_why};
+        assert_eq!(ended_why(true, false), Ended::Cancelled);
+        // Shared, then the portal stopped: the share ended, it wasn't cancelled.
+        assert!(matches!(ended_why(true, true), Ended::Lost(_)));
+        // Our own picker has no system dialog to close: a gone window is lost.
+        assert!(matches!(ended_why(false, false), Ended::Lost(_)));
+    }
+
     use super::*;
 
     fn mode(width: u32, height: u32, max_fps: u32, format: CameraFormat) -> CameraCapability {

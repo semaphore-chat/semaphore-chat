@@ -229,6 +229,53 @@ pub struct Settings {
     /// app's registration away. `None` is today's behaviour by build: a packaged build registers
     /// (`SEMAPHORE_PACKAGED=1`), a development build doesn't.
     pub open_links: Option<bool>,
+    /// Settings › Notifications › Sounds, on this device: the volume of every app sound and the
+    /// call cues switched off.
+    pub sounds: SoundSettings,
+}
+
+/// The app's sounds on this device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    /// Every app sound's volume, 0 to 100: notifications, call cues, the ring. Not soundboard
+    /// previews.
+    pub volume: u8,
+    /// The call cue rows switched off, by `CueRow::key` (`mic-muted`, `share-failed`, …). A key
+    /// this build doesn't know is kept and ignored.
+    pub off: std::collections::BTreeSet<String>,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            off: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+impl SoundSettings {
+    /// A row's switch: on, or off by its key.
+    pub fn set_cue(&mut self, row: semaphore_ui::notifications::CueRow, on: bool) {
+        if on {
+            self.off.remove(row.key());
+        } else {
+            self.off.insert(row.key().to_owned());
+        }
+    }
+
+    /// As the settings section shows it.
+    pub fn model(&self) -> semaphore_ui::notifications::CallSoundsModel {
+        semaphore_ui::notifications::CallSoundsModel {
+            volume: self.volume.min(100),
+            off: self
+                .off
+                .iter()
+                .filter_map(|key| semaphore_ui::notifications::CueRow::from_key(key))
+                .collect(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -250,6 +297,7 @@ impl Default for Settings {
             dismissed_update: None,
             home_invite_dismissed: false,
             open_links: None,
+            sounds: SoundSettings::default(),
         }
     }
 }
@@ -356,6 +404,7 @@ impl SettingsStore {
         match serde_json::from_value::<Settings>(migrated) {
             Ok(mut settings) => {
                 settings.version = CURRENT_VERSION;
+                settings.sounds.volume = settings.sounds.volume.min(100);
                 for percent in settings.user_volumes.values_mut() {
                     *percent = (*percent).min(MAX_USER_VOLUME);
                 }
@@ -739,6 +788,60 @@ mod tests {
         assert_eq!(loaded.get().user_volumes["b"], 100);
         assert_eq!(loaded.get().screen_share_volumes["c"], 200);
         assert_eq!(loaded.get().screen_share_volumes["d"], 100);
+    }
+
+    #[test]
+    fn sounds_default_to_full_volume_all_on_and_read_back() {
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        assert_eq!(store.get().sounds, SoundSettings::default());
+        assert_eq!(store.get().sounds.model().volume, 100);
+        store
+            .update(|s| {
+                s.sounds.volume = 40;
+                s.sounds.off.insert("mic-muted".into());
+                s.sounds.off.insert("from-a-newer-build".into());
+            })
+            .unwrap();
+        let loaded = SettingsStore::load(&dir.0);
+        let model = loaded.get().sounds.model();
+        assert_eq!(model.volume, 40);
+        // A key this build doesn't know is kept in the file and ignored.
+        assert_eq!(
+            model.off.into_iter().collect::<Vec<_>>(),
+            [semaphore_ui::notifications::CueRow::MicMuted]
+        );
+        assert!(loaded.get().sounds.off.contains("from-a-newer-build"));
+        // An older file has none: the defaults. A volume past 100 reads as 100.
+        std::fs::write(dir.file(), r#"{"version":4,"sounds":{"volume":250}}"#).unwrap();
+        assert_eq!(SettingsStore::load(&dir.0).get().sounds.volume, 100);
+    }
+
+    #[test]
+    fn a_cue_switched_off_is_saved_and_stays_silent() {
+        use semaphore_core::model::SoundCue;
+        use semaphore_ui::notifications::CueRow;
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(
+            store
+                .get()
+                .sounds
+                .model()
+                .plays(SoundCue::ScreenShareFailed)
+        );
+        store
+            .update(|s| s.sounds.set_cue(CueRow::ShareFailed, false))
+            .unwrap();
+        // Saved: a fresh load has it, and core's cue for that row isn't played (the gate the
+        // app's `CoreEvent::Sound` handler uses); its neighbours still are.
+        let loaded = SettingsStore::load(&dir.0).get().sounds.model();
+        assert!(!loaded.plays(SoundCue::ScreenShareFailed));
+        assert!(loaded.plays(SoundCue::ScreenShareStarted));
+        store
+            .update(|s| s.sounds.set_cue(CueRow::ShareFailed, true))
+            .unwrap();
+        assert!(SettingsStore::load(&dir.0).get().sounds.off.is_empty());
     }
 
     #[test]
