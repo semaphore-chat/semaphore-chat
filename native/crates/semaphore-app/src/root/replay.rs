@@ -336,8 +336,9 @@ impl AppRoot {
 
     // ---- Capture. ----
 
-    /// The call's community, for "Share to channel"; `None` in a DM call or out of one.
-    fn call_community(core: &Core) -> Option<String> {
+    /// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
+    /// DM call or out of one.
+    pub(super) fn call_community(core: &Core) -> Option<String> {
         match core.voice().room {
             Some(VoiceRoom::Channel { community_id, .. }) => community_id,
             _ => None,

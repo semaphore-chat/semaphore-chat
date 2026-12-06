@@ -1,5 +1,5 @@
 //! W4: calls in the app: the incoming call banner and its ring timer, DM call controls and the DM
-//! stage, the participant menu (volume, server mute, kick), the soundboard, the frame's call slot
+//! stage, the participant menu (volume, server mute, kick, timeout, ban), the soundboard, the frame's call slot
 //! (B11: the call bar, the call surface and the voice notice) and the voice debug panel
 //! (Ctrl+Shift+D).
 //!
@@ -22,9 +22,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
-    IncomingCallView, SessionState, ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    IncomingCallView, SessionState, TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceRoom,
+    VoiceStatus,
 };
-use semaphore_ui::kit::{CallSlot, CallStack};
+use semaphore_ui::kit::{CallSlot, CallStack, ToastRequest};
+use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar,
@@ -33,14 +35,18 @@ use semaphore_ui::shell::lounge::call::{
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
-    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController, Watch,
-    WatchSet, demands, drop_unpublished, incoming_call_banner, published, voice_debug_panel,
+    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
+    VoiceMenuModeration, Watch, WatchSet, demands, drop_unpublished, incoming_call_banner,
+    published, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The voice menu's Timeout toast (with Undo) and what follows it, under one id.
+const VOICE_MODERATION_TOAST: &str = "voice-moderation";
 
 actions!(semaphore_app, [ToggleVoiceDebug]);
 
@@ -259,6 +265,22 @@ impl Calls {
     }
 }
 
+/// The menu's Timeout and Ban from the moderation target. A timeout counts only until it ends:
+/// the cached status can outlive a 60-second one, which then offers "Timeout ›" again.
+fn voice_menu_moderation(
+    target: &semaphore_core::model::ModerationTargetView,
+    now_ms: i64,
+) -> VoiceMenuModeration {
+    VoiceMenuModeration {
+        can_timeout: target.can_timeout,
+        can_remove_timeout: target.can_remove_timeout,
+        can_ban: target.can_ban,
+        timed_out: target
+            .timed_out_until_ms
+            .is_some_and(|until| until > now_ms),
+    }
+}
+
 impl AppRoot {
     pub(super) fn calls_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         match event {
@@ -279,6 +301,10 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => self.call_slot_on_voice(cx),
+            // The open menu's Timeout and Ban follow the member's standing.
+            CoreEvent::ViewChanged {
+                view: ViewKey::ModerationTarget { .. },
+            } => self.refresh_participant_menu(cx),
             _ => {}
         }
     }
@@ -585,11 +611,24 @@ impl AppRoot {
             .iter()
             .find(|p| p.identity == identity)
             .cloned()?;
-        let channel = match &voice.room {
-            Some(VoiceRoom::Channel { channel_id, .. }) => Some(channel_id.clone()),
-            _ => None,
+        let (channel, community) = match &voice.room {
+            Some(VoiceRoom::Channel {
+                channel_id,
+                community_id,
+                ..
+            }) => (Some(channel_id.clone()), community_id.clone()),
+            _ => (None, None),
         };
+        // Timeout and Ban as the member list's moderation menu allows them (rank, self, permission).
+        let moderation = community
+            .filter(|_| !participant.is_self)
+            .map(|community| {
+                let target = core.moderation_target(community, participant.user.id.clone());
+                voice_menu_moderation(&target, self.config.clock.now_ms() as i64)
+            })
+            .unwrap_or_default();
         Some(ParticipantMenuModel {
+            moderation,
             volume_percent: participant.volume_percent,
             screen_share_volume_percent: participant.screen_share_volume_percent,
             participant,
@@ -677,11 +716,114 @@ impl AppRoot {
                 };
                 self.open_kick(community_id, user.clone(), window, cx);
             }
+            ParticipantMenuEvent::Timeout { user, seconds } => {
+                self.calls.menu = None;
+                if let Some(community_id) = Self::call_community(&core) {
+                    self.voice_menu_timeout(community_id, user.clone(), *seconds, window, cx);
+                }
+                cx.notify();
+            }
+            ParticipantMenuEvent::RemoveTimeout { user } => {
+                self.calls.menu = None;
+                if let Some(community_id) = Self::call_community(&core) {
+                    self.voice_menu_lift_timeout(community_id, user.clone(), window, cx);
+                }
+                cx.notify();
+            }
+            ParticipantMenuEvent::Ban { user } => {
+                // W5's ban dialog (length and reason), as the member list's Ban opens it.
+                self.calls.menu = None;
+                if let Some(community_id) = Self::call_community(&core) {
+                    self.open_ban(community_id, user.clone(), window, cx);
+                }
+            }
             ParticipantMenuEvent::Close => {
                 self.calls.menu = None;
                 cx.notify();
             }
         }
+    }
+
+    /// The menu's Timeout: applied at once, then a toast whose Undo lifts it again.
+    fn voice_menu_timeout(
+        &mut self,
+        community_id: String,
+        user: UserView,
+        seconds: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let request = TimeoutRequest {
+            seconds,
+            reason: None,
+        };
+        let (c, id) = (community_id.clone(), user.id.clone());
+        let work = async move { core.timeout_member(c, id, request).await };
+        exec.run(window, cx, work, move |this, result, _, cx| {
+            let name = semaphore_ui::dms::names::user_name(&user);
+            match result {
+                Ok(()) => {
+                    let message = format!("Timed out {name} for {}", duration_label(seconds));
+                    let this_handle = cx.entity().downgrade();
+                    let (c, user) = (community_id.clone(), user.clone());
+                    let request = ToastRequest::new(message)
+                        .id(VOICE_MODERATION_TOAST)
+                        .action("Undo", move |window, cx| {
+                            let (c, user) = (c.clone(), user.clone());
+                            let _ = this_handle.update(cx, |this, cx| {
+                                this.voice_menu_lift_timeout(c, user, window, cx)
+                            });
+                        });
+                    this.toasts().show(request, cx);
+                }
+                Err(error) => {
+                    log::warn!("timing out from the call: {error}");
+                    let request = ToastRequest::new(format!("Couldn't time out {name}: {error}"))
+                        .id(VOICE_MODERATION_TOAST)
+                        .danger();
+                    this.toasts().show(request, cx);
+                }
+            }
+        });
+    }
+
+    /// Lifts a timeout: the menu's Remove Timeout and the Timeout toast's Undo.
+    fn voice_menu_lift_timeout(
+        &mut self,
+        community_id: String,
+        user: UserView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let id = user.id.clone();
+        let work = async move { core.remove_timeout(community_id, id, None).await };
+        exec.run(window, cx, work, move |this, result, _, cx| {
+            let name = semaphore_ui::dms::names::user_name(&user);
+            let request = match result {
+                Ok(()) => {
+                    ToastRequest::new(format!("Lifted {name}'s timeout")).id(VOICE_MODERATION_TOAST)
+                }
+                Err(error) => {
+                    log::warn!("lifting a timeout from the call: {error}");
+                    ToastRequest::new(format!("Couldn't lift {name}'s timeout: {error}"))
+                        .id(VOICE_MODERATION_TOAST)
+                        .danger()
+                }
+            };
+            this.toasts().show(request, cx);
+        });
     }
 
     // ---- The soundboard. ----
@@ -1232,6 +1374,33 @@ mod tests {
     use super::*;
     use semaphore_core::model::{ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceView};
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn the_menu_takes_the_targets_permissions_and_a_running_timeout() {
+        use semaphore_core::model::ModerationTargetView;
+        let now = 1_000_000;
+        let target = ModerationTargetView {
+            can_timeout: true,
+            can_remove_timeout: true,
+            can_ban: false,
+            timed_out_until_ms: Some(now + 30_000),
+            ..Default::default()
+        };
+        let running = voice_menu_moderation(&target, now);
+        assert!(running.can_timeout && running.can_remove_timeout && !running.can_ban);
+        assert!(running.timed_out);
+        // A 60-second timeout two minutes on: over, though the status says otherwise.
+        let expired = ModerationTargetView {
+            timed_out_until_ms: Some(now - 60_000),
+            ..target.clone()
+        };
+        assert!(!voice_menu_moderation(&expired, now).timed_out);
+        let none = ModerationTargetView {
+            timed_out_until_ms: None,
+            ..target
+        };
+        assert!(!voice_menu_moderation(&none, now).timed_out);
+    }
 
     fn channel_room() -> VoiceRoom {
         VoiceRoom::Channel {

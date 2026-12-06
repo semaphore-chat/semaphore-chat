@@ -6,7 +6,7 @@ use super::incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner,
 };
-use super::menu::{ParticipantMenu, ParticipantMenuModel};
+use super::menu::{ParticipantMenu, ParticipantMenuModel, VoiceMenuModeration};
 use super::soundboard::SoundboardBar;
 use super::stories::{camera, model, person, stage_entity};
 use crate::kit::{Variant, text};
@@ -249,6 +249,40 @@ fn menu_story(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    // A moderator who may kick may time out and ban too, as the default roles have it.
+    let moderation = VoiceMenuModeration {
+        can_timeout: caps.can_kick,
+        can_remove_timeout: caps.can_kick,
+        can_ban: caps.can_kick,
+        timed_out: false,
+    };
+    menu_story_with(
+        target,
+        volume_percent,
+        caps,
+        moderation,
+        in_channel,
+        kick,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_story_with(
+    target: ParticipantView,
+    volume_percent: u32,
+    caps: VoiceModerationCaps,
+    moderation: VoiceMenuModeration,
+    in_channel: bool,
+    kick: Option<(&'static str, bool, Option<&'static str>)>,
+    timeout_open: bool,
+    bottom: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let mut call = model(people());
     if !in_channel {
         call.is_dm = true;
@@ -284,18 +318,29 @@ fn menu_story(
             .into();
     }
     let menu = cx.new(|cx| {
-        ParticipantMenu::new(
+        let mut menu = ParticipantMenu::new(
             ParticipantMenuModel {
                 participant: target,
                 volume_percent,
                 screen_share_volume_percent: 100,
                 caps,
                 in_channel,
+                moderation,
             },
-            point(px(if phone { 80. } else { 360. }), px(140.)),
+            point(
+                px(if phone { 80. } else { 360. }),
+                // At the bottom: the window pushes the menu up, and the submenu with it.
+                if bottom {
+                    window.viewport_size().height - px(40.)
+                } else {
+                    px(140.)
+                },
+            ),
             window,
             cx,
-        )
+        );
+        menu.set_timeout_open(timeout_open, cx);
+        menu
     });
     cx.new(|_| MenuFrame {
         stage,
@@ -340,12 +385,40 @@ fn menu_mute_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     menu_story(person(2), 100, caps, true, None, window, cx)
 }
 
+/// May kick and nothing else: no Timeout or Ban either.
 fn menu_kick_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let caps = VoiceModerationCaps {
         can_server_mute: false,
         can_kick: true,
     };
-    menu_story(person(2), 100, caps, true, None, window, cx)
+    menu_story_with(
+        person(2),
+        100,
+        caps,
+        VoiceMenuModeration::default(),
+        true,
+        None,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
+/// Opened low in the window: the lengths move up to stay inside it.
+fn menu_timeout_bottom(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    menu_story_with(
+        person(2),
+        100,
+        MODERATOR,
+        ALL_MODERATION,
+        true,
+        None,
+        true,
+        true,
+        window,
+        cx,
+    )
 }
 
 fn menu_silenced(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -366,6 +439,86 @@ fn menu_screen_share(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView
     target.screen_share = camera(2);
     target.screen_share_audio = true;
     menu_story(target, 100, MEMBER, true, None, window, cx)
+}
+
+const ALL_MODERATION: VoiceMenuModeration = VoiceMenuModeration {
+    can_timeout: true,
+    can_remove_timeout: true,
+    can_ban: true,
+    timed_out: false,
+};
+
+/// "Timeout ›" opened: the web's six lengths beside it.
+fn menu_timeout_open(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    menu_story_with(
+        person(2),
+        100,
+        MODERATOR,
+        ALL_MODERATION,
+        true,
+        None,
+        true,
+        false,
+        window,
+        cx,
+    )
+}
+
+/// They're timed out: "Remove Timeout" stands in for "Timeout ›".
+fn menu_timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let moderation = VoiceMenuModeration {
+        timed_out: true,
+        ..ALL_MODERATION
+    };
+    menu_story_with(
+        person(2),
+        100,
+        MODERATOR,
+        moderation,
+        true,
+        None,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
+/// May ban but not kick or time out (a custom role): Ban alone under its own divider.
+fn menu_ban_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let moderation = VoiceMenuModeration {
+        can_ban: true,
+        ..VoiceMenuModeration::default()
+    };
+    menu_story_with(
+        person(2),
+        100,
+        MEMBER,
+        moderation,
+        true,
+        None,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
+/// The ban dialog the menu's "Ban…" opens: W5's, with its length and reason.
+fn ban_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let call = model(people());
+    let stage = stage_entity(call, window, cx).into();
+    let user = person(2).user;
+    let dialog = cx.new(|cx| {
+        let mut dialog = crate::moderation::ModerationDialog::new(window, cx);
+        dialog.open_ban(user, window, cx);
+        dialog
+    });
+    cx.new(|_| MenuFrame {
+        stage,
+        menu: dialog.into(),
+    })
+    .into()
 }
 
 fn kick_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -745,6 +898,11 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-menu-loud", menu_loud),
         Story::new("voice-menu-dm", menu_dm),
         Story::new("voice-menu-screen-share", menu_screen_share),
+        Story::new("voice-menu-timeout-open", menu_timeout_open),
+        Story::new("voice-menu-timeout-bottom", menu_timeout_bottom),
+        Story::new("voice-menu-timed-out", menu_timed_out),
+        Story::new("voice-menu-ban-only", menu_ban_only),
+        Story::new("voice-menu-ban-confirm", ban_confirm),
         Story::new("voice-kick-confirm", kick_confirm),
         Story::new("voice-kick-reason", kick_reason),
         Story::new("voice-kick-busy", kick_busy),
