@@ -32,6 +32,8 @@ anyhow.workspace = true
 base64 = "0.22"
 gpui-kit = { workspace = true, features = ["test-support"] }
 hmac = "0.12"
+# The receive-codec filter tests/backup_codec.rs uses to stand in for a viewer without H.264.
+livekit = { workspace = true, features = ["semaphore-test-hooks"] }
 semaphore-ui = { workspace = true, features = ["stories"] }
 
 [[example]]

@@ -59,6 +59,8 @@ check = [
 
 [features]
 __lk-e2e-test = ["livekit-data-stream/test-utils"]
+# Semaphore patch: hooks for the app's end-to-end tests (rtc_engine::receive_codec_filter).
+semaphore-test-hooks = []
 __lk-internal = []
 __rustls-tls = ["livekit-signaling/__rustls-tls"]
 default = ["native"]

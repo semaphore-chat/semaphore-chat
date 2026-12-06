@@ -5,6 +5,7 @@ Everything here runs in Docker and on `semaphore-test`, against `scripts/lk-stac
 | What | Command, from `native/` |
 |---|---|
 | Voice by tone against a real SFU | `crates/semaphore-media-livekit/proof/test-voice.sh` |
+| An H.264 share with a VP8 backup, to viewers with and without H.264 (fetches the pinned OpenH264) | `crates/semaphore-media-livekit/proof/test-backup-codec.sh` |
 | Calls surviving a server freeze (10/45/90 s) and a restart behind 503s, by tone | `crates/semaphore-media-livekit/proof/test-blip.sh` |
 | Real device path, real sound server | `crates/semaphore-media-livekit/proof/proof.py real-audio --server pipewire` (or `pulseaudio`) |
 | Reconnect by tone and video | `.../proof.py rejoin netkill --outage-s 90`, `--outage-s 20`, `.../proof.py rejoin lkrestart` |

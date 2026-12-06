@@ -1,0 +1,295 @@
+//! An H.264 share with a VP8 backup codec, through a real SFU and real libwebrtc.
+//!
+//!   native/crates/semaphore-media-livekit/proof/test-backup-codec.sh
+//!
+//! Needs `LK_URL` and the pinned OpenH264 (`SEMAPHORE_OPENH264_PATH`); each test skips, loudly,
+//! without them.
+//!
+//! A viewer that doesn't offer to receive H.264 (`receive_codec_filter`, a test hook) stands in for
+//! one that can't decode it. The SFU then asks the publisher for the VP8 backup, the publisher adds
+//! a VP8 sender for the same source, and that viewer decodes VP8, under either backup policy. A
+//! viewer that decodes H.264 gets H.264, and the backup is never sent.
+//!
+//! The filter is process-wide, so the tests run one at a time (the proof script passes
+//! `--test-threads=1`).
+
+#[path = "../examples/common/token.rs"]
+mod token;
+
+use livekit::options::{
+    BackupCodecPolicy, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
+};
+use livekit::rtc_engine::receive_codec_filter;
+use livekit::track::{LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
+use livekit::webrtc::prelude::{RtcVideoSource, VideoResolution};
+use livekit::webrtc::stats::RtcStats;
+use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::{Room, RoomEvent, RoomOptions};
+use semaphore_media_livekit::openh264;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 720;
+const WAIT: Duration = Duration::from_secs(30);
+
+/// The SDK's backup and dynacast decisions on stderr, for a failing run.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) && record.target().starts_with("livekit") {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+macro_rules! needs {
+    () => {{
+        let _ = log::set_logger(&StderrLog);
+        log::set_max_level(log::LevelFilter::Info);
+        let Ok(url) = std::env::var("LK_URL") else {
+            eprintln!("SKIPPED: no LK_URL");
+            return;
+        };
+        let Some(path) = std::env::var_os(openh264::PATH_ENV).filter(|p| !p.is_empty()) else {
+            assert!(
+                std::env::var("SEMAPHORE_OPENH264_REQUIRED").as_deref() != Ok("1"),
+                "{} is not set, and SEMAPHORE_OPENH264_REQUIRED=1",
+                openh264::PATH_ENV
+            );
+            eprintln!("SKIPPED: {} is not set", openh264::PATH_ENV);
+            return;
+        };
+        openh264::load(std::path::Path::new(&path)).expect("load the pinned OpenH264");
+        url
+    }};
+}
+
+fn room_name(test: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    format!("backup-{test}-{nanos}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_without_h264_gets_the_vp8_backup() {
+    let url = needs!();
+    let room = room_name("no-h264");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
+    assert_eq!(
+        share.track.backup_codec(),
+        None,
+        "no backup before anyone needs it"
+    );
+    receive_codec_filter::set(&["h264"]);
+    let (codec, frames) = watch(&url, &room, "vp8").await;
+    receive_codec_filter::set(&[]);
+    assert_eq!(codec, "vp8");
+    assert!(frames > 0);
+    assert_eq!(share.track.backup_codec(), Some(VideoCodec::VP8));
+    share.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn regression_moves_a_viewer_without_h264_to_the_backup() {
+    let url = needs!();
+    let room = room_name("regression");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Regression).await;
+    receive_codec_filter::set(&["h264"]);
+    let (codec, frames) = watch(&url, &room, "vp8").await;
+    receive_codec_filter::set(&[]);
+    assert_eq!(codec, "vp8");
+    assert!(frames > 0);
+    assert_eq!(share.track.backup_codec(), Some(VideoCodec::VP8));
+    share.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_that_decodes_h264_gets_the_primary() {
+    let url = needs!();
+    let room = room_name("h264");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
+    receive_codec_filter::set(&[]);
+    let (codec, frames) = watch(&url, &room, "h264").await;
+    assert_eq!(codec, "h264");
+    assert!(frames > 0);
+    assert_eq!(share.track.backup_codec(), None, "nobody needed the backup");
+    share.stop().await;
+}
+
+/// A 720p screen share, H.264 with a VP8 backup, fed generated frames at 15 fps.
+struct Share {
+    room: Room,
+    track: LocalVideoTrack,
+    running: Arc<AtomicBool>,
+    feeder: std::thread::JoinHandle<()>,
+}
+
+impl Share {
+    async fn start(url: &str, room: &str, policy: BackupCodecPolicy) -> Self {
+        let token = token::dev_token(room, "sharer", "Sharer");
+        let mut options = RoomOptions::default();
+        options.auto_subscribe = false;
+        options.dynacast = true;
+        let (room, _events) = Room::connect(url, &token, options)
+            .await
+            .expect("publisher connects");
+        let source = NativeVideoSource::new(
+            VideoResolution {
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            true,
+        );
+        let track =
+            LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let publish = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            video_codec: VideoCodec::H264,
+            backup_codec: Some(VideoCodec::VP8),
+            backup_codec_policy: policy,
+            simulcast: true,
+            video_encoding: Some(VideoEncoding {
+                max_bitrate: 2_500_000,
+                max_framerate: 15.0,
+            }),
+            simulcast_layers: Some(vec![VideoPreset::new(WIDTH / 2, HEIGHT / 2, 700_000, 15.0)]),
+            ..Default::default()
+        };
+        room.local_participant()
+            .publish_track(LocalTrack::Video(track.clone()), publish)
+            .await
+            .expect("publish the share");
+
+        let running = Arc::new(AtomicBool::new(true));
+        let feeder = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                let period = Duration::from_millis(66);
+                let mut next = Instant::now();
+                let mut buffer = I420Buffer::new(WIDTH, HEIGHT);
+                let mut index = 0u32;
+                while running.load(Ordering::Relaxed) {
+                    fill(&mut buffer, index);
+                    let frame = VideoFrame {
+                        rotation: VideoRotation::VideoRotation0,
+                        timestamp_us: i64::from(index) * 66_000,
+                        frame_metadata: None,
+                        buffer,
+                    };
+                    source.capture_frame(&frame);
+                    buffer = frame.buffer;
+                    index += 1;
+                    // Pacing a capture clock.
+                    next += period;
+                    let now = Instant::now();
+                    if next > now {
+                        std::thread::sleep(next - now);
+                    } else {
+                        next = now;
+                    }
+                }
+            }
+        });
+        Self {
+            room,
+            track,
+            running,
+            feeder,
+        }
+    }
+
+    async fn stop(self) {
+        self.running.store(false, Ordering::Relaxed);
+        let _ = self.feeder.join();
+        self.room.close().await.expect("publisher leaves");
+    }
+}
+
+/// Joins as a viewer and polls the share's inbound stats until `want` frames are decoded.
+/// Returns the codec and the frame count.
+async fn watch(url: &str, room: &str, want: &str) -> (String, u32) {
+    let token = token::dev_token(room, "viewer", "Viewer");
+    let (viewer, mut events) = Room::connect(url, &token, RoomOptions::default())
+        .await
+        .expect("viewer connects");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let track = loop {
+        let event = tokio::time::timeout_at(deadline, events.recv())
+            .await
+            .expect("the share reaches the viewer")
+            .expect("room events");
+        if let RoomEvent::TrackSubscribed {
+            track: RemoteTrack::Video(track),
+            ..
+        } = event
+        {
+            break track;
+        }
+    };
+    let mut last = (String::new(), 0);
+    while tokio::time::Instant::now() < deadline {
+        let stats = track.get_stats().await.expect("inbound stats");
+        if let Some(seen) = decoded(&stats) {
+            if seen.0 == want && seen.1 >= 15 {
+                viewer.close().await.expect("viewer leaves");
+                return seen;
+            }
+            last = seen;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("no {want} frames decoded within {WAIT:?}; last seen {last:?}");
+}
+
+fn decoded(stats: &[RtcStats]) -> Option<(String, u32)> {
+    stats.iter().find_map(|stat| match stat {
+        RtcStats::InboundRtp(inbound) if inbound.stream.kind == "video" => {
+            let codec = stats.iter().find_map(|codec| match codec {
+                RtcStats::Codec(codec) if codec.rtc.id == inbound.stream.codec_id => Some(
+                    codec
+                        .codec
+                        .mime_type
+                        .split_once('/')
+                        .map_or(codec.codec.mime_type.as_str(), |(_, name)| name)
+                        .to_lowercase(),
+                ),
+                _ => None,
+            })?;
+            Some((codec, inbound.inbound.frames_decoded))
+        }
+        _ => None,
+    })
+}
+
+/// Moving text-like detail, so the encoder has work every frame.
+fn fill(buffer: &mut I420Buffer, index: u32) {
+    let (stride_y, stride_u, stride_v) = buffer.strides();
+    let (y, u, v) = buffer.data_mut();
+    let index = index as usize;
+    for row in 0..HEIGHT as usize {
+        for column in 0..WIDTH as usize {
+            let glyph = (column / 6 + row / 10 + index).is_multiple_of(7) && row % 10 < 7;
+            y[row * stride_y as usize + column] = if glyph {
+                16
+            } else {
+                ((column + row + index * 4) & 0xff) as u8
+            };
+        }
+    }
+    for row in 0..HEIGHT as usize / 2 {
+        for column in 0..WIDTH as usize / 2 {
+            u[row * stride_u as usize + column] = 128;
+            v[row * stride_v as usize + column] = 128;
+        }
+    }
+}

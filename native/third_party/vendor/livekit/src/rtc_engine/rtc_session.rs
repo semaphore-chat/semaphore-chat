@@ -824,7 +824,10 @@ impl RtcSession {
             pc.add_transceiver_for_media(MediaType::Audio, recvonly_init.clone())?;
         }
         for _ in 0..video_count {
-            pc.add_transceiver_for_media(MediaType::Video, recvonly_init.clone())?;
+            let _transceiver =
+                pc.add_transceiver_for_media(MediaType::Video, recvonly_init.clone())?;
+            #[cfg(feature = "semaphore-test-hooks")]
+            receive_codec_filter::apply(&_transceiver)?;
         }
         Ok(())
     }
@@ -866,6 +869,25 @@ impl RtcSession {
         encodings: Vec<RtpEncodingParameters>,
     ) -> EngineResult<RtpTransceiver> {
         self.inner.create_sender(track, options, encodings).await
+    }
+
+    /// Semaphore patch: a sender for a backup codec's track. `options.video_codec`
+    /// is the backup codec.
+    pub async fn create_backup_sender(
+        &self,
+        rtc_track: RtcVideoTrack,
+        options: TrackPublishOptions,
+        encodings: Vec<RtpEncodingParameters>,
+    ) -> EngineResult<RtpTransceiver> {
+        self.inner
+            .create_sender_for(
+                TrackKind::Video,
+                MediaStreamTrack::Video(rtc_track),
+                options,
+                encodings,
+                true,
+            )
+            .await
     }
 
     /// Close the PeerConnections and the SignalClient
@@ -2044,9 +2066,23 @@ impl SessionInner {
         options: TrackPublishOptions,
         encodings: Vec<RtpEncodingParameters>,
     ) -> EngineResult<RtpTransceiver> {
+        self.create_sender_for(track.kind(), track.rtc_track(), options, encodings, false).await
+    }
+
+    // Semaphore patch: create_sender over a bare libwebrtc track, so a backup
+    // codec's second track on the same source gets a sender of its own.
+    async fn create_sender_for(
+        &self,
+        kind: TrackKind,
+        rtc_track: MediaStreamTrack,
+        options: TrackPublishOptions,
+        encodings: Vec<RtpEncodingParameters>,
+        is_backup: bool,
+    ) -> EngineResult<RtpTransceiver> {
         // If video track, derive "ultimate" bitrate from encodings and stash it for offer munging.
         // Must be done before encodings is moved into RtpTransceiverInit.
-        if track.kind() == TrackKind::Video {
+        // Semaphore patch: a backup codec's sender doesn't replace the primary's figure.
+        if kind == TrackKind::Video && !is_backup {
             let ultimate_bps: Option<u64> = {
                 let sum: u64 = encodings.iter().filter_map(|e| e.max_bitrate).sum();
                 (sum > 0).then_some(sum)
@@ -2061,10 +2097,9 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
-        let transceiver =
-            self.publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
+        let transceiver = self.publisher_pc.peer_connection().add_transceiver(rtc_track, init)?;
 
-        if track.kind() == TrackKind::Video {
+        if kind == TrackKind::Video {
             transceiver.sender().set_video_encoder_backend(options.video_encoder);
 
             // LocalParticipant already settled on a codec this sender can
@@ -2108,6 +2143,30 @@ impl SessionInner {
                     "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                 );
                 matched = producible_codecs;
+            } else if let Some(backup) =
+                crate::options::effective_backup_codec(&options).filter(|_| !is_backup)
+            {
+                // Semaphore patch: the backup codec goes after the primary. The
+                // SFU only counts a backup as one a viewer can fall back to if
+                // the primary's media section negotiated it; the sender still
+                // encodes the first codec, the primary.
+                let backup_mime_type = format!("video/{}", backup.as_str());
+                // From every sender capability: this sender never encodes it,
+                // and the backup's own sender picks its encoder.
+                let mut backups: Vec<_> = pc_factory
+                    .get_rtp_sender_capabilities(MediaType::Video)
+                    .codecs
+                    .into_iter()
+                    .filter(|codec| codec.mime_type.to_lowercase() == backup_mime_type)
+                    .collect();
+                // An H.264 backup prefers Constrained Baseline, as the primary does.
+                backups.sort_by_key(|codec| {
+                    !codec
+                        .sdp_fmtp_line
+                        .as_ref()
+                        .is_some_and(|line| line.contains("profile-level-id=42e01f"))
+                });
+                matched.extend(backups);
             }
 
             transceiver.set_codec_preferences(matched)?;
@@ -3035,5 +3094,38 @@ mod tests {
     fn invalid_or_empty_value_returns_none() {
         assert_eq!(parse_sdp_max_message_size("a=max-message-size:abc\r\n"), None);
         assert_eq!(parse_sdp_max_message_size("a=max-message-size:\r\n"), None);
+    }
+}
+
+/// Semaphore patch, end-to-end tests only: video codecs this process won't
+/// receive in single-PC mode, so a test viewer stands in for one that can't
+/// decode them (and the SFU has to fall back to a backup codec).
+#[cfg(feature = "semaphore-test-hooks")]
+pub mod receive_codec_filter {
+    use libwebrtc::prelude::*;
+    use parking_lot::Mutex;
+
+    static EXCLUDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// The video codecs (e.g. "h264") new connections won't offer to
+    /// receive. Empty restores the default.
+    pub fn set(codecs: &[&str]) {
+        *EXCLUDED.lock() =
+            codecs.iter().map(|codec| format!("video/{}", codec.to_lowercase())).collect();
+    }
+
+    pub(super) fn apply(transceiver: &RtpTransceiver) -> Result<(), RtcError> {
+        let excluded = EXCLUDED.lock().clone();
+        if excluded.is_empty() {
+            return Ok(());
+        }
+        let codecs = crate::rtc_engine::lk_runtime::LkRuntime::instance()
+            .pc_factory()
+            .get_rtp_receiver_capabilities(MediaType::Video)
+            .codecs
+            .into_iter()
+            .filter(|codec| !excluded.contains(&codec.mime_type.to_lowercase()))
+            .collect();
+        transceiver.set_codec_preferences(codecs)
     }
 }

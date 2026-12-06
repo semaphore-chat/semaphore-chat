@@ -33,14 +33,36 @@ Every change to `webrtc-sys` and `libwebrtc` is marked `Semaphore patch` in the 
 
 ## `patches/livekit.patch`
 
-**A backport of upstream's fix in `livekit` 0.11.0. Drop it when `livekit` is bumped to 0.11 or
-later: [#1092](https://github.com/semaphore-chat/semaphore-chat/issues/1092).** It is upstream's
-code, not ours, so it carries no `Semaphore patch` markers; the patch header says what it is.
+Two parts. **A backport of upstream's fix in `livekit` 0.11.0, which goes when `livekit` is bumped
+to 0.11 or later: [#1092](https://github.com/semaphore-chat/semaphore-chat/issues/1092).** It is
+upstream's code, not ours, so it carries no `Semaphore patch` markers. And our backup-codec support
+(below), which is marked and gets rebased at that bump.
 
 | File | Change | Why |
 |---|---|---|
 | `src/room/mod.rs` | 0.11.0's `RoomSession::release_remote_participants`, called first in `close` before anything can suspend, and the `closing` flag it sets under the participant map's write lock; `create_participant` returns `None` once it's set, and its two callers skip such a participant | Each remote publication's handlers hold its participant and the participant holds the publication, so closing a room with anyone else still in it leaked both. The participant holds the RTC engine and that holds `LkRuntime`, so the `PeerConnectionFactory`, its threads (`signaling_thread`, `network_thread`, `SyntheticAudioDevice`) and their memory outlived every call. Releasing first also covers a close that is cancelled or hangs (a lost room's background close) |
 | `src/room/participant/remote_participant.rs`, `src/room/participant/mod.rs` | 0.11.0's files verbatim: `RemoteParticipant::teardown` (unregisters each publication's callbacks, silently) and the `closed` flag that rejects updates and pending `add_subscribed_media_track` calls after it; publications are added and removed only under that flag's lock, so `Participant` no longer dispatches `add_publication`/`remove_publication` | The other half of the same fix |
+
+### Ours: backup codecs
+
+Marked `Semaphore patch`. livekit-client's `backupCodec`, which 0.10.1 doesn't have: a track
+published in one codec (H.264 for screen shares) that viewers who can't decode it get in another
+(VP8), with the second sender created only when the SFU asks for it.
+
+| File | Change | Why |
+|---|---|---|
+| `src/room/options.rs` | `TrackPublishOptions::backup_codec` (VP8 or H264, never the primary) and `backup_codec_policy` (`BackupCodecPolicy`, the protocol's three) | The API |
+| `src/room/participant/local_participant.rs` | `publish_track` announces both codecs in `simulcast_codecs`, the backup with an empty cid and its layers numbered 0, 1, ... (`unpublished_codec_layers`). `publish_backup_codec` adds a second libwebrtc track on the same source, sends an `AddTrackRequest` with the publication's sid and the new cid, and adds a sender for it with the backup's codec and the primary's layers, on whatever encoder makes that codec. `unpublish_track` removes that sender too. A backup finished after its track was unpublished is removed again | livekit-client's `publishAdditionalCodecForTrack`. The SFU numbers a codec's layers only once its media arrives; until then it maps a viewer's request through the announced layers, and with every layer at 0 a two-layer track's request maps to none, so the backup was never asked for |
+| `src/room/mod.rs` | `handle_subscribed_quality_update` routes the backup codec's qualities to the backup's sender and starts `publish_backup_codec` the first time one of its layers is enabled. With a backup announced, a primary missing from an update is left alone instead of getting another codec's qualities | Dynacast per codec |
+| `src/room/track/local_video_track.rs` | The backup's track and transceiver (`BackupSender`), its last qualities (re-applied after renegotiation, and on a publish that finishes after they arrive), its enabled state following the primary's (mute, enable, disable); `apply_layers_to_sender` shared by both senders | |
+| `src/rtc_engine/rtc_session.rs`, `src/rtc_engine/mod.rs` | `create_backup_sender` over a bare libwebrtc track (it doesn't replace the primary's bitrate figure for the offer). The primary's codec preferences list the backup codec after the primary | The SFU lets a viewer fall back only to codecs the primary's media section negotiated; the sender still encodes the first, the primary. Under the `Regression` policy the SFU can also move the primary sender itself to the backup codec |
+| `src/rtc_engine/rtc_session.rs`, `Cargo.toml` | Feature `semaphore-test-hooks`: `rtc_engine::receive_codec_filter::set(&["h264"])` stops new single-PC connections offering to receive those codecs | `tests/backup_codec.rs` needs a viewer that can't decode H.264. Only that test's dev-dependency turns the feature on |
+
+`tests/backup_codec.rs` in `semaphore-media-livekit` (run by `proof/test-backup-codec.sh`, with the
+pinned OpenH264) publishes an H.264 share with a VP8 backup through a real SFU: a viewer without
+H.264 decodes VP8 under the `Simulcast` and `Regression` policies, and a viewer with H.264 gets
+H.264 while the backup is never sent. The vendored crates' own unit tests can't run here (they
+aren't workspace members), so the checks live there.
 
 `tests/teardown.rs` in `semaphore-media-livekit` (run by `proof/test-teardown.sh`) proves the runtime
 goes. A single participant alone in a room never leaked, which is why 0.10.1's own lifecycle tests

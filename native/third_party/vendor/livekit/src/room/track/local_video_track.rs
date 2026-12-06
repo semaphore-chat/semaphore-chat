@@ -32,7 +32,7 @@ use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, Stream};
 
 use super::TrackInner;
-use crate::{prelude::*, rtc_engine::lk_runtime::LkRuntime};
+use crate::{options::VideoCodec, prelude::*, rtc_engine::lk_runtime::LkRuntime};
 
 pub use libwebrtc::native::packet_trailer::{PublishTimingEvent, PublishTimingStage};
 
@@ -109,6 +109,27 @@ pub struct LocalVideoTrack {
     publish_timing_tx: Arc<Mutex<Option<broadcast::Sender<PublishTimingEvent>>>>,
     /// Last qualities requested by dynacast, re-applied after renegotiation.
     subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
+    /// Semaphore patch: the backup codec's sender, once the SFU asked for it.
+    backup: Arc<Mutex<BackupState>>,
+}
+
+/// Semaphore patch: the backup codec's own track and sender. The track is a
+/// second libwebrtc track on the same source, so the backup encodes the same
+/// frames without a second capture.
+#[derive(Clone)]
+pub(crate) struct BackupSender {
+    pub codec: VideoCodec,
+    pub rtc_track: RtcVideoTrack,
+    pub transceiver: RtpTransceiver,
+}
+
+#[derive(Default)]
+struct BackupState {
+    sender: Option<BackupSender>,
+    /// A publish of the backup is in flight.
+    publishing: bool,
+    /// The SFU's last qualities for the backup codec.
+    qualities: Option<Vec<proto::SubscribedQuality>>,
 }
 
 impl Debug for LocalVideoTrack {
@@ -155,6 +176,7 @@ impl LocalVideoTrack {
             packet_trailer_handler: Arc::new(Mutex::new(None)),
             publish_timing_tx: Arc::new(Mutex::new(None)),
             subscribed_qualities: Arc::new(Mutex::new(None)),
+            backup: Arc::new(Mutex::new(BackupState::default())),
         }
     }
 
@@ -199,10 +221,12 @@ impl LocalVideoTrack {
 
     pub fn enable(&self) {
         self.inner.rtc_track.set_enabled(true);
+        self.sync_backup_enabled();
     }
 
     pub fn disable(&self) {
         self.inner.rtc_track.set_enabled(false);
+        self.sync_backup_enabled();
     }
 
     pub fn is_muted(&self) -> bool {
@@ -211,10 +235,84 @@ impl LocalVideoTrack {
 
     pub fn mute(&self) {
         super::set_muted(&self.inner, &Track::LocalVideo(self.clone()), true);
+        self.sync_backup_enabled();
     }
 
     pub fn unmute(&self) {
         super::set_muted(&self.inner, &Track::LocalVideo(self.clone()), false);
+        self.sync_backup_enabled();
+    }
+
+    /// Semaphore patch: the backup codec being sent, if the SFU asked for one.
+    pub fn backup_codec(&self) -> Option<VideoCodec> {
+        self.backup.lock().sender.as_ref().map(|backup| backup.codec)
+    }
+
+    /// Semaphore patch: the backup's sender, for stats and diagnostics.
+    pub fn backup_sender_stats_target(&self) -> Option<RtpSender> {
+        self.backup.lock().sender.as_ref().map(|backup| backup.transceiver.sender())
+    }
+
+    /// Semaphore patch: the backup's track follows the primary's enabled state.
+    fn sync_backup_enabled(&self) {
+        if let Some(backup) = self.backup.lock().sender.as_ref() {
+            backup.rtc_track.set_enabled(self.inner.rtc_track.enabled());
+        }
+    }
+
+    /// Semaphore patch: claims the backup publish. False if a backup sender
+    /// exists or a publish is already in flight.
+    pub(crate) fn begin_backup_publish(&self) -> bool {
+        let mut backup = self.backup.lock();
+        if backup.sender.is_some() || backup.publishing {
+            return false;
+        }
+        backup.publishing = true;
+        true
+    }
+
+    /// Semaphore patch: ends a backup publish, with its sender if it worked,
+    /// and applies the SFU's latest qualities for it.
+    pub(crate) fn finish_backup_publish(&self, sender: Option<BackupSender>) {
+        let qualities = {
+            let mut backup = self.backup.lock();
+            backup.publishing = false;
+            if let Some(sender) = &sender {
+                sender.rtc_track.set_enabled(self.inner.rtc_track.enabled());
+            }
+            backup.sender = sender;
+            backup.qualities.clone()
+        };
+        if let Some(qualities) = qualities {
+            if let Err(e) = self.apply_backup_layers(&qualities) {
+                log::warn!("dynacast: backup codec layers: {}", e);
+            }
+        }
+    }
+
+    /// Semaphore patch: removes the backup sender (unpublish).
+    pub(crate) fn take_backup_sender(&self) -> Option<BackupSender> {
+        let mut backup = self.backup.lock();
+        backup.qualities = None;
+        backup.sender.take()
+    }
+
+    /// Semaphore patch: the SFU's qualities for the backup codec. Remembered
+    /// while its publish is in flight, and re-applied after renegotiation.
+    pub(crate) fn set_backup_publishing_layers(
+        &self,
+        qualities: &[proto::SubscribedQuality],
+    ) -> RoomResult<()> {
+        merge_qualities(self.backup.lock().qualities.get_or_insert_with(Vec::new), qualities);
+        self.apply_backup_layers(qualities)
+    }
+
+    fn apply_backup_layers(&self, qualities: &[proto::SubscribedQuality]) -> RoomResult<()> {
+        let Some(transceiver) = self.backup.lock().sender.as_ref().map(|b| b.transceiver.clone())
+        else {
+            return Ok(());
+        };
+        apply_layers_to_sender(&transceiver.sender(), qualities, "backup")
     }
 
     pub fn rtc_track(&self) -> RtcVideoTrack {
@@ -369,6 +467,11 @@ impl LocalVideoTrack {
 
     /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
     pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
+        // Semaphore patch: the backup's too.
+        let backup_qualities = self.backup.lock().qualities.clone();
+        if let Some(qualities) = backup_qualities {
+            self.apply_backup_layers(&qualities)?;
+        }
         let Some(qualities) = self.subscribed_qualities.lock().clone() else {
             return Ok(());
         };
@@ -379,53 +482,7 @@ impl LocalVideoTrack {
         let transceiver = self.transceiver().ok_or_else(|| {
             RoomError::Internal("cannot set publishing layers: no transceiver".into())
         })?;
-
-        let sender = transceiver.sender();
-        let mut params = sender.parameters();
-
-        if params.encodings.is_empty() {
-            log::debug!("dynacast: no sender encodings available, ignoring quality update");
-            return Ok(());
-        }
-
-        let mut changed = false;
-        for encoding in &mut params.encodings {
-            // The SFU addresses layers by spatial index (0 = Low), so a
-            // single rid-less encoding is addressed as Low, not High.
-            let rid = if encoding.rid.is_empty() { "q" } else { encoding.rid.as_str() };
-            let quality = crate::options::video_quality_for_rid_or_default(rid);
-
-            // A quality missing from the update is left untouched.
-            let Some(subscribed) = qualities.iter().find(|q| q.quality == quality as i32) else {
-                continue;
-            };
-
-            if encoding.active != subscribed.enabled {
-                changed = true;
-                encoding.active = subscribed.enabled;
-            }
-        }
-
-        let layers: Vec<String> = params
-            .encodings
-            .iter()
-            .map(|e| {
-                let quality = crate::options::video_quality_for_rid_or_default(&e.rid);
-                let state = if e.active { "ON" } else { "off" };
-                format!("{}({:?})={}", e.rid, quality, state)
-            })
-            .collect();
-
-        if changed {
-            sender.set_parameters(params).map_err(|e| {
-                RoomError::Internal(format!("failed to set sender parameters: {}", e))
-            })?;
-            log::debug!("dynacast: layers changed -> [{}]", layers.join(", "));
-        } else {
-            log::debug!("dynacast: layers unchanged [{}]", layers.join(", "));
-        }
-
-        Ok(())
+        apply_layers_to_sender(&transceiver.sender(), qualities, "primary")
     }
 
     /// Applies publishing-layer quality state for end-to-end tests.
@@ -447,6 +504,59 @@ impl LocalVideoTrack {
 }
 
 /// Merges `update` into `cached` by quality, leaving qualities missing from an update untouched.
+/// Toggles a sender's simulcast encodings to the SFU's subscribed qualities.
+/// (Semaphore patch: shared by the primary and the backup codec's sender.)
+fn apply_layers_to_sender(
+    sender: &RtpSender,
+    qualities: &[proto::SubscribedQuality],
+    which: &str,
+) -> RoomResult<()> {
+    let mut params = sender.parameters();
+    if params.encodings.is_empty() {
+        log::debug!("dynacast: no sender encodings available, ignoring quality update");
+        return Ok(());
+    }
+
+    let mut changed = false;
+    for encoding in &mut params.encodings {
+        // The SFU addresses layers by spatial index (0 = Low), so a
+        // single rid-less encoding is addressed as Low, not High.
+        let rid = if encoding.rid.is_empty() { "q" } else { encoding.rid.as_str() };
+        let quality = crate::options::video_quality_for_rid_or_default(rid);
+
+        // A quality missing from the update is left untouched.
+        let Some(subscribed) = qualities.iter().find(|q| q.quality == quality as i32) else {
+            continue;
+        };
+
+        if encoding.active != subscribed.enabled {
+            changed = true;
+            encoding.active = subscribed.enabled;
+        }
+    }
+
+    let layers: Vec<String> = params
+        .encodings
+        .iter()
+        .map(|e| {
+            let quality = crate::options::video_quality_for_rid_or_default(&e.rid);
+            let state = if e.active { "ON" } else { "off" };
+            format!("{}({:?})={}", e.rid, quality, state)
+        })
+        .collect();
+
+    if changed {
+        sender.set_parameters(params).map_err(|e| {
+            RoomError::Internal(format!("failed to set sender parameters: {}", e))
+        })?;
+        log::debug!("dynacast: {} layers changed -> [{}]", which, layers.join(", "));
+    } else {
+        log::debug!("dynacast: {} layers unchanged [{}]", which, layers.join(", "));
+    }
+
+    Ok(())
+}
+
 fn merge_qualities(
     cached: &mut Vec<proto::SubscribedQuality>,
     update: &[proto::SubscribedQuality],

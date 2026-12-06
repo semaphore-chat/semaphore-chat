@@ -164,6 +164,46 @@ pub struct TrackPublishOptions {
     /// - Screen share: `MaintainResolution` (clarity is critical for text/UI)
     /// - Other/unknown: `Balanced`
     pub degradation_preference: Option<DegradationPreference>,
+    /// Semaphore patch: a second codec the SFU can ask for when a subscriber
+    /// can't decode `video_codec` (only VP8 or H264, and not `video_codec`
+    /// itself). The track is announced with both; the backup's sender is only
+    /// created, and encodes, once the SFU asks for it. livekit-client's
+    /// `backupCodec`.
+    pub backup_codec: Option<VideoCodec>,
+    /// Semaphore patch: what the SFU does once a backup exists.
+    pub backup_codec_policy: BackupCodecPolicy,
+}
+
+/// Semaphore patch: livekit-client's `BackupCodecPolicy`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackupCodecPolicy {
+    /// The SFU may move every subscriber to the backup codec. The protocol's
+    /// default.
+    #[default]
+    PreferRegression,
+    /// Primary and backup are sent side by side: each subscriber gets the
+    /// codec it can decode, and the primary keeps flowing for those that can.
+    Simulcast,
+    /// The SFU moves every subscriber to the backup codec.
+    Regression,
+}
+
+impl From<BackupCodecPolicy> for proto::BackupCodecPolicy {
+    fn from(policy: BackupCodecPolicy) -> Self {
+        match policy {
+            BackupCodecPolicy::PreferRegression => Self::PreferRegression,
+            BackupCodecPolicy::Simulcast => Self::Simulcast,
+            BackupCodecPolicy::Regression => Self::Regression,
+        }
+    }
+}
+
+/// Semaphore patch: the backup codec a publish actually uses: only VP8 or
+/// H264, and never the primary itself. None for audio.
+pub(crate) fn effective_backup_codec(options: &TrackPublishOptions) -> Option<VideoCodec> {
+    options.backup_codec.filter(|backup| {
+        *backup != options.video_codec && matches!(backup, VideoCodec::VP8 | VideoCodec::H264)
+    })
 }
 
 impl Default for TrackPublishOptions {
@@ -183,6 +223,8 @@ impl Default for TrackPublishOptions {
             video_encoder: VideoEncoderBackend::Auto,
             scalability_mode: None,
             degradation_preference: None,
+            backup_codec: None,
+            backup_codec_policy: BackupCodecPolicy::PreferRegression,
         }
     }
 }
@@ -738,4 +780,5 @@ mod tests {
             DegradationPreference::MaintainFramerateAndResolution
         );
     }
+
 }
