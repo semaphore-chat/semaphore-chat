@@ -1,7 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Semaphore Chat</string>
+    <!-- Notification channels, as Settings › Apps › Notifications lists them. Renaming one is safe:
+         the system keys a channel (and the user's settings for it) by its ID, not its name. -->
+    <string name="channel_direct_messages">Direct messages</string>
+    <string name="channel_mentions">Mentions and replies</string>
+    <string name="channel_channel_messages">Channel messages</string>
+    <string name="channel_connection">Background connection</string>
+    <string name="channel_connection_description">Keeps the chat connected while the app is in the background, so messages arrive</string>
     <string name="call_channel_name">Voice calls</string>
+    <string name="call_channel_description">Shows a voice call in progress</string>
+    <string name="channel_incoming_calls">Incoming calls</string>
+    <string name="channel_incoming_calls_description">Rings for a direct message call</string>
+    <string name="channel_call_waiting">Calls while in a call</string>
+    <string name="channel_call_waiting_description">A direct message call ringing while you are in another call</string>
     <string name="call_in_progress">In a voice call</string>
     <string name="call_leave">Leave</string>
     <string name="call_in_progress_camera">In a voice call · Camera on</string>

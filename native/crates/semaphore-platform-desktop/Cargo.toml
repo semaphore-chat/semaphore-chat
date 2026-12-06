@@ -62,10 +62,16 @@ windows-sys = { version = "0.61", features = [
 ] }
 # The taskbar overlay is a COM interface, which windows-sys doesn't bind. The version
 # gpui-pre-windows already pulls, so only features are added.
+# identity.rs stamps the Start menu shortcut's AppUserModelID through IPropertyStore.
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

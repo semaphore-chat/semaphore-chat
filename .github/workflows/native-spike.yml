@@ -260,6 +260,45 @@ jobs:
       - name: Report the binary size
         shell: bash
         run: ls -l target/release/semaphore-app.exe
+      # The exe's own icon and version resources (crates/semaphore-app/build.rs): icon group 1 with
+      # every size of packaging/windows/semaphore-chat.ico (gpui loads resource 1 for its windows;
+      # Explorer, the taskbar and the shortcuts read it too), and VERSIONINFO's names.
+      - name: Check the exe's icon and version resources
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target/release/semaphore-app.exe).Path
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Res {
+            [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+            public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+            [DllImport("kernel32", SetLastError = true)]
+            public static extern IntPtr FindResourceW(IntPtr module, IntPtr name, IntPtr type);
+            [DllImport("kernel32", SetLastError = true)]
+            public static extern IntPtr LoadResource(IntPtr module, IntPtr info);
+            [DllImport("kernel32", SetLastError = true)]
+            public static extern IntPtr LockResource(IntPtr data);
+            // RT_GROUP_ICON (14), resource 1: the number of images in the group, or -1.
+            public static int IconGroupCount(string path) {
+              IntPtr module = LoadLibraryExW(path, IntPtr.Zero, 0x2 | 0x20); // AS_DATAFILE | AS_IMAGE_RESOURCE
+              if (module == IntPtr.Zero) return -1;
+              IntPtr info = FindResourceW(module, (IntPtr)1, (IntPtr)14);
+              if (info == IntPtr.Zero) return -1;
+              IntPtr data = LockResource(LoadResource(module, info));
+              return Marshal.ReadInt16(data, 4);
+            }
+          }
+          "@
+          $count = [Res]::IconGroupCount($exe)
+          $info = (Get-Item $exe).VersionInfo
+          "icon group 1: $count images"
+          $info | Format-List ProductName, FileDescription, CompanyName, FileVersion, ProductVersion, LegalCopyright
+          if ($count -ne 8) { throw "the exe's icon group 1 has $count images, not the .ico's 8" }
+          if ($info.ProductName -ne 'Semaphore Chat') { throw "ProductName is '$($info.ProductName)'" }
+          if ($info.FileDescription -ne 'Semaphore Chat') { throw "FileDescription is '$($info.FileDescription)'" }
+          if (-not $info.FileVersion) { throw 'no FileVersion' }
+          if ($info.LegalCopyright -notmatch "^Copyright \(c\) $((Get-Date).Year) ") { throw "LegalCopyright is '$($info.LegalCopyright)'" }
       - uses: actions/upload-artifact@v7
         with:
           name: semaphore-app-windows

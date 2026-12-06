@@ -176,7 +176,8 @@ rpm:
 compression: normal
 
 # Build resources (icons, etc.)
-# Place icons in frontend/build/ directory:
+# The icons in frontend/build/ are rendered from branding/ by scripts/brand-assets.sh (don't edit
+# them by hand: CI checks they match):
 # - icon.ico (Windows)
 # - icon.icns (macOS)
 # - icon.png (Linux, 512x512)

@@ -110,17 +110,13 @@ in_image() {
   local stage="$work/root"
   install -Dm755 "$bin" "$stage/usr/bin/$BIN_NAME"
 
-  # Icons: the app ships one 512 px PNG (crates/semaphore-platform-desktop/assets/icon.png);
-  # hicolor wants the standard sizes, so derive them from it.
-  local icon_src="$NATIVE_DIR/crates/semaphore-platform-desktop/assets/icon.png"
+  # Icons: every hicolor size is pre-rendered from branding/mark.svg by scripts/brand-assets.sh
+  # (native/packaging/linux/icons), so small sizes are drawn for their size, not scaled down.
+  local icon_dir="$NATIVE_DIR/packaging/linux/icons"
   for size in 16 24 32 48 64 128 256 512; do
     local dir="$stage/usr/share/icons/hicolor/${size}x${size}/apps"
     install -d "$dir"
-    if [ "$size" = 512 ]; then
-      install -m644 "$icon_src" "$dir/$APP_ID.png"
-    else
-      convert "$icon_src" -strip -depth 8 -filter Lanczos -resize "${size}x${size}" "$dir/$APP_ID.png"
-    fi
+    install -m644 "$icon_dir/${size}x${size}.png" "$dir/$APP_ID.png"
   done
 
   write_desktop() { # <Exec> <path>

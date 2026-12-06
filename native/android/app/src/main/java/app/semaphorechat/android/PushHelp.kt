@@ -67,7 +67,8 @@ object TestNotification {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val built = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_semaphore)
+            .setColor(context.getColor(R.color.brand_accent))
             .setContentTitle(title)
             .setContentText(body)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

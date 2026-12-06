@@ -8281,6 +8281,7 @@ name = "semaphore-app"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "embed-resource",
  "futures-util",
  "gpui-kit",
  "image",

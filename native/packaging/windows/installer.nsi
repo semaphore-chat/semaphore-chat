@@ -51,8 +51,8 @@
 !ifndef OUT_FILE
   !define OUT_FILE "Semaphore-Chat-Native-Setup-${VERSION}-x64.exe"
 !endif
-; Default: the repository's existing Windows icon, the one electron-builder uses for the
-; Electron installer (frontend/build/icon.ico, copied here unchanged).
+; Default: the Windows icon scripts/brand-assets.sh renders from branding/ (the same file as
+; frontend/build/icon.ico, which electron-builder uses, and the exe's own icon resource).
 !ifndef ICON
   !define ICON "semaphore-chat.ico"
 !endif
@@ -106,7 +106,9 @@ VIAddVersionKey /LANG=1033 "FileDescription" "${APP_NAME} installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "CompanyName" "${PUBLISHER}"
-VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) 2025 ${PUBLISHER}"
+; The year the installer was compiled, as the exe's own resource takes it from its build.
+!define /date BUILD_YEAR "%Y"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) ${BUILD_YEAR} ${PUBLISHER}"
 
 !ifndef BUILD_UNINSTALLER
   ; Per-user by default; a previous install's own directory wins (upgrade in place), and /D=

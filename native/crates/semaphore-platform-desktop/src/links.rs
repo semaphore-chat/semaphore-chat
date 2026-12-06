@@ -606,6 +606,12 @@ pub(crate) fn registry_value(subkey: &str, name: &str) -> Option<String> {
     windows::value(subkey, name)
 }
 
+/// Sets one `REG_SZ` value under `HKEY_CURRENT_USER\<subkey>`, creating the key.
+#[cfg(windows)]
+pub(crate) fn set_registry_value(subkey: &str, name: &str, data: &str) -> Result<(), CoreError> {
+    windows::set(subkey, name, data)
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -751,54 +757,61 @@ mod windows {
 
     pub fn register(target: &RegisterTarget) -> Result<Registered, CoreError> {
         for (subkey, name, data) in registry_values(&target.exe) {
-            let subkey_w = wide(&subkey);
-            let mut key: HKEY = std::ptr::null_mut();
-            // SAFETY: valid strings, and `key` is closed below.
-            let status = unsafe {
-                RegCreateKeyExW(
-                    HKEY_CURRENT_USER,
-                    subkey_w.as_ptr(),
-                    0,
-                    std::ptr::null(),
-                    REG_OPTION_NON_VOLATILE,
-                    KEY_SET_VALUE | KEY_QUERY_VALUE,
-                    std::ptr::null(),
-                    &mut key,
-                    std::ptr::null_mut(),
-                )
-            };
-            if status != ERROR_SUCCESS {
-                return Err(failed(&subkey, format!("RegCreateKeyExW {status}")));
-            }
-            let name_w = wide(&name);
-            let data_w = wide(&data);
-            let status = if read(key, &name_w).is_some_and(|current| {
-                current
-                    .iter()
-                    .take_while(|&&c| c != 0)
-                    .eq(data_w.iter().take_while(|&&c| c != 0))
-            }) {
-                ERROR_SUCCESS
-            } else {
-                // SAFETY: `data_w` is `len * 2` bytes, NUL included.
-                unsafe {
-                    RegSetValueExW(
-                        key,
-                        name_w.as_ptr(),
-                        0,
-                        REG_SZ,
-                        data_w.as_ptr().cast(),
-                        (data_w.len() * 2) as u32,
-                    )
-                }
-            };
-            // SAFETY: opened above.
-            unsafe { RegCloseKey(key) };
-            if status != ERROR_SUCCESS {
-                return Err(failed(&subkey, format!("RegSetValueExW {status}")));
-            }
+            set(&subkey, &name, &data)?;
         }
         Ok(Registered::Ours)
+    }
+
+    /// One `REG_SZ` value under `HKEY_CURRENT_USER\<subkey>`, creating the key; a value that
+    /// already holds `data` is left alone.
+    pub(super) fn set(subkey: &str, name: &str, data: &str) -> Result<(), CoreError> {
+        let subkey_w = wide(subkey);
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: valid strings, and `key` is closed below.
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE | KEY_QUERY_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(failed(subkey, format!("RegCreateKeyExW {status}")));
+        }
+        let name_w = wide(name);
+        let data_w = wide(data);
+        let status = if read(key, &name_w).is_some_and(|current| {
+            current
+                .iter()
+                .take_while(|&&c| c != 0)
+                .eq(data_w.iter().take_while(|&&c| c != 0))
+        }) {
+            ERROR_SUCCESS
+        } else {
+            // SAFETY: `data_w` is `len * 2` bytes, NUL included.
+            unsafe {
+                RegSetValueExW(
+                    key,
+                    name_w.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data_w.as_ptr().cast(),
+                    (data_w.len() * 2) as u32,
+                )
+            }
+        };
+        // SAFETY: opened above.
+        unsafe { RegCloseKey(key) };
+        if status != ERROR_SUCCESS {
+            return Err(failed(subkey, format!("RegSetValueExW {status}")));
+        }
+        Ok(())
     }
 
     /// Windows only (the `windows-link` CI job): [`registry_value`] against a real, temporary

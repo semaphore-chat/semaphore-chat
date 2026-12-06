@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark mode's window theme: see values/themes.xml. -->
+<resources>
+    <style name="Theme.Semaphore.Base" parent="@android:style/Theme.Material.NoActionBar" />
+</resources>

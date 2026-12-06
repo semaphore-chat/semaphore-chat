@@ -58,7 +58,6 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "generate:api": "openapi-ts",
-    "generate:pwa-assets": "node scripts/generate-pwa-assets.mjs",
     "ladle": "ladle serve",
     "ladle:build": "ladle build",
     "ux-shots": "node scripts/ux-shots.mjs",
