@@ -97,7 +97,14 @@ const info = await page.evaluate(async ({ url, tok, cfg }) => {
 
   let n = 0;
   const period = Math.round(cfg.beepEvery * cfg.FPS);
+  let pending = null; // a resize, applied when the next frame is drawn
   const draw = () => {
+    if (pending) {
+      // Resizing clears the canvas: draw in the same task, so no blank
+      // frame is captured
+      [desk, c.width, c.height] = pending;
+      pending = null;
+    }
     const w = c.width;
     if (n % period === 0) beep();
     g.drawImage(desk, 0, 0);
@@ -143,7 +150,7 @@ const info = await page.evaluate(async ({ url, tok, cfg }) => {
     top.active = active; await s.setParameters(p);
     return p.encodings.map((e) => `${e.rid}:${e.active}:${e.scaleResolutionDownBy}`).join(' ');
   };
-  window.__resize = (w, h) => { desk = resized; c.width = w; c.height = h; };
+  window.__resize = (w, h) => { pending = [resized, w, h]; };
   window.__stats = async () => {
     const st = await video.sender.getStats(); const out = [];
     st.forEach((s) => { if (s.type === 'outbound-rtp') out.push(`${s.rid}:${s.frameWidth}x${s.frameHeight}@${s.framesPerSecond} key=${s.keyFramesEncoded} impl=${s.encoderImplementation} lim=${s.qualityLimitationReason}`); });
