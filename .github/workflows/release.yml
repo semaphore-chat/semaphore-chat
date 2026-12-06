@@ -8,10 +8,11 @@ name: Release
 #     the Linux packages, the Windows zip and installer, the signed APK, latest.json signed with
 #     NATIVE_UPDATE_SIGNING_KEY), then `assemble` combines them (.github/scripts/combine-release.py)
 #     with one SHA256SUMS and one body (.github/scripts/release-notes.sh), read-only.
-#   - `publish` is the ONLY job that writes and the only one that creates or edits the release,
-#     so nothing races: it creates a DRAFT with every asset, checks them, then publishes it as the
-#     repository's Latest (which the Electron app's updater reads), and moves the native update
-#     feed (native-preview-feed) last, so neither updater ever sees a release with half its files.
+#   - `publish` is the only job that creates or edits the release (`feed` writes too, only to
+#     the feed release), so nothing races: it creates a DRAFT with every asset, checks them, then
+#     publishes it as the repository's Latest (which the Electron app's updater reads); then the
+#     `feed` job moves the native update feed (native-preview-feed). Neither updater ever sees a
+#     release with half its files, and both jobs are re-runnable on their own.
 #   - A native failure fails the release. The dispatch input include_native=false is the escape
 #     hatch: Electron only, the feed left alone (it isn't for a tag push; see packaging.md).
 #
@@ -20,6 +21,8 @@ name: Release
 # whole release (its assets and notes.md) as the workflow artifact `release-<version>`. A pull
 # request builds the next minor version after the newest v* tag. Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
+# Tags are plain vX.Y.Z: a pre-release tag (v1.0.0-rc.1) still gets images and the chart from
+# docker-publish.yml and helm-publish.yml, but this workflow refuses it, so no GitHub release.
 # See CLAUDE.md, "Cutting a release", and native/docs/packaging.md, "Releasing".
 
 on:
@@ -48,6 +51,14 @@ on:
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
       - 'native/scripts/update-feed.sh'
+      # The release-only paths of what it calls (native-package.yml's `release: true`, signing,
+      # manifest checks, the release APK).
+      - '.github/workflows/native-package.yml'
+      - 'native/scripts/manifest-signature.sh'
+      - 'native/scripts/check-manifest.py'
+      - 'native/scripts/android.sh'
+      - 'native/scripts/android-version-code.sh'
+      - 'native/packaging/**'
 
 concurrency:
   group: release-${{ github.event.pull_request.number || github.ref }}
@@ -96,6 +107,10 @@ jobs:
               publish=true
               ;;
             workflow_dispatch)
+              # From a branch only: called workflows see the caller's ref, and a tag ref (say an
+              # electron-v* one) must never look like a tag push to them.
+              [ "$REF_TYPE" = branch ] \
+                || { echo "::error::dispatch a dry run from a branch, not a $REF_TYPE ($REF_NAME)"; exit 1; }
               version="${INPUT_VERSION#v}"
               [ "$INPUT_NATIVE" = false ] && include_native=false
               ;;
@@ -261,19 +276,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The only job that can write, and it never sees a signing key. One release, one writer.
+  # The only job that writes the release, and it never sees a signing key. One release, one
+  # writer. Re-runnable: each step checks what an earlier attempt already did (a draft with some
+  # or all assets, or the published release) and does only what is left.
   publish:
-    name: Publish the release and the native feed
+    name: Publish the release
     needs: [prepare, assemble]
     if: needs.prepare.outputs.publish == 'true' && needs.assemble.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
-    # One feed: native-release.yml uses the same group, so feed updates never interleave.
-    concurrency:
-      group: native-release-feed
-      cancel-in-progress: false
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
@@ -294,7 +307,17 @@ jobs:
         run: |
           native/scripts/manifest-signature.sh verify \
             native/packaging/update-signing-key.pub.pem out/assets/native-latest.json
+      - name: What an earlier attempt left
+        id: state
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft --jq .isDraft > state 2>/dev/null; then
+            if [ "$(cat state)" = true ]; then echo "state=draft"; else echo "state=published"; fi
+          else
+            echo "state=none"
+          fi >> "$GITHUB_OUTPUT"
       - name: Release notes with GitHub's generated change list
+        if: steps.state.outputs.state != 'published'
         run: |
           set -euo pipefail
           args=(-f "tag_name=$TAG")
@@ -304,26 +327,62 @@ jobs:
           [ "$INCLUDE_NATIVE" = true ] && native=(out/notes/native.md)
           .github/scripts/release-notes.sh "$VERSION" "$GH_REPO" out/notes/changes.md "${native[@]}" > notes.md
       - name: Create the release as a draft, with every asset
+        if: steps.state.outputs.state == 'none'
         run: |
-          set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::a release $TAG already exists; if it is this run's unfinished draft, delete it and re-run"
-            exit 1
-          fi
           gh release create "$TAG" --verify-tag --draft --title "Semaphore Chat $VERSION" \
             --notes-file notes.md out/assets/*
-      - name: Check every asset is on the draft
+      # A draft from an earlier attempt: (re)upload every asset (an interrupted upload may have
+      # left one half there) and refresh the notes.
+      - name: Complete the draft from an earlier attempt
+        if: steps.state.outputs.state == 'draft'
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" out/assets/* --clobber
+          gh release edit "$TAG" --title "Semaphore Chat $VERSION" --notes-file notes.md
+      # Also the gate for a published release from an earlier attempt: it must hold exactly
+      # these assets, or nothing more is done.
+      - name: Check every asset is on the release
         run: |
           set -euo pipefail
           published="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
           expected="$(find out/assets -maxdepth 1 -type f -printf '%f\n' | sort)"
           [ "$published" = "$expected" ] \
-            || { echo "::error::the draft's assets differ:"; diff <(echo "$expected") <(echo "$published"); exit 1; }
+            || { echo "::error::the release's assets differ:"; diff <(echo "$expected") <(echo "$published"); exit 1; }
       - name: Publish as the Latest release
+        if: steps.state.outputs.state != 'published'
         run: gh release edit "$TAG" --draft=false --prerelease=false --latest
-      # Last, so the feed never names a file that isn't published.
-      - name: Move the native update feed
-        if: env.INCLUDE_NATIVE == 'true'
+
+  # Last, so the feed never names a file that isn't published; its own job, so it can be re-run
+  # alone. native-release.yml's publish shares the group, so feed updates never interleave.
+  # GitHub keeps one running and one pending job per group: a third arrival cancels the pending
+  # one, which then only needs a re-run (update-feed.sh is idempotent).
+  feed:
+    name: Move the native update feed
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.include_native == 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: native-release-feed
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ needs.prepare.outputs.version }}
+          path: out
+      - name: Verify the native signature again
+        run: |
+          native/scripts/manifest-signature.sh verify \
+            native/packaging/update-signing-key.pub.pem out/assets/native-latest.json
+      - name: Move the feed
         run: |
           native/scripts/update-feed.sh out/assets/native-latest.json \
             out/assets/native-latest.json.sig "$GITHUB_SHA"

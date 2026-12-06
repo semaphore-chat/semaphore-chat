@@ -155,38 +155,91 @@ grep -q '^## \[0.11.0\]' "$work/notes-cl.md" && fail "the CHANGELOG heading shou
 grep -q '^## \[0.10.0\]' "$work/notes-cl.md" && fail "the next CHANGELOG section leaked in"
 ok "a CHANGELOG.md section for the version replaces the change list"
 
-echo "== update-feed.sh (stub gh)"
+echo "== update-feed.sh (stub gh, a folder per release)"
+# The stub keeps the feed release as a folder ($FEED_DIR, absent = no release); an asset's id is
+# its name. FAIL_ON names an upload basename to fail on (a dropped connection mid-upload).
 stub="$work/bin"
 mkdir -p "$stub"
 cat >"$stub/gh" <<'EOF'
 #!/usr/bin/env bash
-# A stub gh: logs every call; the feed's current latest.json is $FEED_CURRENT (or none).
 echo "gh $*" >>"$GH_LOG"
+args=("$@")
+last="${args[-1]}"
 case "$1 $2" in
-  "release view") [ -n "${FEED_EXISTS:-}" ] ;;
+  "release view") [ -d "$FEED_DIR" ] ;;
+  "release create")
+    mkdir -p "$FEED_DIR"
+    for a in "$@"; do [ -f "$a" ] && cp "$a" "$FEED_DIR/"; done; true ;;
+  "release upload")
+    for a in "$@"; do
+      [ -f "$a" ] || continue
+      [ -n "${FAIL_ON:-}" ] && [ "$(basename "$a")" = "$FAIL_ON" ] && { echo "HTTP 502" >&2; exit 1; }
+      cp "$a" "$FEED_DIR/"
+    done ;;
   "release download")
-    [ -n "${FEED_CURRENT:-}" ] || exit 1
-    dir="${@: -1}"; printf '{"version": "%s"}\n' "$FEED_CURRENT" >"$dir/latest.json" ;;
-  *) exit 0 ;;
+    dir=""; patterns=()
+    while [ $# -gt 0 ]; do
+      case "$1" in --dir) dir="$2"; shift ;; --pattern) patterns+=("$2"); shift ;; esac; shift
+    done
+    found=0
+    for p in "${patterns[@]}"; do [ -f "$FEED_DIR/$p" ] && cp "$FEED_DIR/$p" "$dir/" && found=1; done
+    [ "$found" = 1 ] ;;
+  "release edit") true ;;
+  "api repos/"*) for f in "$FEED_DIR"/*; do echo "$(basename "$f") $(basename "$f")"; done ;;
+  "api -X")
+    case "$3" in
+      DELETE) rm -f "$FEED_DIR/${last##*/}" ;;
+      PATCH) id="${4##*/}"; mv "$FEED_DIR/$id" "$FEED_DIR/${last#name=}" ;;
+    esac ;;
+  *) echo "stub gh: unexpected $*" >&2; exit 2 ;;
 esac
 EOF
 chmod +x "$stub/gh"
+feeddir="$work/feed"
+mkfeed() {  # a feed serving version $1
+  rm -rf "$feeddir"; mkdir -p "$feeddir"
+  printf '{"version": "%s"}\n' "$1" >"$feeddir/latest.json"
+  echo "old-signature" >"$feeddir/latest.json.sig"
+}
 manifest="$work/signed/release/latest.json" signature="$work/signed/release/latest.json.sig"
-feed() { PATH="$stub:$PATH" GH_REPO="$REPO" GH_LOG="$work/gh.log" GITHUB_STEP_SUMMARY= \
-  native/scripts/update-feed.sh "$manifest" "$signature" deadbeef >/dev/null; }
-: >"$work/gh.log"; FEED_EXISTS=1 FEED_CURRENT=0.1.1 feed
-grep -q '^gh release upload native-preview-feed .*/latest.json .*/latest.json.sig --clobber$' "$work/gh.log" \
-  || fail "0.1.1 -> $V didn't upload latest.json and latest.json.sig"
-grep -q '^gh release edit native-preview-feed --title Native update feed' "$work/gh.log" \
-  || fail "the feed isn't retitled"
-ok "the feed moves 0.1.1 -> $V (sort -V orders 0.12.0 after 0.1.1) and is retitled"
-: >"$work/gh.log"; FEED_EXISTS=1 FEED_CURRENT=0.13.0 feed
-grep -q "release upload" "$work/gh.log" && { cat "$work/gh.log" >&2; fail "a newer feed was replaced by an older release"; }
+feed() { PATH="$stub:$PATH" GH_REPO="$REPO" GH_LOG="$work/gh.log" FEED_DIR="$feeddir" GITHUB_STEP_SUMMARY= \
+  native/scripts/update-feed.sh "$manifest" "$signature" deadbeef >"$work/feed.log" 2>&1; }
+serves() { cmp -s "$feeddir/latest.json" "$manifest" && cmp -s "$feeddir/latest.json.sig" "$signature"; }
+only_pair() { [ "$(ls "$feeddir" | sort | tr '\n' ' ')" = "latest.json latest.json.sig " ]; }
+
+mkfeed 0.1.1; : >"$work/gh.log"
+feed || { cat "$work/feed.log" >&2; fail "0.1.1 -> $V failed"; }
+serves && only_pair || fail "after 0.1.1 -> $V the feed isn't exactly the new pair"
+grep -q 'release upload native-preview-feed .*/latest.json.sig.new .*/latest.json.new --clobber' "$work/gh.log" \
+  || fail "the pair wasn't staged under temporary names"
+grep -q '^gh release edit native-preview-feed --title Native update feed' "$work/gh.log" || fail "not retitled"
+sig_at="$(grep -n 'PATCH .*latest.json.sig.new' "$work/gh.log" | cut -d: -f1)"
+json_at="$(grep -n 'PATCH .*/latest.json.new ' "$work/gh.log" | cut -d: -f1)"
+[ -n "$sig_at" ] && [ -n "$json_at" ] && [ "$sig_at" -lt "$json_at" ] || fail "the signature wasn't swapped in first"
+ok "the feed moves 0.1.1 -> $V through staged names, the signature swapped first, and is retitled"
+
+: >"$work/gh.log"; feed || fail "a re-run on a current feed failed"
+grep -q 'release upload' "$work/gh.log" && fail "a feed already serving $V was uploaded again"
+ok "a re-run when the feed already serves $V changes nothing"
+
+mkfeed 0.13.0; : >"$work/gh.log"; feed
+grep -q 'release upload' "$work/gh.log" && fail "a newer feed was replaced by an older release"
 ok "a newer feed (0.13.0) is left alone"
-: >"$work/gh.log"; FEED_EXISTS= FEED_CURRENT= feed
+
+mkfeed 0.1.1
+FAIL_ON=latest.json.new feed && fail "a failed upload was reported as success"
+grep -q '"version": "0.1.1"' "$feeddir/latest.json" && grep -q old-signature "$feeddir/latest.json.sig" \
+  || fail "a failed upload changed the live pair"
+ok "an upload that fails part way leaves the live pair as it was"
+feed || { cat "$work/feed.log" >&2; fail "the re-run after a failed upload failed"; }
+serves && only_pair || fail "the re-run didn't repair the feed"
+ok "re-running after the failure moves the feed and leaves no staged files"
+
+rm -rf "$feeddir"; : >"$work/gh.log"; feed || fail "creating the feed failed"
 grep -q '^gh release create native-preview-feed --target deadbeef --prerelease --latest=false --title Native update feed' "$work/gh.log" \
-  || fail "a missing feed isn't created"
-ok "a missing feed release is created as a pre-release"
+  || fail "a missing feed isn't created as a pre-release"
+serves || fail "the created feed doesn't serve the pair"
+ok "a missing feed release is created as a pre-release with the pair"
 
 echo
 echo "test-combine-release: $passed checks passed"

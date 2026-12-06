@@ -304,11 +304,14 @@ jobs:
     name: Create GitHub Release
     needs: [quality-check, build-windows, build-linux]
     runs-on: ubuntu-latest
-    # Electron-only re-releases (electron-v* tags) only: a full v* release is published by
-    # release.yml, which calls this workflow, so this job is skipped when called.
+    # Electron-only re-releases (electron-v* tags) only, and only when this workflow runs as
+    # itself on that tag push: called (release.yml), github.ref and github.event_name are the
+    # caller's, but github.workflow_ref names the caller's file, so a call can never publish.
     # Use always() to run even if some platform builds were skipped
     if: |
-      always() && startsWith(github.ref, 'refs/tags/electron-v') &&
+      always() && github.event_name == 'push' &&
+      contains(github.workflow_ref, '/electron-build.yml@') &&
+      startsWith(github.ref, 'refs/tags/electron-v') &&
       (needs.build-windows.result == 'success' || needs.build-linux.result == 'success')
     permissions:
       contents: write

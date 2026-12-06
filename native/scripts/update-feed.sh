@@ -3,16 +3,25 @@
 #
 #   scripts/update-feed.sh <latest.json> <latest.json.sig> <target-commit>
 #
-# Uploads the two files, as latest.json and latest.json.sig, to the fixed pre-release
+# Puts the two files, as latest.json and latest.json.sig, on the fixed pre-release
 # native-preview-feed (FEED_TAG), whose asset URL installed desktop copies have compiled in.
 # Run it LAST, after the versioned release is published and every file the manifest names is
 # checked to be there, so the feed never names a file that isn't. An older version never
 # replaces a newer one: re-running an old release leaves the feed alone. Creates the feed
 # release (at <target-commit>) if it doesn't exist, and keeps its title and description current.
 #
-# Needs gh with GH_TOKEN (contents: write) and GH_REPO. Callers: release.yml (a vX.Y.Z release)
-# and native-release.yml (a native-vX.Y.Z release); both run it in the concurrency group
-# native-release-feed so two feed updates never interleave.
+# Safe to re-run, and a failure never leaves a half-written feed behind for long:
+#   1. both files are uploaded under temporary names (latest.json.new, latest.json.sig.new),
+#      so a failed upload leaves the live pair untouched;
+#   2. then swapped in, the signature first: delete the live file, rename the new one (two quick
+#      API calls each). A client reading in between fails one check and retries an hour later;
+#   3. then both live files are downloaded and compared byte for byte with the inputs. Any
+#      difference fails the run; running the script again repairs it.
+# A feed that already serves exactly these bytes is left alone.
+#
+# Needs gh with GH_TOKEN (contents: write) and GH_REPO, and jq. Callers: release.yml's `feed`
+# job and native-release.yml's publish job, both in the concurrency group native-release-feed.
+# Manual recovery: native/docs/packaging.md, "The update feed".
 set -euo pipefail
 
 die() { echo "update-feed: $*" >&2; exit 1; }
@@ -29,26 +38,75 @@ version="$(jq -er .version "$manifest")" || die "$manifest has no version"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# The feed's asset names are fixed: the client fetches .../latest.json and .../latest.json.sig.
-cp "$manifest" "$work/latest.json"
-cp "$signature" "$work/latest.json.sig"
+mkdir -p "$work/new" "$work/current" "$work/check"
+cp "$manifest" "$work/new/latest.json"
+cp "$signature" "$work/new/latest.json.sig"
+cp "$manifest" "$work/new/latest.json.new"
+cp "$signature" "$work/new/latest.json.sig.new"
 
-if gh release view "$FEED_TAG" >/dev/null 2>&1; then
-  mkdir -p "$work/current"
-  if gh release download "$FEED_TAG" --pattern latest.json --dir "$work/current" 2>/dev/null; then
-    current="$(jq -r .version "$work/current/latest.json")"
+summary() {
+  echo "$1"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >> "$GITHUB_STEP_SUMMARY"; fi
+}
+
+# The feed's assets as "<id> <name>" lines.
+assets() {
+  gh api "repos/$GH_REPO/releases/tags/$FEED_TAG" --jq '.assets[] | "\(.id) \(.name)"'
+}
+asset_id() { assets | awk -v name="$1" '$2 == name { print $1 }'; }
+
+# Whether the live pair is exactly the new pair.
+serves_new() {
+  rm -f "$work/check"/*
+  gh release download "$FEED_TAG" --pattern latest.json --pattern latest.json.sig \
+    --dir "$work/check" 2>/dev/null || return 1
+  cmp -s "$work/check/latest.json" "$work/new/latest.json" \
+    && cmp -s "$work/check/latest.json.sig" "$work/new/latest.json.sig"
+}
+
+if ! gh release view "$FEED_TAG" >/dev/null 2>&1; then
+  gh release create "$FEED_TAG" --target "$target" --prerelease --latest=false \
+    --title "$TITLE" --notes "$NOTES" "$work/new/latest.json" "$work/new/latest.json.sig"
+  serves_new || die "the new feed release doesn't serve the files just uploaded"
+  summary "feed: created https://github.com/$GH_REPO/releases/download/$FEED_TAG/latest.json -> $version"
+  exit 0
+fi
+
+if serves_new; then
+  summary "feed: already serves $version; nothing to do"
+  gh release edit "$FEED_TAG" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false >/dev/null
+  exit 0
+fi
+
+if gh release download "$FEED_TAG" --pattern latest.json --dir "$work/current" 2>/dev/null; then
+  current="$(jq -r .version "$work/current/latest.json" 2>/dev/null || echo unknown)"
+  if [ "$current" != unknown ] && [ "$current" != "$version" ]; then
     newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)"
-    if [ "$current" != "$version" ] && [ "$newest" = "$current" ]; then
+    if [ "$newest" = "$current" ]; then
       echo "::warning::the feed is at $current, newer than $version: left as it is"
       exit 0
     fi
   fi
-  gh release upload "$FEED_TAG" "$work/latest.json" "$work/latest.json.sig" --clobber
-  gh release edit "$FEED_TAG" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false >/dev/null
-else
-  gh release create "$FEED_TAG" --target "$target" --prerelease --latest=false \
-    --title "$TITLE" --notes "$NOTES" "$work/latest.json" "$work/latest.json.sig"
 fi
-line="feed: https://github.com/$GH_REPO/releases/download/$FEED_TAG/latest.json -> $version"
-echo "$line"
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$line" >> "$GITHUB_STEP_SUMMARY"; fi
+
+# 1. Stage both under temporary names: the live pair is untouched if this fails.
+gh release upload "$FEED_TAG" "$work/new/latest.json.sig.new" "$work/new/latest.json.new" --clobber
+
+# 2. Swap, the signature first.
+swap() {
+  local name="$1" staged old
+  staged="$(asset_id "$name.new")"
+  [ -n "$staged" ] || die "$name.new is not on the feed release"
+  old="$(asset_id "$name")"
+  if [ -n "$old" ]; then
+    gh api -X DELETE "repos/$GH_REPO/releases/assets/$old" >/dev/null
+  fi
+  gh api -X PATCH "repos/$GH_REPO/releases/assets/$staged" -f "name=$name" >/dev/null
+}
+swap latest.json.sig
+swap latest.json
+
+# 3. Verify what the feed serves now.
+serves_new || die "after the swap the feed doesn't serve the new latest.json and latest.json.sig: run this script again"
+gh release edit "$FEED_TAG" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false >/dev/null
+summary "feed: https://github.com/$GH_REPO/releases/download/$FEED_TAG/latest.json -> $version"

@@ -774,14 +774,20 @@ retired. The two refuse each other's versions: one version, one native build.
    electron-updater could read (`latest*.yml`). The body is `.github/scripts/release-notes.sh`:
    the version's `CHANGELOG.md` section (or GitHub's generated notes), the Electron downloads, the
    images and chart, and "Native clients (preview)" (`scripts/release-notes.sh --section`).
-4. `publish`, the only job that can write (and never sees a key), creates the release as a
-   **draft** with every asset, checks the assets, publishes it as **Latest** (what the Electron
-   app's updater reads), and only then moves the feed (`scripts/update-feed.sh`). Nobody,
-   human or updater, sees a release with half its files.
+4. `publish`, the only job that writes the release (and never sees a key), creates it as a
+   **draft** with every asset, checks the assets, and publishes it as **Latest** (what the
+   Electron app's updater reads). Only then does the `feed` job move the feed
+   (`scripts/update-feed.sh`). Nobody, human or updater, sees a release with half its files.
+   Both jobs are re-runnable on their own (below, "If a release run fails").
 
 The dispatch input `include_native` (default on) is the escape hatch for a dry run of an
 Electron-only release; there is no Electron-only *tag* for full releases (use `electron-vX.Y.Z`
-for an Electron re-release).
+for an Electron re-release). A dispatch runs from a branch only.
+
+**Tags are plain `vX.Y.Z`.** A pre-release tag such as `v1.0.0-rc.1` still matches
+`docker-publish.yml` and `helm-publish.yml`, so it publishes images and the chart, but
+`release.yml` refuses it: no GitHub release, no Electron or native files. Don't push one; dry-run
+instead.
 
 ### The update feed
 
@@ -795,9 +801,29 @@ versioned release. The tag keeps its name: every installed copy has that URL com
 without native files (every installed copy would show an update error), a native-only release
 could never reach it, it loses the never-backwards rule, and the manifest and its signature are
 fetched separately, so "Latest" could move between the two. The feed release has none of these.
-The feed never moves backwards: re-running an older release leaves a newer feed alone. The two
-feed files are replaced in one upload call, not atomically: a client that reads the old manifest
-and the new signature in between fails that check without retry and succeeds an hour later.
+The feed never moves backwards: re-running an older release leaves a newer feed alone.
+`update-feed.sh` never leaves a half-written feed: it uploads the pair under temporary names
+(`latest.json.new`, `latest.json.sig.new`), so a failed upload leaves the live pair untouched,
+then swaps them in, the signature first (delete the live file, rename the new one), then
+downloads both and compares them byte for byte with what it meant to publish. A client that reads
+during the swap (seconds) fails that check without retry and succeeds an hour later. A feed that
+already serves the pair is left alone, so the script is safe to re-run.
+
+**Manual feed recovery.** If the feed is wrong (a failed swap, a hand edit, a bad release to back
+out), download the `release-X.Y.Z` artifact of the release you want the feed at (or that
+release's `native-latest.json` and `native-latest.json.sig` assets), check the signature, and run
+the script with a token that can write releases:
+
+```bash
+gh release download vX.Y.Z --pattern 'native-latest.json*' --dir feed
+native/scripts/manifest-signature.sh verify native/packaging/update-signing-key.pub.pem feed/native-latest.json
+GH_REPO=semaphore-chat/semaphore-chat native/scripts/update-feed.sh \
+  feed/native-latest.json feed/native-latest.json.sig "$(git rev-parse vX.Y.Z)"
+```
+
+To move the feed *back* to an older release, the never-backwards rule refuses; delete the feed's
+`latest.json` asset first (`gh release delete-asset native-preview-feed latest.json`), then run
+the script. The feed is broken for the minute in between.
 
 Versions are plain `X.Y.Z` (the Windows package step takes no `-rc.1`), validated before anything
 builds; the packages are built as that version, assembly refuses a file whose name carries
@@ -824,12 +850,25 @@ The release steps are the repository's (CLAUDE.md, "Cutting a release"); for nat
    shows the new version; an installed older native copy offers the update within an hour (or
    at once from Settings > Desktop app > Check for updates).
 
+### If a release run fails
+
 A failed run publishes nothing it shouldn't: before `publish` nothing is written, the release is a
-draft until all its assets are uploaded, and the feed moves last. If `publish` fails, delete the
-draft (`gh release delete vX.Y.Z`, keeping the tag) and re-run the failed jobs. If a published
-native build turns out bad, stop further uptake by uploading the previous release's
-`native-latest.json` and `.sig` to the feed as `latest.json` and `latest.json.sig` (same bytes, so
-the signature still holds; copies already updated don't go back), and fix forward with a patch
+draft until all its assets are uploaded and checked, and the feed moves last. **Re-run the failed
+jobs; never delete a published release.**
+
+- `publish` failed: re-run it. It looks at what the earlier attempt left: no release (create the
+  draft), a draft (upload every asset again with `--clobber` and refresh the notes), or a
+  published release (only check it holds exactly the expected assets). Then it publishes if that
+  hasn't happened.
+- `feed` failed, or shows *cancelled*: re-run it alone. GitHub keeps one running and one pending
+  job per concurrency group (`native-release-feed`, shared with `native-release.yml`); a third
+  arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
+  re-run. If re-running isn't possible, use "Manual feed recovery" above.
+- A build job failed: fix it on `main`, delete the tag, and tag the fixed commit (nothing was
+  published yet).
+
+If a published native build turns out bad, stop further uptake by moving the feed back to the
+previous release (above; copies already updated don't go back), and fix forward with a patch
 release (Android can't take a lower versionCode).
 
 ### Key rotation
