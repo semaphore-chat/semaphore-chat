@@ -22,6 +22,7 @@
 #include "api/video/video_frame_type.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_codec.h"
+#include "api/video/video_codec_constants.h"
 #include "api/video_codecs/video_encoder.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
@@ -126,8 +127,25 @@ webrtc::scoped_refptr<webrtc::I420Buffer> SyntheticFrame(int width,
 }  // namespace
 
 EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
-  if (config.layers.empty()) {
-    throw std::runtime_error("no layers");
+  // VideoCodec::simulcastStream holds kMaxSimulcastStreams entries and
+  // stores sizes as uint16_t; the frame timestamps divide by the frame rate.
+  if (config.layers.empty() ||
+      config.layers.size() > static_cast<size_t>(webrtc::kMaxSimulcastStreams)) {
+    throw std::runtime_error(std::to_string(config.layers.size()) +
+                             " layers: 1 to " +
+                             std::to_string(webrtc::kMaxSimulcastStreams) +
+                             " are allowed");
+  }
+  for (size_t i = 0; i < config.layers.size(); ++i) {
+    const EncoderProbeLayer& layer = config.layers[i];
+    if (layer.width == 0 || layer.height == 0 || layer.width > 65535 ||
+        layer.height > 65535) {
+      throw std::runtime_error("layer " + std::to_string(i) +
+                               ": each side must be 1 to 65535");
+    }
+    if (layer.max_framerate == 0) {
+      throw std::runtime_error("layer " + std::to_string(i) + " has 0 fps");
+    }
   }
   const std::string codec_name(config.codec);
   webrtc::VideoCodecType codec_type;
