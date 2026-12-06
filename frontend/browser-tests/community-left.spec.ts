@@ -3,7 +3,7 @@ import { openStory } from './story.ts';
 
 /**
  * The community left island (shell/lounge/pieces/community) in a real browser: the channel list is one
- * Tab stop with arrows, Home, End and typeahead; the voice cards' Join and Leave and the user card's
+ * Tab stop with arrows, Home, End and typeahead; the voice rooms' rows and the user card's
  * account menu are reached with Tab; the menu works from the keyboard and Sign out… asks first, Cancel
  * returning to the menu's button; nothing scrolls sideways at 320 px.
  */
@@ -28,7 +28,7 @@ test.describe('community-left @keyboard', () => {
   test('the channel list is one Tab stop; arrows, Home, End and typeahead move in it; Tab leaves it', async ({ page }) => {
     await openStory(page, 'community-left--five-channels', TABLET);
     const islandLinks = island(page).getByRole('link');
-    // One Tab stop among the channel rows' links (the room cards' name links are separate stops, below the list).
+    // One Tab stop among the channel rows' links (the voice rooms' rows are separate stops, below the list).
     expect(
       await islandLinks.evaluateAll((all) => all.filter((a) => a.hasAttribute('data-lounge-row') && a.tabIndex === 0).length),
     ).toBe(1);
@@ -45,21 +45,19 @@ test.describe('community-left @keyboard', () => {
     await page.keyboard.press('c');
     expect(await focusedText(page)).toMatch(/^clips, unread, 2 mentions/);
     await page.keyboard.press('Tab');
-    // Next stop after the list: the first voice card's name link, then its button.
-    expect(await focusedText(page)).toBe('Squad Up');
-    await page.keyboard.press('Tab');
-    expect(await focusedName(page)).toBe('Leave Squad Up');
-  });
-
-  test('voice cards: the name link, Leave and Join are reached with Tab', async ({ page }) => {
-    await openStory(page, 'community-left--default', TABLET);
-    await tabTo(page, 'Squad Up');
-    await page.keyboard.press('Tab');
-    expect(await focusedName(page)).toBe('Leave Squad Up');
-    await page.keyboard.press('Tab');
-    expect(await focusedText(page)).toBe('AFK');
+    // Next stop after the list: the first voice room's row (you are in it: it opens the room), then the next room's.
+    expect(await focusedName(page)).toBe('Squad Up, open the room');
     await page.keyboard.press('Tab');
     expect(await focusedName(page)).toBe('Join AFK');
+  });
+
+  test("voice rooms: each room's row is one Tab stop; the people under it are not", async ({ page }) => {
+    await openStory(page, 'community-left--default', TABLET);
+    await tabTo(page, 'Squad Up, open the room');
+    await page.keyboard.press('Tab');
+    expect(await focusedName(page)).toBe('Join AFK');
+    await page.keyboard.press('Shift+Tab');
+    expect(await focusedName(page)).toBe('Squad Up, open the room');
   });
 
   test('user card: status only; the account menu is its one control and is reached with Tab after the voice rooms', async ({ page }) => {

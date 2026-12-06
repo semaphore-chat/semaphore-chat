@@ -23,6 +23,7 @@ import {
   MEMBER_GROUPS,
   loading,
   LONG,
+  MARKED,
   manyChannels,
   noop,
   NOW,
@@ -143,7 +144,7 @@ export const NotInCall = () => (
   <Left rooms={[room({ name: 'Squad Up', people: SQUAD.slice(0, 2) }), AFK]} user={USER_IDLE} />
 );
 
-/** Rooms: empty, three people, twelve people (+N), one joining. Every room's name is a link to its stage. */
+/** Rooms (native's rows): three people, twelve people, empty, one joining (a spinner on its row). Each row joins and opens the room. */
 export const VoiceRooms = () => (
   <Left
     user={USER_IDLE}
@@ -156,14 +157,33 @@ export const VoiceRooms = () => (
   />
 );
 
-/** You are here with twelve, two talking. */
+/** You are here (connected while another channel is on screen: the strong row, a green speaker) with twelve, two talking. */
 export const HereWithTwelve = () => (
   <Left rooms={[room({ name: 'Squad Up', people: TWELVE, youAreHere: true, speaking: new Set(['u-dropbear', 'u-pri']) }), AFK]} />
 );
 
-/** Joining is not allowed in one room (no permission): no Join, a note instead. */
+/** Joining is not allowed in one room (no permission): a lock for the speaker; the row only opens the room. */
 export const CannotJoin = () => (
   <Left user={USER_IDLE} rooms={[room({ name: 'Staff call', people: SQUAD.slice(0, 2), canJoin: false }), AFK]} />
+);
+
+/**
+ * The marks in your own room, native's order: Live (screen share), muted, muted by a moderator (the same mic off),
+ * deafened, all three at once. dropbear, pri and you are in the speaking set: pri is muted, so only dropbear and you
+ * wear the ring (inside the avatar).
+ */
+export const PeopleMarks = () => (
+  <Left rooms={[room({ name: 'Squad Up', people: MARKED, youAreHere: true, speaking: new Set(['u-dropbear', 'u-alexk', 'u-pri']) }), AFK]} />
+);
+
+/** The room you are in is the screen on show: its row is the selected pill (no channel is selected then). */
+export const RoomOnScreen = () => (
+  <Left channels={{ selectedId: null }} rooms={[{ ...SQUAD_HERE, open: true }, AFK]} />
+);
+
+/** Another room's pre-join is on screen (you are not in it): that row is selected and still says Join. */
+export const PreJoinOnScreen = () => (
+  <Left user={USER_IDLE} channels={{ selectedId: null }} rooms={[room({ name: 'Squad Up', people: SQUAD.slice(0, 2), open: true }), AFK]} />
 );
 
 /** A plain member: no community menu, the header is not a button. */
@@ -175,7 +195,7 @@ export const NoAroundCount = () => <Left view={{ header: { ...HEADER, aroundCoun
 /** Six channels: an announcement channel (megaphone), two private, unread without a mention (bold) beside mentions, lfg selected. */
 export const FiveChannels = () => <Left channels={{ channels: FIVE_CHANNELS, selectedId: 'ch-lfg' }} />;
 
-/** The server lists you in Squad Up but this device is not connected (you are in it on another device): Join stays. */
+/** The server lists you in Squad Up but this device is not connected (you are in it on another device): you are "(you)", the row still joins. */
 export const HereOnAnotherDevice = () => (
   <Left user={USER_IDLE} rooms={[room({ name: 'Squad Up', people: SQUAD }), AFK]} />
 );

@@ -6,7 +6,7 @@
 import { personColour, useWidthRange } from '../../kit';
 import { groupMembers, type MemberGroup, type MemberSummary } from '../../data/members';
 import type { ChannelItem } from '../../shell/lounge/pieces/community/ChannelSection';
-import type { VoiceRoomCardProps } from '../../shell/lounge/pieces/community/VoiceRoomCard';
+import type { VoiceRoomCardProps, VoiceRoomPersonView } from '../../shell/lounge/pieces/community/VoiceRoomCard';
 import type { UserCardProps } from '../../shell/lounge/pieces/community/UserCard';
 import type { CommunityHeaderProps } from '../../shell/lounge/pieces/community/CommunityHeader';
 import type { LoadController } from '../../kit';
@@ -64,7 +64,7 @@ export function manyChannels(count: number): ChannelItem[] {
 
 export const LONG = 'the-extremely-long-channel-name-that-somebody-thought-was-a-good-idea-at-the-time';
 
-const person = (id: string, name: string) => ({ id, name });
+const person = (id: string, name: string, marks: Omit<VoiceRoomPersonView, 'id' | 'name'> = {}): VoiceRoomPersonView => ({ id, name, ...marks });
 export const SQUAD = [person('u-dropbear', 'dropbear'), person('u-pri', 'pri'), person(YOU, 'alexk')];
 export const TWELVE = [
   ...SQUAD,
@@ -75,21 +75,31 @@ export const TWELVE = [
 
 export function room(overrides: Partial<VoiceRoomCardProps> & { name: string }): VoiceRoomCardProps {
   return {
-    href: '#/community/c-1/channel/room',
     people: [],
     youId: YOU,
     speaking: new Set(),
     youAreHere: false,
+    open: false,
     canJoin: true,
     joining: false,
     onJoin: noop,
-    onLeave: noop,
+    onOpen: noop,
     ...overrides,
   };
 }
 
 export const SQUAD_HERE = room({ name: 'Squad Up', people: SQUAD, youAreHere: true, speaking: new Set(['u-dropbear']) });
-export const AFK = room({ name: 'AFK', people: [person('u-kwam3', 'kwam3')] });
+export const AFK = room({ name: 'AFK', people: [person('u-kwam3', 'kwam3', { deafened: true })] });
+
+/** Every mark a person can wear in your own room: Live, muted, muted by a moderator, deafened, and all at once. */
+export const MARKED = [
+  person('u-dropbear', 'dropbear', { streaming: true }),
+  person('u-pri', 'pri', { muted: true }),
+  person('u-aiko', 'aiko', { serverMuted: true }),
+  person('u-gracie', 'gracie', { deafened: true, muted: true }),
+  person('u-tomatillo', 'tomatillo', { streaming: true, muted: true, deafened: true }),
+  person(YOU, 'alexk'),
+];
 
 export const USER_IN_CALL: UserCardProps = {
   name: 'alexk',

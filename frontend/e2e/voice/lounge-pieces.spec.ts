@@ -646,11 +646,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
   // ---- The room cards of the left island ------------------------------------------------------------------
 
   const shell = (page: Page) => page.locator('[data-shell="lounge"]');
-  /** The room's card: the one Card that says "You're here" (`aria-current="true"`) holds its name link. */
-  const youAreHereCard = (page: Page, room: string) =>
-    shell(page).locator('[aria-current="true"]', { has: page.getByRole('link', { name: room, exact: true }) });
+  /** The room's row once this device is in its call: it says "<room>, open the room" (it no longer joins). */
+  const youAreHereRow = (page: Page, room: string) => shell(page).getByRole('button', { name: `${room}, open the room`, exact: true });
   const joinButton = (page: Page, room: string) => shell(page).getByRole('button', { name: `Join ${room}`, exact: true });
-  const leaveButton = (page: Page, room: string) => shell(page).getByRole('button', { name: `Leave ${room}`, exact: true });
   const state = (p: Participant) => p.page.evaluate(() => window.__lkRoom?.state ?? 'none');
 
   /** Whether `viewer` (a classic participant) is told that `who` is in the room: the server's voice presence. */
@@ -702,7 +700,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     test(`V1: joining from a card opens the room's stage, and the server lists A (${where})`, async () => {
       test.setTimeout(180_000);
       const id = await aOnFixtureWithBInRoom(CH, PHONE, where);
-      await expect(youAreHereCard(a.page, CH)).toHaveCount(0);
+      await expect(youAreHereRow(a.page, CH)).toHaveCount(0);
 
       await joinFromRoomCard(a, CH);
       await expect(a.page).toHaveURL(stageUrl(id, a.channelId), { timeout: 20_000 });
@@ -717,25 +715,23 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     });
   }
 
-  test('V3: Leave from the card and from the stage both end the call', async () => {
+  test("V3: in the room, its row only opens the stage (no Leave on it); the stage's Leave ends the call", async () => {
     test.setTimeout(180_000);
-    // At 1440 the left island stays beside the stage, so the card's Leave is still there after the join.
+    // At 1440 the left island stays beside the stage, so the room's row is still there after the join.
     await aOnFixtureWithBInRoom(CH, { width: 1440, height: 900 });
 
     await joinFromRoomCard(a, CH);
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
-    await expect(youAreHereCard(a.page, CH)).toHaveCount(1, POLL);
-    await leaveButton(a.page, CH).click();
-    await expect.poll(() => state(a), POLL).not.toBe('connected');
-    await expect(youAreHereCard(a.page, CH)).toHaveCount(0, POLL);
-    await expect(joinButton(a.page, CH)).toBeVisible(POLL);
-    await expect(roomControls(a.page)).toHaveCount(0, POLL);
+    await expect(youAreHereRow(a.page, CH)).toHaveCount(1, POLL);
+    await expect(shell(a.page).getByRole('button', { name: `Leave ${CH}`, exact: true })).toHaveCount(0);
+    // A press on the row of the room you are in keeps the call.
+    await youAreHereRow(a.page, CH).click();
+    expect(await state(a)).toBe('connected');
+    await expect(roomControls(a.page)).toBeVisible();
 
-    await joinFromRoomCard(a, CH);
-    await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await roomControls(a.page).getByRole('button', { name: 'Leave call' }).click();
     await expect.poll(() => state(a), POLL).not.toBe('connected');
-    await expect(youAreHereCard(a.page, CH)).toHaveCount(0, POLL);
+    await expect(youAreHereRow(a.page, CH)).toHaveCount(0, POLL);
     await expect(joinButton(a.page, CH)).toBeVisible(POLL);
     await expect(roomControls(a.page)).toHaveCount(0, POLL);
   });
@@ -1101,11 +1097,11 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) tokens.push(req.url());
     });
 
-    // The card's join already opened the stage. Leave it, and come back through the room's name link: arriving on
-    // the room you are in is the stage, with no new token.
+    // The card's join already opened the stage. Leave it, and come back through the room's row: arriving on the room
+    // you are in is the stage, with no new token.
     await goTo(a.page, `/community/${communityId}`);
-    await expect(shell(a.page).getByRole('link', { name: CH, exact: true })).toBeVisible({ timeout: 20_000 });
-    await shell(a.page).getByRole('link', { name: CH, exact: true }).click();
+    await expect(youAreHereRow(a.page, CH)).toBeVisible({ timeout: 20_000 });
+    await youAreHereRow(a.page, CH).click();
     await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, a.channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
