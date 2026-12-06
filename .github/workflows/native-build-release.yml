@@ -1,0 +1,219 @@
+name: Native release build
+
+# Builds, assembles, validates and (optionally) signs one native release, and uploads it as the
+# workflow artifact `native-release-<version>`: the Linux packages, the Windows zip and installer,
+# the signed Android APK, SHA256SUMS, latest.json and (when signed) latest.json.sig, plus the
+# native notes section in notes.md. It never writes to the repository: no release, no tag.
+#
+# Callers:
+#   - release.yml, for a `vX.Y.Z` tag (the combined release with Electron), or its dry runs;
+#   - native-release.yml, for a native-only `native-vX.Y.Z` tag (until that path is retired).
+#
+# With sign=false it uses no secret: the APK and latest.json are signed with throwaway keys made
+# on the runner, and the throwaway signature is deleted. With sign=true it signs latest.json with
+# NATIVE_UPDATE_SIGNING_KEY and the APK with the ANDROID_* release key, fails without them, and
+# verifies both against what is committed. Only the `assemble` job sees the update key, and it
+# has a read-only token. See native/docs/packaging.md, "Releasing".
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to build, X.Y.Z'
+        type: string
+        required: true
+      tag:
+        description: 'The release tag the files will be published under (vX.Y.Z or native-vX.Y.Z)'
+        type: string
+        required: true
+      sign:
+        description: 'Sign with the release keys (a publishing run); false signs with throwaway keys'
+        type: boolean
+        required: true
+    secrets:
+      NATIVE_UPDATE_SIGNING_KEY:
+        required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  FEED_TAG: native-preview-feed
+
+jobs:
+  feed:
+    name: Feed URL
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    steps:
+      - name: The feed compiled into release builds
+        id: url
+        env:
+          REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::version '$VERSION' is not X.Y.Z"; exit 1
+          fi
+          [ "$TAG" = "v$VERSION" ] || [ "$TAG" = "native-v$VERSION" ] \
+            || { echo "::error::tag '$TAG' does not name version $VERSION"; exit 1; }
+          echo "url=https://github.com/$REPO/releases/download/$FEED_TAG/latest.json" >> "$GITHUB_OUTPUT"
+
+  packages:
+    name: Packages
+    needs: feed
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-package.yml
+    with:
+      version: ${{ inputs.version }}
+      update_feed_url: ${{ needs.feed.outputs.url }}
+      release: true
+
+  # The Android release APK (native/docs/packaging.md, "Android release APK"), next to the desktop
+  # packages. Like them it pulls no image and restores no cache: it builds the Android image and
+  # every dependency from the tree it releases. Unsigned runs sign with a throwaway key made in the
+  # container; a signing run uses the release key from the ANDROID_* secrets, fails without them,
+  # and requires the certificate committed in native/packaging/android-release-cert.sha256.
+  android:
+    name: Android release APK (arm64)
+    needs: feed
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: "Unsigned run: build and sign with a throwaway key"
+        if: ${{ !inputs.sign }}
+        run: native/scripts/android.sh --release "$VERSION" --throwaway-key
+      - name: Build and sign with the release key
+        if: ${{ inputs.sign }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::the $name secret is not set"; exit 1; }
+          done
+          native/scripts/android.sh --release "$VERSION" \
+            --expect-cert native/packaging/android-release-cert.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-android-apk
+          path: native/android/out/semaphore-chat-native-${{ inputs.version }}-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  # Has the signing key and only a read token. No job that can write ever sees the key.
+  assemble:
+    name: Assemble, validate and sign
+    needs: [packages, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: native-*
+          path: built
+          merge-multiple: true
+      - name: Assemble the release
+        run: |
+          set -euo pipefail
+          ls -l built
+          shopt -s nullglob
+          files=(built/*.AppImage built/*.deb built/*.rpm built/*.zip built/*.exe built/*.apk)
+          python3 native/scripts/assemble-release.py --version "$VERSION" --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" --out release "${files[@]}"
+      - name: Validate latest.json against the files
+        run: |
+          set -euo pipefail
+          python3 native/scripts/check-manifest.py \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            release/latest.json \
+            release/*.AppImage release/*.deb release/*.rpm release/*.zip release/*.exe
+          ( cd release && sha256sum -c SHA256SUMS )
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          if [ "$TAG" = "v$VERSION" ]; then
+            # The combined release: release.yml puts this section into its body.
+            native/scripts/release-notes.sh --section "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
+          else
+            native/scripts/release-notes.sh "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
+          fi
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      # An unsigned run proves the signing commands on this runner's OpenSSL with a key made here
+      # and thrown away; the signature is deleted, so nothing it signed can be mistaken for a
+      # release.
+      - name: "Unsigned run: sign and verify with a throwaway key"
+        if: ${{ !inputs.sign }}
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/throwaway.pem"
+          openssl pkey -in "$RUNNER_TEMP/throwaway.pem" -pubout -out "$RUNNER_TEMP/throwaway.pub.pem"
+          native/scripts/manifest-signature.sh sign "$RUNNER_TEMP/throwaway.pem" release/latest.json
+          native/scripts/manifest-signature.sh verify "$RUNNER_TEMP/throwaway.pub.pem" release/latest.json
+          rm -f release/latest.json.sig "$RUNNER_TEMP/throwaway.pem"
+      - name: Sign latest.json
+        if: ${{ inputs.sign && github.event_name != 'pull_request' }}
+        env:
+          NATIVE_UPDATE_SIGNING_KEY: ${{ secrets.NATIVE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NATIVE_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::the NATIVE_UPDATE_SIGNING_KEY secret is not set"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/native-update-signing-key.pem"
+          # printf is a builtin: the key never appears on a command line or in the log.
+          printf '%s\n' "$NATIVE_UPDATE_SIGNING_KEY" > "$key"
+          chmod 600 "$key"
+          native/scripts/manifest-signature.sh sign "$key" release/latest.json
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/native-update-signing-key.pem" "$RUNNER_TEMP/throwaway.pem"
+      - name: Verify the signature with the committed public key
+        if: ${{ inputs.sign }}
+        run: |
+          native/scripts/manifest-signature.sh verify \
+            native/packaging/update-signing-key.pub.pem release/latest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-release-${{ inputs.version }}
+          path: |
+            release/*
+            notes.md
+          if-no-files-found: error
+          retention-days: 14

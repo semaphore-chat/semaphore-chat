@@ -1,10 +1,19 @@
 name: Build Electron Apps
 
+# Builds the Electron desktop app: the Windows NSIS installer and the Linux AppImage, .deb and
+# .rpm, with electron-updater's latest.yml and latest-linux.yml.
+#
+#   - A full `vX.Y.Z` release is made by release.yml, which calls this workflow (workflow_call)
+#     for the builds and publishes them in one GitHub release with the native clients. Called,
+#     this workflow creates no release.
+#   - An `electron-vX.Y.Z` tag is an Electron-only re-release: this workflow builds it and its
+#     create-release job publishes it.
+#   - Manual dispatch builds artifacts only.
+
 on:
   push:
     tags:
-      - 'v*.*.*'           # Full release
-      - 'electron-v*.*.*'  # Electron-only release
+      - 'electron-v*.*.*'  # Electron-only release (full v*.*.* releases: release.yml)
   workflow_dispatch:
     inputs:
       platforms:
@@ -15,12 +24,19 @@ on:
           - windows
           - linux
         default: 'all'
-      create_release:
-        description: 'Create GitHub Release'
-        type: boolean
-        default: false
       version:
         description: 'Version override (e.g., 1.0.1)'
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      platforms:
+        description: 'Platforms to build (all, windows or linux)'
+        type: string
+        required: false
+        default: 'all'
+      version:
+        description: 'The version to build (X.Y.Z)'
         type: string
         required: false
 
@@ -73,9 +89,9 @@ jobs:
     name: Build Windows Installer
     needs: quality-check
     runs-on: windows-latest
+    # Called (release.yml), github.event_name is the caller's event, so the inputs decide.
     if: |
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows'))
+      github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'windows'
 
     steps:
       - name: Checkout repository
@@ -110,7 +126,7 @@ jobs:
         shell: pwsh
 
       - name: Set version from input
-        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        if: inputs.version
         working-directory: frontend
         run: |
           $version = "${{ inputs.version }}"
@@ -183,8 +199,7 @@ jobs:
     needs: quality-check
     runs-on: ubuntu-latest
     if: |
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'linux'))
+      github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'linux'
 
     steps:
       - name: Checkout repository
@@ -214,7 +229,7 @@ jobs:
           pnpm version $VERSION --no-git-tag-version --allow-same-version
 
       - name: Set version from input
-        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        if: inputs.version
         working-directory: frontend
         run: |
           VERSION="${{ inputs.version }}"
@@ -289,11 +304,14 @@ jobs:
     name: Create GitHub Release
     needs: [quality-check, build-windows, build-linux]
     runs-on: ubuntu-latest
-    # Create release for version tags OR when manually requested
+    # Electron-only re-releases (electron-v* tags) only, and only when this workflow runs as
+    # itself on that tag push: called (release.yml), github.ref and github.event_name are the
+    # caller's, but github.workflow_ref names the caller's file, so a call can never publish.
     # Use always() to run even if some platform builds were skipped
     if: |
-      always() &&
-      (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.create_release)) &&
+      always() && github.event_name == 'push' &&
+      contains(github.workflow_ref, '/electron-build.yml@') &&
+      startsWith(github.ref, 'refs/tags/electron-v') &&
       (needs.build-windows.result == 'success' || needs.build-linux.result == 'success')
     permissions:
       contents: write
@@ -306,12 +324,7 @@ jobs:
 
       - name: Determine release tag
         id: release-info
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
-          else
-            echo "tag=v${{ inputs.version }}" >> $GITHUB_OUTPUT
-          fi
+        run: echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
 
       - name: Download Windows installer
         if: needs.build-windows.result == 'success'

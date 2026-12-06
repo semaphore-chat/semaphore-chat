@@ -1,7 +1,8 @@
 name: Native release
 
-# Publishes the native desktop client as a PREVIEW, next to (and separate from) the Electron
-# releases, which electron-build.yml still makes from v* tags.
+# A native-only release. From v0.12.0 on, every `vX.Y.Z` release ships the native clients next to
+# Electron (release.yml); this `native-vX.Y.Z` path stays until that has shipped, then is retired.
+# The build itself is native-build-release.yml, shared with release.yml.
 #
 #   - A `native-vX.Y.Z` tag builds every package (native-package.yml), assembles and validates
 #     latest.json, signs it with NATIVE_UPDATE_SIGNING_KEY, and creates the GitHub pre-release
@@ -18,8 +19,7 @@ name: Native release
 # Why a separate feed release: GitHub's releases/latest skips pre-releases, so a
 # releases/latest/download/latest.json URL would never see a preview. A pre-release at a fixed
 # tag has a fixed asset URL, and as a pre-release it can never become the repository's "Latest"
-# release, which the Electron app's updater reads. See native/docs/packaging.md, "Releasing a
-# native preview".
+# release, which the Electron app's updater reads. See native/docs/packaging.md, "Releasing".
 
 on:
   push:
@@ -103,6 +103,11 @@ jobs:
             echo "::error::version '$version' (from '$tag') is not X.Y.Z"
             exit 1
           fi
+          # One version, one build: a vX.Y.Z release already ships native as this version.
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version exists: that release ships native $version already; pick another version"
+            exit 1
+          fi
           feed_url="https://github.com/$REPO/releases/download/$FEED_TAG/latest.json"
           {
             echo "version=$version"
@@ -117,153 +122,30 @@ jobs:
             echo "- feed compiled in: $feed_url"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  packages:
-    name: Packages
+  # Packages, the APK, latest.json assembled, validated and (when publishing) signed: the same
+  # build release.yml uses for a vX.Y.Z release. Only its read-only `assemble` job sees the key.
+  build:
+    name: Build
     needs: prepare
     permissions:
       contents: read
-    uses: ./.github/workflows/native-package.yml
+    uses: ./.github/workflows/native-build-release.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
-      update_feed_url: ${{ needs.prepare.outputs.feed_url }}
-      release: true
-
-  # The Android release APK (native/docs/packaging.md, "Android release APK"), next to the desktop
-  # packages. Like them it pulls no image and restores no cache: it builds the Android image and
-  # every dependency from the tree it releases. A dry run signs with a throwaway key made in the
-  # container; a publishing run signs with the release key from the ANDROID_* secrets, fails
-  # without them, and requires the certificate committed in
-  # native/packaging/android-release-cert.sha256.
-  android:
-    name: Android release APK (arm64)
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: "Dry run: build and sign with a throwaway key"
-        if: needs.prepare.outputs.publish != 'true'
-        run: native/scripts/android.sh --release "$VERSION" --throwaway-key
-      - name: Build and sign with the release key
-        if: needs.prepare.outputs.publish == 'true'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            [ -n "${!name}" ] || { echo "::error::the $name secret is not set"; exit 1; }
-          done
-          native/scripts/android.sh --release "$VERSION" \
-            --expect-cert native/packaging/android-release-cert.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: native-android-apk
-          path: native/android/out/semaphore-chat-native-${{ needs.prepare.outputs.version }}-android-arm64.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  # Has the signing key and only a read token. The job that can write never sees the key.
-  assemble:
-    name: Assemble, validate and sign
-    needs: [prepare, packages, android]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      TAG: ${{ needs.prepare.outputs.tag }}
-      PUBLISH: ${{ needs.prepare.outputs.publish }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: native-*
-          path: built
-          merge-multiple: true
-      - name: Assemble the release
-        run: |
-          set -euo pipefail
-          ls -l built
-          shopt -s nullglob
-          files=(built/*.AppImage built/*.deb built/*.rpm built/*.zip built/*.exe built/*.apk)
-          python3 native/scripts/assemble-release.py --version "$VERSION" --tag "$TAG" \
-            --repo "$GITHUB_REPOSITORY" --out release "${files[@]}"
-      - name: Validate latest.json against the files
-        run: |
-          set -euo pipefail
-          python3 native/scripts/check-manifest.py \
-            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
-            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
-            release/latest.json \
-            release/*.AppImage release/*.deb release/*.rpm release/*.zip release/*.exe
-          ( cd release && sha256sum -c SHA256SUMS )
-      - name: Release notes
-        run: |
-          set -euo pipefail
-          native/scripts/release-notes.sh "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
-          cat notes.md >> "$GITHUB_STEP_SUMMARY"
-      # A dry run proves the signing commands on this runner's OpenSSL with a key made here
-      # and thrown away; the signature is deleted, so nothing it signed can be mistaken for a
-      # release.
-      - name: "Dry run: sign and verify with a throwaway key"
-        if: needs.prepare.outputs.publish != 'true'
-        run: |
-          set -euo pipefail
-          umask 077
-          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/throwaway.pem"
-          openssl pkey -in "$RUNNER_TEMP/throwaway.pem" -pubout -out "$RUNNER_TEMP/throwaway.pub.pem"
-          native/scripts/manifest-signature.sh sign "$RUNNER_TEMP/throwaway.pem" release/latest.json
-          native/scripts/manifest-signature.sh verify "$RUNNER_TEMP/throwaway.pub.pem" release/latest.json
-          rm -f release/latest.json.sig "$RUNNER_TEMP/throwaway.pem"
-      - name: Sign latest.json
-        if: needs.prepare.outputs.publish == 'true' && github.event_name != 'pull_request'
-        env:
-          NATIVE_UPDATE_SIGNING_KEY: ${{ secrets.NATIVE_UPDATE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "$NATIVE_UPDATE_SIGNING_KEY" ]; then
-            echo "::error::the NATIVE_UPDATE_SIGNING_KEY secret is not set"
-            exit 1
-          fi
-          umask 077
-          key="$RUNNER_TEMP/native-update-signing-key.pem"
-          # printf is a builtin: the key never appears on a command line or in the log.
-          printf '%s\n' "$NATIVE_UPDATE_SIGNING_KEY" > "$key"
-          chmod 600 "$key"
-          native/scripts/manifest-signature.sh sign "$key" release/latest.json
-      - name: Remove the signing key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/native-update-signing-key.pem" "$RUNNER_TEMP/throwaway.pem"
-      - name: Verify the signature with the committed public key
-        if: needs.prepare.outputs.publish == 'true'
-        run: |
-          native/scripts/manifest-signature.sh verify \
-            native/packaging/update-signing-key.pub.pem release/latest.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: native-release-${{ needs.prepare.outputs.version }}
-          path: |
-            release/*
-            notes.md
-          if-no-files-found: error
-          retention-days: 14
+      tag: ${{ needs.prepare.outputs.tag }}
+      sign: ${{ needs.prepare.outputs.publish == 'true' }}
+    # Only a publishing run gets the keys; a dry run gets none.
+    secrets:
+      NATIVE_UPDATE_SIGNING_KEY: ${{ needs.prepare.outputs.publish == 'true' && secrets.NATIVE_UPDATE_SIGNING_KEY || '' }}
+      ANDROID_KEYSTORE_BASE64: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+      ANDROID_KEY_ALIAS: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+      ANDROID_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
 
   # The only job that can write: it creates the versioned pre-release, then moves the feed.
   publish:
     name: Publish the pre-release and the feed
-    needs: [prepare, assemble]
+    needs: [prepare, build]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -318,22 +200,4 @@ jobs:
       # a newer one (re-running an old tag leaves the feed alone).
       - name: Update the feed release
         run: |
-          set -euo pipefail
-          if gh release view "$FEED_TAG" >/dev/null 2>&1; then
-            mkdir -p current
-            if gh release download "$FEED_TAG" --pattern latest.json --dir current 2>/dev/null; then
-              current="$(jq -r .version current/latest.json)"
-              newest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)"
-              if [ "$current" != "$VERSION" ] && [ "$newest" = "$current" ]; then
-                echo "::warning::the feed is at $current, newer than $VERSION: left as it is"
-                exit 0
-              fi
-            fi
-            gh release upload "$FEED_TAG" out/release/latest.json out/release/latest.json.sig --clobber
-          else
-            gh release create "$FEED_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Native preview update feed" \
-              --notes "The update feed of the native client's preview releases: latest.json and its Ed25519 signature, replaced by each native-v* release. Downloads are on the versioned releases." \
-              out/release/latest.json out/release/latest.json.sig
-          fi
-          echo "feed: https://github.com/$GH_REPO/releases/download/$FEED_TAG/latest.json -> $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          native/scripts/update-feed.sh out/release/latest.json out/release/latest.json.sig "$GITHUB_SHA"

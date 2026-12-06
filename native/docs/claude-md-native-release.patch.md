@@ -1,36 +1,28 @@
-# Proposed CLAUDE.md addition: cutting a native preview release
+# Proposed CLAUDE.md change: native ships in the vX.Y.Z release
 
-Not applied: changes to the repository `CLAUDE.md` need the owner's approval. To apply, paste the
-section below into `CLAUDE.md` right after "Cutting a release" (after its step 6, before
-"Sensitive User Fields Policy").
+Not applied: changes to the repository `CLAUDE.md` need the owner's approval. From 0.12.0 on, a
+`vX.Y.Z` tag ships the native clients next to Electron (`.github/workflows/release.yml`), so
+"Cutting a release" changes in steps 5 and 6. To apply, replace those two steps with the text
+below. (The earlier proposal, a separate "Cutting a native preview release" section for
+`native-vX.Y.Z` tags, is withdrawn: that path is retired after 0.12.0.)
 
 ---
 
-### Cutting a native preview release
+**5. What the tag publishes:**
 
-The native client (`native/`) ships separately from the Electron app, as GitHub **pre-releases**
-tagged `native-vX.Y.Z` (`.github/workflows/native-release.yml`). It never touches the Electron,
-Docker or Helm lanes above, and `v*` tags never build it. Confirm the version and the tag push
-with Mike: the tag publishes. Full procedure: `native/docs/packaging.md`, "Releasing a native
-preview".
+| Workflow | Publishes |
+|---|---|
+| `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend` (and `-replay-worker`, `-recorder`), tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
+| `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the Electron Windows installer and Linux AppImage, .deb and .rpm (with `latest.yml`, `latest-linux.yml`), the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, and one `SHA256SUMS`. Body: the CHANGELOG section, downloads, and "Native clients (preview)". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
+| `helm-publish.yml` | The Helm chart, version `X.Y.Z`, to GHCR |
 
-1. **Version.** Plain `X.Y.Z` (no `-rc`; the Windows package step refuses it). The tag is
-   `native-vX.Y.Z`; the build takes its version from it, so there is no bump commit.
-2. **Test.** The native CI on the commit is green (`native-spike.yml`, `native-package.yml`,
-   `native-e2e.yml`), and `native/scripts/test-release-assembly.sh` passes (it also runs in the
-   build image: `native/scripts/in-image.sh scripts/test-release-assembly.sh`).
-3. **Dry run** (no secret, no release, no tag):
-   `gh workflow run native-release.yml --ref <branch> -f version=X.Y.Z` (dry_run defaults to true),
-   then `gh run watch <id> --exit-status`. Download the `native-release-X.Y.Z` artifact, install a
-   package, check `--version`, read `notes.md`.
-4. **Tag** (with Mike's go-ahead), on the dry-run commit:
-   `git tag -a native-vX.Y.Z -m "native-vX.Y.Z" && git push origin native-vX.Y.Z`.
-5. **What it publishes:** the pre-release `native-vX.Y.Z` (AppImage, .deb, .rpm, Windows zip and
-   installer, `SHA256SUMS`, `latest.json`, `latest.json.sig`), then it replaces `latest.json` and
-   `latest.json.sig` on the fixed pre-release `native-preview-feed`, which installed copies read.
-   `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it.
-6. **Verify:** `gh run watch <id> --exit-status`, `gh release view native-vX.Y.Z`, and
-   `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json`
-   shows `X.Y.Z`.
+Tags are plain `vX.Y.Z`: a pre-release tag (`vX.Y.Z-rc.1`) would publish images and the chart
+but no GitHub release, because `release.yml` refuses it. If a release run fails, re-run the failed
+jobs (`publish` and `feed` are re-runnable); never delete a published release
+(`native/docs/packaging.md`, "If a release run fails").
+Single-artifact re-releases use `docker-vX.Y.Z`, `electron-vX.Y.Z` or `helm-vX.Y.Z` tags. Before
+tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y.Z`, then check the
+`release-X.Y.Z` artifact (no secret, no tag, no release). Native details:
+`native/docs/packaging.md`, "Releasing".
 
-Key rotation and a lost or leaked key: `native/docs/packaging.md`, "Key rotation".
+**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact (Electron's and native's), that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Native clients (preview)" section.
