@@ -39,11 +39,13 @@ mod windows {
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READWRITE,
+        CoTaskMemFree, CoUninitialize, IPersistFile, STGM, STGM_READ, STGM_READWRITE,
     };
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-    use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, ShellLink};
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, SHStrDupW, ShellLink,
+    };
     use windows::core::{HSTRING, Interface, PCWSTR};
 
     use crate::icon::ICON_PNG;
@@ -79,37 +81,67 @@ mod windows {
 
     /// The shortcut, when it exists and starts this exe; `Ok(Some)` when its ID was changed.
     fn stamp_shortcut() -> Result<Option<PathBuf>, String> {
-        let Some(app_data) = std::env::var_os("APPDATA") else {
-            return Ok(None);
-        };
-        let shortcut = PathBuf::from(app_data)
-            .join(r"Microsoft\Windows\Start Menu\Programs")
-            .join(SHORTCUT_NAME);
-        if !shortcut.is_file() {
-            return Ok(None);
-        }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-
         // SAFETY: COM on this thread for the calls below, released at the end.
         let initialised = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let result = stamp(&shortcut, &exe);
+        let result = programs_dir().and_then(|programs| {
+            // The folder NSIS's $SMPROGRAMS names, wherever policy redirected it.
+            let shortcut = programs.join(SHORTCUT_NAME);
+            if !shortcut.is_file() {
+                return Ok(None);
+            }
+            stamp(&shortcut, &exe).map(|changed| changed.then_some(shortcut))
+        });
         if initialised {
             // SAFETY: balances the successful CoInitializeEx above.
             unsafe { CoUninitialize() };
         }
-        result.map(|changed| changed.then_some(shortcut))
+        result
     }
 
-    fn stamp(shortcut: &Path, exe: &Path) -> Result<bool, String> {
-        let error = |what: &str, e: windows::core::Error| format!("{what}: {e}");
-        // SAFETY: plain COM calls on interfaces created here; every PROPVARIANT and CoTaskMem
-        // string is freed before returning.
+    /// The user's Start menu Programs folder (FOLDERID_Programs).
+    fn programs_dir() -> Result<PathBuf, String> {
+        // SAFETY: the returned string is CoTaskMem-allocated and freed here.
+        unsafe {
+            let path = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)
+                .map_err(|e| format!("SHGetKnownFolderPath: {e}"))?;
+            let text = path.to_string();
+            CoTaskMemFree(Some(path.0 as _));
+            text.map(PathBuf::from).map_err(|e| e.to_string())
+        }
+    }
+
+    fn error(what: &str, e: windows::core::Error) -> String {
+        format!("{what}: {e}")
+    }
+
+    /// The shortcut, loaded with `mode`, with its property store.
+    ///
+    /// # Safety
+    /// COM must be initialised on this thread.
+    unsafe fn open(
+        shortcut: &Path,
+        mode: STGM,
+    ) -> Result<(IShellLinkW, IPersistFile, IPropertyStore), String> {
+        // SAFETY: plain COM calls on interfaces created here.
         unsafe {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| error("ShellLink", e))?;
             let file: IPersistFile = link.cast().map_err(|e| error("IPersistFile", e))?;
-            file.Load(&HSTRING::from(shortcut.as_os_str()), STGM_READWRITE)
+            file.Load(&HSTRING::from(shortcut.as_os_str()), mode)
                 .map_err(|e| error("Load", e))?;
+            let store: IPropertyStore = link.cast().map_err(|e| error("IPropertyStore", e))?;
+            Ok((link, file, store))
+        }
+    }
+
+    /// Checks read-only first; opens the shortcut for writing only when it is ours and lacks the
+    /// ID, so a stamped (or read-only) shortcut costs one read per start.
+    fn stamp(shortcut: &Path, exe: &Path) -> Result<bool, String> {
+        // SAFETY: COM is initialised by the caller; every PROPVARIANT and CoTaskMem string is
+        // freed before returning.
+        unsafe {
+            let (link, _file, store) = open(shortcut, STGM_READ)?;
 
             // Someone else's shortcut with our name: leave it alone.
             let mut target = [0u16; 1024];
@@ -121,7 +153,6 @@ mod windows {
                 return Ok(false);
             }
 
-            let store: IPropertyStore = link.cast().map_err(|e| error("IPropertyStore", e))?;
             let mut current = store
                 .GetValue(&PKEY_AppUserModel_ID)
                 .map_err(|e| error("GetValue", e))?;
@@ -137,7 +168,9 @@ mod windows {
             if already {
                 return Ok(false);
             }
+            drop((link, _file, store));
 
+            let (_link, file, store) = open(shortcut, STGM_READWRITE)?;
             let mut value = PROPVARIANT::default();
             let id = HSTRING::from(APP_ID);
             let text = SHStrDupW(PCWSTR(id.as_ptr())).map_err(|e| error("SHStrDupW", e))?;

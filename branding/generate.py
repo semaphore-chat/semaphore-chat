@@ -15,6 +15,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -234,6 +235,60 @@ def colours_xml(src: Sources) -> str:
     )
 
 
+# The brand background also appears as text in the web app's config: the PWA manifest's
+# theme_color and background_color, and index.html's theme-color and Windows tile meta tags. The
+# renderer owns those values: each pattern must match exactly `count` times, so a moved or renamed
+# line fails the run instead of being skipped.
+WEB_COLOURS = {
+    "frontend/vite.config.ts": [
+        (r'(theme_color: ")#[0-9A-Fa-f]{6}(")', 1),
+        (r'(background_color: ")#[0-9A-Fa-f]{6}(")', 1),
+    ],
+    "frontend/vite.config.e2e.ts": [
+        (r'(theme_color: ")#[0-9A-Fa-f]{6}(")', 1),
+        (r'(background_color: ")#[0-9A-Fa-f]{6}(")', 1),
+    ],
+    "frontend/index.html": [
+        (r'(<meta name="theme-color" content=")#[0-9A-Fa-f]{6}(")', 1),
+        (r'(<meta name="msapplication-TileColor" content=")#[0-9A-Fa-f]{6}(")', 1),
+    ],
+}
+
+# Folders whose every file the renderer writes: a file in one that assets() doesn't produce is
+# stale (a dropped size, a renamed density). --check reports it; a render deletes it.
+OWNED_DIRS = ["native/packaging/linux/icons"] + [
+    f"native/android/app/src/main/res/{kind}-{density}"
+    for kind in ("mipmap", "drawable")
+    for density in ANDROID_DENSITIES
+] + ["native/android/app/src/main/res/mipmap-anydpi-v26"]
+
+
+def web_colours(src: Sources) -> dict[str, bytes]:
+    background = "#{:02x}{:02x}{:02x}".format(*src.background[:3])
+    files = {}
+    for rel, patterns in WEB_COLOURS.items():
+        text = (ROOT / rel).read_text()
+        for pattern, count in patterns:
+            text, found = re.subn(pattern, rf"\g<1>{background}\g<2>", text)
+            if found != count:
+                raise SystemExit(f"{rel}: '{pattern}' matched {found} times, wanted {count}")
+        files[rel] = text.encode()
+    return files
+
+
+def stale(files: dict[str, bytes], root: Path) -> list[str]:
+    """Files in the owned folders under `root` that the renderer doesn't produce."""
+    found = []
+    for folder in OWNED_DIRS:
+        path = root / folder
+        if path.is_dir():
+            for entry in sorted(path.iterdir()):
+                rel = f"{folder}/{entry.name}"
+                if rel not in files:
+                    found.append(rel)
+    return found
+
+
 def assets(src: Sources) -> dict[str, bytes]:
     """Every generated file, by path relative to the repository root."""
     files: dict[str, bytes] = {}
@@ -296,10 +351,14 @@ def assets(src: Sources) -> dict[str, bytes]:
     files[f"{res}/mipmap-anydpi-v26/ic_launcher_round.xml"] = adaptive_xml().encode()
     files[f"{res}/values/brand_colors.xml"] = colours_xml(src).encode()
 
+    files.update(web_colours(src))
     return files
 
 
 def write(files: dict[str, bytes], out: Path) -> None:
+    for rel in stale(files, out):
+        (out / rel).unlink()
+        print(f"removed {rel} (no longer rendered)")
     for rel, data in sorted(files.items()):
         path = out / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,16 +367,17 @@ def write(files: dict[str, bytes], out: Path) -> None:
 
 
 def check(files: dict[str, bytes]) -> int:
-    stale = []
+    problems = []
     for rel, data in sorted(files.items()):
         path = ROOT / rel
         if not path.is_file():
-            stale.append(f"missing  {rel}")
+            problems.append(f"missing  {rel}")
         elif path.read_bytes() != data:
-            stale.append(f"differs  {rel}")
-    if stale:
+            problems.append(f"differs  {rel}")
+    problems += [f"unknown  {rel} (in a folder the renderer owns)" for rel in stale(files, ROOT)]
+    if problems:
         print("brand assets are out of date with branding/:", file=sys.stderr)
-        for line in stale:
+        for line in problems:
             print(f"  {line}", file=sys.stderr)
         print("Run scripts/brand-assets.sh and commit the result.", file=sys.stderr)
         return 1

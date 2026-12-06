@@ -2,7 +2,9 @@ name: Brand assets
 
 # Every icon in the repository (web, PWA, Electron, native desktop, Windows, Linux packages,
 # Android) is rendered from branding/ by scripts/brand-assets.sh, in a pinned image. This fails
-# when a rendered file was edited by hand, or branding/ changed without a rerun of the script.
+# when a rendered file was edited by hand, branding/ changed without a rerun of the script, or a
+# folder the renderer owns holds a file it no longer renders. The web app's theme and background
+# colours (vite configs, index.html) are rendered from brand.json too.
 on:
   pull_request:
     branches: [main]
@@ -11,6 +13,9 @@ on:
       - 'scripts/brand-assets.sh'
       - 'frontend/public/**'
       - 'frontend/build/icon.*'
+      - 'frontend/index.html'
+      - 'frontend/vite.config.ts'
+      - 'frontend/vite.config.e2e.ts'
       - 'native/crates/semaphore-platform-desktop/assets/**'
       - 'native/packaging/linux/icons/**'
       - 'native/packaging/windows/*.ico'
@@ -23,6 +28,9 @@ on:
       - 'scripts/brand-assets.sh'
       - 'frontend/public/**'
       - 'frontend/build/icon.*'
+      - 'frontend/index.html'
+      - 'frontend/vite.config.ts'
+      - 'frontend/vite.config.e2e.ts'
       - 'native/crates/semaphore-platform-desktop/assets/**'
       - 'native/packaging/linux/icons/**'
       - 'native/packaging/windows/*.ico'

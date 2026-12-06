@@ -624,7 +624,9 @@ There is no license page, matching the commented-out `license` option in
   shortcuts with the third-party `WinShell` plug-in; this installer uses stock NSIS only, so the
   app stamps the ID on the Start menu shortcut itself at start-up
   (`semaphore-platform-desktop/src/identity.rs`, only when the shortcut starts that exe), which
-  keeps a pinned shortcut and the running window on one taskbar button. The same start-up step
+  keeps a pinned shortcut and the running window on one taskbar button. That holds for pins made
+  after the first start of a build with this step: a taskbar or Start pin made on an earlier
+  version keeps the ID it had then, and may need unpinning and pinning again. The same start-up step
   gives toasts the app icon (`IconUri` under `HKCU\Software\Classes\AppUserModelId\<id>`, a
   PNG in the data directory). There is no components page (Electron has none either without custom NSIS code).
 

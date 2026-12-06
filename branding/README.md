@@ -1,8 +1,11 @@
 # Branding: the app icon's one source
 
 Every icon in the repository is rendered from this folder: the web app, the PWA, Electron, and the
-native desktop and Android clients. Nothing else is hand-edited, and CI fails if a rendered file
-no longer matches this folder (`.github/workflows/brand-assets.yml`).
+native desktop and Android clients. So is the brand background colour wherever it is written as
+text (the PWA manifest's `theme_color` and `background_color` in `frontend/vite.config.ts` and
+`vite.config.e2e.ts`, and `index.html`'s `theme-color` and `msapplication-TileColor`). None of
+these is hand-edited: CI fails if a rendered file no longer matches this folder, or if a folder
+the renderer owns holds a file it no longer renders (`.github/workflows/brand-assets.yml`).
 
 ## To change the icon
 
@@ -11,15 +14,17 @@ no longer matches this folder (`.github/workflows/brand-assets.yml`).
 3. Look at the results (see "What gets rendered"), then commit `branding/` and every changed file
    together.
 
-`scripts/brand-assets.sh --check` renders in memory and lists any file that differs, without
-writing anything. That is what CI runs.
+`scripts/brand-assets.sh --check` renders in memory and lists any file that differs or is missing,
+and any unknown file in a folder the renderer owns (`native/packaging/linux/icons/`, Android's
+`mipmap-*` and `drawable-<density>`), without writing anything. That is what CI runs. A render
+deletes such unknown files.
 
 ## The files
 
 | File | Required | What it is |
 |---|---|---|
 | `mark.svg` | yes | The icon: the mark on a **transparent square canvas**, padding included. Any SVG librsvg can draw (paths, gradients, groups). Its colours are used as drawn. |
-| `brand.json` | yes | `background`: the brand background (`#RRGGBB`) behind the mark on maskable, adaptive, shortcut and splash images. `accent`: the colour Android tints its notification icon with. |
+| `brand.json` | yes | `background`: the brand background (`#RRGGBB`) behind the mark on maskable, adaptive, shortcut and splash images, and the web app's theme and background colour. `accent`: the colour Android tints its notification icon with. |
 | `small.svg` | no | A simplified mark for 32 px and below (favicons, small Windows and Linux sizes), when the full one turns to mush there. Same canvas rules as `mark.svg`. |
 | `mark-mono.svg` | no | The silhouette for Android's themed (monochrome) icon and status-bar icon. Only its alpha is used; it is drawn white. Without it, `mark.svg`'s alpha is used. |
 | `background.svg` | no | A background picture instead of the flat `background` colour, drawn to cover each target. |
@@ -60,6 +65,7 @@ size, so **the padding inside `mark.svg` is the padding everywhere**. Draw it fo
 | Windows | `native/packaging/windows/semaphore-chat.ico` (16/20/24/32/40/48/64/256): the exe's embedded icon (`semaphore-app/build.rs`) and the NSIS installer's |
 | Android | `native/android/app/src/main/res/mipmap-*/ic_launcher_{foreground,monochrome}.png`, `mipmap-anydpi-v26/ic_launcher{,_round}.xml`, `drawable-*/ic_stat_semaphore.png`, `values/brand_colors.xml` |
 | Electron | `frontend/build/icon.{png,ico,icns}` |
+| Web app colours | `frontend/vite.config.ts`, `frontend/vite.config.e2e.ts` (manifest `theme_color`, `background_color`), `frontend/index.html` (`theme-color`, `msapplication-TileColor`): only those values are rewritten |
 | Web app and PWA | `frontend/public/`: `favicon.ico`, `favicon-{16x16,32x32}.png`, `apple-touch-icon.png`, `pwa-{192x192,512x512}{,-maskable}.png`, `shortcut-*-96.png`, `apple-splash-*.png`, `Semaphore S.png` (2000 px) |
 
 To look at the Android results on a device or emulator, build with `native/scripts/android.sh`.
