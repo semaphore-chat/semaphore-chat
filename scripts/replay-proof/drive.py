@@ -182,9 +182,11 @@ def edit_lists(path):
 
 
 def decodes(path):
-    """Decode the whole file; the decoder's complaints (none = it plays)."""
-    return subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"],
-                          capture_output=True, text=True).stderr.strip()[-2000:]
+    """Decode the whole file; the decoders' complaints (none = it plays). The null muxer's own
+    complaints about repeated timestamps (WebM's are in ms) are not about the file playing."""
+    err = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    return "\n".join(l for l in err.splitlines() if not l.startswith("[null @"))[-2000:]
 
 
 def check_mp4(path, length, profile):
@@ -201,6 +203,14 @@ def check_mp4(path, length, profile):
         ok &= len(out["edit_lists"]) == 2 and all(e and e[-1][1] >= 0 for e in out["edit_lists"])
     out["ok"] = bool(ok)
     return out
+
+
+def video_packets(path):
+    """(pts, keyframe) of every video packet, edit lists applied."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "packet=pts_time,flags", "-of", "csv=p=0", path],
+                         capture_output=True, text=True, check=True).stdout.split()
+    return [(float(l.split(",")[0]), "K" in l.split(",")[1]) for l in out]
 
 
 def probe(path):
@@ -360,7 +370,44 @@ async def main():
         "frame_steps_histogram_whole_clip": hist,
         "frames_checked": len(steps) + 1,
     }
-    ok &= len(joins) >= 2 and all(v and set(v) == {1} for v in at_joins.values())
+    if CODEC == "h264":
+        # An H.264 chunk starts on a keyframe, and the publisher's (OpenH264) come with the flashes
+        # (scene cuts), after which it skips a frame or two: every join falls on a flash and such a
+        # skip, so the box steps there say little. A copy can be checked exactly instead: around
+        # each join, the clip's video packets must be the previous chunk's last 0.28 s and the next
+        # chunk's first 0.28 s (window edges between frames), at the same times (none lost, none repeated).
+        clip_pts = [t for t, _ in video_packets(f"{OUT}/clip.mp4")]
+        keys = [t for t, k in video_packets(f"{OUT}/clip.mp4") if k]
+        chunk_files = sorted(glob.glob(f"{OUT}/chunks/c-*.mkv"))
+        checked = {}
+        for b in joins:
+            seq = next(j + 1 for j in range(len(durations) - 1)
+                       if abs(sum(durations[:j + 1]) - clip_from - b) < 0.01)
+            prev = [t - durations[seq - 1] for t, _ in video_packets(chunk_files[seq - 1])]
+            head = [t for t, _ in video_packets(chunk_files[seq]) if t < 0.28]
+            want = [round(t, 3) for t in prev if t > -0.28] + [round(t, 3) for t in head]
+
+            def packets_from(k):
+                return [round(t - k, 3) for t in clip_pts if want[0] - 0.005 < t - k < 0.28]
+
+            def same(got):
+                return len(got) == len(want) and all(abs(x - y) <= 0.002 for x, y in zip(got, want))
+            # The next chunk's first frame in the clip: a keyframe near the join. The copy's start
+            # can be a frame or two off the asked-for time (both tracks alike), and the flashes
+            # come as two keyframes 100 ms apart, so try each one within 100 ms.
+            near = sorted((t for t in keys if abs(t - b) <= 0.1), key=lambda t: abs(t - b))
+            k = next((t for t in near if same(packets_from(t))), None)
+            checked[str(b)] = {"chunk": seq, "ok": k is not None}
+            if k is None:
+                checked[str(b)].update(keyframes_near=near, want=want,
+                                       got=packets_from(near[0]) if near else None)
+            else:
+                checked[str(b)].update(chunk_start_offset_ms=round((k - b) * 1000, 1),
+                                       packets_around_join=len(want))
+        results["joins"]["h264_packets_at_joins"] = checked
+        ok &= len(joins) >= 2 and all(c["ok"] for c in checked.values())
+    else:
+        ok &= len(joins) >= 2 and all(v and set(v) == {1} for v in at_joins.values())
 
     results["ok"] = bool(ok)
     print(json.dumps(results, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o)))

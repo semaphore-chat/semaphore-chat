@@ -283,8 +283,9 @@ export const SPLIT_DOWNLOADS_AT_SPS_CHANGE = false;
  * The input is read from the keyframe at or before the start (the recorder
  * makes one at least every RECORDER_KEYFRAME_SECONDS); FFmpeg keeps the
  * packets before the start, marked to be discarded, and writes an edit list
- * (`elst`) on both tracks, so players start at the asked-for time with audio
- * and video together. The end is cut at the last packet before it.
+ * (`elst`) on both tracks, so players start at the asked-for time (within a
+ * frame or two: FFmpeg places the edit by the video's packets) with audio and
+ * video together. The end is cut at the last packet before it.
  */
 export function clipCopyArgs(params: {
   plan: PlanStreams;
