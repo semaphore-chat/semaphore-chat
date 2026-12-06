@@ -77,6 +77,8 @@ pub mod keys {
     // W3
     pub const SESSIONS: &str = "authControllerGetSessions";
     pub const APPEARANCE: &str = "appearanceSettingsControllerGetSettings";
+    /// This user's spelling dictionary (`commands::dictionary`).
+    pub const DICTIONARY: &str = "dictionaryControllerGetWords";
     pub const INSTANCE_ROLES: &str = "rolesControllerGetMyInstanceRoles";
     // W4
     pub const DM_VOICE_PRESENCE: &str = "dmVoicePresenceControllerGetDmPresence";
@@ -133,6 +135,9 @@ pub enum CacheValue {
     Sessions(Vec<wire::SessionInfoDto>),
     /// W3: the theme the server keeps.
     Appearance(wire::AppearanceSettingsResponseDto),
+    /// This user's spelling dictionary. `None`: the server has none (older than it), so the words
+    /// stay on the device.
+    Dictionary(Option<wire::DictionaryResponseDto>),
     /// W3: this user's instance roles.
     InstanceRoles(wire::UserRolesResponseDto),
     /// W4: who's in a DM's call, keyed by DM group.
@@ -291,6 +296,12 @@ impl QueryCache {
         replay_session_mut,
         ReplaySession,
         wire::SessionInfoResponseDto
+    );
+    typed_read!(
+        dictionary,
+        dictionary_mut,
+        Dictionary,
+        Option<wire::DictionaryResponseDto>
     );
     typed_read!(
         appearance,

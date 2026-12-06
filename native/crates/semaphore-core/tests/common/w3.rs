@@ -74,6 +74,25 @@ impl AccountBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w3.run("update_appearance", &[&body]).await
     }
+    async fn dictionary_controller_get_words(&self) -> BackendResult<wire::DictionaryResponseDto> {
+        self.w3.run("dictionary", &[]).await
+    }
+    async fn dictionary_controller_add_word(
+        &self,
+        word: String,
+    ) -> BackendResult<wire::DictionaryResponseDto> {
+        self.w3.run("dictionary_add", &[&word]).await
+    }
+    async fn dictionary_controller_remove_word(
+        &self,
+        word: String,
+    ) -> BackendResult<wire::DictionaryResponseDto> {
+        self.w3.run("dictionary_remove", &[&word]).await
+    }
+}
+
+pub fn dictionary_json(words: &[&str]) -> Value {
+    json!({ "words": words, "limit": 5000 })
 }
 
 #[async_trait::async_trait]

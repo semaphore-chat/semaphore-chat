@@ -313,6 +313,30 @@ pub struct PrivacyView {
     pub held_off: bool,
 }
 
+/// `Core::dictionary`: this user's own spelling dictionary, which their spellchecker accepts.
+/// `ViewKey::Dictionary` says when to read again. Never shared: the server keeps it for this user
+/// only, and a server older than it leaves it on the device (`synced` false).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DictionaryView {
+    pub state: LoadState,
+    /// Every word, sorted, with changes on their way shown already.
+    pub words: Vec<String>,
+    /// The most words it holds.
+    pub limit: usize,
+    /// The server keeps it, so it reaches this user's other devices. False on a server older than
+    /// the dictionary: the host then stores `words` itself whenever this view changes, and hands
+    /// them back with `Core::set_device_dictionary` after the next sign-in.
+    pub synced: bool,
+    /// A change is on its way.
+    pub saving: bool,
+    /// The last change failed and was taken back.
+    pub save_failed: bool,
+    /// Words the host handed back with `Core::set_device_dictionary` are still on their way to a
+    /// server that has gained the dictionary. Once false on a `synced` view, the host may forget
+    /// the copy it kept.
+    pub device_words_left: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

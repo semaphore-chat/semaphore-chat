@@ -55,4 +55,28 @@ impl AccountBackend for HttpBackend {
         let body = &body;
         rpc!(self, c => c.appearance_settings_controller_update_settings(body))
     }
+
+    async fn dictionary_controller_get_words(&self) -> BackendResult<wire::DictionaryResponseDto> {
+        rpc!(self, c => c.dictionary_controller_get_words())
+    }
+
+    async fn dictionary_controller_add_word(
+        &self,
+        word: String,
+    ) -> BackendResult<wire::DictionaryResponseDto> {
+        let word = wire::DictionaryControllerAddWordWord::try_from(word)
+            .map_err(|_| failure("the word is not one the dictionary accepts"))?;
+        let word = &word;
+        rpc!(self, c => c.dictionary_controller_add_word(word))
+    }
+
+    async fn dictionary_controller_remove_word(
+        &self,
+        word: String,
+    ) -> BackendResult<wire::DictionaryResponseDto> {
+        let word = wire::DictionaryControllerRemoveWordWord::try_from(word)
+            .map_err(|_| failure("the word is not one the dictionary accepts"))?;
+        let word = &word;
+        rpc!(self, c => c.dictionary_controller_remove_word(word))
+    }
 }

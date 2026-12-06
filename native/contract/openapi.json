@@ -9576,6 +9576,124 @@
         ]
       }
     },
+    "/api/dictionary/words": {
+      "get": {
+        "operationId": "DictionaryController_getWords",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The current user's dictionary words.",
+        "tags": [
+          "Dictionary"
+        ]
+      }
+    },
+    "/api/dictionary/words/{word}": {
+      "put": {
+        "operationId": "DictionaryController_addWord",
+        "parameters": [
+          {
+            "name": "word",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^\\S+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Add a word to the current user's dictionary. Adding it twice is the same as once.",
+        "tags": [
+          "Dictionary"
+        ]
+      },
+      "delete": {
+        "operationId": "DictionaryController_removeWord",
+        "parameters": [
+          {
+            "name": "word",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^\\S+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Remove a word from the current user's dictionary.",
+        "tags": [
+          "Dictionary"
+        ]
+      }
+    },
     "/api/friends": {
       "get": {
         "operationId": "FriendsController_getFriends",
@@ -17013,6 +17131,26 @@
             "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)"
           }
         }
+      },
+      "DictionaryResponseDto": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "The most words the dictionary holds."
+          },
+          "words": {
+            "description": "Every word, sorted.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "limit",
+          "words"
+        ]
       },
       "FriendListItemDto": {
         "type": "object",

@@ -8513,6 +8513,124 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**The current user's dictionary words
+
+    Sends a `GET` request to `/api/dictionary/words`
+
+    */
+    pub async fn dictionary_controller_get_words<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::DictionaryResponseDto>, Error<()>> {
+        let url = format!("{}/api/dictionary/words", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dictionary_controller_get_words",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Add a word to the current user's dictionary. Adding it twice is the same as once
+
+    Sends a `PUT` request to `/api/dictionary/words/{word}`
+
+    */
+    pub async fn dictionary_controller_add_word<'a>(
+        &'a self,
+        word: &'a types::DictionaryControllerAddWordWord,
+    ) -> Result<ResponseValue<types::DictionaryResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dictionary/words/{}",
+            self.baseurl,
+            encode_path(&word.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dictionary_controller_add_word",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Remove a word from the current user's dictionary
+
+    Sends a `DELETE` request to `/api/dictionary/words/{word}`
+
+    */
+    pub async fn dictionary_controller_remove_word<'a>(
+        &'a self,
+        word: &'a types::DictionaryControllerRemoveWordWord,
+    ) -> Result<ResponseValue<types::DictionaryResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dictionary/words/{}",
+            self.baseurl,
+            encode_path(&word.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dictionary_controller_remove_word",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Get all friends for the current user
 
     Sends a `GET` request to `/api/friends`

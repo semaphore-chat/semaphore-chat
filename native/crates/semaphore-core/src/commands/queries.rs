@@ -225,6 +225,14 @@ impl Core {
                     .await
                     .map_err(|error| self.backend_failed(error))?,
             ),
+            keys::DICTIONARY => {
+                CacheValue::Dictionary(match backend.dictionary_controller_get_words().await {
+                    Ok(dto) => Some(dto),
+                    // A server older than the dictionary: the words stay on the device.
+                    Err(error) if error.status == 404 => None,
+                    Err(error) => return Err(self.backend_failed(error)),
+                })
+            }
             keys::APPEARANCE => CacheValue::Appearance(
                 backend
                     .appearance_settings_controller_get_settings()
