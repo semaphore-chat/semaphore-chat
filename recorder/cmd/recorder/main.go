@@ -75,6 +75,9 @@ func loadConfig() (config, error) {
 		TrackWait:  20 * time.Second,
 		FFmpeg:     env("RECORDER_FFMPEG", "/ffmpeg"),
 	}
+	if c.session.H264, err = strconv.ParseBool(env("RECORDER_H264", "false")); err != nil {
+		return c, fmt.Errorf("RECORDER_H264: want true or false")
+	}
 	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "10"), 64)
 	if err != nil || keyEvery < 0 {
 		return c, fmt.Errorf("RECORDER_KEYFRAME_SECONDS: want a number of seconds (0: off)")
@@ -108,7 +111,9 @@ func main() {
 	}
 	cfg.session.Log = log
 	// VP8 shares don't need it: say so, but keep running
-	if err := aac.Check(context.Background(), cfg.session.FFmpeg); err != nil {
+	if !cfg.session.H264 {
+		log.Info("H.264 recording is off (RECORDER_H264): H.264 shares fail as unsupported")
+	} else if err := aac.Check(context.Background(), cfg.session.FFmpeg); err != nil {
 		log.Warn("no AAC encoder: H.264 shares will record without audio", "err", err)
 	}
 	rdb := redis.NewClient(cfg.redis)

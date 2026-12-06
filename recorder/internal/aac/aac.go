@@ -83,6 +83,11 @@ type Encoder struct {
 	proc   *process
 	// The next input sample's RTP time (extended), when running
 	next int64
+	// After a failure: no new process before retryAt (input arrival
+	// time), and the wait doubles at each failure in a row
+	startedAt time.Time
+	backoff   time.Duration
+	retryAt   time.Time
 }
 
 // New returns an encoder; its process starts with the first frame.
@@ -95,7 +100,21 @@ const inputQueue = 500
 
 // The longest gap filled with silence. A longer one (a long mute) restarts
 // the encoder at the next frame instead of encoding minutes of silence.
-const maxFill = 10 * 60 * 48000
+// The fill (120 ms frames) has its own room in the queue, so it never
+// overflows it.
+const maxFill = 60 * 48000
+
+// The queue: input plus the longest fill (120 ms frames, and up to 8
+// shorter ones for the rest).
+const queueSize = inputQueue + maxFill/5760 + 8
+
+// Backoff after the encoder fails to start or exits: from minBackoff,
+// doubling, up to maxBackoff. A process that ran for stableAfter resets it.
+const (
+	minBackoff  = time.Second
+	maxBackoff  = 30 * time.Second
+	stableAfter = time.Minute
+)
 
 type arrival struct {
 	ext int64
@@ -126,9 +145,9 @@ func (e *Encoder) Push(ts uint32, data []byte, at time.Time) {
 		return // not an Opus packet the decoder takes
 	}
 	if e.proc != nil && e.proc.dead() {
-		e.cfg.Log.Warn("the AAC encoder stopped, restarting it")
 		e.proc.close()
 		e.proc = nil
+		e.failed(at, "the AAC encoder stopped", nil)
 	}
 	if e.proc != nil {
 		gap := ext - e.next
@@ -149,13 +168,16 @@ func (e *Encoder) Push(ts uint32, data []byte, at time.Time) {
 		}
 	}
 	if e.proc == nil {
+		if at.Before(e.retryAt) {
+			return // backed off: the audio is dropped (the mux fills the chunk's with silence)
+		}
 		p, err := start(e.cfg, ext)
 		if err != nil {
 			metrics.AACEncoderFailures.Inc()
-			e.cfg.Log.Error("could not start the AAC encoder", "err", err)
+			e.failed(at, "could not start the AAC encoder", err)
 			return
 		}
-		e.proc, e.next = p, ext
+		e.proc, e.next, e.startedAt = p, ext, at
 	}
 	e.proc.mu.Lock()
 	e.proc.arrivals = append(e.proc.arrivals, arrival{ext: ext, at: at})
@@ -165,7 +187,20 @@ func (e *Encoder) Push(ts uint32, data []byte, at time.Time) {
 	}
 }
 
-// Close stops the encoder. Output not yet emitted is dropped.
+// failed backs off after a failure, and logs it with the wait (once per
+// step).
+func (e *Encoder) failed(at time.Time, msg string, err error) {
+	if !e.startedAt.IsZero() && at.Sub(e.startedAt) >= stableAfter {
+		e.backoff = 0 // it had been running fine
+	}
+	e.backoff = min(max(2*e.backoff, minBackoff), maxBackoff)
+	e.retryAt = at.Add(e.backoff)
+	e.startedAt = time.Time{}
+	e.cfg.Log.Warn(msg+", retrying later; audio is dropped until then", "retry_in", e.backoff, "err", err)
+}
+
+// Close stops the encoder: its input is closed, and the output for it is
+// emitted before Close returns (unless the process takes over 2 s to end).
 func (e *Encoder) Close() {
 	if e.proc != nil {
 		e.proc.close()
@@ -194,11 +229,19 @@ func start(cfg Config, t0 int64) (*process, error) {
 		return nil, err
 	}
 	metrics.AACEncoderStarts.Inc()
-	p := &process{cmd: cmd, in: make(chan []byte, inputQueue), done: make(chan struct{}), t0: t0}
+	p := &process{cmd: cmd, in: make(chan []byte, queueSize), done: make(chan struct{}), t0: t0}
 	go p.feed(stdin, cfg.Log)
 	go func() {
 		defer close(p.done)
-		p.read(stdout, cfg)
+		func() {
+			defer func() {
+				if r := recover(); r != nil { // the process fails, not the recorder
+					cfg.Log.Error("AAC encoder output reader panicked", "panic", r)
+					_ = cmd.Process.Kill()
+				}
+			}()
+			p.read(stdout, cfg)
+		}()
 		err := cmd.Wait()
 		p.mu.Lock()
 		closing := p.closing
@@ -389,6 +432,7 @@ type silentFrame struct {
 // Silent CELT frames (fullband, mono: the decoder plays them on both
 // channels), by length.
 var silentOpus = []silentFrame{
+	{[]byte{31<<3 | 3, 6, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe}, 5760}, // 6 x 20 ms
 	{[]byte{31 << 3, 0xff, 0xfe}, 960},
 	{[]byte{30 << 3, 0xff, 0xfe}, 480},
 	{[]byte{29 << 3, 0xff, 0xfe}, 240},

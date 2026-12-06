@@ -296,6 +296,9 @@ func (m *Mux) Frame(k Kind, f framer.Frame, arrival time.Time) {
 	if k == Video {
 		if m.codec == H264 {
 			p := m.h264.Parse(f.Data)
+			if f.Cut {
+				p.Valid = false // may mix simulcast layers: ask for a clean keyframe
+			}
 			it.data = p.Data
 			it.frame = videoFrame{Key: p.Key, Valid: p.Valid, Width: p.Width, Height: p.Height,
 				ParamHash: p.ParamHash, Config: p.Config}

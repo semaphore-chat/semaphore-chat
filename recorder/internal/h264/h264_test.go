@@ -125,3 +125,46 @@ func TestParserInvalidFrames(t *testing.T) {
 		t.Fatalf("empty: %+v", f)
 	}
 }
+
+func TestParseSPSShortAfterUnescaping(t *testing.T) {
+	// Four bytes, but two after the emulation prevention byte goes: this
+	// panicked (index out of range)
+	for _, b := range [][]byte{{0x67, 0, 0, 3}, {0x67, 0, 0, 3, 0}, {0x67, 0x42, 0, 0, 3}} {
+		if _, err := ParseSPS(b); err == nil {
+			t.Fatalf("%x parsed", b)
+		}
+	}
+	var p Parser
+	if f := p.Parse(annexB([]byte{0x67, 0, 0, 3}, pps, idr)); f.Valid {
+		t.Fatalf("got %+v", f)
+	}
+}
+
+func FuzzParseSPS(f *testing.F) {
+	for _, s := range [][]byte{sps1080, sps540, sps1600, {0x67, 0, 0, 3}, {0x67, 0x64, 0, 0x28, 0xac}} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s, err := ParseSPS(b)
+		if err == nil && (s.Width <= 0 || s.Height <= 0) {
+			t.Fatalf("%x: %+v without an error", b, s)
+		}
+	})
+}
+
+func FuzzParse(f *testing.F) {
+	f.Add(annexB(aud, sps1080, pps, idr), annexB(slice))
+	f.Add(annexB(sps540, pps, idr), annexB(idr))
+	f.Add([]byte{0, 0, 1, 0x67, 0, 0, 3, 0, 0, 1, 0x68, 0, 0, 1, 0x65}, []byte{0, 0, 1})
+	f.Fuzz(func(t *testing.T, a, b []byte) {
+		var p Parser
+		for _, au := range [][]byte{a, b, a} {
+			fr := p.Parse(au)
+			if fr.Key && fr.Valid {
+				if len(fr.Config) < 7 || fr.ParamHash == "" || fr.Width <= 0 || fr.Height <= 0 {
+					t.Fatalf("keyframe %+v", fr)
+				}
+			}
+		}
+	})
+}

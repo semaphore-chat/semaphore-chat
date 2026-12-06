@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -59,7 +60,10 @@ type Config struct {
 	FFmpeg string
 	// H.264: ask for a keyframe when none has come for this long (0: never)
 	KeyframeEvery time.Duration
-	Log           *slog.Logger
+	// Record H.264 shares (off: they fail with ErrUnsupportedCodec, as
+	// before H.264 recording, until the backend reads H.264 chunks)
+	H264 bool
+	Log  *slog.Logger
 }
 
 // Store is the part of control.Control a recording uses.
@@ -112,13 +116,23 @@ type reportEvent struct {
 
 type endEvent struct{ err error }
 
+// ErrPanic is a recording stopped by a panic in its own code: it fails,
+// and the recorder goes on with the others.
+var ErrPanic = errors.New("recording panicked")
+
 // aacEvent is a frame from the AAC encoder.
 type aacEvent struct{ out aac.Output }
 
 // Run records spec until ctx is cancelled or the share ends. It returns
 // the reason (one of the Err values, or another error for a failure).
-func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error {
+func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) (runErr error) {
 	log := cfg.Log.With("session", spec.SessionID)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("recording panicked", "panic", r, "stack", string(debug.Stack()))
+			runErr = fmt.Errorf("%w: %v", ErrPanic, r)
+		}
+	}()
 	dir := filepath.Join(cfg.OutputPath, filepath.Clean("/"+spec.Dir))
 	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return err
@@ -164,7 +178,8 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 		codec := tr.Codec()
 		supported := strings.EqualFold(codec.MimeType, webrtc.MimeTypeOpus)
 		if kind == mux.Video {
-			supported = strings.EqualFold(codec.MimeType, webrtc.MimeTypeVP8) || strings.EqualFold(codec.MimeType, webrtc.MimeTypeH264)
+			supported = strings.EqualFold(codec.MimeType, webrtc.MimeTypeVP8) ||
+				(cfg.H264 && strings.EqualFold(codec.MimeType, webrtc.MimeTypeH264))
 		}
 		if !supported {
 			send(endEvent{fmt.Errorf("%w: %s %s", ErrUnsupportedCodec, kind, codec.MimeType)})
@@ -213,6 +228,12 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 	if err != nil {
 		return fmt.Errorf("joining room %s: %w", spec.Room, err)
 	}
+	disconnected := false
+	defer func() { // also after a panic (the recover above runs after this)
+		if !disconnected {
+			room.Disconnect()
+		}
+	}()
 	if rp := room.GetParticipantByIdentity(spec.Participant); rp != nil {
 		for _, p := range rp.TrackPublications() {
 			if pub, ok := p.(*lksdk.RemoteTrackPublication); ok {
@@ -364,12 +385,26 @@ loop:
 			break // returned by Close below
 		}
 	}
-	stopInner()
+	// The encoder's last frames: close its input, wait for its output (it
+	// is queued as events, the readers still running), and mux it
 	if encoder != nil {
 		encoder.Close()
 		encoder = nil
+	drain:
+		for {
+			select {
+			case e := <-events:
+				if a, ok := e.(aacEvent); ok {
+					m.Frame(mux.Audio, framer.Frame{Timestamp: a.out.Timestamp, Data: a.out.Data}, a.out.Arrival)
+				}
+			default:
+				break drain
+			}
+		}
 	}
+	stopInner()
 	room.Disconnect()
+	disconnected = true
 	err = m.Close() // closes the open chunk, also after an error
 	sink.abandon()  // and removes the chunks that failed
 	sink.flush()    // a last try for chunks not reported yet
@@ -382,6 +417,12 @@ loop:
 
 // read turns a track's packets into frames for the event loop.
 func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(any), log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("track reader panicked", "kind", kind.String(), "panic", r, "stack", string(debug.Stack()))
+			send(endEvent{fmt.Errorf("%w: reading %s: %v", ErrPanic, kind, r)})
+		}
+	}()
 	var f *framer.Framer
 	switch {
 	case kind == mux.Video && strings.EqualFold(tr.Codec().MimeType, webrtc.MimeTypeH264):

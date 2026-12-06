@@ -164,7 +164,10 @@ func ParseSPS(nal []byte) (SPS, error) {
 	if len(nal) < 4 || nal[0]&0x1f != NALSPS {
 		return SPS{}, errors.New("h264: not an SPS")
 	}
-	b := unescape(nal[1:])
+	b := unescape(nal[1:]) // can be shorter than nal[1:] (00 00 03)
+	if len(b) < 3 {
+		return SPS{}, errShort
+	}
 	s := SPS{Profile: b[0], Constraints: b[1], Level: b[2]}
 	r := &bitReader{b: b, pos: 24}
 	if _, err := r.ue(); err != nil { // seq_parameter_set_id

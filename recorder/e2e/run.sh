@@ -20,7 +20,7 @@
 #
 # Env: IMAGE (semaphore-recorder:e2e), RECORD_SECONDS (80; 110 with
 # chromium), CHUNK_SECONDS (20), LK_PORT (7880; the RTC TCP port is the
-# next one), RTC_PORTS (UDP range, 50000-50100).
+# next one), RTC_PORTS (UDP range, 50000-50100), RECORDER_H264 (true).
 # Uses the host network (LiveKit on LK_PORT and UDP RTC_PORTS, Redis on 16379,
 # recorder metrics on 18090): stop anything on those ports first. The output
 # directory holds the recorder's logs, which include network addresses: it is
@@ -107,7 +107,7 @@ wait_for publisher 60 test -s "$OUT/pub.json"
 docker run -d --name $P-rec --network host -u "$(id -u):$(id -g)" -v "$OUT/rec:/rec" \
   -e LIVEKIT_URL=$LK_URL -e LIVEKIT_API_KEY=$KEY -e LIVEKIT_API_SECRET="$SECRET" \
   -e REDIS_HOST=127.0.0.1 -e REDIS_PORT=$REDIS_PORT -e RECORDER_OUTPUT_PATH=/rec \
-  -e RECORDER_HTTP_PORT=$METRICS_PORT -e RECORDER_ID=e2e-recorder "$IMAGE" >/dev/null
+  -e RECORDER_HTTP_PORT=$METRICS_PORT -e RECORDER_ID=e2e-recorder -e RECORDER_H264=${RECORDER_H264:-true} "$IMAGE" >/dev/null
 wait_for "recorder ready" 30 curl -sf http://127.0.0.1:$METRICS_PORT/readyz
 
 # Ask for the recording, as the backend does

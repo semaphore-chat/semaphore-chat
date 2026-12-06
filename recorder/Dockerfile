@@ -49,10 +49,13 @@ RUN set -eux; \
     sed -n 's/^FFMPEG_CONFIGURATION=//p' ffbuild/config.mak > /out/licenses/ffmpeg/CONFIGURE.txt
 
 # ============================================
-# Tests (scripts/test.sh, CI): Go plus ffprobe for the WebM writer test
+# Tests (scripts/test.sh, CI): Go, ffmpeg/ffprobe for the writer and AAC
+# tests, and the image's own minimal ffmpeg, the encoder the AAC tests run
 # ============================================
 FROM golang:1.26 AS test
 RUN apt-get update -y && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY --from=ffmpeg /out/ffmpeg /usr/local/bin/ffmpeg-aac
+ENV RECORDER_TEST_AAC_FFMPEG=/usr/local/bin/ffmpeg-aac
 WORKDIR /src
 
 # ============================================
