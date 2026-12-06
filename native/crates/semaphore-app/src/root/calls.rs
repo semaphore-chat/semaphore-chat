@@ -98,6 +98,8 @@ pub(super) struct Calls {
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
     watched: WatchSet,
+    /// The watched streams core last got: only those are received (`Core::set_watched_streams`).
+    watched_sent: Option<WatchSet>,
     /// The room the watches belong to.
     room: Option<VoiceRoom>,
     /// What the last connected view published, to tell an unpublish from a rejoin's empty view.
@@ -189,6 +191,28 @@ impl Calls {
     /// The call view's Stop watching on one tile.
     fn unwatch(&mut self, watch: &Watch) {
         self.watched.remove(watch);
+    }
+
+    /// The watched streams for core, if they changed since it last got them.
+    fn watched_to_send(&mut self) -> Option<Vec<semaphore_core::model::WatchedStream>> {
+        use semaphore_core::model::{WatchKind, WatchedStream};
+        use semaphore_ui::voice::StreamKind;
+        if self.watched_sent.as_ref() == Some(&self.watched) {
+            return None;
+        }
+        self.watched_sent = Some(self.watched.clone());
+        Some(
+            self.watched
+                .iter()
+                .map(|watch| WatchedStream {
+                    identity: watch.identity.clone(),
+                    kind: match watch.kind {
+                        StreamKind::Camera => WatchKind::Camera,
+                        StreamKind::Screen => WatchKind::Screen,
+                    },
+                })
+                .collect(),
+        )
     }
 
     /// The surface's Watch or picture, by track: the stream it is, watched from here on (if it
@@ -896,7 +920,17 @@ impl AppRoot {
             return;
         };
         self.calls.on_voice(&core.voice());
+        self.send_watched();
         cx.notify();
+    }
+
+    /// Core receives only the watched streams (and every mic): it hears of each change.
+    fn send_watched(&mut self) {
+        if let Some(core) = self.core()
+            && let Some(watched) = self.calls.watched_to_send()
+        {
+            core.set_watched_streams(watched);
+        }
     }
 
     /// A join from the pre-join or a voice room card failed: the notice, with Retry, joining the
@@ -943,6 +977,7 @@ impl AppRoot {
         } else {
             self.calls.unwatch(&watch);
         }
+        self.send_watched();
         self.refresh_stage(cx);
         cx.notify();
     }
@@ -957,6 +992,7 @@ impl AppRoot {
         let Some(watch) = self.calls.open(&voice, sid, generation) else {
             return;
         };
+        self.send_watched();
         self.refresh_stage(cx);
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, cx| stage.focus_stream(&watch, cx));
@@ -1496,6 +1532,31 @@ mod tests {
                 dm_group_id: "dm-1".into(),
                 options: VoiceJoinOptions::default(),
             })
+        );
+    }
+
+    /// Core hears the watched streams once per change, Stop watching included: nothing is received
+    /// but what's watched.
+    #[test]
+    fn core_gets_the_watched_streams_once_per_change() {
+        use semaphore_core::model::{WatchKind, WatchedStream};
+        let mut calls = Calls::default();
+        assert_eq!(calls.watched_to_send(), Some(vec![]), "the first is sent");
+        assert_eq!(calls.watched_to_send(), None);
+        calls.watch(cam("a"), 0);
+        assert_eq!(
+            calls.watched_to_send(),
+            Some(vec![WatchedStream {
+                identity: "a".into(),
+                kind: WatchKind::Camera,
+            }])
+        );
+        assert_eq!(calls.watched_to_send(), None, "no change, nothing sent");
+        calls.unwatch(&cam("a"));
+        assert_eq!(
+            calls.watched_to_send(),
+            Some(vec![]),
+            "Stop watching is sent"
         );
     }
 

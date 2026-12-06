@@ -117,6 +117,23 @@ pub struct VideoDemand {
     pub focused: bool,
 }
 
+/// Which of someone's streams a watch is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WatchKind {
+    Camera,
+    Screen,
+}
+
+/// A stream the user chose to watch (the web's `watchingCameras` / `watchingScreenShares`): by
+/// person and kind rather than track, so a rejoin's new tracks and a share's audio published after
+/// its video are covered too. Nothing else is received but mics and the soundboard: see
+/// [`crate::reception`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WatchedStream {
+    pub identity: String,
+    pub kind: WatchKind,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParticipantView {
     pub identity: String,

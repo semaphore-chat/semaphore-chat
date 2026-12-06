@@ -63,6 +63,7 @@ mod notify;
 mod onboarding;
 mod profile;
 mod reading;
+mod reception;
 mod social;
 mod voice_w4;
 
@@ -1334,6 +1335,7 @@ mod tests {
             ("onboarding.rs", include_str!("onboarding.rs")),
             ("profile.rs", include_str!("profile.rs")),
             ("reading.rs", include_str!("reading.rs")),
+            ("reception.rs", include_str!("reception.rs")),
             ("social.rs", include_str!("social.rs")),
             ("voice_w4.rs", include_str!("voice_w4.rs")),
         ];

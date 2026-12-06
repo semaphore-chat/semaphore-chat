@@ -7,7 +7,7 @@ use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
     Conversation, ListOp, MediaDiagnostics, OsNotification, RemovalCause, ScreenShareRequest,
-    SoundCue, VideoDemand, ViewKey,
+    SoundCue, VideoDemand, ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -204,6 +204,9 @@ pub trait MediaEngine: Send + Sync {
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);
+    /// Replaces the streams the user watches. Only a watched stream is received (its video, and a
+    /// screen's audio with it); stopping a watch stops receiving it. See [`crate::reception`].
+    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
 
     /// The network came or went, or the machine woke from sleep; `available` is the network as core
     /// knows it. An engine that is rejoining a dropped call waits for the network without using up
