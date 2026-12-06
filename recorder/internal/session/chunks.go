@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/semaphore-chat/semaphore-chat/recorder/internal/aac"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/control"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/mux"
@@ -28,6 +29,8 @@ type pendingChunk struct {
 	frames        int
 	audioPackets  int
 	droppedFrames int
+	gapFrames     int
+	silentAudio   int
 }
 
 // How often reporting pending chunks is retried between chunk closes.
@@ -94,8 +97,12 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 		if err != nil {
 			return nil, err
 		}
-		seq, file = n, ChunkFile(n)
-		w, err = webm.Create(filepath.Join(s.dir, file), c.Width, c.Height, c.HasAudio)
+		seq, file = n, ChunkFileFor(n, c.Codec)
+		if c.Codec == mux.H264 {
+			w, err = webm.CreateH264(filepath.Join(s.dir, file), c.Width, c.Height, c.VideoConfig, c.HasAudio, aac.ASC)
+		} else {
+			w, err = webm.Create(filepath.Join(s.dir, file), c.Width, c.Height, c.HasAudio)
+		}
 		if err == nil {
 			break
 		}
@@ -122,7 +129,7 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 			s.log.Warn("could not report the start", "err", err)
 		}
 	}
-	s.log.Debug("chunk open", "seq", seq, "w", c.Width, "h", c.Height, "audio", c.HasAudio)
+	s.log.Debug("chunk open", "seq", seq, "codec", c.Codec, "w", c.Width, "h", c.Height, "audio", c.HasAudio)
 	return w, nil
 }
 
@@ -130,7 +137,16 @@ func (s *chunkSink) openRecord(c mux.Chunk, seq int, file string) control.OpenCh
 	return control.OpenChunk{
 		Seq: seq, File: file, StartSeconds: seconds(c.StartNs - s.epoch),
 		Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync), EpochSync: s.epochSync,
+		Codec: string(c.Codec), SPSHash: c.ParamHash,
 	}
+}
+
+// audioCodec is the audio codec of a chunk of the given video codec.
+func audioCodec(video string) string {
+	if video == string(mux.H264) {
+		return "aac"
+	}
+	return "opus"
 }
 
 func (s *chunkSink) closed(c mux.Chunk) {
@@ -142,8 +158,10 @@ func (s *chunkSink) closed(c mux.Chunk) {
 			Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: oc.seq, File: oc.file,
 			StartSeconds: seconds(c.StartNs - s.epoch), DurationSeconds: seconds(c.EndNs - c.StartNs),
 			Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync), EpochSync: s.epochSync,
+			Codec: string(c.Codec), AudioCodec: audioCodec(string(c.Codec)), SPSHash: c.ParamHash,
 		},
 		frames: c.Frames, audioPackets: c.AudioPackets, droppedFrames: c.DroppedFrames,
+		gapFrames: c.GapFrames, silentAudio: c.SilentAudio,
 	})
 	s.flush()
 }
@@ -186,8 +204,11 @@ func (s *chunkSink) flush() {
 		s.pending = s.pending[1:]
 		metrics.Chunks.Inc()
 		metrics.DroppedFrames.Add(float64(pc.droppedFrames))
-		s.log.Info("chunk", "seq", pc.event.Seq, "seconds", pc.event.DurationSeconds, "frames", pc.frames,
-			"audio_packets", pc.audioPackets, "dropped", pc.droppedFrames)
+		metrics.LayerGapFrames.Add(float64(pc.gapFrames))
+		metrics.SilentAudioFrames.Add(float64(pc.silentAudio))
+		s.log.Info("chunk", "seq", pc.event.Seq, "codec", pc.event.Codec, "seconds", pc.event.DurationSeconds,
+			"w", pc.event.Width, "h", pc.event.Height, "frames", pc.frames, "audio_packets", pc.audioPackets,
+			"dropped", pc.droppedFrames, "gap_frames", pc.gapFrames, "silent_audio", pc.silentAudio)
 	}
 	var err error
 	if s.current != nil {
@@ -237,7 +258,11 @@ func (s *chunkSink) recover() error {
 	}
 	// The name comes from Redis: accept only what a recorder writes, so it
 	// can't point outside the session's directory
-	if o.File != ChunkFile(o.Seq) {
+	codec := o.Codec
+	if codec == "" {
+		codec = string(mux.VP8)
+	}
+	if o.File != ChunkFileFor(o.Seq, mux.Codec(codec)) {
 		return fmt.Errorf("open chunk with an unexpected file name %q (seq %d)", o.File, o.Seq)
 	}
 	path := filepath.Join(s.dir, o.File)
@@ -259,5 +284,6 @@ func (s *chunkSink) recover() error {
 		Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: o.Seq, File: o.File,
 		StartSeconds: o.StartSeconds, Width: o.Width, Height: o.Height, HasAudio: o.HasAudio,
 		Sync: o.Sync, EpochSync: o.EpochSync, Recovered: true,
+		Codec: codec, AudioCodec: audioCodec(codec), SPSHash: o.SPSHash,
 	})
 }

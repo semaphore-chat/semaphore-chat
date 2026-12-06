@@ -1,7 +1,9 @@
 // Package session runs one recording: it joins the room as a hidden
 // subscriber, takes the sharer's video (top simulcast layer) and audio
-// (plain Opus), and feeds them through the mux into WebM chunks, reporting
-// each chunk on the events stream.
+// (plain Opus), and feeds them through the mux into chunks, reporting each
+// chunk on the events stream. A VP8 share is written as received (WebM,
+// VP8 and Opus); an H.264 share as Matroska, its video as received and its
+// audio encoded to AAC live (package aac), so a clip of it is a pure copy.
 package session
 
 import (
@@ -20,6 +22,7 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 
+	"github.com/semaphore-chat/semaphore-chat/recorder/internal/aac"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/control"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/framer"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
@@ -34,6 +37,9 @@ var (
 	ErrLeaseLost   = errors.New("lease lost") // another recorder owns it now
 	ErrUnpublished = errors.New("unpublished")
 	ErrLeft        = errors.New("left")
+	// The share's codec can't be recorded (not VP8 or H.264, or its audio
+	// not Opus)
+	ErrUnsupportedCodec = errors.New("unsupported codec")
 )
 
 // IdentityPrefix starts every recorder participant's identity, so the
@@ -49,7 +55,11 @@ type Config struct {
 	ReportWait time.Duration
 	// How long to wait for the sharer's video track to be subscribed
 	TrackWait time.Duration
-	Log       *slog.Logger
+	// The AAC encoder binary (H.264 shares; see package aac)
+	FFmpeg string
+	// H.264: ask for a keyframe when none has come for this long (0: never)
+	KeyframeEvery time.Duration
+	Log           *slog.Logger
 }
 
 // Store is the part of control.Control a recording uses.
@@ -62,8 +72,20 @@ type Store interface {
 	Publish(ctx context.Context, e control.Event) error
 }
 
-// ChunkFile is a chunk's file name.
+// ChunkFile is a VP8 chunk's file name.
 func ChunkFile(seq int) string { return fmt.Sprintf("c-%06d.webm", seq) }
+
+// ChunkFileFor is a chunk's file name for its codec: WebM for VP8,
+// Matroska for H.264.
+func ChunkFileFor(seq int, codec mux.Codec) string {
+	if codec == mux.H264 {
+		return fmt.Sprintf("c-%06d.mkv", seq)
+	}
+	return ChunkFile(seq)
+}
+
+// The most audio frames held while the video codec isn't known yet.
+const maxHeldAudio = 1000
 
 type trackEvent struct {
 	kind  mux.Kind
@@ -73,6 +95,8 @@ type trackEvent struct {
 	ssrc  webrtc.SSRC
 	rp    *lksdk.RemoteParticipant
 	at    time.Time
+	// The top layer's size as published (video; 0 if not known)
+	topW, topH int
 }
 
 type frameEvent struct {
@@ -87,6 +111,9 @@ type reportEvent struct {
 }
 
 type endEvent struct{ err error }
+
+// aacEvent is a frame from the AAC encoder.
+type aacEvent struct{ out aac.Output }
 
 // Run records spec until ctx is cancelled or the share ends. It returns
 // the reason (one of the Err values, or another error for a failure).
@@ -135,12 +162,12 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 			return
 		}
 		codec := tr.Codec()
-		want := webrtc.MimeTypeVP8
-		if kind == mux.Audio {
-			want = webrtc.MimeTypeOpus
+		supported := strings.EqualFold(codec.MimeType, webrtc.MimeTypeOpus)
+		if kind == mux.Video {
+			supported = strings.EqualFold(codec.MimeType, webrtc.MimeTypeVP8) || strings.EqualFold(codec.MimeType, webrtc.MimeTypeH264)
 		}
-		if !strings.EqualFold(codec.MimeType, want) {
-			send(endEvent{fmt.Errorf("unsupported %s codec %s", kind, codec.MimeType)})
+		if !supported {
+			send(endEvent{fmt.Errorf("%w: %s %s", ErrUnsupportedCodec, kind, codec.MimeType)})
 			return
 		}
 		if kind == mux.Video {
@@ -151,7 +178,11 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 				send(reportEvent{kind, sr})
 			}
 		})
-		send(trackEvent{kind: kind, mime: codec.MimeType, fmtp: codec.SDPFmtpLine, clock: codec.ClockRate, ssrc: tr.SSRC(), rp: rp, at: time.Now()})
+		ev := trackEvent{kind: kind, mime: codec.MimeType, fmtp: codec.SDPFmtpLine, clock: codec.ClockRate, ssrc: tr.SSRC(), rp: rp, at: time.Now()}
+		if info := pub.TrackInfo(); info != nil && kind == mux.Video {
+			ev.topW, ev.topH = topSize(info)
+		}
+		send(ev)
 		go read(inner, tr, kind, send, log)
 	}
 	cb.OnTrackUnpublished = func(pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
@@ -195,13 +226,27 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 		rp        *lksdk.RemoteParticipant
 		videoSSRC webrtc.SSRC
 		subAt     = map[mux.Kind]time.Time{}
+		// The video codec, once its track is subscribed. Audio waits for
+		// it (H.264 shares' audio goes through the AAC encoder)
+		videoCodec mux.Codec
+		heldAudio  []frameEvent
+		encoder    *aac.Encoder
 	)
+	defer func() {
+		if encoder != nil {
+			encoder.Close()
+		}
+	}()
 	m := mux.New(mux.Config{
-		ChunkLength:  time.Duration(spec.ChunkSeconds * float64(time.Second)),
-		KeyframeWait: 2 * time.Second,
-		ReportWait:   cfg.ReportWait,
-		StaleTrack:   time.Second,
-		MaxQueue:     3 * time.Second,
+		ChunkLength:   time.Duration(spec.ChunkSeconds * float64(time.Second)),
+		KeyframeWait:  2 * time.Second,
+		ReportWait:    cfg.ReportWait,
+		StaleTrack:    time.Second,
+		MaxQueue:      3 * time.Second,
+		KeyframeEvery: cfg.KeyframeEvery,
+		TopLayerGrace: 15 * time.Second,
+		SilentAudio:   aac.Silence,
+		AudioFrame:    aac.FrameDuration,
 	}, mux.Hooks{
 		Open:   sink.open,
 		Closed: sink.closed,
@@ -218,6 +263,17 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) error 
 	m.AddTrack(mux.Video, 90000)
 	if spec.AudioTrackSid != "" {
 		m.AddTrack(mux.Audio, 48000)
+	}
+
+	audio := func(e frameEvent) {
+		if e.frame.Lost > 0 {
+			metrics.LostPackets.WithLabelValues(e.kind.String()).Add(float64(e.frame.Lost))
+		}
+		if encoder != nil {
+			encoder.Push(e.frame.Timestamp, e.frame.Data, e.at)
+			return
+		}
+		m.Frame(mux.Audio, e.frame, e.at)
 	}
 
 	trackDeadline := time.NewTimer(cfg.TrackWait)
@@ -248,17 +304,49 @@ loop:
 					break loop
 				}
 				subAt[e.kind] = e.at
+				if e.kind == mux.Video && videoCodec == "" {
+					videoCodec = mux.VP8
+					if strings.EqualFold(e.mime, webrtc.MimeTypeH264) {
+						videoCodec = mux.H264
+						if spec.AudioTrackSid != "" {
+							encoder = aac.New(aac.Config{FFmpeg: cfg.FFmpeg, Log: log,
+								Emit: func(o aac.Output) { send(aacEvent{o}) }})
+						}
+					}
+					m.SetVideoCodec(videoCodec)
+					if videoCodec == mux.H264 {
+						m.SetTopSize(e.topW, e.topH)
+					}
+					for _, a := range heldAudio {
+						audio(a)
+					}
+					heldAudio = nil
+				}
 				if e.kind == mux.Video {
 					rp, videoSSRC = e.rp, e.ssrc
 					rp.WritePLI(videoSSRC)
 					metrics.KeyframeRequests.WithLabelValues("subscribed").Inc()
 				}
-				log.Info("subscribed", "kind", e.kind.String(), "mime", e.mime, "fmtp", e.fmtp, "clock", e.clock)
+				log.Info("subscribed", "kind", e.kind.String(), "mime", e.mime, "fmtp", e.fmtp, "clock", e.clock,
+					"top", fmt.Sprintf("%dx%d", e.topW, e.topH))
 			case frameEvent:
+				if e.kind == mux.Audio {
+					if videoCodec == "" {
+						if len(heldAudio) == maxHeldAudio {
+							heldAudio = heldAudio[1:]
+						}
+						heldAudio = append(heldAudio, e)
+					} else {
+						audio(e)
+					}
+					break
+				}
 				if e.frame.Lost > 0 {
 					metrics.LostPackets.WithLabelValues(e.kind.String()).Add(float64(e.frame.Lost))
 				}
 				m.Frame(e.kind, e.frame, e.at)
+			case aacEvent:
+				m.Frame(mux.Audio, framer.Frame{Timestamp: e.out.Timestamp, Data: e.out.Data}, e.out.Arrival)
 			case reportEvent:
 				first := m.Mapping(e.kind) != nil && !m.Mapping(e.kind).Anchored()
 				drift := m.SenderReport(e.kind, e.sr.RTPTime, e.sr.NTPTime)
@@ -277,6 +365,10 @@ loop:
 		}
 	}
 	stopInner()
+	if encoder != nil {
+		encoder.Close()
+		encoder = nil
+	}
 	room.Disconnect()
 	err = m.Close() // closes the open chunk, also after an error
 	sink.abandon()  // and removes the chunks that failed
@@ -291,9 +383,12 @@ loop:
 // read turns a track's packets into frames for the event loop.
 func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(any), log *slog.Logger) {
 	var f *framer.Framer
-	if kind == mux.Video {
+	switch {
+	case kind == mux.Video && strings.EqualFold(tr.Codec().MimeType, webrtc.MimeTypeH264):
+		f = framer.NewH264(tr.Codec().ClockRate, time.Second)
+	case kind == mux.Video:
 		f = framer.NewVideo(tr.Codec().ClockRate, time.Second)
-	} else {
+	default:
 		f = framer.NewAudio(tr.Codec().ClockRate, 300*time.Millisecond)
 	}
 	for ctx.Err() == nil {
@@ -312,3 +407,17 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 func seconds(ns int64) float64 { return float64(ns) / 1e9 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// topSize returns the largest simulcast layer's size of a published video
+// track (over its codecs' layers), or the track's own size without layers.
+func topSize(info *livekit.TrackInfo) (w, h int) {
+	w, h = int(info.GetWidth()), int(info.GetHeight())
+	for _, c := range info.GetCodecs() {
+		for _, l := range c.GetLayers() {
+			if lw, lh := int(l.GetWidth()), int(l.GetHeight()); lw*lh > w*h {
+				w, h = lw, lh
+			}
+		}
+	}
+	return w, h
+}

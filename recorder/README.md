@@ -9,7 +9,12 @@ It is a small Go service, `cmd/recorder`. It takes its work from Redis, so any n
 - **One clock.** Each track's RTP time is mapped to the sender's clock through its **first** RTCP sender report. Later reports are only measured, as drift: video and audio stay on the mapping receivers lip-sync by, so the recording's A/V matches what viewers saw. Media that arrives before a track's first report waits for it. If a track's first report hasn't come within 15 s, every track is mapped by arrival time instead. The chunk events carry `sync=arrival` in that case.
 - **Frames.** Packets are reordered (NACK retransmissions get up to 1 s for video and 300 ms for audio). Padding-only packets (the SFU's bandwidth probes) are dropped and don't count as loss. Each packet's sequence number is shifted by the padding older than it, so a retransmission of a packet sent before a probe still lands in its own slot. A frame that can't be completed is dropped, and so is every video frame after it until the next keyframe. A VP8 frame shorter than its own first-partition size (truncated, as can happen at a simulcast layer switch) counts as lost. After a loss, the recorder sends a PLI at once and repeats it every 500 ms until a keyframe arrives.
 - **Chunks.** A chunk starts on a keyframe. It rolls over on the first keyframe after the chunk length. If none comes within 2 s of that, the recorder sends a PLI, and repeats it every 2 s while the chunk is overdue. A chunk also rolls over at once on a keyframe of another size (a layer switch). Chunks don't overlap: each chunk's duration is the next chunk's start minus its own. So the chunks join with a plain ffconcat that uses `duration` lines, with no gap and no repeat.
-- **Files.** `<dir>/c-<seq>.webm`, written as `.part` and renamed when the chunk closes. A chunk never overwrites a file: if a sequence number's file exists, that number is skipped. A chunk that fails to write is removed and not reported. A finished chunk whose report fails (a Redis error) stays pending and is retried in order, every 2 s and at each chunk close, until it is reported or the lease is lost. Video is track 1 (VP8). Audio, when the share has it, is track 2 (Opus, 48 kHz stereo header).
+- **Files.** `<dir>/c-<seq>.webm` (VP8) or `<dir>/c-<seq>.mkv` (H.264), written as `.part` and renamed when the chunk closes. A chunk never overwrites a file: if a sequence number's file exists, that number is skipped. A chunk that fails to write is removed and not reported. A finished chunk whose report fails (a Redis error) stays pending and is retried in order, every 2 s and at each chunk close, until it is reported or the lease is lost. Video is track 1 (VP8). Audio, when the share has it, is track 2 (Opus, 48 kHz stereo header). An H.264 chunk is Matroska with H.264 (track 1, every keyframe carrying its SPS and PPS) and AAC-LC (track 2, 48 kHz stereo).
+- **H.264.** A share is recorded in the codec it is published in: VP8 as above, or H.264 (any other codec, or non-Opus audio, ends the recording with a `failed` event, `code=unsupported_codec`). For H.264 the chunks are made to be joined and copied into an MP4 without re-encoding:
+  - A chunk also rolls over on a keyframe with other parameter sets, so each chunk has one decoder configuration. A keyframe must carry its own SPS and PPS: the SFU can splice simulcast layers, whose parameter sets share ids, so a bare IDR is dropped and a keyframe asked for.
+  - Only the top simulcast layer is recorded. A keyframe of at most half the area of the chunk's picture (before the first chunk: of the size the track was published with) and the same shape is a lower layer: video is left out until the top layer is back (audio goes on), and a PLI is sent every 2 s meanwhile. If it stays smaller for 15 s, or its shape changes, the share itself changed size and a new chunk starts.
+  - A PLI is sent when no keyframe has come for `RECORDER_KEYFRAME_SECONDS`, so a clip cut by copying starts within that of where it was asked for.
+  - Audio is transcoded live to AAC-LC (160 kbit/s) by an FFmpeg child process per share (`RECORDER_FFMPEG`; the image ships a minimal static LGPL build with its source under `/licenses/ffmpeg`). Its input is made continuous (lost packets and DTX are filled with silent Opus frames), so each AAC frame's RTP time follows from its index, and the encoder's delay (64 samples) is subtracted. Gaps in a chunk's audio (a muted track) are filled with silent AAC frames, so the audio covers the chunk. If the encoder fails it is restarted; the recorder logs a warning at start if it can't run it, and H.264 shares then record without audio.
 
 ## Redis contract
 
@@ -40,9 +45,9 @@ Events (stream fields, all strings):
 | `type` | Fields | Meaning |
 |---|---|---|
 | `started` | | The first chunk opened. |
-| `chunk` | `seq`, `file` (in `dir`), `startSeconds` (from the epoch), `durationSeconds` (absent if recovered), `width`, `height`, `hasAudio`, `sync` (`sr` or `arrival`), `epochSync`, `recovered` | A chunk is complete. If `sync` differs from `epochSync` (another recorder took over and had to use the other clock), `startSeconds` is off by the difference between the sender's clock and the recorder's: treat the chunk as the start of a new segment, not a continuation. |
+| `chunk` | `seq`, `file` (in `dir`), `startSeconds` (from the epoch), `durationSeconds` (absent if recovered), `width`, `height`, `hasAudio`, `sync` (`sr` or `arrival`), `epochSync`, `recovered`, `codec` (`vp8` or `h264`), `audioCodec` (`opus` or `aac`, when `hasAudio`), `spsHash` (H.264: identifies the chunk's parameter sets; chunks with the same one can be joined into one track) | A chunk is complete. If `sync` differs from `epochSync` (another recorder took over and had to use the other clock), `startSeconds` is off by the difference between the sender's clock and the recorder's: treat the chunk as the start of a new segment, not a continuation. |
 | `ended` | `reason`: `stopped` (removed from `want`), `unpublished`, `left` | The recording is over. On `unpublished` or `left`, remove the session from `want`. |
-| `failed` | `error` | The recording couldn't run (e.g. the track isn't in the room). It is retried every 10 s while it stays in `want`. |
+| `failed` | `error`, `code` (`unsupported_codec` when the share's codec can't be recorded) | The recording couldn't run (e.g. the track isn't in the room). It is retried every 10 s while it stays in `want`. |
 
 Every event also carries `sessionId` and `recorder`. When a recorder shuts down or loses its lease, it emits nothing: another replica picks the session up and continues the sequence. The backend sees this as a gap in time between two chunks.
 
@@ -57,6 +62,8 @@ Every event also carries `sessionId` and `recorder`. When a recorder shuts down 
 | `RECORDER_ID` | hostname | |
 | `RECORDER_HTTP_PORT` | 8090 | `/healthz`, `/readyz` (Redis reachable), `/metrics` (Prometheus, `recorder_*`). |
 | `RECORDER_REPORT_WAIT_SECONDS` | 15 | How long to wait for a first sender report before mapping by arrival time. |
+| `RECORDER_KEYFRAME_SECONDS` | 10 | H.264: ask for a keyframe when none has come for this long (0: off). |
+| `RECORDER_FFMPEG` | `/ffmpeg` | H.264: the FFmpeg binary for the live AAC encoder. |
 | `LOG_LEVEL` | info | JSON logs on stdout. |
 
 In the Helm chart it is `recorder.enabled` (off by default; it needs `replayStorage.enabled`). With `networkPolicy.enabled`, the recorder accepts no ingress except a metrics scraper (`networkPolicy.extraRecorderFrom`). Its egress can be limited with `networkPolicy.recorderEgress` (opt-in) to DNS, Redis, and the LiveKit peers you list. In Docker Compose it is the `passthrough` profile: `docker compose --profile passthrough up -d --build recorder`.
@@ -67,6 +74,7 @@ In the Helm chart it is `recorder.enabled` (off by default; it needs `replayStor
 recorder/scripts/test.sh                  # gofmt, go vet, golangci-lint, go test with Redis and ffprobe
 docker build -t semaphore-recorder:e2e recorder
 recorder/e2e/run.sh <name>                # end-to-end: LiveKit, a synthetic share, Redis, the image
+PUB=chromium recorder/e2e/run.sh <name>   # the same with an H.264 share from headless Chromium
 ```
 
 `e2e/run.sh` starts a local LiveKit server, Redis, a synthetic 3440x1440 screen share with audio (`e2e/pub.py`: a flash and a beep at the same capture instant every 5 s, over a continuous tone), and the recorder image. It asks for a recording through Redis, as the backend does, and stops it the same way. Then `e2e/analyze.py` joins the chunks with a plain ffconcat and reports, with a pass/fail verdict:
@@ -76,5 +84,7 @@ recorder/e2e/run.sh <name>                # end-to-end: LiveKit, a synthetic sha
 - Sender-report drift.
 - CPU and memory.
 - Whether a second client could see the recorder.
+
+With `PUB=chromium`, the share is H.264 simulcast from headless Chromium with livekit-client (`e2e/pub.mjs`, 2560x1440), as the web client publishes it. Each frame carries its draw index as a binary strip, which gives A/V and timing at the joins even when the encoder drops frames. The run turns the top layer off for 10 s and resizes the share near the end, and the analysis also checks the H.264 rules: AAC audio in every chunk, a keyframe at least every 11 s, no chunk at a lower layer's size, the gap left out and the top layer's return placed in time, and a chunk at the new size. `LK_PORT` and `RTC_PORTS` move LiveKit off its default ports.
 
 The output directory holds logs with network addresses. It is git-ignored; don't publish it.

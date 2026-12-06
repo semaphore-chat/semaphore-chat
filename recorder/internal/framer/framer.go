@@ -49,6 +49,13 @@ func NewVideo(clockRate uint32, maxDelay time.Duration) *Framer {
 		samplebuilder.WithMaxTimeDelay(maxDelay))}
 }
 
+// NewH264 returns a framer for H.264 (Annex B access units) that waits up to
+// maxDelay (of RTP time) for a missing packet.
+func NewH264(clockRate uint32, maxDelay time.Duration) *Framer {
+	return &Framer{window: videoMaxLatePackets, sb: samplebuilder.New(videoMaxLatePackets, &codecs.H264Packet{}, clockRate,
+		samplebuilder.WithMaxTimeDelay(maxDelay))}
+}
+
 // NewAudio returns a framer for Opus (one packet per frame).
 func NewAudio(clockRate uint32, maxDelay time.Duration) *Framer {
 	return &Framer{window: audioMaxLatePackets, sb: samplebuilder.New(audioMaxLatePackets, &codecs.OpusPacket{}, clockRate,

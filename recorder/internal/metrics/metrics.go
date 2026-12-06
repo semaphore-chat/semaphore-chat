@@ -28,6 +28,18 @@ var (
 	DroppedFrames = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "recorder_dropped_frames_total", Help: "Video frames not written (truncated, or after a loss until a keyframe).",
 	})
+	LayerGapFrames = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "recorder_layer_gap_frames_total", Help: "H.264 video frames not written because they were of a lower simulcast layer.",
+	})
+	SilentAudioFrames = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "recorder_silent_audio_frames_total", Help: "Silent AAC frames written where a chunk had no audio.",
+	})
+	AACEncoderStarts = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "recorder_aac_encoder_starts_total", Help: "AAC encoder processes started (one per H.264 share, more after a failure).",
+	})
+	AACEncoderFailures = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "recorder_aac_encoder_failures_total", Help: "AAC encoder processes that exited or could not start while needed.",
+	})
 	ArrivalSync = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "recorder_arrival_sync_total", Help: "Recordings mapped by arrival time because a sender report never came.",
 	})
