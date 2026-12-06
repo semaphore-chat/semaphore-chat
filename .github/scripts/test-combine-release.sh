@@ -62,9 +62,8 @@ jq -r '.artifacts[].url' "$native/release/latest.json" | grep -qv "/releases/dow
 ok "a v$V tag is accepted and every URL points at it"
 refuses "a v tag of another version" python3 native/scripts/assemble-release.py --version "$V" \
   --tag v99.0.1 --repo "$REPO" --out "$work/x1" "$packages"/*
-python3 native/scripts/assemble-release.py --version "$V" --tag "native-v$V" --repo "$REPO" \
-  --out "$work/x2" "$packages"/* >/dev/null
-ok "a native-v tag is still accepted"
+refuses "a native-v tag (the retired native-only path)" python3 native/scripts/assemble-release.py \
+  --version "$V" --tag "native-v$V" --repo "$REPO" --out "$work/x2" "$packages"/*
 echo "## Native clients (preview)" >"$native/notes.md"
 
 echo "== combine-release.py"
@@ -134,9 +133,7 @@ grep -q 'title filter `^Semaphore Chat`' "$work/native.md" || fail "the section'
 grep -q 'native-latest.json' "$work/native.md" || fail "the section doesn't name native-latest.json"
 grep -q '^## Changes' "$work/native.md" && fail "the section shouldn't carry a change list"
 ok "native section: downloads, Obtainium, the feed, no change list"
-native/scripts/release-notes.sh "$V" HEAD "$REPO" >"$work/native-only.md"
-grep -q '^## .*native/' "$work/native-only.md" || fail "a native-only body has no change list"
-ok "a native-only body keeps its change list"
+refuses "a native-only notes body (retired)" native/scripts/release-notes.sh "$V" HEAD "$REPO"
 
 printf '## What'"'"'s changed\n\n- fixture change (abc1234)\n' >"$work/changes.md"
 .github/scripts/release-notes.sh "$V" "$REPO" "$work/changes.md" "$work/native.md" >"$work/notes.md"

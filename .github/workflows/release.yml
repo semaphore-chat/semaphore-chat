@@ -43,7 +43,6 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - '.github/workflows/native-build-release.yml'
-      - '.github/workflows/native-release.yml'
       - '.github/workflows/electron-build.yml'
       - '.github/scripts/combine-release.py'
       - '.github/scripts/release-notes.sh'
@@ -132,13 +131,14 @@ jobs:
               || { echo "::error::version '$version' is not a semantic version"; exit 1; }
           fi
           tag="v$version"
-          # One version, one build: a native-only release of this version would clash with it.
+          # native-v* is the retired native-only release path; its tags (native-v0.1.0, native-v0.1.1)
+          # still exist. One version, one build: such a tag of this version would clash with it.
           if git rev-parse --quiet --verify "refs/tags/native-v$version" >/dev/null; then
             echo "::error::native-v$version exists; a v$version release would ship a second native $version"
             exit 1
           fi
           # The release this one follows, named explicitly for GitHub's generated notes:
-          # left to itself GitHub may pick a native-v* pre-release.
+          # left to itself GitHub may pick one of the retired native-v* pre-releases.
           previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "HEAD^" 2>/dev/null || true)"
           {
             echo "version=$version"
@@ -353,7 +353,7 @@ jobs:
         run: gh release edit "$TAG" --draft=false --prerelease=false --latest
 
   # Last, so the feed never names a file that isn't published; its own job, so it can be re-run
-  # alone. native-release.yml's publish shares the group, so feed updates never interleave.
+  # alone.
   # GitHub keeps one running and one pending job per group: a third arrival cancels the pending
   # one, which then only needs a re-run (update-feed.sh is idempotent).
   feed:

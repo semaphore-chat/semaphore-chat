@@ -603,13 +603,20 @@ git push origin vX.Y.Z
 
 | Workflow | Publishes |
 |---|---|
-| `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend`, tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
-| `electron-build.yml` | The GitHub Release `vX.Y.Z` (published, auto-generated notes) with the Windows installer and Linux AppImage, .deb and .rpm |
+| `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend` (and `-replay-worker`, `-recorder`), tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
+| `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the Electron Windows installer and Linux AppImage, .deb and .rpm (with `latest.yml`, `latest-linux.yml`), the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, and one `SHA256SUMS`. Body: the CHANGELOG section, downloads, and "Native clients (preview)". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
 | `helm-publish.yml` | The Helm chart, version `X.Y.Z`, to GHCR |
 
-Single-artifact re-releases use `docker-vX.Y.Z`, `electron-vX.Y.Z` or `helm-vX.Y.Z` tags.
+Tags are plain `vX.Y.Z`: a pre-release tag (`vX.Y.Z-rc.1`) would publish images and the chart
+but no GitHub release, because `release.yml` refuses it. If a release run fails, re-run the failed
+jobs (`publish` and `feed` are re-runnable); never delete a published release
+(`native/docs/packaging.md`, "If a release run fails").
+Single-artifact re-releases use `docker-vX.Y.Z`, `electron-vX.Y.Z` or `helm-vX.Y.Z` tags. Before
+tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y.Z`, then check the
+`release-X.Y.Z` artifact (no secret, no tag, no release). Native details:
+`native/docs/packaging.md`, "Releasing".
 
-**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. Optionally replace the auto-generated release notes with the changelog section (`gh release edit vX.Y.Z --notes-file <file>`).
+**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact (Electron's and native's), that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Native clients (preview)" section.
 
 ## Sensitive User Fields Policy
 

@@ -20,7 +20,7 @@
 # A feed that already serves exactly these bytes is left alone.
 #
 # Needs gh with GH_TOKEN (contents: write) and GH_REPO, and jq. Callers: release.yml's `feed`
-# job and native-release.yml's publish job, both in the concurrency group native-release-feed.
+# job, in the concurrency group native-release-feed.
 # Manual recovery: native/docs/packaging.md, "The update feed".
 set -euo pipefail
 

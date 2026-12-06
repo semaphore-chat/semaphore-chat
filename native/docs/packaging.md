@@ -300,7 +300,7 @@ the same rule. A refused redirect is a refusal (not retried as a network fault).
 The app checks only when it was built with a feed and this copy can update:
 
 - the build-time constant `SEMAPHORE_UPDATE_MANIFEST_URL`, which only `native-build-release.yml` sets
-  (for `release.yml` and `native-release.yml`),
+  (for `release.yml`),
   to `https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json`
   (the feed release, below). Local and `native-package.yml` builds of their own leave it empty,
   so they have nothing to check and their settings say so;
@@ -750,17 +750,14 @@ Electron, and `.github/workflows/release.yml` publishes everything in one GitHub
 goes 1001 → 12000). Docker images and the Helm chart come from the same tag through
 `docker-publish.yml` and `helm-publish.yml`, which never touch the GitHub release.
 
-`native-vX.Y.Z` tags (`native-release.yml`, a native-only pre-release titled
-`Semaphore Chat native X.Y.Z (preview)`) still work until 0.12.0 has shipped, and are then
-retired. The two refuse each other's versions: one version, one native build.
-
 ### How the release is built
 
 `release.yml`, on a `v*.*.*` tag:
 
 1. `prepare` resolves the version (plain `X.Y.Z` while native is included), refuses a version that
-   a `native-v*` tag already used, and finds the previous `v*` tag (named explicitly for GitHub's
-   generated notes, which could otherwise pick a `native-v*` pre-release).
+   a retired `native-v*` tag already used (the old `native-v0.1.0` and `native-v0.1.1`
+   pre-releases still exist), and finds the previous `v*` tag (named explicitly for GitHub's
+   generated notes, which could otherwise pick one of those pre-releases).
 2. `electron` calls `electron-build.yml` (builds only; its `create-release` job runs for
    `electron-v*` tags alone), and `native` calls `native-build-release.yml`: the packages
    (`native-package.yml`), the APK and the `assemble` job, which signs `latest.json` with
@@ -861,7 +858,7 @@ jobs; never delete a published release.**
   published release (only check it holds exactly the expected assets). Then it publishes if that
   hasn't happened.
 - `feed` failed, or shows *cancelled*: re-run it alone. GitHub keeps one running and one pending
-  job per concurrency group (`native-release-feed`, shared with `native-release.yml`); a third
+  job per concurrency group (`native-release-feed`); a third
   arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
 - A build job failed: fix it on `main`, delete the tag, and tag the fixed commit (nothing was
@@ -899,7 +896,7 @@ release (Android can't take a lower versionCode).
 
 ## Android release APK
 
-Each release that ships native (`vX.Y.Z`, and `native-vX.Y.Z` until that path is retired) also
+Each release that ships native (`vX.Y.Z`) also
 ships `semaphore-chat-native-X.Y.Z-android-arm64.apk`, a signed release build for phones
 (arm64-v8a only, Android 8.0 / API 26 and up), built by the `android` job of
 `native-build-release.yml` with `scripts/android.sh --release X.Y.Z`. People install it directly
@@ -968,13 +965,12 @@ and the other way round. One package name keeps push registration, deep links an
 instrumented tests on one identity.
 
 **Obtainium.** Add the app from the repository URL
-(`https://github.com/semaphore-chat/semaphore-chat`) with the GitHub source, turn **Include
-prereleases** on (the `native-v*` releases are pre-releases), set **Filter release titles by
-regular expression** to `^Semaphore Chat` (full releases are titled `Semaphore Chat X.Y.Z` from
-0.12.0 on and native-only ones `Semaphore Chat native X.Y.Z (preview)`; the older Electron
-releases, titled `vX.Y.Z`, carry no APK), and the APK filter to `android-arm64\.apk$`. A setup
+(`https://github.com/semaphore-chat/semaphore-chat`) with the GitHub source, set **Filter release titles by
+regular expression** to `^Semaphore Chat` (releases are titled `Semaphore Chat X.Y.Z`; the older
+Electron releases, titled `vX.Y.Z`, carry no APK), and the APK filter to `android-arm64\.apk$`. A setup
 made for the 0.1.x previews with the title filter `^Semaphore Chat native` never sees 0.12.0 or
-later: change the filter to `^Semaphore Chat`. Obtainium reads the versioned GitHub release; the APK
+later: change the filter to `^Semaphore Chat`. **Include prereleases** is no longer needed: the
+native-only pre-releases are retired and every APK is on a full release. Obtainium reads the versioned GitHub release; the APK
 is deliberately not in `latest.json`, which only the desktop updater reads and whose kinds
 `check-manifest.py` and the updater limit to the desktop packages.
 
