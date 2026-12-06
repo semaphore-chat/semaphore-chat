@@ -409,6 +409,10 @@ struct Inner {
     video_sink: RwLock<Option<Arc<dyn VideoSink>>>,
     /// What we last told the SFU per track, so a layer isn't re-requested on every UI frame.
     applied_quality: Mutex<HashMap<String, VideoQuality>>,
+    /// Held for the whole of `apply_reception`, from reading `wanted` to the last subscribe: the
+    /// UI thread (a watch, a tile) and the room's task both run it, and a run that read an older
+    /// watch list must not apply it after a newer one.
+    reception: Mutex<()>,
     /// Our own ring, worked out on the mic's thread from the level it already has (as the web does
     /// on its own mic): the server's speaker updates come late, and only for audio it heard loud.
     /// Read only with a voice-activity threshold or in push to talk (`ring_follows_server`).
@@ -580,6 +584,7 @@ impl LiveKitEngine {
                 video_pumps: Mutex::default(),
                 video_sink: RwLock::new(None),
                 applied_quality: Mutex::default(),
+                reception: Mutex::default(),
                 local_speaking: Arc::new(AtomicBool::new(false)),
                 local_speaking_changed: Arc::new(tokio::sync::Notify::new()),
                 ring_config: Arc::new(AtomicU32::new(0)),
@@ -1396,6 +1401,9 @@ impl Inner {
     /// Ends `call`: whatever it reports on its way out is stamped with its number, never with the
     /// number of a call that took its place.
     async fn leave_call(self: Arc<Self>, call: u64) {
+        // Watches are by person: one from this call must not receive their stream in the next
+        // (a move from room to room joins without a leave in between).
+        lock(&self.wanted).watched.clear();
         let Some(session) = self.session.lock().await.take() else {
             return;
         };
@@ -1918,6 +1926,7 @@ impl Inner {
     /// while a tile shows it. `resubscribe`: a new room or a full reconnect, after which the server
     /// knows nothing of what we subscribed to by hand, so everything wanted is asked for again.
     fn apply_reception(&self, resubscribe: bool) {
+        let _one_at_a_time = lock(&self.reception);
         let Some(room) = self.current_room() else {
             return;
         };
@@ -2423,8 +2432,6 @@ fn user_view(identity: &str, name: &str) -> UserView {
     }
 }
 
-/// The mixer's two gains: a person's mic, and the audio of their screen share. A soundboard track,
-/// or a track with no source, plays as the mic (nobody sets its volume).
 fn remote_source(source: TrackSource) -> RemoteSource {
     match source {
         TrackSource::Microphone => RemoteSource::Microphone,
@@ -2435,6 +2442,8 @@ fn remote_source(source: TrackSource) -> RemoteSource {
     }
 }
 
+/// The mixer's two gains: a person's mic, and the audio of their screen share. A soundboard track,
+/// or a track with no source, plays as the mic (nobody sets its volume).
 fn audio_source_of(source: TrackSource) -> AudioSource {
     match source {
         TrackSource::ScreenshareAudio => AudioSource::ScreenShare,

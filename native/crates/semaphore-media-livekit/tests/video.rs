@@ -508,9 +508,9 @@ async fn receives_none_of(viewer: &Peer, sids: &[&str], why: &str) {
 }
 
 /// Streams are opt-in, as on the web: joining while someone shares a screen with audio receives
-/// their mic and nothing of the share, Watch receives the picture and its audio, Stop watching drops
-/// both, a share's audio published after the watch comes with it, and a rejoin brings back only
-/// the mics.
+/// their mic and nothing of the share; watching brings its audio (and its picture once a tile shows
+/// it); Stop watching drops both; a share's audio published after the watch comes with it; a rejoin
+/// brings back what's watched and the mics, nothing else; and leaving forgets the watches.
 #[tokio::test(flavor = "multi_thread")]
 async fn streams_are_received_only_while_watched() {
     let url = server!();
@@ -542,18 +542,22 @@ async fn streams_are_received_only_while_watched() {
     assert_eq!(mic.len(), 1, "only the mic: {mic:?}");
     receives_none_of(&viewer, &[&screen, &audio, &camera], "before Watch").await;
 
-    // Watch the screen: its picture and its audio, not the camera.
+    // Watch the screen with no tile showing it (the call view closed): the watch list alone
+    // brings its audio, and its picture stays unsubscribed until a tile shows it.
     let watched = vec![WatchedStream {
         identity: "sender".into(),
         kind: WatchKind::Screen,
     }];
     viewer.engine.set_watched_streams(watched.clone());
-    viewer.watch(&screen);
-    decodes(&viewer, &screen, (1280, 720), 10).await;
-    eventually("the share's audio plays", WAIT, || {
+    eventually("the share's audio plays with no tile", WAIT, || {
         viewer.engine.receiving().contains(&audio)
     })
     .await;
+    receives_none_of(&viewer, &[&screen, &camera], "watched, no tile").await;
+
+    // A tile shows it: the picture too, still not the camera.
+    viewer.watch(&screen);
+    decodes(&viewer, &screen, (1280, 720), 10).await;
     receives_none_of(&viewer, &[&camera], "watching the screen only").await;
 
     // Stop watching: both go.
@@ -585,6 +589,22 @@ async fn streams_are_received_only_while_watched() {
     })
     .await;
 
+    // A rejoin while watching: the watched share's audio comes back with the mic.
+    viewer.engine.drop_room_for_test();
+    eventually("the viewer rejoined", WAIT, || {
+        viewer.snapshot().rejoins == 1
+    })
+    .await;
+    eventually(
+        "the watched share's audio is back after the rejoin",
+        WAIT,
+        || {
+            let receiving = viewer.engine.receiving();
+            receiving.contains(&late_audio) && mic.iter().all(|sid| receiving.contains(sid))
+        },
+    )
+    .await;
+
     // A rejoin while not watching: the mic comes back, the share's audio doesn't.
     viewer.engine.set_watched_streams(Vec::new());
     eventually("not watching drops it", WAIT, || {
@@ -592,8 +612,8 @@ async fn streams_are_received_only_while_watched() {
     })
     .await;
     viewer.engine.drop_room_for_test();
-    eventually("the viewer rejoined", WAIT, || {
-        viewer.snapshot().rejoins == 1
+    eventually("the viewer rejoined again", WAIT, || {
+        viewer.snapshot().rejoins == 2
     })
     .await;
     eventually("the mic is back after the rejoin", WAIT, || {
@@ -611,4 +631,23 @@ async fn streams_are_received_only_while_watched() {
         "after the rejoin",
     )
     .await;
+
+    // Watched, then a leave and a new join: the engine forgets the watch itself.
+    viewer.engine.set_watched_streams(watched.clone());
+    eventually("watched again", WAIT, || {
+        viewer.engine.receiving().contains(&late_audio)
+    })
+    .await;
+    MediaEngine::disconnect(&viewer.engine).await;
+    let token = token::dev_token_publishing(&room, "viewer", "viewer", None);
+    viewer
+        .engine
+        .connect(url.clone(), token, 2)
+        .await
+        .expect("joins again");
+    eventually("the mic after the new join", WAIT, || {
+        viewer.engine.receiving() == mic
+    })
+    .await;
+    receives_none_of(&viewer, &[&late_audio], "a new call keeps no watch").await;
 }
