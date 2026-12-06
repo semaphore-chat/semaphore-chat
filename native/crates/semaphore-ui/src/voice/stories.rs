@@ -7,7 +7,8 @@ use super::model::{
     WatchSet,
 };
 use super::picker::{
-    PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, thumbnail_image,
+    PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, UploadEstimate,
+    thumbnail_image,
 };
 use super::stage::VoiceStage;
 use crate::stories::{Story, StoryEnv};
@@ -447,6 +448,7 @@ fn picker_sources() -> Vec<PickerSource> {
             name: (*name).into(),
             kind: CaptureKind::Screen,
             image: thumbnail_image(&fake_thumbnail(index as u32, 320, 180)),
+            size: Some([(2560, 1440), (1920, 1080)][index]),
         });
     }
     let windows = [
@@ -465,6 +467,7 @@ fn picker_sources() -> Vec<PickerSource> {
             image: (index != 4)
                 .then(|| thumbnail_image(&fake_thumbnail(index as u32 + 3, 320, 200)))
                 .flatten(),
+            size: (index != 4).then_some((1920, 1080)),
         });
     }
     sources
@@ -515,23 +518,65 @@ fn grid_share(tab: Option<CaptureKind>, selected: Option<&str>) -> ShareDialogMo
     if let Some(id) = selected {
         picker.select(id);
     }
-    ShareDialogModel::new(
+    let mut model = ShareDialogModel::new(
         ShareResolution::P1080,
         30,
         true,
         true,
         ShareMode::Listed(picker),
-    )
+    );
+    model.upload = Some(UploadEstimate {
+        // Nothing picked yet: the 1080p box is a ceiling.
+        at_most: selected.is_none(),
+        ..UPLOAD_1080P30
+    });
+    model
 }
 
+/// What the app works out for 1080p at 30 fps (`upload_estimate`, pinned by its test).
+const UPLOAD_1080P30: UploadEstimate = UploadEstimate {
+    bits_per_second: 7_700_000,
+    width: 1920,
+    height: 1080,
+    at_most: false,
+};
+
 fn portal_share(audio_supported: bool) -> ShareDialogModel {
-    ShareDialogModel::new(
+    let mut model = ShareDialogModel::new(
         ShareResolution::P1080,
         30,
         audio_supported,
         audio_supported,
         ShareMode::Portal,
-    )
+    );
+    // The portal picks later: the 1080p box is a ceiling.
+    model.upload = Some(UploadEstimate {
+        at_most: true,
+        ..UPLOAD_1080P30
+    });
+    model
+}
+
+/// A 1440p screen picked, at 1440p and 60 fps: 4K is bigger than it, so it's greyed out.
+fn share_dialog_presets(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut model = grid_share(None, Some("screen-0"));
+    model.set_resolution(super::ShareResolutionChoice::P1440);
+    model.set_fps(60);
+    model.upload = Some(UploadEstimate {
+        bits_per_second: 17_400_000,
+        width: 2560,
+        height: 1440,
+        at_most: false,
+    });
+    share_story(model, window, cx)
+}
+
+/// Wayland at Source: no size to go by until the portal has picked.
+fn share_dialog_source(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut model = portal_share(true);
+    model.set_resolution(super::ShareResolutionChoice::Source);
+    model.upload = None;
+    share_story(model, window, cx)
 }
 
 fn picker(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -902,6 +947,8 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-picker-error", picker_error),
         Story::new("voice-share-dialog", share_dialog),
         Story::new("voice-share-dialog-no-audio", share_dialog_no_audio),
+        Story::new("voice-share-dialog-presets", share_dialog_presets),
+        Story::new("voice-share-dialog-source", share_dialog_source),
         Story::new("voice-share-dialog-grid", share_dialog_grid),
         Story::new(
             "voice-share-dialog-grid-selected",

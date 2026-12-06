@@ -48,7 +48,7 @@ pub use model::{
 };
 pub use picker::{
     PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,
-    ShareMode, ShareResolutionChoice, THUMBNAIL_PX, share_dialog, thumbnail_image,
+    ShareMode, ShareResolutionChoice, THUMBNAIL_PX, UploadEstimate, share_dialog, thumbnail_image,
 };
 pub use ptt::{PttAction, PttContext, PttInput, decide as ptt_decide};
 pub use soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};

@@ -35,6 +35,8 @@ pub struct PickerSource {
     pub name: String,
     pub kind: CaptureKind,
     pub image: Option<Arc<RenderImage>>,
+    /// The source's own size, when its thumbnail frame told us.
+    pub size: Option<(u32, u32)>,
 }
 
 impl PickerSource {
@@ -44,6 +46,7 @@ impl PickerSource {
             name: source.name.clone(),
             kind: source.kind,
             image: source.thumbnail.as_ref().and_then(thumbnail_image),
+            size: source.size,
         }
     }
 }
@@ -133,56 +136,94 @@ impl PickerModel {
     }
 }
 
-/// The three boxes the dialog offers. A saved 1440p or 4K default reads as `Source` (the only
-/// choice that doesn't force a fixed box); 480p reads as 720p, the smallest offered.
+/// The web's resolution presets (`ScreenSourcePicker`), smallest first, then the source's own size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareResolutionChoice {
+    P480,
     P720,
     P1080,
+    P1440,
+    P2160,
     Source,
 }
 
 impl ShareResolutionChoice {
-    pub const ALL: [Self; 3] = [Self::P720, Self::P1080, Self::Source];
+    pub const ALL: [Self; 6] = [
+        Self::P480,
+        Self::P720,
+        Self::P1080,
+        Self::P1440,
+        Self::P2160,
+        Self::Source,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::P480 => "480p",
             Self::P720 => "720p",
             Self::P1080 => "1080p",
+            Self::P1440 => "1440p",
+            Self::P2160 => "4K",
             Self::Source => "Source",
         }
     }
 
     pub fn from_core(resolution: ShareResolution) -> Self {
         match resolution {
+            ShareResolution::P480 => Self::P480,
             ShareResolution::P720 => Self::P720,
             ShareResolution::P1080 => Self::P1080,
-            ShareResolution::P480 => Self::P720,
-            ShareResolution::Native | ShareResolution::P1440 | ShareResolution::P2160 => {
-                Self::Source
-            }
+            ShareResolution::P1440 => Self::P1440,
+            ShareResolution::P2160 => Self::P2160,
+            ShareResolution::Native => Self::Source,
         }
     }
 
     pub fn to_core(self) -> ShareResolution {
         match self {
+            Self::P480 => ShareResolution::P480,
             Self::P720 => ShareResolution::P720,
             Self::P1080 => ShareResolution::P1080,
+            Self::P1440 => ShareResolution::P1440,
+            Self::P2160 => ShareResolution::P2160,
             Self::Source => ShareResolution::Native,
         }
     }
 
-    fn index(self) -> usize {
+    /// The box the share is scaled down to fit, as the encoder's `publish::bounds` (the web's
+    /// widths and heights); `None` for the source's own size.
+    pub fn bounds(self) -> Option<(u32, u32)> {
         match self {
-            Self::P720 => 0,
-            Self::P1080 => 1,
-            Self::Source => 2,
+            Self::P480 => Some((854, 480)),
+            Self::P720 => Some((1280, 720)),
+            Self::P1080 => Some((1920, 1080)),
+            Self::P1440 => Some((2560, 1440)),
+            Self::P2160 => Some((3840, 2160)),
+            Self::Source => None,
         }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|choice| *choice == self)
+            .unwrap_or(2)
     }
 
     fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(Self::P1080)
     }
+}
+
+/// What a share would send, as the owner works it out from the encoder's own table: the size
+/// sent and every simulcast layer's bitrate ceiling added up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadEstimate {
+    pub bits_per_second: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Worked out from the preset's box, with no source size to go by: a ceiling, said "Up to".
+    pub at_most: bool,
 }
 
 /// Where the source comes from: our grid, or the Wayland portal's own dialog after Share.
@@ -202,6 +243,9 @@ pub struct ShareDialogModel {
     /// Whether this build has a system-audio capturer (`LiveKitEngine::can_share_system_audio`).
     pub audio_supported: bool,
     pub mode: ShareMode,
+    /// The upload line's figures, which the owner fills in (`None`: it can't know yet, as for
+    /// Source before the portal has picked).
+    pub upload: Option<UploadEstimate>,
 }
 
 impl ShareDialogModel {
@@ -218,6 +262,7 @@ impl ShareDialogModel {
             audio,
             audio_supported,
             mode,
+            upload: None,
         }
     }
 
@@ -257,6 +302,55 @@ impl ShareDialogModel {
         }
     }
 
+    /// The selected source's size, when its thumbnail frame told us. Never on Wayland.
+    pub fn source_size(&self) -> Option<(u32, u32)> {
+        let ShareMode::Listed(picker) = &self.mode else {
+            return None;
+        };
+        let id = picker.selected.as_deref()?;
+        picker.shown().into_iter().find(|s| s.id == id)?.size
+    }
+
+    /// A preset whose box holds the selected source both ways (`fit_capture` then sends the
+    /// source as it is, as Source does), so it isn't offered. A box the source's exact size stays:
+    /// 1080p on a 1080p screen. Nothing is, with no source size to go by.
+    pub fn too_big(&self, choice: ShareResolutionChoice) -> bool {
+        match (self.source_size(), choice.bounds()) {
+            (Some(size), Some(bounds)) => {
+                bounds.0 >= size.0 && bounds.1 >= size.1 && bounds != size
+            }
+            _ => false,
+        }
+    }
+
+    /// The choice the dialog shows and sends: the saved one, or Source while that one is too big
+    /// for the picked source. The saved choice is kept, for a bigger source next time.
+    pub fn shown_resolution(&self) -> ShareResolutionChoice {
+        if self.too_big(self.resolution) {
+            ShareResolutionChoice::Source
+        } else {
+            self.resolution
+        }
+    }
+
+    /// "About 7.7 Mbps upload at 1920×1080, 30 fps", or "Up to …" from a preset's box alone.
+    pub fn upload_line(&self) -> String {
+        match self.upload {
+            Some(estimate) => format!(
+                "{} {:.1} Mbps upload at {}\u{d7}{}, {} fps",
+                if estimate.at_most { "Up to" } else { "About" },
+                estimate.bits_per_second as f64 / 1_000_000.,
+                estimate.width,
+                estimate.height,
+                self.fps,
+            ),
+            None => format!(
+                "The upload depends on the size of what you share, at {} fps.",
+                self.fps
+            ),
+        }
+    }
+
     pub fn is_portal(&self) -> bool {
         matches!(self.mode, ShareMode::Portal)
     }
@@ -266,7 +360,7 @@ impl ShareDialogModel {
     pub fn request(&self) -> ScreenShareRequest {
         ScreenShareRequest {
             source_id: self.source_id(),
-            resolution: self.resolution.to_core(),
+            resolution: self.shown_resolution().to_core(),
             fps: self.fps,
             audio: self.audio && self.audio_supported,
         }
@@ -505,9 +599,14 @@ pub fn share_dialog(
             "Resolution",
             ShareResolutionChoice::ALL
                 .into_iter()
-                .map(|choice| RadioOption::new(choice.label()))
+                .map(|choice| {
+                    let too_big = model.too_big(choice);
+                    RadioOption::new(choice.label())
+                        .disabled(too_big)
+                        .tip(too_big.then_some("Bigger than the source you picked"))
+                })
                 .collect(),
-            Some(model.resolution.index()),
+            Some(model.shown_resolution().index()),
         )
         .orientation(Orientation::Horizontal)
         .on_change(move |index, window, cx| {
@@ -532,22 +631,36 @@ pub fn share_dialog(
             }
         })
     };
-    let mut settings = div()
+    // The six presets get a row of their own; frame rate and audio share the next.
+    let mut rate_row = div()
         .flex()
+        .flex_wrap()
         .items_start()
         .gap(px(SPACE_MD))
-        .child(div().flex_1().child(resolution))
-        .child(div().flex_1().child(fps));
+        .child(div().flex_1().min_w(px(240.)).child(fps));
     if model.shows_audio() {
         let on_audio = actions.on_audio.clone();
-        settings = settings.child(
-            div().flex_1().child(
+        rate_row = rate_row.child(
+            div().flex_1().min_w(px(240.)).child(
                 Switch::new("share-audio", "Share audio", model.audio)
                     .description("Send the system's audio with your screen")
                     .on_change(move |checked, window, cx| on_audio(checked, window, cx)),
             ),
         );
     }
+    let settings = div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_MD))
+        .child(resolution)
+        .child(rate_row)
+        .child(
+            div()
+                .id("share-upload")
+                .test_support()
+                .aria_label(model.upload_line())
+                .child(text(Variant::Caption, model.upload_line()).text_color(muted)),
+        );
 
     let content = match &model.mode {
         ShareMode::Portal => div()
@@ -599,6 +712,7 @@ mod tests {
             name: id.into(),
             kind,
             image: None,
+            size: None,
         }
     }
 
@@ -684,18 +798,123 @@ mod tests {
         // Values the settings file might hold, brought into what the dialog offers.
         assert_eq!(normalize_fps(7), 30);
         assert_eq!(normalize_fps(60), 60);
-        assert_eq!(
-            ShareResolutionChoice::from_core(ShareResolution::P1440),
-            ShareResolutionChoice::Source
+    }
+
+    #[test]
+    fn every_preset_the_web_has_is_offered_and_kept_as_it_is() {
+        let labels: Vec<_> = ShareResolutionChoice::ALL.map(|c| c.label()).into();
+        assert_eq!(labels, ["480p", "720p", "1080p", "1440p", "4K", "Source"]);
+        for choice in ShareResolutionChoice::ALL {
+            assert_eq!(ShareResolutionChoice::from_core(choice.to_core()), choice);
+            assert_eq!(ShareResolutionChoice::from_index(choice.index()), choice);
+            let model = portal(choice.to_core(), 30, false, false);
+            assert_eq!(model.request().resolution, choice.to_core());
+        }
+        assert_eq!(ShareResolutionChoice::P480.bounds(), Some((854, 480)));
+        assert_eq!(ShareResolutionChoice::P2160.bounds(), Some((3840, 2160)));
+        assert_eq!(ShareResolutionChoice::Source.bounds(), None);
+    }
+
+    #[test]
+    fn presets_bigger_than_the_picked_source_are_not_offered() {
+        let sized = |id: &str, size| PickerSource {
+            size: Some(size),
+            ..source(id, CaptureKind::Screen)
+        };
+        let mut model = ShareDialogModel::new(
+            ShareResolution::P1080,
+            30,
+            false,
+            false,
+            ShareMode::Listed(PickerModel::ready(vec![
+                sized("qhd", (2560, 1440)),
+                sized("tall", (1080, 1920)),
+                sized("wide", (2560, 1080)),
+                sized("fhd", (1920, 1080)),
+                source("unknown", CaptureKind::Screen),
+            ])),
         );
+        let offered = |model: &ShareDialogModel| {
+            ShareResolutionChoice::ALL
+                .into_iter()
+                .filter(|c| !model.too_big(*c))
+                .map(|c| c.label())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&model).len(), 6, "nothing picked: all of them");
+        let pick = |model: &mut ShareDialogModel, id: &str| {
+            if let ShareMode::Listed(picker) = &mut model.mode {
+                picker.select(id);
+            }
+        };
+        pick(&mut model, "qhd");
+        assert_eq!(model.source_size(), Some((2560, 1440)));
         assert_eq!(
-            ShareResolutionChoice::from_core(ShareResolution::P480),
-            ShareResolutionChoice::P720
+            offered(&model),
+            ["480p", "720p", "1080p", "1440p", "Source"]
         );
+        // Portrait: 1440p's box is wider but not taller, so it still scales it down.
+        pick(&mut model, "tall");
         assert_eq!(
-            ShareResolutionChoice::Source.to_core(),
-            ShareResolution::Native
+            offered(&model),
+            ["480p", "720p", "1080p", "1440p", "Source"]
         );
+        // Ultrawide: 1440p's box ties on width and holds it, so it would send it as it is.
+        pick(&mut model, "wide");
+        assert_eq!(offered(&model), ["480p", "720p", "1080p", "Source"]);
+        // Exactly a box: that preset stays.
+        pick(&mut model, "fhd");
+        assert_eq!(offered(&model), ["480p", "720p", "1080p", "Source"]);
+        pick(&mut model, "unknown");
+        assert_eq!(offered(&model).len(), 6, "no size to go by");
+        assert!(
+            !portal(ShareResolution::P1080, 30, true, true).too_big(ShareResolutionChoice::P2160)
+        );
+    }
+
+    #[test]
+    fn the_upload_line_reads_the_owners_figures() {
+        let mut model = portal(ShareResolution::P1080, 60, false, false);
+        assert_eq!(
+            model.upload_line(),
+            "The upload depends on the size of what you share, at 60 fps."
+        );
+        let mut estimate = UploadEstimate {
+            bits_per_second: 11_100_000,
+            width: 1920,
+            height: 1080,
+            at_most: false,
+        };
+        model.upload = Some(estimate);
+        assert_eq!(
+            model.upload_line(),
+            "About 11.1 Mbps upload at 1920\u{d7}1080, 60 fps"
+        );
+        estimate.at_most = true;
+        model.upload = Some(estimate);
+        assert_eq!(
+            model.upload_line(),
+            "Up to 11.1 Mbps upload at 1920\u{d7}1080, 60 fps"
+        );
+    }
+
+    #[test]
+    fn a_saved_preset_too_big_for_the_source_shows_and_sends_as_source() {
+        let mut picker = PickerModel::ready(vec![PickerSource {
+            size: Some((2560, 1440)),
+            ..source("qhd", CaptureKind::Screen)
+        }]);
+        picker.select("qhd");
+        let model = ShareDialogModel::new(
+            ShareResolution::P2160,
+            30,
+            false,
+            false,
+            ShareMode::Listed(picker),
+        );
+        assert_eq!(model.resolution, ShareResolutionChoice::P2160, "kept");
+        assert_eq!(model.shown_resolution(), ShareResolutionChoice::Source);
+        assert_eq!(model.request().resolution, ShareResolution::Native);
     }
 
     #[test]

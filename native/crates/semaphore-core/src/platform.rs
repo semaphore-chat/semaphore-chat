@@ -146,6 +146,9 @@ pub struct CaptureSource {
     pub name: String,
     pub kind: CaptureKind,
     pub thumbnail: Option<Thumbnail>,
+    /// Its size in pixels, read off the frame its thumbnail came from: the share dialog greys out
+    /// the presets bigger than it. `None` when there was no frame to read.
+    pub size: Option<(u32, u32)>,
 }
 
 /// Who picks what to share.

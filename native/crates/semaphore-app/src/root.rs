@@ -36,7 +36,8 @@ use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     PickerModel, PickerSource, PickerState, PttAction, PttContext, PttInput, PttState,
     QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareResolutionChoice,
-    VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide, share_dialog,
+    UploadEstimate, VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide,
+    share_dialog,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -78,12 +79,42 @@ fn server_label(url: &str) -> String {
     host.split('/').next().unwrap_or(host).to_owned()
 }
 
+/// What the dialog's choices would send, from the encoder's own table: the selected source scaled
+/// to fit the preset (or, before one is picked, the preset's box), with every simulcast layer's
+/// ceiling added up. `None` for Source with no size to go by (Wayland, or nothing picked yet).
+fn upload_estimate(model: &ShareDialogModel) -> Option<UploadEstimate> {
+    use semaphore_media_livekit::publish::{ScreenSharePublish, bounds, fit_capture};
+    let resolution = model.shown_resolution().to_core();
+    let at_most = model.source_size().is_none();
+    let (width, height) = match (model.source_size(), bounds(resolution)) {
+        (Some((width, height)), _) => fit_capture(width, height, resolution),
+        (None, Some(size)) => size,
+        (None, None) => return None,
+    };
+    let publish = ScreenSharePublish::new(width, height, model.fps);
+    let bits_per_second = publish.top.max_bitrate
+        + publish
+            .lower
+            .iter()
+            .map(|layer| layer.max_bitrate)
+            .sum::<u64>();
+    Some(UploadEstimate {
+        bits_per_second,
+        width,
+        height,
+        at_most,
+    })
+}
+
 /// The dialog's choices as the settings file spells them.
 fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     ShareSettings {
         resolution: match model.resolution {
+            ShareResolutionChoice::P480 => ShareSize::P480,
             ShareResolutionChoice::P720 => ShareSize::P720,
             ShareResolutionChoice::P1080 => ShareSize::P1080,
+            ShareResolutionChoice::P1440 => ShareSize::P1440,
+            ShareResolutionChoice::P2160 => ShareSize::P2160,
             ShareResolutionChoice::Source => ShareSize::Native,
         },
         fps: model.fps,
@@ -1541,13 +1572,15 @@ impl AppRoot {
                     PickerKind::System => ShareMode::Portal,
                     PickerKind::Listed => ShareMode::Listed(PickerModel::loading()),
                 };
-                self.share = Some(ShareDialogModel::new(
+                let mut model = ShareDialogModel::new(
                     saved.resolution.resolution(),
                     saved.fps,
                     saved.audio,
                     audio_supported,
                     mode,
-                ));
+                );
+                model.upload = upload_estimate(&model);
+                self.share = Some(model);
             }
             // Only into a grid still open and still loading: a cancelled one stays closed.
             VoiceRequest::PickerSources(listed) => {
@@ -1564,6 +1597,7 @@ impl AppRoot {
                         Err(why) => PickerModel::failed(why),
                     };
                 }
+                self.refresh_share_upload();
             }
         }
     }
@@ -1593,6 +1627,7 @@ impl AppRoot {
                             if let Some(model) = &mut root.share {
                                 model.set_resolution(choice);
                             }
+                            root.refresh_share_upload();
                             root.persist_share_settings();
                             cx.notify();
                         })
@@ -1603,6 +1638,7 @@ impl AppRoot {
                         if let Some(model) = &mut root.share {
                             model.set_fps(rate);
                         }
+                        root.refresh_share_upload();
                         root.persist_share_settings();
                         cx.notify();
                     })
@@ -1628,6 +1664,7 @@ impl AppRoot {
                         {
                             picker.set_tab(kind);
                         }
+                        root.refresh_share_upload();
                         cx.notify();
                     })
                     .ok();
@@ -1642,6 +1679,7 @@ impl AppRoot {
                             {
                                 picker.select(&id);
                             }
+                            root.refresh_share_upload();
                             cx.notify();
                         })
                         .ok();
@@ -1665,6 +1703,13 @@ impl AppRoot {
             window,
             cx,
         )
+    }
+
+    /// Works the dialog's upload line out again, after a choice or the source changed.
+    fn refresh_share_upload(&mut self) {
+        if let Some(model) = &mut self.share {
+            model.upload = upload_estimate(model);
+        }
     }
 
     /// Remembers the dialog's choices for the next share, in settings and for the engine.
@@ -2166,6 +2211,56 @@ mod share_tests {
     use super::*;
     use semaphore_core::model::ShareResolution;
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn every_preset_is_saved_as_itself_and_matches_the_encoders_box() {
+        use semaphore_media_livekit::publish::bounds;
+        for choice in ShareResolutionChoice::ALL {
+            let mut model =
+                ShareDialogModel::new(ShareResolution::P1080, 30, false, false, ShareMode::Portal);
+            model.set_resolution(choice);
+            let saved = share_settings_of(&model);
+            assert_eq!(saved.resolution.resolution(), choice.to_core());
+            assert_eq!(choice.bounds(), bounds(choice.to_core()), "{choice:?}");
+        }
+    }
+
+    #[test]
+    fn the_upload_line_is_the_encoders_layers_added_up() {
+        let sized = |size| PickerSource {
+            id: "s".into(),
+            name: "Screen".into(),
+            kind: semaphore_core::platform::CaptureKind::Screen,
+            image: None,
+            size,
+        };
+        let model = |resolution, fps, size| {
+            let mut picker = PickerModel::ready(vec![sized(size)]);
+            picker.select("s");
+            ShareDialogModel::new(resolution, fps, false, false, ShareMode::Listed(picker))
+        };
+        let figures = |m: &ShareDialogModel| {
+            upload_estimate(m).map(|e| (e.bits_per_second, e.width, e.height))
+        };
+        // 1080p30 (the stories' figure): 5.4 + 1.6 (540p30) + 0.7 (270p15) Mbps.
+        let unknown = model(ShareResolution::P1080, 30, None);
+        assert_eq!(figures(&unknown), Some((7_700_000, 1920, 1080)));
+        assert!(
+            upload_estimate(&unknown).is_some_and(|e| e.at_most),
+            "a ceiling"
+        );
+        let qhd = model(ShareResolution::P1440, 60, Some((2560, 1440)));
+        assert_eq!(figures(&qhd), Some((17_400_000, 2560, 1440)));
+        assert!(upload_estimate(&qhd).is_some_and(|e| !e.at_most));
+        // Scaled down to the box, never up.
+        let down = model(ShareResolution::P1080, 30, Some((2560, 1440)));
+        assert_eq!(figures(&down), Some((7_700_000, 1920, 1080)));
+        let up = model(ShareResolution::P2160, 30, Some((1280, 720)));
+        assert_eq!(figures(&up).map(|f| (f.1, f.2)), Some((1280, 720)));
+        assert_eq!(figures(&model(ShareResolution::Native, 30, None)), None);
+        let native = model(ShareResolution::Native, 30, Some((3440, 1440)));
+        assert_eq!(figures(&native).map(|f| (f.1, f.2)), Some((3440, 1440)));
+    }
 
     #[test]
     fn the_dialog_choices_are_the_saved_defaults_and_the_request() {
