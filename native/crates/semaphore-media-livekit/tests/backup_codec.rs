@@ -8,7 +8,9 @@
 //! A viewer that doesn't offer to receive H.264 (`receive_codec_filter`, a test hook) stands in for
 //! one that can't decode it. The SFU then asks the publisher for the VP8 backup, the publisher adds
 //! a VP8 sender for the same source, and that viewer decodes VP8, under either backup policy. A
-//! viewer that decodes H.264 gets H.264, and the backup is never sent.
+//! viewer that decodes H.264 gets H.264, and the backup is never sent. Unpublishing removes the
+//! backup's sender, a full reconnect brings the backup back under the new sid, and the VP8
+//! encodings pause when the last viewer that needs them leaves.
 //!
 //! The filter is process-wide, so the tests run one at a time (the proof script passes
 //! `--test-threads=1`).
@@ -19,8 +21,10 @@ mod token;
 use livekit::options::{
     BackupCodecPolicy, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
 };
+use livekit::prelude::TrackSid;
+use livekit::rtc_engine::SimulateScenario;
 use livekit::rtc_engine::receive_codec_filter;
-use livekit::track::{LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
+use livekit::track::{LocalTrack, LocalVideoTrack, RemoteTrack, RemoteVideoTrack, TrackSource};
 use livekit::webrtc::prelude::{RtcVideoSource, VideoResolution};
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
@@ -126,6 +130,95 @@ async fn a_viewer_that_decodes_h264_gets_the_primary() {
     share.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpublishing_removes_the_backup_sender() {
+    let url = needs!();
+    let room = room_name("unpublish");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
+    receive_codec_filter::set(&["h264"]);
+    let viewer = Viewer::join(&url, &room).await;
+    viewer.decodes("vp8").await;
+    receive_codec_filter::set(&[]);
+    assert!(vp8_flowing(&share.room).await, "VP8 goes out while watched");
+
+    let sid = share.publication_sid();
+    share
+        .room
+        .local_participant()
+        .unpublish_track(&sid)
+        .await
+        .expect("unpublish");
+    assert_eq!(share.track.backup_codec(), None);
+    assert!(share.track.backup_sender_stats_target().is_none());
+    eventually("VP8 stops after the unpublish", || async {
+        !vp8_flowing(&share.room).await
+    })
+    .await;
+    viewer.room.close().await.expect("viewer leaves");
+    share.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_backup_comes_back_after_a_full_reconnect() {
+    let url = needs!();
+    let room = room_name("reconnect");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
+    // Kept on for the whole test: the viewer must stay unable to decode H.264.
+    receive_codec_filter::set(&["h264"]);
+    let mut viewer = Viewer::join(&url, &room).await;
+    viewer.decodes("vp8").await;
+    let before = share.publication_sid();
+
+    share
+        .room
+        .simulate_scenario(SimulateScenario::FullReconnect)
+        .await
+        .expect("full reconnect");
+    viewer.follow_republish().await;
+    let (codec, _) = viewer.decodes("vp8").await;
+    receive_codec_filter::set(&[]);
+    assert_eq!(codec, "vp8");
+    assert_ne!(
+        share.publication_sid(),
+        before,
+        "republished under a new sid"
+    );
+    assert_eq!(share.track.backup_codec(), Some(VideoCodec::VP8));
+    viewer.room.close().await.expect("viewer leaves");
+    share.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vp8_pauses_when_its_last_viewer_leaves() {
+    let url = needs!();
+    let room = room_name("pause");
+    let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
+    receive_codec_filter::set(&["h264"]);
+    let viewer = Viewer::join(&url, &room).await;
+    viewer.decodes("vp8").await;
+    receive_codec_filter::set(&[]);
+    assert!(vp8_flowing(&share.room).await, "VP8 goes out while watched");
+
+    viewer.room.close().await.expect("viewer leaves");
+    eventually("every VP8 layer paused", || async {
+        share
+            .track
+            .backup_sender_stats_target()
+            .is_some_and(|sender| sender.parameters().encodings.iter().all(|e| !e.active))
+    })
+    .await;
+    eventually("VP8 stops going out", || async {
+        !vp8_flowing(&share.room).await
+    })
+    .await;
+    assert_eq!(
+        share.track.backup_codec(),
+        Some(VideoCodec::VP8),
+        "paused, not removed"
+    );
+    share.stop().await;
+}
+
 /// A 720p screen share, H.264 with a VP8 backup, fed generated frames at 15 fps.
 struct Share {
     room: Room,
@@ -208,6 +301,11 @@ impl Share {
         }
     }
 
+    /// The share's current sid (it changes when a full reconnect republishes it).
+    fn publication_sid(&self) -> TrackSid {
+        self.track.sid()
+    }
+
     async fn stop(self) {
         self.running.store(false, Ordering::Relaxed);
         let _ = self.feeder.join();
@@ -218,12 +316,67 @@ impl Share {
 /// Joins as a viewer and polls the share's inbound stats until `want` frames are decoded.
 /// Returns the codec and the frame count.
 async fn watch(url: &str, room: &str, want: &str) -> (String, u32) {
-    let token = token::dev_token(room, "viewer", "Viewer");
-    let (viewer, mut events) = Room::connect(url, &token, RoomOptions::default())
-        .await
-        .expect("viewer connects");
+    let viewer = Viewer::join(url, room).await;
+    let seen = viewer.decodes(want).await;
+    viewer.room.close().await.expect("viewer leaves");
+    seen
+}
+
+struct Viewer {
+    room: Room,
+    events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
+    track: RemoteVideoTrack,
+}
+
+impl Viewer {
+    async fn join(url: &str, room: &str) -> Self {
+        let token = token::dev_token(room, "viewer", "Viewer");
+        let (room, mut events) = Room::connect(url, &token, RoomOptions::default())
+            .await
+            .expect("viewer connects");
+        let track = next_video_track(&mut events).await;
+        Self {
+            room,
+            events,
+            track,
+        }
+    }
+
+    /// Waits for the share to be published again (a new sid) and watches that.
+    async fn follow_republish(&mut self) {
+        let old = self.track.sid();
+        loop {
+            let track = next_video_track(&mut self.events).await;
+            if track.sid() != old {
+                self.track = track;
+                return;
+            }
+        }
+    }
+
+    /// Polls the inbound stats until 15 `want` frames are decoded.
+    async fn decodes(&self, want: &str) -> (String, u32) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let mut last = (String::new(), 0);
+        while tokio::time::Instant::now() < deadline {
+            let stats = self.track.get_stats().await.expect("inbound stats");
+            if let Some(seen) = decoded(&stats) {
+                if seen.0 == want && seen.1 >= 15 {
+                    return seen;
+                }
+                last = seen;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("no {want} frames decoded within {WAIT:?}; last seen {last:?}");
+    }
+}
+
+async fn next_video_track(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
+) -> RemoteVideoTrack {
     let deadline = tokio::time::Instant::now() + WAIT;
-    let track = loop {
+    loop {
         let event = tokio::time::timeout_at(deadline, events.recv())
             .await
             .expect("the share reaches the viewer")
@@ -233,22 +386,55 @@ async fn watch(url: &str, room: &str, want: &str) -> (String, u32) {
             ..
         } = event
         {
-            break track;
+            return track;
         }
-    };
-    let mut last = (String::new(), 0);
-    while tokio::time::Instant::now() < deadline {
-        let stats = track.get_stats().await.expect("inbound stats");
-        if let Some(seen) = decoded(&stats) {
-            if seen.0 == want && seen.1 >= 15 {
-                viewer.close().await.expect("viewer leaves");
-                return seen;
+    }
+}
+
+/// Bytes the publisher has sent as VP8, over every outbound stream.
+async fn vp8_bytes_sent(room: &Room) -> u64 {
+    let stats = room
+        .get_stats()
+        .await
+        .expect("publisher stats")
+        .publisher_stats;
+    stats
+        .iter()
+        .filter_map(|stat| match stat {
+            RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "video" => {
+                let vp8 = stats.iter().any(|codec| {
+                    matches!(codec, RtcStats::Codec(codec)
+                        if codec.rtc.id == outbound.stream.codec_id
+                            && codec.codec.mime_type.eq_ignore_ascii_case("video/vp8"))
+                });
+                vp8.then_some(outbound.sent.bytes_sent)
             }
-            last = seen;
+            _ => None,
+        })
+        .sum()
+}
+
+/// Polls `condition` every 250 ms until it holds or `WAIT` runs out.
+async fn eventually<F, Fut>(what: &str, mut condition: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while tokio::time::Instant::now() < deadline {
+        if condition().await {
+            return;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    panic!("no {want} frames decoded within {WAIT:?}; last seen {last:?}");
+    panic!("{what}: not within {WAIT:?}");
+}
+
+/// Whether VP8 is still going out: more bytes 1.5 s later.
+async fn vp8_flowing(room: &Room) -> bool {
+    let before = vp8_bytes_sent(room).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    vp8_bytes_sent(room).await > before
 }
 
 fn decoded(stats: &[RtcStats]) -> Option<(String, u32)> {

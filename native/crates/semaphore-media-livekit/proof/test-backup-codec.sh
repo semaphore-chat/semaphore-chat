@@ -8,5 +8,5 @@ openh264="$("$NATIVE/scripts/fetch-openh264.sh" linux-x86_64)"
 export LK_STACK_NAME="${LK_STACK_NAME:-av-backup-livekit}"
 "$NATIVE/scripts/lk-stack.sh" up 200 >/dev/null
 trap '"$NATIVE/scripts/lk-stack.sh" down' EXIT
-export NATIVE_DOCKER_ARGS="-e LK_URL=ws://$LK_STACK_NAME:7880 -e RUST_LOG=warn,livekit=info -e SEMAPHORE_OPENH264_PATH=$openh264 -e SEMAPHORE_OPENH264_REQUIRED=1"
+export NATIVE_DOCKER_ARGS="${NATIVE_DOCKER_ARGS:-} -e LK_URL=ws://$LK_STACK_NAME:7880 -e RUST_LOG=warn,livekit=info -e SEMAPHORE_OPENH264_PATH=$openh264 -e SEMAPHORE_OPENH264_REQUIRED=1"
 "$NATIVE/scripts/in-image.sh" nice -n 10 cargo test --locked -p semaphore-media-livekit --test backup_codec "${@:-}" -- --test-threads=1 --nocapture

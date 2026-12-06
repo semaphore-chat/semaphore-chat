@@ -123,11 +123,16 @@ pub(crate) struct BackupSender {
     pub transceiver: RtpTransceiver,
 }
 
+/// One per track, outliving its publications: a full reconnect republishes
+/// the same track under a new sid. `generation` tells the publications apart.
 #[derive(Default)]
 struct BackupState {
     sender: Option<BackupSender>,
-    /// A publish of the backup is in flight.
-    publishing: bool,
+    /// Bumped when the track is unpublished. A backup publish started before
+    /// that finds it changed when it completes, and its sender is discarded.
+    generation: u64,
+    /// The generation of the backup publish in flight, if one is.
+    publishing: Option<u64>,
     /// The SFU's last qualities for the backup codec.
     qualities: Option<Vec<proto::SubscribedQuality>>,
 }
@@ -260,23 +265,36 @@ impl LocalVideoTrack {
         }
     }
 
-    /// Semaphore patch: claims the backup publish. False if a backup sender
-    /// exists or a publish is already in flight.
-    pub(crate) fn begin_backup_publish(&self) -> bool {
+    /// Semaphore patch: claims the backup publish for the current
+    /// publication. None if a backup sender exists or this publication's
+    /// publish is already in flight; a stale one from before an unpublish
+    /// doesn't block it.
+    pub(crate) fn begin_backup_publish(&self) -> Option<u64> {
         let mut backup = self.backup.lock();
-        if backup.sender.is_some() || backup.publishing {
-            return false;
+        if backup.sender.is_some() || backup.publishing == Some(backup.generation) {
+            return None;
         }
-        backup.publishing = true;
-        true
+        backup.publishing = Some(backup.generation);
+        Some(backup.generation)
     }
 
-    /// Semaphore patch: ends a backup publish, with its sender if it worked,
-    /// and applies the SFU's latest qualities for it.
-    pub(crate) fn finish_backup_publish(&self, sender: Option<BackupSender>) {
+    /// Semaphore patch: ends the backup publish of `generation`, with its
+    /// sender if it worked, and applies the SFU's latest qualities for it.
+    /// Returns the sender back if the track was unpublished meanwhile: the
+    /// caller removes it.
+    pub(crate) fn finish_backup_publish(
+        &self,
+        generation: u64,
+        sender: Option<BackupSender>,
+    ) -> Option<BackupSender> {
         let qualities = {
             let mut backup = self.backup.lock();
-            backup.publishing = false;
+            if backup.publishing == Some(generation) {
+                backup.publishing = None;
+            }
+            if backup.generation != generation {
+                return sender;
+            }
             if let Some(sender) = &sender {
                 sender.rtc_track.set_enabled(self.inner.rtc_track.enabled());
             }
@@ -288,11 +306,26 @@ impl LocalVideoTrack {
                 log::warn!("dynacast: backup codec layers: {}", e);
             }
         }
+        None
     }
 
-    /// Semaphore patch: removes the backup sender (unpublish).
-    pub(crate) fn take_backup_sender(&self) -> Option<BackupSender> {
+    /// Semaphore patch: whether a backup publish of `generation` that failed
+    /// should be tried again: the publication is current, no sender exists,
+    /// and the SFU still wants one of the backup's layers.
+    pub(crate) fn backup_still_wanted(&self, generation: u64) -> bool {
+        let backup = self.backup.lock();
+        backup.generation == generation
+            && backup.sender.is_none()
+            && backup.qualities.as_ref().is_some_and(|qs| qs.iter().any(|q| q.enabled))
+    }
+
+    /// Semaphore patch: the track is being unpublished. Starts a new
+    /// generation (so an in-flight backup publish is discarded when it
+    /// completes) and hands back the backup's sender for removal.
+    pub(crate) fn reset_backup(&self) -> Option<BackupSender> {
         let mut backup = self.backup.lock();
+        backup.generation += 1;
+        backup.publishing = None;
         backup.qualities = None;
         backup.sender.take()
     }
@@ -467,15 +500,19 @@ impl LocalVideoTrack {
 
     /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
     pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
-        // Semaphore patch: the backup's too.
+        let primary = match self.subscribed_qualities.lock().clone() {
+            Some(qualities) => self.apply_publishing_layers(&qualities),
+            None => Ok(()),
+        };
+        // Semaphore patch: the backup's too, after the primary; its failure
+        // is only logged.
         let backup_qualities = self.backup.lock().qualities.clone();
         if let Some(qualities) = backup_qualities {
-            self.apply_backup_layers(&qualities)?;
+            if let Err(e) = self.apply_backup_layers(&qualities) {
+                log::warn!("dynacast: refreshing the backup codec's layers: {}", e);
+            }
         }
-        let Some(qualities) = self.subscribed_qualities.lock().clone() else {
-            return Ok(());
-        };
-        self.apply_publishing_layers(&qualities)
+        primary
     }
 
     fn apply_publishing_layers(&self, qualities: &[proto::SubscribedQuality]) -> RoomResult<()> {

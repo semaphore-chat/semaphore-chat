@@ -737,7 +737,7 @@ impl LocalParticipant {
             let track = publication.track().unwrap();
             // Semaphore patch: the backup codec's sender goes with it.
             if let LocalTrack::Video(video_track) = &track {
-                if let Some(backup) = video_track.take_backup_sender() {
+                if let Some(backup) = video_track.reset_backup() {
                     if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
                         log::warn!("failed to remove the backup codec's sender: {:?}", e);
                     }
@@ -782,32 +782,65 @@ impl LocalParticipant {
         video_track: &LocalVideoTrack,
         codec: options::VideoCodec,
     ) -> RoomResult<()> {
-        if !video_track.begin_backup_publish() {
+        let Some(generation) = video_track.begin_backup_publish() else {
             return Ok(());
-        }
-        let result = self.add_backup_sender(publication, video_track, codec).await;
-        // Unpublished (or republished) while the backup was being added.
-        // A republish gets a new sid, so the old one is gone either way.
-        let still_published = self.get_track_publication(&publication.sid()).is_some();
-        let result = match result {
-            Ok(backup) if !still_published => {
-                let _ = self.inner.rtc_engine.remove_track(backup.transceiver.sender());
-                Err(RoomError::Internal("backup codec: the track was unpublished".into()))
-            }
-            other => other,
         };
-        match result {
-            Ok(backup) => {
-                video_track.finish_backup_publish(Some(backup));
-                self.inner.rtc_engine.publisher_negotiation_needed();
-                log::info!("backup codec {} published for {}", codec.as_str(), publication.sid());
-                Ok(())
-            }
-            Err(e) => {
-                video_track.finish_backup_publish(None);
-                Err(e)
+        // A bounded retry while the SFU still asks for the backup: a failed
+        // publish otherwise leaves its viewers without video until the next
+        // quality update that happens to enable a layer again.
+        const ATTEMPTS: u32 = 3;
+        let mut attempt = 1;
+        loop {
+            let result = self.add_backup_sender(publication, video_track, codec).await;
+            // Unpublished (or republished, under a new sid) meanwhile: the
+            // generation check below catches it too, under the track's lock.
+            let still_published = self.get_track_publication(&publication.sid()).is_some();
+            let result = match result {
+                Ok(backup) if !still_published => {
+                    self.remove_backup_sender(backup);
+                    Err(RoomError::Internal("backup codec: the track was unpublished".into()))
+                }
+                other => other,
+            };
+            match result {
+                Ok(backup) => {
+                    if let Some(stale) = video_track.finish_backup_publish(generation, Some(backup))
+                    {
+                        self.remove_backup_sender(stale);
+                        return Err(RoomError::Internal(
+                            "backup codec: the track was unpublished".into(),
+                        ));
+                    }
+                    self.inner.rtc_engine.publisher_negotiation_needed();
+                    log::info!(
+                        "backup codec {} published for {}",
+                        codec.as_str(),
+                        publication.sid()
+                    );
+                    return Ok(());
+                }
+                Err(e) if attempt < ATTEMPTS && still_published
+                    && video_track.backup_still_wanted(generation) =>
+                {
+                    log::warn!("{e}; trying again ({attempt}/{ATTEMPTS})");
+                    tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
+                    attempt += 1;
+                }
+                Err(e) => {
+                    video_track.finish_backup_publish(generation, None);
+                    return Err(e);
+                }
             }
         }
+    }
+
+    /// Semaphore patch: drops a backup sender that lost its publication.
+    fn remove_backup_sender(&self, backup: crate::room::track::BackupSender) {
+        backup.rtc_track.set_enabled(false);
+        if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
+            log::warn!("failed to remove a stale backup codec sender: {:?}", e);
+        }
+        self.inner.rtc_engine.publisher_negotiation_needed();
     }
 
     async fn add_backup_sender(

@@ -314,7 +314,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
              let track = publication.track().unwrap();
 +            // Semaphore patch: the backup codec's sender goes with it.
 +            if let LocalTrack::Video(video_track) = &track {
-+                if let Some(backup) = video_track.take_backup_sender() {
++                if let Some(backup) = video_track.reset_backup() {
 +                    if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
 +                        log::warn!("failed to remove the backup codec's sender: {:?}", e);
 +                    }
@@ -323,7 +323,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
              let remove_result = {
                  let sender = track.transceiver().unwrap().sender();
                  self.inner.rtc_engine.remove_track(sender)
-@@ -724,6 +772,133 @@
+@@ -724,6 +772,166 @@
          }
      }
  
@@ -337,32 +337,65 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
 +        video_track: &LocalVideoTrack,
 +        codec: options::VideoCodec,
 +    ) -> RoomResult<()> {
-+        if !video_track.begin_backup_publish() {
++        let Some(generation) = video_track.begin_backup_publish() else {
 +            return Ok(());
-+        }
-+        let result = self.add_backup_sender(publication, video_track, codec).await;
-+        // Unpublished (or republished) while the backup was being added.
-+        // A republish gets a new sid, so the old one is gone either way.
-+        let still_published = self.get_track_publication(&publication.sid()).is_some();
-+        let result = match result {
-+            Ok(backup) if !still_published => {
-+                let _ = self.inner.rtc_engine.remove_track(backup.transceiver.sender());
-+                Err(RoomError::Internal("backup codec: the track was unpublished".into()))
-+            }
-+            other => other,
 +        };
-+        match result {
-+            Ok(backup) => {
-+                video_track.finish_backup_publish(Some(backup));
-+                self.inner.rtc_engine.publisher_negotiation_needed();
-+                log::info!("backup codec {} published for {}", codec.as_str(), publication.sid());
-+                Ok(())
-+            }
-+            Err(e) => {
-+                video_track.finish_backup_publish(None);
-+                Err(e)
++        // A bounded retry while the SFU still asks for the backup: a failed
++        // publish otherwise leaves its viewers without video until the next
++        // quality update that happens to enable a layer again.
++        const ATTEMPTS: u32 = 3;
++        let mut attempt = 1;
++        loop {
++            let result = self.add_backup_sender(publication, video_track, codec).await;
++            // Unpublished (or republished, under a new sid) meanwhile: the
++            // generation check below catches it too, under the track's lock.
++            let still_published = self.get_track_publication(&publication.sid()).is_some();
++            let result = match result {
++                Ok(backup) if !still_published => {
++                    self.remove_backup_sender(backup);
++                    Err(RoomError::Internal("backup codec: the track was unpublished".into()))
++                }
++                other => other,
++            };
++            match result {
++                Ok(backup) => {
++                    if let Some(stale) = video_track.finish_backup_publish(generation, Some(backup))
++                    {
++                        self.remove_backup_sender(stale);
++                        return Err(RoomError::Internal(
++                            "backup codec: the track was unpublished".into(),
++                        ));
++                    }
++                    self.inner.rtc_engine.publisher_negotiation_needed();
++                    log::info!(
++                        "backup codec {} published for {}",
++                        codec.as_str(),
++                        publication.sid()
++                    );
++                    return Ok(());
++                }
++                Err(e) if attempt < ATTEMPTS && still_published
++                    && video_track.backup_still_wanted(generation) =>
++                {
++                    log::warn!("{e}; trying again ({attempt}/{ATTEMPTS})");
++                    tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
++                    attempt += 1;
++                }
++                Err(e) => {
++                    video_track.finish_backup_publish(generation, None);
++                    return Err(e);
++                }
 +            }
 +        }
++    }
++
++    /// Semaphore patch: drops a backup sender that lost its publication.
++    fn remove_backup_sender(&self, backup: crate::room::track::BackupSender) {
++        backup.rtc_track.set_enabled(false);
++        if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
++            log::warn!("failed to remove a stale backup codec sender: {:?}", e);
++        }
++        self.inner.rtc_engine.publisher_negotiation_needed();
 +    }
 +
 +    async fn add_backup_sender(
@@ -457,7 +490,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
      /** internal */
      pub async fn publish_raw_data(
          self,
-@@ -1250,4 +1425,5 @@
+@@ -1250,4 +1458,5 @@
  
          assert!(!needs_video_sender_transformer(&options, false));
      }
@@ -674,7 +707,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
  
  pub use libwebrtc::native::packet_trailer::{PublishTimingEvent, PublishTimingStage};
  
-@@ -109,6 +109,27 @@
+@@ -109,6 +109,32 @@
      publish_timing_tx: Arc<Mutex<Option<broadcast::Sender<PublishTimingEvent>>>>,
      /// Last qualities requested by dynacast, re-applied after renegotiation.
      subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
@@ -692,17 +725,22 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +    pub transceiver: RtpTransceiver,
 +}
 +
++/// One per track, outliving its publications: a full reconnect republishes
++/// the same track under a new sid. `generation` tells the publications apart.
 +#[derive(Default)]
 +struct BackupState {
 +    sender: Option<BackupSender>,
-+    /// A publish of the backup is in flight.
-+    publishing: bool,
++    /// Bumped when the track is unpublished. A backup publish started before
++    /// that finds it changed when it completes, and its sender is discarded.
++    generation: u64,
++    /// The generation of the backup publish in flight, if one is.
++    publishing: Option<u64>,
 +    /// The SFU's last qualities for the backup codec.
 +    qualities: Option<Vec<proto::SubscribedQuality>>,
  }
  
  impl Debug for LocalVideoTrack {
-@@ -155,6 +176,7 @@
+@@ -155,6 +181,7 @@
              packet_trailer_handler: Arc::new(Mutex::new(None)),
              publish_timing_tx: Arc::new(Mutex::new(None)),
              subscribed_qualities: Arc::new(Mutex::new(None)),
@@ -710,7 +748,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
          }
      }
  
-@@ -199,10 +221,12 @@
+@@ -199,10 +226,12 @@
  
      pub fn enable(&self) {
          self.inner.rtc_track.set_enabled(true);
@@ -723,7 +761,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
      }
  
      pub fn is_muted(&self) -> bool {
-@@ -211,10 +235,84 @@
+@@ -211,10 +240,112 @@
  
      pub fn mute(&self) {
          super::set_muted(&self.inner, &Track::LocalVideo(self.clone()), true);
@@ -752,23 +790,36 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +        }
 +    }
 +
-+    /// Semaphore patch: claims the backup publish. False if a backup sender
-+    /// exists or a publish is already in flight.
-+    pub(crate) fn begin_backup_publish(&self) -> bool {
++    /// Semaphore patch: claims the backup publish for the current
++    /// publication. None if a backup sender exists or this publication's
++    /// publish is already in flight; a stale one from before an unpublish
++    /// doesn't block it.
++    pub(crate) fn begin_backup_publish(&self) -> Option<u64> {
 +        let mut backup = self.backup.lock();
-+        if backup.sender.is_some() || backup.publishing {
-+            return false;
++        if backup.sender.is_some() || backup.publishing == Some(backup.generation) {
++            return None;
 +        }
-+        backup.publishing = true;
-+        true
++        backup.publishing = Some(backup.generation);
++        Some(backup.generation)
 +    }
 +
-+    /// Semaphore patch: ends a backup publish, with its sender if it worked,
-+    /// and applies the SFU's latest qualities for it.
-+    pub(crate) fn finish_backup_publish(&self, sender: Option<BackupSender>) {
++    /// Semaphore patch: ends the backup publish of `generation`, with its
++    /// sender if it worked, and applies the SFU's latest qualities for it.
++    /// Returns the sender back if the track was unpublished meanwhile: the
++    /// caller removes it.
++    pub(crate) fn finish_backup_publish(
++        &self,
++        generation: u64,
++        sender: Option<BackupSender>,
++    ) -> Option<BackupSender> {
 +        let qualities = {
 +            let mut backup = self.backup.lock();
-+            backup.publishing = false;
++            if backup.publishing == Some(generation) {
++                backup.publishing = None;
++            }
++            if backup.generation != generation {
++                return sender;
++            }
 +            if let Some(sender) = &sender {
 +                sender.rtc_track.set_enabled(self.inner.rtc_track.enabled());
 +            }
@@ -780,11 +831,26 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +                log::warn!("dynacast: backup codec layers: {}", e);
 +            }
 +        }
++        None
 +    }
 +
-+    /// Semaphore patch: removes the backup sender (unpublish).
-+    pub(crate) fn take_backup_sender(&self) -> Option<BackupSender> {
++    /// Semaphore patch: whether a backup publish of `generation` that failed
++    /// should be tried again: the publication is current, no sender exists,
++    /// and the SFU still wants one of the backup's layers.
++    pub(crate) fn backup_still_wanted(&self, generation: u64) -> bool {
++        let backup = self.backup.lock();
++        backup.generation == generation
++            && backup.sender.is_none()
++            && backup.qualities.as_ref().is_some_and(|qs| qs.iter().any(|q| q.enabled))
++    }
++
++    /// Semaphore patch: the track is being unpublished. Starts a new
++    /// generation (so an in-flight backup publish is discarded when it
++    /// completes) and hands back the backup's sender for removal.
++    pub(crate) fn reset_backup(&self) -> Option<BackupSender> {
 +        let mut backup = self.backup.lock();
++        backup.generation += 1;
++        backup.publishing = None;
 +        backup.qualities = None;
 +        backup.sender.take()
 +    }
@@ -808,19 +874,29 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
      }
  
      pub fn rtc_track(&self) -> RtcVideoTrack {
-@@ -369,6 +467,11 @@
+@@ -369,63 +500,26 @@
  
      /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
      pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
-+        // Semaphore patch: the backup's too.
+-        let Some(qualities) = self.subscribed_qualities.lock().clone() else {
+-            return Ok(());
++        let primary = match self.subscribed_qualities.lock().clone() {
++            Some(qualities) => self.apply_publishing_layers(&qualities),
++            None => Ok(()),
+         };
+-        self.apply_publishing_layers(&qualities)
++        // Semaphore patch: the backup's too, after the primary; its failure
++        // is only logged.
 +        let backup_qualities = self.backup.lock().qualities.clone();
 +        if let Some(qualities) = backup_qualities {
-+            self.apply_backup_layers(&qualities)?;
++            if let Err(e) = self.apply_backup_layers(&qualities) {
++                log::warn!("dynacast: refreshing the backup codec's layers: {}", e);
++            }
 +        }
-         let Some(qualities) = self.subscribed_qualities.lock().clone() else {
-             return Ok(());
-         };
-@@ -379,53 +482,7 @@
++        primary
+     }
+ 
+     fn apply_publishing_layers(&self, qualities: &[proto::SubscribedQuality]) -> RoomResult<()> {
          let transceiver = self.transceiver().ok_or_else(|| {
              RoomError::Internal("cannot set publishing layers: no transceiver".into())
          })?;
@@ -875,7 +951,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
      }
  
      /// Applies publishing-layer quality state for end-to-end tests.
-@@ -447,6 +504,59 @@
+@@ -447,6 +541,59 @@
  }
  
  /// Merges `update` into `cached` by quality, leaving qualities missing from an update untouched.
@@ -972,7 +1048,25 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
 diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 --- a/src/rtc_engine/rtc_session.rs
 +++ b/src/rtc_engine/rtc_session.rs
-@@ -824,7 +824,10 @@
+@@ -413,6 +413,9 @@
+     dispatched_streams: Mutex<HashSet<(String, String)>>,
+ 
+     pending_tracks: Mutex<HashMap<String, oneshot::Sender<proto::TrackInfo>>>,
++    /// Semaphore patch: why the SFU refused an AddTrack, by cid, for `add_track`
++    /// to report instead of waiting out its timeout.
++    rejected_tracks: Mutex<HashMap<String, String>>,
+ 
+     // Publisher data channels
+     // used to send data to other participants (The SFU forwards the messages)
+@@ -685,6 +688,7 @@
+             mid_to_track_id: Mutex::new(HashMap::new()),
+             dispatched_streams: Mutex::new(HashSet::new()),
+             pending_tracks: Default::default(),
++            rejected_tracks: Default::default(),
+             lossy_dc,
+             lossy_dc_buffered_amount_low_threshold: AtomicU64::new(
+                 INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD,
+@@ -824,7 +828,10 @@
              pc.add_transceiver_for_media(MediaType::Audio, recvonly_init.clone())?;
          }
          for _ in 0..video_count {
@@ -984,7 +1078,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
          }
          Ok(())
      }
-@@ -868,6 +871,25 @@
+@@ -868,6 +875,25 @@
          self.inner.create_sender(track, options, encodings).await
      }
  
@@ -1010,7 +1104,58 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
      /// Close the PeerConnections and the SignalClient
      pub async fn close(&self, reason: DisconnectReason) {
          // Close the tasks
-@@ -2044,9 +2066,23 @@
+@@ -1586,6 +1612,22 @@
+                     _ = self.emitter.send(SessionEvent::LocalDataTrackInput(event.into()));
+                     return Ok(());
+                 }
++                // Semaphore patch: an AddTrack the SFU refused (a backup codec
++                // for a sid it no longer has: NOT_FOUND) ends that publish now.
++                if let Some(proto::request_response::Request::AddTrack(req)) =
++                    &request_response.request
++                {
++                    if request_response.reason != proto::request_response::Reason::Ok as i32 {
++                        let reason = proto::request_response::Reason::try_from(request_response.reason)
++                            .map(|r| r.as_str_name().to_owned())
++                            .unwrap_or_else(|_| request_response.reason.to_string());
++                        log::warn!("the SFU refused AddTrack {}: {} {}", req.cid, reason, request_response.message);
++                        self.rejected_tracks.lock().insert(req.cid.clone(), reason);
++                        // Dropping the sender wakes add_track.
++                        self.pending_tracks.lock().remove(&req.cid);
++                        return Ok(());
++                    }
++                }
+                 let mut pending_requests = self.pending_requests.lock();
+                 if let Some(tx) = pending_requests.remove(&request_response.request_id) {
+                     let _ = tx.send(request_response);
+@@ -2009,16 +2051,24 @@
+         self.signal_client.send(proto::signal_request::Message::AddTrack(req)).await;
+ 
+         // Wait the result from the server (TrackInfo)
+-        tokio::select! {
++        let result = tokio::select! {
+             Ok(info) = rx => Ok(info),
+             _ = sleep(TRACK_PUBLISH_TIMEOUT) => {
+                 self.pending_tracks.lock().remove(&cid);
+                 Err(EngineError::Internal("track publication timed out, no response received from the server".into()))
+             },
+             else => {
+-                Err(EngineError::Internal("track publication cancelled".into()))
++                // Semaphore patch: say why, if the SFU refused it.
++                match self.rejected_tracks.lock().remove(&cid) {
++                    Some(reason) => Err(EngineError::Internal(
++                        format!("track publication refused by the server: {reason}").into(),
++                    )),
++                    None => Err(EngineError::Internal("track publication cancelled".into())),
++                }
+             }
+-        }
++        };
++        self.rejected_tracks.lock().remove(&cid);
++        result
+     }
+ 
+     fn remove_track(&self, sender: RtpSender) -> EngineResult<()> {
+@@ -2044,9 +2094,23 @@
          options: TrackPublishOptions,
          encodings: Vec<RtpEncodingParameters>,
      ) -> EngineResult<RtpTransceiver> {
@@ -1035,7 +1180,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              let ultimate_bps: Option<u64> = {
                  let sum: u64 = encodings.iter().filter_map(|e| e.max_bitrate).sum();
                  (sum > 0).then_some(sum)
-@@ -2061,10 +2097,9 @@
+@@ -2061,10 +2125,9 @@
              send_encodings: encodings,
          };
  
@@ -1048,7 +1193,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              transceiver.sender().set_video_encoder_backend(options.video_encoder);
  
              // LocalParticipant already settled on a codec this sender can
-@@ -2108,6 +2143,30 @@
+@@ -2108,6 +2171,30 @@
                      "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                  );
                  matched = producible_codecs;
@@ -1079,7 +1224,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              }
  
              transceiver.set_codec_preferences(matched)?;
-@@ -3037,3 +3096,36 @@
+@@ -3037,3 +3124,36 @@
          assert_eq!(parse_sdp_max_message_size("a=max-message-size:\r\n"), None);
      }
  }

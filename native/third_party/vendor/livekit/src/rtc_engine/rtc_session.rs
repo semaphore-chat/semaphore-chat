@@ -413,6 +413,9 @@ struct SessionInner {
     dispatched_streams: Mutex<HashSet<(String, String)>>,
 
     pending_tracks: Mutex<HashMap<String, oneshot::Sender<proto::TrackInfo>>>,
+    /// Semaphore patch: why the SFU refused an AddTrack, by cid, for `add_track`
+    /// to report instead of waiting out its timeout.
+    rejected_tracks: Mutex<HashMap<String, String>>,
 
     // Publisher data channels
     // used to send data to other participants (The SFU forwards the messages)
@@ -685,6 +688,7 @@ impl RtcSession {
             mid_to_track_id: Mutex::new(HashMap::new()),
             dispatched_streams: Mutex::new(HashSet::new()),
             pending_tracks: Default::default(),
+            rejected_tracks: Default::default(),
             lossy_dc,
             lossy_dc_buffered_amount_low_threshold: AtomicU64::new(
                 INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD,
@@ -1608,6 +1612,22 @@ impl SessionInner {
                     _ = self.emitter.send(SessionEvent::LocalDataTrackInput(event.into()));
                     return Ok(());
                 }
+                // Semaphore patch: an AddTrack the SFU refused (a backup codec
+                // for a sid it no longer has: NOT_FOUND) ends that publish now.
+                if let Some(proto::request_response::Request::AddTrack(req)) =
+                    &request_response.request
+                {
+                    if request_response.reason != proto::request_response::Reason::Ok as i32 {
+                        let reason = proto::request_response::Reason::try_from(request_response.reason)
+                            .map(|r| r.as_str_name().to_owned())
+                            .unwrap_or_else(|_| request_response.reason.to_string());
+                        log::warn!("the SFU refused AddTrack {}: {} {}", req.cid, reason, request_response.message);
+                        self.rejected_tracks.lock().insert(req.cid.clone(), reason);
+                        // Dropping the sender wakes add_track.
+                        self.pending_tracks.lock().remove(&req.cid);
+                        return Ok(());
+                    }
+                }
                 let mut pending_requests = self.pending_requests.lock();
                 if let Some(tx) = pending_requests.remove(&request_response.request_id) {
                     let _ = tx.send(request_response);
@@ -2031,16 +2051,24 @@ impl SessionInner {
         self.signal_client.send(proto::signal_request::Message::AddTrack(req)).await;
 
         // Wait the result from the server (TrackInfo)
-        tokio::select! {
+        let result = tokio::select! {
             Ok(info) = rx => Ok(info),
             _ = sleep(TRACK_PUBLISH_TIMEOUT) => {
                 self.pending_tracks.lock().remove(&cid);
                 Err(EngineError::Internal("track publication timed out, no response received from the server".into()))
             },
             else => {
-                Err(EngineError::Internal("track publication cancelled".into()))
+                // Semaphore patch: say why, if the SFU refused it.
+                match self.rejected_tracks.lock().remove(&cid) {
+                    Some(reason) => Err(EngineError::Internal(
+                        format!("track publication refused by the server: {reason}").into(),
+                    )),
+                    None => Err(EngineError::Internal("track publication cancelled".into())),
+                }
             }
-        }
+        };
+        self.rejected_tracks.lock().remove(&cid);
+        result
     }
 
     fn remove_track(&self, sender: RtpSender) -> EngineResult<()> {

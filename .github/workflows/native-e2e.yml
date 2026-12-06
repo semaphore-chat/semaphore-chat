@@ -60,11 +60,6 @@ jobs:
       - name: Media engine against a real LiveKit (video)
         if: ${{ !cancelled() }}
         run: crates/semaphore-media-livekit/proof/test-video.sh
-      # An H.264 share (Cisco's pinned OpenH264, fetched and hash-checked) with a VP8 backup, to a
-      # viewer without H.264 and one with it.
-      - name: Media engine against a real LiveKit (backup codec)
-        if: ${{ !cancelled() }}
-        run: crates/semaphore-media-livekit/proof/test-backup-codec.sh
       # The rig's own log, the steps, the fake server's log and the shots: what a failing run
       # needs, including the first of the two runs' images.
       - uses: actions/upload-artifact@v7
