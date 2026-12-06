@@ -5,7 +5,7 @@
         --repo semaphore-chat/semaphore-chat --out <dir> <file>...
 
 The tag is v<version> for a full release (the native files go up next to Electron's, see
-.github/workflows/release.yml) or native-v<version> for a native-only one.
+.github/workflows/release.yml). A native-v<version> tag (the retired native-only path) is refused.
 
 The files are the packages the release builds: one each of the AppImage, .deb, .rpm (from
 scripts/package-linux.sh), the Windows portable zip and the NSIS installer (from
@@ -19,7 +19,7 @@ release's assets apart from the signature:
     update through Obtainium, which reads the GitHub release itself;
   - SHA256SUMS: sha256sum lines for every file, the APK included.
 
-Refuses a version that isn't X.Y.Z, a tag that isn't v<version> or native-v<version>, a file whose name
+Refuses a version that isn't X.Y.Z, a tag that isn't v<version>, a file whose name
 doesn't carry the version (so a package built from another version can't slip in), and a set
 that isn't exactly one file of each kind. Run scripts/check-manifest.py on the result.
 Standard library only.
@@ -89,10 +89,10 @@ def main():
     version = args.version
     if not VERSION.match(version):
         fail(f"version {version!r} is not X.Y.Z (no 'v', no pre-release or build suffix)")
-    if args.tag not in (f"v{version}", f"native-v{version}"):
+    if args.tag != f"v{version}":
         fail(
             f"tag {args.tag!r} does not name version {version} "
-            f"(expected v{version} or native-v{version})"
+            f"(expected v{version})"
         )
     if not re.match(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", args.repo):
         fail(f"repository {args.repo!r} is not owner/name")

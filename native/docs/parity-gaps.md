@@ -69,8 +69,8 @@ These are proofs, not code. Each is a release checklist item.
    (`native/scripts/test-package-windows.sh` inspects it only).
 6. **Auto-update end to end.** A published feed, an installed older build updating itself (AppImage
    replace and restart, `.deb`/`.rpm` hand-off to the package manager) and a dismissed card staying
-   dismissed. The release lane and the signed feed exist (`native-release.yml`, closed C2-C4); this
-   needs the first `native-v*` release and an older preview installed to update from.
+   dismissed. The release lane and the signed feed exist (`release.yml`, closed C2-C4); this
+   needs a `vX.Y.Z` release and an older build installed to update from.
 7. **Link handling with both apps installed.** Which app wins, whether a forwarded link focuses the
    first instance, and whether the installer/desktop registration survives the other app's
    uninstall.
@@ -144,8 +144,8 @@ setting) and C8 (the end-to-end suite as a nightly CI job). What each builds is 
 Closed on 2026-11-13 by the release lane: C2 (the update manifest is signed: Ed25519 over
 `latest.json`, `latest.json.sig` beside it, verified before parsing against the build's
 `TRUSTED_UPDATE_KEYS`, required for the build's feed), C3 (the feed is published: the fixed
-`native-preview-feed` pre-release, compiled into release builds only) and C4 (a `native-vX.Y.Z` tag
-publishes every package as a GitHub pre-release; the version comes from the tag, so there is no
+`native-preview-feed` pre-release, compiled into release builds only) and C4 (a `vX.Y.Z` tag
+publishes every package in the GitHub release; the version comes from the tag, so there is no
 bump commit). See `docs/packaging.md`, "Releasing a native preview" and "Trust: the signed feed".
 Flatpak stays a possible new channel, not a parity gap (Electron has none).
 
@@ -154,7 +154,7 @@ The inventory itself (128 rows, 11 tables) now reads: 123 done, 1 partial, 1 not
 ## The gaps that matter most for a first usable release
 
 1. **The first preview release (D6).** The signed feed and the release lane are built; cutting
-   `native-v*` once, and an older preview updating itself from it, is what proves them.
+   a `vX.Y.Z` release once, and an older build updating itself from it, is what proves them.
 2. **Windows code signing (C1).** SmartScreen's "unknown publisher" wall stops ordinary users before
    the app ever runs, and it is the cheapest of the distribution items to fix.
 3. **Real Wayland and Windows capture checks (D1, D2).** Screen share is the feature that sells a

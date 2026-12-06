@@ -2,7 +2,9 @@
 //! what the UI draws.
 //!
 //! **The feed is a build-time constant**: `SEMAPHORE_UPDATE_MANIFEST_URL`, set only by the release
-//! workflow (`.github/workflows/native-release.yml`) to the preview feed release's `latest.json`.
+//! workflow (`.github/workflows/release.yml`) to the preview feed release's `latest.json`: the
+//! manifest is `native-latest.json` on the `vX.Y.Z` release, copied to the `native-preview-feed`
+//! release, which is where installed copies read it.
 //! Local and pull-request builds leave it empty, so they have nothing to check and say so in
 //! their settings. `SEMAPHORE_UPDATE_URL` overrides it at run time, which is how testing points
 //! the app at another feed; the override is held to the same rule as the build's URL, so it can
