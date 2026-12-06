@@ -21,9 +21,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +92,11 @@ fun VoiceCallScreen(
     // not large by itself.
     LaunchedEffect(sharer == null) { if (sharer == null) focusedId = null }
     BackHandler(enabled = sharer != null) { focusedId = null }
+    // Leaving the call view watches nothing: its tiles' cameras and shares (and share audio) stop
+    // downloading until it is open again. Here, not in the grid, so switching between the grid and
+    // the large share does not drop and resubscribe a stream.
+    val tiles by rememberUpdatedState(onVideoTiles)
+    DisposableEffect(Unit) { onDispose { tiles(emptyList()) } }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
             CallHeader(model, onOutput)

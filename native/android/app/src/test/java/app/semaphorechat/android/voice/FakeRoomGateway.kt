@@ -109,6 +109,7 @@ class FakeRoomGateway : RoomGateway {
         override val source: TrackSource,
         override val name: String = "",
         desired: Boolean = false,
+        override val video: Boolean = false,
     ) : RoomGateway.RemotePublication {
         final override var desired = desired
             private set
@@ -135,7 +136,7 @@ class FakeRoomGateway : RoomGateway {
         override val width: Int = 640,
         override val height: Int = 360,
         desired: Boolean = false,
-    ) : FakePublication(sid, if (camera) TrackSource.Camera else TrackSource.ScreenShare, desired = desired),
+    ) : FakePublication(sid, if (camera) TrackSource.Camera else TrackSource.ScreenShare, desired = desired, video = true),
         RoomGateway.VideoPublication {
         override var muted = false
 
@@ -164,6 +165,9 @@ class FakeRoomGateway : RoomGateway {
     fun subscribe(identity: String, screenShareAudio: Boolean = false): FakeTrack {
         val participant = participants.getOrPut(identity) { FakeParticipant(identity, identity) }
         val track = FakeTrack(screenShareAudio)
+        // As the gateway does, before the engine hears of it.
+        track.setEnabled(playback.enabled)
+        track.setVolume(playback.volume(identity, screenShareAudio))
         participant.tracks += track
         emit(RoomGateway.Event.TrackSubscribed(identity, track))
         return track
@@ -199,6 +203,32 @@ class FakeRoomGateway : RoomGateway {
         participant.video += video
         emit(RoomGateway.Event.VideoPublished(identity, sid))
         return video
+    }
+
+    /**
+     * A full reconnect as the SDK does it: every remote publication is a new object with the same
+     * sid and nothing asked for. Returns the new audio publications, by sid.
+     */
+    fun replacePublications(): Map<String, FakePublication> {
+        val fresh = mutableMapOf<String, FakePublication>()
+        participants.values.forEach { p ->
+            val audio = p.audio.map { FakePublication(it.sid, it.source, it.name) }
+            p.audio.clear()
+            p.audio += audio
+            audio.forEach { fresh[it.sid] = it }
+            val video = p.video.map { FakeVideo(it.sid, it.camera, it.width, it.height) }
+            p.video.clear()
+            p.video += video
+        }
+        return fresh
+    }
+
+    /** What the engine last said about playback, put on every track [subscribe] hands over. */
+    var playback = RoomGateway.Playback()
+        private set
+
+    override fun setPlayback(playback: RoomGateway.Playback) {
+        this.playback = playback
     }
 
     /** Every remote publication forgets its subscription, as a new room session would. */

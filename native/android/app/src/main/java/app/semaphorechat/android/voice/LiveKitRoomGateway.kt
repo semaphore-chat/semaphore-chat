@@ -108,6 +108,7 @@ class LiveKitRoomGateway(
     private val speakers = ConcurrentHashMap.newKeySet<String>()
     private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
     private val permissions = AtomicReference(RoomGateway.Permissions(false))
+    private val playback = AtomicReference(RoomGateway.Playback())
 
     /**
      * The track of the share running now, held so it can be disposed; null between shares. The
@@ -126,7 +127,7 @@ class LiveKitRoomGateway(
     override suspend fun connect(url: String, token: String) {
         mic.newCall()
         // Streams are opt-in: nothing downloads until the engine subscribes it (see
-        // [wantsSubscription]), so a camera or a share nobody watches costs nothing.
+        // [subscriptions]), so a camera or a share nobody watches costs nothing.
         room.connect(url, token, ConnectOptions(autoSubscribe = false))
         // The permission event may have arrived during the connect handshake; read it again.
         val canPublish = room.localParticipant.permissions?.canPublish == true
@@ -358,6 +359,7 @@ class LiveKitRoomGateway(
                 else -> TrackSource.Unknown
             }
             override val name: String = publication.name
+            override val video: Boolean = publication.kind == Track.Kind.VIDEO
             override val desired: Boolean get() = publication.isDesired
 
             override fun setSubscribed(on: Boolean) {
@@ -394,6 +396,10 @@ class LiveKitRoomGateway(
                 when (val track = event.track) {
                     is RemoteAudioTrack -> {
                         val handle = audioTrack(track, event.publication.source == Track.Source.SCREEN_SHARE_AUDIO)
+                        // Deafen and volume before the engine hears of it: it may already be playing.
+                        val now = playback.get()
+                        handle.setEnabled(now.enabled)
+                        handle.setVolume(now.volume(identity, handle.screenShareAudio))
                         tracks[event.publication.sid] = identity to handle
                         send(RoomGateway.Event.TrackSubscribed(identity, handle))
                     }
@@ -493,6 +499,10 @@ class LiveKitRoomGateway(
         DisconnectReason.ROOM_DELETED,
         DisconnectReason.ROOM_CLOSED -> true
         else -> false
+    }
+
+    override fun setPlayback(playback: RoomGateway.Playback) {
+        this.playback.set(playback)
     }
 
     private fun send(event: RoomGateway.Event) {

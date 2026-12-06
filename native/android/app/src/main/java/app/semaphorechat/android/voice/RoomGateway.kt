@@ -64,12 +64,27 @@ interface RoomGateway {
         fun setVolume(volume: Double)
     }
 
+    /**
+     * How remote audio plays: the deafen, the output volume and each person's volumes. The gateway
+     * puts it on a track the moment the track is subscribed, so a newly watched share does not
+     * play at full volume (or while deafened) until the engine gets to it.
+     */
+    data class Playback(
+        val enabled: Boolean = true,
+        val micVolumes: Map<String, Double> = emptyMap(),
+        val shareVolumes: Map<String, Double> = emptyMap(),
+        val defaultVolume: Double = 1.0,
+    ) {
+        fun volume(identity: String, screenShareAudio: Boolean): Double =
+            (if (screenShareAudio) shareVolumes else micVolumes)[identity] ?: defaultVolume
+    }
+
     /** What the room lets us publish. */
     data class Permissions(val canPublish: Boolean)
 
     /**
      * One remote publication, audio or video, subscribed or not. The room connects with
-     * auto-subscribe off, and the engine subscribes what [wantsSubscription] says.
+     * auto-subscribe off, and the engine subscribes what [subscriptions] says.
      */
     interface RemotePublication {
         val sid: String
@@ -77,6 +92,9 @@ interface RoomGateway {
 
         /** The publication's name: the soundboard is told apart by it. */
         val name: String
+
+        /** A video track (a mic or soundboard label on a video track does not make it audio). */
+        val video: Boolean
 
         /** Whether we have asked for it (the SDK's `isDesired`). */
         val desired: Boolean
@@ -188,4 +206,7 @@ interface RoomGateway {
 
     /** The room as it is now. */
     fun snapshot(): Snapshot
+
+    /** How a remote audio track plays from the moment it is subscribed (see [Playback]). */
+    fun setPlayback(playback: Playback)
 }

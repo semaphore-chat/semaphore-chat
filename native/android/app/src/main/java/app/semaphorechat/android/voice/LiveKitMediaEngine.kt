@@ -108,12 +108,6 @@ class LiveKitMediaEngine(
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
-    /**
-     * What [applySubscriptions] last acted on: what was watched and the publications there were.
-     * The SDK sends the server an update for every subscription change, so a speaker event must
-     * not repeat it.
-     */
-    private var appliedSubscriptions: Pair<Set<Watch>, Set<String>>? = null
 
     private val volumes = mutableMapOf<String, UInt>()
 
@@ -154,7 +148,6 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedSubscriptions = null
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -191,7 +184,6 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         videoDemands = emptyList()
-        appliedSubscriptions = null
         gateway.disconnect()
     }
 
@@ -362,11 +354,7 @@ class LiveKitMediaEngine(
             is RoomGateway.Event.Connected -> link = Link.Connected
             is RoomGateway.Event.Reconnecting ->
                 link = Link.Reconnecting((link as? Link.Reconnecting)?.attempt ?: 1u)
-            is RoomGateway.Event.Reconnected -> {
-                link = Link.Connected
-                // The server may have a new session: put every subscription back as the policy says.
-                appliedSubscriptions = null
-            }
+            is RoomGateway.Event.Reconnected -> link = Link.Connected
             is RoomGateway.Event.Disconnected -> {
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
@@ -462,25 +450,24 @@ class LiveKitMediaEngine(
 
     /**
      * The room connects with auto-subscribe off, and this decides what downloads
-     * ([wantsSubscription]): every mic and soundboard track; a camera, or a screen share and its
-     * audio, only while its tile is on screen ([watchedFrom]). A stream that stops being watched is
-     * unsubscribed.
+     * ([subscriptions]): every mic and soundboard track; a camera, or a screen share and its
+     * audio, only while its tile is on screen. A stream that stops being watched is unsubscribed.
      *
-     * Runs only when what is watched or the set of publications changed: every subscription change
-     * sends the server an update, so it must not repeat for a speaker event. Tracks that arrive
-     * late are a change of that set.
+     * Runs on every event, and changes only a publication whose `desired` differs from the policy:
+     * every change sends the server an update, so a speaker event sends nothing, while a full
+     * reconnect's new publications (same sids, nothing asked for) are subscribed again whatever
+     * order the SDK reports them in.
      */
     private fun applySubscriptions(snapshot: RoomGateway.Snapshot = gateway.snapshot()) {
-        val watched = watchedFrom(videoDemands, snapshot.participants)
-        val publications = snapshot.participants.flatMapTo(mutableSetOf()) { p -> p.publications.map { it.sid } }
-        val key = watched to publications
-        if (key == appliedSubscriptions) return
-        appliedSubscriptions = key
-        for (participant in snapshot.participants) {
-            for (publication in participant.publications) {
-                val wanted = wantsSubscription(participant.identity, publication.source, publication.name, watched)
-                if (publication.desired != wanted) publication.setSubscribed(wanted)
-            }
+        val publications = snapshot.participants.flatMap { participant ->
+            participant.publications.map { participant.identity to it }
+        }
+        val tracks = publications.map { (identity, publication) ->
+            RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
+        }
+        subscriptions(tracks, videoDemands).forEachIndexed { index, wanted ->
+            val publication = publications[index].second
+            if (publication.desired != wanted) publication.setSubscribed(wanted)
         }
     }
 
@@ -490,6 +477,14 @@ class LiveKitMediaEngine(
      */
     private fun applyAudio() {
         val output = settings.outputVolume.toDouble() / 100.0
+        gateway.setPlayback(
+            RoomGateway.Playback(
+                enabled = !deafened,
+                micVolumes = volumes.mapValues { volume(it.value) * output },
+                shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
+                defaultVolume = output,
+            ),
+        )
         for (participant in gateway.snapshot().participants) {
             val micVolume = volume(volumes[participant.identity]) * output
             val shareVolume = volume(screenShareVolumes[participant.identity]) * output
@@ -507,7 +502,6 @@ class LiveKitMediaEngine(
         gateway.applySettings(settings)
         syncMic()
         applyAudio()
-        appliedSubscriptions = null
         applySubscriptions()
         if (cameraOn) gateway.setCameraEnabled(true)
     }

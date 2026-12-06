@@ -3,67 +3,70 @@
 package app.semaphorechat.android.voice
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.VideoDemand
 
-/** The opt-in rule: mics and the soundboard always, cameras and shares only while watched. */
+/** The opt-in rule: mics and the soundboard always, cameras and shares only while their tile is on screen. */
 class SubscriptionPolicyTest {
-    private val none = emptySet<Watch>()
-
-    @Test
-    fun micAndSoundboardAreAlwaysSubscribed() {
-        assertTrue(wantsSubscription("pri", TrackSource.Microphone, "", none))
-        assertTrue(wantsSubscription("pri", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME, none))
-    }
-
-    @Test
-    fun streamsWaitForWatch() {
-        for (source in listOf(TrackSource.Camera, TrackSource.ScreenShare, TrackSource.ScreenShareAudio, TrackSource.Unknown)) {
-            assertFalse("$source", wantsSubscription("pri", source, "", none))
-        }
-    }
-
-    @Test
-    fun aWatchedCameraIsSubscribedForThatPersonOnly() {
-        val watched = setOf(Watch("pri", WatchKind.Camera))
-        assertTrue(wantsSubscription("pri", TrackSource.Camera, "", watched))
-        assertFalse(wantsSubscription("aiko", TrackSource.Camera, "", watched))
-        assertFalse("a camera watch is not a screen watch", wantsSubscription("pri", TrackSource.ScreenShare, "", watched))
-        assertFalse(wantsSubscription("pri", TrackSource.ScreenShareAudio, "", watched))
-    }
-
-    @Test
-    fun aWatchedScreenBringsItsAudio() {
-        val watched = setOf(Watch("pri", WatchKind.Screen))
-        assertTrue(wantsSubscription("pri", TrackSource.ScreenShare, "", watched))
-        assertTrue(wantsSubscription("pri", TrackSource.ScreenShareAudio, "", watched))
-        assertFalse(wantsSubscription("pri", TrackSource.Camera, "", watched))
-        assertFalse(wantsSubscription("aiko", TrackSource.ScreenShareAudio, "", watched))
-    }
-
-    @Test
-    fun watchedComesFromTheDemandedTiles() {
-        val pri = RoomGateway.Participant(
-            identity = "pri",
-            name = "Pri",
-            speaking = false,
-            muted = false,
-            quality = uniffi.semaphore.ConnectionQuality.GOOD,
-            audioTracks = emptyList(),
-            videoTracks = listOf(
-                FakeRoomGateway.FakeVideo("cam-pri"),
-                FakeRoomGateway.FakeVideo("share-pri", camera = false),
-            ),
+    private fun track(identity: String, sid: String, source: TrackSource, name: String = "", video: Boolean? = null) =
+        RemoteTrackInfo(
+            identity,
+            sid,
+            name,
+            source,
+            video ?: (source == TrackSource.Camera || source == TrackSource.ScreenShare),
         )
-        val aiko = pri.copy(identity = "aiko", videoTracks = listOf(FakeRoomGateway.FakeVideo("cam-aiko")))
-        val demands = listOf(VideoDemand("share-pri", 1080u, 1920u, true), VideoDemand("cam-aiko", 88u, 88u, false))
 
+    private fun tile(sid: String) = VideoDemand(sid, 640u, 360u, false)
+
+    private val room = listOf(
+        track("pri", "mic-pri", TrackSource.Microphone),
+        track("pri", "sb-pri", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME),
+        track("pri", "cam-pri", TrackSource.Camera),
+        track("pri", "share-pri", TrackSource.ScreenShare),
+        track("pri", "share-audio-pri", TrackSource.ScreenShareAudio),
+        track("pri", "music-pri", TrackSource.Unknown, "music"),
+        track("aiko", "share-aiko", TrackSource.ScreenShare),
+        track("aiko", "share-audio-aiko", TrackSource.ScreenShareAudio),
+    )
+
+    @Test
+    fun joiningReceivesOnlyMicsAndTheSoundboard() {
         assertEquals(
-            setOf(Watch("pri", WatchKind.Screen), Watch("aiko", WatchKind.Camera)),
-            watchedFrom(demands, listOf(pri, aiko)),
+            listOf(true, true, false, false, false, false, false, false),
+            subscriptions(room, emptyList()),
         )
-        assertEquals(none, watchedFrom(listOf(VideoDemand("gone", 1u, 1u, false)), listOf(pri, aiko)))
+    }
+
+    @Test
+    fun aCameraTileReceivesThatCameraOnly() {
+        assertEquals(
+            listOf(true, true, true, false, false, false, false, false),
+            subscriptions(room, listOf(tile("cam-pri"))),
+        )
+    }
+
+    @Test
+    fun aScreenTileBringsThatPersonsShareAudio() {
+        assertEquals(
+            listOf(true, true, false, true, true, false, false, false),
+            subscriptions(room, listOf(tile("share-pri"))),
+        )
+    }
+
+    @Test
+    fun aSecondCameraIsNotReceivedForTheFirstOnesTile() {
+        val two = listOf(track("pri", "cam-1", TrackSource.Camera), track("pri", "cam-2", TrackSource.Camera))
+        assertEquals(listOf(true, false), subscriptions(two, listOf(tile("cam-1"))))
+    }
+
+    @Test
+    fun aVideoTrackLabelledMicOrSoundboardIsNotReceived() {
+        val odd = listOf(
+            track("pri", "v-mic", TrackSource.Microphone, video = true),
+            track("pri", "v-sb", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME, video = true),
+        )
+        assertEquals(listOf(false, false), subscriptions(odd, emptyList()))
+        assertEquals("video still follows its tile", listOf(true, false), subscriptions(odd, listOf(tile("v-mic"))))
     }
 }

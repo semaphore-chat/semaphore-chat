@@ -1198,6 +1198,44 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun micsComeBackWhenAFullReconnectReplacesThePublicationsBeforeReconnected() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        gateway.publishAudio("bob")
+        gateway.publishAudio("bob", "sb-bob", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME)
+        gateway.publishVideo("bob", "share-bob", camera = false)
+        runCurrent()
+
+        gateway.emit(RoomGateway.Event.Reconnecting)
+        runCurrent()
+        // The SDK has rebuilt the participants (same sids, new objects) before it says Reconnected.
+        val fresh = gateway.replacePublications()
+        gateway.emit(RoomGateway.Event.Reconnected)
+        runCurrent()
+
+        assertTrue("the new mic is subscribed", fresh.getValue("mic-bob").desired)
+        assertTrue("the new soundboard is subscribed", fresh.getValue("sb-bob").desired)
+    }
+
+    @Test
+    fun aTrackSubscribedWhileDeafenedNeverPlays() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setScreenShareVolume("bob", 50u)
+        engine.setDeafened(true)
+        runCurrent()
+
+        // Checked before the engine runs: the gateway already put the deafen and volume on it.
+        val share = gateway.subscribe("bob", screenShareAudio = true)
+        assertFalse(share.enabled)
+        assertEquals(0.5, share.volume, 1e-9)
+    }
+
+    @Test
     fun subscriptionsComeBackAfterARejoin() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
