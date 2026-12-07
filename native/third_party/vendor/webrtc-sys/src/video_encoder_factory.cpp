@@ -705,8 +705,17 @@ VideoEncoderFactory::InternalFactory::Create(
     }
     for (const auto& supported_format :
          backend_factory.factory->GetSupportedFormats()) {
-      if (supported_format.IsSameCodec(stripped_format))
-        return backend_factory.factory->Create(env, stripped_format);
+      if (!supported_format.IsSameCodec(stripped_format))
+        continue;
+      // A backend can list a codec and still fail to make it (VA-API listed
+      // from files, then the probe or the context failed): try the next one,
+      // and the software factory last.
+      if (auto encoder = backend_factory.factory->Create(env, stripped_format))
+        return encoder;
+      RTC_LOG(LS_WARNING) << BackendName(backend_factory.backend)
+                          << " could not create a " << stripped_format.name
+                          << " encoder; trying the next backend.";
+      break;
     }
   }
 

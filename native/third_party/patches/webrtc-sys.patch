@@ -2984,7 +2984,7 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
  #include <vector>
  
  #ifdef IN_LIBVA
-@@ -15,113 +22,350 @@
+@@ -15,102 +22,364 @@
  
  #include "rtc_base/logging.h"
  
@@ -3108,7 +3108,41 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  dlclose(handle);
 +  return true;
 +}
++
++// The VA drivers that may serve a kernel driver, by file stem
++// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
++std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
++  if (kernel_driver == "i915") {
++    return {"iHD", "i965"};
++  }
++  if (kernel_driver == "xe") {
++    return {"iHD"};
++  }
++  if (kernel_driver == "amdgpu" || kernel_driver == "radeon") {
++    return {"radeonsi"};
++  }
++  return {};
++}
++
++// Whether libva may load `driver_name` (LIBVA_DRIVER_NAME, "" when unset) for
++// a node on `kernel_driver`. A name that isn't that node's VA driver says no:
++// on a hybrid laptop, LIBVA_DRIVER_NAME=nvidia must not load NVIDIA's VA
++// driver on the Intel node.
++bool VaDriverNameFits(const std::string& kernel_driver,
++                      const std::string& driver_name) {
++  if (driver_name.empty()) {
++    return true;
++  }
++  const std::vector<std::string> drivers = VaDriversFor(kernel_driver);
++  return std::find(drivers.begin(), drivers.end(), driver_name) !=
++         drivers.end();
++}
  
++std::string DriverNameEnv() {
++  const char* name = getenv("LIBVA_DRIVER_NAME");
++  return name ? name : "";
++}
++
 +// Opens `path` as a VA display: `*fd` and the display, or false. Never opens
 +// a node on nvidia-drm. `skipped` says why a node was passed over.
 +bool OpenNode(const std::string& path,
@@ -3123,6 +3157,14 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  const std::string driver = DrmDriverName(*fd);
 +  if (driver == "nvidia-drm") {
 +    *skipped = "nvidia-drm, skipped before vaInitialize";
++    close(*fd);
++    *fd = -1;
++    return false;
++  }
++  const std::string driver_name = DriverNameEnv();
++  if (!VaDriverNameFits(driver, driver_name)) {
++    *skipped = "DRM driver " + driver + ": LIBVA_DRIVER_NAME=" + driver_name +
++               " is not its VA driver, skipped before vaInitialize";
 +    close(*fd);
 +    *fd = -1;
 +    return false;
@@ -3153,33 +3195,6 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 -static VADisplay va_open_display_drm(int* drm_fd) {
 -  VADisplay va_dpy;
 -  int i;
--
--  static const char* drm_device_paths[] = {"/dev/dri/renderD128",
--                                           "/dev/dri/renderD129", NULL};
--  for (i = 0; drm_device_paths[i]; i++) {
--    *drm_fd = open(drm_device_paths[i], O_RDWR);
--    if (*drm_fd < 0)
--      continue;
-+// The VA drivers that may serve a kernel driver, by file stem
-+// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
-+std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
-+  if (kernel_driver == "i915") {
-+    return {"iHD", "i965"};
-+  }
-+  if (kernel_driver == "xe") {
-+    return {"iHD"};
-+  }
-+  if (kernel_driver == "amdgpu" || kernel_driver == "radeon") {
-+    return {"radeonsi"};
-+  }
-+  return {};
-+}
- 
--    va_dpy = vaGetDisplayDRM(*drm_fd);
--    if (!va_dpy) {
--      close(*drm_fd);
--      *drm_fd = -1;
--      continue;
 +// Where libva looks for drivers when LIBVA_DRIVERS_PATH is unset: its
 +// built-in path differs by distribution, so every common one.
 +std::vector<std::string> DefaultVaDriverDirs() {
@@ -3194,7 +3209,13 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +      "/usr/lib/x86_64-linux-gnu/GL/default/lib/dri",  // Flatpak
 +  };
 +}
-+
+ 
+-  static const char* drm_device_paths[] = {"/dev/dri/renderD128",
+-                                           "/dev/dri/renderD129", NULL};
+-  for (i = 0; drm_device_paths[i]; i++) {
+-    *drm_fd = open(drm_device_paths[i], O_RDWR);
+-    if (*drm_fd < 0)
+-      continue;
 +std::vector<std::string> SplitPath(const char* value) {
 +  std::vector<std::string> parts;
 +  std::string current;
@@ -3206,35 +3227,25 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +      current.clear();
 +    } else {
 +      current += *c;
-     }
++    }
 +  }
 +  if (!current.empty()) {
 +    parts.push_back(current);
 +  }
 +  return parts;
 +}
- 
--    vaSetErrorCallback(va_dpy, NULL, NULL);
--    vaSetInfoCallback(va_dpy, NULL, NULL);
++
 +bool FileExists(const std::string& path) {
 +  return access(path.c_str(), R_OK) == 0;
 +}
- 
--    int major_ver = 0;
--    int minor_ver = 0;
--    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
--    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
--      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
--      return va_dpy;
--    }
--    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
--                      << vaErrorStr(va_status);
--    vaTerminate(va_dpy);
--    close(*drm_fd);
--    *drm_fd = -1;
++
 +std::mutex g_probe_mutex;
 +livekit_ffi::VaapiProbeResult g_probe;
-+
+ 
+-    va_dpy = vaGetDisplayDRM(*drm_fd);
+-    if (!va_dpy) {
+-      close(*drm_fd);
+-      *drm_fd = -1;
 +livekit_ffi::VaapiProbeResult Probe() {
 +  livekit_ffi::VaapiProbeResult result;
 +  result.state = livekit_ffi::VaapiState::kUnavailable;
@@ -3255,8 +3266,8 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +    std::string skipped;
 +    if (!OpenNode(path, &fd, &display, &skipped)) {
 +      result.report += path + ": " + skipped + "\n";
-+      continue;
-+    }
+       continue;
+     }
 +    const char* vendor = vaQueryVendorString(display);
 +    const std::string vendor_string = vendor ? vendor : "";
 +    const bool encodes = CanEncodeConstrainedBaseline(display);
@@ -3272,15 +3283,14 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +    result.device = path;
 +    result.vendor = vendor_string;
 +    break;
-   }
--  return NULL;
++  }
 +  return result;
- }
- 
++}
++
 +}  // namespace
 +
- namespace livekit_ffi {
- 
++namespace livekit_ffi {
++
 +VaapiProbeResult ProbeVaapi() {
 +  std::lock_guard<std::mutex> lock(g_probe_mutex);
 +  if (g_probe.state == VaapiState::kNotProbed) {
@@ -3294,12 +3304,20 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  }
 +  return g_probe;
 +}
-+
+ 
+-    vaSetErrorCallback(va_dpy, NULL, NULL);
+-    vaSetInfoCallback(va_dpy, NULL, NULL);
 +VaapiProbeResult VaapiProbeState() {
 +  std::lock_guard<std::mutex> lock(g_probe_mutex);
 +  return g_probe;
 +}
-+
+ 
+-    int major_ver = 0;
+-    int minor_ver = 0;
+-    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
+-    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
+-      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
+-      return va_dpy;
 +bool VaapiLikelyIn(const std::string& sys_class_drm,
 +                   const std::vector<std::string>& driver_dirs,
 +                   const std::string& driver_name,
@@ -3317,8 +3335,14 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  while (dirent* entry = readdir(dir)) {
 +    if (strncmp(entry->d_name, "renderD", 7) == 0) {
 +      nodes.push_back(entry->d_name);
-+    }
-+  }
+     }
+-    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
+-                      << vaErrorStr(va_status);
+-    vaTerminate(va_dpy);
+-    close(*drm_fd);
+-    *drm_fd = -1;
+   }
+-  return NULL;
 +  closedir(dir);
 +  std::sort(nodes.begin(), nodes.end());
 +  for (const std::string& node : nodes) {
@@ -3337,6 +3361,11 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +    std::vector<std::string> va_drivers = VaDriversFor(kernel_driver);
 +    if (va_drivers.empty()) {
 +      found += node + ": " + kernel_driver + ", no VA-API encoder expected\n";
++      continue;
++    }
++    if (!VaDriverNameFits(kernel_driver, driver_name)) {
++      found += node + ": " + kernel_driver + ", LIBVA_DRIVER_NAME=" +
++               driver_name + " is not its VA driver\n";
 +      continue;
 +    }
 +    if (!driver_name.empty()) {
@@ -3367,29 +3396,29 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +    *reason = nodes.empty() ? "no render node" : found;
 +  }
 +  return likely;
-+}
-+
+ }
+ 
+-namespace livekit_ffi {
 +bool VaapiLikely(std::string* reason) {
 +  static std::once_flag once;
 +  static bool likely = false;
 +  static std::string why;
 +  std::call_once(once, [] {
 +    const char* paths = getenv("LIBVA_DRIVERS_PATH");
-+    const char* name = getenv("LIBVA_DRIVER_NAME");
 +    const std::vector<std::string> dirs = paths && *paths
 +                                              ? SplitPath(paths)
 +                                              : DefaultVaDriverDirs();
-+    likely = VaapiLikelyIn("/sys/class/drm", dirs, name ? name : "", &why);
++    likely = VaapiLikelyIn("/sys/class/drm", dirs, DriverNameEnv(), &why);
 +  });
 +  if (reason) {
 +    *reason = why;
 +  }
 +  return likely;
 +}
-+
+ 
  VaapiDisplayDrm::~VaapiDisplayDrm() {
    Close();
- }
+@@ -118,10 +387,16 @@
  
  bool VaapiDisplayDrm::Open() {
    Close();
@@ -3953,7 +3982,27 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -674,6 +724,34 @@
+@@ -655,8 +705,17 @@
+     }
+     for (const auto& supported_format :
+          backend_factory.factory->GetSupportedFormats()) {
+-      if (supported_format.IsSameCodec(stripped_format))
+-        return backend_factory.factory->Create(env, stripped_format);
++      if (!supported_format.IsSameCodec(stripped_format))
++        continue;
++      // A backend can list a codec and still fail to make it (VA-API listed
++      // from files, then the probe or the context failed): try the next one,
++      // and the software factory last.
++      if (auto encoder = backend_factory.factory->Create(env, stripped_format))
++        return encoder;
++      RTC_LOG(LS_WARNING) << BackendName(backend_factory.backend)
++                          << " could not create a " << stripped_format.name
++                          << " encoder; trying the next backend.";
++      break;
+     }
+   }
+ 
+@@ -674,6 +733,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -3988,7 +4037,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -828,8 +906,16 @@
+@@ -828,8 +915,16 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {

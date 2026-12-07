@@ -103,6 +103,20 @@ fn the_guess_needs_an_intel_or_amd_node_with_its_va_driver() {
     );
     // LIBVA_DRIVER_NAME names the only driver libva will load.
     assert!(!fake.guess("i965").likely);
+    assert!(fake.guess("iHD").likely);
+    // A hybrid laptop with LIBVA_DRIVER_NAME=nvidia (set for the NVIDIA GPU's video decode):
+    // NVIDIA's VA driver is not the Intel node's, so that node is no, even with the file
+    // installed. The probe skips such a node before vaInitialize the same way.
+    fake.va_driver("nvidia");
+    let guess = fake.guess("nvidia");
+    assert!(!guess.likely, "{}", guess.reason);
+    assert!(
+        guess
+            .reason
+            .contains("renderD129: i915, LIBVA_DRIVER_NAME=nvidia is not its VA driver"),
+        "{}",
+        guess.reason
+    );
 
     // Xe takes iHD only; AMD takes radeonsi.
     let fake = Fake::new("xe");

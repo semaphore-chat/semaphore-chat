@@ -102,6 +102,40 @@ bool LibraryLoads(const char* name) {
   return true;
 }
 
+// The VA drivers that may serve a kernel driver, by file stem
+// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
+std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
+  if (kernel_driver == "i915") {
+    return {"iHD", "i965"};
+  }
+  if (kernel_driver == "xe") {
+    return {"iHD"};
+  }
+  if (kernel_driver == "amdgpu" || kernel_driver == "radeon") {
+    return {"radeonsi"};
+  }
+  return {};
+}
+
+// Whether libva may load `driver_name` (LIBVA_DRIVER_NAME, "" when unset) for
+// a node on `kernel_driver`. A name that isn't that node's VA driver says no:
+// on a hybrid laptop, LIBVA_DRIVER_NAME=nvidia must not load NVIDIA's VA
+// driver on the Intel node.
+bool VaDriverNameFits(const std::string& kernel_driver,
+                      const std::string& driver_name) {
+  if (driver_name.empty()) {
+    return true;
+  }
+  const std::vector<std::string> drivers = VaDriversFor(kernel_driver);
+  return std::find(drivers.begin(), drivers.end(), driver_name) !=
+         drivers.end();
+}
+
+std::string DriverNameEnv() {
+  const char* name = getenv("LIBVA_DRIVER_NAME");
+  return name ? name : "";
+}
+
 // Opens `path` as a VA display: `*fd` and the display, or false. Never opens
 // a node on nvidia-drm. `skipped` says why a node was passed over.
 bool OpenNode(const std::string& path,
@@ -116,6 +150,14 @@ bool OpenNode(const std::string& path,
   const std::string driver = DrmDriverName(*fd);
   if (driver == "nvidia-drm") {
     *skipped = "nvidia-drm, skipped before vaInitialize";
+    close(*fd);
+    *fd = -1;
+    return false;
+  }
+  const std::string driver_name = DriverNameEnv();
+  if (!VaDriverNameFits(driver, driver_name)) {
+    *skipped = "DRM driver " + driver + ": LIBVA_DRIVER_NAME=" + driver_name +
+               " is not its VA driver, skipped before vaInitialize";
     close(*fd);
     *fd = -1;
     return false;
@@ -141,21 +183,6 @@ bool OpenNode(const std::string& path,
     return false;
   }
   return true;
-}
-
-// The VA drivers that may serve a kernel driver, by file stem
-// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
-std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
-  if (kernel_driver == "i915") {
-    return {"iHD", "i965"};
-  }
-  if (kernel_driver == "xe") {
-    return {"iHD"};
-  }
-  if (kernel_driver == "amdgpu" || kernel_driver == "radeon") {
-    return {"radeonsi"};
-  }
-  return {};
 }
 
 // Where libva looks for drivers when LIBVA_DRIVERS_PATH is unset: its
@@ -302,6 +329,11 @@ bool VaapiLikelyIn(const std::string& sys_class_drm,
       found += node + ": " + kernel_driver + ", no VA-API encoder expected\n";
       continue;
     }
+    if (!VaDriverNameFits(kernel_driver, driver_name)) {
+      found += node + ": " + kernel_driver + ", LIBVA_DRIVER_NAME=" +
+               driver_name + " is not its VA driver\n";
+      continue;
+    }
     if (!driver_name.empty()) {
       va_drivers = {driver_name};
     }
@@ -338,11 +370,10 @@ bool VaapiLikely(std::string* reason) {
   static std::string why;
   std::call_once(once, [] {
     const char* paths = getenv("LIBVA_DRIVERS_PATH");
-    const char* name = getenv("LIBVA_DRIVER_NAME");
     const std::vector<std::string> dirs = paths && *paths
                                               ? SplitPath(paths)
                                               : DefaultVaDriverDirs();
-    likely = VaapiLikelyIn("/sys/class/drm", dirs, name ? name : "", &why);
+    likely = VaapiLikelyIn("/sys/class/drm", dirs, DriverNameEnv(), &why);
   });
   if (reason) {
     *reason = why;
