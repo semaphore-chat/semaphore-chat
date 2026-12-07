@@ -41,7 +41,28 @@ var (
 	// The share's codec can't be recorded (not VP8 or H.264, or its audio
 	// not Opus)
 	ErrUnsupportedCodec = errors.New("unsupported codec")
+	// The share's video codec changed mid-recording (e.g. the SFU fell back
+	// to the VP8 backup codec of an H.264 share): the recording ends rather
+	// than mixing codecs in one session
+	ErrCodecChanged = errors.New("codec changed")
 )
+
+// videoCodecOf is the recording codec for a video track's MIME type.
+func videoCodecOf(mime string) mux.Codec {
+	if strings.EqualFold(mime, webrtc.MimeTypeH264) {
+		return mux.H264
+	}
+	return mux.VP8
+}
+
+// codecChange is ErrCodecChanged when a recording in codec `recorded` (""
+// before the first video track) gets video in `mime`, else nil.
+func codecChange(recorded mux.Codec, mime string) error {
+	if recorded == "" || videoCodecOf(mime) == recorded {
+		return nil
+	}
+	return fmt.Errorf("%w: %s to %s", ErrCodecChanged, recorded, mime)
+}
 
 // IdentityPrefix starts every recorder participant's identity, so the
 // backend can tell them apart (they are hidden from other clients anyway).
@@ -324,11 +345,16 @@ loop:
 					stop = fmt.Errorf("unexpected %s clock rate %d", e.kind, e.clock)
 					break loop
 				}
+				if e.kind == mux.Video {
+					if err := codecChange(videoCodec, e.mime); err != nil {
+						stop = err
+						break loop
+					}
+				}
 				subAt[e.kind] = e.at
 				if e.kind == mux.Video && videoCodec == "" {
-					videoCodec = mux.VP8
-					if strings.EqualFold(e.mime, webrtc.MimeTypeH264) {
-						videoCodec = mux.H264
+					videoCodec = videoCodecOf(e.mime)
+					if videoCodec == mux.H264 {
 						if spec.AudioTrackSid != "" {
 							encoder = aac.New(aac.Config{FFmpeg: cfg.FFmpeg, Log: log,
 								Emit: func(o aac.Output) { send(aacEvent{o}) }})
@@ -432,17 +458,48 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 	default:
 		f = framer.NewAudio(tr.Codec().ClockRate, 300*time.Millisecond)
 	}
+	watch := newCodecWatch(tr.PayloadType(), tr.Codec().MimeType)
 	for ctx.Err() == nil {
 		p, _, err := tr.ReadRTP()
 		if err != nil {
 			log.Debug("track ended", "kind", kind.String(), "err", err)
 			return
 		}
+		if kind == mux.Video {
+			if err := watch.check(p.PayloadType, func() string { return tr.Codec().MimeType }); err != nil {
+				send(endEvent{err})
+				return
+			}
+		}
 		now := time.Now()
 		for _, fr := range f.Push(p) {
 			send(frameEvent{kind: kind, frame: fr, at: now})
 		}
 	}
+}
+
+// codecWatch notices a track's codec changing under the same subscription:
+// a renegotiation moves the packets to another payload type, and the track's
+// codec follows it.
+type codecWatch struct {
+	pt   webrtc.PayloadType
+	mime string
+}
+
+func newCodecWatch(pt webrtc.PayloadType, mime string) *codecWatch {
+	return &codecWatch{pt: pt, mime: mime}
+}
+
+// check is ErrCodecChanged once a packet's payload type maps to another
+// codec than the one the track started with. mimeNow is read only when the
+// payload type differs.
+func (w *codecWatch) check(pt uint8, mimeNow func() string) error {
+	if webrtc.PayloadType(pt) == w.pt {
+		return nil
+	}
+	mime := mimeNow()
+	w.pt = webrtc.PayloadType(pt)
+	return codecChange(videoCodecOf(w.mime), mime)
 }
 
 func seconds(ns int64) float64 { return float64(ns) / 1e9 }

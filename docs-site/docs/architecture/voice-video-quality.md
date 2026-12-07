@@ -110,10 +110,17 @@ on the web, in the Electron app and on Android. Cameras stay on VP8.
   example Firefox before its plugin is in) shares in VP8 as before. Android uses
   the device's MediaCodec encoder.
 - **Viewers that can't decode H.264** (older clients) get VP8: when such a
-  viewer subscribes, the SFU asks the sharer for a VP8 copy (one layer). The
-  web clients publish with the "simulcast" backup policy, so everyone else, and
-  the replay recorder, keeps getting H.264 meanwhile; the sharer encodes both
-  only while someone needs VP8.
+  viewer subscribes, the SFU asks the sharer for a VP8 copy (one layer), and
+  the sharer encodes it only while someone needs it. Whether everyone else
+  keeps H.264 depends on the LiveKit server: with its default
+  `video.codec_regression_threshold` (5), a room with fewer participants than
+  that switches the share to VP8 for every subscriber, the replay recorder
+  included, for the rest of the share. Replay therefore needs
+  `codec_regression_threshold: 1` in the LiveKit config (the Compose files here
+  set it; see the installation docs). The web clients also publish with the
+  "simulcast" backup policy; livekit-android 2.31.0 has no such option. If the
+  recorder still sees the codec change mid-share, it ends that recording with
+  `codec_changed` instead of mixing codecs.
 - **Resolution is kept.** When CPU or bandwidth runs short, the encoder lowers
   the frame rate, not the resolution (`maintain-resolution`, at every frame
   rate), so a recording seldom changes resolution mid-share.

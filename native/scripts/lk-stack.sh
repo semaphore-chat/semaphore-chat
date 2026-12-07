@@ -47,7 +47,7 @@ up() {
   "$ROOT/scripts/test-net.sh" >/dev/null
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --network semaphore-test \
-    -e LIVEKIT_CONFIG="$(printf 'port: 7880\nrtc:\n  tcp_port: 7881\n  port_range_start: %d\n  port_range_end: %d\n  use_external_ip: false\nkeys:\n  %s: %s\n' \
+    -e LIVEKIT_CONFIG="$(printf 'port: 7880\nrtc:\n  tcp_port: 7881\n  port_range_start: %d\n  port_range_end: %d\n  use_external_ip: false\nvideo:\n  codec_regression_threshold: 1\nkeys:\n  %s: %s\n' \
       "$PORT_START" "$((PORT_START + ports - 1))" "$KEY" "$SECRET")" \
     "$SERVER_IMAGE" >/dev/null
   local address; address="$(ip_of)"

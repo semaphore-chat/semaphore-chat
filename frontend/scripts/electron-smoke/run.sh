@@ -121,6 +121,8 @@ if ! docker inspect "$LIVEKIT" >/dev/null 2>&1; then
       '  use_external_ip: false' \
       'redis:' \
       "  address: $TICKET-redis:6379" \
+      'video:' \
+      '  codec_regression_threshold: 1' \
       'keys:' \
       "  $LIVEKIT_KEY: $LIVEKIT_SECRET")" \
     "$LIVEKIT_IMAGE" >/dev/null

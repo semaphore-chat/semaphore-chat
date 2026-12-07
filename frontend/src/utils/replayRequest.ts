@@ -5,7 +5,8 @@
  *   time and says when to come back with `Retry-After`. The UI shows the
  *   message and tries once more after that.
  * - 422 `REPLAY_UNSUPPORTED_CODEC`: the share isn't H.264 (an old client
- *   published it), so replay can't use it.
+ *   published it, or a browser that can't encode H.264), so replay can't use
+ *   it.
  * - The replay's file type follows the response's Content-Type: a preview or
  *   download can be MP4 (H.264 shares) or WebM (VP8 shares).
  */
@@ -13,7 +14,7 @@ import { getErrorMessage } from './format';
 
 export const REPLAY_UNSUPPORTED_CODEC = 'REPLAY_UNSUPPORTED_CODEC';
 export const REPLAY_UNSUPPORTED_CODEC_MESSAGE =
-  'Replay needs an H.264 screen share. Update the app to use replay.';
+  'Replay needs an H.264 screen share. Update the app, or use a browser that can send H.264.';
 export const REPLAY_BUSY_MESSAGE = 'Replay is busy, try again in a moment.';
 
 const DEFAULT_RETRY_AFTER_MS = 10_000;
@@ -54,24 +55,60 @@ export function retryAfterMs(header: string | null, now = Date.now()): number {
   return DEFAULT_RETRY_AFTER_MS;
 }
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+function abortError(): DOMException {
+  return new DOMException('The replay request was cancelled.', 'AbortError');
+}
+
+/** Waits `ms`, or rejects with an AbortError as soon as `signal` aborts. */
+export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Whether `err` is a cancelled request or wait (the dialog was closed). */
+export function isAbortError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError';
+}
+
+export interface ReplayRetryOptions {
+  /** Cancels the wait and the retry (the dialog closed). */
+  signal?: AbortSignal;
+  /** For tests: how to wait. */
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
 
 /**
  * Runs `attempt`; when its response is a 503, calls `onBusy` with the busy
  * message, waits for `Retry-After` and runs it once more. The second result is
- * returned whatever it is.
+ * returned whatever it is. An abort of `signal` during the wait rejects with
+ * an AbortError and nothing is retried.
  */
 export async function retryOnceIfReplayBusy<R>(
   attempt: () => Promise<R>,
   responseOf: (result: R) => Response | undefined,
   onBusy: (message: string) => void,
-  wait: (ms: number) => Promise<void> = delay,
+  { signal, wait = abortableDelay }: ReplayRetryOptions = {},
 ): Promise<R> {
   const first = await attempt();
   const response = responseOf(first);
   if (response?.status !== 503) return first;
+  if (signal?.aborted) throw abortError();
   onBusy(REPLAY_BUSY_MESSAGE);
-  await wait(retryAfterMs(response.headers.get('Retry-After')));
+  await wait(retryAfterMs(response.headers.get('Retry-After')), signal);
+  if (signal?.aborted) throw abortError();
   return attempt();
 }
 
@@ -82,9 +119,9 @@ export async function retryOnceIfReplayBusy<R>(
 export async function callReplayApi<T>(
   call: () => Promise<{ data?: T; error?: unknown; response?: Response }>,
   onBusy: (message: string) => void,
-  wait?: (ms: number) => Promise<void>,
+  options?: ReplayRetryOptions,
 ): Promise<T> {
-  const result = await retryOnceIfReplayBusy(call, (r) => r.response, onBusy, wait);
+  const result = await retryOnceIfReplayBusy(call, (r) => r.response, onBusy, options);
   if (!result.response?.ok) {
     throw result.error ?? new ReplayHttpError(result.response?.status ?? 0, null);
   }

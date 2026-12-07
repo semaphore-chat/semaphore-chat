@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  abortableDelay,
   callReplayApi,
+  isAbortError,
   isReplayUnsupportedCodec,
   REPLAY_BUSY_MESSAGE,
   REPLAY_UNSUPPORTED_CODEC_MESSAGE,
@@ -41,7 +43,7 @@ describe('retryOnceIfReplayBusy', () => {
     const ok = new Response('x');
     const wait = vi.fn(async () => {});
     const onBusy = vi.fn();
-    expect(await retryOnceIfReplayBusy(async () => ok, (r) => r, onBusy, wait)).toBe(ok);
+    expect(await retryOnceIfReplayBusy(async () => ok, (r) => r, onBusy, { wait })).toBe(ok);
     expect(wait).not.toHaveBeenCalled();
     expect(onBusy).not.toHaveBeenCalled();
   });
@@ -51,18 +53,37 @@ describe('retryOnceIfReplayBusy', () => {
     const attempt = vi.fn().mockResolvedValueOnce(busy('7')).mockResolvedValueOnce(ok);
     const wait = vi.fn(async () => {});
     const onBusy = vi.fn();
-    expect(await retryOnceIfReplayBusy(attempt, (r: Response) => r, onBusy, wait)).toBe(ok);
+    expect(await retryOnceIfReplayBusy(attempt, (r: Response) => r, onBusy, { wait })).toBe(ok);
     expect(onBusy).toHaveBeenCalledWith(REPLAY_BUSY_MESSAGE);
-    expect(wait).toHaveBeenCalledWith(7_000);
+    expect(wait).toHaveBeenCalledWith(7_000, undefined);
     expect(attempt).toHaveBeenCalledTimes(2);
   });
 
   it('returns the second 503 rather than retrying again', async () => {
     const second = busy('1');
     const attempt = vi.fn().mockResolvedValueOnce(busy('1')).mockResolvedValueOnce(second);
-    const result = await retryOnceIfReplayBusy(attempt, (r: Response) => r, vi.fn(), async () => {});
+    const result = await retryOnceIfReplayBusy(attempt, (r: Response) => r, vi.fn(), { wait: async () => {} });
     expect(result).toBe(second);
     expect(attempt).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('cancelling the busy wait', () => {
+  it('rejects with an AbortError and never retries when aborted during the wait', async () => {
+    const controller = new AbortController();
+    const attempt = vi.fn().mockResolvedValue(busy('30'));
+    const pending = retryOnceIfReplayBusy(attempt, (r: Response) => r, vi.fn(), { signal: controller.signal });
+    controller.abort();
+    const err = await pending.catch((e: unknown) => e);
+    expect(isAbortError(err)).toBe(true);
+    expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('abortableDelay resolves after the time and rejects at once when already aborted', async () => {
+    await expect(abortableDelay(1)).resolves.toBeUndefined();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(abortableDelay(10_000, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 
@@ -83,7 +104,7 @@ describe('callReplayApi', () => {
       .fn()
       .mockResolvedValueOnce({ error: { statusCode: 503 }, response: busy('1') })
       .mockResolvedValueOnce({ data: 'ok', response: new Response(null, { status: 200 }) });
-    await expect(callReplayApi(call, vi.fn(), async () => {})).resolves.toBe('ok');
+    await expect(callReplayApi(call, vi.fn(), { wait: async () => {} })).resolves.toBe('ok');
     expect(call).toHaveBeenCalledTimes(2);
   });
 });

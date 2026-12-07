@@ -232,6 +232,66 @@ describe('CaptureReplayModal', () => {
       ]);
     });
 
+    it('closing the dialog during the busy wait cancels the retry: no clip is made', async () => {
+      mockApi('passthrough');
+      let attempts = 0;
+      server.use(
+        http.post(`${BASE_URL}/api/livekit/replay/capture-async`, () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return HttpResponse.json(
+              { statusCode: 503, message: 'Replay is busy, try again in a moment.', errorCode: 'UNAVAILABLE' },
+              { status: 503, headers: { 'Retry-After': '1' } },
+            );
+          }
+          return HttpResponse.json({ jobId: 'job-1' }, { status: 202 });
+        }),
+      );
+      const { user, rerender, bus } = renderModal();
+      await waitUntilModeKnown();
+
+      await user.click(screen.getByRole('button', { name: 'Capture' }));
+      expect(await screen.findByText('Replay is busy, try again in a moment.')).toBeInTheDocument();
+      rerender(
+        <SocketHubContext.Provider value={bus}>
+          <CaptureReplayModal open={false} onClose={vi.fn()} />
+        </SocketHubContext.Provider>,
+      );
+
+      await new Promise((r) => setTimeout(r, 1500)); // past Retry-After
+      expect(attempts).toBe(1);
+      expect(screen.queryByText(/Making your clip/)).not.toBeInTheDocument();
+    });
+
+    it('unmounting during a busy download wait downloads nothing', async () => {
+      mockApi('passthrough');
+      let requests = 0;
+      server.use(
+        http.get(`${BASE_URL}/api/livekit/replay/stream`, () => {
+          requests += 1;
+          if (requests === 1) {
+            return HttpResponse.json(
+              { statusCode: 503, message: 'Replay is busy, try again in a moment.' },
+              { status: 503, headers: { 'Retry-After': '1' } },
+            );
+          }
+          return new HttpResponse(new Blob(['clip-bytes']), { headers: { 'Content-Type': 'video/mp4' } });
+        }),
+      );
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const { user, unmount } = renderModal();
+      await waitUntilModeKnown();
+
+      await user.click(screen.getByRole('radio', { name: /Download only/ }));
+      await user.click(screen.getByRole('button', { name: 'Capture' }));
+      expect(await screen.findByText('Replay is busy, try again in a moment.')).toBeInTheDocument();
+      unmount();
+
+      await new Promise((r) => setTimeout(r, 1500)); // past Retry-After
+      expect(requests).toBe(1);
+      expect(click).not.toHaveBeenCalled();
+    });
+
     it('explains a share in a codec replay cannot use (422 REPLAY_UNSUPPORTED_CODEC)', async () => {
       mockApi('passthrough');
       server.use(
@@ -248,7 +308,7 @@ describe('CaptureReplayModal', () => {
       await user.click(screen.getByRole('button', { name: 'Capture' }));
 
       expect(
-        await screen.findByText('Replay needs an H.264 screen share. Update the app to use replay.'),
+        await screen.findByText('Replay needs an H.264 screen share. Update the app, or use a browser that can send H.264.'),
       ).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
     });
@@ -270,7 +330,7 @@ describe('CaptureReplayModal', () => {
       await user.click(screen.getByRole('button', { name: 'Capture' }));
 
       expect(
-        await screen.findByText('Replay needs an H.264 screen share. Update the app to use replay.'),
+        await screen.findByText('Replay needs an H.264 screen share. Update the app, or use a browser that can send H.264.'),
       ).toBeInTheDocument();
     });
   });

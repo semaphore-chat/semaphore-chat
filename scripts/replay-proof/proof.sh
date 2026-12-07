@@ -97,6 +97,9 @@ rtc:
   node_ip: 127.0.0.1
 redis:
   address: 127.0.0.1:6391
+# Replay: keep H.264 for everyone (the recorder too) when a viewer needs the VP8 backup codec.
+video:
+  codec_regression_threshold: 1
 keys:
   $KEY: $SECRET
 webhook:

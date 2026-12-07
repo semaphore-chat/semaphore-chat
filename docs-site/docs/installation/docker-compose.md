@@ -108,6 +108,9 @@ Copy the Compose file for your chosen setup:
             redis:
               address: redis:6379
               password: ${REDIS_PASSWORD}
+            # Required for replay: keep H.264 for everyone when a viewer needs the VP8 backup
+            video:
+              codec_regression_threshold: 1
             keys:
               ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
             webhook:
@@ -284,6 +287,9 @@ Copy the Compose file for your chosen setup:
             redis:
               address: redis:6379
               password: ${REDIS_PASSWORD}
+            # Required for replay: keep H.264 for everyone when a viewer needs the VP8 backup
+            video:
+              codec_regression_threshold: 1
             keys:
               ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
             webhook:
@@ -812,6 +818,7 @@ docker compose logs livekit
 
 Common causes:
 
+- **Replay stops when an older client joins a small call** — set `video.codec_regression_threshold: 1` in `LIVEKIT_CONFIG` (the examples above do). LiveKit's `video.codec_regression_threshold` (default 5) makes the server switch a share to its backup codec for every subscriber, the replay recorder included, when a viewer that can't decode H.264 joins a room with fewer participants than the threshold. Screen shares are published in H.264 with a VP8 backup, so with the default a single older client in a small call turns the rest of that share into VP8 and its replay stops. `1` keeps H.264 for everyone else and sends VP8 only to the viewers that need it.
 - **"secret is too short"** — The API secret in the `LIVEKIT_CONFIG` keys section and in the backend's `LIVEKIT_API_SECRET` must be at least 32 characters. Both values must match.
 - **"api_key is required to use webhooks"** — The `webhook` section in `LIVEKIT_CONFIG` needs an `api_key` field matching one of the keys defined in the `keys` section.
 

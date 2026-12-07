@@ -93,7 +93,8 @@ type Event struct {
 	Reason string
 	Error  string
 	// failed: a machine-readable reason, when there is one
-	// ("unsupported_codec": the share's codec can't be recorded)
+	// ("unsupported_codec": the share's codec can't be recorded;
+	// "codec_changed": its video codec changed mid-share)
 	Code string
 }
 
