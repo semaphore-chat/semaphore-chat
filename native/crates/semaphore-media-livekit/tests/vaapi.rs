@@ -4,7 +4,7 @@
 //!
 //! The encode test needs an Intel or AMD GPU with its VA driver and `/dev/dri` (in the build image:
 //! `NATIVE_DOCKER_ARGS="--device /dev/dri"`). Without one it says so and passes, unless
-//! `SEMAPHORE_VAAPI_REQUIRED=1`.
+//! `SEMAPHORE_VAAPI_REQUIRED=1`. On real Intel hardware: `docs/vaapi-hardware-test.md`.
 #![cfg(target_os = "linux")]
 
 use livekit::webrtc::native::vaapi;

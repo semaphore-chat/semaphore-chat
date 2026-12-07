@@ -182,6 +182,10 @@ static void bitstream_put_ui(bitstream* bs, uint32_t val, int size_in_bits) {
 
   if (!size_in_bits)
     return;
+  // Semaphore patch: keep `val` to its field. Upstream ORed any higher bits
+  // into the fields before it.
+  if (size_in_bits < 32)
+    val &= (1u << size_in_bits) - 1;
 
   bs->bit_offset += size_in_bits;
 
@@ -454,8 +458,10 @@ static void slice_header(VA264Context* context, bitstream* bs) {
     bitstream_put_ue(bs, context->slice_param.idr_pic_id); /* idr_pic_id: 0 */
 
   if (context->seq_param.seq_fields.bits.pic_order_cnt_type == 0) {
+    // Semaphore patch: the lsb, as the field says. Upstream wrote the whole
+    // POC, whose bit 8 (from frame 256 after an IDR on) landed in frame_num.
     bitstream_put_ui(
-        bs, context->pic_param.CurrPic.TopFieldOrderCnt,
+        bs, context->slice_param.pic_order_cnt_lsb,
         context->seq_param.seq_fields.bits.log2_max_pic_order_cnt_lsb_minus4 +
             4);
     /* pic_order_present_flag == 0 */
