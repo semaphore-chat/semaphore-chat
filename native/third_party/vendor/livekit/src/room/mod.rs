@@ -2123,6 +2123,55 @@ impl RoomSession {
             }
         };
 
+        // Semaphore patch: the backup codec's qualities go to its own sender,
+        // which is created the first time the SFU enables one of its layers.
+        // With a backup announced, a primary missing from the update is left
+        // alone rather than given another codec's qualities.
+        let backup_codec = crate::options::effective_backup_codec(&publication.publish_options())
+            .filter(|_| publication.encryption_type() == crate::e2ee::EncryptionType::None);
+        if let Some(backup) = backup_codec {
+            let primary = publication.publish_options().video_codec.as_str();
+            if let Some(sc) =
+                update.subscribed_codecs.iter().find(|sc| sc.codec.eq_ignore_ascii_case(backup.as_str()))
+            {
+                log::info!(
+                    "dynacast: backup {} for {}: {:?}",
+                    backup.as_str(),
+                    track_sid,
+                    sc.qualities
+                        .iter()
+                        .map(|q| (crate::options::video_quality_from_i32_or_default(q.quality), q.enabled))
+                        .collect::<Vec<_>>()
+                );
+                if let Err(e) = video_track.set_backup_publishing_layers(&sc.qualities) {
+                    log::warn!("dynacast: backup layers for {}: {}", track_sid, e);
+                }
+                if video_track.backup_codec().is_none() && sc.qualities.iter().any(|q| q.enabled) {
+                    let local_participant = self.local_participant.clone();
+                    let publication = publication.clone();
+                    let video_track = video_track.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = local_participant
+                            .publish_backup_codec(&publication, &video_track, backup)
+                            .await
+                        {
+                            log::warn!(
+                                "failed to publish backup codec {} for {}: {}",
+                                backup.as_str(),
+                                publication.sid(),
+                                e
+                            );
+                        }
+                    });
+                }
+            }
+            if !update.subscribed_codecs.is_empty()
+                && !update.subscribed_codecs.iter().any(|sc| sc.codec.eq_ignore_ascii_case(primary))
+            {
+                return;
+            }
+        }
+
         let qualities: Vec<proto::SubscribedQuality> = if !update.subscribed_codecs.is_empty() {
             // This is the requested codec, which we also advertise in simulcast_codecs and use
             // for sender codec preferences, so it should match the SFU's subscribed codec key.

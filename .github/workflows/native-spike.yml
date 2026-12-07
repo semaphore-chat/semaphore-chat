@@ -87,6 +87,13 @@ jobs:
         run: native/scripts/verify.sh
         env:
           RESULT_SCHEMA_HOST: ${{ github.workspace }}/scripts/native-baseline/result.schema.json
+      # The backup-codec tests need a LiveKit server, so Verify's workspace run skips them. This
+      # starts one (lk-stack.sh) and runs them with the pinned OpenH264; the test binary is the one
+      # Verify just built, so it costs about the server's start and the tests' ~30 s.
+      - name: Backup codec against a real LiveKit
+        env:
+          LK_STACK_NAME: ci-backup-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-backup-codec.sh
       # Right after Verify, which has fetched every crate the workspace builds.
       - name: Save the cargo registry
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}

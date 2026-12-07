@@ -51,6 +51,8 @@ mod peer_transport;
 mod reconnect_strategy;
 mod rtc_events;
 mod rtc_session;
+#[cfg(feature = "semaphore-test-hooks")]
+pub use rtc_session::receive_codec_filter;
 
 // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.
 #[allow(deprecated)]
@@ -429,6 +431,21 @@ impl RtcEngine {
         };
 
         session.create_sender(track, options, encodings).await
+    }
+
+    /// Semaphore patch: a sender for a backup codec's track, on the latest session.
+    pub async fn create_backup_sender(
+        &self,
+        rtc_track: RtcVideoTrack,
+        options: TrackPublishOptions,
+        encodings: Vec<RtpEncodingParameters>,
+    ) -> EngineResult<RtpTransceiver> {
+        let (session, _r_lock) = {
+            let (handle, _r_lock) = self.inner.wait_reconnection().await?;
+            (handle.session.clone(), _r_lock)
+        };
+
+        session.create_backup_sender(rtc_track, options, encodings).await
     }
 
     pub fn publisher_negotiation_needed(&self) {

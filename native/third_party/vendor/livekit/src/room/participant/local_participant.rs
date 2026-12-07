@@ -54,6 +54,20 @@ use tokio::time::timeout;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Semaphore patch: the layers announced for a backup codec, numbered by
+/// spatial layer, low to high. The SFU numbers a codec's layers only once its
+/// media arrives, and until then maps a viewer's request through these: left
+/// at 0, a two-layer track's request maps to no layer, the backup is never
+/// asked for, and a viewer that needs it waits forever.
+fn unpublished_codec_layers(layers: &[proto::VideoLayer]) -> Vec<proto::VideoLayer> {
+    let mut layers = layers.to_vec();
+    layers.sort_by_key(|layer| layer.quality);
+    for (index, layer) in layers.iter_mut().enumerate() {
+        layer.spatial_layer = index as i32;
+    }
+    layers
+}
+
 type LocalTrackPublishedHandler = Box<dyn Fn(LocalParticipant, LocalTrackPublication) + Send>;
 type LocalTrackUnpublishedHandler = Box<dyn Fn(LocalParticipant, LocalTrackPublication) + Send>;
 
@@ -462,6 +476,32 @@ impl LocalParticipant {
                         ..Default::default()
                     }];
                 }
+
+                // Semaphore patch: announce the backup codec (livekit-client's
+                // `backupCodec`). Its cid stays empty until the SFU asks for it
+                // and `publish_backup_codec` adds a sender.
+                // Not with end-to-end encryption: the backup's sender gets no
+                // frame cryptor.
+                let backup = options::effective_backup_codec(&options)
+                    .filter(|_| self.local.encryption_type == EncryptionType::None);
+                if let Some(backup) = backup {
+                    req.simulcast_codecs = vec![
+                        proto::SimulcastCodec {
+                            codec: options.video_codec.as_str().to_string(),
+                            cid: track.rtc_track().id(),
+                            layers: req.layers.clone(),
+                            ..Default::default()
+                        },
+                        proto::SimulcastCodec {
+                            codec: backup.as_str().to_string(),
+                            cid: String::new(),
+                            layers: unpublished_codec_layers(&req.layers),
+                            ..Default::default()
+                        },
+                    ];
+                    req.backup_codec_policy =
+                        proto::BackupCodecPolicy::from(options.backup_codec_policy) as i32;
+                }
             }
             LocalTrack::Audio(_audio_track) => {
                 // Setup audio encoding
@@ -695,6 +735,14 @@ impl LocalParticipant {
         let publication = self.remove_publication(sid);
         if let Some(TrackPublication::Local(publication)) = publication {
             let track = publication.track().unwrap();
+            // Semaphore patch: the backup codec's sender goes with it.
+            if let LocalTrack::Video(video_track) = &track {
+                if let Some(backup) = video_track.reset_backup() {
+                    if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
+                        log::warn!("failed to remove the backup codec's sender: {:?}", e);
+                    }
+                }
+            }
             let remove_result = {
                 let sender = track.transceiver().unwrap().sender();
                 self.inner.rtc_engine.remove_track(sender)
@@ -722,6 +770,166 @@ impl LocalParticipant {
         } else {
             Err(RoomError::Internal("track not found".to_string()))
         }
+    }
+
+    /// Semaphore patch: starts sending the backup codec the SFU asked for
+    /// (livekit-client's `publishAdditionalCodecForTrack`). A second libwebrtc
+    /// track on the same source gets its own sender, with the primary's
+    /// encodings, and is announced as another codec of the same track.
+    pub(crate) async fn publish_backup_codec(
+        &self,
+        publication: &LocalTrackPublication,
+        video_track: &LocalVideoTrack,
+        codec: options::VideoCodec,
+    ) -> RoomResult<()> {
+        let Some(generation) = video_track.begin_backup_publish() else {
+            return Ok(());
+        };
+        // A bounded retry while the SFU still asks for the backup: a failed
+        // publish otherwise leaves its viewers without video until the next
+        // quality update that happens to enable a layer again.
+        const ATTEMPTS: u32 = 3;
+        let mut attempt = 1;
+        loop {
+            let result = self.add_backup_sender(publication, video_track, codec).await;
+            // Unpublished (or republished, under a new sid) meanwhile: the
+            // generation check below catches it too, under the track's lock.
+            let still_published = self.get_track_publication(&publication.sid()).is_some();
+            let result = match result {
+                Ok(backup) if !still_published => {
+                    self.remove_backup_sender(backup);
+                    Err(RoomError::Internal("backup codec: the track was unpublished".into()))
+                }
+                other => other,
+            };
+            match result {
+                Ok(backup) => {
+                    if let Some(stale) = video_track.finish_backup_publish(generation, Some(backup))
+                    {
+                        self.remove_backup_sender(stale);
+                        return Err(RoomError::Internal(
+                            "backup codec: the track was unpublished".into(),
+                        ));
+                    }
+                    self.inner.rtc_engine.publisher_negotiation_needed();
+                    log::info!(
+                        "backup codec {} published for {}",
+                        codec.as_str(),
+                        publication.sid()
+                    );
+                    return Ok(());
+                }
+                Err(e) if attempt < ATTEMPTS && still_published
+                    && video_track.backup_still_wanted(generation) =>
+                {
+                    log::warn!("{e}; trying again ({attempt}/{ATTEMPTS})");
+                    tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
+                    attempt += 1;
+                }
+                Err(e) => {
+                    video_track.finish_backup_publish(generation, None);
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    /// Semaphore patch: drops a backup sender that lost its publication.
+    fn remove_backup_sender(&self, backup: crate::room::track::BackupSender) {
+        backup.rtc_track.set_enabled(false);
+        if let Err(e) = self.inner.rtc_engine.remove_track(backup.transceiver.sender()) {
+            log::warn!("failed to remove a stale backup codec sender: {:?}", e);
+        }
+        self.inner.rtc_engine.publisher_negotiation_needed();
+    }
+
+    async fn add_backup_sender(
+        &self,
+        publication: &LocalTrackPublication,
+        video_track: &LocalVideoTrack,
+        codec: options::VideoCodec,
+    ) -> RoomResult<crate::room::track::BackupSender> {
+        let mut backup_options = publication.publish_options();
+        backup_options.video_codec = codec;
+        backup_options.backup_codec = None;
+        // Any encoder that makes the backup codec: the primary's backend
+        // choice was for the primary's codec.
+        backup_options.video_encoder = options::VideoEncoderBackend::Auto;
+        let producible = LkRuntime::instance()
+            .pc_factory()
+            .video_encoder_codecs(options::codec_source_backend(backup_options.video_encoder));
+        if !producible.contains(&codec.into()) {
+            return Err(RoomError::Internal(format!(
+                "backup codec {}: no encoder on this host",
+                codec.as_str()
+            )));
+        }
+
+        // The primary's layers, computed the same way, so the SFU's layers
+        // for the track fit both codecs.
+        let resolution = video_track.rtc_source().video_resolution();
+        let encodings = compute_video_encodings(resolution.width, resolution.height, &backup_options);
+
+        let rtc_track = match video_track.rtc_source() {
+            #[cfg(not(target_arch = "wasm32"))]
+            RtcVideoSource::Native(native_source) => {
+                use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+                LkRuntime::instance()
+                    .pc_factory()
+                    .create_video_track(&libwebrtc::native::create_random_uuid(), native_source)
+            }
+            #[allow(unreachable_patterns)]
+            _ => return Err(RoomError::Internal("backup codec: unsupported source".into())),
+        };
+
+        let layers = options::video_layers_from_encodings(
+            resolution.width,
+            resolution.height,
+            &encodings,
+        );
+        let req = proto::AddTrackRequest {
+            cid: rtc_track.id(),
+            name: video_track.name(),
+            r#type: proto::TrackType::Video as i32,
+            muted: video_track.is_muted(),
+            source: proto::TrackSource::from(backup_options.source) as i32,
+            sid: publication.sid().to_string(),
+            width: resolution.width,
+            height: resolution.height,
+            layers: layers.clone(),
+            simulcast_codecs: vec![proto::SimulcastCodec {
+                codec: codec.as_str().to_string(),
+                cid: rtc_track.id(),
+                layers,
+                ..Default::default()
+            }],
+            encryption: proto::encryption::Type::from(self.local.encryption_type) as i32,
+            ..Default::default()
+        };
+        self.inner.rtc_engine.add_track(req).await.map_err(|e| {
+            RoomError::Internal(format!("backup codec: the SFU refused it: {e}"))
+        })?;
+
+        let transceiver = self
+            .inner
+            .rtc_engine
+            .create_backup_sender(rtc_track.clone(), backup_options.clone(), encodings)
+            .await
+            .map_err(|e| RoomError::Internal(format!("backup codec: no sender: {e}")))?;
+        let degradation =
+            options::get_default_degradation_preference(&backup_options, resolution.height);
+        let sender = transceiver.sender();
+        let mut params = sender.parameters();
+        params.set_degradation_preference(degradation);
+        if let Err(e) = sender.set_parameters(params) {
+            log::warn!("backup codec: failed to set degradation preference: {:?}", e);
+        }
+
+        Ok(crate::room::track::BackupSender {
+            codec,
+            rtc_track,
+            transceiver,
+        })
     }
 
     /** internal */
@@ -1250,4 +1458,5 @@ mod tests {
 
         assert!(!needs_video_sender_transformer(&options, false));
     }
+
 }
