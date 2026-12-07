@@ -1,0 +1,52 @@
+//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
+//! when asked.
+//!
+//! The encoder factory lists H.264 when an encoder MFT exists, checking only
+//! the registry (`MFTEnumEx`): no MFT is activated and no GPU device is made,
+//! so a call that never shares its screen does no GPU work. Call [`probe`]
+//! (it blocks) when a screen share starts; it activates the best MFT, creates
+//! a D3D11 device for a hardware one, and negotiates H.264 Constrained
+//! Baseline. If that fails, [`available`] turns false and the share falls back
+//! to Cisco's OpenH264, as it does for VA-API on Linux.
+
+use webrtc_sys::mediafoundation::ffi as sys_mf;
+
+pub use sys_mf::MediaFoundationProbe as Probe;
+
+/// Whether this build has the encoder at all (Windows builds do).
+pub fn compiled_in() -> bool {
+    sys_mf::mediafoundation_compiled_in()
+}
+
+/// Whether an H.264 encoder MFT is usable here: what enumeration says before
+/// the probe, what the probe found after it. Activates nothing.
+pub fn available() -> bool {
+    sys_mf::mediafoundation_available()
+}
+
+/// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
+pub fn encoder() -> String {
+    sys_mf::mediafoundation_encoder()
+}
+
+/// Probes once per process (blocking: activates an MFT and, for hardware,
+/// creates a D3D11 device) and returns the first result.
+pub fn probe() -> Probe {
+    sys_mf::mediafoundation_probe()
+}
+
+/// What [`probe`] found, without probing: `probed` is false before it ran.
+pub fn state() -> Probe {
+    sys_mf::mediafoundation_probe_state()
+}
+
+/// Whether an encoder MFT exists and [`probe`] has not run.
+pub fn probe_pending() -> bool {
+    sys_mf::mediafoundation_probe_pending()
+}
+
+/// MFT activation attempts so far. Tests use it to prove that creating the
+/// encoder factory activates nothing.
+pub fn activation_count() -> u64 {
+    sys_mf::mediafoundation_activation_count()
+}

@@ -246,6 +246,21 @@ jobs:
           cargo test --locked --release -p semaphore-media-livekit --test openh264_smoke 2>&1 | tee oh264.log
           grep -q 'test result: ok. 1 passed' oh264.log \
             || { echo "::error title=OpenH264 smoke::the smoke test did not pass"; exit 1; }
+      # The Media Foundation H.264 encoder (third_party/vendor/webrtc-sys/src/mediafoundation):
+      # the real encoder factory and SimulcastEncoderAdapter, three layers of 300 frames, every
+      # bitstream checked like the other encoders. A hosted runner has Microsoft's software MFT
+      # and no GPU, which is exactly the fallback Windows needs; SEMAPHORE_MF_HARDWARE_REQUIRED=1
+      # is for real-GPU runs (docs/mediafoundation-hardware-test.md).
+      - name: Media Foundation H.264 encoder test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p semaphore-media-livekit --test mediafoundation -- --nocapture 2>&1 | tee mf.log
+          grep -q 'test result: ok. 4 passed' mf.log \
+            || { echo "::error title=Media Foundation::expected 4 Media Foundation tests to pass"; exit 1; }
+          # A skipped encode test would still say "4 passed"; demand that the MFT actually encoded.
+          grep -q 'Media Foundation on ' mf.log \
+            || { echo "::error title=Media Foundation::no encoder MFT on the runner, so nothing was encoded"; exit 1; }
       # Runs the D3D11 video surface on whatever the hosted runner has. At best that's WARP, which is
       # software rendering: a pass proves the code, not a GPU. No device is reported, never passed.
       - name: Video surface smoke test (software rendering at best)

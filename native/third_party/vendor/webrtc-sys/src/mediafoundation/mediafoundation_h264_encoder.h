@@ -1,0 +1,151 @@
+// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
+//
+// One IMFTransform encodes one simulcast layer; the SimulcastEncoderAdapter
+// creates up to three of them. The MFT is activated in InitEncode (never when
+// a call starts), fed NV12 through libyuv, and released with the encoder. See
+// src/mediafoundation/mediafoundation_common.h and PATCHES.md.
+
+#ifndef MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
+#define MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "api/environment/environment.h"
+#include "api/video/encoded_image.h"
+#include "api/video/i420_buffer.h"
+#include "api/video/video_frame.h"
+#include "api/video_codecs/sdp_video_format.h"
+#include "api/video_codecs/video_encoder.h"
+#include "common_video/h264/h264_bitstream_parser.h"
+#include "modules/video_coding/codecs/h264/include/h264.h"
+#include "modules/video_coding/include/video_codec_interface.h"
+
+// Forward declarations: ComPtr<T> members are only destroyed in the .cpp,
+// which includes the Windows SDK headers. Keeps <windows.h> out of every
+// translation unit that includes the encoder factory header.
+struct IMFTransform;
+struct IMFMediaEventGenerator;
+struct IMFDXGIDeviceManager;
+struct IMFAttributes;
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11Texture2D;
+struct IMFMediaBuffer;
+struct IMFSample;
+namespace Microsoft {
+namespace WRL {
+template <typename T>
+class ComPtr;
+}  // namespace WRL
+}  // namespace Microsoft
+
+namespace webrtc {
+
+class MediaFoundationH264Encoder : public VideoEncoder {
+ public:
+  MediaFoundationH264Encoder(const webrtc::Environment& env,
+                             const SdpVideoFormat& format);
+  ~MediaFoundationH264Encoder() override;
+
+  int32_t InitEncode(const VideoCodec* codec_settings,
+                     const Settings& settings) override;
+
+  int32_t RegisterEncodeCompleteCallback(
+      EncodedImageCallback* callback) override;
+
+  int32_t Release() override;
+
+  int32_t Encode(const VideoFrame& frame,
+                 const std::vector<VideoFrameType>* frame_types) override;
+
+  void SetRates(const RateControlParameters& rc_parameters) override;
+
+  EncoderInfo GetEncoderInfo() const override;
+
+ private:
+  struct LayerConfig {
+    int width = 0;
+    int height = 0;
+    bool sending = true;
+    bool key_frame_request = false;
+    float max_frame_rate = 0;
+    uint32_t target_bps = 0;
+    bool frame_dropping_on = false;
+
+    void SetStreamState(bool send_stream);
+  };
+
+  bool InitializeTransform(const VideoCodec& codec, std::string* error);
+  bool CreateInputBuffer(const VideoCodec& codec, std::string* error);
+  bool SubmitFrame(const webrtc::VideoFrame& frame,
+                   const webrtc::I420BufferInterface& buffer,
+                   bool keyframe,
+                   std::string* error);
+  bool SubmitMemoryFrame(const webrtc::I420BufferInterface& buffer,
+                         bool keyframe);
+  bool SubmitTextureFrame(const webrtc::I420BufferInterface& buffer,
+                          bool keyframe);
+  bool PumpAsyncForOutput();
+  bool WaitForNeedInput();
+  bool NextEvent(Microsoft::WRL::ComPtr<IMFMediaEvent>* event,
+                 uint32_t timeout_ms);
+  bool ProcessOutputs();
+  // 1: a frame was delivered, 0: the MFT needs more input, -1: error.
+  int ProcessOneOutput();
+  void DrainOutputs();
+  void DeliverOutput(const uint8_t* data,
+                     size_t size,
+                     uint32_t rtp_timestamp,
+                     bool keyframe);
+  void SetForceKeyFrame(bool keyframe);
+  std::vector<uint8_t> WithParameterSets(const uint8_t* data, size_t size);
+  void RememberParameterSets(const uint8_t* data, size_t size);
+
+  const webrtc::Environment& env_;
+  EncodedImageCallback* encoded_image_callback_ = nullptr;
+
+  Microsoft::WRL::ComPtr<IMFTransform> transform_;
+  Microsoft::WRL::ComPtr<IMFMediaEventGenerator> events_;
+  Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> device_manager_;
+  Microsoft::WRL::ComPtr<ID3D11Device> d3d_device_;
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d_context_;
+  // Input buffers are reused in a ring: an asynchronous MFT may still hold the
+  // previous frame's sample while the next one is submitted.
+  std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> d3d_textures_;
+  std::vector<Microsoft::WRL::ComPtr<IMFMediaBuffer>> memory_buffers_;
+  size_t next_input_ = 0;
+
+  bool async_ = false;
+  bool d3d_ = false;
+  bool hardware_ = false;
+  bool streaming_ = false;
+  bool input_ready_ = false;
+  bool com_initialized_ = false;
+  bool com_should_uninitialize_ = false;
+  uint32_t com_thread_ = 0;
+
+  std::string mft_name_;
+  VideoCodec codec_;
+  LayerConfig configuration_;
+  EncodedImage encoded_image_;
+  H264PacketizationMode packetization_mode_;
+  webrtc::H264BitstreamParser h264_bitstream_parser_;
+
+  std::vector<uint8_t> nv12_;
+  // The parameter sets from the last keyframe, to repeat before an IDR that
+  // the MFT did not prefix.
+  std::vector<uint8_t> parameter_sets_;
+  // One entry per submitted frame, so a delayed output keeps its timestamp.
+  std::deque<std::pair<uint32_t, bool>> pending_frames_;
+  size_t output_buffer_size_ = 0;
+};
+
+}  // namespace webrtc
+
+#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_

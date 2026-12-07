@@ -64,6 +64,10 @@
 #include "jetson/jetson_encoder_factory.h"
 #endif
 
+#if defined(WEBRTC_WIN)
+#include "mediafoundation/mediafoundation_encoder_factory.h"
+#endif
+
 namespace livekit_ffi {
 
 namespace {
@@ -217,6 +221,24 @@ void AddBackendFactory(
     VideoEncoderBackend backend,
     std::unique_ptr<webrtc::VideoEncoderFactory> factory) {
   factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
+}
+
+// Semaphore patch: the Windows H.264 encoder. Registered as the generic
+// "hardware" backend: Media Foundation wraps NVENC, AMF and Quick Sync the same
+// way, and Microsoft's software MFT is the fallback when no GPU encoder is
+// installed. Nothing is activated here; the factory only enumerates.
+void AddMediaFoundationFactory(
+    std::vector<VideoEncoderBackendFactory>& factories) {
+#if defined(WEBRTC_WIN)
+  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
+    AddBackendFactory(
+        factories,
+        VideoEncoderBackend::Hardware,
+        std::make_unique<webrtc::MediaFoundationVideoEncoderFactory>());
+  }
+#else
+  (void)factories;
+#endif
 }
 
 void AddJetsonFactory(
@@ -387,6 +409,14 @@ rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
   }
 #endif
 
+#if defined(WEBRTC_WIN)
+  // Media Foundation has no backend name of its own: it is "hardware" (and
+  // Microsoft's software MFT is what is left when no GPU one exists).
+  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
+    has_hardware_backend = true;
+  }
+#endif
+
   if (has_hardware_backend && !hardware_backend_listed) {
     backends.push_back(VideoEncoderBackend::Hardware);
   }
@@ -415,6 +445,7 @@ VideoEncoderFactory::InternalFactory::InternalFactory() {
 #endif
 
   AddJetsonFactory(factories_);
+  AddMediaFoundationFactory(factories_);
 
   const PreferredHwEncoderConfig preferred_hw_encoder =
       GetPreferredHwEncoderConfig();

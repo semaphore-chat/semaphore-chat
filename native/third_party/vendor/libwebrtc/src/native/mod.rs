@@ -37,6 +37,9 @@ pub mod vaapi;
 pub mod nvenc;
 // Semaphore patch: the decoder probe, for the NVDEC test.
 pub mod video_decoder_probe;
+// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
+#[cfg(target_os = "windows")]
+pub mod mediafoundation;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;

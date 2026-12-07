@@ -124,10 +124,16 @@ impl std::error::Error for LoadError {}
 ///   AMD kernel driver with its VA driver installed: [`livekit::webrtc::native::vaapi::likely`];
 ///   NVIDIA's driver and an encode-capable GPU:
 ///   [`livekit::webrtc::native::nvenc::likely`]).
-/// - Windows: none yet.
+/// - Windows: Media Foundation, which wraps the GPU's H.264 encoder (NVENC, AMF, Quick Sync) or
+///   falls back to Microsoft's software one. Existence is checked without activating anything;
+///   the probe a screen share's start runs ([`probe_hardware`]) confirms it works. N editions
+///   without the Media Feature Pack have no H.264 MFT, so the download is needed there.
 pub fn own_encoder() -> Option<String> {
     if cfg!(target_os = "macos") {
         return Some("VideoToolbox".into());
+    }
+    if let Some(encoder) = mediafoundation_encoder() {
+        return Some(encoder);
     }
     hardware_encoder()
 }
@@ -139,6 +145,26 @@ fn hardware_encoder() -> Option<String> {
 
 #[cfg(not(target_os = "linux"))]
 fn hardware_encoder() -> Option<String> {
+    None
+}
+
+/// Media Foundation's H.264 encoder on Windows, named for the status line.
+#[cfg(target_os = "windows")]
+fn mediafoundation_encoder() -> Option<String> {
+    use livekit::webrtc::native::mediafoundation;
+    if !mediafoundation::compiled_in() || !mediafoundation::available() {
+        return None;
+    }
+    let name = mediafoundation::encoder();
+    Some(if name.is_empty() {
+        "Media Foundation".to_owned()
+    } else {
+        format!("Media Foundation ({name})")
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn mediafoundation_encoder() -> Option<String> {
     None
 }
 
@@ -193,10 +219,11 @@ pub fn set_needed_listener(listener: impl Fn() + Send + Sync + 'static) {
     let _ = NEEDED_LISTENER.set(Box::new(listener));
 }
 
-/// Probes the hardware H.264 encoders that are probed only when needed (VA-API, NVENC), once
-/// per process. Blocking: it opens VA displays and initialises CUDA, so it runs off the async
-/// threads, when a screen share starts. Render nodes driven by `nvidia-drm` are skipped before
-/// anything initialises them. Free once done, and where nothing is compiled in.
+/// Probes the hardware H.264 encoders that are probed only when needed (VA-API and NVENC on
+/// Linux, Media Foundation on Windows), once per process. Blocking: it opens VA displays,
+/// initialises CUDA, or activates an encoder MFT and creates a D3D11 device, so it runs off the
+/// async threads, when a screen share starts. On Linux, render nodes driven by `nvidia-drm` are
+/// skipped before anything initialises them. Free once done, and where nothing is compiled in.
 pub fn probe_hardware() {
     #[cfg(target_os = "linux")]
     {
@@ -237,6 +264,37 @@ pub fn probe_hardware() {
             listener();
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        use livekit::webrtc::native::mediafoundation;
+        if !mediafoundation::compiled_in() || !mediafoundation::probe_pending() {
+            return;
+        }
+        let needed_before = needed();
+        let probe = mediafoundation::probe();
+        if probe.available {
+            log::info!(
+                "Media Foundation encodes H.264 with {} ({})",
+                probe.encoder,
+                if probe.hardware {
+                    "hardware"
+                } else {
+                    "software"
+                }
+            );
+        } else {
+            log::info!(
+                "Media Foundation: no H.264 encoder\n{}",
+                probe.report.trim_end()
+            );
+        }
+        if !needed_before
+            && needed()
+            && let Some(listener) = NEEDED_LISTENER.get()
+        {
+            listener();
+        }
+    }
 }
 
 /// Whether [`probe_hardware`] has anything left to do: it blocks only then.
@@ -247,7 +305,12 @@ pub fn hardware_probe_pending() -> bool {
         (vaapi::compiled_in() && !vaapi::state().probed)
             || (nvenc::compiled_in() && !nvenc::state().probed)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        use livekit::webrtc::native::mediafoundation;
+        mediafoundation::compiled_in() && mediafoundation::probe_pending()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         false
     }

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **The native desktop and Android apps ask for a server address as a scheme and a host.** The `https://` / `http://` dropdown sits beside the host field, a pasted full URL fills both, and the app says inline what is wrong with an address before it connects. Choosing `http://` shows that messages and passwords can be read on the network; the saved address is the canonical origin.
+### Added
+
+- **The Windows desktop app shares its screen through the GPU's H.264 encoder, or Windows' own, so it no longer downloads Cisco's OpenH264.** Media Foundation's H.264 encoder is used: NVIDIA NVENC, AMD AMF or Intel Quick Sync when the GPU has one, and Microsoft's software encoder otherwise. A hardware encoder keeps high-resolution shares smooth instead of dropping frames, and the share is still H.264 (Constrained Baseline, keyframes only when requested) so replay can copy it without re-encoding. Cisco's library is now only fetched on Windows N editions without the Media Feature Pack, where Windows has no H.264 encoder at all.
 
 ## [0.13.2] - 2026-12-07
 

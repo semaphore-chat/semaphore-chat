@@ -1,20 +1,22 @@
-diff -r a/build.rs b/build.rs
---- a/build.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/build.rs	2026-12-07 14:42:48.974971198 -0800
-@@ -56,11 +56,24 @@
+diff -ruN a/build.rs b/build.rs
+--- a/build.rs
++++ b/build.rs
+@@ -56,14 +56,34 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
          "src/packet_trailer.rs",
 +        // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
 +        "src/openh264.rs",
 +        "src/video_encoder_probe.rs",
-+        "src/video_decoder_probe.rs",
 +        // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
 +        "src/vaapi.rs",
-+        // Semaphore patch: the NVENC encoder, probed only when asked (src/nvenc).
-+        "src/nvenc.rs",
      ];
  
++    // Semaphore patch: the Media Foundation H.264 encoder (Windows only).
++    if target_os == "windows" {
++        rust_files.push("src/mediafoundation.rs");
++    }
++
      if is_desktop {
          rust_files.push("src/desktop_capturer.rs");
      }
@@ -26,7 +28,15 @@ diff -r a/build.rs b/build.rs
  
      let mut builder = cxx_build::bridges(rust_files);
  
-@@ -99,11 +112,22 @@
++    // Semaphore patch: the Media Foundation H.264 encoder's Rust binding.
++    if target_os == "windows" {
++        builder.file("src/mediafoundation.cpp");
++    }
++
+     builder.files(&[
+         "src/peer_connection.cpp",
+         "src/peer_connection_factory.cpp",
+@@ -99,11 +119,20 @@
          "src/av1_bitstream.cpp",
          "src/packet_trailer.cpp",
          "src/packet_trailer_av1.cpp",
@@ -35,9 +45,7 @@ diff -r a/build.rs b/build.rs
 +        "src/openh264/openh264_library.cpp",
 +        "src/openh264/openh264_encoder.cpp",
 +        "src/video_encoder_probe.cpp",
-+        "src/video_decoder_probe.cpp",
 +        "src/vaapi.cpp",
-+        "src/nvenc.cpp",
      ]);
  
      if is_desktop {
@@ -49,16 +57,32 @@ diff -r a/build.rs b/build.rs
  
      let webrtc_dir = webrtc_sys_build::webrtc_dir();
      let webrtc_include = webrtc_dir.join("include");
-@@ -151,6 +175,8 @@
+@@ -151,6 +180,13 @@
              println!("cargo:rustc-link-lib=dylib=dxgi");
              println!("cargo:rustc-link-lib=dylib=dwmapi");
              println!("cargo:rustc-link-lib=dylib=shcore");
 +            // DirectShow's device names come as VARIANTs (camera_capturer).
 +            println!("cargo:rustc-link-lib=dylib=oleaut32");
++            // Media Foundation's H.264 encoder (src/mediafoundation): the
++            // platform, its GUIDs (media types, CODECAPI) and the codec DLLs.
++            println!("cargo:rustc-link-lib=dylib=mfplat");
++            println!("cargo:rustc-link-lib=dylib=mfuuid");
++            println!("cargo:rustc-link-lib=dylib=mf");
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
-@@ -200,28 +226,35 @@
+@@ -165,6 +201,10 @@
+                 //.file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
+                 //.file("src/vaapi/vaapi_encoder_factory.cpp")
+                 //.file("src/vaapi/h264_encoder_impl.cpp")
++                // Semaphore patch: the Media Foundation H.264 encoder.
++                .file("src/mediafoundation/mediafoundation_common.cpp")
++                .file("src/mediafoundation/mediafoundation_encoder_factory.cpp")
++                .file("src/mediafoundation/mediafoundation_h264_encoder.cpp")
+                 .flag("/std:c++20")
+                 //.flag("/wd4819")
+                 //.flag("/wd4068")
+@@ -200,28 +240,35 @@
              let x86 = target_arch == "x86_64" || target_arch == "i686";
              let arm = target_arch == "aarch64" || target_arch.contains("arm");
  
@@ -113,15 +137,7 @@ diff -r a/build.rs b/build.rs
              if arm {
                  println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                  let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
-@@ -300,6 +333,7 @@
-                         .file("src/nvidia/h265_decoder_impl.cpp")
-                         .file("src/nvidia/nvidia_decoder_factory.cpp")
-                         .file("src/nvidia/nvidia_encoder_factory.cpp")
-+                        .file("src/nvidia/nvenc_probe.cpp")
-                         .file("src/nvidia/cuda_context.cpp")
-                         .flag("-Wno-deprecated-declarations")
-                         .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
-@@ -408,6 +442,11 @@
+@@ -408,6 +455,11 @@
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
  
@@ -133,9 +149,9 @@ diff -r a/build.rs b/build.rs
      for entry in glob::glob("./include/**/*.h").unwrap() {
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
-diff -r a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
---- a/include/livekit/camera_capturer.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/camera_capturer.h	2026-12-07 14:14:51.929276645 -0800
+diff -ruN a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
+--- a/include/livekit/camera_capturer.h
++++ b/include/livekit/camera_capturer.h
 @@ -0,0 +1,78 @@
 +/*
 + * Semaphore patch: libwebrtc's VideoCaptureModule (cameras) for Rust. PipeWire or V4L2 on
@@ -215,9 +231,9 @@ diff -r a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
 +    CameraCapturerOptions options);
 +
 +}  // namespace livekit_ffi
-diff -r a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/desktop_capturer.h	2026-12-07 14:14:51.929276645 -0800
+diff -ruN a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
+--- a/include/livekit/desktop_capturer.h
++++ b/include/livekit/desktop_capturer.h
 @@ -43,6 +43,9 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
@@ -228,30 +244,49 @@ diff -r a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.
  
   private:
    std::unique_ptr<webrtc::DesktopCapturer> capturer;
-diff -r a/include/livekit/nvenc.h b/include/livekit/nvenc.h
---- a/include/livekit/nvenc.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/nvenc.h	2026-12-07 14:18:36.918334752 -0800
-@@ -0,0 +1,17 @@
-+// Semaphore patch: the NVENC H.264 encoder, probed only when asked. See src/nvenc.rs.
+diff -ruN a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
+--- a/include/livekit/mediafoundation.h
++++ b/include/livekit/mediafoundation.h
+@@ -0,0 +1,36 @@
++// Semaphore patch: the Media Foundation H.264 encoder (Windows only). See
++// src/mediafoundation.rs.
 +
 +#pragma once
++
++#include <cstdint>
 +
 +#include "rust/cxx.h"
 +
 +namespace livekit_ffi {
-+struct NvencProbe;
-+struct NvencGuess;
++struct MediaFoundationProbe;
 +
-+bool nvenc_compiled_in();
-+NvencProbe nvenc_probe();
-+NvencProbe nvenc_probe_state();
-+NvencGuess nvenc_likely();
-+NvencGuess nvenc_likely_in(rust::Str proc_version,
-+                           rust::Slice<const rust::String> library_dirs);
++/// Whether this build has the encoder at all (Windows builds do).
++bool mediafoundation_compiled_in();
++
++/// Whether an H.264 encoder MFT is usable: what enumeration says before the
++/// share-start probe, what the probe found after it. No MFT is activated.
++bool mediafoundation_available();
++
++/// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
++rust::String mediafoundation_encoder();
++
++/// Activates and configures the best H.264 encoder MFT once per process.
++/// Blocking: a hardware MFT gets a D3D11 device.
++MediaFoundationProbe mediafoundation_probe();
++
++/// What `mediafoundation_probe` found, without probing.
++MediaFoundationProbe mediafoundation_probe_state();
++
++/// Whether `mediafoundation_probe` has anything left to do.
++bool mediafoundation_probe_pending();
++
++/// MFT activation attempts so far; tests check that factory creation makes
++/// none.
++uint64_t mediafoundation_activation_count();
 +}  // namespace livekit_ffi
-diff -r a/include/livekit/openh264.h b/include/livekit/openh264.h
---- a/include/livekit/openh264.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/openh264.h	2026-12-07 14:14:51.930276645 -0800
+diff -ruN a/include/livekit/openh264.h b/include/livekit/openh264.h
+--- a/include/livekit/openh264.h
++++ b/include/livekit/openh264.h
 @@ -0,0 +1,17 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. See
 +// src/openh264/openh264_library.h.
@@ -270,9 +305,9 @@ diff -r a/include/livekit/openh264.h b/include/livekit/openh264.h
 +rust::String openh264_version();
 +
 +}  // namespace livekit_ffi
-diff -r a/include/livekit/vaapi.h b/include/livekit/vaapi.h
---- a/include/livekit/vaapi.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/vaapi.h	2026-12-07 14:14:51.933276645 -0800
+diff -ruN a/include/livekit/vaapi.h b/include/livekit/vaapi.h
+--- a/include/livekit/vaapi.h
++++ b/include/livekit/vaapi.h
 @@ -0,0 +1,19 @@
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
 +// src/vaapi.rs.
@@ -293,53 +328,9 @@ diff -r a/include/livekit/vaapi.h b/include/livekit/vaapi.h
 +                           rust::Slice<const rust::String> driver_dirs,
 +                           rust::Str driver_name);
 +}  // namespace livekit_ffi
-diff -r a/include/livekit/video_decoder_factory.h b/include/livekit/video_decoder_factory.h
---- a/include/livekit/video_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/video_decoder_factory.h	2026-12-07 14:42:47.063419784 -0800
-@@ -20,6 +20,12 @@
- #include "api/video_codecs/video_decoder_factory.h"
- #include "absl/strings/match.h"
- 
-+#if defined(USE_NVIDIA_VIDEO_CODEC)
-+namespace webrtc {
-+class NvidiaVideoDecoderFactory;
-+}
-+#endif
-+
- namespace livekit_ffi {
- class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
-  public:
-@@ -36,5 +42,9 @@
-  private:
-   std::vector<std::unique_ptr<webrtc::VideoDecoderFactory>> factories_;
-   const bool internal_h264_decoder_works_;
-+#if defined(USE_NVIDIA_VIDEO_CODEC)
-+  // Not owned; the entry in factories_.
-+  webrtc::NvidiaVideoDecoderFactory* nvidia_factory_ = nullptr;
-+#endif
- };
- }  // namespace livekit_ffi
-diff -r a/include/livekit/video_decoder_probe.h b/include/livekit/video_decoder_probe.h
---- a/include/livekit/video_decoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_decoder_probe.h	2026-12-07 14:42:51.186420136 -0800
-@@ -0,0 +1,14 @@
-+// Semaphore patch: decodes frames through the decoder factory the peer
-+// connections use (NVDEC and its software fallback), and returns every decoded
-+// frame. For tests and diagnostics; see src/video_decoder_probe.rs.
-+
-+#pragma once
-+
-+#include "rust/cxx.h"
-+
-+namespace livekit_ffi {
-+struct DecoderProbeConfig;
-+struct DecoderProbeResult;
-+
-+DecoderProbeResult decode_probe(const DecoderProbeConfig& config);
-+}  // namespace livekit_ffi
-diff -r a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
---- a/include/livekit/video_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/video_encoder_factory.h	2026-12-07 14:14:51.933276645 -0800
+diff -ruN a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
+--- a/include/livekit/video_encoder_factory.h
++++ b/include/livekit/video_encoder_factory.h
 @@ -51,6 +51,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
@@ -358,9 +349,9 @@ diff -r a/include/livekit/video_encoder_factory.h b/include/livekit/video_encode
 +  std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
  };
  }  // namespace livekit_ffi
-diff -r a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
---- a/include/livekit/video_encoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_encoder_probe.h	2026-12-07 14:14:51.933276645 -0800
+diff -ruN a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
+--- a/include/livekit/video_encoder_probe.h
++++ b/include/livekit/video_encoder_probe.h
 @@ -0,0 +1,15 @@
 +// Semaphore patch: encodes synthetic frames through the encoder factory the
 +// peer connections use (backend selection, SimulcastEncoderAdapter and all),
@@ -377,9 +368,9 @@ diff -r a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_
 +
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
 +}  // namespace livekit_ffi
-diff -r a/src/camera_capturer.cpp b/src/camera_capturer.cpp
---- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.cpp	2026-12-07 14:14:51.947276647 -0800
+diff -ruN a/src/camera_capturer.cpp b/src/camera_capturer.cpp
+--- a/src/camera_capturer.cpp
++++ b/src/camera_capturer.cpp
 @@ -0,0 +1,173 @@
 +/*
 + * Semaphore patch: see include/livekit/camera_capturer.h.
@@ -554,9 +545,9 @@ diff -r a/src/camera_capturer.cpp b/src/camera_capturer.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/camera_capturer.rs b/src/camera_capturer.rs
---- a/src/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.rs	2026-12-07 14:14:51.947276647 -0800
+diff -ruN a/src/camera_capturer.rs b/src/camera_capturer.rs
+--- a/src/camera_capturer.rs
++++ b/src/camera_capturer.rs
 @@ -0,0 +1,57 @@
 +// Semaphore patch: libwebrtc's VideoCaptureModule (cameras). See include/livekit/camera_capturer.h.
 +// Licensed under the Apache License, Version 2.0, like the rest of this crate.
@@ -615,9 +606,9 @@ diff -r a/src/camera_capturer.rs b/src/camera_capturer.rs
 +}
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
-diff -r a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.cpp	2026-12-07 14:14:51.964276648 -0800
+diff -ruN a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
+--- a/src/desktop_capturer.cpp
++++ b/src/desktop_capturer.cpp
 @@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
@@ -642,9 +633,9 @@ diff -r a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
  #endif /* WEBRTC_USE_PIPEWIRE */
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
-diff -r a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.rs	2026-12-07 14:14:51.964276648 -0800
+diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
+--- a/src/desktop_capturer.rs
++++ b/src/desktop_capturer.rs
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -669,9 +660,9 @@ diff -r a/src/desktop_capturer.rs b/src/desktop_capturer.rs
          fn start(self: Pin<&mut DesktopCapturer>, callback: Box<DesktopCapturerCallbackWrapper>);
  
          fn width(self: &DesktopFrame) -> i32;
-diff -r a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/lib.rs	2026-12-07 14:42:48.975421517 -0800
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -681,1539 +672,1989 @@ diff -r a/src/lib.rs b/src/lib.rs
  pub mod candidate;
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-@@ -28,6 +30,11 @@
+@@ -28,6 +30,12 @@
  pub mod jsep;
  pub mod media_stream;
  pub mod media_stream_track;
 +// Semaphore patch: Cisco's OpenH264 at runtime.
 +pub mod openh264;
++// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
++#[cfg(target_os = "windows")]
++pub mod mediafoundation;
 +pub mod vaapi;
-+// Semaphore patch: the NVENC encoder, probed only when asked.
-+pub mod nvenc;
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -38,6 +45,8 @@
+@@ -38,6 +46,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod video_frame;
 +pub mod video_encoder_probe;
-+pub mod video_decoder_probe;
  pub mod video_frame_buffer;
  pub mod video_track;
  pub mod webrtc;
-diff -r a/src/nvenc.cpp b/src/nvenc.cpp
---- a/src/nvenc.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.cpp	2026-12-07 14:18:38.951705390 -0800
-@@ -0,0 +1,98 @@
-+// Semaphore patch: the cxx side of src/nvenc.rs.
+diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
+--- a/src/mediafoundation/mediafoundation_common.cpp
++++ b/src/mediafoundation/mediafoundation_common.cpp
+@@ -0,0 +1,603 @@
++// Semaphore patch: see mediafoundation_common.h.
 +
-+#include "livekit/nvenc.h"
++#include "mediafoundation_common.h"
 +
-+#include <string>
++#include <algorithm>
++#include <atomic>
++#include <cstdio>
++#include <cwchar>
++#include <initializer_list>
++#include <mutex>
++#include <utility>
 +#include <vector>
 +
-+#include "webrtc-sys/src/nvenc.rs.h"
-+
-+#if defined(USE_NVIDIA_VIDEO_CODEC)
-+#include "nvidia/nvenc_probe.h"
-+#endif
++#include "rtc_base/logging.h"
 +
 +namespace livekit_ffi {
++namespace mediafoundation {
 +
-+#if defined(USE_NVIDIA_VIDEO_CODEC)
 +namespace {
-+NvencProbe ToRust(const NvencProbeResult& result) {
-+  NvencProbe probe;
-+  probe.probed = result.state != NvencState::kNotProbed;
-+  probe.available = result.state == NvencState::kAvailable;
-+  probe.av1_supported = result.av1_supported;
-+  probe.device = rust::String(result.device);
-+  probe.report = rust::String(result.report);
-+  return probe;
-+}
-+}  // namespace
 +
-+bool nvenc_compiled_in() {
-+  return true;
-+}
-+
-+NvencProbe nvenc_probe() {
-+  return ToRust(ProbeNvenc());
-+}
-+
-+NvencProbe nvenc_probe_state() {
-+  return ToRust(NvencProbeState());
-+}
-+
-+NvencGuess nvenc_likely() {
-+  std::string reason;
-+  NvencGuess guess;
-+  guess.likely = NvencLikely(&reason);
-+  guess.reason = rust::String(reason);
-+  return guess;
-+}
-+
-+NvencGuess nvenc_likely_in(
-+    rust::Str proc_version,
-+    rust::Slice<const rust::String> library_dirs) {
-+  std::vector<std::string> dirs;
-+  for (const rust::String& dir : library_dirs) {
-+    dirs.push_back(std::string(dir));
++/// Initializes COM for the calling thread when it isn't yet. A thread already
++/// in another apartment (RPC_E_CHANGED_MODE) keeps it: Media Foundation calls
++/// still work there, and we must not uninitialize someone else's apartment.
++class ScopedCom {
++ public:
++  ScopedCom() : result_(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
++  ~ScopedCom() {
++    if (SUCCEEDED(result_)) {
++      CoUninitialize();
++    }
 +  }
-+  std::string reason;
-+  NvencGuess guess;
-+  guess.likely =
-+      NvencLikelyIn(std::string(proc_version), dirs, &reason);
-+  guess.reason = rust::String(reason);
-+  return guess;
-+}
-+#else
-+namespace {
-+NvencProbe NotCompiledIn() {
-+  NvencProbe probe;
-+  probe.probed = true;
-+  probe.available = false;
-+  probe.report = rust::String("this build has no NVENC encoder");
-+  return probe;
-+}
-+}  // namespace
++  ScopedCom(const ScopedCom&) = delete;
++  ScopedCom& operator=(const ScopedCom&) = delete;
 +
-+bool nvenc_compiled_in() {
++  bool ok() const {
++    return SUCCEEDED(result_) || result_ == RPC_E_CHANGED_MODE;
++  }
++  HRESULT result() const { return result_; }
++
++ private:
++  HRESULT result_;
++};
++
++struct MfShutdown {
++  ~MfShutdown() { MFShutdown(); }
++};
++
++std::string Narrow(const wchar_t* wide) {
++  if (wide == nullptr) {
++    return {};
++  }
++  const int length = static_cast<int>(wcslen(wide));
++  if (length <= 0) {
++    return {};
++  }
++  const int size = WideCharToMultiByte(CP_UTF8, 0, wide, length, nullptr, 0,
++                                       nullptr, nullptr);
++  if (size <= 0) {
++    return {};
++  }
++  std::string narrow(static_cast<size_t>(size), '\0');
++  WideCharToMultiByte(CP_UTF8, 0, wide, length, narrow.data(), size, nullptr,
++                      nullptr);
++  return narrow;
++}
++
++std::string HresultText(HRESULT hr) {
++  char buffer[24];
++  std::snprintf(buffer, sizeof(buffer), "0x%08lx",
++                static_cast<unsigned long>(hr));
++  return buffer;
++}
++
++std::string FriendlyName(IMFActivate* activate) {
++  wchar_t* name = nullptr;
++  UINT32 length = 0;
++  std::string friendly;
++  if (SUCCEEDED(activate->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &name,
++                                             &length))) {
++    friendly = Narrow(name);
++    CoTaskMemFree(name);
++  }
++  if (friendly.empty()) {
++    friendly = "H.264 encoder MFT";
++  }
++  return friendly;
++}
++
++bool IsHardwareActivate(IMFActivate* activate) {
++  MF_ATTRIBUTE_TYPE type;
++  if (SUCCEEDED(
++          activate->GetItemType(MFT_ENUM_HARDWARE_URL_Attribute, &type))) {
++    return true;
++  }
++  if (SUCCEEDED(activate->GetItemType(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
++                                      &type))) {
++    return true;
++  }
 +  return false;
 +}
 +
-+NvencProbe nvenc_probe() {
-+  return NotCompiledIn();
++bool IsMicrosoftSoftwareEncoder(IMFActivate* activate) {
++  GUID clsid = {};
++  if (FAILED(activate->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid))) {
++    return false;
++  }
++  return IsEqualGUID(clsid, CLSID_CMSH264EncoderMFT) != FALSE;
 +}
 +
-+NvencProbe nvenc_probe_state() {
-+  return NotCompiledIn();
++/// Every H.264 encoder MFT of one kind. Hardware MFTs are filtered out of the
++/// software list and software MFTs out of the hardware list: MFTEnumEx's
++/// HARDWARE flag adds hardware MFTs to the software ones rather than replacing
++/// them.
++std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(bool hardware) {
++  std::vector<Microsoft::WRL::ComPtr<IMFActivate>> result;
++  ScopedCom com;
++  if (!com.ok() || !EnsureStarted()) {
++    RTC_LOG(LS_WARNING) << "Media Foundation: CoInitializeEx/MFStartup failed: "
++                        << HresultText(com.result());
++    return result;
++  }
++
++  MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, MFVideoFormat_NV12};
++  MFT_REGISTER_TYPE_INFO output = {MFMediaType_Video, MFVideoFormat_H264};
++  UINT32 flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT;
++  if (hardware) {
++    flags |= MFT_ENUM_FLAG_HARDWARE;
++  }
++
++  IMFActivate** activates = nullptr;
++  UINT32 count = 0;
++  const HRESULT hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &input,
++                               &output, &activates, &count);
++  if (FAILED(hr)) {
++    RTC_LOG(LS_WARNING) << "Media Foundation: MFTEnumEx failed: "
++                        << HresultText(hr);
++    return result;
++  }
++
++  for (UINT32 i = 0; i < count; ++i) {
++    Microsoft::WRL::ComPtr<IMFActivate> activate;
++    activate.Attach(activates[i]);
++    if (activate && IsHardwareActivate(activate.Get()) == hardware) {
++      result.push_back(std::move(activate));
++    }
++  }
++  CoTaskMemFree(activates);
++  return result;
 +}
 +
-+NvencGuess nvenc_likely() {
-+  NvencGuess guess;
-+  guess.likely = false;
-+  guess.reason = rust::String("this build has no NVENC encoder");
-+  return guess;
++EnumeratedChoice EnumerateChoice() {
++  ScopedCom com;
++  EnumeratedChoice choice;
++  const auto hardware = Enumerate(true);
++  if (!hardware.empty()) {
++    choice.available = true;
++    choice.hardware = true;
++    choice.name = FriendlyName(hardware.front().Get());
++    return choice;
++  }
++
++  auto software = Enumerate(false);
++  if (software.empty()) {
++    return choice;
++  }
++  // Prefer Microsoft's own encoder: the other software MFTs are installed by
++  // applications and may be trial versions or worse.
++  auto chosen = std::find_if(software.begin(), software.end(),
++                             [](const Microsoft::WRL::ComPtr<IMFActivate>& a) {
++                               return IsMicrosoftSoftwareEncoder(a.Get());
++                             });
++  if (chosen == software.end()) {
++    chosen = software.begin();
++  }
++  choice.available = true;
++  choice.hardware = false;
++  choice.name = FriendlyName(chosen->Get());
++  return choice;
 +}
 +
-+NvencGuess nvenc_likely_in(rust::Str, rust::Slice<const rust::String>) {
-+  return nvenc_likely();
++const EnumeratedChoice& EnumeratedCached() {
++  static const EnumeratedChoice choice = EnumerateChoice();
++  return choice;
 +}
++
++std::mutex g_probe_mutex;
++ProbeResult g_probe;
++
++std::atomic<uint64_t> g_activations{0};
++
++HRESULT SetCodecValue(ICodecAPI* api, const GUID* property, VARIANT value) {
++  if (api == nullptr) {
++    return E_NOINTERFACE;
++  }
++  return api->SetValue(property, &value);
++}
++
++VARIANT UInt32Value(uint32_t value) {
++  VARIANT variant;
++  VariantInit(&variant);
++  variant.vt = VT_UI4;
++  variant.ulVal = value;
++  return variant;
++}
++
++VARIANT BoolValue(bool value) {
++  VARIANT variant;
++  VariantInit(&variant);
++  variant.vt = VT_BOOL;
++  variant.boolVal = value ? VARIANT_TRUE : VARIANT_FALSE;
++  return variant;
++}
++
++/// The frame rate property packs the numerator in the high 32 bits and the
++/// denominator in the low 32 bits.
++VARIANT RatioValue(uint32_t numerator, uint32_t denominator) {
++  VARIANT variant;
++  VariantInit(&variant);
++  variant.vt = VT_UI8;
++  variant.uhVal.QuadPart =
++      (static_cast<ULONGLONG>(numerator) << 32) | denominator;
++  return variant;
++}
++
++HRESULT SetH264OutputType(IMFTransform* transform,
++                          uint32_t width,
++                          uint32_t height,
++                          uint32_t fps,
++                          uint32_t bitrate_bps,
++                          std::string* error) {
++  const UINT32 profiles[] = {eAVEncH264VProfile_ConstrainedBase,
++                             eAVEncH264VProfile_Base};
++  HRESULT last = E_FAIL;
++  for (UINT32 profile : profiles) {
++    Microsoft::WRL::ComPtr<IMFMediaType> type;
++    HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
++    if (FAILED(hr)) {
++      *error = "MFCreateMediaType failed: " + HresultText(hr);
++      return hr;
++    }
++    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
++    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
++    type->SetUINT32(MF_MT_AVG_BITRATE, bitrate_bps);
++    type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
++    type->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
++    MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, width, height);
++    MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps, 1);
++    MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
++    hr = transform->SetOutputType(0, type.Get(), 0);
++    if (SUCCEEDED(hr)) {
++      return S_OK;
++    }
++    last = hr;
++  }
++  *error = "SetOutputType(H264) failed: " + HresultText(last);
++  return last;
++}
++
++HRESULT SetNv12InputType(IMFTransform* transform,
++                         uint32_t width,
++                         uint32_t height,
++                         uint32_t fps,
++                         bool d3d,
++                         std::string* error) {
++  Microsoft::WRL::ComPtr<IMFMediaType> type;
++  HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
++  if (FAILED(hr)) {
++    *error = "MFCreateMediaType failed: " + HresultText(hr);
++    return hr;
++  }
++  type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
++  type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
++  type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
++  type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
++  MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, width, height);
++  MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps, 1);
++  MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
++  if (d3d) {
++    // The MFT renders into the texture we hand it; this is what Chromium and
++    // the Media Foundation samples ask for.
++    type->SetUINT32(MF_SA_D3D11_BINDFLAGS,
++                    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
++  }
++  hr = transform->SetInputType(0, type.Get(), 0);
++  if (FAILED(hr)) {
++    *error = "SetInputType(NV12) failed: " + HresultText(hr);
++    return hr;
++  }
++  return S_OK;
++}
++
++HRESULT ConfigureCodecApi(IMFTransform* transform,
++                          uint32_t bitrate_bps,
++                          uint32_t fps) {
++  Microsoft::WRL::ComPtr<ICodecAPI> api;
++  HRESULT hr = transform->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()));
++  if (FAILED(hr) || !api) {
++    return hr;
++  }
++  // Low latency, no B frames and no periodic IDR: a keyframe only when asked.
++  SetCodecValue(api.Get(), &CODECAPI_AVLowLatencyMode, BoolValue(true));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonRealTime, BoolValue(true));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVDefaultBPictureCount,
++                UInt32Value(0));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVGOPSize, UInt32Value(0));
++  // No keyframe from a scene change either; a share's only IDRs are the ones
++  // WebRTC asks for.
++  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVSceneDetection,
++                UInt32Value(eAVEncMPVSceneDetection_None));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncH264CABACEnable, BoolValue(false));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonRateControlMode,
++                UInt32Value(eAVEncCommonRateControlMode_CBR));
++  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonMeanBitRate,
++                UInt32Value(bitrate_bps));
++  // A frame-rate change follows the encoder's SetRates, not a new media type.
++  SetCodecValue(api.Get(), &CODECAPI_AVEncVideoOutputFrameRate,
++                RatioValue(fps, 1));
++  return S_OK;
++}
++
++HRESULT Activate(IMFActivate* activate,
++                 Microsoft::WRL::ComPtr<IMFTransform>* transform) {
++  transform->Reset();
++  g_activations.fetch_add(1, std::memory_order_relaxed);
++  return activate->ActivateObject(
++      __uuidof(IMFTransform),
++      reinterpret_cast<void**>(transform->GetAddressOf()));
++}
++
++}  // namespace
++
++bool EnsureStarted() {
++  static std::once_flag once;
++  static HRESULT result = E_FAIL;
++  std::call_once(once, [] {
++    result = MFStartup(MF_VERSION, MFSTARTUP_FULL);
++    if (SUCCEEDED(result)) {
++      // MFStartup is reference counted; release it at process exit so the
++      // platform threads go with the process.
++      static MfShutdown shutdown;
++      (void)shutdown;
++    }
++  });
++  return SUCCEEDED(result);
++}
++
++EnumeratedChoice Enumerated() {
++  return EnumeratedCached();
++}
++
++bool Available() {
++  {
++    std::lock_guard<std::mutex> lock(g_probe_mutex);
++    if (g_probe.probed) {
++      return g_probe.available;
++    }
++  }
++  return EnumeratedCached().available;
++}
++
++std::string EncoderName() {
++  {
++    std::lock_guard<std::mutex> lock(g_probe_mutex);
++    if (g_probe.probed) {
++      return g_probe.encoder;
++    }
++  }
++  return EnumeratedCached().name;
++}
++
++uint64_t ActivationCount() {
++  return g_activations.load(std::memory_order_relaxed);
++}
++
++bool ActivateEncoder(bool hardware,
++                     Microsoft::WRL::ComPtr<IMFTransform>* transform,
++                     std::string* name,
++                     std::string* error) {
++  ScopedCom com;
++  if (!com.ok()) {
++    *error = "CoInitializeEx failed: " + HresultText(com.result());
++    return false;
++  }
++  if (!EnsureStarted()) {
++    *error = "MFStartup failed";
++    return false;
++  }
++
++  auto activates = Enumerate(hardware);
++  if (activates.empty()) {
++    *error = hardware ? "no hardware H.264 encoder MFT"
++                      : "no software H.264 encoder MFT";
++    return false;
++  }
++
++  // Prefer Microsoft's software encoder when this is the software list.
++  if (!hardware) {
++    auto chosen =
++        std::find_if(activates.begin(), activates.end(),
++                     [](const Microsoft::WRL::ComPtr<IMFActivate>& a) {
++                       return IsMicrosoftSoftwareEncoder(a.Get());
++                     });
++    if (chosen != activates.end() && chosen != activates.begin()) {
++      std::iter_swap(activates.begin(), chosen);
++    }
++  }
++
++  HRESULT last = E_FAIL;
++  for (const auto& activate : activates) {
++    const HRESULT hr = Activate(activate.Get(), transform);
++    if (SUCCEEDED(hr) && *transform) {
++      *name = FriendlyName(activate.Get());
++      return true;
++    }
++    last = hr;
++  }
++  *error = std::string("ActivateObject failed: ") + HresultText(last);
++  return false;
++}
++
++bool IsAsyncAndUnlock(IMFTransform* transform, bool* async) {
++  *async = false;
++  Microsoft::WRL::ComPtr<IMFAttributes> attributes;
++  HRESULT hr = transform->GetAttributes(attributes.GetAddressOf());
++  if (FAILED(hr) || !attributes) {
++    return false;
++  }
++  UINT32 is_async = 0;
++  if (FAILED(attributes->GetUINT32(MF_TRANSFORM_ASYNC, &is_async)) ||
++      is_async == 0) {
++    return true;
++  }
++  // An asynchronous MFT refuses SetInputType/SetOutputType until unlocked.
++  hr = attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
++  if (FAILED(hr)) {
++    return false;
++  }
++  *async = true;
++  return true;
++}
++
++bool CreateD3dDevice(Microsoft::WRL::ComPtr<ID3D11Device>* device,
++                     Microsoft::WRL::ComPtr<ID3D11DeviceContext>* context,
++                     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager>* manager,
++                     std::string* error) {
++  // A hardware encoder MFT runs on textures; Media Foundation expects a D3D11
++  // device manager made from a device created for video.
++  UINT flags =
++      D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
++  const D3D_FEATURE_LEVEL levels[] = {
++      D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
++  HRESULT hr = D3D11CreateDevice(
++      nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
++      ARRAYSIZE(levels), D3D11_SDK_VERSION, device->ReleaseAndGetAddressOf(),
++      nullptr, context->ReleaseAndGetAddressOf());
++  if (FAILED(hr)) {
++    // Windows 7 rejects D3D_FEATURE_LEVEL_11_1 with E_INVALIDARG.
++    const D3D_FEATURE_LEVEL fallback[] = {D3D_FEATURE_LEVEL_11_0,
++                                          D3D_FEATURE_LEVEL_10_1};
++    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
++                           fallback, ARRAYSIZE(fallback), D3D11_SDK_VERSION,
++                           device->ReleaseAndGetAddressOf(), nullptr,
++                           context->ReleaseAndGetAddressOf());
++  }
++  if (FAILED(hr) || !*device || !*context) {
++    *error = "D3D11CreateDevice failed: " + HresultText(hr);
++    return false;
++  }
++
++  UINT reset_token = 0;
++  hr = MFCreateDXGIDeviceManager(&reset_token,
++                                 manager->ReleaseAndGetAddressOf());
++  if (FAILED(hr) || !*manager) {
++    *error = "MFCreateDXGIDeviceManager failed: " + HresultText(hr);
++    return false;
++  }
++  hr = (*manager)->ResetDevice(device->Get(), reset_token);
++  if (FAILED(hr)) {
++    *error = "IMFDXGIDeviceManager::ResetDevice failed: " + HresultText(hr);
++    return false;
++  }
++  return true;
++}
++
++bool ConfigureEncoder(IMFTransform* transform,
++                      uint32_t width,
++                      uint32_t height,
++                      uint32_t fps,
++                      uint32_t bitrate_bps,
++                      bool d3d,
++                      std::string* error) {
++  HRESULT hr =
++      SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
++  if (FAILED(hr)) {
++    return false;
++  }
++  hr = SetNv12InputType(transform, width, height, fps, d3d, error);
++  if (FAILED(hr)) {
++    return false;
++  }
++  // Not every MFT implements ICodecAPI; encoding still works without it.
++  ConfigureCodecApi(transform, bitrate_bps, fps);
++  return true;
++}
++
++ProbeResult Probe() {
++  // One probe at a time: it creates devices and MFTs, and nothing else may
++  // probe while it runs.
++  static std::mutex probe_run_mutex;
++  std::lock_guard<std::mutex> run_lock(probe_run_mutex);
++  {
++    std::lock_guard<std::mutex> lock(g_probe_mutex);
++    if (g_probe.probed) {
++      return g_probe;
++    }
++  }
++
++  ProbeResult result;
++  result.probed = true;
++
++  ScopedCom com;
++  if (!com.ok() || !EnsureStarted()) {
++    result.report =
++        "CoInitializeEx/MFStartup failed: " + HresultText(com.result());
++  } else {
++    {
++      std::string report;
++      for (const bool hardware : {true, false}) {
++        Microsoft::WRL::ComPtr<IMFTransform> transform;
++        std::string name;
++        std::string error;
++        if (!ActivateEncoder(hardware, &transform, &name, &error)) {
++          report += error + "\n";
++          continue;
++        }
++
++        bool async = false;
++        if (!IsAsyncAndUnlock(transform.Get(), &async)) {
++          report += name + ": MF_TRANSFORM_ASYNC_UNLOCK failed\n";
++          continue;
++        }
++
++        Microsoft::WRL::ComPtr<ID3D11Device> device;
++        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
++        Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> manager;
++        if (hardware) {
++          if (!CreateD3dDevice(&device, &context, &manager, &error)) {
++            // A hardware MFT without a D3D11 device cannot be fed; treat it as
++            // unavailable so the software MFT (or OpenH264) gets the share.
++            report += name + ": " + error + "\n";
++            continue;
++          }
++          transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
++                                    reinterpret_cast<ULONG_PTR>(manager.Get()));
++        }
++
++        // The same type negotiation and low-latency settings the encoder uses,
++        // at a size every H.264 MFT accepts.
++        if (!ConfigureEncoder(transform.Get(), 1280, 720, 30, 2'000'000,
++                              hardware, &error)) {
++          report += name + ": " + error + "\n";
++          continue;
++        }
++
++        result.available = true;
++        result.hardware = hardware;
++        result.encoder = name;
++        result.report = (hardware ? "hardware " : "software ") + name;
++        if (async) {
++          result.report += " (asynchronous)";
++        }
++        break;
++      }
++      if (!result.available) {
++        result.report = "no usable H.264 encoder MFT\n" + report;
++      }
++    }
++  }
++
++  {
++    std::lock_guard<std::mutex> lock(g_probe_mutex);
++    g_probe = result;
++  }
++  return result;
++}
++
++ProbeResult ProbeState() {
++  std::lock_guard<std::mutex> lock(g_probe_mutex);
++  return g_probe;
++}
++
++bool ProbePending() {
++  {
++    std::lock_guard<std::mutex> lock(g_probe_mutex);
++    if (g_probe.probed) {
++      return false;
++    }
++  }
++  return EnumeratedCached().available;
++}
++
++}  // namespace mediafoundation
++}  // namespace livekit_ffi
+diff -ruN a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
+--- a/src/mediafoundation/mediafoundation_common.h
++++ b/src/mediafoundation/mediafoundation_common.h
+@@ -0,0 +1,118 @@
++// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
++// only).
++//
++// Enumerates H.264 encoder MFTs without activating one (so a call's start does
++// no GPU work), activates the best one when an encoder is created or a screen
++// share starts, and reports what the last probe found. See
++// src/mediafoundation.rs and third_party/PATCHES.md.
++
++#ifndef MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
++#define MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
++
++#include <cstdint>
++#include <string>
++
++#ifndef NOMINMAX
++#define NOMINMAX
 +#endif
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++// clang-format off
++#include <windows.h>
++#include <objbase.h>
++#include <d3d11.h>
++#include <strmif.h>
++#include <oleauto.h>
++#include <codecapi.h>
++#include <mfapi.h>
++#include <mferror.h>
++#include <mfidl.h>
++#include <mftransform.h>
++#include <wmcodecdsp.h>
++#include <wrl/client.h>
++// clang-format on
++
++namespace livekit_ffi {
++namespace mediafoundation {
++
++/// What enumeration says about this machine without activating anything.
++struct EnumeratedChoice {
++  bool available = false;
++  bool hardware = false;
++  /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
++  std::string name;
++};
++
++/// The share-start probe's result. `probed` is false before it ran.
++struct ProbeResult {
++  bool probed = false;
++  bool available = false;
++  bool hardware = false;
++  std::string encoder;
++  std::string report;
++};
++
++/// Starts Media Foundation once per process (MFShutdown at exit). COM must be
++/// initialized on the calling thread first.
++bool EnsureStarted();
++
++/// Enumerates H.264 encoder MFTs, hardware first, and caches the result. No
++/// MFT is activated: no GPU work.
++EnumeratedChoice Enumerated();
++
++/// Whether an encoder is usable: what the probe found once it has run,
++/// otherwise what enumeration says.
++bool Available();
++
++/// The encoder's friendly name for [`Available`], empty if none.
++std::string EncoderName();
++
++/// Activates and configures the best H.264 encoder MFT once per process; later
++/// calls return the first result. Blocking: it creates a D3D11 device for a
++/// hardware MFT.
++ProbeResult Probe();
++
++/// What [`Probe`] found, without probing.
++ProbeResult ProbeState();
++
++/// Whether [`Probe`] has anything left to do: an MFT exists and it hasn't run.
++bool ProbePending();
++
++/// Successful and failed `IMFActivate::ActivateObject` calls so far. Tests use
++/// it to prove that factory creation activates nothing.
++uint64_t ActivationCount();
++
++/// Activates an H.264 encoder MFT. With `hardware` true only a hardware MFT is
++/// tried; otherwise only a software one (Microsoft's preferred). Updates the
++/// async unlock flags on the transform before returning.
++bool ActivateEncoder(bool hardware,
++                     Microsoft::WRL::ComPtr<IMFTransform>* transform,
++                     std::string* name,
++                     std::string* error);
++
++/// Sets an NV12 input type and an H.264 Constrained Baseline output type, and
++/// the low-latency CodecAPI settings. For an asynchronous MFT this must run
++/// after the async unlock.
++bool ConfigureEncoder(IMFTransform* transform,
++                      uint32_t width,
++                      uint32_t height,
++                      uint32_t fps,
++                      uint32_t bitrate_bps,
++                      bool d3d,
++                      std::string* error);
++
++/// Whether the transform is asynchronous, and unlocks it
++/// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.
++bool IsAsyncAndUnlock(IMFTransform* transform, bool* async);
++
++/// Creates a D3D11 video device and its Media Foundation device manager.
++bool CreateD3dDevice(Microsoft::WRL::ComPtr<ID3D11Device>* device,
++                     Microsoft::WRL::ComPtr<ID3D11DeviceContext>* context,
++                     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager>* manager,
++                     std::string* error);
++
++}  // namespace mediafoundation
++}  // namespace livekit_ffi
++
++#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
+diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
+--- a/src/mediafoundation/mediafoundation_encoder_factory.cpp
++++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp
+@@ -0,0 +1,55 @@
++// Semaphore patch: see mediafoundation_encoder_factory.h.
++
++#include "mediafoundation_encoder_factory.h"
++
++#include <memory>
++#include <utility>
++
++#include "mediafoundation_common.h"
++#include "mediafoundation_h264_encoder.h"
++#include "rtc_base/logging.h"
++
++namespace webrtc {
++
++MediaFoundationVideoEncoderFactory::MediaFoundationVideoEncoderFactory() {
++  supported_formats_.push_back(
++      SdpVideoFormat("H264", {{"profile-level-id", "42e01f"},
++                              {"level-asymmetry-allowed", "1"},
++                              {"packetization-mode", "1"}}));
++}
++
++bool MediaFoundationVideoEncoderFactory::IsSupported() {
++  return livekit_ffi::mediafoundation::Available();
++}
++
++std::unique_ptr<VideoEncoder> MediaFoundationVideoEncoderFactory::Create(
++    const Environment& env,
++    const SdpVideoFormat& format) {
++  if (!IsSupported()) {
++    return nullptr;
++  }
++  for (const auto& supported : supported_formats_) {
++    if (format.IsSameCodec(supported)) {
++      // Activation is deliberately left to InitEncode: the
++      // SimulcastEncoderAdapter creates one encoder per layer, and a share that
++      // never starts must not have touched the GPU.
++      return std::make_unique<MediaFoundationH264Encoder>(env, format);
++    }
++  }
++  return nullptr;
++}
++
++std::vector<SdpVideoFormat>
++MediaFoundationVideoEncoderFactory::GetSupportedFormats() const {
++  if (!IsSupported()) {
++    return {};
++  }
++  return supported_formats_;
++}
++
++std::vector<SdpVideoFormat>
++MediaFoundationVideoEncoderFactory::GetImplementations() const {
++  return GetSupportedFormats();
++}
++
++}  // namespace webrtc
+diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
+--- a/src/mediafoundation/mediafoundation_encoder_factory.h
++++ b/src/mediafoundation/mediafoundation_encoder_factory.h
+@@ -0,0 +1,38 @@
++// Semaphore patch: the Media Foundation H.264 encoder's factory (Windows only).
++// See mediafoundation_common.h.
++
++#ifndef MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
++#define MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
++
++#include <memory>
++#include <vector>
++
++#include "api/environment/environment.h"
++#include "api/video_codecs/sdp_video_format.h"
++#include "api/video_codecs/video_encoder_factory.h"
++
++namespace webrtc {
++
++class MediaFoundationVideoEncoderFactory : public VideoEncoderFactory {
++ public:
++  MediaFoundationVideoEncoderFactory();
++  ~MediaFoundationVideoEncoderFactory() override = default;
++
++  /// Whether an H.264 encoder MFT exists (or, after the share-start probe,
++  /// works). Enumeration only: no MFT is activated and no GPU device is made.
++  static bool IsSupported();
++
++  std::unique_ptr<VideoEncoder> Create(const Environment& env,
++                                       const SdpVideoFormat& format) override;
++
++  std::vector<SdpVideoFormat> GetSupportedFormats() const override;
++
++  std::vector<SdpVideoFormat> GetImplementations() const override;
++
++ private:
++  std::vector<SdpVideoFormat> supported_formats_;
++};
++
++}  // namespace webrtc
++
++#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
+diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
+--- a/src/mediafoundation/mediafoundation_h264_encoder.cpp
++++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp
+@@ -0,0 +1,853 @@
++// Semaphore patch: see mediafoundation_h264_encoder.h.
++
++#include "mediafoundation_h264_encoder.h"
++
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "api/video/video_codec_constants.h"
++#include "api/video_codecs/scalability_mode.h"
++#include "common_video/libyuv/include/webrtc_libyuv.h"
++#include "mediafoundation_common.h"
++#include "modules/video_coding/include/video_error_codes.h"
++#include "modules/video_coding/utility/simulcast_rate_allocator.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/time_utils.h"
++#include "third_party/libyuv/include/libyuv/convert.h"
++
++namespace webrtc {
++
++namespace {
++
++constexpr size_t kMaxPendingFrames = 8;
++constexpr size_t kInputBufferCount = 3;
++
++VARIANT Uint32Variant(uint32_t value) {
++  VARIANT variant;
++  VariantInit(&variant);
++  variant.vt = VT_UI4;
++  variant.ulVal = value;
++  return variant;
++}
++
++VARIANT RatioVariant(uint32_t numerator, uint32_t denominator) {
++  VARIANT variant;
++  VariantInit(&variant);
++  variant.vt = VT_UI8;
++  variant.uhVal.QuadPart =
++      (static_cast<ULONGLONG>(numerator) << 32) | denominator;
++  return variant;
++}
++
++struct NalUnit {
++  size_t start_code = 0;
++  size_t payload = 0;
++  size_t end = 0;
++  int type = 0;
++};
++
++std::vector<NalUnit> NalUnits(const uint8_t* data, size_t size) {
++  std::vector<size_t> starts;
++  for (size_t i = 0; i + 3 <= size; ++i) {
++    if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
++      starts.push_back(i);
++      i += 2;
++    }
++  }
++  std::vector<NalUnit> units;
++  units.reserve(starts.size());
++  for (size_t i = 0; i < starts.size(); ++i) {
++    NalUnit unit;
++    unit.start_code = starts[i];
++    unit.payload = starts[i] + 3;
++    unit.end = i + 1 < starts.size() ? starts[i + 1] : size;
++    if (unit.payload < unit.end) {
++      unit.type = data[unit.payload] & 0x1f;
++    }
++    units.push_back(unit);
++  }
++  return units;
++}
++
++/// Baseline's SPS says profile_idc 66 but not the constrained bit: the encoder
++/// may have chosen Baseline rather than Constrained Baseline. Everything
++/// constrained baseline forbids (B frames, CABAC, interlacing) is off, so the
++/// bit is true and the SDP's 42e01f matches the stream.
++void PatchConstrainedBaselineSps(uint8_t* data, size_t size) {
++  for (const NalUnit& unit : NalUnits(data, size)) {
++    if (unit.type != 7 || unit.payload + 3 > unit.end) {
++      continue;
++    }
++    uint8_t* sps = data + unit.payload + 1;
++    if (sps[0] != 66) {
++      continue;
++    }
++    // constraint_set0..5 + reserved_zero_2bits
++    if ((sps[1] & 0x03) == 0 && (sps[1] & 0x40) == 0) {
++      sps[1] |= 0x40;
++    }
++  }
++}
++
++}  // namespace
++
++MediaFoundationH264Encoder::MediaFoundationH264Encoder(
++    const webrtc::Environment& env,
++    const SdpVideoFormat& format)
++    : env_(env),
++      packetization_mode_(
++          H264EncoderSettings::Parse(format).packetization_mode) {}
++
++MediaFoundationH264Encoder::~MediaFoundationH264Encoder() {
++  Release();
++}
++
++int32_t MediaFoundationH264Encoder::InitEncode(
++    const VideoCodec* inst,
++    const VideoEncoder::Settings& settings) {
++  if (!inst || inst->codecType != kVideoCodecH264) {
++    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
++  }
++  if (inst->maxFramerate == 0) {
++    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
++  }
++  if (inst->width < 1 || inst->height < 1) {
++    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
++  }
++  if (inst->width % 2 != 0 || inst->height % 2 != 0) {
++    // NV12 needs even sizes; every simulcast layer has them.
++    RTC_LOG(LS_ERROR) << "Media Foundation: odd frame size " << inst->width
++                      << "x" << inst->height;
++    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
++  }
++
++  if (Release() != WEBRTC_VIDEO_CODEC_OK) {
++    return WEBRTC_VIDEO_CODEC_ERROR;
++  }
++
++  codec_ = *inst;
++  if (codec_.numberOfSimulcastStreams == 0) {
++    codec_.simulcastStream[0].width = codec_.width;
++    codec_.simulcastStream[0].height = codec_.height;
++  }
++
++  const size_t new_capacity =
++      CalcBufferSize(VideoType::kI420, codec_.width, codec_.height);
++  encoded_image_.SetEncodedData(EncodedImageBuffer::Create(new_capacity));
++  encoded_image_._encodedWidth = codec_.width;
++  encoded_image_._encodedHeight = codec_.height;
++  encoded_image_.set_size(0);
++
++  configuration_.sending = false;
++  configuration_.frame_dropping_on = codec_.GetFrameDropEnabled();
++  configuration_.width = codec_.width;
++  configuration_.height = codec_.height;
++  configuration_.max_frame_rate = codec_.maxFramerate;
++  configuration_.target_bps = codec_.startBitrate * 1000;
++
++  // Media Foundation needs COM on the thread that owns the MFT. WebRTC's
++  // encoder queue is one thread, so initialize here and undo it in Release.
++  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++  if (SUCCEEDED(com)) {
++    com_initialized_ = true;
++    com_should_uninitialize_ = true;
++    com_thread_ = GetCurrentThreadId();
++  } else if (com == RPC_E_CHANGED_MODE) {
++    // Already in an apartment (a test harness, a UI thread): usable as is.
++    com_initialized_ = true;
++  } else {
++    RTC_LOG(LS_ERROR) << "Media Foundation: CoInitializeEx failed";
++    return WEBRTC_VIDEO_CODEC_ERROR;
++  }
++
++  if (!mediafoundation::EnsureStarted()) {
++    RTC_LOG(LS_ERROR) << "Media Foundation: MFStartup failed";
++    return WEBRTC_VIDEO_CODEC_ERROR;
++  }
++
++  std::string error;
++  if (!InitializeTransform(codec_, &error)) {
++    RTC_LOG(LS_ERROR) << "Media Foundation: " << error;
++    Release();
++    return WEBRTC_VIDEO_CODEC_ERROR;
++  }
++
++  SimulcastRateAllocator init_allocator(env_, codec_);
++  VideoBitrateAllocation allocation =
++      init_allocator.Allocate(VideoBitrateAllocationParameters(
++          DataRate::KilobitsPerSec(codec_.startBitrate), codec_.maxFramerate));
++  SetRates(RateControlParameters(allocation, codec_.maxFramerate));
++
++  RTC_LOG(LS_INFO) << "Media Foundation H.264 encoder: " << mft_name_
++                   << (hardware_ ? " (hardware)" : " (software)");
++  return WEBRTC_VIDEO_CODEC_OK;
++}
++
++bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
++                                                     std::string* error) {
++  std::string name;
++  if (!mediafoundation::ActivateEncoder(true, &transform_, &name, error)) {
++    const std::string hardware_error = *error;
++    if (!mediafoundation::ActivateEncoder(false, &transform_, &name, error)) {
++      *error = hardware_error + "; " + *error;
++      return false;
++    }
++    hardware_ = false;
++  } else {
++    hardware_ = true;
++  }
++  mft_name_ = name;
++
++  if (!mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_)) {
++    *error = "MF_TRANSFORM_ASYNC_UNLOCK failed";
++    return false;
++  }
++  if (async_) {
++    transform_.As(&events_);
++    if (!events_) {
++      *error = "the MFT has no IMFMediaEventGenerator";
++      return false;
++    }
++  }
++
++  if (hardware_) {
++    if (!mediafoundation::CreateD3dDevice(&d3d_device_, &d3d_context_,
++                                          &device_manager_, error)) {
++      return false;
++    }
++    transform_->ProcessMessage(
++        MFT_MESSAGE_SET_D3D_MANAGER,
++        reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
++    d3d_ = true;
++  }
++
++  if (!mediafoundation::ConfigureEncoder(
++          transform_.Get(), codec.width, codec.height, codec.maxFramerate,
++          codec.startBitrate * 1000, d3d_, error)) {
++    return false;
++  }
++
++  MFT_OUTPUT_STREAM_INFO output_info = {};
++  HRESULT hr = transform_->GetOutputStreamInfo(0, &output_info);
++  if (FAILED(hr)) {
++    *error = "GetOutputStreamInfo failed";
++    return false;
++  }
++  output_buffer_size_ =
++      output_info.cbSize ? output_info.cbSize : 4u * 1024u * 1024u;
++
++  if (d3d_) {
++    D3D11_TEXTURE2D_DESC desc = {};
++    desc.Width = codec.width;
++    desc.Height = codec.height;
++    desc.MipLevels = 1;
++    desc.ArraySize = 1;
++    desc.Format = DXGI_FORMAT_NV12;
++    desc.SampleDesc.Count = 1;
++    desc.Usage = D3D11_USAGE_DEFAULT;
++    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    for (size_t i = 0; i < kInputBufferCount; ++i) {
++      Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
++      hr = d3d_device_->CreateTexture2D(&desc, nullptr,
++                                        texture.ReleaseAndGetAddressOf());
++      if (FAILED(hr) || !texture) {
++        *error = "CreateTexture2D(NV12) failed";
++        return false;
++      }
++      d3d_textures_.push_back(std::move(texture));
++    }
++    nv12_.resize(static_cast<size_t>(codec.width) * codec.height * 3 / 2);
++  } else {
++    const size_t size = static_cast<size_t>(codec.width) * codec.height * 3 / 2;
++    for (size_t i = 0; i < kInputBufferCount; ++i) {
++      Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
++      hr = MFCreateMemoryBuffer(static_cast<DWORD>(size),
++                                buffer.ReleaseAndGetAddressOf());
++      if (FAILED(hr) || !buffer) {
++        *error = "MFCreateMemoryBuffer failed";
++        return false;
++      }
++      memory_buffers_.push_back(std::move(buffer));
++    }
++  }
++
++  transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
++  transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
++  streaming_ = true;
++  input_ready_ = false;
++  pending_frames_.clear();
++  parameter_sets_.clear();
++  return true;
++}
++
++int32_t MediaFoundationH264Encoder::RegisterEncodeCompleteCallback(
++    EncodedImageCallback* callback) {
++  encoded_image_callback_ = callback;
++  return WEBRTC_VIDEO_CODEC_OK;
++}
++
++int32_t MediaFoundationH264Encoder::Release() {
++  if (transform_ && streaming_) {
++    if (async_) {
++      DrainOutputs();
++    } else {
++      // A synchronous MFT hands everything back in ProcessOutput; take the
++      // last frame before tearing the types down.
++      ProcessOutputs();
++    }
++    transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
++    transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
++    transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
++    streaming_ = false;
++  }
++
++  events_.Reset();
++  device_manager_.Reset();
++  d3d_textures_.clear();
++  d3d_context_.Reset();
++  d3d_device_.Reset();
++  memory_buffers_.clear();
++  transform_.Reset();
++  async_ = false;
++  d3d_ = false;
++  hardware_ = false;
++  input_ready_ = false;
++  pending_frames_.clear();
++  parameter_sets_.clear();
++  nv12_.clear();
++  next_input_ = 0;
++  output_buffer_size_ = 0;
++
++  if (com_should_uninitialize_ && GetCurrentThreadId() == com_thread_) {
++    CoUninitialize();
++  }
++  com_should_uninitialize_ = false;
++  com_initialized_ = false;
++  com_thread_ = 0;
++  return WEBRTC_VIDEO_CODEC_OK;
++}
++
++int32_t MediaFoundationH264Encoder::Encode(
++    const VideoFrame& input_frame,
++    const std::vector<VideoFrameType>* frame_types) {
++  if (!transform_ || !streaming_) {
++    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++  }
++  if (!encoded_image_callback_) {
++    RTC_LOG(LS_WARNING)
++        << "InitEncode() has been called, but a callback function "
++           "has not been set with RegisterEncodeCompleteCallback()";
++    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++  }
++
++  webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
++      input_frame.video_frame_buffer()->ToI420();
++  if (!frame_buffer) {
++    RTC_LOG(LS_ERROR) << "Failed to convert "
++                      << VideoFrameBufferTypeToString(
++                             input_frame.video_frame_buffer()->type())
++                      << " image to I420. Can't encode frame.";
++    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
++  }
++  RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420 ||
++            frame_buffer->type() == VideoFrameBuffer::Type::kI420A);
++
++  bool send_key_frame =
++      (configuration_.key_frame_request && configuration_.sending) ||
++      (frame_types && !frame_types->empty() &&
++       (*frame_types)[0] == VideoFrameType::kVideoFrameKey);
++  if (send_key_frame) {
++    configuration_.key_frame_request = false;
++  }
++
++  RTC_DCHECK_EQ(configuration_.width, frame_buffer->width());
++  RTC_DCHECK_EQ(configuration_.height, frame_buffer->height());
++
++  if (!configuration_.sending) {
++    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
++  }
++  if (frame_types != nullptr && !frame_types->empty() &&
++      (*frame_types)[0] == VideoFrameType::kEmptyFrame) {
++    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
++  }
++
++  std::string error;
++  if (!SubmitFrame(input_frame, *frame_buffer, send_key_frame, &error)) {
++    RTC_LOG(LS_ERROR) << "Media Foundation: " << error;
++    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
++  }
++
++  if (async_) {
++    if (!PumpAsyncForOutput()) {
++      RTC_LOG(LS_ERROR) << "Media Foundation: no output from the MFT";
++      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
++    }
++  } else if (!ProcessOutputs()) {
++    RTC_LOG(LS_ERROR) << "Media Foundation: ProcessOutput failed";
++    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
++  }
++  return WEBRTC_VIDEO_CODEC_OK;
++}
++
++bool MediaFoundationH264Encoder::SubmitFrame(
++    const webrtc::VideoFrame& frame,
++    const webrtc::I420BufferInterface& buffer,
++    bool keyframe,
++    std::string* error) {
++  if (async_ && !input_ready_) {
++    if (!WaitForNeedInput()) {
++      *error = "waiting for METransformNeedInput failed";
++      return false;
++    }
++  }
++
++  SetForceKeyFrame(keyframe);
++  ComPtr<IMFSample> sample;
++  HRESULT hr = MFCreateSample(sample.ReleaseAndGetAddressOf());
++  if (FAILED(hr) || !sample) {
++    *error = "MFCreateSample failed";
++    return false;
++  }
++
++  const uint32_t width = static_cast<uint32_t>(configuration_.width);
++  const uint32_t height = static_cast<uint32_t>(configuration_.height);
++  const uint32_t stride = width;
++  const size_t size = static_cast<size_t>(stride) * height * 3 / 2;
++  const size_t input_index = next_input_ % kInputBufferCount;
++  ++next_input_;
++
++  if (d3d_) {
++    if (nv12_.size() != size) {
++      nv12_.resize(size);
++    }
++    uint8_t* dst_y = nv12_.data();
++    uint8_t* dst_uv = dst_y + static_cast<size_t>(stride) * height;
++    libyuv::I420ToNV12(buffer.DataY(), buffer.StrideY(), buffer.DataU(),
++                       buffer.StrideU(), buffer.DataV(), buffer.StrideV(),
++                       dst_y, static_cast<int>(stride), dst_uv,
++                       static_cast<int>(stride), static_cast<int>(width),
++                       static_cast<int>(height));
++    ID3D11Texture2D* texture = d3d_textures_[input_index].Get();
++    d3d_context_->UpdateSubresource(texture, 0, nullptr, nv12_.data(), stride,
++                                    0);
++    Microsoft::WRL::ComPtr<IMFMediaBuffer> surface;
++    hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), texture, 0, FALSE,
++                                   surface.ReleaseAndGetAddressOf());
++    if (FAILED(hr) || !surface) {
++      *error = "MFCreateDXGISurfaceBuffer failed";
++      return false;
++    }
++    hr = sample->AddBuffer(surface.Get());
++  } else {
++    IMFMediaBuffer* input = memory_buffers_[input_index].Get();
++    BYTE* data = nullptr;
++    DWORD capacity = 0;
++    hr = input->Lock(&data, &capacity, nullptr);
++    if (FAILED(hr) || !data) {
++      *error = "locking the input buffer failed";
++      return false;
++    }
++    uint8_t* dst_uv = data + static_cast<size_t>(stride) * height;
++    libyuv::I420ToNV12(buffer.DataY(), buffer.StrideY(), buffer.DataU(),
++                       buffer.StrideU(), buffer.DataV(), buffer.StrideV(), data,
++                       static_cast<int>(stride), dst_uv,
++                       static_cast<int>(stride), static_cast<int>(width),
++                       static_cast<int>(height));
++    input->Unlock();
++    input->SetCurrentLength(static_cast<DWORD>(size));
++    hr = sample->AddBuffer(input);
++  }
++  if (FAILED(hr)) {
++    *error = "AddBuffer failed";
++    return false;
++  }
++
++  hr = transform_->ProcessInput(0, sample.Get(), 0);
++  if (hr == MF_E_NOTACCEPTING && async_) {
++    if (!WaitForNeedInput()) {
++      *error = "the MFT never asked for the next frame";
++      return false;
++    }
++    hr = transform_->ProcessInput(0, sample.Get(), 0);
++  }
++  if (FAILED(hr)) {
++    *error = "ProcessInput failed";
++    return false;
++  }
++  // Only after the MFT took it: a wait above may have delivered an earlier
++  // frame's output, and the timestamp queue is matched in order.
++  pending_frames_.emplace_back(frame.rtp_timestamp(), keyframe);
++  while (pending_frames_.size() > kMaxPendingFrames) {
++    pending_frames_.pop_front();
++  }
++  input_ready_ = false;
++  return true;
++}
++
++bool MediaFoundationH264Encoder::NextEvent(
++    Microsoft::WRL::ComPtr<IMFMediaEvent>* event,
++    uint32_t timeout_ms) {
++  const ULONGLONG deadline = GetTickCount64() + timeout_ms;
++  while (true) {
++    HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
++                                   event->ReleaseAndGetAddressOf());
++    if (SUCCEEDED(hr) && *event) {
++      return true;
++    }
++    if (hr != MF_E_NO_EVENTS_AVAILABLE) {
++      return false;
++    }
++    if (GetTickCount64() >= deadline) {
++      return false;
++    }
++    Sleep(1);
++  }
++}
++
++bool MediaFoundationH264Encoder::WaitForNeedInput() {
++  while (true) {
++    Microsoft::WRL::ComPtr<IMFMediaEvent> event;
++    if (!NextEvent(&event, 5000)) {
++      return false;
++    }
++    MediaEventType type = MEUnknown;
++    event->GetType(&type);
++    if (type == METransformNeedInput) {
++      input_ready_ = true;
++      return true;
++    }
++    if (type == METransformHaveOutput) {
++      const int result = ProcessOneOutput();
++      if (result < 0) {
++        return false;
++      }
++      continue;
++    }
++    if (type == MEError) {
++      return false;
++    }
++  }
++}
++
++bool MediaFoundationH264Encoder::PumpAsyncForOutput() {
++  while (true) {
++    Microsoft::WRL::ComPtr<IMFMediaEvent> event;
++    if (!NextEvent(&event, 5000)) {
++      return false;
++    }
++    MediaEventType type = MEUnknown;
++    event->GetType(&type);
++    if (type == METransformHaveOutput) {
++      return ProcessOneOutput() >= 0;
++    }
++    if (type == METransformNeedInput) {
++      input_ready_ = true;
++      continue;
++    }
++    if (type == MEError) {
++      return false;
++    }
++  }
++}
++
++bool MediaFoundationH264Encoder::ProcessOutputs() {
++  while (true) {
++    const int result = ProcessOneOutput();
++    if (result < 0) {
++      return false;
++    }
++    if (result == 0) {
++      return true;
++    }
++  }
++}
++
++int MediaFoundationH264Encoder::ProcessOneOutput() {
++  std::vector<uint8_t> output;
++  MFT_OUTPUT_STREAM_INFO info = {};
++  HRESULT hr = transform_->GetOutputStreamInfo(0, &info);
++  if (FAILED(hr)) {
++    return -1;
++  }
++  const DWORD storage_size = static_cast<DWORD>(
++      output_buffer_size_ > 0 ? output_buffer_size_ : 4u * 1024u * 1024u);
++
++  // A single output may be split over several MFT_OUTPUT_DATA_BUFFERs (the
++  // INCOMPLETE status); the slices form one access unit.
++  bool need_more_input = false;
++  DWORD status = 0;
++  do {
++    MFT_OUTPUT_DATA_BUFFER buffer = {};
++    buffer.dwStreamID = 0;
++    Microsoft::WRL::ComPtr<IMFSample> sample;
++    if ((info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) == 0) {
++      Microsoft::WRL::ComPtr<IMFMediaBuffer> storage;
++      hr = MFCreateSample(sample.ReleaseAndGetAddressOf());
++      if (FAILED(hr) || !sample) {
++        return -1;
++      }
++      hr = MFCreateMemoryBuffer(storage_size, storage.ReleaseAndGetAddressOf());
++      if (FAILED(hr) || !storage) {
++        return -1;
++      }
++      sample->AddBuffer(storage.Get());
++      buffer.pSample = sample.Get();
++    }
++
++    status = 0;
++    hr = transform_->ProcessOutput(0, 1, &buffer, &status);
++    if (buffer.pEvents) {
++      buffer.pEvents->Release();
++      buffer.pEvents = nullptr;
++    }
++    if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
++      if (buffer.pSample && buffer.pSample != sample.Get()) {
++        buffer.pSample->Release();
++      }
++      need_more_input = true;
++      break;
++    }
++    if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
++      if (buffer.pSample && buffer.pSample != sample.Get()) {
++        buffer.pSample->Release();
++      }
++      RTC_LOG(LS_ERROR) << "Media Foundation: the MFT changed its output type";
++      return -1;
++    }
++    if (FAILED(hr) || !buffer.pSample) {
++      if (buffer.pSample && buffer.pSample != sample.Get()) {
++        buffer.pSample->Release();
++      }
++      RTC_LOG(LS_ERROR) << "Media Foundation: ProcessOutput failed";
++      return -1;
++    }
++
++    IMFSample* produced = buffer.pSample;
++    Microsoft::WRL::ComPtr<IMFMediaBuffer> contiguous;
++    hr = produced->ConvertToContiguousBuffer(
++        contiguous.ReleaseAndGetAddressOf());
++    if (FAILED(hr) || !contiguous) {
++      if (produced != sample.Get()) {
++        produced->Release();
++      }
++      return -1;
++    }
++    BYTE* data = nullptr;
++    DWORD capacity = 0;
++    DWORD length = 0;
++    hr = contiguous->Lock(&data, &capacity, &length);
++    if (FAILED(hr)) {
++      if (produced != sample.Get()) {
++        produced->Release();
++      }
++      return -1;
++    }
++    output.insert(output.end(), data, data + length);
++    contiguous->Unlock();
++    if (produced != sample.Get()) {
++      produced->Release();
++    }
++  } while ((status & MFT_OUTPUT_DATA_BUFFER_INCOMPLETE) != 0);
++
++  if (output.empty()) {
++    return need_more_input ? 0 : 1;
++  }
++
++  uint32_t rtp_timestamp = 0;
++  bool keyframe = false;
++  if (!pending_frames_.empty()) {
++    rtp_timestamp = pending_frames_.front().first;
++    keyframe = pending_frames_.front().second;
++    pending_frames_.pop_front();
++  }
++  DeliverOutput(output.data(), output.size(), rtp_timestamp, keyframe);
++  return 1;
++}
++
++void MediaFoundationH264Encoder::DeliverOutput(const uint8_t* data,
++                                               size_t size,
++                                               uint32_t rtp_timestamp,
++                                               bool keyframe) {
++  if (size == 0) {
++    return;
++  }
++  // Only a keyframe may need its parameter sets rewritten; a P frame goes
++  // straight from the MFT's buffer into the EncodedImage.
++  std::vector<uint8_t> modified;
++  const uint8_t* bytes = data;
++  size_t bytes_size = size;
++  if (keyframe) {
++    modified = WithParameterSets(data, size);
++    PatchConstrainedBaselineSps(modified.data(), modified.size());
++    RememberParameterSets(modified.data(), modified.size());
++    bytes = modified.data();
++    bytes_size = modified.size();
++  }
++
++  encoded_image_.SetEncodedData(EncodedImageBuffer::Create(bytes, bytes_size));
++  h264_bitstream_parser_.ParseBitstream(encoded_image_);
++  encoded_image_.qp_ = h264_bitstream_parser_.GetLastSliceQp().value_or(-1);
++  encoded_image_._encodedWidth = configuration_.width;
++  encoded_image_._encodedHeight = configuration_.height;
++  encoded_image_.SetRtpTimestamp(rtp_timestamp);
++  encoded_image_._frameType = keyframe ? VideoFrameType::kVideoFrameKey
++                                       : VideoFrameType::kVideoFrameDelta;
++
++  CodecSpecificInfo codec_specific;
++  codec_specific.codecType = kVideoCodecH264;
++  codec_specific.codecSpecific.H264.packetization_mode = packetization_mode_;
++  codec_specific.codecSpecific.H264.temporal_idx = kNoTemporalIdx;
++  codec_specific.codecSpecific.H264.base_layer_sync = false;
++  codec_specific.codecSpecific.H264.idr_frame = keyframe;
++  if (encoded_image_callback_) {
++    encoded_image_callback_->OnEncodedImage(encoded_image_, &codec_specific);
++  }
++}
++
++std::vector<uint8_t> MediaFoundationH264Encoder::WithParameterSets(
++    const uint8_t* data,
++    size_t size) {
++  bool has_sps = false;
++  for (const NalUnit& unit : NalUnits(data, size)) {
++    if (unit.type == 7) {
++      has_sps = true;
++      break;
++    }
++  }
++  if (has_sps || parameter_sets_.empty()) {
++    return std::vector<uint8_t>(data, data + size);
++  }
++  std::vector<uint8_t> out;
++  out.reserve(parameter_sets_.size() + size);
++  out.insert(out.end(), parameter_sets_.begin(), parameter_sets_.end());
++  out.insert(out.end(), data, data + size);
++  return out;
++}
++
++void MediaFoundationH264Encoder::RememberParameterSets(const uint8_t* data,
++                                                       size_t size) {
++  std::vector<uint8_t> sets;
++  bool has_sps = false;
++  bool has_pps = false;
++  for (const NalUnit& unit : NalUnits(data, size)) {
++    if (unit.type != 7 && unit.type != 8) {
++      continue;
++    }
++    has_sps = has_sps || unit.type == 7;
++    has_pps = has_pps || unit.type == 8;
++    sets.insert(sets.end(), data + unit.start_code, data + unit.end);
++  }
++  if (has_sps && has_pps) {
++    parameter_sets_ = std::move(sets);
++  }
++}
++
++void MediaFoundationH264Encoder::SetForceKeyFrame(bool keyframe) {
++  if (!keyframe || !transform_) {
++    return;
++  }
++  Microsoft::WRL::ComPtr<ICodecAPI> api;
++  if (FAILED(transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()))) ||
++      !api) {
++    return;
++  }
++  VARIANT value = Uint32Variant(1);
++  api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &value);
++}
++
++void MediaFoundationH264Encoder::DrainOutputs() {
++  transform_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
++  // Bounded: a broken driver must not hang a share's stop. One output per
++  // input arrives while encoding, so there is usually nothing left.
++  const ULONGLONG deadline = GetTickCount64() + 1000;
++  while (GetTickCount64() < deadline) {
++    Microsoft::WRL::ComPtr<IMFMediaEvent> event;
++    HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
++                                   event.ReleaseAndGetAddressOf());
++    if (hr == MF_E_NO_EVENTS_AVAILABLE) {
++      if (pending_frames_.empty()) {
++        return;
++      }
++      Sleep(1);
++      continue;
++    }
++    if (FAILED(hr) || !event) {
++      return;
++    }
++    MediaEventType type = MEUnknown;
++    event->GetType(&type);
++    if (type == METransformHaveOutput) {
++      if (ProcessOneOutput() < 0) {
++        return;
++      }
++    } else if (type == METransformDrainComplete) {
++      return;
++    } else if (type == MEError) {
++      return;
++    }
++  }
++}
++
++void MediaFoundationH264Encoder::SetRates(
++    const RateControlParameters& parameters) {
++  if (!transform_) {
++    RTC_LOG(LS_WARNING) << "Media Foundation: SetRates() while uninitialized.";
++    return;
++  }
++  if (parameters.framerate_fps < 1.0) {
++    RTC_LOG(LS_WARNING) << "Invalid frame rate: " << parameters.framerate_fps;
++    return;
++  }
++  if (parameters.bitrate.get_sum_bps() == 0) {
++    configuration_.SetStreamState(false);
++    return;
++  }
++
++  codec_.maxFramerate = static_cast<uint32_t>(parameters.framerate_fps);
++  configuration_.target_bps = parameters.bitrate.GetSpatialLayerSum(0);
++  configuration_.max_frame_rate = parameters.framerate_fps;
++
++  if (configuration_.target_bps == 0) {
++    configuration_.SetStreamState(false);
++    return;
++  }
++  configuration_.SetStreamState(true);
++
++  Microsoft::WRL::ComPtr<ICodecAPI> api;
++  if (FAILED(transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()))) ||
++      !api) {
++    return;
++  }
++  VARIANT bitrate = Uint32Variant(configuration_.target_bps);
++  api->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bitrate);
++  VARIANT framerate =
++      RatioVariant(static_cast<uint32_t>(parameters.framerate_fps), 1);
++  api->SetValue(&CODECAPI_AVEncVideoOutputFrameRate, &framerate);
++}
++
++VideoEncoder::EncoderInfo MediaFoundationH264Encoder::GetEncoderInfo() const {
++  EncoderInfo info;
++  info.supports_native_handle = false;
++  const std::string name =
++      mft_name_.empty() ? mediafoundation::EncoderName() : mft_name_;
++  info.implementation_name = name.empty() ? "Media Foundation H.264 encoder"
++                                          : "Media Foundation (" + name + ")";
++  info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
++  info.is_hardware_accelerated = hardware_;
++  info.supports_simulcast = false;
++  info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
++  return info;
++}
++
++void MediaFoundationH264Encoder::LayerConfig::SetStreamState(bool send_stream) {
++  if (send_stream && !sending) {
++    // Need a key frame if we have not sent this stream before.
++    key_frame_request = true;
++  }
++  sending = send_stream;
++}
++
++}  // namespace webrtc
+diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
+--- a/src/mediafoundation/mediafoundation_h264_encoder.h
++++ b/src/mediafoundation/mediafoundation_h264_encoder.h
+@@ -0,0 +1,151 @@
++// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
++//
++// One IMFTransform encodes one simulcast layer; the SimulcastEncoderAdapter
++// creates up to three of them. The MFT is activated in InitEncode (never when
++// a call starts), fed NV12 through libyuv, and released with the encoder. See
++// src/mediafoundation/mediafoundation_common.h and PATCHES.md.
++
++#ifndef MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
++#define MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
++
++#include <cstddef>
++#include <cstdint>
++#include <deque>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "api/environment/environment.h"
++#include "api/video/encoded_image.h"
++#include "api/video/i420_buffer.h"
++#include "api/video/video_frame.h"
++#include "api/video_codecs/sdp_video_format.h"
++#include "api/video_codecs/video_encoder.h"
++#include "common_video/h264/h264_bitstream_parser.h"
++#include "modules/video_coding/codecs/h264/include/h264.h"
++#include "modules/video_coding/include/video_codec_interface.h"
++
++// Forward declarations: ComPtr<T> members are only destroyed in the .cpp,
++// which includes the Windows SDK headers. Keeps <windows.h> out of every
++// translation unit that includes the encoder factory header.
++struct IMFTransform;
++struct IMFMediaEventGenerator;
++struct IMFDXGIDeviceManager;
++struct IMFAttributes;
++struct ID3D11Device;
++struct ID3D11DeviceContext;
++struct ID3D11Texture2D;
++struct IMFMediaBuffer;
++struct IMFSample;
++namespace Microsoft {
++namespace WRL {
++template <typename T>
++class ComPtr;
++}  // namespace WRL
++}  // namespace Microsoft
++
++namespace webrtc {
++
++class MediaFoundationH264Encoder : public VideoEncoder {
++ public:
++  MediaFoundationH264Encoder(const webrtc::Environment& env,
++                             const SdpVideoFormat& format);
++  ~MediaFoundationH264Encoder() override;
++
++  int32_t InitEncode(const VideoCodec* codec_settings,
++                     const Settings& settings) override;
++
++  int32_t RegisterEncodeCompleteCallback(
++      EncodedImageCallback* callback) override;
++
++  int32_t Release() override;
++
++  int32_t Encode(const VideoFrame& frame,
++                 const std::vector<VideoFrameType>* frame_types) override;
++
++  void SetRates(const RateControlParameters& rc_parameters) override;
++
++  EncoderInfo GetEncoderInfo() const override;
++
++ private:
++  struct LayerConfig {
++    int width = 0;
++    int height = 0;
++    bool sending = true;
++    bool key_frame_request = false;
++    float max_frame_rate = 0;
++    uint32_t target_bps = 0;
++    bool frame_dropping_on = false;
++
++    void SetStreamState(bool send_stream);
++  };
++
++  bool InitializeTransform(const VideoCodec& codec, std::string* error);
++  bool CreateInputBuffer(const VideoCodec& codec, std::string* error);
++  bool SubmitFrame(const webrtc::VideoFrame& frame,
++                   const webrtc::I420BufferInterface& buffer,
++                   bool keyframe,
++                   std::string* error);
++  bool SubmitMemoryFrame(const webrtc::I420BufferInterface& buffer,
++                         bool keyframe);
++  bool SubmitTextureFrame(const webrtc::I420BufferInterface& buffer,
++                          bool keyframe);
++  bool PumpAsyncForOutput();
++  bool WaitForNeedInput();
++  bool NextEvent(Microsoft::WRL::ComPtr<IMFMediaEvent>* event,
++                 uint32_t timeout_ms);
++  bool ProcessOutputs();
++  // 1: a frame was delivered, 0: the MFT needs more input, -1: error.
++  int ProcessOneOutput();
++  void DrainOutputs();
++  void DeliverOutput(const uint8_t* data,
++                     size_t size,
++                     uint32_t rtp_timestamp,
++                     bool keyframe);
++  void SetForceKeyFrame(bool keyframe);
++  std::vector<uint8_t> WithParameterSets(const uint8_t* data, size_t size);
++  void RememberParameterSets(const uint8_t* data, size_t size);
++
++  const webrtc::Environment& env_;
++  EncodedImageCallback* encoded_image_callback_ = nullptr;
++
++  Microsoft::WRL::ComPtr<IMFTransform> transform_;
++  Microsoft::WRL::ComPtr<IMFMediaEventGenerator> events_;
++  Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> device_manager_;
++  Microsoft::WRL::ComPtr<ID3D11Device> d3d_device_;
++  Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d_context_;
++  // Input buffers are reused in a ring: an asynchronous MFT may still hold the
++  // previous frame's sample while the next one is submitted.
++  std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> d3d_textures_;
++  std::vector<Microsoft::WRL::ComPtr<IMFMediaBuffer>> memory_buffers_;
++  size_t next_input_ = 0;
++
++  bool async_ = false;
++  bool d3d_ = false;
++  bool hardware_ = false;
++  bool streaming_ = false;
++  bool input_ready_ = false;
++  bool com_initialized_ = false;
++  bool com_should_uninitialize_ = false;
++  uint32_t com_thread_ = 0;
++
++  std::string mft_name_;
++  VideoCodec codec_;
++  LayerConfig configuration_;
++  EncodedImage encoded_image_;
++  H264PacketizationMode packetization_mode_;
++  webrtc::H264BitstreamParser h264_bitstream_parser_;
++
++  std::vector<uint8_t> nv12_;
++  // The parameter sets from the last keyframe, to repeat before an IDR that
++  // the MFT did not prefix.
++  std::vector<uint8_t> parameter_sets_;
++  // One entry per submitted frame, so a delayed output keeps its timestamp.
++  std::deque<std::pair<uint32_t, bool>> pending_frames_;
++  size_t output_buffer_size_ = 0;
++};
++
++}  // namespace webrtc
++
++#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
+diff -ruN a/src/mediafoundation.cpp b/src/mediafoundation.cpp
+--- a/src/mediafoundation.cpp
++++ b/src/mediafoundation.cpp
+@@ -0,0 +1,54 @@
++// Semaphore patch: the cxx side of src/mediafoundation.rs.
++
++#include "livekit/mediafoundation.h"
++
++#include <cstdint>
++
++#include "mediafoundation/mediafoundation_common.h"
++#include "webrtc-sys/src/mediafoundation.rs.h"
++
++namespace livekit_ffi {
++
++namespace {
++
++MediaFoundationProbe ToRust(const mediafoundation::ProbeResult& result) {
++  MediaFoundationProbe probe;
++  probe.probed = result.probed;
++  probe.available = result.available;
++  probe.hardware = result.hardware;
++  probe.encoder = rust::String(result.encoder);
++  probe.report = rust::String(result.report);
++  return probe;
++}
++
++}  // namespace
++
++bool mediafoundation_compiled_in() {
++  return true;
++}
++
++bool mediafoundation_available() {
++  return mediafoundation::Available();
++}
++
++rust::String mediafoundation_encoder() {
++  return rust::String(mediafoundation::EncoderName());
++}
++
++MediaFoundationProbe mediafoundation_probe() {
++  return ToRust(mediafoundation::Probe());
++}
++
++MediaFoundationProbe mediafoundation_probe_state() {
++  return ToRust(mediafoundation::ProbeState());
++}
++
++bool mediafoundation_probe_pending() {
++  return mediafoundation::ProbePending();
++}
++
++uint64_t mediafoundation_activation_count() {
++  return static_cast<uint64_t>(mediafoundation::ActivationCount());
++}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/nvenc.rs b/src/nvenc.rs
---- a/src/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.rs	2026-12-07 14:18:33.761295600 -0800
-@@ -0,0 +1,58 @@
-+// Semaphore patch: the NVENC H.264 encoder (x86 Linux and Windows), probed only when asked.
-+// The encoder factory lists no NVIDIA format until `nvenc_probe` has found a GPU that encodes
-+// H.264, and nothing initialises CUDA before that, so a process that never shares its screen
-+// never touches the GPU.
+diff -ruN a/src/mediafoundation.rs b/src/mediafoundation.rs
+--- a/src/mediafoundation.rs
++++ b/src/mediafoundation.rs
+@@ -0,0 +1,55 @@
++// Semaphore patch: the Media Foundation H.264 encoder on Windows, probed only
++// when asked.
++//
++// The encoder factory lists H.264 when an encoder MFT exists (MFTEnumEx, no
++// activation, no GPU device), so a call that never shares its screen does no
++// GPU work. The app probes when a screen share starts: activating the MFT,
++// creating a D3D11 device for a hardware one and negotiating its media types.
++// A probe that fails makes both `needed` and the share's codec choice fall
++// back to OpenH264, as VA-API does on Linux.
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
 +    #[derive(Debug, Clone)]
-+    pub struct NvencProbe {
-+        /// Whether the probe has run. Always true from `nvenc_probe`.
++    pub struct MediaFoundationProbe {
++        /// Whether the probe has run. Always true from `mediafoundation_probe`.
 +        pub probed: bool,
-+        /// A GPU encodes H.264: the factory lists it.
++        /// An MFT can encode H.264 here (hardware or Microsoft's software one).
 +        pub available: bool,
-+        /// Whether that GPU also encodes AV1.
-+        pub av1_supported: bool,
-+        /// The GPU's name ("NVIDIA GeForce ...") when available.
-+        pub device: String,
-+        /// One line per step, or why NVENC can't be used here.
++        /// That MFT is a hardware encoder (NVENC, AMF, Quick Sync) rather than
++        /// Microsoft's software encoder.
++        pub hardware: bool,
++        /// Its friendly name ("NVIDIA H.264 Encoder MFT").
++        pub encoder: String,
++        /// One line on what was found, or why nothing was.
 +        pub report: String,
 +    }
 +
-+    /// What files alone say about NVENC, without loading anything.
-+    #[derive(Debug, Clone)]
-+    pub struct NvencGuess {
-+        pub likely: bool,
-+        /// The version file and libraries found, or the first one missing.
-+        pub reason: String,
-+    }
-+
 +    unsafe extern "C++" {
-+        include!("livekit/nvenc.h");
++        include!("livekit/mediafoundation.h");
 +
-+        /// Whether this build has the NVENC encoder at all (x86 with CUDA's headers at build
-+        /// time).
-+        fn nvenc_compiled_in() -> bool;
++        /// Whether this build has the encoder at all (Windows builds do).
++        fn mediafoundation_compiled_in() -> bool;
 +
-+        /// Probes once per process (blocking: initialises CUDA and opens an encode session)
-+        /// and returns the result; later calls return the first one. The temporary CUDA
-+        /// context is released before it returns.
-+        fn nvenc_probe() -> NvencProbe;
++        /// Whether an H.264 encoder MFT is usable: enumeration before the
++        /// probe, the probe's result after it. Activates nothing.
++        fn mediafoundation_available() -> bool;
++
++        /// The encoder's friendly name, empty if none.
++        fn mediafoundation_encoder() -> String;
++
++        /// Probes once per process (blocking: activates an MFT and, for
++        /// hardware, creates a D3D11 device) and returns the first result.
++        fn mediafoundation_probe() -> MediaFoundationProbe;
 +
 +        /// What the probe found, without probing.
-+        fn nvenc_probe_state() -> NvencProbe;
++        fn mediafoundation_probe_state() -> MediaFoundationProbe;
 +
-+        /// Whether the probe is likely to find an encoder, from files alone
-+        /// (/proc/driver/nvidia/version and the loader's libcuda and libnvidia-encode):
-+        /// loads no library, opens no device. Computed once. Before the probe has run, the
-+        /// encoder factory lists NVENC H.264 when this says so.
-+        fn nvenc_likely() -> NvencGuess;
++        /// Whether an MFT exists and the probe has not run.
++        fn mediafoundation_probe_pending() -> bool;
 +
-+        /// `nvenc_likely` against another version file and library folders, not cached. For
-+        /// tests.
-+        fn nvenc_likely_in(
-+            proc_version: &str,
-+            library_dirs: &[String],
-+        ) -> NvencGuess;
++        /// MFT activation attempts so far. For tests: factory creation makes
++        /// none.
++        fn mediafoundation_activation_count() -> u64;
 +    }
 +}
-diff -r a/src/nvidia/h264_decoder_impl.cpp b/src/nvidia/h264_decoder_impl.cpp
---- a/src/nvidia/h264_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-07 14:42:40.935949197 -0800
-@@ -5,6 +5,8 @@
- #include <modules/video_coding/include/video_error_codes.h>
- #include <third_party/libyuv/include/libyuv/convert.h>
- 
-+#include <exception>
-+
- #include "NvDecoder/NvDecoder.h"
- #include "Utils/NvCodecUtils.h"
- #include "rtc_base/checks.h"
-@@ -70,9 +72,16 @@
-   int maxHeight = 4096;
- 
-   // bUseDeviceFrame: allocate in memory or cuda device memory
--  decoder_ = std::make_unique<NvDecoder>(
--      cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
--      false, maxWidth, maxHeight);
-+  // Semaphore patch: NvCodec reports a decoder that cannot start by throwing; Configure answers
-+  // false, which makes the software fallback wrapper decode in software.
-+  try {
-+    decoder_ = std::make_unique<NvDecoder>(
-+        cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
-+        false, maxWidth, maxHeight);
-+  } catch (const std::exception& error) {
-+    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
-+    return false;
-+  }
-   return true;
- }
- 
-@@ -93,12 +102,12 @@
-   CUcontext current;
-   if (!ck(cuCtxGetCurrent(&current))) {
-     RTC_LOG(LS_ERROR) << "decode failed on cuCtxGetCurrent is failed";
--    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-   }
-   if (current != cu_context_) {
-     RTC_LOG(LS_ERROR)
-         << "decode failed on not match current context and hold context";
--    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-   }
-   if (decoded_complete_callback_ == nullptr) {
-     RTC_LOG(LS_ERROR) << "decode failed on not set m_decodedCompleteCallback";
-@@ -108,6 +117,10 @@
-     RTC_LOG(LS_ERROR) << "decode failed on input image is null";
-     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
-   }
-+  if (!decoder_) {
-+    RTC_LOG(LS_ERROR) << "decode failed on Decode before Configure";
-+    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-+  }
- 
-   h264_bitstream_parser_.ParseBitstream(input_image);
-   std::optional<int> qp = h264_bitstream_parser_.GetLastSliceQp();
-@@ -122,11 +135,18 @@
-   }
- 
-   int nFrameReturnd = 0;
--  do {
--    nFrameReturnd = decoder_->Decode(
--        input_image.data(), static_cast<int>(input_image.size()),
--        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
--  } while (nFrameReturnd == 0);
-+  // Semaphore patch: NvCodec reports a failed decode by throwing. The software fallback wrapper
-+  // turns this into the rest of the stream decoding in software.
-+  try {
-+    do {
-+      nFrameReturnd = decoder_->Decode(
-+          input_image.data(), static_cast<int>(input_image.size()),
-+          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
-+    } while (nFrameReturnd == 0);
-+  } catch (const std::exception& error) {
-+    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
-+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-+  }
- 
-   is_configured_decoder_ = true;
- 
-@@ -136,7 +156,7 @@
-   if (decoder_->GetOutputFormat() != cudaVideoSurfaceFormat_NV12) {
-     RTC_LOG(LS_ERROR) << "not supported this format: "
-                       << decoder_->GetOutputFormat();
--    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
-+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-   }
- 
-   // Pass on color space from input frame if explicitly specified.
-diff -r a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
---- a/src/nvidia/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 14:19:02.640298068 -0800
-@@ -104,6 +104,12 @@
-     nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
-   }
- 
-+  // Semaphore patch: the factory only offers H.264 Constrained Baseline (42e01f), the profile
-+  // every other encoder here sends. Upstream left this GUID zeroed, so NVENC autoselected
-+  // (High), and the stream did not match the SDP. Baseline is CAVLC, and the config below has
-+  // no B frames and no periodic IDRs.
-+  nv_profile_guid_ = NV_ENC_H264_PROFILE_BASELINE_GUID;
-+
-   RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
- }
- 
-diff -r a/src/nvidia/h265_decoder_impl.cpp b/src/nvidia/h265_decoder_impl.cpp
---- a/src/nvidia/h265_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-07 14:42:42.217419370 -0800
-@@ -5,6 +5,8 @@
- #include <modules/video_coding/include/video_error_codes.h>
- #include <third_party/libyuv/include/libyuv/convert.h>
- 
-+#include <exception>
-+
- #include "NvDecoder/NvDecoder.h"
- #include "Utils/NvCodecUtils.h"
- #include "rtc_base/checks.h"
-@@ -63,9 +65,14 @@
-   int maxWidth = 4096;
-   int maxHeight = 4096;
- 
--  decoder_ = std::make_unique<NvDecoder>(
--      cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
--      false, maxWidth, maxHeight);
-+  try {
-+    decoder_ = std::make_unique<NvDecoder>(
-+        cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
-+        false, maxWidth, maxHeight);
-+  } catch (const std::exception& error) {
-+    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
-+    return false;
-+  }
-   return true;
- }
- 
-@@ -101,13 +108,23 @@
-     RTC_LOG(LS_ERROR) << "decode failed: input image is null";
-     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
-   }
-+  if (!decoder_) {
-+    RTC_LOG(LS_ERROR) << "decode failed: Decode before Configure";
-+    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-+  }
- 
-   int nFrameReturned = 0;
--  do {
--    nFrameReturned = decoder_->Decode(
--        input_image.data(), static_cast<int>(input_image.size()),
--        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
--  } while (nFrameReturned == 0);
-+  try {
-+    do {
-+      nFrameReturned = decoder_->Decode(
-+          input_image.data(), static_cast<int>(input_image.size()),
-+          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
-+    } while (nFrameReturned == 0);
-+  } catch (const std::exception& error) {
-+    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
-+    // No software H265 decoder exists to fall back to.
-+    return WEBRTC_VIDEO_CODEC_ERROR;
-+  }
- 
-   is_configured_decoder_ = true;
- 
-diff -r a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nvenc_probe.cpp
---- a/src/nvidia/nvenc_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.cpp	2026-12-07 14:18:33.761182484 -0800
-@@ -0,0 +1,385 @@
-+// Semaphore patch: NVENC's probe, split out of the encoder factory (see nvenc_probe.h).
-+//
-+// Building an encoder factory is not encoding, and it must not touch the GPU: cuInit and
-+// cuCtxCreate wake the GPU and hold VRAM for the rest of the process (#1106). So the factory
-+// answers from files alone (NvencLikely) until ProbeNvenc has run, which the app calls when a
-+// screen share starts. This probe initialises CUDA for a moment, opens an encode session to see
-+// that the GPU really can encode H.264, and releases both before returning.
-+
-+#include "nvenc_probe.h"
-+
-+#include <dlfcn.h>
-+#include <unistd.h>
-+
-+#include <algorithm>
-+#include <cstdlib>
-+#include <cstring>
-+#include <mutex>
-+#include <vector>
-+
-+#include <cuda.h>
-+#include "nvEncodeAPI.h"
-+#include "rtc_base/logging.h"
-+
-+namespace livekit_ffi {
-+namespace {
-+
-+constexpr char kProcDriverVersion[] = "/proc/driver/nvidia/version";
-+constexpr char kCudaLibrary[] = "libcuda.so.1";
-+constexpr char kNvencLibrary[] = "libnvidia-encode.so.1";
-+constexpr char kNvdecLibrary[] = "libnvcuvid.so.1";
-+
-+std::mutex& probe_mutex() {
-+  static std::mutex mutex;
-+  return mutex;
-+}
-+
-+NvencProbeResult g_probe;
-+bool g_likely_computed = false;
-+bool g_likely = false;
-+std::string g_likely_reason;
-+
-+bool FileReadable(const std::string& path) {
-+  return access(path.c_str(), R_OK) == 0;
-+}
-+
-+std::vector<std::string> SplitPath(const char* value) {
-+  std::vector<std::string> parts;
-+  std::string current;
-+  for (const char* c = value; *c; ++c) {
-+    if (*c == ':') {
-+      if (!current.empty()) {
-+        parts.push_back(current);
-+      }
-+      current.clear();
-+    } else {
-+      current += *c;
-+    }
-+  }
-+  if (!current.empty()) {
-+    parts.push_back(current);
-+  }
-+  return parts;
-+}
-+
-+// Where the loader looks, without asking it: the NVIDIA driver installs its libraries in the
-+// distribution's multiarch folder (Debian, Ubuntu) or /usr/lib64 (Fedora) or /usr/lib (Arch),
-+// and the container runtime mounts them there too. LD_LIBRARY_PATH comes first. Checking files
-+// loads nothing; dlopen would map the driver into every process that never shares its screen.
-+std::vector<std::string> DefaultLibraryDirs() {
-+  std::vector<std::string> dirs;
-+  const char* env = getenv("LD_LIBRARY_PATH");
-+  if (env && *env) {
-+    dirs = SplitPath(env);
-+  }
-+  for (const char* dir : {"/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
-+                          "/usr/lib64", "/lib64", "/usr/lib", "/lib",
-+                          "/usr/local/lib"}) {
-+    dirs.emplace_back(dir);
-+  }
-+  return dirs;
-+}
-+
-+// The library's path in the first folder that has it, or "".
-+std::string LibraryIn(const std::string& name,
-+                      const std::vector<std::string>& dirs) {
-+  for (const std::string& dir : dirs) {
-+    const std::string path = dir + "/" + name;
-+    if (FileReadable(path)) {
-+      return path;
-+    }
-+  }
-+  return std::string();
-+}
-+
-+bool LibraryLoads(const char* name) {
-+  void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL);
-+  if (!handle) {
-+    return false;
-+  }
-+  dlclose(handle);
-+  return true;
-+}
-+
-+bool GuidEquals(const GUID& lhs, const GUID& rhs) {
-+  return std::memcmp(&lhs, &rhs, sizeof(GUID)) == 0;
-+}
-+
-+bool SupportsEncodeGuid(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                        void* hEncoder,
-+                        const GUID& encodeGuid) {
-+  uint32_t guid_count = 0;
-+  if (fnList.nvEncGetEncodeGUIDCount(hEncoder, &guid_count) != NV_ENC_SUCCESS ||
-+      guid_count == 0) {
-+    return false;
-+  }
-+  std::vector<GUID> guids(guid_count);
-+  uint32_t written = 0;
-+  if (fnList.nvEncGetEncodeGUIDs(hEncoder, guids.data(), guid_count, &written) !=
-+          NV_ENC_SUCCESS ||
-+      written == 0) {
-+    return false;
-+  }
-+  written = std::min(written, guid_count);
-+  return std::any_of(guids.begin(), guids.begin() + written,
-+                     [&](const GUID& guid) { return GuidEquals(guid, encodeGuid); });
-+}
-+
-+bool SupportsInputFormat(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                         void* hEncoder,
-+                         const GUID& encodeGuid,
-+                         NV_ENC_BUFFER_FORMAT required) {
-+  uint32_t count = 0;
-+  if (fnList.nvEncGetInputFormatCount(hEncoder, encodeGuid, &count) !=
-+          NV_ENC_SUCCESS ||
-+      count == 0) {
-+    return false;
-+  }
-+  std::vector<NV_ENC_BUFFER_FORMAT> formats(count);
-+  uint32_t written = 0;
-+  if (fnList.nvEncGetInputFormats(hEncoder, encodeGuid, formats.data(), count,
-+                                  &written) != NV_ENC_SUCCESS ||
-+      written == 0) {
-+    return false;
-+  }
-+  written = std::min(written, count);
-+  return std::any_of(formats.begin(), formats.begin() + written,
-+                     [&](NV_ENC_BUFFER_FORMAT format) {
-+                       return format == required;
-+                     });
-+}
-+
-+bool SupportsPositiveDimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                                   void* hEncoder,
-+                                   const GUID& encodeGuid) {
-+  NV_ENC_CAPS_PARAM caps = {NV_ENC_CAPS_PARAM_VER};
-+  int max_width = 0;
-+  caps.capsToQuery = NV_ENC_CAPS_WIDTH_MAX;
-+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_width) !=
-+          NV_ENC_SUCCESS ||
-+      max_width <= 0) {
-+    return false;
-+  }
-+  int max_height = 0;
-+  caps.capsToQuery = NV_ENC_CAPS_HEIGHT_MAX;
-+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_height) !=
-+          NV_ENC_SUCCESS ||
-+      max_height <= 0) {
-+    return false;
-+  }
-+  return true;
-+}
-+
-+// What the app's encoder needs: an H.264 encoder that takes NV12 (NV_ENC_BUFFER_FORMAT_IYUV),
-+// which is what NvidiaH264EncoderImpl feeds it, and can encode at a positive size. The
-+// Constrained Baseline profile is set on the encoder itself
-+// (NV_ENC_H264_PROFILE_BASELINE_GUID); NVENC has no profile capability query.
-+bool SupportsAppH264Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                            void* hEncoder) {
-+  return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_H264_GUID) &&
-+         SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_H264_GUID,
-+                             NV_ENC_BUFFER_FORMAT_IYUV) &&
-+         SupportsPositiveDimensionCaps(fnList, hEncoder,
-+                                       NV_ENC_CODEC_H264_GUID);
-+}
-+
-+bool SupportsAv1Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList, void* hEncoder) {
-+  return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID) &&
-+         SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID,
-+                             NV_ENC_BUFFER_FORMAT_IYUV) &&
-+         SupportsPositiveDimensionCaps(fnList, hEncoder,
-+                                       NV_ENC_CODEC_AV1_GUID);
-+}
-+
-+NvencProbeResult Probe() {
-+  NvencProbeResult result;
-+  result.state = NvencState::kUnavailable;
-+
-+  if (!FileReadable(kProcDriverVersion)) {
-+    result.report = std::string("no ") + kProcDriverVersion;
-+    return result;
-+  }
-+  if (!LibraryLoads(kCudaLibrary)) {
-+    result.report = std::string(kCudaLibrary) + " is not installed";
-+    return result;
-+  }
-+  if (!LibraryLoads(kNvencLibrary)) {
-+    result.report = std::string(kNvencLibrary) + " is not installed";
-+    return result;
-+  }
-+
-+  void* module = dlopen(kNvencLibrary, RTLD_LAZY | RTLD_LOCAL);
-+  if (!module) {
-+    result.report = std::string("cannot load ") + kNvencLibrary;
-+    return result;
-+  }
-+  auto GetMaxSupportedVersion =
-+      (NVENCSTATUS(NVENCAPI*)(uint32_t*))dlsym(
-+          module, "NvEncodeAPIGetMaxSupportedVersion");
-+  auto CreateInstance =
-+      (NVENCSTATUS(NVENCAPI*)(NV_ENCODE_API_FUNCTION_LIST*))dlsym(
-+          module, "NvEncodeAPICreateInstance");
-+  if (!GetMaxSupportedVersion || !CreateInstance) {
-+    result.report = "NVENC API entry points are not in " +
-+                    std::string(kNvencLibrary);
-+    dlclose(module);
-+    return result;
-+  }
-+
-+  NV_ENCODE_API_FUNCTION_LIST fnList = {NV_ENCODE_API_FUNCTION_LIST_VER};
-+  CUcontext cu_ctx = nullptr;
-+  void* h_encoder = nullptr;
-+  char device_name[80] = {};
-+
-+  do {
-+    uint32_t max_version = 0;
-+    if (GetMaxSupportedVersion(&max_version) != NV_ENC_SUCCESS) {
-+      result.report = "NvEncodeAPIGetMaxSupportedVersion failed";
-+      break;
-+    }
-+    const uint32_t current =
-+        (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
-+    if (current > max_version) {
-+      result.report = "the NVIDIA driver is too old for the NVENC SDK: driver " +
-+                      std::to_string(max_version) + ", SDK " +
-+                      std::to_string(current);
-+      break;
-+    }
-+    if (CreateInstance(&fnList) != NV_ENC_SUCCESS) {
-+      result.report = "NvEncodeAPICreateInstance failed";
-+      break;
-+    }
-+    if (cuInit(0) != CUDA_SUCCESS) {
-+      result.report = "cuInit failed";
-+      break;
-+    }
-+    CUdevice device;
-+    if (cuDeviceGet(&device, 0) != CUDA_SUCCESS) {
-+      result.report = "cuDeviceGet failed";
-+      break;
-+    }
-+    cuDeviceGetName(device_name, sizeof(device_name), device);
-+    result.device = device_name;
-+#if CUDA_VERSION >= 13000
-+    if (cuCtxCreate(&cu_ctx, nullptr, 0, device) != CUDA_SUCCESS) {
-+#else
-+    if (cuCtxCreate(&cu_ctx, 0, device) != CUDA_SUCCESS) {
-+#endif
-+      result.report = std::string("cuCtxCreate failed on \"") + device_name +
-+                      "\"";
-+      cu_ctx = nullptr;
-+      break;
-+    }
-+
-+    NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS session = {
-+        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
-+    session.device = cu_ctx;
-+    session.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
-+    session.apiVersion = NVENCAPI_VERSION;
-+    const NVENCSTATUS status = fnList.nvEncOpenEncodeSessionEx(&session, &h_encoder);
-+    if (status != NV_ENC_SUCCESS || !h_encoder) {
-+      result.report = std::string("\"") + device_name +
-+                      "\" has no NVENC encoder (status " +
-+                      std::to_string(status) + ")";
-+      break;
-+    }
-+    if (!SupportsAppH264Encoder(fnList, h_encoder)) {
-+      result.report = std::string("\"") + device_name +
-+                      "\" cannot encode H.264 at a positive size from NV12";
-+      break;
-+    }
-+
-+    result.av1_supported = SupportsAv1Encoder(fnList, h_encoder);
-+    result.state = NvencState::kAvailable;
-+  } while (false);
-+
-+  if (h_encoder) {
-+    fnList.nvEncDestroyEncoder(h_encoder);
-+  }
-+  if (cu_ctx) {
-+    const CUresult destroyed = cuCtxDestroy(cu_ctx);
-+    if (destroyed != CUDA_SUCCESS) {
-+      RTC_LOG(LS_ERROR) << "NVENC probe: cuCtxDestroy failed: "
-+                        << static_cast<int>(destroyed);
-+    }
-+  }
-+  dlclose(module);
-+  return result;
-+}
-+
-+bool LikelyIn(const std::string& proc_version,
-+              const std::vector<std::string>& library_dirs,
-+              const std::vector<std::string>& libraries,
-+              std::string* reason) {
-+  std::string found;
-+  if (!FileReadable(proc_version)) {
-+    if (reason) {
-+      *reason = "no " + proc_version;
-+    }
-+    return false;
-+  }
-+  found += proc_version + "\n";
-+  for (const std::string& library : libraries) {
-+    const std::string path = LibraryIn(library, library_dirs);
-+    if (path.empty()) {
-+      found += library + " is not on the loader path\n";
-+      if (reason) {
-+        *reason = found;
-+      }
-+      return false;
-+    }
-+    found += path + "\n";
-+  }
-+  if (reason) {
-+    *reason = found;
-+  }
-+  return true;
-+}
-+
-+}  // namespace
-+
-+NvencProbeResult ProbeNvenc() {
-+  std::lock_guard<std::mutex> lock(probe_mutex());
-+  if (g_probe.state == NvencState::kNotProbed) {
-+    g_probe = Probe();
-+    RTC_LOG(LS_INFO) << "NVENC probe: "
-+                     << (g_probe.state == NvencState::kAvailable
-+                             ? "H.264 on \"" + g_probe.device + "\""
-+                             : std::string("unavailable"))
-+                     << "\n"
-+                     << g_probe.report;
-+  }
-+  return g_probe;
-+}
-+
-+NvencProbeResult NvencProbeState() {
-+  std::lock_guard<std::mutex> lock(probe_mutex());
-+  return g_probe;
-+}
-+
-+bool NvencLikely(std::string* reason) {
-+  std::lock_guard<std::mutex> lock(probe_mutex());
-+  if (!g_likely_computed) {
-+    g_likely = LikelyIn(kProcDriverVersion, DefaultLibraryDirs(),
-+                        {kCudaLibrary, kNvencLibrary}, &g_likely_reason);
-+    g_likely_computed = true;
-+  }
-+  if (reason) {
-+    *reason = g_likely_reason;
-+  }
-+  return g_likely;
-+}
-+
-+bool NvencLikelyIn(const std::string& proc_version,
-+                   const std::vector<std::string>& library_dirs,
-+                   std::string* reason) {
-+  return LikelyIn(proc_version, library_dirs, {kCudaLibrary, kNvencLibrary},
-+                  reason);
-+}
-+
-+bool NvdecLikely() {
-+  return LikelyIn(kProcDriverVersion, DefaultLibraryDirs(),
-+                  {kCudaLibrary, kNvdecLibrary}, nullptr);
-+}
-+
-+}  // namespace livekit_ffi
-diff -r a/src/nvidia/nvenc_probe.h b/src/nvidia/nvenc_probe.h
---- a/src/nvidia/nvenc_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.h	2026-12-07 14:18:52.055297164 -0800
-@@ -0,0 +1,48 @@
-+// Semaphore patch: NVENC's probe, split out of the encoder factory so that building the factory
-+// list never initialises CUDA. See src/nvenc.rs and third_party/PATCHES.md.
-+
-+#ifndef WEBRTC_NVIDIA_NVENC_PROBE_H_
-+#define WEBRTC_NVIDIA_NVENC_PROBE_H_
-+
-+#include <string>
-+#include <vector>
-+
-+namespace livekit_ffi {
-+
-+enum class NvencState { kNotProbed, kAvailable, kUnavailable };
-+
-+struct NvencProbeResult {
-+  NvencState state = NvencState::kNotProbed;
-+  // Whether the GPU can encode AV1 as well; only meaningful when available.
-+  bool av1_supported = false;
-+  // The GPU's name ("NVIDIA GeForce ..."), when the probe found one.
-+  std::string device;
-+  // One line per step, or why NVENC can't be used here.
-+  std::string report;
-+};
-+
-+/// Probes once per process (blocking: it initialises CUDA and opens an encode session) and
-+/// returns the result; later calls return the first one. The temporary CUDA context and encode
-+/// session it makes are released before it returns.
-+NvencProbeResult ProbeNvenc();
-+
-+/// What the probe found, without probing.
-+NvencProbeResult NvencProbeState();
-+
-+/// Whether NVENC is likely to work, from files alone: /proc/driver/nvidia/version and the
-+/// loader's libcuda.so.1 and libnvidia-encode.so.1. Loads nothing. Computed once.
-+bool NvencLikely(std::string* reason = nullptr);
-+
-+/// NvencLikely against another version file and library folders, not cached. For tests.
-+bool NvencLikelyIn(const std::string& proc_version,
-+                   const std::vector<std::string>& library_dirs,
-+                   std::string* reason = nullptr);
-+
-+/// Whether NVDEC is likely to work, from files alone: /proc/driver/nvidia/version,
-+/// libcuda.so.1 and libnvcuvid.so.1. Loads nothing. Used by the decoder factory instead of
-+/// initialising CUDA there.
-+bool NvdecLikely();
-+
-+}  // namespace livekit_ffi
-+
-+#endif  // WEBRTC_NVIDIA_NVENC_PROBE_H_
-diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_factory.cpp
---- a/src/nvidia/nvidia_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 14:43:20.846422671 -0800
-@@ -3,11 +3,11 @@
- #include <modules/video_coding/codecs/h264/include/h264.h>
- 
- #include <cstdlib>
--#include <dlfcn.h>
- #include <memory>
- #include <mutex>
- 
- #include "cuda_context.h"
-+#include "nvenc_probe.h"
- #include "h264_decoder_impl.h"
- #include "h265_decoder_impl.h"
- #include "rtc_base/logging.h"
-@@ -16,6 +16,54 @@
- 
- namespace {
- 
-+// Semaphore patch: the NVDEC decoder holds the CUDA context's reference. The factory does not:
-+// it lives for the peer connection factory's life (a call, at least), while the context has to
-+// go when the decoders do. Each decoder takes its own reference, and CudaContext destroys the
-+// context when the last encoder or decoder is destroyed. Release() does not drop it: WebRTC may
-+// configure and decode the same decoder again.
-+class CudaReferencedDecoder : public VideoDecoder {
-+ public:
-+  CudaReferencedDecoder(livekit_ffi::CudaContext* context,
-+                        std::unique_ptr<VideoDecoder> decoder)
-+      : context_(context), decoder_(std::move(decoder)) {}
-+
-+  ~CudaReferencedDecoder() override {
-+    decoder_.reset();
-+    context_->Shutdown();
-+  }
-+
-+  bool Configure(const Settings& settings) override {
-+    return decoder_->Configure(settings);
-+  }
-+
-+  int32_t Decode(const EncodedImage& input_image,
-+                 int64_t render_time_ms) override {
-+    return decoder_->Decode(input_image, /*missing_frames=*/false,
-+                            render_time_ms);
-+  }
-+
-+  int32_t Decode(const EncodedImage& input_image,
-+                 bool missing_frames,
-+                 int64_t render_time_ms) override {
-+    return decoder_->Decode(input_image, missing_frames, render_time_ms);
-+  }
-+
-+  int32_t RegisterDecodeCompleteCallback(
-+      DecodedImageCallback* callback) override {
-+    return decoder_->RegisterDecodeCompleteCallback(callback);
-+  }
-+
-+  int32_t Release() override { return decoder_->Release(); }
-+
-+  DecoderInfo GetDecoderInfo() const override {
-+    return decoder_->GetDecoderInfo();
-+  }
-+
-+ private:
-+  livekit_ffi::CudaContext* context_;
-+  std::unique_ptr<VideoDecoder> decoder_;
-+};
-+
- constexpr char kDisableNvdecEnvVar[] = "LK_DISABLE_NVDEC";
- 
- bool IsNvdecDisabledByEnv() {
-@@ -34,69 +82,28 @@
- 
- constexpr char kSdpKeyNameCodecImpl[] = "implementation_name";
- constexpr char kCodecName[] = "NvCodec";
--constexpr char kNvdecRuntimeLibrary[] = "libnvcuvid.so.1";
- 
--namespace {
-+// Semaphore patch: no CUDA here. Finding the GPU's compute capability needs a CUDA context,
-+// and building this factory happens when a call starts; #1106 is what that cost. NVDEC's
-+// formats are listed from files alone (IsSupported), which is every GPU since Maxwell. A
-+// Kepler GPU is advertised formats it then fails to decode, and WebRTC falls back.
-+std::vector<SdpVideoFormat> SupportedNvDecoderCodecs() {
-+  std::vector<SdpVideoFormat> supportedFormats = {
-+      // Constrained Baseline Profile does not support NvDecoder, but WebRTC
-+      // uses this profile by default,
-+      // so it must be returned in this method.
-+      CreateH264Format(webrtc::H264Profile::kProfileConstrainedBaseline,
-+                       webrtc::H264Level::kLevel5_1, "1"),
-+      CreateH264Format(webrtc::H264Profile::kProfileBaseline,
-+                       webrtc::H264Level::kLevel5_1, "1"),
-+      CreateH264Format(webrtc::H264Profile::kProfileHigh,
-+                       webrtc::H264Level::kLevel5_1, "1"),
-+      CreateH264Format(webrtc::H264Profile::kProfileMain,
-+                       webrtc::H264Level::kLevel5_1, "1"),
-+      SdpVideoFormat("H265"),
-+      SdpVideoFormat("HEVC"),
-+  };
- 
--bool IsNvdecRuntimeAvailable() {
--  void* hModule = dlopen(kNvdecRuntimeLibrary, RTLD_LAZY | RTLD_LOCAL);
--  if (!hModule) {
--    RTC_LOG(LS_WARNING) << "NVDEC runtime library (" << kNvdecRuntimeLibrary
--                        << ") not found, hardware decoding unavailable.";
--    return false;
--  }
--
--  dlclose(hModule);
--  return true;
--}
--
--}  // namespace
--
--static int GetCudaDeviceCapabilityMajorVersion(CUcontext context) {
--  cuCtxSetCurrent(context);
--
--  CUdevice device;
--  cuCtxGetDevice(&device);
--
--  int major;
--  cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,
--                       device);
--
--  return major;
--}
--
--std::vector<SdpVideoFormat> SupportedNvDecoderCodecs(CUcontext context) {
--  std::vector<SdpVideoFormat> supportedFormats;
--
--  // HardwareGeneration Kepler is 3.x
--  // https://docs.nvidia.com/deploy/cuda-compatibility/index.html#faq
--  // Kepler support h264 profile Main, Highprofile up to Level4.1
--  // https://docs.nvidia.com/video-technologies/video-codec-sdk/nvdec-video-decoder-api-prog-guide/index.html#video-decoder-capabilities__table_o3x_fms_3lb
--  if (GetCudaDeviceCapabilityMajorVersion(context) <= 3) {
--    supportedFormats = {
--        CreateH264Format(webrtc::H264Profile::kProfileHigh,
--                         webrtc::H264Level::kLevel4_1, "1"),
--        CreateH264Format(webrtc::H264Profile::kProfileMain,
--                         webrtc::H264Level::kLevel4_1, "1"),
--    };
--  } else {
--    supportedFormats = {
--        // Constrained Baseline Profile does not support NvDecoder, but WebRTC
--        // uses this profile by default,
--        // so it must be returned in this method.
--        CreateH264Format(webrtc::H264Profile::kProfileConstrainedBaseline,
--                         webrtc::H264Level::kLevel5_1, "1"),
--        CreateH264Format(webrtc::H264Profile::kProfileBaseline,
--                         webrtc::H264Level::kLevel5_1, "1"),
--        CreateH264Format(webrtc::H264Profile::kProfileHigh,
--                         webrtc::H264Level::kLevel5_1, "1"),
--        CreateH264Format(webrtc::H264Profile::kProfileMain,
--                         webrtc::H264Level::kLevel5_1, "1"),
--        SdpVideoFormat("H265"),
--        SdpVideoFormat("HEVC"),
--    };
--  }
--
-   for (auto& format : supportedFormats) {
-     format.parameters.emplace(kSdpKeyNameCodecImpl, kCodecName);
-   }
-@@ -104,57 +111,38 @@
-   return supportedFormats;
- }
- 
--NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory()
--    : cu_context_(nullptr) {
-+NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory() {
-   if (IsNvdecDisabledByEnv()) {
-     LogNvdecDisabledByEnv();
-     return;
-   }
- 
--  if (!IsNvdecRuntimeAvailable()) {
-+  // Semaphore patch: list formats from files, and make no CUDA context until a decoder is
-+  // actually created (Create does that).
-+  if (!livekit_ffi::NvdecLikely()) {
-     RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory created without NVDEC "
--                        "support because the runtime library is unavailable.";
-+                        "support because the driver's libraries are unavailable.";
-     return;
-   }
- 
--  cu_context_ = livekit_ffi::CudaContext::GetInstance();
--  if (cu_context_->Initialize()) {
--    supported_formats_ = SupportedNvDecoderCodecs(cu_context_->GetContext());
--  } else {
--    RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
--    cu_context_ = nullptr;
--  }
-+  supported_formats_ = SupportedNvDecoderCodecs();
-   RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory created with "
-                    << supported_formats_.size() << " supported formats.";
- }
- 
--NvidiaVideoDecoderFactory::~NvidiaVideoDecoderFactory() {
--  if (cu_context_) {
--    // This ownership model relies on WebRTC releasing decoders before their
--    // owning factory, so the factory lifetime bounds this context reference.
--    RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory destroyed; releasing CUDA "
--                        "context.";
--    cu_context_->Shutdown();
--    cu_context_ = nullptr;
--  }
--}
--
- bool NvidiaVideoDecoderFactory::IsSupported() {
-   if (IsNvdecDisabledByEnv()) {
-     LogNvdecDisabledByEnv();
-     return false;
-   }
- 
--  if (!livekit_ffi::CudaContext::IsAvailable()) {
--    RTC_LOG(LS_WARNING) << "Cuda Context is not available.";
-+  // Semaphore patch: files only, no cuInit at call start. Create makes the context.
-+  if (!livekit_ffi::NvdecLikely()) {
-+    RTC_LOG(LS_WARNING) << "NVDEC's driver libraries are not available.";
-     return false;
-   }
- 
--  if (!IsNvdecRuntimeAvailable()) {
--    return false;
--  }
--
--  std::cout << "Nvidia Decoder is supported." << std::endl;
-+  RTC_LOG(LS_INFO) << "Nvidia Decoder is supported.";
-   return true;
- }
- 
-@@ -164,23 +152,25 @@
-   // Check if the requested format is supported.
-   for (const auto& supported_format : supported_formats_) {
-     if (format.IsSameCodec(supported_format)) {
--      // If the format is supported, create and return the decoder.
--      if (!cu_context_) {
--        auto* ctx = livekit_ffi::CudaContext::GetInstance();
--        if (!ctx->Initialize()) {
--          RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
--          return nullptr;
--        }
--        cu_context_ = ctx;
-+      // Semaphore patch: the decoder takes the reference, the factory holds none. A context
-+      // that cannot start means no decoder: the caller falls back to software for H264.
-+      auto* ctx = livekit_ffi::CudaContext::GetInstance();
-+      if (!ctx->Initialize()) {
-+        RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
-+        return nullptr;
-       }
-       if (format.name == "H264") {
-         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H264";
--        return std::make_unique<NvidiaH264DecoderImpl>(cu_context_->GetContext());
-+        return std::make_unique<CudaReferencedDecoder>(
-+            ctx, std::make_unique<NvidiaH264DecoderImpl>(ctx->GetContext()));
-       }
-       if (format.name == "H265" || format.name == "HEVC") {
-         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H265/HEVC";
--        return std::make_unique<NvidiaH265DecoderImpl>(cu_context_->GetContext());
-+        return std::make_unique<CudaReferencedDecoder>(
-+            ctx, std::make_unique<NvidiaH265DecoderImpl>(ctx->GetContext()));
-       }
-+      ctx->Shutdown();
-+      return nullptr;
-     }
-   }
-   return nullptr;
-diff -r a/src/nvidia/nvidia_decoder_factory.h b/src/nvidia/nvidia_decoder_factory.h
---- a/src/nvidia/nvidia_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-07 14:42:35.927418832 -0800
-@@ -8,14 +8,13 @@
- #include "api/environment/environment.h"
- #include "api/video_codecs/sdp_video_format.h"
- #include "api/video_codecs/video_decoder_factory.h"
--#include "cuda_context.h"
- 
- namespace webrtc {
- 
- class NvidiaVideoDecoderFactory : public VideoDecoderFactory {
-  public:
-   NvidiaVideoDecoderFactory();
--  ~NvidiaVideoDecoderFactory() override;
-+  ~NvidiaVideoDecoderFactory() override = default;
- 
-   static bool IsSupported();
- 
-@@ -26,7 +25,6 @@
- 
-  private:
-   std::vector<SdpVideoFormat> supported_formats_;
--  livekit_ffi::CudaContext* cu_context_;
- };
- 
- }  // namespace webrtc
-diff -r a/src/nvidia/nvidia_encoder_factory.cpp b/src/nvidia/nvidia_encoder_factory.cpp
---- a/src/nvidia/nvidia_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 14:36:25.875387212 -0800
-@@ -5,6 +5,7 @@
- #include <map>
- #include <memory>
- #include <string>
-+#include <utility>
- #include <vector>
- 
- #include "absl/container/inlined_vector.h"
-@@ -13,215 +14,79 @@
- #include "cuda_context.h"
- #include "h264_encoder_impl.h"
- #include "h265_encoder_impl.h"
--#include "nvEncodeAPI.h"
-+#include "nvenc_probe.h"
- #include "rtc_base/logging.h"
- 
--#include <dlfcn.h>
--
- namespace webrtc {
- 
- namespace {
- 
--struct NvencProbeResult {
--  bool encoder_supported = false;
--  bool av1_supported = false;
--};
-+// Semaphore patch: the NVENC encoder holds the CUDA context's reference. The factory does not:
-+// it lives for the peer connection factory's life (a call, at least), while the context has to
-+// go when the encoders do. Each layer of a simulcast has its own encoder, and so its own
-+// reference; CudaContext destroys the context when the last encoder is destroyed. The reference
-+// is not dropped in Release(): WebRTC may initialise the same encoder again afterwards, and the
-+// NVIDIA encoder keeps the context handle it was built with.
-+class CudaReferencedEncoder : public VideoEncoder {
-+ public:
-+  CudaReferencedEncoder(livekit_ffi::CudaContext* context,
-+                        std::unique_ptr<VideoEncoder> encoder)
-+      : context_(context), encoder_(std::move(encoder)) {}
- 
--bool GuidEquals(const GUID& lhs, const GUID& rhs) {
--  return std::memcmp(&lhs, &rhs, sizeof(GUID)) == 0;
--}
-+  ~CudaReferencedEncoder() override {
-+    encoder_.reset();
-+    context_->Shutdown();
-+  }
- 
--bool SupportsEncodeGuid(NV_ENCODE_API_FUNCTION_LIST& fnList,
--                        void* hEncoder,
--                        const GUID& encodeGuid) {
--  uint32_t guid_count = 0;
--  NVENCSTATUS nvStatus =
--      fnList.nvEncGetEncodeGUIDCount(hEncoder, &guid_count);
--  if (nvStatus != NV_ENC_SUCCESS || guid_count == 0) {
--    return false;
-+  int32_t InitEncode(const VideoCodec* codec_settings,
-+                     const Settings& settings) override {
-+    return encoder_->InitEncode(codec_settings, settings);
-   }
- 
--  std::vector<GUID> guids(guid_count);
--  uint32_t written_guid_count = 0;
--  nvStatus = fnList.nvEncGetEncodeGUIDs(hEncoder, guids.data(), guid_count,
--                                        &written_guid_count);
--  if (nvStatus != NV_ENC_SUCCESS || written_guid_count == 0) {
--    return false;
-+  int32_t RegisterEncodeCompleteCallback(
-+      EncodedImageCallback* callback) override {
-+    return encoder_->RegisterEncodeCompleteCallback(callback);
-   }
- 
--  written_guid_count = std::min(written_guid_count, guid_count);
--  return std::any_of(guids.begin(), guids.begin() + written_guid_count,
--                     [&](const GUID& guid) {
--                       return GuidEquals(guid, encodeGuid);
--                     });
--}
-+  int32_t Release() override {
-+    return encoder_->Release();
-+  }
- 
--bool SupportsInputFormat(NV_ENCODE_API_FUNCTION_LIST& fnList,
--                         void* hEncoder,
--                         const GUID& encodeGuid,
--                         NV_ENC_BUFFER_FORMAT required_format) {
--  uint32_t format_count = 0;
--  NVENCSTATUS nvStatus =
--      fnList.nvEncGetInputFormatCount(hEncoder, encodeGuid, &format_count);
--  if (nvStatus != NV_ENC_SUCCESS || format_count == 0) {
--    return false;
-+  int32_t Encode(const VideoFrame& frame,
-+                 const std::vector<VideoFrameType>* frame_types) override {
-+    return encoder_->Encode(frame, frame_types);
-   }
- 
--  std::vector<NV_ENC_BUFFER_FORMAT> formats(format_count);
--  uint32_t written_format_count = 0;
--  nvStatus = fnList.nvEncGetInputFormats(
--      hEncoder, encodeGuid, formats.data(), format_count, &written_format_count);
--  if (nvStatus != NV_ENC_SUCCESS || written_format_count == 0) {
--    return false;
-+  void SetRates(const RateControlParameters& parameters) override {
-+    encoder_->SetRates(parameters);
-   }
- 
--  written_format_count = std::min(written_format_count, format_count);
--  return std::any_of(formats.begin(), formats.begin() + written_format_count,
--                     [&](NV_ENC_BUFFER_FORMAT format) {
--                       return format == required_format;
--                     });
--}
--
--bool SupportsPositiveDimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
--                                   void* hEncoder,
--                                   const GUID& encodeGuid) {
--  NV_ENC_CAPS_PARAM capsParam = {NV_ENC_CAPS_PARAM_VER};
--
--  int max_width = 0;
--  capsParam.capsToQuery = NV_ENC_CAPS_WIDTH_MAX;
--  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &capsParam,
--                                &max_width) != NV_ENC_SUCCESS ||
--      max_width <= 0) {
--    return false;
-+  void SetFecControllerOverride(
-+      FecControllerOverride* fec_controller_override) override {
-+    encoder_->SetFecControllerOverride(fec_controller_override);
-   }
- 
--  int max_height = 0;
--  capsParam.capsToQuery = NV_ENC_CAPS_HEIGHT_MAX;
--  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &capsParam,
--                                &max_height) != NV_ENC_SUCCESS ||
--      max_height <= 0) {
--    return false;
-+  void OnPacketLossRateUpdate(float packet_loss_rate) override {
-+    encoder_->OnPacketLossRateUpdate(packet_loss_rate);
-   }
- 
--  return true;
--}
--
--bool SupportsAv1Encoding(NV_ENCODE_API_FUNCTION_LIST& fnList,
--                         void* hEncoder) {
--  return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID) &&
--         SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID,
--                             NV_ENC_BUFFER_FORMAT_IYUV) &&
--         SupportsPositiveDimensionCaps(fnList, hEncoder,
--                                       NV_ENC_CODEC_AV1_GUID);
--}
--
--NvencProbeResult ProbeNvencSupport() {
--  NvencProbeResult result;
--  if (!livekit_ffi::CudaContext::IsAvailable()) {
--    RTC_LOG(LS_WARNING) << "CUDA is not available, NVENC disabled.";
--    return result;
-+  void OnRttUpdate(int64_t rtt_ms) override {
-+    encoder_->OnRttUpdate(rtt_ms);
-   }
- 
--  // CUDA being available does NOT imply NVENC is present. Compute-only GPUs
--  // (H100, A100, etc.) have full CUDA support but no encode hardware.
--  // Probe the NVENC library and try to open a session to be sure.
--  void* hModule = dlopen("libnvidia-encode.so.1", RTLD_LAZY);
--  if (!hModule) {
--    RTC_LOG(LS_WARNING) << "NVENC library (libnvidia-encode.so.1) not found, "
--                           "hardware encoding unavailable.";
--    return result;
-+  void OnLossNotification(
-+      const LossNotification& loss_notification) override {
-+    encoder_->OnLossNotification(loss_notification);
-   }
- 
--  auto NvEncodeAPIGetMaxSupportedVersion =
--      (NVENCSTATUS(NVENCAPI*)(uint32_t*))dlsym(
--          hModule, "NvEncodeAPIGetMaxSupportedVersion");
--  auto NvEncodeAPICreateInstance =
--      (NVENCSTATUS(NVENCAPI*)(NV_ENCODE_API_FUNCTION_LIST*))dlsym(
--          hModule, "NvEncodeAPICreateInstance");
--
--  NV_ENCODE_API_FUNCTION_LIST fnList = {NV_ENCODE_API_FUNCTION_LIST_VER};
--  CUcontext cuCtx = nullptr;
--  void* hEncoder = nullptr;
--
--  do {
--    if (!NvEncodeAPIGetMaxSupportedVersion || !NvEncodeAPICreateInstance) {
--      RTC_LOG(LS_WARNING) << "NVENC API entry points not found in library.";
--      break;
--    }
--
--    uint32_t maxVersion = 0;
--    if (NvEncodeAPIGetMaxSupportedVersion(&maxVersion) != NV_ENC_SUCCESS) {
--      RTC_LOG(LS_WARNING) << "NvEncodeAPIGetMaxSupportedVersion failed.";
--      break;
--    }
--
--    uint32_t currentVersion =
--        (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
--    if (currentVersion > maxVersion) {
--      RTC_LOG(LS_WARNING) << "NVENC driver version too old: driver supports "
--                          << maxVersion << ", SDK requires " << currentVersion;
--      break;
--    }
--
--    if (NvEncodeAPICreateInstance(&fnList) != NV_ENC_SUCCESS) {
--      RTC_LOG(LS_WARNING) << "NvEncodeAPICreateInstance failed.";
--      break;
--    }
--
--    CUresult cuRes = cuInit(0);
--    if (cuRes != CUDA_SUCCESS) {
--      RTC_LOG(LS_WARNING) << "cuInit failed during NVENC probe.";
--      break;
--    }
--
--    CUdevice cuDevice;
--    cuRes = cuDeviceGet(&cuDevice, 0);
--    if (cuRes != CUDA_SUCCESS) {
--      RTC_LOG(LS_WARNING) << "cuDeviceGet failed during NVENC probe.";
--      break;
--    }
--
--#if CUDA_VERSION >= 13000
--    cuRes = cuCtxCreate(&cuCtx, nullptr, 0, cuDevice);
--#else
--    cuRes = cuCtxCreate(&cuCtx, 0, cuDevice);
--#endif
--    if (cuRes != CUDA_SUCCESS || !cuCtx) {
--      RTC_LOG(LS_WARNING) << "cuCtxCreate failed during NVENC probe.";
--      break;
--    }
--
--    NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS sessionParams = {
--        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
--    sessionParams.device = cuCtx;
--    sessionParams.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
--    sessionParams.apiVersion = NVENCAPI_VERSION;
--
--    NVENCSTATUS nvStatus =
--        fnList.nvEncOpenEncodeSessionEx(&sessionParams, &hEncoder);
--    if (nvStatus != NV_ENC_SUCCESS || !hEncoder) {
--      char deviceName[80] = {};
--      cuDeviceGetName(deviceName, sizeof(deviceName), cuDevice);
--      RTC_LOG(LS_WARNING) << "NVENC not available on GPU \"" << deviceName
--                          << "\" (status=" << nvStatus
--                          << "). This GPU likely lacks encode hardware.";
--      break;
--    }
--
--    result.encoder_supported = true;
--    result.av1_supported = SupportsAv1Encoding(fnList, hEncoder);
--  } while (false);
--
--  if (hEncoder) {
--    fnList.nvEncDestroyEncoder(hEncoder);
-+  EncoderInfo GetEncoderInfo() const override {
-+    return encoder_->GetEncoderInfo();
-   }
--  if (cuCtx) {
--    cuCtxDestroy(cuCtx);
--  }
--  dlclose(hModule);
- 
--  return result;
--}
-+ private:
-+  livekit_ffi::CudaContext* context_;
-+  std::unique_ptr<VideoEncoder> encoder_;
-+};
- 
- }  // namespace
- 
-@@ -238,6 +103,9 @@
-   // Some stacks use 'HEVC' name.
-   supported_formats_.push_back(SdpVideoFormat("HEVC"));
- 
-+  // Semaphore patch: never probes here. AV1 is listed only once a share's probe has confirmed
-+  // it, because finding out needs CUDA (and a peer connection made before the probe was never
-+  // offered AV1 anyway). The app publishes H.264.
-   if (IsAv1Supported()) {
-     absl::InlinedVector<ScalabilityMode, kScalabilityModeCount>
-         scalability_modes;
-@@ -245,93 +113,101 @@
-     supported_formats_.push_back(
-         SdpVideoFormat(SdpVideoFormat::AV1Profile0(), scalability_modes));
-     RTC_LOG(LS_INFO) << "NVIDIA AV1 NVENC encoder is available.";
--  } else {
--    RTC_LOG(LS_INFO)
--        << "NVIDIA AV1 NVENC encoder is not supported on this GPU.";
-   }
- }
- 
--NvidiaVideoEncoderFactory::~NvidiaVideoEncoderFactory() {
--  if (cu_context_) {
--    // This ownership model relies on WebRTC releasing encoders before their
--    // owning factory, so the factory lifetime bounds this context reference.
--    RTC_LOG(LS_INFO) << "NvidiaVideoEncoderFactory destroyed; releasing CUDA "
--                        "context.";
--    cu_context_->Shutdown();
--    cu_context_ = nullptr;
--  }
--}
-+NvidiaVideoEncoderFactory::~NvidiaVideoEncoderFactory() = default;
- 
- namespace {
- 
--const NvencProbeResult& CachedNvencProbe() {
--  static const NvencProbeResult probe = [] {
--    NvencProbeResult result = ProbeNvencSupport();
--    RTC_LOG(LS_INFO) << "NVIDIA NVENC hardware encoder "
--                     << (result.encoder_supported ? "is available."
--                                                  : "is not available.");
--    return result;
--  }();
--  return probe;
-+// Semaphore patch: what files say until the probe has run, then what it found. A peer
-+// connection only ever offers the formats its factory listed when it was made, so listing
-+// nothing before the probe would mean listing nothing for a call that shares later.
-+livekit_ffi::NvencProbeResult CurrentProbeState() {
-+  return livekit_ffi::NvencProbeState();
- }
- 
- }  // namespace
- 
- bool NvidiaVideoEncoderFactory::IsSupported() {
--  return CachedNvencProbe().encoder_supported;
-+  switch (CurrentProbeState().state) {
-+    case livekit_ffi::NvencState::kNotProbed:
-+      return livekit_ffi::NvencLikely();
-+    case livekit_ffi::NvencState::kAvailable:
-+      return true;
-+    case livekit_ffi::NvencState::kUnavailable:
-+      return false;
-+  }
-+  return false;
- }
- 
- bool NvidiaVideoEncoderFactory::IsAv1Supported() {
--  return CachedNvencProbe().av1_supported;
-+  const livekit_ffi::NvencProbeResult probe = livekit_ffi::NvencProbeState();
-+  return probe.state == livekit_ffi::NvencState::kAvailable &&
-+         probe.av1_supported;
- }
- 
- std::unique_ptr<VideoEncoder> NvidiaVideoEncoderFactory::Create(
-     const Environment& env,
-     const SdpVideoFormat& format) {
-+  // An encoder is only made to encode, so probing here is still lazy; the app normally probes
-+  // already, off this thread. Nothing (and a fallback to another encoder) when the probe found
-+  // no encoder.
-+  if (livekit_ffi::ProbeNvenc().state != livekit_ffi::NvencState::kAvailable) {
-+    return nullptr;
-+  }
-   // Check if the requested format is supported.
-   for (const auto& supported_format : supported_formats_) {
-     if (format.IsSameCodec(supported_format)) {
--      if (!cu_context_) {
--        auto* ctx = livekit_ffi::CudaContext::GetInstance();
--        if (!ctx->Initialize()) {
--          RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
--          return nullptr;
--        }
--        cu_context_ = ctx;
-+      auto* context = livekit_ffi::CudaContext::GetInstance();
-+      if (!context->Initialize()) {
-+        RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
-+        return nullptr;
-       }
--
-       if (format.name == "H264") {
-         RTC_LOG(LS_INFO) << "Using NVIDIA HW encoder (NVENC) for H264";
--        return std::make_unique<NvidiaH264EncoderImpl>(
--            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
--            NV_ENC_BUFFER_FORMAT_IYUV, format);
-+        return std::make_unique<CudaReferencedEncoder>(
-+            context,
-+            std::make_unique<NvidiaH264EncoderImpl>(
-+                env, context->GetContext(), CU_MEMORYTYPE_DEVICE,
-+                NV_ENC_BUFFER_FORMAT_IYUV, format));
-       }
- 
-       if (format.name == "H265" || format.name == "HEVC") {
-         RTC_LOG(LS_INFO) << "Using NVIDIA HW encoder (NVENC) for H265/HEVC";
--        return std::make_unique<NvidiaH265EncoderImpl>(
--            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
--            NV_ENC_BUFFER_FORMAT_IYUV, format);
-+        return std::make_unique<CudaReferencedEncoder>(
-+            context,
-+            std::make_unique<NvidiaH265EncoderImpl>(
-+                env, context->GetContext(), CU_MEMORYTYPE_DEVICE,
-+                NV_ENC_BUFFER_FORMAT_IYUV, format));
-       }
- 
-       if (format.name == "AV1") {
-         RTC_LOG(LS_INFO) << "Using NVIDIA HW encoder (NVENC) for AV1";
--        return std::make_unique<NvidiaAV1EncoderImpl>(
--            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
--            NV_ENC_BUFFER_FORMAT_IYUV, format);
-+        return std::make_unique<CudaReferencedEncoder>(
-+            context,
-+            std::make_unique<NvidiaAV1EncoderImpl>(
-+                env, context->GetContext(), CU_MEMORYTYPE_DEVICE,
-+                NV_ENC_BUFFER_FORMAT_IYUV, format));
-       }
-+      context->Shutdown();
-+      return nullptr;
-     }
-   }
-   return nullptr;
- }
-+
- std::vector<SdpVideoFormat> NvidiaVideoEncoderFactory::GetSupportedFormats()
-     const {
-+  if (!IsSupported()) {
-+    return {};
-+  }
-   return supported_formats_;
- }
- 
- std::vector<SdpVideoFormat> NvidiaVideoEncoderFactory::GetImplementations()
-     const {
--  return supported_formats_;
-+  return GetSupportedFormats();
- }
- 
- }  // namespace webrtc
-diff -r a/src/nvidia/nvidia_encoder_factory.h b/src/nvidia/nvidia_encoder_factory.h
---- a/src/nvidia/nvidia_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-07 14:18:43.904296467 -0800
-@@ -8,7 +8,6 @@
- #include "api/environment/environment.h"
- #include "api/video_codecs/sdp_video_format.h"
- #include "api/video_codecs/video_encoder_factory.h"
--#include "cuda_context.h"
- 
- namespace webrtc {
- 
-@@ -36,7 +35,6 @@
-   static bool IsAv1Supported();
- 
-   std::vector<SdpVideoFormat> supported_formats_;
--  livekit_ffi::CudaContext* cu_context_ = nullptr;
- };
- 
- }  // namespace webrtc
-diff -r a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
---- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.cpp	2026-12-07 14:14:51.985276650 -0800
+diff -ruN a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
+--- a/src/openh264/openh264_encoder.cpp
++++ b/src/openh264/openh264_encoder.cpp
 @@ -0,0 +1,361 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
@@ -2576,9 +3017,9 @@ diff -r a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
---- a/src/openh264/openh264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.h	2026-12-07 14:14:51.986276650 -0800
+diff -ruN a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
+--- a/src/openh264/openh264_encoder.h
++++ b/src/openh264/openh264_encoder.h
 @@ -0,0 +1,36 @@
 +// Semaphore patch: an H.264 Constrained Baseline encoder over Cisco's OpenH264
 +// binary, loaded at runtime (openh264_library.h).
@@ -2616,9 +3057,9 @@ diff -r a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
 +webrtc::SdpVideoFormat OpenH264Format();
 +
 +}  // namespace livekit_ffi
-diff -r a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
---- a/src/openh264/openh264_library.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.cpp	2026-12-07 14:14:51.986276650 -0800
+diff -ruN a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
+--- a/src/openh264/openh264_library.cpp
++++ b/src/openh264/openh264_library.cpp
 @@ -0,0 +1,140 @@
 +// Semaphore patch: see openh264_library.h.
 +
@@ -2760,9 +3201,9 @@ diff -r a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
---- a/src/openh264/openh264_library.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.h	2026-12-07 14:14:51.986276650 -0800
+diff -ruN a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
+--- a/src/openh264/openh264_library.h
++++ b/src/openh264/openh264_library.h
 @@ -0,0 +1,35 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime by full path.
 +//
@@ -2799,9 +3240,9 @@ diff -r a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
 +const OpenH264Api* LoadedOpenH264();
 +
 +}  // namespace livekit_ffi
-diff -r a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
---- a/src/openh264/wels/LICENSE	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/LICENSE	2026-12-07 14:14:51.986276650 -0800
+diff -ruN a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
+--- a/src/openh264/wels/LICENSE
++++ b/src/openh264/wels/LICENSE
 @@ -0,0 +1,23 @@
 +Copyright (c) 2013, Cisco Systems
 +All rights reserved.
@@ -2827,9 +3268,9 @@ diff -r a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
 +(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 +SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \ No newline at end of file
-diff -r a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
---- a/src/openh264/wels/codec_api.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_api.h	2026-12-07 14:14:51.987372044 -0800
+diff -ruN a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
+--- a/src/openh264/wels/codec_api.h
++++ b/src/openh264/wels/codec_api.h
 @@ -0,0 +1,592 @@
 +/*!
 + *@page License
@@ -3423,9 +3864,9 @@ diff -r a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
 +#endif
 +
 +#endif//WELS_VIDEO_CODEC_SVC_API_H__
-diff -r a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
---- a/src/openh264/wels/codec_app_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_app_def.h	2026-12-07 14:14:51.987372044 -0800
+diff -ruN a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
+--- a/src/openh264/wels/codec_app_def.h
++++ b/src/openh264/wels/codec_app_def.h
 @@ -0,0 +1,820 @@
 +/*!
 + * \copy
@@ -4247,9 +4688,9 @@ diff -r a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
 +} SVuiSarInfo, *PVuiSarInfo;
 +
 +#endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
-diff -r a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
---- a/src/openh264/wels/codec_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_def.h	2026-12-07 14:14:51.987372044 -0800
+diff -ruN a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
+--- a/src/openh264/wels/codec_def.h
++++ b/src/openh264/wels/codec_def.h
 @@ -0,0 +1,216 @@
 +/*!
 + * \copy
@@ -4467,9 +4908,9 @@ diff -r a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
 +};
 +
 +#endif//WELS_VIDEO_CODEC_DEFINITION_H__
-diff -r a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
---- a/src/openh264/wels/codec_ver.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_ver.h	2026-12-07 14:14:51.987372044 -0800
+diff -ruN a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
+--- a/src/openh264/wels/codec_ver.h
++++ b/src/openh264/wels/codec_ver.h
 @@ -0,0 +1,15 @@
 +//The current file is auto-generated by script: generate_codec_ver.sh
 +#ifndef CODEC_VER_H
@@ -4486,9 +4927,9 @@ diff -r a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
 +#define OPENH264_RESERVED (2610)
 +
 +#endif  // CODEC_VER_H
-diff -r a/src/openh264.cpp b/src/openh264.cpp
---- a/src/openh264.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.cpp	2026-12-07 14:14:51.984276650 -0800
+diff -ruN a/src/openh264.cpp b/src/openh264.cpp
+--- a/src/openh264.cpp
++++ b/src/openh264.cpp
 @@ -0,0 +1,20 @@
 +// Semaphore patch: the cxx side of src/openh264.rs.
 +
@@ -4510,9 +4951,9 @@ diff -r a/src/openh264.cpp b/src/openh264.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/openh264.rs b/src/openh264.rs
---- a/src/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.rs	2026-12-07 14:14:51.984276650 -0800
+diff -ruN a/src/openh264.rs b/src/openh264.rs
+--- a/src/openh264.rs
++++ b/src/openh264.rs
 @@ -0,0 +1,19 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. While one is
 +// loaded, the software encoder backend also produces H264 Constrained
@@ -4533,9 +4974,9 @@ diff -r a/src/openh264.rs b/src/openh264.rs
 +        fn openh264_version() -> String;
 +    }
 +}
-diff -r a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
---- a/src/vaapi/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 14:14:51.991276650 -0800
+diff -ruN a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
+--- a/src/vaapi/h264_encoder_impl.cpp
++++ b/src/vaapi/h264_encoder_impl.cpp
 @@ -135,11 +135,11 @@
    configuration_.max_bps = codec_.maxBitrate * 1000;
  
@@ -4553,9 +4994,9 @@ diff -r a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
      auto va_profile = GetVAProfile();
      if (va_profile == VAProfileNone) {
        RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
-diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
---- a/src/vaapi/vaapi_display_drm.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-07 14:14:51.992489510 -0800
+diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
+--- a/src/vaapi/vaapi_display_drm.cpp
++++ b/src/vaapi/vaapi_display_drm.cpp
 @@ -1,10 +1,17 @@
  #include "vaapi_display_drm.h"
  
@@ -4581,8 +5022,7 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 -static bool check_h264_encoding_support(VADisplay va_display) {
 -  VAProfile profile_list[] = {VAProfileH264High, VAProfileH264Main,
 -                              VAProfileH264ConstrainedBaseline};
-+namespace {
- 
+-
 -  VAProfile h264_profile = VAProfileH264ConstrainedBaseline;
 -  int slice_entrypoint;
 -  bool support_encode = false;
@@ -4592,7 +5032,8 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 -  if (!va_display) {
 -    return false;
 -  }
--
++namespace {
+ 
 +// Semaphore patch: whether the display can encode H.264 Constrained Baseline
 +// (the only profile the app sends). Upstream checked High, Main and CB in turn
 +// but, starting from CB, only ever looked at CB; this says so.
@@ -4636,6 +5077,19 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  char* desc;
 +};
 +constexpr unsigned long kDrmIoctlVersion = _IOWR('d', 0x00, DrmVersion);
++
++// The DRM driver behind `fd` ("i915", "xe", "amdgpu", "nvidia-drm"), or "".
++// One ioctl: no driver library is loaded and no GPU context is made.
++std::string DrmDriverName(int fd) {
++  char name[64] = {};
++  DrmVersion version = {};
++  version.name_len = sizeof(name) - 1;
++  version.name = name;
++  if (ioctl(fd, kDrmIoctlVersion, &version) != 0) {
++    return std::string();
++  }
++  return std::string(name, strnlen(name, sizeof(name)));
++}
  
 -    h264_profile = profile_list[i];
 -    int num_entrypoints = max_entrypoints;
@@ -4649,19 +5103,10 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 -        selected_entrypoint = entrypoints[slice_entrypoint];
 -        break;
 -      }
-+// The DRM driver behind `fd` ("i915", "xe", "amdgpu", "nvidia-drm"), or "".
-+// One ioctl: no driver library is loaded and no GPU context is made.
-+std::string DrmDriverName(int fd) {
-+  char name[64] = {};
-+  DrmVersion version = {};
-+  version.name_len = sizeof(name) - 1;
-+  version.name = name;
-+  if (ioctl(fd, kDrmIoctlVersion, &version) != 0) {
-+    return std::string();
-+  }
-+  return std::string(name, strnlen(name, sizeof(name)));
-+}
-+
+-    }
+-    if (support_encode) {
+-      RTC_LOG(LS_INFO) << "Using EntryPoint - " << selected_entrypoint;
+-      break;
 +// /dev/dri/renderD*, in order.
 +std::vector<std::string> RenderNodes() {
 +  std::vector<std::string> nodes;
@@ -4673,10 +5118,6 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +    if (strncmp(entry->d_name, "renderD", 7) == 0) {
 +      nodes.push_back(std::string("/dev/dri/") + entry->d_name);
      }
--    if (support_encode) {
--      RTC_LOG(LS_INFO) << "Using EntryPoint - " << selected_entrypoint;
--      break;
--    }
    }
 +  closedir(dir);
 +  std::sort(nodes.begin(), nodes.end());
@@ -4698,7 +5139,7 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  dlclose(handle);
 +  return true;
 +}
- 
++
 +// The VA drivers that may serve a kernel driver, by file stem
 +// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
 +std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
@@ -4727,7 +5168,7 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  return std::find(drivers.begin(), drivers.end(), driver_name) !=
 +         drivers.end();
 +}
-+
+ 
 +std::string DriverNameEnv() {
 +  const char* name = getenv("LIBVA_DRIVER_NAME");
 +  return name ? name : "";
@@ -4824,18 +5265,18 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  }
 +  return parts;
 +}
- 
--    va_dpy = vaGetDisplayDRM(*drm_fd);
--    if (!va_dpy) {
--      close(*drm_fd);
--      *drm_fd = -1;
++
 +bool FileExists(const std::string& path) {
 +  return access(path.c_str(), R_OK) == 0;
 +}
 +
 +std::mutex g_probe_mutex;
 +livekit_ffi::VaapiProbeResult g_probe;
-+
+ 
+-    va_dpy = vaGetDisplayDRM(*drm_fd);
+-    if (!va_dpy) {
+-      close(*drm_fd);
+-      *drm_fd = -1;
 +livekit_ffi::VaapiProbeResult Probe() {
 +  livekit_ffi::VaapiProbeResult result;
 +  result.state = livekit_ffi::VaapiState::kUnavailable;
@@ -4876,17 +5317,9 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  }
 +  return result;
 +}
- 
--    vaSetErrorCallback(va_dpy, NULL, NULL);
--    vaSetInfoCallback(va_dpy, NULL, NULL);
++
 +}  // namespace
- 
--    int major_ver = 0;
--    int minor_ver = 0;
--    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
--    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
--      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
--      return va_dpy;
++
 +namespace livekit_ffi {
 +
 +VaapiProbeResult ProbeVaapi() {
@@ -4902,12 +5335,20 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  }
 +  return g_probe;
 +}
-+
+ 
+-    vaSetErrorCallback(va_dpy, NULL, NULL);
+-    vaSetInfoCallback(va_dpy, NULL, NULL);
 +VaapiProbeResult VaapiProbeState() {
 +  std::lock_guard<std::mutex> lock(g_probe_mutex);
 +  return g_probe;
 +}
-+
+ 
+-    int major_ver = 0;
+-    int minor_ver = 0;
+-    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
+-    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
+-      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
+-      return va_dpy;
 +bool VaapiLikelyIn(const std::string& sys_class_drm,
 +                   const std::vector<std::string>& driver_dirs,
 +                   const std::string& driver_name,
@@ -4918,21 +5359,21 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  if (!dir) {
 +    if (reason) {
 +      *reason = "no " + sys_class_drm;
++    }
++    return false;
++  }
++  std::vector<std::string> nodes;
++  while (dirent* entry = readdir(dir)) {
++    if (strncmp(entry->d_name, "renderD", 7) == 0) {
++      nodes.push_back(entry->d_name);
      }
 -    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
 -                      << vaErrorStr(va_status);
 -    vaTerminate(va_dpy);
 -    close(*drm_fd);
 -    *drm_fd = -1;
-+    return false;
    }
 -  return NULL;
-+  std::vector<std::string> nodes;
-+  while (dirent* entry = readdir(dir)) {
-+    if (strncmp(entry->d_name, "renderD", 7) == 0) {
-+      nodes.push_back(entry->d_name);
-+    }
-+  }
 +  closedir(dir);
 +  std::sort(nodes.begin(), nodes.end());
 +  for (const std::string& node : nodes) {
@@ -5008,7 +5449,7 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
  
  VaapiDisplayDrm::~VaapiDisplayDrm() {
    Close();
-@@ -118,12 +387,18 @@
+@@ -118,10 +387,16 @@
  
  bool VaapiDisplayDrm::Open() {
    Close();
@@ -5019,21 +5460,19 @@ diff -r a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
 +  const VaapiProbeResult probe = VaapiProbeState();
 +  if (probe.state != VaapiState::kAvailable) {
 +    RTC_LOG(LS_ERROR) << "VA-API display requested before the probe found one";
-     return false;
-   }
++    return false;
++  }
 +  std::string skipped;
 +  if (!OpenNode(probe.device, &drm_fd_, &va_display_, &skipped)) {
 +    RTC_LOG(LS_ERROR) << "Failed to open VA display " << probe.device << ": "
 +                      << skipped;
 +    va_display_ = nullptr;
-+    return false;
-+  }
+     return false;
+   }
    return true;
- }
- 
-diff -r a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
---- a/src/vaapi/vaapi_display_drm.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_display_drm.h	2026-12-07 14:14:51.993276650 -0800
+diff -ruN a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
+--- a/src/vaapi/vaapi_display_drm.h
++++ b/src/vaapi/vaapi_display_drm.h
 @@ -4,8 +4,52 @@
  #include <stdio.h>
  #include <va/va.h>
@@ -5097,9 +5536,9 @@ diff -r a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
    bool Open();
  
    // Check if the VAAPI display is open
-diff -r a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
---- a/src/vaapi/vaapi_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 14:14:51.993276650 -0800
+diff -ruN a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
+--- a/src/vaapi/vaapi_encoder_factory.cpp
++++ b/src/vaapi/vaapi_encoder_factory.cpp
 @@ -2,7 +2,6 @@
  
  #include <memory>
@@ -5191,9 +5630,9 @@ diff -r a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.
  }
  
  }  // namespace webrtc
-diff -r a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
---- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 14:14:51.994276651 -0800
+diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
 @@ -37,10 +37,14 @@
  
  #define BITSTREAM_ALLOCATE_STEPPING 4096
@@ -5272,9 +5711,9 @@ diff -r a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encode
    int prevPicOrderCntMsb, prevPicOrderCntLsb;
    int PicOrderCntMsb, TopFieldOrderCnt;
  
-diff -r a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
---- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 14:14:51.994276651 -0800
+diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h
 @@ -79,6 +79,11 @@
    int current_frame_type;
    uint64_t current_frame_encoding;
@@ -5287,9 +5726,9 @@ diff -r a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_
    uint64_t current_idr_display;
  
    uint8_t* encoded_buffer;
-diff -r a/src/vaapi.cpp b/src/vaapi.cpp
---- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.cpp	2026-12-07 14:14:51.991276650 -0800
+diff -ruN a/src/vaapi.cpp b/src/vaapi.cpp
+--- a/src/vaapi.cpp
++++ b/src/vaapi.cpp
 @@ -0,0 +1,96 @@
 +// Semaphore patch: the cxx side of src/vaapi.rs.
 +
@@ -5387,9 +5826,9 @@ diff -r a/src/vaapi.cpp b/src/vaapi.cpp
 +#endif
 +
 +}  // namespace livekit_ffi
-diff -r a/src/vaapi.rs b/src/vaapi.rs
---- a/src/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.rs	2026-12-07 14:14:51.991276650 -0800
+diff -ruN a/src/vaapi.rs b/src/vaapi.rs
+--- a/src/vaapi.rs
++++ b/src/vaapi.rs
 @@ -0,0 +1,60 @@
 +// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
 +// The encoder factory lists no VA-API format until `vaapi_probe` has found a
@@ -5451,299 +5890,9 @@ diff -r a/src/vaapi.rs b/src/vaapi.rs
 +        ) -> VaapiGuess;
 +    }
 +}
-diff -r a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
---- a/src/video_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/video_decoder_factory.cpp	2026-12-07 14:42:45.813419677 -0800
-@@ -17,9 +17,11 @@
- #include "livekit/video_decoder_factory.h"
- 
- #include <modules/video_coding/codecs/av1/av1_svc_config.h>
-+#include "absl/strings/match.h"
- #include "api/environment/environment.h"
- #include "api/video_codecs/av1_profile.h"
- #include "api/video_codecs/sdp_video_format.h"
-+#include "api/video_codecs/video_decoder_software_fallback_wrapper.h"
- #include "livekit/objc_video_factory.h"
- #include "media/base/media_constants.h"
- #include "modules/video_coding/codecs/h264/include/h264.h"
-@@ -67,6 +69,36 @@
-   }
-   return true;
- }
-+
-+// Semaphore patch: NVDEC's H264 decoder is hardware. WebRTC gives a factory-made decoder no
-+// software fallback of its own (VideoReceiveStream2 substitutes a NullVideoDecoder when Create
-+// fails, and never retries), so the wrapper goes here, where the software H264 decoder is known
-+// to work. Configure goes to NVDEC and, if it fails, to the software decoder; a Decode that
-+// reports WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE switches the rest of the stream.
-+std::unique_ptr<webrtc::VideoDecoder> WithSoftwareFallback(
-+    const webrtc::Environment& env,
-+    const webrtc::SdpVideoFormat& format,
-+    bool internal_h264_decoder_works,
-+    bool is_nvidia,
-+    std::unique_ptr<webrtc::VideoDecoder> decoder) {
-+  if (!is_nvidia || !absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName) ||
-+      !internal_h264_decoder_works) {
-+    return decoder;
-+  }
-+  if (!decoder) {
-+    // No CUDA context, or NVDEC refuses the stream: decode in software.
-+    RTC_LOG(LS_WARNING) << "NVDEC created no H264 decoder; decoding in "
-+                           "software instead.";
-+    return webrtc::H264Decoder::Create();
-+  }
-+  std::unique_ptr<webrtc::VideoDecoder> software =
-+      webrtc::H264Decoder::Create();
-+  if (!software) {
-+    return decoder;
-+  }
-+  return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
-+      env, std::move(software), std::move(decoder));
-+}
- }  // namespace
- 
- VideoDecoderFactory::VideoDecoderFactory()
-@@ -81,7 +113,9 @@
- 
- #if defined(USE_NVIDIA_VIDEO_CODEC)
-   if (webrtc::NvidiaVideoDecoderFactory::IsSupported()) {
--    factories_.push_back(std::make_unique<webrtc::NvidiaVideoDecoderFactory>());
-+    auto factory = std::make_unique<webrtc::NvidiaVideoDecoderFactory>();
-+    nvidia_factory_ = factory.get();
-+    factories_.push_back(std::move(factory));
-   }
- #endif
- 
-@@ -136,10 +170,20 @@
- 
- std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
-     const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
-+  auto create = [&](const std::unique_ptr<webrtc::VideoDecoderFactory>& factory,
-+                    const webrtc::SdpVideoFormat& requested) {
-+    bool is_nvidia = false;
-+#if defined(USE_NVIDIA_VIDEO_CODEC)
-+    is_nvidia = factory.get() == nvidia_factory_;
-+#endif
-+    return WithSoftwareFallback(env, requested, internal_h264_decoder_works_,
-+                                is_nvidia, factory->Create(env, requested));
-+  };
-+
-   for (const auto& factory : factories_) {
-     for (const auto& supported_format : factory->GetSupportedFormats()) {
-       if (supported_format.IsSameCodec(format))
--        return factory->Create(env, format);
-+        return create(factory, format);
-     }
-   }
- 
-@@ -159,7 +203,7 @@
-         else
-           adjusted.parameters.erase("packetization-mode");
-         if (sf.IsSameCodec(adjusted))
--          return factory->Create(env, adjusted);
-+          return create(factory, adjusted);
-       }
-     }
-   }
-diff -r a/src/video_decoder_probe.cpp b/src/video_decoder_probe.cpp
---- a/src/video_decoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.cpp	2026-12-07 14:42:55.201051241 -0800
-@@ -0,0 +1,139 @@
-+// Semaphore patch: see src/video_decoder_probe.rs.
-+
-+#include "livekit/video_decoder_probe.h"
-+
-+#include <algorithm>
-+#include <cctype>
-+#include <cstdint>
-+#include <memory>
-+#include <optional>
-+#include <stdexcept>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+#include "api/environment/environment.h"
-+#include "api/environment/environment_factory.h"
-+#include "api/video/encoded_image.h"
-+#include "api/video/render_resolution.h"
-+#include "api/video/video_frame.h"
-+#include "api/video/video_frame_type.h"
-+#include "api/video_codecs/sdp_video_format.h"
-+#include "api/video_codecs/video_decoder.h"
-+#include "api/video_codecs/video_decoder_factory.h"
-+#include "livekit/video_decoder_factory.h"
-+#include "modules/video_coding/include/video_error_codes.h"
-+#include "webrtc-sys/src/video_decoder_probe.rs.h"
-+
-+namespace livekit_ffi {
-+
-+namespace {
-+
-+bool SameName(const std::string& a, const std::string& b) {
-+  return a.size() == b.size() &&
-+         std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-+           return std::tolower(static_cast<unsigned char>(x)) ==
-+                  std::tolower(static_cast<unsigned char>(y));
-+         });
-+}
-+
-+class Collector : public webrtc::DecodedImageCallback {
-+ public:
-+  int32_t Decoded(webrtc::VideoFrame& frame) override { return Store(frame); }
-+
-+  int32_t Decoded(webrtc::VideoFrame& frame,
-+                  int64_t /*decode_time_ms*/) override {
-+    return Store(frame);
-+  }
-+
-+  void Decoded(webrtc::VideoFrame& frame,
-+               std::optional<int32_t> /*decode_time_ms*/,
-+               std::optional<uint8_t> /*qp*/) override {
-+    Store(frame);
-+  }
-+
-+  int32_t Store(webrtc::VideoFrame& frame) {
-+    DecoderProbeOutputFrame out;
-+    out.width = static_cast<uint32_t>(frame.width());
-+    out.height = static_cast<uint32_t>(frame.height());
-+    out.rtp_timestamp = frame.rtp_timestamp();
-+    frames.push_back(std::move(out));
-+    return WEBRTC_VIDEO_CODEC_OK;
-+  }
-+
-+  rust::Vec<DecoderProbeOutputFrame> frames;
-+};
-+
-+}  // namespace
-+
-+DecoderProbeResult decode_probe(const DecoderProbeConfig& config) {
-+  const std::string codec_name(config.codec);
-+  if (!SameName(codec_name, "H264")) {
-+    throw std::runtime_error("the probe decodes H264, not " + codec_name);
-+  }
-+  if (config.width == 0 || config.height == 0 || config.width > 65535 ||
-+      config.height > 65535) {
-+    throw std::runtime_error("the stream's size must be 1 to 65535 per side");
-+  }
-+  if (config.frames.empty()) {
-+    throw std::runtime_error("no frames to decode");
-+  }
-+
-+  webrtc::Environment env = webrtc::CreateEnvironment();
-+  // The same factory the peer connections get: NVDEC first, then software.
-+  VideoDecoderFactory factory;
-+  std::optional<webrtc::SdpVideoFormat> format;
-+  for (const auto& supported : factory.GetSupportedFormats()) {
-+    if (SameName(supported.name, "H264")) {
-+      format = supported;
-+      break;
-+    }
-+  }
-+  if (!format) {
-+    throw std::runtime_error("no H264 decoder on this host");
-+  }
-+
-+  std::unique_ptr<webrtc::VideoDecoder> decoder = factory.Create(env, *format);
-+  if (!decoder) {
-+    throw std::runtime_error("the factory created no H264 decoder");
-+  }
-+
-+  webrtc::VideoDecoder::Settings settings;
-+  settings.set_codec_type(webrtc::kVideoCodecH264);
-+  settings.set_number_of_cores(4);
-+  settings.set_max_render_resolution(webrtc::RenderResolution(
-+      static_cast<int>(config.width), static_cast<int>(config.height)));
-+  if (!decoder->Configure(settings)) {
-+    throw std::runtime_error("the H264 decoder failed to configure");
-+  }
-+
-+  Collector collector;
-+  decoder->RegisterDecodeCompleteCallback(&collector);
-+  for (size_t i = 0; i < config.frames.size(); ++i) {
-+    const DecoderProbeFrame& input = config.frames[i];
-+    webrtc::EncodedImage image;
-+    image.SetEncodedData(webrtc::EncodedImageBuffer::Create(
-+        input.data.data(), input.data.size()));
-+    image._encodedWidth = config.width;
-+    image._encodedHeight = config.height;
-+    image.SetRtpTimestamp(input.rtp_timestamp);
-+    image.SetFrameType(input.keyframe ? webrtc::VideoFrameType::kVideoFrameKey
-+                                      : webrtc::VideoFrameType::kVideoFrameDelta);
-+    const int32_t result = decoder->Decode(image, /*render_time_ms=*/0);
-+    if (result != WEBRTC_VIDEO_CODEC_OK) {
-+      decoder->Release();
-+      throw std::runtime_error("Decode failed with " + std::to_string(result) +
-+                               " at frame " + std::to_string(i));
-+    }
-+  }
-+
-+  DecoderProbeResult out;
-+  const webrtc::VideoDecoder::DecoderInfo info = decoder->GetDecoderInfo();
-+  out.implementation = rust::String(info.implementation_name);
-+  out.hardware_accelerated = info.is_hardware_accelerated;
-+  decoder->Release();
-+  out.frames = std::move(collector.frames);
-+  return out;
-+}
-+
-+}  // namespace livekit_ffi
-diff -r a/src/video_decoder_probe.rs b/src/video_decoder_probe.rs
---- a/src/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.rs	2026-12-07 14:42:51.186077335 -0800
-@@ -0,0 +1,49 @@
-+// Semaphore patch: decodes frames through the same decoder factory the peer
-+// connections use (NVDEC and its software fallback), and returns every decoded
-+// frame. Tests check that NVDEC is the decoder picked and that every frame
-+// comes back, without a peer connection or a network.
-+
-+#[cxx::bridge(namespace = "livekit_ffi")]
-+pub mod ffi {
-+    #[derive(Debug, Clone)]
-+    pub struct DecoderProbeFrame {
-+        /// Annex B (start codes) for H264.
-+        pub data: Vec<u8>,
-+        pub rtp_timestamp: u32,
-+        /// An IDR with SPS and PPS before it.
-+        pub keyframe: bool,
-+    }
-+
-+    #[derive(Debug, Clone)]
-+    pub struct DecoderProbeConfig {
-+        /// "H264".
-+        pub codec: String,
-+        /// The stream's size, as the encoder settings declare it.
-+        pub width: u32,
-+        pub height: u32,
-+        /// In decode order.
-+        pub frames: Vec<DecoderProbeFrame>,
-+    }
-+
-+    #[derive(Debug, Clone)]
-+    pub struct DecoderProbeOutputFrame {
-+        pub width: u32,
-+        pub height: u32,
-+        pub rtp_timestamp: u32,
-+    }
-+
-+    #[derive(Debug, Clone)]
-+    pub struct DecoderProbeResult {
-+        /// The decoder's implementation name, as WebRTC stats report it.
-+        pub implementation: String,
-+        pub hardware_accelerated: bool,
-+        /// In output order.
-+        pub frames: Vec<DecoderProbeOutputFrame>,
-+    }
-+
-+    unsafe extern "C++" {
-+        include!("livekit/video_decoder_probe.h");
-+
-+        fn decode_probe(config: &DecoderProbeConfig) -> Result<DecoderProbeResult>;
-+    }
-+}
-diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
---- a/src/video_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/video_encoder_factory.cpp	2026-12-07 14:14:51.994276651 -0800
+diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
+--- a/src/video_encoder_factory.cpp
++++ b/src/video_encoder_factory.cpp
 @@ -41,14 +41,12 @@
  #include "rtc_base/synchronization/mutex.h"
  #include "rust/cxx.h"
@@ -5764,7 +5913,43 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
  #ifdef WEBRTC_ANDROID
  #include "livekit/android.h"
-@@ -267,19 +265,12 @@
+@@ -66,6 +64,10 @@
+ #include "jetson/jetson_encoder_factory.h"
+ #endif
+ 
++#if defined(WEBRTC_WIN)
++#include "mediafoundation/mediafoundation_encoder_factory.h"
++#endif
++
+ namespace livekit_ffi {
+ 
+ namespace {
+@@ -221,6 +223,24 @@
+   factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
+ }
+ 
++// Semaphore patch: the Windows H.264 encoder. Registered as the generic
++// "hardware" backend: Media Foundation wraps NVENC, AMF and Quick Sync the same
++// way, and Microsoft's software MFT is the fallback when no GPU encoder is
++// installed. Nothing is activated here; the factory only enumerates.
++void AddMediaFoundationFactory(
++    std::vector<VideoEncoderBackendFactory>& factories) {
++#if defined(WEBRTC_WIN)
++  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
++    AddBackendFactory(
++        factories,
++        VideoEncoderBackend::Hardware,
++        std::make_unique<webrtc::MediaFoundationVideoEncoderFactory>());
++  }
++#else
++  (void)factories;
++#endif
++}
++
+ void AddJetsonFactory(
+     std::vector<VideoEncoderBackendFactory>& factories) {
+ #if defined(USE_JETSON_VIDEO_CODEC)
+@@ -267,19 +287,12 @@
      std::vector<VideoEncoderBackendFactory>& factories,
      bool preferred) {
  #if defined(USE_VAAPI_VIDEO_CODEC)
@@ -5790,7 +5975,7 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  #else
    (void)factories;
    if (preferred) {
-@@ -292,16 +283,70 @@
+@@ -292,15 +305,69 @@
  
  }  // namespace
  
@@ -5807,7 +5992,7 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 +// the runtime OpenH264 while a library is loaded (it lists nothing otherwise).
 +using Vp8Factory =
 +    webrtc::VideoEncoderFactoryTemplate<webrtc::LibvpxVp8EncoderTemplateAdapter>;
- 
++
 +class Factory : public webrtc::VideoEncoderFactory {
 + public:
 +  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
@@ -5866,11 +6051,33 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 +    return OpenH264EncoderFactory().Create(env, StripBackendParameter(format));
 +  }
 +};
-+
+ 
  rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
    rust::Vec<VideoEncoderBackend> backends;
-   backends.push_back(VideoEncoderBackend::Auto);
-@@ -390,9 +435,14 @@
+@@ -342,6 +409,14 @@
+   }
+ #endif
+ 
++#if defined(WEBRTC_WIN)
++  // Media Foundation has no backend name of its own: it is "hardware" (and
++  // Microsoft's software MFT is what is left when no GPU one exists).
++  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
++    has_hardware_backend = true;
++  }
++#endif
++
+   if (has_hardware_backend && !hardware_backend_listed) {
+     backends.push_back(VideoEncoderBackend::Hardware);
+   }
+@@ -370,6 +445,7 @@
+ #endif
+ 
+   AddJetsonFactory(factories_);
++  AddMediaFoundationFactory(factories_);
+ 
+   const PreferredHwEncoderConfig preferred_hw_encoder =
+       GetPreferredHwEncoderConfig();
+@@ -390,9 +466,14 @@
      if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
        continue;
      }
@@ -5888,7 +6095,7 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -655,8 +705,17 @@
+@@ -655,8 +736,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -5908,13 +6115,13 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
      }
    }
  
-@@ -674,8 +733,36 @@
+@@ -674,6 +764,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
 +  software_fallback_factory_ = std::make_unique<SoftwareH264FallbackFactory>();
- }
- 
++}
++
 +// Semaphore patch: whether Create() picks a hardware backend for this H264
 +// format, the case the per-layer software fallback is for.
 +bool VideoEncoderFactory::InternalFactory::UsesHardwareEncoder(
@@ -5940,12 +6147,10 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 +    }
 +  }
 +  return false;
-+}
-+
+ }
+ 
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-     const {
-   return internal_factory_->GetSupportedFormats();
-@@ -828,8 +915,16 @@
+@@ -828,8 +946,16 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -5963,9 +6168,9 @@ diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    if (encoder && BackendFromFormat(format) != VideoEncoderBackend::PreEncoded) {
-diff -r a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
---- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.cpp	2026-12-07 14:14:51.994276651 -0800
+diff -ruN a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
+--- a/src/video_encoder_probe.cpp
++++ b/src/video_encoder_probe.cpp
 @@ -0,0 +1,282 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
@@ -6249,9 +6454,9 @@ diff -r a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -r a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
---- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.rs	2026-12-07 14:14:51.994276651 -0800
+diff -ruN a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
+--- a/src/video_encoder_probe.rs
++++ b/src/video_encoder_probe.rs
 @@ -0,0 +1,62 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
