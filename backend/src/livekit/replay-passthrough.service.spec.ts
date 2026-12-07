@@ -520,6 +520,26 @@ describe('ReplayPassthroughService', () => {
       await expect(fs.access(`${out}.ffconcat`)).rejects.toThrow();
     });
 
+    it('copyClip makes its work folder itself, for a job that runs on another replica', async () => {
+      const { service, db, storage } = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await service.createSnapshot('user-1', session);
+      ffmpeg = [];
+      // queued elsewhere: this replica never made (or can't yet see) the folder
+      const folder = path.join(root, '_replay-work', 'clips-elsewhere');
+      const job = service['clipJob'](
+        snapshot,
+        { startSeconds: 5, endSeconds: 25 },
+        path.join(folder, 'clip.mp4'),
+      );
+
+      await service.copyClip(job, 'clip');
+
+      expect(storage.ensureDirectory).toHaveBeenCalledWith(folder);
+      expect(ffmpeg).toHaveLength(1);
+    });
+
     it('reads the duration of a recovered chunk from its file and skips removed ones', async () => {
       const { service, db } = snapshotSetup();
       const rows = [
