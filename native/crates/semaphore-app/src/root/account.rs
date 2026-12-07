@@ -573,9 +573,11 @@ impl AppRoot {
         };
         let state = voice_state(&self.settings.get().voice);
         let devices = self.device_lists();
+        let openh264 = self.openh264.status.clone();
         tab.update(cx, |tab, cx| {
             tab.set_devices(devices, window, cx);
             tab.set_state(state, window, cx);
+            tab.set_openh264_status(openh264, cx);
         });
     }
 
@@ -618,6 +620,7 @@ impl AppRoot {
                 let state = state.clone();
                 let camera_before = self.settings.get().voice.camera_device.clone();
                 self.update_settings(|settings| apply_voice_state(&mut settings.voice, &state));
+                self.sync_openh264(cx);
                 if let Some(voice) = &self.voice {
                     voice.apply_settings(&self.settings.get().voice);
                 }
@@ -1668,6 +1671,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
             fps: voice.screen_share.fps,
             audio: voice.screen_share.audio,
         },
+        openh264: voice.openh264,
     }
 }
 
@@ -1694,6 +1698,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.screen_share.resolution = share_size(state.share.resolution);
     voice.screen_share.fps = state.share.fps;
     voice.screen_share.audio = state.share.audio;
+    voice.openh264 = state.openh264;
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
@@ -1717,6 +1722,7 @@ mod tests {
             input_mode: InputMode::VoiceActivity { threshold: 40 },
             mic_quality: MicQuality::Standard,
             push_to_talk_key: Some("f13".into()),
+            openh264: false,
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

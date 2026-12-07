@@ -7,13 +7,16 @@
 //! version and hashes are in `openh264.pin`. A library is loaded only if its SHA-256 is the
 //! pinned one.
 //!
-//! For now the library comes from `SEMAPHORE_OPENH264_PATH` (tests, CI and manual runs, with
-//! `scripts/fetch-openh264.sh`); the download and its setting come later.
+//! The app downloads it into a folder of its own where [`needed`] says this build has no other
+//! H.264 encoder (`semaphore-app`'s `openh264` module); `SEMAPHORE_OPENH264_PATH` names one for
+//! tests, CI and manual runs (`scripts/fetch-openh264.sh`). Both go through [`load`], which
+//! never hashes one file and loads another: what is loaded is the very file that was hashed, held
+//! open from the hash to the load (see [`load`] for how, per OS).
 
 use std::fmt;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use livekit::webrtc::native::openh264 as lk_openh264;
 use sha2::{Digest as _, Sha256};
@@ -34,6 +37,8 @@ pub struct Pin {
     pub bz2_sha256: &'static str,
     /// The SHA-256 of the library itself.
     pub sha256: &'static str,
+    /// The size of `<file>.bz2` in bytes: a download is cut off past it.
+    pub bz2_size: u64,
 }
 
 impl Pin {
@@ -54,12 +59,15 @@ pub fn pins() -> Vec<Pin> {
         let fields: Vec<&'static str> = line.split_whitespace().collect();
         match fields.as_slice() {
             ["version", v] => version = v,
-            [target, file, bz2_sha256, sha256] => pins.push(Pin {
+            [target, file, bz2_sha256, sha256, bz2_size] => pins.push(Pin {
                 version,
                 target,
                 file,
                 bz2_sha256,
                 sha256,
+                bz2_size: bz2_size
+                    .parse()
+                    .unwrap_or_else(|_| panic!("openh264.pin: bad size in {line:?}")),
             }),
             _ => panic!("openh264.pin: malformed line {line:?}"),
         }
@@ -108,39 +116,166 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+/// The OS's own H.264 encoder, where this build always has one: then Cisco's library is never
+/// needed. Compile-time facts only, so asking is free and opens no GPU.
+pub fn os_encoder() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("VideoToolbox")
+    } else {
+        None
+    }
+}
+
+/// Whether this build needs Cisco's library to encode H.264: it has no hardware or OS encoder it
+/// can count on. Cheap: no GPU context, no driver call. macOS always has VideoToolbox; the Linux
+/// and Windows builds have no hardware H.264 encoder yet, so they need it until one is added, and
+/// each encoder that is added brings its own cheap check here.
+pub fn needed() -> bool {
+    os_encoder().is_none()
+}
+
 /// The SHA-256 of the file at `path`, in lowercase hex.
 pub fn file_sha256(path: &Path) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    reader_sha256(&mut std::fs::File::open(path)?)
+}
+
+/// The SHA-256 of everything `reader` has left, in lowercase hex.
+pub fn reader_sha256(reader: &mut impl Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let read = file.read(&mut buffer)?;
+        let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&hasher.finalize()))
 }
 
-/// Loads the library at `path` if it is this target's pinned binary, for the rest of the process.
-/// Returns its version. Peer connections created afterwards can encode H.264 in software.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Loads, once per process, the library at `path` if it is this target's pinned binary. Returns
+/// its version. Peer connections created afterwards can encode H.264 in software. Once a library
+/// is loaded, a later call checks its file the same way and returns the loaded version.
+///
+/// The file is opened once and hashed through that handle, and what is loaded is that same open
+/// file, so nothing can be swapped in between the check and the load:
+/// - **Linux**: `dlopen("/proc/self/fd/<fd>")` of the descriptor that was hashed. The file must
+///   be a regular file that nobody but its owner (this user, or root) can write, so its bytes
+///   can't change under the open descriptor either.
+/// - **Windows**: the handle that was hashed denies other writers and deletion (it shares read
+///   only) and stays open until `LoadLibraryExW` has returned, so the path still names the same,
+///   unchanged file.
+/// - **macOS** (never downloads: VideoToolbox; a development `SEMAPHORE_OPENH264_PATH` only):
+///   opened without following a link, hashed, loaded by path, and refused if the path then names
+///   another file.
 pub fn load(path: &Path) -> Result<String, LoadError> {
     let pin = pin().ok_or_else(|| LoadError::NoPin(current_target()))?;
-    let actual = file_sha256(path).map_err(|error| LoadError::Read(error.to_string()))?;
+    // dlopen and LoadLibrary need a full path, or they search.
+    let path = std::path::absolute(path).map_err(|error| LoadError::Read(error.to_string()))?;
+    let mut file = open_for_load(&path).map_err(|error| LoadError::Read(error.to_string()))?;
+    let actual = reader_sha256(&mut file).map_err(|error| LoadError::Read(error.to_string()))?;
     if actual != pin.sha256 {
         return Err(LoadError::WrongHash {
             expected: pin.sha256,
             actual,
         });
     }
-    // dlopen and LoadLibrary need a full path, or they search.
-    let path = std::path::absolute(path).map_err(|error| LoadError::Read(error.to_string()))?;
-    lk_openh264::load(&path).map_err(LoadError::Load)
+    // One load at a time: the library behind it loads once per process, and refuses a second
+    // path (`/proc/self/fd/<n>` is a new name every time).
+    static LOADING: Mutex<()> = Mutex::new(());
+    let _loading = LOADING.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(version) = loaded_version() {
+        return Ok(version);
+    }
+    load_open_file(&path, &file)
+}
+
+/// Opens the library for [`load`]: a regular file only this user (or root) can change.
+fn open_for_load(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // A FIFO planted at the path doesn't block the open (the type check below refuses it).
+        let mut flags = libc::O_NONBLOCK;
+        // Loaded by path on macOS: no link is followed to get there.
+        if cfg!(target_os = "macos") {
+            flags |= libc::O_NOFOLLOW;
+        }
+        options.custom_flags(flags);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        /// `FILE_SHARE_READ`: others may read it (LoadLibrary does), never write, rename or
+        /// delete it while it is open.
+        const FILE_SHARE_READ: u32 = 0x1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // SAFETY: `geteuid` has no preconditions.
+        let user = unsafe { libc::geteuid() };
+        if metadata.uid() != user && metadata.uid() != 0 {
+            return Err(std::io::Error::other(format!(
+                "{} belongs to another user",
+                path.display()
+            )));
+        }
+        if metadata.mode() & 0o022 != 0 {
+            return Err(std::io::Error::other(format!(
+                "other users can write {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+fn load_open_file(_path: &Path, file: &std::fs::File) -> Result<String, LoadError> {
+    use std::os::fd::AsRawFd as _;
+    let by_descriptor = format!("/proc/self/fd/{}", file.as_raw_fd());
+    lk_openh264::load(Path::new(&by_descriptor)).map_err(LoadError::Load)
+}
+
+#[cfg(target_os = "macos")]
+fn load_open_file(path: &Path, file: &std::fs::File) -> Result<String, LoadError> {
+    use std::os::unix::fs::MetadataExt as _;
+    let opened = file
+        .metadata()
+        .map_err(|error| LoadError::Read(error.to_string()))?;
+    let version = lk_openh264::load(path).map_err(LoadError::Load)?;
+    let named =
+        std::fs::symlink_metadata(path).map_err(|error| LoadError::Read(error.to_string()))?;
+    if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+        return Err(LoadError::Load(format!(
+            "{} changed while it was loaded",
+            path.display()
+        )));
+    }
+    Ok(version)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn load_open_file(path: &Path, _held: &std::fs::File) -> Result<String, LoadError> {
+    // Windows: the caller's handle shares read only and stays open until this has returned, so
+    // the path can't be written, renamed or deleted in the meantime.
+    lk_openh264::load(path).map_err(LoadError::Load)
 }
 
 /// The loaded library's version, if one is loaded.
@@ -183,6 +318,7 @@ mod tests {
                 );
             }
             assert!(pin.url().starts_with("https://ciscobinary.openh264.org/"));
+            assert!((100_000..16 << 20).contains(&pin.bz2_size), "{pin:?}");
         }
     }
 
@@ -208,6 +344,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("not-openh264.so");
         std::fs::write(&path, b"not a library").unwrap();
+        // Whatever the umask: only the owner may write it, so the hash is what refuses it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
         let result = load(&path);
         std::fs::remove_dir_all(&dir).unwrap();
         if pin().is_none() {
@@ -233,10 +375,43 @@ mod tests {
         assert!(matches!(result, Err(LoadError::Read(_))), "{result:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_others_can_write_is_refused_before_hashing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if pin().is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("openh264-mode-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("group-writable.so");
+        std::fs::write(&path, b"not a library").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let result = load(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        match result {
+            Err(LoadError::Read(message)) => {
+                assert!(message.contains("other users can write"), "{message}")
+            }
+            other => panic!("expected Read, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_folder_is_not_a_library() {
+        if pin().is_none() {
+            return;
+        }
+        let result = load(&std::env::temp_dir());
+        assert!(matches!(result, Err(LoadError::Read(_))), "{result:?}");
+    }
+
+    #[test]
+    fn only_macos_has_an_os_encoder() {
+        assert_eq!(needed(), !cfg!(target_os = "macos"));
+    }
+
     fn file_sha256_of(bytes: &[u8]) -> String {
-        Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hex(&Sha256::digest(bytes))
     }
 }

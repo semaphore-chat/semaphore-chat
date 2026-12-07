@@ -18,7 +18,8 @@
 //! - [`install`]: what kind of install this is, from an injectable environment.
 //! - [`acl`]: Windows' "is this folder the user's own" (owner and access list).
 //! - [`installer`]: checking and starting the downloaded Windows installer.
-//! - [`download`]: streaming to a temporary file, the SHA-256 check, and the AppImage swap.
+//! - [`download`]: streaming to a temporary file, the SHA-256 check, and the AppImage swap. Also
+//!   used for the OpenH264 library the app downloads (`semaphore-app`'s `openh264`).
 //! - [`state`]: [`state::UpdateState`], [`state::Updater`] and the check schedule.
 //!
 //! Nothing here reads the environment or touches a file at construction: the [`state::Updater`]
@@ -39,7 +40,8 @@ pub mod version;
 mod testserver;
 
 pub use download::{
-    DownloadError, Stall, check_private_dir, clear_partial, clear_previous, configure_client,
+    DownloadError, Expected, PartFile, Stall, check_private_dir, clear_partial, clear_previous,
+    configure_client, fetch_verified, prepare_private_dir,
 };
 pub use install::{InstallEnv, InstallKind, PackageFamily, ReadyAction, RpmManager};
 pub use manifest::{

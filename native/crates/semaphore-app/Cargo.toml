@@ -21,6 +21,8 @@ player = ["dep:semaphore-player", "semaphore-player/aac"]
 
 [dependencies]
 async-channel = "2"
+# Cisco's OpenH264 arrives as a .bz2 (src/openh264.rs): a pure-Rust decoder, no C library.
+bzip2-rs = "0.1"
 futures-util.workspace = true
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 reqwest = { workspace = true, features = ["stream"] }

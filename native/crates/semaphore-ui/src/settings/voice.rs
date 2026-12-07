@@ -7,8 +7,8 @@ use super::camera_test::{self, CameraTestEvent, CameraTestState};
 use super::key_capture::{Capture, ptt_key_from, ptt_key_label};
 use super::shell::{caption, section, segmented, switch_row, tab_page};
 use super::{
-    DeviceLists, DeviceOption, InputMode, MicQuality, VoiceLimits, VoiceSettingsEvent,
-    VoiceVideoSettings, VoiceVideoState,
+    DeviceLists, DeviceOption, InputMode, MicQuality, Openh264Status, VoiceLimits,
+    VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 use crate::kit::{
     Button, ButtonSize, Radio, SelectField, Skeleton, Slider, Spinner, Switch, Variant,
@@ -27,6 +27,9 @@ use semaphore_core::model::{CAMERA_TEST_TRACK_SID, LoadState, ShareResolution};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use std::sync::Arc;
+
+/// The OpenH264 switch's label.
+const OPENH264_LABEL: &str = "Use Cisco's H.264 encoder (OpenH264)";
 
 /// A device select's row: what it says, and the device it picks (`None` = the system default).
 pub(crate) type DeviceRow = (SharedString, Option<String>);
@@ -212,6 +215,7 @@ impl VoiceVideoSettings {
         ];
         let mut this = Self {
             state,
+            openh264: Openh264Status::default(),
             limits: VoiceLimits::default(),
             devices: DeviceLists::default(),
             mic_level: None,
@@ -260,6 +264,14 @@ impl VoiceVideoSettings {
         self.devices = devices;
         self.sync(window, cx);
         cx.notify();
+    }
+
+    /// Where Cisco's OpenH264 stands: the line under its switch.
+    pub fn set_openh264_status(&mut self, status: Openh264Status, cx: &mut Context<Self>) {
+        if self.openh264 != status {
+            self.openh264 = status;
+            cx.notify();
+        }
     }
 
     /// What this build can't do: said in place of it.
@@ -1079,6 +1091,7 @@ impl VoiceVideoSettings {
             })
         });
         let audio_view = view.clone();
+        let openh264_view = view.clone();
         section("Screen Share", cx)
             .child(text(Variant::Body2, "Resolution").text_color(sem.role.text_secondary))
             .child(div().flex().flex_wrap().gap_x(spacing(1.)).children(sizes))
@@ -1098,5 +1111,29 @@ impl VoiceVideoSettings {
                 Some("Everything you hear, except this call".into()),
                 cx,
             ))
+            .child(switch_row(
+                Switch::new("share-openh264", OPENH264_LABEL, self.state.openh264)
+                    .label_hidden()
+                    .on_change(move |on, _, cx| {
+                        openh264_view
+                            .update(cx, |this, cx| this.change(cx, |state| state.openh264 = on))
+                            .ok();
+                    }),
+                OPENH264_LABEL,
+                Some(
+                    "Downloaded once, only on computers with no H.264 encoder of their own, so \
+                     replays of your screen shares can be saved without re-encoding"
+                        .into(),
+                ),
+                cx,
+            ))
+            .child({
+                let line = self.openh264.line();
+                text(Variant::Caption, line.clone())
+                    .id("share-openh264-status")
+                    .test_support()
+                    .aria_label(line)
+                    .text_color(sem.role.text_secondary)
+            })
     }
 }

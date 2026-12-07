@@ -535,6 +535,76 @@ fn each_voice_control_sends_the_new_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_openh264_switch_sends_the_new_state_and_its_line_follows_the_status(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::test::TestQueryExt as _;
+    let rig = voice(
+        cx,
+        VoiceVideoState {
+            openh264: true,
+            ..VoiceVideoState::default()
+        },
+    );
+    let shown = |rig: &Rig<VoiceVideoSettings, VoiceSettingsEvent>,
+                 cx: &mut TestAppContext,
+                 line: String| {
+        rig.with(cx, move |_, window, _| {
+            assert!(
+                window.try_find_by_label(&line).is_some(),
+                "{line:?} is shown"
+            )
+        })
+    };
+    shown(&rig, cx, Openh264Status::Off.line());
+    for status in [
+        Openh264Status::Downloading { percent: 42 },
+        Openh264Status::Ready {
+            version: "2.7.0".into(),
+        },
+        Openh264Status::Failed {
+            reason: "the download failed: connection reset".into(),
+        },
+    ] {
+        let line = status.line();
+        rig.with(cx, move |view, _, cx| {
+            view.update(cx, |view, cx| view.set_openh264_status(status, cx))
+        });
+        shown(&rig, cx, line);
+    }
+    rig.click(cx, "share-openh264");
+    assert!(!last_state(&rig).openh264);
+    rig.click(cx, "share-openh264");
+    assert!(last_state(&rig).openh264);
+}
+
+#[test]
+fn the_openh264_lines_say_what_happens() {
+    assert_eq!(
+        Openh264Status::Ready {
+            version: "2.7.0".into()
+        }
+        .line(),
+        "OpenH264 2.7.0 is ready."
+    );
+    assert_eq!(
+        Openh264Status::NotNeeded("VideoToolbox".into()).line(),
+        "Not needed: VideoToolbox encodes H.264 on this computer."
+    );
+    assert_eq!(
+        Openh264Status::Downloading { percent: 7 }.line(),
+        "Downloading from Cisco… 7%"
+    );
+    assert!(
+        Openh264Status::Failed {
+            reason: "Cisco's server answered 503".into()
+        }
+        .line()
+        .starts_with("Not ready: Cisco's server answered 503. ")
+    );
+}
+
+#[gpui_kit::test]
 fn push_to_talk_keeps_a_key_already_chosen(cx: &mut TestAppContext) {
     let rig = voice(
         cx,

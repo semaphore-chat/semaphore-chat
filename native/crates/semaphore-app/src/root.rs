@@ -51,6 +51,7 @@ pub mod inbox;
 pub mod media;
 pub mod moderation;
 pub mod onboarding;
+pub mod openh264;
 pub mod prejoin;
 pub mod replay;
 pub mod roles;
@@ -191,6 +192,8 @@ pub struct AppRoot {
     moderation: moderation::Moderation,
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
+    /// Cisco's OpenH264: its background job and status (`openh264`).
+    openh264: openh264::Openh264,
     /// The push-to-talk key is down, and the key that opened the microphone.
     ptt_held: bool,
     ptt_key_held: Option<String>,
@@ -362,6 +365,7 @@ impl AppRoot {
             roles: roles::Roles::default(),
             moderation: moderation::Moderation::default(),
             updates,
+            openh264: openh264::Openh264::default(),
             ptt_held: false,
             ptt_key_held: None,
             root_focus,
@@ -518,6 +522,7 @@ impl AppRoot {
         let audio = services.audio.clone();
         self.services = Some(services);
         self.start_updates(window, cx);
+        self.sync_openh264(cx);
         self.start_inbox(audio, cx);
         if self.config.watch_os {
             let handle = self.services.as_ref().map(|services| services.exec.clone());

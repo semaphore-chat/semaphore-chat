@@ -284,6 +284,59 @@ pub struct VoiceVideoState {
     pub output_device: Option<String>,
     pub camera: Option<String>,
     pub share: ShareQuality,
+    /// Fetch Cisco's OpenH264 where this computer has no H.264 encoder of its own (on by default
+    /// in the app's settings).
+    pub openh264: bool,
+}
+
+/// Where Cisco's OpenH264 stands, for the voice tab's line under its switch.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Openh264Status {
+    /// The setting is off, and nothing was loaded.
+    #[default]
+    Off,
+    /// The setting is off, but the library loaded earlier stays until the app restarts.
+    OffUntilRestart,
+    /// The OS encodes H.264 itself (its encoder's name): nothing is downloaded.
+    NotNeeded(SharedString),
+    /// Cisco publishes no build for this OS and processor.
+    Unavailable,
+    /// Looking at the copy already downloaded.
+    Checking,
+    Downloading {
+        percent: u8,
+    },
+    Ready {
+        version: SharedString,
+    },
+    /// Why it isn't ready; it is tried again when the setting is turned back on, or at the next
+    /// start.
+    Failed {
+        reason: SharedString,
+    },
+}
+
+impl Openh264Status {
+    /// The line the voice tab shows.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Off => "Off: nothing is downloaded.".into(),
+            Self::OffUntilRestart => {
+                "Off. The copy already loaded is used until the app restarts.".into()
+            }
+            Self::NotNeeded(encoder) => {
+                format!("Not needed: {encoder} encodes H.264 on this computer.")
+            }
+            Self::Unavailable => "Cisco publishes no OpenH264 for this computer.".into(),
+            Self::Checking => "Checking the downloaded copy…".into(),
+            Self::Downloading { percent } => format!("Downloading from Cisco… {percent}%"),
+            Self::Ready { version } => format!("OpenH264 {version} is ready."),
+            Self::Failed { reason } => format!(
+                "Not ready: {reason}. It is tried again at the next start, or when this is \
+                 turned off and on."
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -328,6 +381,7 @@ pub struct VoiceLimits {
 
 pub struct VoiceVideoSettings {
     state: VoiceVideoState,
+    openh264: Openh264Status,
     limits: VoiceLimits,
     devices: DeviceLists,
     mic_level: Option<f32>,

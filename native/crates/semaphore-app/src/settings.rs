@@ -38,6 +38,9 @@ pub struct VoiceSettings {
     /// How screen shares are sent. Wayland's portal starts straight from these, with no dialog of
     /// ours in between.
     pub screen_share: ShareSettings,
+    /// Fetch Cisco's OpenH264 where this build has no H.264 encoder of its own (`crate::openh264`).
+    /// On by default, and missing from older files reads as on: nobody is asked.
+    pub openh264: bool,
 }
 
 /// How the microphone opens.
@@ -174,6 +177,7 @@ impl Default for VoiceSettings {
             mic_quality: MicQuality::default(),
             camera_device: None,
             screen_share: ShareSettings::default(),
+            openh264: true,
         }
     }
 }
@@ -705,6 +709,9 @@ mod tests {
         // An older file has no screen_share at all; a hand-edited one may have odd values.
         let old: VoiceSettings = serde_json::from_str(r#"{"auto_gain":true}"#).unwrap();
         assert_eq!(old.screen_share, defaults);
+        assert!(old.openh264, "OpenH264 is on unless turned off");
+        let off: VoiceSettings = serde_json::from_str(r#"{"openh264":false}"#).unwrap();
+        assert!(!off.openh264);
         let edited: ShareSettings =
             serde_json::from_str(r#"{"resolution":"2160p","fps":7}"#).unwrap();
         assert_eq!(edited.resolution, ShareSize::P2160);
@@ -726,6 +733,7 @@ mod tests {
                 s.voice.push_to_talk_key = Some("f13".into());
                 s.voice.mic_quality = MicQuality::Music;
                 s.voice.camera_device = Some("cam-2".into());
+                s.voice.openh264 = false;
                 s.theme = Some("light-teal-balanced".into());
                 s.voice.screen_share = ShareSettings {
                     resolution: ShareSize::P2160,

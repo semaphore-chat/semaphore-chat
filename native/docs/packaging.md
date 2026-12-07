@@ -519,6 +519,19 @@ Missing ones disable a feature rather than stopping the app, so they are `Recomm
 | `xdg-open` | `xdg-utils` | `xdg-utils` | opening links in the browser |
 | Secret Service | `gnome-keyring` or `kwallet` | `gnome-keyring` or `kwallet` | the refresh token; the app uses the OS keyring through D-Bus, not libsecret |
 
+### Downloaded at runtime: Cisco's OpenH264
+
+No package contains an H.264 encoder library. Cisco's patent licence covers only Cisco's own
+OpenH264 binary, downloaded separately from the app, so where a build has no H.264 encoder of its
+own (today: Linux and Windows; macOS has VideoToolbox) the app downloads it, without asking, into
+`<data dir>/codecs/openh264/` and loads it from there. Settings → Voice & video has the switch (on
+by default) and a status line; About credits Cisco while it is on. The version, the URLs' file
+names, both SHA-256s (the `.bz2` and the library) and the `.bz2` size are pinned in
+`crates/semaphore-media-livekit/openh264.pin`; the steps (private folder, `O_EXCL` temporary
+files checked through their descriptors, atomic rename, a load that hashes the very file it
+loads) are in `crates/semaphore-app/src/openh264.rs`. The release build checks that the copy
+compiled into the prebuilt libwebrtc is never linked (`scripts/check-no-static-openh264.sh`).
+
 ### AppImage
 
 The AppImage does **not** bundle glibc, glib, PipeWire, ALSA, xcb, xkbcommon, Vulkan, GL or the

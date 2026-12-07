@@ -101,6 +101,15 @@ story settings-voice-long-devices 390 844 light-blue-balanced
 wait idle
 shot w3-settings-voice-long-devices-phone
 
+# Cisco's OpenH264 line under the Screen Share section's switch, at the bottom of the tab: tall
+# windows, so it is in the picture.
+story settings-voice-openh264-downloading 1280 2400 dark-blue-balanced
+wait idle
+shot w3-settings-voice-openh264-downloading-desktop
+story settings-voice-openh264-failed 390 3200 light-blue-balanced
+wait idle
+shot w3-settings-voice-openh264-failed-phone
+
 # The camera test, in each state it can be in; its picture in a story is a test card, since a shot
 # rig opens no camera. Tall windows, so the section below the fold is in the picture.
 story settings-voice-camera-idle 1280 1900 dark-blue-balanced
