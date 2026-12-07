@@ -24,8 +24,8 @@ use std::path::PathBuf;
 pub const PROJECT_URL: &str = "https://github.com/semaphore-chat/semaphore-chat";
 /// The documentation site, as the README links it.
 pub const DOCS_URL: &str = "https://docs.semaphorechat.app";
-/// The credit Cisco's binary licence asks for wherever OpenH264 is used: shown while the app's
-/// OpenH264 setting is on.
+/// The credit Cisco's binary licence asks for (condition 3): always shown under the Voice & video
+/// switch that controls the library, and in About while that switch is on.
 pub const OPENH264_CREDIT: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

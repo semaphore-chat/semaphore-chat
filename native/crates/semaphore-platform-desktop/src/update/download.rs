@@ -275,7 +275,15 @@ pub async fn fetch_verified(
     progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<(), DownloadError> {
     fetch_into(client, expected, stall, user_agent, file, progress).await?;
-    verify_file(file, expected)
+    // An fsync and a hash of the whole file: off the async threads. The clone shares the
+    // descriptor's position, which is left at the end as before.
+    let mut checked = file
+        .try_clone()
+        .map_err(|error| DownloadError::Target(error.to_string()))?;
+    let (size, sha256) = (expected.size, expected.sha256);
+    tokio::task::spawn_blocking(move || verify_file(&mut checked, size, sha256))
+        .await
+        .map_err(|error| DownloadError::Target(format!("checking it stopped: {error}")))?
 }
 
 /// A temporary file in a private folder, removed when dropped unless it was put in place.
@@ -423,7 +431,7 @@ async fn fetch_into(
 
 /// Reads the file back through its own descriptor and checks its size and SHA-256: what is
 /// verified is what will be renamed into place.
-fn verify_file(file: &mut File, artifact: Expected<'_>) -> Result<(), DownloadError> {
+fn verify_file(file: &mut File, size: u64, sha256: Sha256Digest) -> Result<(), DownloadError> {
     let target_error = |error: std::io::Error| DownloadError::Target(error.to_string());
     file.flush().map_err(target_error)?;
     file.sync_all().map_err(target_error)?;
@@ -439,16 +447,16 @@ fn verify_file(file: &mut File, artifact: Expected<'_>) -> Result<(), DownloadEr
         length += read as u64;
         hasher.update(&buffer[..read]);
     }
-    if length != artifact.size {
+    if length != size {
         return Err(DownloadError::ShortBody {
             received: length,
-            expected: artifact.size,
+            expected: size,
         });
     }
     let actual = Sha256Digest::from_bytes(hasher.finalize().into());
-    if actual != artifact.sha256 {
+    if actual != sha256 {
         return Err(DownloadError::HashMismatch {
-            expected: artifact.sha256,
+            expected: sha256,
             actual,
         });
     }

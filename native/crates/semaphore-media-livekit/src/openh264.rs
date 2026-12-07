@@ -170,12 +170,16 @@ fn hex(bytes: &[u8]) -> String {
 ///   only) and stays open until `LoadLibraryExW` has returned, so the path still names the same,
 ///   unchanged file.
 /// - **macOS** (never downloads: VideoToolbox; a development `SEMAPHORE_OPENH264_PATH` only):
-///   opened without following a link, hashed, loaded by path, and refused if the path then names
-///   another file.
+///   loaded by path, so the file's folder must be one only this user (or root) can change, which
+///   leaves nobody else a way to swap the file between the check and the load. It is opened
+///   without following a link and hashed; if the path names another file after the load anyway,
+///   the process aborts: the other file's code has run by then and can't be unloaded.
 pub fn load(path: &Path) -> Result<String, LoadError> {
     let pin = pin().ok_or_else(|| LoadError::NoPin(current_target()))?;
     // dlopen and LoadLibrary need a full path, or they search.
     let path = std::path::absolute(path).map_err(|error| LoadError::Read(error.to_string()))?;
+    #[cfg(target_os = "macos")]
+    private_folder(&path).map_err(|error| LoadError::Read(error.to_string()))?;
     let mut file = open_for_load(&path).map_err(|error| LoadError::Read(error.to_string()))?;
     let actual = reader_sha256(&mut file).map_err(|error| LoadError::Read(error.to_string()))?;
     if actual != pin.sha256 {
@@ -246,6 +250,39 @@ fn open_for_load(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Whether `path`'s folder is a real folder that only this user (or root) can change: nobody else
+/// can then rename or replace what is in it. For macOS, which loads by path.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn private_folder(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let folder = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other(format!("{} has no folder", path.display())))?;
+    let metadata = std::fs::symlink_metadata(folder)?;
+    // SAFETY: `geteuid` has no preconditions.
+    let user = unsafe { libc::geteuid() };
+    if !metadata.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder",
+            folder.display()
+        )));
+    }
+    if metadata.uid() != user && metadata.uid() != 0 {
+        return Err(std::io::Error::other(format!(
+            "{} belongs to another user",
+            folder.display()
+        )));
+    }
+    if metadata.mode() & 0o022 != 0 {
+        return Err(std::io::Error::other(format!(
+            "other users can write in {}",
+            folder.display()
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn load_open_file(_path: &Path, file: &std::fs::File) -> Result<String, LoadError> {
     use std::os::fd::AsRawFd as _;
@@ -263,10 +300,10 @@ fn load_open_file(path: &Path, file: &std::fs::File) -> Result<String, LoadError
     let named =
         std::fs::symlink_metadata(path).map_err(|error| LoadError::Read(error.to_string()))?;
     if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
-        return Err(LoadError::Load(format!(
-            "{} changed while it was loaded",
-            path.display()
-        )));
+        // What loaded isn't what was checked, and its code has already run: nothing can undo
+        // that, so the process doesn't go on with it.
+        log::error!("{} changed while it was loaded; stopping", path.display());
+        std::process::abort();
     }
     Ok(version)
 }
@@ -395,6 +432,29 @@ mod tests {
             }
             other => panic!("expected Read, got {other:?}"),
         }
+    }
+
+    /// macOS loads by path, so only from a folder nobody else can change.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_folder_is_not_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("openh264-folder-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let private = private_folder(&dir.join("lib.so"));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let group_writable = private_folder(&dir.join("lib.so"));
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let through_link = private_folder(&link.join("lib.so"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(private.is_ok(), "{private:?}");
+        assert!(group_writable.is_err());
+        assert!(through_link.is_err(), "a link is not a folder");
+        // /tmp: sticky, but anyone can write in it.
+        assert!(private_folder(Path::new("/tmp/lib.so")).is_err());
     }
 
     #[test]

@@ -31,12 +31,45 @@ use semaphore_ui::settings::Openh264Status;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The library, decompressed, is never larger than this (2.7.0 is about 1.5 MB on every target).
 const MAX_LIBRARY_BYTES: u64 = 32 << 20;
 /// The waits before the second and third tries of a download that may succeed later.
 const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
+
+/// The switch as a job sees it. Stopping a job can't stop a load already running on a blocking
+/// thread, so every load first checks the switch is still on, and holds a [`Switch`] until it is
+/// done: when the last one goes, [`Switch::new`]'s receiver closes, and the app knows nothing more
+/// can load and what the off status should say.
+#[derive(Clone)]
+pub struct Switch {
+    on: Arc<AtomicBool>,
+    _alive: async_channel::Sender<()>,
+}
+
+impl Switch {
+    /// A switch that is on, the flag that turns it off, and a receiver that closes once this
+    /// switch and every clone of it are gone.
+    pub fn new() -> (Self, Arc<AtomicBool>, async_channel::Receiver<()>) {
+        let on = Arc::new(AtomicBool::new(true));
+        let (alive, gone) = async_channel::bounded(1);
+        (
+            Self {
+                on: on.clone(),
+                _alive: alive,
+            },
+            on,
+            gone,
+        )
+    }
+
+    fn is_on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+}
 
 /// Where the library is kept: a folder of the app's own, under its data directory.
 pub fn library_dir(data_dir: &Path) -> PathBuf {
@@ -75,13 +108,14 @@ pub async fn run(
     client: &reqwest::Client,
     dir: &Path,
     user_agent: &str,
+    switch: &Switch,
     report: &mut (dyn FnMut(Openh264Status) + Send),
 ) -> Openh264Status {
     let status = match plan() {
         Err(status) => status,
         Ok(pin) => {
             report(Openh264Status::Checking);
-            prepare(client, dir, &pin, user_agent, report).await
+            prepare(client, dir, &pin, user_agent, switch, report).await
         }
     };
     report(status.clone());
@@ -93,6 +127,7 @@ async fn prepare(
     dir: &Path,
     pin: &Pin,
     user_agent: &str,
+    switch: &Switch,
     report: &mut (dyn FnMut(Openh264Status) + Send),
 ) -> Openh264Status {
     if let Err(error) = prepare_private_dir(dir) {
@@ -100,7 +135,7 @@ async fn prepare(
     }
     sweep(dir, pin.file);
     let path = dir.join(pin.file);
-    match load_existing(&path).await {
+    match load_existing(&path, switch).await {
         Existing::Loaded(version) => return Openh264Status::Ready { version },
         Existing::Missing => {}
         Existing::Damaged(why) => {
@@ -108,6 +143,7 @@ async fn prepare(
             let _ = std::fs::remove_file(&path);
         }
         Existing::WontLoad(why) => return failed(why),
+        Existing::Off => return Openh264Status::Off,
     }
     let mut attempt = 0;
     loop {
@@ -125,13 +161,14 @@ async fn prepare(
             }
         }
     }
-    match load_existing(&path).await {
+    match load_existing(&path, switch).await {
         Existing::Loaded(version) => {
             log::info!("OpenH264 {version} downloaded and loaded");
             Openh264Status::Ready { version }
         }
         Existing::Missing => failed("the downloaded file is gone".into()),
         Existing::Damaged(why) | Existing::WontLoad(why) => failed(why),
+        Existing::Off => Openh264Status::Off,
     }
 }
 
@@ -150,23 +187,34 @@ enum Existing {
     Damaged(String),
     /// The pinned file, but it won't load here: downloading it again won't help.
     WontLoad(String),
+    /// The switch was turned off first.
+    Off,
 }
 
-async fn load_existing(path: &Path) -> Existing {
+async fn load_existing(path: &Path, switch: &Switch) -> Existing {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Existing::Missing,
         Err(error) => return Existing::Damaged(error.to_string()),
         Ok(_) => {}
     }
     let path = path.to_owned();
-    // Hashing and loading a library is file I/O: off the async threads.
-    let loaded = tokio::task::spawn_blocking(move || oh264::load(&path)).await;
+    let switch = switch.clone();
+    // Hashing and loading a library is file I/O: off the async threads. It runs to the end even
+    // if the job is stopped, so it checks the switch itself, and holds `switch` until it is done.
+    let loaded = tokio::task::spawn_blocking(move || {
+        if !switch.is_on() {
+            return None;
+        }
+        Some(oh264::load(&path))
+    })
+    .await;
     match loaded {
-        Ok(Ok(version)) => Existing::Loaded(version.into()),
-        Ok(Err(error @ (LoadError::Read(_) | LoadError::WrongHash { .. }))) => {
+        Ok(None) => Existing::Off,
+        Ok(Some(Ok(version))) => Existing::Loaded(version.into()),
+        Ok(Some(Err(error @ (LoadError::Read(_) | LoadError::WrongHash { .. })))) => {
             Existing::Damaged(error.to_string())
         }
-        Ok(Err(error)) => Existing::WontLoad(error.to_string()),
+        Ok(Some(Err(error))) => Existing::WontLoad(error.to_string()),
         Err(error) => Existing::WontLoad(format!("loading it stopped: {error}")),
     }
 }
@@ -203,9 +251,18 @@ async fn download(
         },
     )
     .await?;
-    let mut library = PartFile::create(dir.join(format!("{}.part", pin.file)))?;
-    unpack(bz2.file(), library.file(), pin.sha256).map_err(DownloadError::Target)?;
-    library.place_at(&dir.join(pin.file))
+    let library_part = dir.join(format!("{}.part", pin.file));
+    let target = dir.join(pin.file);
+    let sha256 = pin.sha256;
+    // Decompressing, hashing and three fsyncs: off the async threads. Stopped midway, the
+    // temporary files still go when the closure ends.
+    tokio::task::spawn_blocking(move || {
+        let mut library = PartFile::create(library_part)?;
+        unpack(bz2.file(), library.file(), sha256).map_err(DownloadError::Target)?;
+        library.place_at(&target)
+    })
+    .await
+    .map_err(|error| DownloadError::Target(format!("unpacking it stopped: {error}")))?
 }
 
 /// Decompresses `bz2` (from its start) into `library` (new and empty), then reads `library` back
@@ -357,7 +414,8 @@ mod tests {
     async fn a_missing_or_damaged_copy_is_downloaded_again() {
         let dir = TempDir::new("existing");
         let path = dir.0.join("lib.so");
-        assert_eq!(load_existing(&path).await, Existing::Missing);
+        let (switch, on, gone) = Switch::new();
+        assert_eq!(load_existing(&path, &switch).await, Existing::Missing);
         if oh264::pin().is_none() {
             return;
         }
@@ -367,11 +425,18 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let existing = load_existing(&path).await;
+        let existing = load_existing(&path, &switch).await;
         assert!(
             matches!(&existing, Existing::Damaged(why) if why.contains("SHA-256")),
             "{existing:?}"
         );
+        // Turned off before the load started: nothing is read or loaded.
+        on.store(false, Ordering::SeqCst);
+        assert_eq!(load_existing(&path, &switch).await, Existing::Off);
+        // The receiver closes once the job's switch (and any load holding one) is gone.
+        assert!(!gone.is_closed());
+        drop(switch);
+        assert!(gone.recv().await.is_err());
     }
 
     #[test]
@@ -417,10 +482,12 @@ mod tests {
         let library = library_dir(&dir.0);
         let client = client().unwrap();
         let mut seen = Vec::new();
+        let (switch, _on, _gone) = Switch::new();
         let status = run(
             &client,
             &library,
             "Semaphore-Chat-Native/test",
+            &switch,
             &mut |status| seen.push(status),
         )
         .await;
@@ -444,7 +511,10 @@ mod tests {
         assert_eq!(oh264::loaded_version().as_deref(), Some(pin.version));
         // Already loaded: a second run is ready at once, with no download.
         let mut again = Vec::new();
-        let status = run(&client, &library, "test", &mut |status| again.push(status)).await;
+        let status = run(&client, &library, "test", &switch, &mut |status| {
+            again.push(status)
+        })
+        .await;
         assert!(matches!(status, Openh264Status::Ready { .. }));
         assert_eq!(again, [status]);
     }

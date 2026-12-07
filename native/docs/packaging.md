@@ -525,7 +525,11 @@ No package contains an H.264 encoder library. Cisco's patent licence covers only
 OpenH264 binary, downloaded separately from the app, so where a build has no H.264 encoder of its
 own (today: Linux and Windows; macOS has VideoToolbox) the app downloads it, without asking, into
 `<data dir>/codecs/openh264/` and loads it from there. Settings → Voice & video has the switch (on
-by default) and a status line; About credits Cisco while it is on. The version, the URLs' file
+by default), a status line and, always, the credit Cisco's licence requires where the user controls
+the binary ("OpenH264 Video Codec provided by Cisco Systems, Inc.", condition 3); About shows it too
+while the switch is on. Condition 4 (Cisco's licence text in full where licences are shown) is met
+by `THIRD-PARTY-LICENCES.txt`, which reproduces `packaging/openh264/BINARY_LICENSE.txt`, a
+byte-for-byte copy of <https://www.openh264.org/BINARY_LICENSE.txt>. The version, the URLs' file
 names, both SHA-256s (the `.bz2` and the library) and the `.bz2` size are pinned in
 `crates/semaphore-media-livekit/openh264.pin`; the steps (private folder, `O_EXCL` temporary
 files checked through their descriptors, atomic rename, a load that hashes the very file it
@@ -555,6 +559,10 @@ GPL-licensed code.
 - `third_party/vendor/webrtc-sys/NOTICE.md` (the vendored notices, including the Apache-2.0 and
   MIT texts);
 - a component table for the statically linked libwebrtc;
+- Cisco's OpenH264 binary licence in full (`packaging/openh264/BINARY_LICENSE.txt`), with a link
+  to its source: the app downloads Cisco's binary at runtime, and condition 4 of that licence
+  requires the text wherever licences are shown (the Windows zip and installer get the same
+  section from `native-package.yml`);
 - the Figtree and Bricolage Grotesque (SIL OFL-1.1), and Lucide (ISC) licence texts.
 
 libwebrtc is statically linked. Its components are permissive except FFmpeg, which WebRTC builds

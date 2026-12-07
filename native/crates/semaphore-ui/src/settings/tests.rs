@@ -557,6 +557,9 @@ fn the_openh264_switch_sends_the_new_state_and_its_line_follows_the_status(
         })
     };
     shown(&rig, cx, Openh264Status::Off.line());
+    // Cisco's condition 3: the credit where the user controls the library, on or off.
+    assert!(rig.has(cx, "share-openh264-credit"));
+    shown(&rig, cx, crate::about::OPENH264_CREDIT.to_owned());
     for status in [
         Openh264Status::Downloading { percent: 42 },
         Openh264Status::Ready {
@@ -574,6 +577,10 @@ fn the_openh264_switch_sends_the_new_state_and_its_line_follows_the_status(
     }
     rig.click(cx, "share-openh264");
     assert!(!last_state(&rig).openh264);
+    assert!(
+        rig.has(cx, "share-openh264-credit"),
+        "still credited when off"
+    );
     rig.click(cx, "share-openh264");
     assert!(last_state(&rig).openh264);
 }

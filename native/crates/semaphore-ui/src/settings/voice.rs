@@ -1135,5 +1135,14 @@ impl VoiceVideoSettings {
                     .aria_label(line)
                     .text_color(sem.role.text_secondary)
             })
+            // Cisco's binary licence (condition 3): this text where the user controls the
+            // library, whatever the switch says. About shows it too.
+            .child(
+                text(Variant::Caption, crate::about::OPENH264_CREDIT)
+                    .id("share-openh264-credit")
+                    .test_support()
+                    .aria_label(crate::about::OPENH264_CREDIT)
+                    .text_color(sem.role.text_secondary),
+            )
     }
 }

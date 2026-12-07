@@ -207,16 +207,16 @@ jobs:
           $fxc.FullName
       # The updater's Windows-only code, run for real (the Linux image only compiles it): the
       # owner/DACL check on a new %LOCALAPPDATA% folder and on C:\ProgramData and C:\Windows\Temp,
-      # the installer lock (no write, rename or delete while held; CreateProcess still works), and
-      # the HKCU registry read. The tests are named windows_only_*; the step fails unless all
-      # three ran.
+      # the OpenH264 download's new codecs folder under %APPDATA%, the installer lock (no write,
+      # rename or delete while held; CreateProcess still works), and the HKCU registry read. The
+      # tests are named windows_only_*; the step fails unless all four ran.
       - name: Windows-only updater tests
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p semaphore-platform-desktop --lib windows_only 2>&1 | tee win-tests.log
-          grep -q 'test result: ok. 3 passed' win-tests.log \
-            || { echo "::error title=Windows-only tests::expected 3 windows_only tests to pass"; exit 1; }
+          grep -q 'test result: ok. 4 passed' win-tests.log \
+            || { echo "::error title=Windows-only tests::expected 4 windows_only tests to pass"; exit 1; }
       # Failures also go out as annotations, which can be read without a login, unlike job logs.
       - name: Build
         shell: bash

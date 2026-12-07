@@ -15,6 +15,8 @@ pub(super) struct Openh264 {
     generation: u64,
     /// The setting as last applied: only a change starts or stops anything.
     applied: Option<bool>,
+    /// Turns the running job's switch off: a load it hasn't started yet then won't start.
+    on: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Drop for Openh264 {
@@ -36,16 +38,14 @@ impl AppRoot {
         }
         self.openh264.applied = Some(on);
         if !on {
+            if let Some(on) = self.openh264.on.take() {
+                on.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             if let Some(job) = self.openh264.job.take() {
                 job.abort();
             }
             self.openh264.generation += 1;
-            let status = if semaphore_media_livekit::openh264::loaded_version().is_some() {
-                Openh264Status::OffUntilRestart
-            } else {
-                Openh264Status::Off
-            };
-            self.on_openh264_status(status, cx);
+            self.on_openh264_status(Self::openh264_off_status(), cx);
             return;
         }
         let Some(services) = &self.services else {
@@ -73,14 +73,32 @@ impl AppRoot {
         self.openh264.generation += 1;
         let generation = self.openh264.generation;
         let (sender, receiver) = async_channel::unbounded();
+        let (switch, on, gone) = crate::openh264::Switch::new();
+        self.openh264.on = Some(on);
         let activity = self.activity.clone();
+        let job_activity = activity.clone();
         self.openh264.job = Some(services.exec.handle().spawn(async move {
             let mut report = |status: Openh264Status| {
                 let _ = sender.try_send(status);
-                activity.bump();
+                job_activity.bump();
             };
-            crate::openh264::run(&client, &dir, &user_agent, &mut report).await;
+            crate::openh264::run(&client, &dir, &user_agent, &switch, &mut report).await;
         }));
+        // A load already running when the switch went off still finishes. Once nothing of this
+        // job is left, an off line says again whether a library is loaded.
+        cx.spawn(async move |this, cx| {
+            let _ = gone.recv().await;
+            activity.bump();
+            let _ = this.update(cx, |this, cx| {
+                if this.openh264.applied == Some(false) {
+                    let status = Self::openh264_off_status();
+                    if this.openh264.status != status {
+                        this.on_openh264_status(status, cx);
+                    }
+                }
+            });
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(status) = receiver.recv().await {
                 if this
@@ -97,6 +115,15 @@ impl AppRoot {
             }
         })
         .detach();
+    }
+
+    /// Off, and whether a library is loaded anyway (it stays until the app restarts).
+    fn openh264_off_status() -> Openh264Status {
+        if semaphore_media_livekit::openh264::loaded_version().is_some() {
+            Openh264Status::OffUntilRestart
+        } else {
+            Openh264Status::Off
+        }
     }
 
     fn on_openh264_status(&mut self, status: Openh264Status, cx: &mut Context<Self>) {

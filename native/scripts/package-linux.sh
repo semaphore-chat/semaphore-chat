@@ -288,6 +288,23 @@ write_manifest() { # <deb> <rpm> <appimage> <version>
   done
 }
 
+# Cisco's licence for its OpenH264 binary, in full, as its condition 4 requires: the app
+# downloads that binary at runtime (packaging/openh264/README.md). The Windows packages write the
+# same text (.github/workflows/native-package.yml).
+openh264_notice() {
+  cat <<'NOTICE'
+Cisco's OpenH264 (downloaded at runtime, never bundled)
+-------------------------------------------------------
+On computers with no H.264 encoder of their own, the app downloads Cisco's OpenH264 binary
+separately, from Cisco, and uses it to encode screen shares. Settings > Voice & video turns it
+on and off. OpenH264 Video Codec provided by Cisco Systems, Inc.
+Cisco's licence for that binary, reproduced in full from
+https://www.openh264.org/BINARY_LICENSE.txt:
+
+NOTICE
+  cat "$NATIVE_DIR/packaging/openh264/BINARY_LICENSE.txt"
+}
+
 generate_licences() { # <output> <version> <work>
   local out="$1" version="$2" work="$3"
   local metadata="$work/metadata.json"
@@ -338,7 +355,6 @@ The binary links LiveKit's prebuilt libwebrtc. Its components and licences:
   libaom                                 BSD-3-Clause
   libvpx                                 BSD-3-Clause
   dav1d                                  BSD-2-Clause
-  OpenH264                               BSD-2-Clause
   Opus                                   BSD-3-Clause
   FFmpeg (H.264 decoder, libavutil)      LGPL-2.1-or-later (WebRTC builds it without GPL code)
   libjpeg-turbo                          BSD-3-Clause and IJG
@@ -360,6 +376,8 @@ webrtc-sys notices
 ------------------
 EOF
     cat "$NATIVE_DIR/third_party/vendor/webrtc-sys/NOTICE.md"
+    echo
+    openh264_notice
     echo
     echo "Font licence (SIL Open Font License 1.1)"
     echo "---------------------------------------"
