@@ -18,6 +18,7 @@ pub mod logging;
 pub mod memory;
 pub mod menu;
 pub mod notifier;
+pub mod openh264;
 pub mod player;
 pub mod root;
 pub mod runtime;

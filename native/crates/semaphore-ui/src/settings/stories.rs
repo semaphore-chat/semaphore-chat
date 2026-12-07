@@ -4,7 +4,7 @@
 use super::{
     AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
     DeviceLists, DeviceOption, InputMode, LanguageSettings, LanguageState, LinkHandler,
-    PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits,
+    Openh264Status, PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits,
     VoiceVideoSettings, VoiceVideoState,
 };
 use crate::dms::stories::failed;
@@ -70,6 +70,7 @@ pub(crate) fn sample_voice() -> VoiceVideoState {
     VoiceVideoState {
         input_device: Some("mic-yeti".into()),
         input_mode: InputMode::VoiceActivity { threshold: 30 },
+        openh264: true,
         ..VoiceVideoState::default()
     }
 }
@@ -89,6 +90,15 @@ fn voice_story(
         voice
     })
     .into()
+}
+
+/// The voice tab with Cisco's OpenH264 in `status`.
+fn openh264_story(status: Openh264Status, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = voice_story(sample_voice(), sample_devices(), None, window, cx);
+    if let Ok(voice) = view.clone().downcast::<VoiceVideoSettings>() {
+        voice.update(cx, |voice, cx| voice.set_openh264_status(status, cx));
+    }
+    view
 }
 
 /// The voice tab with the camera test in `state`; a running one paints the same test card a call's
@@ -469,6 +479,19 @@ pub fn stories() -> Vec<Story> {
                 });
             }
             view
+        }),
+        // The OpenH264 line while it downloads, and after a download failed.
+        Story::new("settings-voice-openh264-downloading", |_, window, cx| {
+            openh264_story(Openh264Status::Downloading { percent: 42 }, window, cx)
+        }),
+        Story::new("settings-voice-openh264-failed", |_, window, cx| {
+            openh264_story(
+                Openh264Status::Failed {
+                    reason: "the download failed: connection reset".into(),
+                },
+                window,
+                cx,
+            )
         }),
         Story::new("settings-voice-devices-loading", |_, window, cx| {
             voice_story(sample_voice(), DeviceLists::default(), None, window, cx)

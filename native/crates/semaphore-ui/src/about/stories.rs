@@ -1,4 +1,5 @@
-//! The About dialog's stories: with a package's licence file, at desktop and phone width.
+//! The About dialog's stories: with a package's licence file and Cisco's OpenH264 credit, at
+//! desktop and phone width.
 
 use super::AboutDialog;
 use crate::dms::stories::dialog_framed;
@@ -14,7 +15,9 @@ const LICENCES: &str = "/usr/share/doc/semaphore-chat-native/THIRD-PARTY-LICENCE
 fn about(window: &mut Window, cx: &mut App) -> AnyView {
     let dialog = cx.new(|cx| AboutDialog::new(VERSION, window, cx));
     dialog.update(cx, |dialog, cx| {
-        dialog.set_licences(Some(PathBuf::from(LICENCES)), cx)
+        dialog.set_licences(Some(PathBuf::from(LICENCES)), cx);
+        // On by default: the app's OpenH264 setting.
+        dialog.set_openh264_credit(true, cx);
     });
     dialog_framed(dialog.into(), cx)
 }

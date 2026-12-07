@@ -441,4 +441,21 @@ mod tests {
             assert!(refused.is_err(), "{shared}: {refused:?}");
         }
     }
+    /// Windows only: the OpenH264 download's folder, `<data dir>\codecs\openh264`, made fresh under
+    /// the roaming `%APPDATA%` (where the app's data directory is) by `prepare_private_dir`, as
+    /// `semaphore-app`'s `openh264` module does, passes `check_private_dir`.
+    #[cfg(windows)]
+    #[test]
+    fn windows_only_a_new_codecs_folder_under_app_data_is_private() {
+        use crate::update::prepare_private_dir;
+        let roaming = std::env::var_os("APPDATA").expect("APPDATA");
+        let root = std::path::Path::new(&roaming)
+            .join(format!("semaphore-codecs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("data").join("codecs").join("openh264");
+        let result = prepare_private_dir(&dir);
+        let security = read(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(result, Ok(()), "{security:?}");
+    }
 }

@@ -1,6 +1,6 @@
 //! The About dialog's model: what it shows, where its links go, Copy version, and Escape.
 
-use super::{AboutDialog, AboutEvent, DOCS_URL, PROJECT_URL, platform_line};
+use super::{AboutDialog, AboutEvent, DOCS_URL, OPENH264_CREDIT, PROJECT_URL, platform_line};
 use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -68,6 +68,19 @@ fn the_links_ask_the_owner_to_open_them(cx: &mut TestAppContext) {
             AboutEvent::OpenUrl(LICENCES.to_owned()),
         ]
     );
+}
+
+#[gpui_kit::test]
+fn cisco_is_credited_while_openh264_is_on(cx: &mut TestAppContext) {
+    let rig = about(cx, None);
+    assert!(!rig.has(cx, "about-openh264"), "off: no credit");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |dialog, cx| dialog.set_openh264_credit(true, cx))
+    });
+    assert!(rig.has(cx, "about-openh264"));
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find_by_label(OPENH264_CREDIT).is_some());
+    });
 }
 
 #[gpui_kit::test]

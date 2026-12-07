@@ -33,7 +33,7 @@ host_target() {
 target="${1:-$(host_target)}"
 dest="${2:-$NATIVE_DIR/.cache/openh264}"
 
-read -r _ file bz2_sha lib_sha < <(awk -v t="$target" '$1 == t' "$PIN") || true
+read -r _ file bz2_sha lib_sha _bz2_size < <(awk -v t="$target" '$1 == t' "$PIN") || true
 if [ -z "${file:-}" ]; then
   echo "fetch-openh264: no pin for $target in $PIN" >&2
   exit 2

@@ -23,8 +23,8 @@ serde_json.workspace = true
 sha2 = "0.10"
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
 
-# dlopen for `pipewire_stubs`.
-[target.'cfg(target_os = "linux")'.dependencies]
+# dlopen for `pipewire_stubs`; the owner and mode checks before OpenH264 is loaded.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

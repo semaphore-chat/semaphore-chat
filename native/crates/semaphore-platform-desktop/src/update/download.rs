@@ -117,6 +117,25 @@ pub struct DownloadRequest<'a> {
     pub stall: Stall,
 }
 
+/// What a download must turn out to be: where it comes from, its exact size (also the cap) and
+/// its SHA-256. An update's [`Artifact`], or a file pinned in the source (the OpenH264 library).
+#[derive(Debug, Clone, Copy)]
+pub struct Expected<'a> {
+    pub url: &'a str,
+    pub size: u64,
+    pub sha256: Sha256Digest,
+}
+
+impl<'a> From<&'a Artifact> for Expected<'a> {
+    fn from(artifact: &'a Artifact) -> Self {
+        Self {
+            url: &artifact.url,
+            size: artifact.size,
+            sha256: artifact.sha256,
+        }
+    }
+}
+
 /// Why a download or its installation didn't happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadError {
@@ -221,20 +240,54 @@ pub async fn download(
     let parent = request.target.parent().ok_or_else(|| {
         DownloadError::Target(format!("{} has no folder", request.target.display()))
     })?;
-    create_private_dir(parent).map_err(|error| {
-        DownloadError::Target(format!("cannot make {}: {error}", parent.display()))
-    })?;
-    check_private_dir(parent).map_err(DownloadError::Target)?;
+    prepare_private_dir(parent).map_err(DownloadError::Target)?;
     // Removed again on every way out of here but the successful rename, a dropped future (the
     // app quit mid-download) included.
     let mut part = PartFile::create(temporary_path(&request.target))?;
-    fetch_into(client, request, user_agent, &mut part.file, progress).await?;
-    verify_file(&mut part.file, request.artifact)?;
+    fetch_verified(
+        client,
+        request.artifact.into(),
+        request.stall,
+        user_agent,
+        &mut part.file,
+        progress,
+    )
+    .await?;
     place(request, &mut part)
 }
 
-/// The temporary file, removed when dropped unless it was put in place.
-struct PartFile {
+/// Makes `dir` if it is missing (this user's only, 0700) and checks it is a folder only this user
+/// can change ([`check_private_dir`]): the only kind of folder a download is written in.
+pub fn prepare_private_dir(dir: &Path) -> Result<(), String> {
+    create_private_dir(dir).map_err(|error| format!("cannot make {}: {error}", dir.display()))?;
+    check_private_dir(dir)
+}
+
+/// Streams `expected` into `file` (new and empty: a [`PartFile`]'s), then reads it back through
+/// that descriptor and checks its size and SHA-256. `progress` is called with (received,
+/// expected) bytes as the body arrives, starting at zero. The file's position is left at its end.
+pub async fn fetch_verified(
+    client: &reqwest::Client,
+    expected: Expected<'_>,
+    stall: Stall,
+    user_agent: &str,
+    file: &mut File,
+    progress: &mut (dyn FnMut(u64, u64) + Send),
+) -> Result<(), DownloadError> {
+    fetch_into(client, expected, stall, user_agent, file, progress).await?;
+    // An fsync and a hash of the whole file: off the async threads. The clone shares the
+    // descriptor's position, which is left at the end as before.
+    let mut checked = file
+        .try_clone()
+        .map_err(|error| DownloadError::Target(error.to_string()))?;
+    let (size, sha256) = (expected.size, expected.sha256);
+    tokio::task::spawn_blocking(move || verify_file(&mut checked, size, sha256))
+        .await
+        .map_err(|error| DownloadError::Target(format!("checking it stopped: {error}")))?
+}
+
+/// A temporary file in a private folder, removed when dropped unless it was put in place.
+pub struct PartFile {
     path: PathBuf,
     file: File,
     placed: bool,
@@ -242,8 +295,9 @@ struct PartFile {
 
 impl PartFile {
     /// A new file at `path`, replacing whatever a crashed run left there (a symlink is removed,
-    /// never followed). Readable and writable by this user only.
-    fn create(path: PathBuf) -> Result<Self, DownloadError> {
+    /// never followed). Readable and writable by this user only. `path`'s folder must be private
+    /// ([`prepare_private_dir`]).
+    pub fn create(path: PathBuf) -> Result<Self, DownloadError> {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -262,6 +316,23 @@ impl PartFile {
             file,
             placed: false,
         })
+    }
+
+    /// The open file: everything is written and read through it.
+    pub fn file(&mut self) -> &mut File {
+        &mut self.file
+    }
+
+    /// Renames the file to `target` (in the same folder), replacing what is there, if its name
+    /// still names the file that was written. Its contents should be verified through
+    /// [`PartFile::file`] first: this reopens nothing.
+    pub fn place_at(mut self, target: &Path) -> Result<(), DownloadError> {
+        self.file
+            .sync_all()
+            .map_err(|error| DownloadError::Target(error.to_string()))?;
+        still_the_same_file(&self).and_then(|()| replace(&self.path, target))?;
+        self.placed = true;
+        Ok(())
     }
 }
 
@@ -290,14 +361,14 @@ fn create_new_private(path: &Path) -> std::io::Result<File> {
 
 async fn fetch_into(
     client: &reqwest::Client,
-    request: &DownloadRequest<'_>,
+    artifact: Expected<'_>,
+    stall: Stall,
     user_agent: &str,
     file: &mut File,
     progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<(), DownloadError> {
-    let artifact = request.artifact;
     let response = client
-        .get(&artifact.url)
+        .get(artifact.url)
         .header(reqwest::header::USER_AGENT, user_agent)
         .send()
         .await
@@ -306,7 +377,7 @@ async fn fetch_into(
     if !status.is_success() {
         return Err(DownloadError::Status(status.as_u16()));
     }
-    check_final_url(&artifact.url, response.url())?;
+    check_final_url(artifact.url, response.url())?;
     // A server that says up front it will send too much isn't read at all.
     if let Some(length) = response.content_length()
         && length > artifact.size
@@ -322,13 +393,12 @@ async fn fetch_into(
     let mut window_bytes = 0u64;
     progress(0, artifact.size);
     loop {
-        let next =
-            tokio::time::timeout_at(window_start + request.stall.window, response.chunk()).await;
+        let next = tokio::time::timeout_at(window_start + stall.window, response.chunk()).await;
         let Ok(next) = next else {
             return Err(DownloadError::Network(format!(
                 "the transfer stalled (under {} bytes in {} s)",
-                request.stall.min_bytes,
-                request.stall.window.as_secs_f32()
+                stall.min_bytes,
+                stall.window.as_secs_f32()
             )));
         };
         let Some(chunk) = next.map_err(|error| request_error(&error))? else {
@@ -344,7 +414,7 @@ async fn fetch_into(
         file.write_all(&chunk)
             .map_err(|error| DownloadError::Target(error.to_string()))?;
         window_bytes += chunk.len() as u64;
-        if window_bytes >= request.stall.min_bytes {
+        if window_bytes >= stall.min_bytes {
             window_start = tokio::time::Instant::now();
             window_bytes = 0;
         }
@@ -361,7 +431,7 @@ async fn fetch_into(
 
 /// Reads the file back through its own descriptor and checks its size and SHA-256: what is
 /// verified is what will be renamed into place.
-fn verify_file(file: &mut File, artifact: &Artifact) -> Result<(), DownloadError> {
+fn verify_file(file: &mut File, size: u64, sha256: Sha256Digest) -> Result<(), DownloadError> {
     let target_error = |error: std::io::Error| DownloadError::Target(error.to_string());
     file.flush().map_err(target_error)?;
     file.sync_all().map_err(target_error)?;
@@ -377,16 +447,16 @@ fn verify_file(file: &mut File, artifact: &Artifact) -> Result<(), DownloadError
         length += read as u64;
         hasher.update(&buffer[..read]);
     }
-    if length != artifact.size {
+    if length != size {
         return Err(DownloadError::ShortBody {
             received: length,
-            expected: artifact.size,
+            expected: size,
         });
     }
     let actual = Sha256Digest::from_bytes(hasher.finalize().into());
-    if actual != artifact.sha256 {
+    if actual != sha256 {
         return Err(DownloadError::HashMismatch {
-            expected: artifact.sha256,
+            expected: sha256,
             actual,
         });
     }
@@ -808,6 +878,70 @@ mod tests {
         assert!(clear_previous(&target).unwrap());
         assert!(!previous_path(&target).exists());
         assert!(!clear_previous(&target).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_pinned_file_is_fetched_into_a_part_file_and_placed() {
+        let dir = TempDir::new("pinned");
+        let server = Server::start().await;
+        server.route("/lib.bz2", Response::ok(BODY));
+        let private = dir.join("codecs");
+        prepare_private_dir(&private).unwrap();
+        let url = server.url("/lib.bz2");
+        let mut part = PartFile::create(private.join("lib.bz2.part")).unwrap();
+        fetch_verified(
+            &client(),
+            Expected {
+                url: &url,
+                size: BODY.len() as u64,
+                sha256: digest(BODY),
+            },
+            Stall::default(),
+            "test",
+            part.file(),
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap();
+        let target = private.join("lib.bz2");
+        part.place_at(&target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), BODY);
+        assert!(!private.join("lib.bz2.part").exists());
+
+        // A wrong hash: nothing is left, and a part file that isn't placed goes when dropped.
+        let mut part = PartFile::create(private.join("other.part")).unwrap();
+        let error = fetch_verified(
+            &client(),
+            Expected {
+                url: &url,
+                size: BODY.len() as u64,
+                sha256: digest(b"another body"),
+            },
+            Stall::default(),
+            "test",
+            part.file(),
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, DownloadError::HashMismatch { .. }),
+            "{error:?}"
+        );
+        drop(part);
+        assert!(!private.join("other.part").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_folder_is_not_prepared() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new("prepare-shared");
+        let shared = dir.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let error = prepare_private_dir(&shared).unwrap_err();
+        assert!(error.contains("other users can write"), "{error}");
     }
 
     #[tokio::test]

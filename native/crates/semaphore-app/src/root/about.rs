@@ -19,8 +19,11 @@ impl AppRoot {
             return;
         }
         let dialog = cx.new(|cx| AboutDialog::new(crate::version::version(), window, cx));
+        let openh264 = self.settings.get().voice.openh264;
         dialog.update(cx, |dialog, cx| {
-            dialog.set_licences(crate::menu::licences_path(), cx)
+            dialog.set_licences(crate::menu::licences_path(), cx);
+            // Cisco's binary licence asks for its credit wherever OpenH264 is used.
+            dialog.set_openh264_credit(openh264, cx);
         });
         self.about_subscription =
             Some(

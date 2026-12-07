@@ -24,6 +24,9 @@ use std::path::PathBuf;
 pub const PROJECT_URL: &str = "https://github.com/semaphore-chat/semaphore-chat";
 /// The documentation site, as the README links it.
 pub const DOCS_URL: &str = "https://docs.semaphorechat.app";
+/// The credit Cisco's binary licence asks for (condition 3): always shown under the Voice & video
+/// switch that controls the library, and in About while that switch is on.
+pub const OPENH264_CREDIT: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AboutEvent {
@@ -39,6 +42,8 @@ pub enum AboutEvent {
 pub struct AboutDialog {
     version: SharedString,
     licences: Option<SharedString>,
+    /// Show [`OPENH264_CREDIT`].
+    openh264: bool,
     /// Escape is the dialog's only while the focus is inside it, so it takes the focus on its
     /// first draw, as the shortcut sheet does.
     focus: FocusHandle,
@@ -56,6 +61,7 @@ impl AboutDialog {
         Self {
             version: version.into(),
             licences: None,
+            openh264: false,
             focus: cx.focus_handle(),
             took_focus: false,
         }
@@ -71,6 +77,12 @@ impl AboutDialog {
     /// a development run, where no package put one there: the link is then not offered.
     pub fn set_licences(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.licences = path.map(|path| path.to_string_lossy().into_owned().into());
+        cx.notify();
+    }
+
+    /// Whether the app's OpenH264 setting is on: Cisco's credit is shown while it is.
+    pub fn set_openh264_credit(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.openh264 = shown;
         cx.notify();
     }
 
@@ -162,6 +174,13 @@ impl Render for AboutDialog {
                             .test_support()
                             .aria_label("Self-hosted voice and text chat."),
                     )
+                    .children(self.openh264.then(|| {
+                        text(Variant::Caption, OPENH264_CREDIT)
+                            .id("about-openh264")
+                            .test_support()
+                            .aria_label(OPENH264_CREDIT)
+                            .text_color(sem.role.text_secondary)
+                    }))
                     .child({
                         let platform = platform_line();
                         text(Variant::Caption, platform.clone())
