@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-07
+
+### Fixed
+
+- **Replay clips of H.264 shares failed with `ENOENT … .ffconcat` on deployments with more than one backend replica** sharing the replay volume over NFS. The clip job could run on a replica whose NFS client still cached the clip work folder as missing; the job now creates the folder itself before writing. (#1145)
+
 ## [0.13.0] - 2026-12-07
 
 ### ⚠️ Breaking changes / upgrade checklist

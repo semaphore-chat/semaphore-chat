@@ -999,6 +999,10 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const { source, startSeconds, endSeconds, outputPath } = data;
     const concatPath = `${outputPath}.ffconcat`;
     const started = Date.now();
+    // The job may run on another replica than the one that queued it. On a
+    // shared NFS volume that replica's client can still cache the work folder
+    // as missing; creating it here asks the server and clears that.
+    await this.storageService.ensureDirectory(path.dirname(outputPath));
     await fs.writeFile(concatPath, source.concat);
     try {
       await runFfmpeg(
