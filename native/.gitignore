@@ -5,3 +5,5 @@
 tools/web-export/out/
 tools/web-export/.work-*/
 /target-blip-faults/
+# Cisco's OpenH264 for tests (scripts/fetch-openh264.sh); never committed or bundled.
+/.cache/

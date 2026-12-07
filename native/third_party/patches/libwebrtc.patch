@@ -38,10 +38,14 @@ diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
 diff -ruN a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -74,6 +74,10 @@
+@@ -74,6 +74,14 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
      };
++
++    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
++    /// (Semaphore patch.)
++    pub use crate::imp::{openh264, video_encoder_probe};
 +
 +    /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
 +    #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -370,3 +374,120 @@ diff -ruN a/src/native/mod.rs b/src/native/mod.rs
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
  pub mod desktop_capturer;
+@@ -27,6 +29,8 @@
+ pub mod ice_candidate;
+ pub mod media_stream;
+ pub mod media_stream_track;
++// Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe.
++pub mod openh264;
+ pub mod packet_trailer;
+ pub mod peer_connection;
+ pub mod peer_connection_factory;
+@@ -35,6 +39,7 @@
+ pub mod rtp_sender;
+ pub mod rtp_transceiver;
+ pub mod session_description;
++pub mod video_encoder_probe;
+ pub mod video_frame;
+ pub mod video_source;
+ pub mod video_stream;
+diff -ruN a/src/native/openh264.rs b/src/native/openh264.rs
+--- a/src/native/openh264.rs
++++ b/src/native/openh264.rs
+@@ -0,0 +1,28 @@
++//! Semaphore patch: Cisco's OpenH264 binary, loaded at runtime.
++//!
++//! While a library is loaded, the software encoder backend also produces H.264
++//! Constrained Baseline, and hardware H.264 encoders fall back to it per
++//! simulcast layer. The OpenH264 compiled into the prebuilt libwebrtc is never
++//! used: only Cisco's own binary, downloaded separately, carries Cisco's patent
++//! licence. Checking that the file is the expected one (its SHA-256) is the
++//! caller's job; this only refuses a library of another major.minor version
++//! than the headers the encoder was built against.
++
++use std::path::Path;
++
++use webrtc_sys::openh264::ffi as sys_oh;
++
++/// Loads the OpenH264 library at `path` (a full path) for the rest of the
++/// process and returns its version, e.g. "2.7.0". Loading the same path again
++/// succeeds; another path once one is loaded fails. Peer connections created
++/// afterwards offer H.264.
++pub fn load(path: &Path) -> Result<String, String> {
++    let path = path.to_str().ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
++    sys_oh::openh264_load(path).map_err(|e| e.what().to_owned())
++}
++
++/// The loaded library's version, if one is loaded.
++pub fn version() -> Option<String> {
++    let version = sys_oh::openh264_version();
++    (!version.is_empty()).then_some(version)
++}
+diff -ruN a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
+--- a/src/native/video_encoder_probe.rs
++++ b/src/native/video_encoder_probe.rs
+@@ -0,0 +1,64 @@
++//! Semaphore patch: encodes synthetic frames through the encoder factory the
++//! peer connections use (backend choice, simulcast adapter and fallback
++//! included) and returns the encoded frames, for tests and diagnostics.
++
++use webrtc_sys::video_encoder_probe::ffi as sys_probe;
++
++use crate::rtp_sender::VideoEncoderBackend;
++
++pub use sys_probe::{EncoderProbeFrame, EncoderProbeLayer, EncoderProbeResult};
++
++#[derive(Debug, Clone)]
++pub struct EncoderProbe {
++    /// "H264" or "VP8".
++    pub codec: String,
++    pub backend: VideoEncoderBackend,
++    /// Screen-share content mode rather than camera.
++    pub screenshare: bool,
++    /// Low to high, like RTP encodings.
++    pub layers: Vec<EncoderProbeLayer>,
++    pub frames: u32,
++    /// Frame indices at which every layer is asked for a keyframe, as a PLI
++    /// does. Frame 0 always asks.
++    pub keyframe_requests: Vec<u32>,
++}
++
++/// libwebrtc's `kMaxSimulcastStreams`: `VideoCodec::simulcastStream` holds
++/// this many.
++pub const MAX_LAYERS: usize = 3;
++
++/// Refuses what the encoder setup can't hold: no layers or more than
++/// [`MAX_LAYERS`], a size of 0 or above 65535 (`VideoCodec` stores `u16`), or
++/// 0 fps. The C++ side checks the same.
++pub fn validate(probe: &EncoderProbe) -> Result<(), String> {
++    if probe.layers.is_empty() || probe.layers.len() > MAX_LAYERS {
++        return Err(format!("{} layers: 1 to {MAX_LAYERS} are allowed", probe.layers.len()));
++    }
++    for (index, layer) in probe.layers.iter().enumerate() {
++        if layer.width == 0 || layer.height == 0 || layer.width > 65535 || layer.height > 65535 {
++            return Err(format!(
++                "layer {index} is {}x{}: each side must be 1 to 65535",
++                layer.width, layer.height
++            ));
++        }
++        if layer.max_framerate == 0 {
++            return Err(format!("layer {index} has 0 fps"));
++        }
++    }
++    Ok(())
++}
++
++/// Runs the probe. Fails if the configuration is invalid ([`validate`]), no
++/// encoder for the codec exists on this host, or the encoder fails.
++pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
++    validate(probe)?;
++    let config = sys_probe::EncoderProbeConfig {
++        codec: probe.codec.clone(),
++        backend: probe.backend.into(),
++        screenshare: probe.screenshare,
++        layers: probe.layers.clone(),
++        frames: probe.frames,
++        keyframe_requests: probe.keyframe_requests.clone(),
++    };
++    sys_probe::encode_probe(&config).map_err(|e| e.what().to_owned())
++}

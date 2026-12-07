@@ -6,6 +6,7 @@ mod camera_test;
 mod diagnostics;
 mod engine;
 mod input_test;
+pub mod openh264;
 #[cfg(target_os = "linux")]
 pub mod pipewire_stubs;
 pub mod soundboard;

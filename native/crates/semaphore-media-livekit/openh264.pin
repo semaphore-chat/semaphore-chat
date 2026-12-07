@@ -1,0 +1,17 @@
+# Cisco's OpenH264 binaries, which the app loads at runtime to encode H.264 where no hardware
+# encoder does. Only Cisco's own binary, downloaded separately from the app, carries Cisco's patent
+# licence, so it is never bundled. Read by src/openh264.rs and scripts/fetch-openh264.sh.
+#
+# Each file is https://ciscobinary.openh264.org/<file>.bz2. The first hash is the .bz2's, taken
+# when it was pinned; the second is the library's, which Cisco publishes next to it as
+# <file>.signed.sha256.txt (checked when pinned). A new version needs src/openh264/wels/ in
+# webrtc-sys updated to its headers too: the encoder refuses a library of another major.minor.
+#
+# version <version>
+# <target>         <file>                               <sha256 of the .bz2>                                              <sha256 of the library>
+version 2.7.0
+linux-x86_64    libopenh264-2.7.0-linux64.8.so      44ad0dd2c5af2bac84d26f89f2eb4e268708b8739323d15d33837f7221ce4980  1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3
+linux-aarch64   libopenh264-2.7.0-linux-arm64.8.so  74c7a1d02003d80daf2b4bc7bbb02f73e5548debd4c158b495e1f83d80ebd136  9ac664b0154fd0868491c2a904397b8a05779874c0603b8b1f16ad15de1ffd82
+windows-x86_64  openh264-2.7.0-win64.dll            7073fda55e904ac515f787d9728c4bcf9965ec7c91c9f84eae3f260ef9b9b37c  0ef5e7f3b38753b15c13afa0418d4d7805fa228e6adfd3e425bbf758cff1c288
+macos-aarch64   libopenh264-2.7.0-mac-arm64.dylib   c9f2338359093a3e0628e01717be373c6948994a6070a706d303f052013e2b5f  2e1ae3cd10c08328ca03a1f304fd2a1a2a7e5658c6d5a8582101a963f7995ef0
+macos-x86_64    libopenh264-2.7.0-mac-x64.dylib     ad0da308841f532c14eaf6aee7c2284761862c834561ad2b7af1bfaae13b9130  31d38bcbe9348e9b44ca38dd08fa1e2af79ffce6521276449ef05e3cd39136f4

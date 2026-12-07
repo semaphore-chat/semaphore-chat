@@ -30,6 +30,8 @@ pub mod helper;
 pub mod jsep;
 pub mod media_stream;
 pub mod media_stream_track;
+// Semaphore patch: Cisco's OpenH264 at runtime.
+pub mod openh264;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;
@@ -40,6 +42,7 @@ pub mod rtp_receiver;
 pub mod rtp_sender;
 pub mod rtp_transceiver;
 pub mod video_frame;
+pub mod video_encoder_probe;
 pub mod video_frame_buffer;
 pub mod video_track;
 pub mod webrtc;

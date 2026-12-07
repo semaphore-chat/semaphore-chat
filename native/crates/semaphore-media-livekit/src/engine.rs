@@ -556,6 +556,9 @@ impl Drop for LiveKitEngine {
 
 impl LiveKitEngine {
     pub fn new(options: EngineOptions) -> Self {
+        // Before any peer connection exists, so their encoder lists include it. A no-op unless
+        // SEMAPHORE_OPENH264_PATH is set, and only the first engine of a process tries.
+        crate::openh264::load_from_env();
         let (snapshot, _) = watch::channel(MediaSnapshot::default());
         let wanted = Wanted {
             preset: options.mic_preset,

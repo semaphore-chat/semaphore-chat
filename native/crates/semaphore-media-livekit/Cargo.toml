@@ -19,6 +19,8 @@ log = "0.4"
 rtrb = "0.3"
 semaphore-core.workspace = true
 serde_json.workspace = true
+# The OpenH264 library's pinned hash (src/openh264.rs).
+sha2 = "0.10"
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
 
 # dlopen for `pipewire_stubs`.
@@ -31,7 +33,6 @@ base64 = "0.22"
 gpui-kit = { workspace = true, features = ["test-support"] }
 hmac = "0.12"
 semaphore-ui = { workspace = true, features = ["stories"] }
-sha2 = "0.10"
 
 [[example]]
 name = "voice_rig"
