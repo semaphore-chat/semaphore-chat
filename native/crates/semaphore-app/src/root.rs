@@ -522,6 +522,7 @@ impl AppRoot {
         let audio = services.audio.clone();
         self.services = Some(services);
         self.start_updates(window, cx);
+        self.watch_openh264_needed(cx);
         self.sync_openh264(cx);
         self.start_inbox(audio, cx);
         if self.config.watch_os {

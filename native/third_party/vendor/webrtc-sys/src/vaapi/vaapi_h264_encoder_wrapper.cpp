@@ -37,10 +37,14 @@
 
 #define BITSTREAM_ALLOCATE_STEPPING 4096
 
-static const uint32_t MaxFrameNum = (2 << 16);
-static const uint32_t MaxPicOrderCntLsb = (2 << 8);
+// Semaphore patch: 1 << Log2, as the SPS says. Upstream had 2 << 16 and 2 << 8,
+// twice the field widths; an IDR every 5 s hid it, but with keyframes only on
+// request pic_order_cnt_lsb passes 255 after about 8 s and is cut to 8 bits, so
+// a decoder sees the picture order go backwards.
 static const uint32_t Log2MaxFrameNum = 16;
 static const uint32_t Log2MaxPicOrderCntLsb = 8;
+static const uint32_t MaxFrameNum = (1 << Log2MaxFrameNum);
+static const uint32_t MaxPicOrderCntLsb = (1 << Log2MaxPicOrderCntLsb);
 static const uint32_t num_ref_frames = 2;
 static const int srcyuv_fourcc = VA_FOURCC_NV12;
 static const uint32_t frame_slices = 1;
@@ -775,6 +779,10 @@ static int init_va(VA264Context* context, VADisplay va_dpy) {
         RTC_LOG(LS_INFO) << "Use profile VAProfileH264ConstrainedBaseline";
         context->constraint_set_flag |= (1 << 0 | 1 << 1); /* Annex A.2.2 */
         context->config.ip_period = 1;
+        // Semaphore patch: Baseline has no CABAC (A.2.1). Upstream kept the
+        // CABAC it sets in Initialize, making a stream that says Constrained
+        // Baseline and isn't.
+        context->config.h264_entropy_mode = ENTROPY_MODE_CAVLC;
         break;
 
       case VAProfileH264Main:
@@ -792,6 +800,7 @@ static int init_va(VA264Context* context, VADisplay va_dpy) {
         context->constraint_set_flag |=
             (1 << 0 | 1 << 1); /* Annex A.2.1 & A.2.2 */
         context->config.ip_period = 1;
+        context->config.h264_entropy_mode = ENTROPY_MODE_CAVLC;
         break;
     }
   }
@@ -1135,7 +1144,7 @@ static int update_ReferenceFrames(VA264Context* context) {
 
   if (context->current_frame_type != FRAME_B)
     context->current_frame_num++;
-  if (context->current_frame_num > MaxFrameNum)
+  if (context->current_frame_num >= MaxFrameNum)
     context->current_frame_num = 0;
 
   return 0;
@@ -1355,7 +1364,8 @@ static std::string frametype_to_string(int ftype) {
 }
 
 static int calc_poc(VA264Context* context, int pic_order_cnt_lsb) {
-  static int PicOrderCntMsb_ref = 0, pic_order_cnt_lsb_ref = 0;
+  int& PicOrderCntMsb_ref = context->poc_msb_ref;
+  int& pic_order_cnt_lsb_ref = context->poc_lsb_ref;
   int prevPicOrderCntMsb, prevPicOrderCntLsb;
   int PicOrderCntMsb, TopFieldOrderCnt;
 

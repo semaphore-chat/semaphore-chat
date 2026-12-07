@@ -116,22 +116,98 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// The OS's own H.264 encoder, where this build always has one: then Cisco's library is never
-/// needed. Compile-time facts only, so asking is free and opens no GPU.
-pub fn os_encoder() -> Option<&'static str> {
+/// The H.264 encoder this computer has besides Cisco's library, if it can count on one; then the
+/// library isn't needed. Cheap: no library is loaded, no device opened, no GPU context made.
+/// - macOS: VideoToolbox, always.
+/// - Linux x86: VA-API, once the probe a screen share's start runs ([`probe_hardware`]) found
+///   it, and before that if files alone say it likely will (a render node on an Intel or AMD
+///   kernel driver with its VA driver installed: [`livekit::webrtc::native::vaapi::likely`]).
+/// - Windows: none yet.
+pub fn own_encoder() -> Option<String> {
     if cfg!(target_os = "macos") {
-        Some("VideoToolbox")
+        return Some("VideoToolbox".into());
+    }
+    vaapi_encoder()
+}
+
+/// Whether this build needs Cisco's library to encode H.264: no hardware or OS encoder it can
+/// count on ([`own_encoder`]). Cheap; can turn true once a share's probe finds less than files
+/// promised, which [`set_needed_listener`]'s listener hears.
+pub fn needed() -> bool {
+    own_encoder().is_none()
+}
+
+#[cfg(target_os = "linux")]
+fn vaapi_encoder() -> Option<String> {
+    use livekit::webrtc::native::vaapi;
+    if !vaapi::compiled_in() {
+        return None;
+    }
+    let probe = vaapi::state();
+    let available = if probe.probed {
+        probe.available
     } else {
-        None
+        vaapi::likely().likely
+    };
+    available.then(|| "VA-API".to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn vaapi_encoder() -> Option<String> {
+    None
+}
+
+type NeededListener = Box<dyn Fn() + Send + Sync>;
+static NEEDED_LISTENER: OnceLock<NeededListener> = OnceLock::new();
+
+/// Called (from a blocking thread) when [`needed`] turns true: a probe found no hardware encoder
+/// where files said there would be one. Set once, by the app.
+pub fn set_needed_listener(listener: impl Fn() + Send + Sync + 'static) {
+    let _ = NEEDED_LISTENER.set(Box::new(listener));
+}
+
+/// Probes the hardware H.264 encoders that are probed only when needed (VA-API), once per
+/// process. Blocking: it opens and initialises VA displays, so it runs off the async threads,
+/// when a screen share starts. Render nodes driven by `nvidia-drm` are skipped before anything
+/// initialises them. Free once done, and where nothing is compiled in.
+pub fn probe_hardware() {
+    #[cfg(target_os = "linux")]
+    {
+        use livekit::webrtc::native::vaapi;
+        if !vaapi::compiled_in() || vaapi::state().probed {
+            return;
+        }
+        let needed_before = needed();
+        let probe = vaapi::probe();
+        if probe.available {
+            log::info!(
+                "VA-API encodes H.264 on {} ({})",
+                probe.device,
+                probe.vendor
+            );
+        } else {
+            log::info!("VA-API: no H.264 encoder\n{}", probe.report.trim_end());
+        }
+        if !needed_before
+            && needed()
+            && let Some(listener) = NEEDED_LISTENER.get()
+        {
+            listener();
+        }
     }
 }
 
-/// Whether this build needs Cisco's library to encode H.264: it has no hardware or OS encoder it
-/// can count on. Cheap: no GPU context, no driver call. macOS always has VideoToolbox; the Linux
-/// and Windows builds have no hardware H.264 encoder yet, so they need it until one is added, and
-/// each encoder that is added brings its own cheap check here.
-pub fn needed() -> bool {
-    os_encoder().is_none()
+/// Whether [`probe_hardware`] has anything left to do: it blocks only then.
+pub fn hardware_probe_pending() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use livekit::webrtc::native::vaapi;
+        vaapi::compiled_in() && !vaapi::state().probed
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 /// The SHA-256 of the file at `path`, in lowercase hex.
@@ -467,8 +543,12 @@ mod tests {
     }
 
     #[test]
-    fn only_macos_has_an_os_encoder() {
-        assert_eq!(needed(), !cfg!(target_os = "macos"));
+    fn macos_always_has_its_own_encoder() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(own_encoder().as_deref(), Some("VideoToolbox"));
+            assert!(!needed());
+        }
+        assert_eq!(needed(), own_encoder().is_none());
     }
 
     fn file_sha256_of(bytes: &[u8]) -> String {

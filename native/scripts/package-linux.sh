@@ -96,13 +96,9 @@ in_image() {
   bin="$target_dir/dist/$BIN_NAME"
   [ -x "$bin" ] || die "no binary at $bin"
   file "$bin"
-  # libwebrtc's VA-API encoder is patched out (third_party/PATCHES.md): its probe made a CUDA
-  # context on NVIDIA. This image has libva-dev, the case where upstream builds it back in.
-  # grep the file itself: `strings | grep -q` exits on the first match, strings dies of SIGPIPE
-  # and pipefail turns the match into a pass.
-  if grep -qaE 'libva(-drm)?\.so|vaInitialize' "$bin"; then
-    die "$bin references VA-API (libva); webrtc-sys built its VA-API encoder"
-  fi
+  # The VA-API H.264 encoder is built in, and libva is only ever dlopened, when a screen share's
+  # probe runs (third_party/PATCHES.md): a package must never link it.
+  "$NATIVE_DIR/scripts/check-vaapi-lazy.sh" "$bin" || die "$bin: see check-vaapi-lazy above"
 
   WORK_DIR="$(mktemp -d)"
   trap 'rm -rf "$WORK_DIR"' EXIT

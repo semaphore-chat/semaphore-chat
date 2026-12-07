@@ -126,6 +126,35 @@ impl AppRoot {
         }
     }
 
+    /// Listens, for the app's life, for the library becoming needed mid-session: a share's
+    /// probe found no VA-API encoder where files said there would be one. If the switch is on
+    /// and the line said "not needed", the job starts. Call once.
+    pub(super) fn watch_openh264_needed(&mut self, cx: &mut Context<Self>) {
+        let (sender, receiver) = async_channel::bounded::<()>(1);
+        let activity = self.activity.clone();
+        semaphore_media_livekit::openh264::set_needed_listener(move || {
+            let _ = sender.try_send(());
+            activity.bump();
+        });
+        cx.spawn(async move |this, cx| {
+            while receiver.recv().await.is_ok() {
+                let updated = this.update(cx, |this, cx| {
+                    if this.openh264.applied == Some(true)
+                        && matches!(this.openh264.status, Openh264Status::NotNeeded(_))
+                    {
+                        log::info!("no hardware H.264 encoder after all: getting OpenH264");
+                        this.openh264.applied = None;
+                        this.sync_openh264(cx);
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn on_openh264_status(&mut self, status: Openh264Status, cx: &mut Context<Self>) {
         self.openh264.status = status.clone();
         if let Some(tab) = self.voice_tab(cx) {

@@ -74,6 +74,8 @@ step "T10 harness: screenshot on lavapipe" "$IN_IMAGE" scripts/shot.sh shell-con
 step "cargo build --release -p semaphore-app" "$IN_IMAGE" nice -n 10 cargo build --locked --release -p semaphore-app
 step "release binary has no static OpenH264" "$IN_IMAGE" scripts/check-no-static-openh264.sh \
   /cache/target/release/semaphore-app /cache/target
+step "release binary: VA-API built in, libva only dlopened" "$IN_IMAGE" scripts/check-vaapi-lazy.sh \
+  /cache/target/release/semaphore-app
 step "release binary joins a real LiveKit room" "$NATIVE_DIR/scripts/media-probe.sh"
 step "emit result JSON" "$IN_IMAGE" python3 scripts/emit-result.py \
   /cache/target/release/semaphore-app results/phase0/native-shell.json

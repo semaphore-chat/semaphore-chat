@@ -2,7 +2,6 @@
 
 #include <memory>
 #include <iostream>
-#include <dlfcn.h>
 
 #include "h264_encoder_impl.h"
 #include "rtc_base/logging.h"
@@ -37,57 +36,52 @@ VAAPIVideoEncoderFactory::VAAPIVideoEncoderFactory() {
 
 VAAPIVideoEncoderFactory::~VAAPIVideoEncoderFactory() {}
 
+// Semaphore patch: never opens a display. Upstream opened one here, which the
+// encoder factory did when a call started; on NVIDIA's VA driver that built a
+// CUDA context for the rest of the process. Before the probe has run (the app
+// runs it when a screen share starts) this answers from files alone
+// (VaapiLikely), because a peer connection only ever offers the formats listed
+// when it was made; once it has run, it answers with what the probe found.
 bool VAAPIVideoEncoderFactory::IsSupported() {
-  // Ensure that libva and libva-drm are actually available for loading.
-  // Otherwise, we will immediately abort.
-  void* libva_ptr = dlopen("libva.so.2", RTLD_LAZY);
-  if (!libva_ptr) {
-    RTC_LOG(LS_INFO) << "libva.so.2 is not found";
-    return false;
+  switch (livekit_ffi::VaapiProbeState().state) {
+    case livekit_ffi::VaapiState::kNotProbed:
+      return livekit_ffi::VaapiLikely();
+    case livekit_ffi::VaapiState::kAvailable:
+      return true;
+    case livekit_ffi::VaapiState::kUnavailable:
+      return false;
   }
-  dlclose(libva_ptr);
-
-  void* libvadrm_ptr = dlopen("libva-drm.so.2", RTLD_LAZY);
-  if (!libvadrm_ptr) {
-    RTC_LOG(LS_INFO) << "libva-drm.so.2 is not found";
-    return false;
-  }
-  dlclose(libvadrm_ptr);
-  
-  // Check if VAAPI is supported by the environment.
-  // This could involve checking if the VAAPI display can be opened.
-  VaapiDisplay vaapi_display;
-  if (!vaapi_display.Open()) {
-    RTC_LOG(LS_WARNING) << "Failed to open VAAPI display.";
-    return false;
-  }
-
-  vaapi_display.Close();
-  // If we can open the VAAPI display, we consider it supported.
-  RTC_LOG(LS_INFO) << "VAAPI is supported.";
-  return true;
+  return false;
 }
 
 std::unique_ptr<VideoEncoder> VAAPIVideoEncoderFactory::Create(
     const Environment& env,
     const SdpVideoFormat& format) {
-  // Check if the requested format is supported.
+  // An encoder is only made to encode, so probing here is still lazy; the app
+  // normally probed already, off this thread. Nothing (and a fallback to
+  // another encoder) when the probe found no encoder.
+  if (livekit_ffi::ProbeVaapi().state != livekit_ffi::VaapiState::kAvailable) {
+    return nullptr;
+  }
   for (const auto& supported_format : supported_formats_) {
     if (format.IsSameCodec(supported_format)) {
-      // If the format is supported, create and return the encoder.
       return std::make_unique<VAAPIH264EncoderWrapper>(env, format);
     }
   }
   return nullptr;
 }
+
 std::vector<SdpVideoFormat> VAAPIVideoEncoderFactory::GetSupportedFormats()
     const {
+  if (!IsSupported()) {
+    return {};
+  }
   return supported_formats_;
 }
 
 std::vector<SdpVideoFormat> VAAPIVideoEncoderFactory::GetImplementations()
     const {
-  return supported_formats_;
+  return GetSupportedFormats();
 }
 
 }  // namespace webrtc

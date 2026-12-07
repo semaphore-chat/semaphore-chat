@@ -4,7 +4,51 @@
 #include <stdio.h>
 #include <va/va.h>
 
+#include <string>
+#include <vector>
+
 namespace livekit_ffi {
+
+// Semaphore patch: whether VA-API can encode H.264 Constrained Baseline here,
+// found by `ProbeVaapi` and only by it. Nothing else opens a VA display before
+// the probe has found a device: the encoder factory lists no format until then.
+enum class VaapiState { kNotProbed, kAvailable, kUnavailable };
+
+struct VaapiProbeResult {
+  VaapiState state = VaapiState::kNotProbed;
+  // The render node that encodes ("/dev/dri/renderD129"), if any.
+  std::string device;
+  // The driver's vendor string, if a device was found.
+  std::string vendor;
+  // One line per render node: what was found, or why it was skipped.
+  std::string report;
+};
+
+// Probes once per process; later calls return the first result. Render nodes
+// driven by `nvidia-drm` are skipped before `vaInitialize`: NVIDIA's VA driver
+// builds a CUDA context there (hundreds of MiB of VRAM, a thread and about
+// 100 MB of RSS for the rest of the process) and only decodes anyway.
+// libva and libva-drm are dlopened (never linked); without them VA-API is
+// unavailable.
+VaapiProbeResult ProbeVaapi();
+
+// What the probe found, without probing.
+VaapiProbeResult VaapiProbeState();
+
+// Whether the probe is likely to find an encoder, from files alone: a render
+// node whose kernel driver is i915, xe, amdgpu or radeon (read from sysfs, the
+// device is not opened), and a VA driver for it installed. Loads no library and
+// opens no device, so the encoder factory may ask when a call starts; its peer
+// connections can only offer what the factory lists then. Computed once.
+// `reason` (optional) says what was found.
+bool VaapiLikely(std::string* reason = nullptr);
+
+// VaapiLikely for a given sysfs class folder ("/sys/class/drm"), VA driver
+// folders and LIBVA_DRIVER_NAME (empty: unset), not cached. For tests.
+bool VaapiLikelyIn(const std::string& sys_class_drm,
+                   const std::vector<std::string>& driver_dirs,
+                   const std::string& driver_name,
+                   std::string* reason);
 
 // VAAPI drm display wrapper class
 class VaapiDisplayDrm {
@@ -13,7 +57,8 @@ class VaapiDisplayDrm {
   VaapiDisplayDrm(const VaapiDisplayDrm&) = delete;
   ~VaapiDisplayDrm();
 
-  // Initialize the VAAPI display
+  // Opens the render node the probe found. Fails if the probe found none, or
+  // hasn't run.
   bool Open();
 
   // Check if the VAAPI display is open

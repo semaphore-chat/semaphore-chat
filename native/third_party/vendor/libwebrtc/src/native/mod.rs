@@ -31,6 +31,8 @@ pub mod media_stream;
 pub mod media_stream_track;
 // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe.
 pub mod openh264;
+// Semaphore patch: the VA-API H.264 encoder, probed only when asked.
+pub mod vaapi;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;

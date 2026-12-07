@@ -59,6 +59,8 @@ fn main() {
         // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
         "src/openh264.rs",
         "src/video_encoder_probe.rs",
+        // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
+        "src/vaapi.rs",
     ];
 
     if is_desktop {
@@ -112,6 +114,7 @@ fn main() {
         "src/openh264/openh264_library.cpp",
         "src/openh264/openh264_encoder.cpp",
         "src/video_encoder_probe.cpp",
+        "src/vaapi.cpp",
     ]);
 
     if is_desktop {
@@ -218,11 +221,35 @@ fn main() {
             let x86 = target_arch == "x86_64" || target_arch == "i686";
             let arm = target_arch == "aarch64" || target_arch.contains("arm");
 
-            // Semaphore patch: no VA-API encoder (src/vaapi), even where libva is installed.
-            // Its factory probes VA-API when a call starts, and on an NVIDIA GPU with the
-            // NVIDIA VA-API driver that builds a CUDA context (hundreds of MiB of VRAM, about
-            // 100 MB RSS and a thread that outlive the call). The app publishes VP8, and that
-            // factory only encodes H.264, so it was never used. See third_party/PATCHES.md.
+            // Semaphore patch: the VA-API H.264 encoder (src/vaapi) on x86 Linux, as upstream:
+            // libva's headers at build time, the libraries dlopened through the implib stubs
+            // (never NEEDED). Unlike upstream nothing opens a VA display when a call starts:
+            // only ProbeVaapi does, which the app calls when a screen share starts, and it
+            // skips nvidia-drm render nodes before vaInitialize (NVIDIA's VA driver builds a
+            // CUDA context and only decodes). See third_party/PATCHES.md.
+            if x86 {
+                match pkg_config::get_variable("libva", "includedir") {
+                    Ok(libva_include) => {
+                        builder
+                            .include(libva_include)
+                            .file("src/vaapi/vaapi_display_drm.cpp")
+                            .file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
+                            .file("src/vaapi/vaapi_encoder_factory.cpp")
+                            .file("src/vaapi/h264_encoder_impl.cpp")
+                            .flag("-DUSE_VAAPI_VIDEO_CODEC=1");
+                        add_lazy_load_so(
+                            &mut builder,
+                            "vaapi",
+                            ["va", "va-drm"].iter().map(|lib| lib.to_string()).collect(),
+                        );
+                    }
+                    Err(error) => {
+                        println!(
+                            "cargo:warning=libva not found ({error}); building without the VA-API H.264 encoder"
+                        );
+                    }
+                }
+            }
             if arm {
                 println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                 let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {

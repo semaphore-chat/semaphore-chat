@@ -135,11 +135,11 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
   configuration_.max_bps = codec_.maxBitrate * 1000;
 
   if (!encoder_->IsInitialized()) {
-    // Initialize encoder.
-    int keyFrameInterval = 60;
-    if (codec_.maxFramerate > 0) {
-      keyFrameInterval = codec_.maxFramerate * 5;
-    }
+    // Semaphore patch: keyframes only when asked (the first frame, and a PLI
+    // or FIR), as OpenH264 here: an intra and IDR period of 0 means none.
+    // Upstream sent an IDR every 5 s, which costs a burst of bitrate a viewer
+    // that is already decoding doesn't need.
+    const int keyFrameInterval = 0;
     auto va_profile = GetVAProfile();
     if (va_profile == VAProfileNone) {
       RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "

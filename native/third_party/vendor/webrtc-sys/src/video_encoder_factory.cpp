@@ -265,19 +265,12 @@ void AddVaapiFactory(
     std::vector<VideoEncoderBackendFactory>& factories,
     bool preferred) {
 #if defined(USE_VAAPI_VIDEO_CODEC)
-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
-    AddBackendFactory(
-        factories,
-        VideoEncoderBackend::Vaapi,
-        std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
-    return;
-  }
-
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
-           "is unavailable; falling back to other encoders.";
-  }
+  // Semaphore patch: added without probing, so a call's start never opens a
+  // VA display. The factory lists nothing until `ProbeVaapi` (a screen
+  // share's start) finds an encoder.
+  (void)preferred;
+  AddBackendFactory(factories, VideoEncoderBackend::Vaapi,
+                    std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
 #else
   (void)factories;
   if (preferred) {
@@ -712,8 +705,17 @@ VideoEncoderFactory::InternalFactory::Create(
     }
     for (const auto& supported_format :
          backend_factory.factory->GetSupportedFormats()) {
-      if (supported_format.IsSameCodec(stripped_format))
-        return backend_factory.factory->Create(env, stripped_format);
+      if (!supported_format.IsSameCodec(stripped_format))
+        continue;
+      // A backend can list a codec and still fail to make it (VA-API listed
+      // from files, then the probe or the context failed): try the next one,
+      // and the software factory last.
+      if (auto encoder = backend_factory.factory->Create(env, stripped_format))
+        return encoder;
+      RTC_LOG(LS_WARNING) << BackendName(backend_factory.backend)
+                          << " could not create a " << stripped_format.name
+                          << " encoder; trying the next backend.";
+      break;
     }
   }
 

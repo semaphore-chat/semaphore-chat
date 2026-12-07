@@ -1,10 +1,12 @@
 //! Cisco's OpenH264, fetched in the background where this build has no H.264 encoder of its own.
 //!
 //! Nobody is asked: the voice settings' switch is on by default, and while it is, the app checks
-//! at start whether this build needs the library at all ([`semaphore_media_livekit::openh264::needed`],
-//! compile-time facts only: no GPU is opened). Where it does, the pinned library is loaded from
-//! the app's own folder, or downloaded there first. Peer connections made after it loads offer
-//! H.264, so a download that finishes mid-session counts from the next share.
+//! at start whether this computer needs the library at all ([`semaphore_media_livekit::openh264::needed`]:
+//! cheap checks only, no GPU is opened). Where it does, the pinned library is loaded from the
+//! app's own folder, or downloaded there first. Peer connections made after it loads offer
+//! H.264, so a download that finishes mid-session counts from the next share. Where files said
+//! VA-API would encode and the probe at a share's start finds it doesn't, the library becomes
+//! needed then, and the job starts (`root/openh264.rs`).
 //!
 //! The download (`semaphore-platform-desktop`'s updater code):
 //! 1. `<data>/codecs/openh264/` is created this user's only and checked to be ([`prepare_private_dir`]).
@@ -84,7 +86,7 @@ pub fn plan() -> Result<Pin, Openh264Status> {
             version: version.into(),
         });
     }
-    if let Some(encoder) = oh264::os_encoder() {
+    if let Some(encoder) = oh264::own_encoder() {
         return Err(Openh264Status::NotNeeded(encoder.into()));
     }
     oh264::pin().ok_or(Openh264Status::Unavailable)
@@ -443,8 +445,11 @@ mod tests {
     fn the_plan_follows_the_build() {
         match plan() {
             Err(Openh264Status::NotNeeded(encoder)) => {
-                assert!(oh264::os_encoder().is_some());
-                assert_eq!(encoder.as_ref(), "VideoToolbox");
+                assert!(!oh264::needed());
+                assert_eq!(oh264::own_encoder().as_deref(), Some(encoder.as_ref()));
+                if cfg!(target_os = "macos") {
+                    assert_eq!(encoder.as_ref(), "VideoToolbox");
+                }
             }
             Ok(pin) => {
                 assert!(oh264::needed());
