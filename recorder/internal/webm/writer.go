@@ -1,11 +1,10 @@
-// Package webm writes one recording chunk: VP8 video and Opus audio, as
-// received, in a WebM file, or H.264 video and AAC audio in a Matroska file. The file is written as <name>.part and renamed
-// when it closes, so a finished chunk is never seen half-written; a .part
-// left by a crash still reads up to its last cluster (live-mode WebM).
+// Package webm writes one recording chunk: H.264 video and AAC audio, as
+// received, in a Matroska file. The file is written as <name>.part and
+// renamed when it closes, so a finished chunk is never seen half-written; a
+// .part left by a crash still reads up to its last cluster.
 package webm
 
 import (
-	"encoding/binary"
 	"fmt"
 	"os"
 	"sync"
@@ -72,34 +71,6 @@ func (s *stickyFile) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
-}
-
-// OpusHead is the Opus identification header (RFC 7845) for a WebM track:
-// two channels (Opus decodes mono packets to both), no pre-skip (RTP Opus
-// carries none), 48 kHz.
-func OpusHead() []byte {
-	b := []byte("OpusHead")
-	b = append(b, 1, 2)
-	b = binary.LittleEndian.AppendUint16(b, 0)
-	b = binary.LittleEndian.AppendUint32(b, 48000)
-	return append(b, 0, 0, 0) // gain, channel mapping family
-}
-
-// Create starts a chunk at path (written to path+PartSuffix) with a VP8
-// track of the given size and, if audio, an Opus track.
-func Create(path string, width, height int, audio bool) (*Writer, error) {
-	tracks := []webm.TrackEntry{{
-		Name: "video", TrackNumber: videoTrack, TrackUID: videoTrack, CodecID: "V_VP8", TrackType: 1,
-		Video: &webm.Video{PixelWidth: uint64(width), PixelHeight: uint64(height)},
-	}}
-	if audio {
-		tracks = append(tracks, webm.TrackEntry{
-			Name: "audio", TrackNumber: audioTrack, TrackUID: audioTrack, CodecID: "A_OPUS", TrackType: 2,
-			CodecPrivate: OpusHead(), SeekPreRoll: 80_000_000,
-			Audio: &webm.Audio{SamplingFrequency: 48000, Channels: 2},
-		})
-	}
-	return create(path, tracks)
 }
 
 // CreateH264 starts a Matroska chunk at path (written to path+PartSuffix)

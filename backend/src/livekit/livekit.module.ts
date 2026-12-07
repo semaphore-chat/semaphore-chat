@@ -15,7 +15,6 @@ import { ReplaySegmentsService } from './replay-segments.service';
 import { ClipLibraryService } from './clip-library.service';
 import { FfmpegService } from './ffmpeg.service';
 import { FfmpegProvider } from './providers/ffmpeg.provider';
-import { EgressClientProvider } from './providers/egress-client.provider';
 import { LivekitController } from './livekit.controller';
 import { LivekitWebhookController } from './livekit-webhook.controller';
 import { UserModule } from '@/user/user.module';
@@ -24,8 +23,6 @@ import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { ReplayPassthroughService } from './replay-passthrough.service';
 import { ReplayRecorderEventsService } from './replay-recorder-events.service';
-import { ReplayWorkerMetricsService } from './replay-worker-metrics.service';
-import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
 import { ReplayClipCopyProcessor } from './replay-clip-copy.processor';
 import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
 
@@ -56,15 +53,12 @@ import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
     ClipLibraryService,
     FfmpegService,
     FfmpegProvider,
-    EgressClientProvider,
     ThumbnailService,
     MediaDimensionsService,
     ReplayPassthroughService,
     ReplayRecorderEventsService,
-    ReplayClipFinalizeProcessor,
     ReplayClipCopyProcessor,
     ReplayClipOutcomeService,
-    ReplayWorkerMetricsService,
   ],
   exports: [
     LivekitCoreModule,

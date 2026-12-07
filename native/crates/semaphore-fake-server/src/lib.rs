@@ -890,13 +890,7 @@ impl FakeServer {
         calls::segments_ready(&self.inner, segments)
     }
 
-    /// Replay buffers started from now on record passthrough (`true`: WebM preview snapshots,
-    /// queued clips, 409 from the HLS routes) or composite (`false`, the default).
-    pub fn set_replay_passthrough(&self, passthrough: bool) {
-        lock(&self.inner.calls).passthrough = passthrough;
-    }
-
-    /// Queued passthrough clips wait for [`Self::finish_clip_jobs`] (`true`) or end at once.
+    /// Queued clips wait for [`Self::finish_clip_jobs`] (`true`) or end at once.
     pub fn hold_clip_jobs(&self, hold: bool) {
         lock(&self.inner.calls).hold_clip_jobs = hold;
     }

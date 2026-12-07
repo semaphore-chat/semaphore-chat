@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### ⚠️ Breaking changes / upgrade checklist
+
+- **The replay worker and composite replay are gone; remove their settings.** Replay now always records through the replay recorder and copies H.264 chunks, with no transcode anywhere. The recorder is the only replay path, and the Helm chart still ships it off: enable `recorder.enabled` and `replayStorage.enabled` together, with a storage class that supports `ReadWriteMany` (or `replayStorage.nfs`), or replay stays unavailable. Remove these Helm values, which the chart no longer reads (they do nothing): `replay.recording`, `replay.encoder`, `replay.encoderDevice`, `replay.hwQuality`, `replay.encoderFallback`, `replay.x264`, every `replayWorker.*` value, `recorder.h264`, `networkPolicy.extraReplayWorkerFrom` and `networkPolicy.replayWorkerEgress`. Remove these environment variables; nothing reads them any more: `REPLAY_EGRESS_OUTPUT_PATH`, `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES`, `REPLAY_RECORDING`, `REPLAY_ENCODER`, `REPLAY_ENCODER_DEVICE`, `REPLAY_HW_QUALITY`, `REPLAY_ENCODER_FALLBACK`, `REPLAY_X264_PRESET`, `REPLAY_X264_CRF`, `REPLAY_CLIP_WORKER_CONCURRENCY` and `RECORDER_H264`. The `replay-worker` image is no longer published; delete any Deployment still running it.
+
+### Removed
+
+- **The replay worker and every transcoding path.** The separate replay worker process, its clip-encode queue, heartbeat, encoder benchmark, queue check and Prometheus metrics are deleted, as is the worker image and its build job. Clips and downloads are stream copies of the recorder's H.264 chunks; the H.264 copy path is unchanged apart from losing the VP8 branch it never used.
+- **Composite replay through LiveKit Egress.** `startTrackCompositeEgress` and its segment/playlist/remux cleanup, the `egress_ended` webhook handling, the HLS preview endpoints, and `EgressSession.recording` are gone; a migration drops that column. The replay recorder is the only recording path.
+- **The recorder's VP8 recording path.** The recorder records H.264 only and refuses any other share codec with `REPLAY_UNSUPPORTED_CODEC` (HTTP 422); `RECORDER_H264` no longer exists. Starting a replay buffer for a known non-H.264 share, or asking for a clip, download or snapshot of one, answers 422 with that code, which the web and native clients already explain.
+- **Helm `replayWorker.*`, the worker NetworkPolicies, the encoding values under `replay.*`, `recorder.h264` and `values-examples/replay-passthrough.yaml`.** The chart's defaults now carry what is still needed (`replay.chunkSeconds`). The Docker Compose files no longer run LiveKit Egress or a replay worker, and the published images no longer include `semaphore-chat-replay-worker`.
+
 ## [0.13.2] - 2026-12-07
 
 ### Added

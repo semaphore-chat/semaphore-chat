@@ -1,4 +1,5 @@
-//! [`HttpBackend`] for [`ReplayBackend`]: the replay buffer, its preview, captures and clips.
+//! [`HttpBackend`] for [`ReplayBackend`]: the replay buffer, its snapshot preview, captures and
+//! clips.
 
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
@@ -44,25 +45,11 @@ impl ReplayBackend for HttpBackend {
         rpc!(self, c => c.livekit_controller_get_session_info())
     }
 
-    async fn livekit_controller_get_preview_playlist(&self) -> BackendResult<String> {
-        let playlist = bytes(rpc!(self, c => c.livekit_controller_get_preview_playlist())?).await?;
-        String::from_utf8(playlist).map_err(|_| failure("the replay playlist isn't text"))
-    }
-
-    async fn livekit_controller_get_preview_segment(
-        &self,
-        segment_file: String,
-    ) -> BackendResult<Vec<u8>> {
-        let segment_file = segment_file.as_str();
-        bytes(rpc!(self, c => c.livekit_controller_get_preview_segment(segment_file))?).await
-    }
-
     async fn livekit_controller_stream_replay(
         &self,
         duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
     ) -> BackendResult<ReplayDownload> {
-        // The headers name the container (MP4 for an H.264 share, WebM for VP8), so they are read
-        // before the body is consumed.
+        // The response's type is read before the body is consumed.
         let response = self
             .call(|client| {
                 let duration_minutes = duration_minutes.clone();

@@ -135,100 +135,12 @@ helm uninstall semaphore-chat
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `replayStorage.enabled` | A ReadWriteMany volume for replay segments, shared by the backend and whatever records and encodes | `false` |
-| `replay.recording` | `composite`: a LiveKit egress transcodes each screen share live. `passthrough`: the replay recorder writes each share as sent and the replay worker encodes only the clips people make. `passthrough` needs `replayStorage.enabled`, `recorder.enabled` and `replayWorker.enabled` | `composite` |
-| `replay.chunkSeconds` | `passthrough`: the recorder's chunk length (10-300) | `30` |
-| `replay.encoder` | The worker's clip encoder: `libx264` (CPU), `h264_nvenc` (an NVIDIA GPU), `h264_qsv` (an Intel GPU, Tiger Lake or newer) or `h264_vaapi` (an Intel or AMD GPU). The replay worker image has the drivers for all but AMD (see below) | `libx264` |
-| `replay.encoderDevice` | The render node for `h264_vaapi` / `h264_qsv` (empty = the first suitable one the pod has under `/dev/dri`) | `""` |
-| `replay.hwQuality` | Hardware encoders' constant quality (1-51, lower is better). 25 is a little above libx264 crf 18 on screen content with NVENC, at about 1.3x the file size | `25` |
-| `replay.encoderFallback` | Encode a clip again with libx264 when the hardware encoder fails on it | `true` |
-| `replay.x264.preset`, `replay.x264.crf` | libx264 quality | `faster`, `18` |
-| `recorder.enabled` | The replay recorder (its own image); see `values.yaml` for its settings | `false` |
+| `replayStorage.enabled` | A ReadWriteMany volume for replay segments, shared by the backend and the replay recorder | `false` |
+| `recorder.enabled` | The replay recorder (its own image), the only replay path; see `values.yaml` for its settings | `false` |
 | `recorder.podLabels` | Extra labels on the recorder pods (not added to the selector) | `{}` |
-| `replayWorker.enabled` | The replay worker (its own image, below): the backend's ConfigMap, only `REDIS_PASSWORD` from its Secret, and the replay volume. Read-only root with an `emptyDir` at `/tmp`. No database, no Service | `false` |
-| `replayWorker.image.repository`, `.tag`, `.pullPolicy` | The replay worker image: the worker plus an FFmpeg with every encoder and the Intel VA driver, released with the backend (the tag follows `backend.image.tag`, then the chart's appVersion). An empty repository runs the worker on the backend image instead (libx264 only) | `ghcr.io/semaphore-chat/semaphore-chat-replay-worker` |
-| `replayWorker.replicaCount` | Worker replicas (a PodDisruptionBudget is added above 1) | `1` |
-| `replayWorker.concurrency` | Clips one replica encodes at once | `1` |
-| `replayWorker.resources` | A 60-second clip of a large share takes roughly 15-60 s on 4 cores with libx264, a few times less with a hardware encoder | requests 1 CPU / 1Gi, limits 4 CPU / 2Gi |
-| `replayWorker.extraResources` | Extended resources added to requests and limits: the GPU from a device plugin (`nvidia.com/gpu: 1`, `gpu.intel.com/i915: 1`, `amd.com/gpu: 1`) | `{}` |
-| `replayWorker.runtimeClassName` | A RuntimeClass for the GPU (e.g. `nvidia` where the NVIDIA runtime isn't the default) | `""` |
-| `replayWorker.extraVolumes`, `replayWorker.extraVolumeMounts` | More volumes (a hostPath `/dev/dri` only works privileged; prefer a device plugin) | `[]` |
-| `replayWorker.nodeSelector`, `tolerations`, `affinity` | Where the worker runs, e.g. the nodes with the GPU | `{}`, `[]`, `{}` |
-| `replayWorker.podLabels` | Extra labels on the worker pods (not added to the selector). A GPU-sharing scheduler that selects pods by label (for example HAMi's `hami.io/vgpu: "true"`) can be enabled with this | `{}` |
+| `replay.chunkSeconds` | The recorder's chunk length in seconds (10-300) | `30` |
 
-While no worker is running, clip requests fail with 503. See
-`values-examples/replay-passthrough.yaml`.
-
-#### Hardware clip encoding
-
-Set `replay.encoder` and give the worker pod the GPU; the image has the rest.
-The worker finds the render node for QSV/VAAPI and test-encodes one frame at
-start, trying the encoder's settings tiers best first and keeping the first
-that works: NVENC `full` (B-frames as references and temporal AQ, which
-NVIDIA's Turing generation and newer have), then `no-bref`, `no-bframes` and
-`no-temporal-aq` for older GPUs; VAAPI and QSV `icq`, then `cqp` (constant
-QP) where the driver has no ICQ. It exits with the reason if no tier works,
-and logs what it encodes with (`Replay worker encoding clips with h264_nvenc
-(tier full) (quality 25, libx264 fallback on), ffmpeg 8.1.4`, plus a warning
-per tier it skipped). The heartbeat carries the encoder, tier, device and
-FFmpeg version. With `metrics.enabled`, the backend exports
-`semaphore_replay_workers{encoder}` and
-`semaphore_replay_clip_encodes_total{encoder,result,fallback}` (by the
-worker's configured encoder, failures included; `fallback="true"` when
-libx264 made the clip).
-
-- **An NVIDIA GPU** (`h264_nvenc`): the NVIDIA device plugin's
-  `nvidia.com/gpu` resource, or `runtimeClassName: nvidia`. The image sets
-  `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility` (the NVIDIA runtime
-  mounts the encode library only with `video`). Driver 530 or newer.
-- **An Intel GPU** (`h264_qsv` on Tiger Lake and newer, `h264_vaapi` on any):
-  the Intel GPU device plugin's `gpu.intel.com/i915` (or `gpu.intel.com/xe`).
-  The render node must be readable by the worker's user (1001): add the
-  node's render group ID to `replayWorker.podSecurityContext.supplementalGroups`,
-  or set containerd's `device_ownership_from_security_context = true`.
-- **An AMD GPU** (`h264_vaapi`): the AMD device plugin's `amd.com/gpu`, with
-  the render group as for Intel. The image leaves out Mesa's VA driver (about
-  165 MB with LLVM), so derive an image that adds it and set
-  `replayWorker.image` to it:
-
-  ```dockerfile
-  FROM ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version>
-  USER root
-  RUN apt-get update && apt-get install -y --no-install-recommends mesa-va-drivers \
-      && rm -rf /var/lib/apt/lists/*
-  USER nestjs
-  ```
-
-Verified on hardware: NVENC at tier `full`. The lower NVENC tiers (for GPUs
-before Turing), QSV and VAAPI are built, unit-tested and checked in CI
-without a GPU (the encoders, drivers and libraries are present), but not yet
-verified on such a GPU.
-
-To check a GPU and compare quality, run the encoder benchmark in the image:
-it encodes a bundled 15-second 3440x1440 screen-share sample with the
-worker's own settings and prints the time, size, SSIM and A/V alignment.
-
-```bash
-# Docker (an NVIDIA GPU; for Intel/AMD: --device /dev/dri --group-add <render gid>)
-docker run --rm --gpus all ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version> \
-  node dist/src/encode-bench.js --encoder h264_nvenc --compare --quality 23,25,27
-
-# Kubernetes: a one-off pod with the worker's GPU settings
-kubectl run replay-bench --rm -i --restart=Never \
-  --image=ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version> \
-  --overrides='{"spec":{"containers":[{"name":"replay-bench","image":"ghcr.io/semaphore-chat/semaphore-chat-replay-worker:<version>","command":["node","dist/src/encode-bench.js","--encoder","h264_qsv","--compare"],"resources":{"limits":{"gpu.intel.com/i915":"1"}}}],"securityContext":{"supplementalGroups":[<render gid>]}}}'
-```
-
-To check a running worker end to end, queue one clip job through its Redis:
-`node dist/src/queue-check.js` (in the worker image, with the worker's
-`REDIS_*` settings) encodes 10 seconds of the bundled sample and prints the
-result, e.g. `{"outputPath":"/tmp/queue-check-….mp4","encoder":"h264_nvenc","fallback":false,…}`.
-The clip lands in the worker's `/tmp`.
-
-The image ships the corresponding source of its GPL parts in
-`/usr/share/doc/ffmpeg/source/` (FFmpeg with its signature, nv-codec-headers,
-Debian's x264 source package) and the license texts of the npm packages
-bundled into the worker in `/usr/share/licenses/semaphore-replay-worker/`.
+The recorder needs `replayStorage.enabled` and a ReadWriteMany volume; clips are copied from its H.264 chunks by the backend, with no encode. Both are off by default because the chart cannot choose an RWX storage class: replay works only once you enable both and set `replayStorage.storageClassName` (or `replayStorage.nfs`) to storage that supports ReadWriteMany.
 
 ### Secrets Configuration
 
@@ -247,8 +159,6 @@ bundled into the worker in `/usr/share/licenses/semaphore-replay-worker/`.
 | `networkPolicy.extraBackendFrom` | More `from` peers for the backend (Prometheus, LiveKit webhooks) | `[]` |
 | `networkPolicy.extraRecorderFrom` | `from` peers for the recorder's metrics port (8090) | `[]` |
 | `networkPolicy.recorderEgress.enabled` | Egress policy for the recorder: DNS, the bundled Redis and `recorderEgress.livekit` (required) | `false` |
-| `networkPolicy.extraReplayWorkerFrom` | `from` peers for the replay worker (it serves nothing; normally empty) | `[]` |
-| `networkPolicy.replayWorkerEgress.enabled` | Egress policy for the replay worker: DNS, the bundled Redis and `replayWorkerEgress.extraEgress` (e.g. an external Redis) | `false` |
 
 ## Deployment Scenarios
 

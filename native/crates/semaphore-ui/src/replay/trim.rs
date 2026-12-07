@@ -5,10 +5,10 @@
 //!   something and the window has [`Players`] (the app built with its player). Then the track
 //!   draws the playhead, a press on a handle drags it and a press anywhere else seeks there, a
 //!   start handle dragged past the playhead takes the playhead with it, and Refresh (in the
-//!   preview's controls) reopens the preview at the playhead with the newest segments.
+//!   preview's controls) asks for a fresh snapshot and reopens the preview at the playhead.
 //! - **Without a player** a press moves the nearer handle there, and Refresh sits in the header.
-//! - **A passthrough recording** (`ReplayPreviewKind::Snapshot`) previews a snapshot of the buffer,
-//!   as the web does: shown, the timeline asks its owner for one ([`TrimEvent::NeedSnapshot`]),
+//! - **The preview** is a snapshot of the buffer, as the web does: shown, the timeline asks its
+//!   owner for one ([`TrimEvent::NeedSnapshot`]),
 //!   and its length is the track's. The first sets the last minute; a later one (Refresh, or
 //!   Retry after a failure) keeps the selection's length, ending at its new end. The capture
 //!   sends the snapshot's id with the trim ([`TrimTimeline::snapshot_id`]).
@@ -21,7 +21,7 @@
 //!     one ([`TrimTimeline::renew_snapshot`]).
 
 use super::model::{self, Handle, TrimRange};
-use super::preview::{PreviewEvent, PreviewSource, TrimPreview};
+use super::preview::{PreviewEvent, TrimPreview};
 use crate::kit::{Alert, Button, IconButton, Severity, Spinner, Variant, text, with_tip};
 use crate::panel::common::is_phone;
 use crate::player::Players;
@@ -29,8 +29,7 @@ use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayTrim,
+    LoadState, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayTrim,
 };
 use semaphore_design::LoungeIcon;
 use std::cell::Cell;
@@ -44,8 +43,8 @@ pub enum TrimEvent {
     Changed(ReplayTrim),
     /// The session view failed and the user asked again: `Core::retry_failed`.
     Retry,
-    /// A passthrough buffer's preview: `Core::replay_snapshot()`, answered with `set_snapshot`
-    /// and this generation.
+    /// The buffer's preview: `Core::replay_snapshot()`, answered with `set_snapshot` and this
+    /// generation.
     NeedSnapshot(u64),
 }
 
@@ -68,8 +67,6 @@ const GUTTER: f32 = 20.;
 pub struct TrimTimeline {
     session: ReplaySessionView,
     range: Option<TrimRange>,
-    /// The buffer's newest length, which Refresh applies.
-    latest: u32,
     drag: Option<Handle>,
     /// The handle the arrow keys move: the last one pressed.
     keyed: Handle,
@@ -77,12 +74,13 @@ pub struct TrimTimeline {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The window's players: `None` in a build without them (no preview).
     players: Option<Players>,
-    /// The recording session, whose buffer the preview plays.
+    /// The recording session, whose buffer the preview plays: a new one forgets the snapshot of
+    /// an earlier share.
     session_id: Option<String>,
     /// The timeline is on screen (the dialog's trim is open): only then is a preview open.
     shown: bool,
     preview: Option<(Entity<TrimPreview>, [Subscription; 2])>,
-    /// A passthrough buffer's snapshot, which the range and the preview are of.
+    /// The buffer's snapshot, which the range and the preview are of.
     snapshot: Option<ReplaySnapshot>,
     /// A snapshot is on its way.
     fetching: bool,
@@ -102,7 +100,6 @@ impl TrimTimeline {
         Self {
             session: ReplaySessionView::default(),
             range: None,
-            latest: 0,
             drag: None,
             keyed: Handle::End,
             focus: cx.focus_handle(),
@@ -118,11 +115,6 @@ impl TrimTimeline {
             busy_tries: 0,
             busy_wait: None,
         }
-    }
-
-    /// The buffer previews as a snapshot (a passthrough recording).
-    pub fn snapshot_mode(&self) -> bool {
-        self.session.preview == ReplayPreviewKind::Snapshot
     }
 
     /// The snapshot the range is of, sent with the trim.
@@ -145,8 +137,7 @@ impl TrimTimeline {
     /// Asks for a snapshot when one is wanted: shown, recording, none yet, none asked for and
     /// none failed (a failure waits for Retry).
     fn want_snapshot(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot_mode()
-            && self.shown
+        if self.shown
             && self.session.active
             && self.session_id.is_some()
             && self.snapshot.is_none()
@@ -178,9 +169,6 @@ impl TrimTimeline {
     /// The capture found the snapshot gone (expired, or of an earlier share): take a fresh one,
     /// keeping the selection's length, as Refresh does.
     pub fn renew_snapshot(&mut self, cx: &mut Context<Self>) {
-        if !self.snapshot_mode() {
-            return;
-        }
         self.snapshot = None;
         self.request_snapshot(cx);
     }
@@ -223,7 +211,6 @@ impl TrimTimeline {
             }
             None => TrimRange::new(max).expect("a snapshot has a length"),
         };
-        self.latest = max;
         self.range = Some(range);
         let snapshot_id = snapshot.snapshot_id.clone();
         self.snapshot = Some(snapshot);
@@ -285,9 +272,7 @@ impl TrimTimeline {
             self.session_id = session_id;
             self.preview = None;
             // A snapshot of an earlier share is no use for this one.
-            if self.snapshot_mode() {
-                self.forget_snapshot();
-            }
+            self.forget_snapshot();
         }
         self.sync_preview(cx);
         self.want_snapshot(cx);
@@ -313,28 +298,26 @@ impl TrimTimeline {
 
     /// Opens the preview when it can play, closes it when it can't.
     fn sync_preview(&mut self, cx: &mut Context<Self>) {
-        let source = if self.snapshot_mode() {
-            self.snapshot
-                .as_ref()
-                .map(|snapshot| PreviewSource::Snapshot {
-                    snapshot_id: snapshot.snapshot_id.clone(),
-                })
-        } else {
-            self.session_id
-                .clone()
-                .map(|session_id| PreviewSource::Buffer { session_id })
-        };
-        let wanted = self.shown && self.range.is_some() && source.is_some();
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.snapshot_id.clone());
+        let wanted = self.shown && self.range.is_some() && snapshot.is_some();
         match (&self.players, wanted, &self.preview) {
             (Some(players), true, None) => {
-                let (Some(range), Some(source)) = (self.range, source) else {
+                let (Some(range), Some(snapshot_id)) = (self.range, snapshot) else {
                     return;
                 };
                 let players = players.clone();
                 let fetching = self.fetching;
                 let preview = cx.new(|cx| {
-                    let mut preview =
-                        TrimPreview::new(&players, source, secs(range.start), secs(range.end), cx);
+                    let mut preview = TrimPreview::new(
+                        &players,
+                        snapshot_id,
+                        secs(range.start),
+                        secs(range.end),
+                        cx,
+                    );
                     if fetching {
                         preview.set_fetching(true, cx);
                     }
@@ -360,10 +343,8 @@ impl TrimTimeline {
         let (Some((preview, _)), Some(range)) = (&self.preview, self.range) else {
             return;
         };
-        let has_more = self.has_more();
         preview.update(cx, |preview, cx| {
             preview.set_selection(secs(range.start), secs(range.end), cx);
-            preview.set_has_more(has_more, cx);
         });
     }
 
@@ -375,25 +356,9 @@ impl TrimTimeline {
     /// Core's `replay_session()`. The first view with something buffered sets the range to the
     /// last minute; after that the length holds still until Refresh, as on the web.
     pub fn set_session(&mut self, session: ReplaySessionView, cx: &mut Context<Self>) {
-        let snapshot = session.preview == ReplayPreviewKind::Snapshot;
-        if snapshot != self.snapshot_mode() {
-            // The kind came with the session's first view: start over in it.
-            self.preview = None;
-            self.forget_snapshot();
-        }
-        if !snapshot {
-            self.latest = session.total_seconds;
-        }
         if !session.active && session.state == LoadState::Ready {
             self.range = None;
             self.snapshot = None;
-        } else if self.range.is_none()
-            && !snapshot
-            && session.active
-            && let Some(range) = TrimRange::new(session.total_seconds)
-        {
-            self.range = Some(range);
-            cx.emit(TrimEvent::Changed(range.trim()));
         }
         self.session = session;
         self.sync_preview(cx);
@@ -408,30 +373,11 @@ impl TrimTimeline {
     }
 
     /// The buffer grew since the timeline froze its length.
-    pub fn has_more(&self) -> bool {
-        !self.snapshot_mode() && self.range.is_some_and(|range| self.latest != range.max)
-    }
-
-    /// Refresh: take the buffer's newest length, and reopen the preview with its newest
-    /// segments at the playhead.
+    /// Refresh: ask for a snapshot of the buffer as it is now, and reopen the preview with it at
+    /// the playhead.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot_mode() {
-            if !self.fetching && self.session.active {
-                self.request_snapshot(cx);
-            }
-            return;
-        }
-        if let Some(range) = &mut self.range {
-            let before = *range;
-            range.refresh(self.latest);
-            if *range != before {
-                cx.emit(TrimEvent::Changed(range.trim()));
-            }
-            self.sync_selection(cx);
-            if let Some((preview, _)) = &self.preview {
-                preview.update(cx, |preview, cx| preview.refresh(cx));
-            }
-            cx.notify();
+        if !self.fetching && self.session.active {
+            self.request_snapshot(cx);
         }
     }
 
@@ -711,16 +657,11 @@ impl TrimTimeline {
         );
         let refresh = with_tip(
             div().id("trim-refresh-tip").child(
-                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh segments")
+                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
                     .small()
-                    .selected(self.has_more())
                     .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
             ),
-            if self.has_more() {
-                "Refresh segments: more has been recorded"
-            } else {
-                "Refresh segments"
-            },
+            "Refresh preview",
         );
         let times = div()
             .flex()
@@ -786,10 +727,9 @@ impl TrimTimeline {
 impl Render for TrimTimeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phone = is_phone(window);
-        let snapshot_failure =
-            (self.snapshot_mode() && self.session.active && self.range.is_none())
-                .then(|| self.snapshot_error.clone())
-                .flatten();
+        let snapshot_failure = (self.session.active && self.range.is_none())
+            .then(|| self.snapshot_error.clone())
+            .flatten();
         let body = match (&self.session.state, self.range) {
             (_, Some(range)) => self.timeline(range, phone, window, cx).into_any_element(),
             (_, None) if self.fetching => div()

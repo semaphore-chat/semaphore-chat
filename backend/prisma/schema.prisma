@@ -806,14 +806,10 @@ model EgressSession {
   channelId   String // Voice channel ID
   segmentPath String // Path to segments (for cleanup)
   status      String // "active", "stopped", "stopped_by_user", "failed"
-  error       String? // Error message if egress failed
-  // How the buffer records: "composite" (one TrackComposite egress transcoding to HLS) or
-  // "passthrough" (the replay recorder's chunks as published, no transcode; egressId is then a
-  // placeholder, "recorder-<id>"). Fixed when the session starts.
-  recording   String    @default("composite")
-  // Passthrough: the codec the share is published in, "vp8" or "h264": from the track at start,
+  error       String? // Error message if the recording failed
+  // The codec the share is published in, "vp8" or "h264": from the track at start,
   // or, when LiveKit didn't list its codec yet, from the recorder's first chunk (null until then).
-  // The chunks' own codec decides how a clip is made.
+  // Replay records H.264 only; a known other codec is refused.
   videoCodec  String?
   startedAt   DateTime
   endedAt     DateTime?
@@ -827,8 +823,8 @@ model EgressSession {
   @@index([status, createdAt])
 }
 
-/// One chunk of a passthrough replay recording, as the replay recorder reported it
-/// (recorder/README.md): a WebM with the share's VP8 video and Opus audio.
+/// One chunk of a replay recording, as the replay recorder reported it
+/// (recorder/README.md): a Matroska file with the share's H.264 video and AAC audio.
 model ReplayChunk {
   id              String        @id @default(uuid())
   sessionId       String
@@ -844,8 +840,8 @@ model ReplayChunk {
   epochSync       String // the clock of the session's epoch; differs from sync after a takeover
   recovered       Boolean       @default(false)
   recorder        String? // the recorder that wrote it
-  codec           String        @default("vp8") // video: "vp8" (.webm) or "h264" (.mkv)
-  audioCodec      String        @default("opus") // "opus" (with vp8) or "aac" (with h264)
+  codec           String        @default("h264") // video: "h264" (.mkv); "vp8" only from old recordings
+  audioCodec      String        @default("aac") // "aac" (with h264); "opus" only from old recordings
   spsHash         String? // h264: the chunk's parameter sets; equal hashes join into one track
   createdAt       DateTime      @default(now())
 

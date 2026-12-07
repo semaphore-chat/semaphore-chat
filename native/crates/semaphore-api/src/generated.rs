@@ -4805,73 +4805,9 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Serve HLS playlist (m3u8) for preview
-    Returns the playlist file for the user's active session
-
-    Sends a `GET` request to `/api/livekit/replay/preview/playlist.m3u8`
-
-    */
-    pub async fn livekit_controller_get_preview_playlist<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/preview/playlist.m3u8", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self.client.get(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_preview_playlist",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => Ok(ResponseValue::stream(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Serve individual HLS segment (.ts file) for preview
-    Segments are remuxed on-the-fly to standard MPEG-TS format
-    for HLS.js compatibility
-
-    Sends a `GET` request to `/api/livekit/replay/preview/segment/{segmentFile}`
-
-    */
-    pub async fn livekit_controller_get_preview_segment<'a>(
-        &'a self,
-        segment_file: &'a str,
-    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/replay/preview/segment/{}",
-            self.baseurl,
-            encode_path(&segment_file.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self.client.get(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_preview_segment",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => Ok(ResponseValue::stream(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Passthrough recording: snapshot the replay buffer into one WebM for the
-    trim preview (stream copy, no encode). See session-info's `recording`.
-    Each copies the whole buffer: 10 a minute, one at a time per user (429)
+    /**Snapshot the replay buffer into one MP4 for the trim preview (stream
+    copy, no encode). Each copies the whole buffer: 10 a minute, one at a
+    time per user (429)
 
     Sends a `POST` request to `/api/livekit/replay/preview/snapshot`
 
@@ -4907,7 +4843,7 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**A preview snapshot's WebM (VP8/Opus), with range requests
+    /**A preview snapshot, with range requests: MP4 (H.264/AAC)
 
     Sends a `GET` request to `/api/livekit/replay/preview/snapshot/{snapshotId}`
 
@@ -4940,8 +4876,8 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Passthrough recording: queue a clip and answer at once. The clip arrives
-    as replayClipReady (or replayClipFailed) on the user's socket
+    /**Queue a clip and answer at once. The clip arrives as replayClipReady
+    (or replayClipFailed) on the user's socket
 
     Sends a `POST` request to `/api/livekit/replay/capture-async`
 
@@ -5224,7 +5160,7 @@ impl Client {
     }
     /**Handle LiveKit webhook events
 
-    Verifies webhook signature and processes egress_ended events
+    Verifies webhook signature and processes room/presence events
 
     Sends a `POST` request to `/api/livekit/webhook`
 

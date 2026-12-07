@@ -266,7 +266,7 @@ webhook:
     Direct WebRTC uses UDP 7882 (and TCP 7881). If some users are behind firewalls that only allow 80/443, enable LiveKit's built-in TURN server and expose its relay UDP range on the LoadBalancer. See [TURN behind a reverse proxy](livekit-turn.md).
 
 !!! note "Replay capture with LiveKit Cloud"
-    LiveKit Cloud writes egress output to cloud storage (S3/GCS/Azure Blob), which Semaphore Chat can't read from yet. Replay capture is not available with LiveKit Cloud until cloud storage support is added — voice and video calls work normally. See [#227](https://github.com/semaphore-chat/semaphore-chat/issues/227) for progress.
+    Replay needs the replay recorder (`recorder.enabled`) and a volume shared with the backend. LiveKit Cloud needs no other change: the recorder subscribes over the normal WebRTC API.
 
 ### LiveKit networking
 
@@ -397,18 +397,23 @@ backend:
 
 See [Configuration](configuration.md) for the full backend environment variable reference.
 
-### Replay storage (LiveKit egress)
+### Replay storage (replay recorder)
 
-The replay/clip capture feature requires LiveKit egress and the Semaphore Chat backend to share a storage volume for HLS segment access. Both the egress service and backend pods must be able to read and write to the same path. Enable a `ReadWriteMany` PVC:
+The replay recorder and the Semaphore Chat backend share a storage volume for the H.264 chunks. Both pods must be able to read and write the same path. Enable a `ReadWriteMany` PVC and the recorder:
 
 ```yaml
 replayStorage:
   enabled: true
   size: 50Gi
   storageClassName: "your-rwx-storage-class"  # must be ReadWriteMany (e.g., EFS, AzureFile, NFS)
+
+recorder:
+  enabled: true
 ```
 
-Configure your LiveKit egress to write segments to the same volume mounted at the backend's `REPLAY_EGRESS_OUTPUT_PATH`.
+The chart mounts the volume at the backend's `REPLAY_SEGMENTS_PATH` and at the recorder's `RECORDER_OUTPUT_PATH`. Replay records H.264 shares only; a share in another codec answers HTTP 422 `REPLAY_UNSUPPORTED_CODEC`.
+
+Both are off by default: the chart cannot choose an RWX storage class, and most clusters' default class is ReadWriteOnce. Replay works only once you enable `replayStorage` and `recorder` together and point them at storage that supports ReadWriteMany.
 
 ### Secrets management
 

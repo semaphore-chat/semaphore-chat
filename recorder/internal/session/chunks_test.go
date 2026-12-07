@@ -93,17 +93,16 @@ func files(t *testing.T, dir string) []string {
 	return names
 }
 
-func vp8Key(w, h int) []byte {
-	part := 20
-	tag := uint32(part)<<5 | 1<<4
-	b := []byte{byte(tag), byte(tag >> 8), byte(tag >> 16), 0x9d, 0x01, 0x2a, byte(w), byte(w >> 8), byte(h), byte(h >> 8)}
-	return append(b, make([]byte, part)...)
+// H.264 keyframe (SPS, PPS, IDR) and delta frame, Annex B.
+func h264Key() []byte {
+	sps := []byte{0x67, 0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20}
+	pps := []byte{0x68, 0xcb, 0x83, 0xcb, 0x20}
+	b := append([]byte{0, 0, 0, 1}, sps...)
+	b = append(append(b, 0, 0, 0, 1), pps...)
+	return append(b, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00)
 }
 
-func vp8Inter() []byte {
-	tag := uint32(10)<<5 | 1<<4 | 1
-	return append([]byte{byte(tag), byte(tag >> 8), byte(tag >> 16)}, make([]byte, 10)...)
-}
+func h264Delta() []byte { return []byte{0, 0, 0, 1, 0x41, 0x9a, 0x02, 0x04} }
 
 // failAfter wraps a chunk writer: writes fail from the n-th on (a full disk).
 type failAfter struct {
@@ -133,12 +132,13 @@ func record(sink *chunkSink, frames int, wrap func(mux.Writer) mux.Writer) error
 		},
 		Closed: sink.closed,
 	})
+	m.SetVideoCodec(mux.H264)
 	m.AddTrack(mux.Video, 90000)
 	t0 := time.Unix(1_000_000, 0)
 	for i := 0; i < frames; i++ {
-		data := vp8Inter()
+		data := h264Delta()
 		if i%30 == 0 {
-			data = vp8Key(640, 360)
+			data = h264Key()
 		}
 		m.Frame(mux.Video, framer.Frame{Timestamp: uint32(i * 3000), Data: data}, t0.Add(time.Duration(i)*time.Second/30))
 		if i == 0 {
@@ -158,7 +158,7 @@ func TestChunksAreWrittenAndReported(t *testing.T) {
 	if err := record(sink, 75, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := files(t, dir); len(got) != 3 || got[0] != "c-000000.webm" || got[2] != "c-000002.webm" {
+	if got := files(t, dir); len(got) != 3 || got[0] != "c-000000.mkv" || got[2] != "c-000002.mkv" {
 		t.Fatalf("files %v", got)
 	}
 	if len(st.events) != 4 || st.events[0].Type != control.EventStarted || st.events[3].Seq != 2 ||
@@ -189,7 +189,7 @@ func TestWriteErrorCleansUpTheChunk(t *testing.T) {
 		t.Fatal("no error")
 	}
 	// Chunk 0 (frames 0-29) finished; chunk 1 failed and is gone
-	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.webm" {
+	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.mkv" {
 		t.Fatalf("files %v", got)
 	}
 	if !w.closed {
@@ -213,7 +213,7 @@ func TestLostLeaseDropsTheLastChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.webm" {
+	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.mkv" {
 		t.Fatalf("files %v", got)
 	}
 }
@@ -221,7 +221,7 @@ func TestLostLeaseDropsTheLastChunk(t *testing.T) {
 // Sequence numbers whose files exist are skipped, never overwritten.
 func TestExistingChunkFilesAreSkipped(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"c-000000.webm", "c-000001.webm.part"} {
+	for _, f := range []string{"c-000000.mkv", "c-000001.mkv.part"} {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -231,10 +231,10 @@ func TestExistingChunkFilesAreSkipped(t *testing.T) {
 	if err := record(sink, 20, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "c-000000.webm")); string(b) != "old" {
+	if b, _ := os.ReadFile(filepath.Join(dir, "c-000000.mkv")); string(b) != "old" {
 		t.Fatal("an old chunk was overwritten")
 	}
-	if len(st.events) != 2 || st.events[1].Seq != 2 || st.events[1].File != "c-000002.webm" {
+	if len(st.events) != 2 || st.events[1].Seq != 2 || st.events[1].File != "c-000002.mkv" {
 		t.Fatalf("events %+v", st.events)
 	}
 }

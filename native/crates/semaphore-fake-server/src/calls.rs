@@ -4,7 +4,6 @@
 //! Kept under its own lock ([`Inner::calls`](crate::Inner)), never held together with `data`.
 
 use crate::{Inner, lock, scenario::entity_uuid};
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use semaphore_wire::types::VoicePresenceUserDto;
 use serde_json::{Value, json};
@@ -13,16 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A clip's MP4 (the player's `h264-aac.mp4`: 2 s, 64x64): what every captured or seeded clip's
 /// file serves.
 pub(crate) const CLIP_MP4: &[u8] = include_bytes!("../fixtures/clip.mp4");
-/// The replay preview's segments: three 10 s MPEG-TS cut by ffmpeg's HLS muxer.
-const REPLAY_SEGMENTS: [&[u8]; 3] = [
-    include_bytes!("../fixtures/replay/seg0.ts"),
-    include_bytes!("../fixtures/replay/seg1.ts"),
-    include_bytes!("../fixtures/replay/seg2.ts"),
-];
-
-/// A passthrough buffer's preview snapshot: the player's `vp8-opus-snapshot.webm` (60 s of 64x64
-/// VP8 and Opus, its timeline starting 2.5 s in, as a stream copy of egress chunks does).
-pub(crate) const SNAPSHOT_WEBM: &[u8] = include_bytes!("../fixtures/replay/snapshot.webm");
+/// A buffer's preview snapshot: 60 s of 64x64 H.264 and AAC, as the backend stream-copies the
+/// recorder's chunks.
+pub(crate) const SNAPSHOT_MP4: &[u8] = include_bytes!("../fixtures/replay/snapshot.mp4");
 
 /// `LivekitReplayService.STALE_NOTIFY_MAX_AGE_MS`: a session that ended longer ago than this
 /// gets no "missed" stop or fail event.
@@ -63,8 +55,8 @@ pub(crate) struct ReplaySession {
     pub egress_ended_at: Option<Timestamp>,
 }
 
-/// A passthrough preview snapshot (`ReplayPassthroughService.createSnapshot`): the buffer as it
-/// was, served as [`SNAPSHOT_WEBM`].
+/// A preview snapshot (`ReplayPassthroughService.createSnapshot`): the buffer as it was, served
+/// as [`SNAPSHOT_MP4`].
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshot {
     pub id: String,
@@ -73,7 +65,7 @@ pub(crate) struct Snapshot {
     pub start: Timestamp,
 }
 
-/// A queued passthrough clip (`replay/capture-async`) held by `hold_clip_jobs`.
+/// A queued clip (`replay/capture-async`) held by `hold_clip_jobs`.
 #[derive(Clone, Debug)]
 pub(crate) struct ClipJob {
     pub id: String,
@@ -115,11 +107,6 @@ pub(crate) struct Calls {
     /// The `replay_egress_ending` control: replay stops and restarts answer as servers before
     /// #876 do once LiveKit's egress is ending (see [`stop_replay`]).
     pub egress_ending: bool,
-    /// The `replay_recording` control: new sessions record `passthrough` (WebM snapshots,
-    /// clips in the background), not `composite` (HLS).
-    pub passthrough: bool,
-    /// Which way each session records: the sessions started while `passthrough` was on.
-    pub passthrough_sessions: BTreeSet<String>,
     pub snapshots: Vec<Snapshot>,
     /// The `snapshot_busy` control: a snapshot is being made, so another answers 429.
     pub snapshot_busy: bool,
@@ -589,9 +576,6 @@ pub(crate) fn start_replay(inner: &Inner, channel_id: &str) -> Result<Value, Ref
         segments: 0,
         egress_ended_at: None,
     });
-    if calls.passthrough {
-        calls.passthrough_sessions.insert(id.clone());
-    }
     Ok(json!({ "sessionId": id, "egressId": egress_id, "status": "active" }))
 }
 
@@ -695,122 +679,18 @@ pub(crate) fn session_info(inner: &Inner) -> Value {
         let _ = recover_stale(inner);
         return json!({ "hasActiveSession": false });
     };
-    if is_passthrough(inner, &session) {
-        // `bufferedSeconds`: the chunks so far, and their times once there are any.
-        let mut info = json!({
-            "hasActiveSession": true,
-            "sessionId": session.id,
-            "totalSegments": session.segments,
-            "totalDurationSeconds": session.segments * 10,
-            "recording": "passthrough",
-        });
-        if session.segments > 0 {
-            info["bufferStartTime"] = json!(session.started_at);
-            info["bufferEndTime"] = json!(inner.now());
-        }
-        return info;
-    }
-    if session.segments == 0 {
-        return json!({
-            "hasActiveSession": true,
-            "sessionId": session.id,
-            "totalSegments": 0,
-            "totalDurationSeconds": 0,
-        });
-    }
-    json!({
+    // `bufferedSeconds`: the chunks so far, and their times once there are any.
+    let mut info = json!({
         "hasActiveSession": true,
         "sessionId": session.id,
         "totalSegments": session.segments,
         "totalDurationSeconds": session.segments * 10,
-        "bufferStartTime": session.started_at,
-        "bufferEndTime": inner.now(),
-    })
-}
-
-/// A segment's file name, as LiveKit's egress writes them (`{time}-segment_00000.ts`).
-fn segment_name(session: &ReplaySession, index: usize) -> String {
-    format!(
-        "{}-segment_{index:05}.ts",
-        session
-            .started_at
-            .to_zoned(TimeZone::UTC)
-            .strftime("%Y-%m-%dT%H%M%S")
-    )
-}
-
-/// `getPlaylistContent`: the HLS playlist of every complete segment.
-pub(crate) fn playlist(inner: &Inner) -> Result<String, Refusal> {
-    let Some(session) = lock(&inner.calls).active_session().cloned() else {
-        return Err(refuse(
-            404,
-            "NOT_FOUND",
-            "No active replay found. Start screen sharing first.",
-        ));
-    };
-    if is_passthrough(inner, &session) {
-        return Err(no_hls_preview());
+    });
+    if session.segments > 0 {
+        info["bufferStartTime"] = json!(session.started_at);
+        info["bufferEndTime"] = json!(inner.now());
     }
-    if session.segments == 0 {
-        return Err(refuse(
-            400,
-            "BAD_REQUEST",
-            "Your replay is still warming up. Please wait a few seconds and try again.",
-        ));
-    }
-    let mut lines = vec![
-        "#EXTM3U".to_owned(),
-        "#EXT-X-VERSION:3".to_owned(),
-        "#EXT-X-TARGETDURATION:10".to_owned(),
-        "#EXT-X-MEDIA-SEQUENCE:0".to_owned(),
-        "#EXT-X-PLAYLIST-TYPE:EVENT".to_owned(),
-    ];
-    for index in 0..session.segments {
-        lines.push("#EXTINF:10.0,".to_owned());
-        lines.push(format!(
-            "/api/livekit/replay/preview/segment/{}",
-            segment_name(&session, index)
-        ));
-    }
-    lines.push("#EXT-X-ENDLIST".to_owned());
-    Ok(lines.join("\n"))
-}
-
-/// `ReplaySegmentsService.getSegmentPath`'s checks, then the segment's bytes: real MPEG-TS, the
-/// player's fixtures (`semaphore-player/fixtures/ts`, copied to `fixtures/replay`): 10 s each of
-/// 64x64 H.264 (red, green, blue) with AAC, segment `i` serving fixture `i % 3`.
-pub(crate) fn segment(inner: &Inner, file: &str) -> Result<Vec<u8>, Refusal> {
-    let Some(session) = lock(&inner.calls).active_session().cloned() else {
-        return Err(refuse(
-            404,
-            "NOT_FOUND",
-            "No active replay found. Start screen sharing first.",
-        ));
-    };
-    if is_passthrough(inner, &session) {
-        return Err(no_hls_preview());
-    }
-    let valid = file.ends_with(".ts")
-        && file.len() > 3
-        && file[..file.len() - 3]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if !valid || file.contains("..") || file.contains('/') {
-        return Err(refuse(
-            400,
-            "BAD_REQUEST",
-            "That replay segment is not valid.",
-        ));
-    }
-    let Some(index) = (0..session.segments).find(|index| segment_name(&session, *index) == file)
-    else {
-        return Err(refuse(
-            404,
-            "NOT_FOUND",
-            "That part of the replay is no longer available.",
-        ));
-    };
-    Ok(REPLAY_SEGMENTS[index % REPLAY_SEGMENTS.len()].to_vec())
+    info
 }
 
 /// A capture's request, already validated as `CaptureReplayDto` is.
@@ -821,7 +701,7 @@ pub(crate) struct Capture {
     pub destination: String,
     pub target_channel_id: Option<String>,
     pub target_dm_id: Option<String>,
-    /// Passthrough only: the preview snapshot the range is cut from.
+    /// The preview snapshot the range is cut from.
     pub snapshot_id: Option<String>,
 }
 
@@ -1185,23 +1065,7 @@ pub(crate) fn end_replay(inner: &Inner, error: Option<String>) -> bool {
     true
 }
 
-// ----- Passthrough recording --------------------------------------------------------------------
-
-/// Whether `session` records passthrough (`EgressSession.recording`).
-fn is_passthrough(inner: &Inner, session: &ReplaySession) -> bool {
-    lock(&inner.calls)
-        .passthrough_sessions
-        .contains(&session.id)
-}
-
-/// What the HLS routes answer for a passthrough session.
-fn no_hls_preview() -> Refusal {
-    refuse(
-        409,
-        "CONFLICT",
-        "This replay buffer has no HLS preview. Update the app to preview it.",
-    )
-}
+// ----- Preview snapshots, queued clips and downloads --------------------------------------------
 
 /// `activeSessionForCapture`: the active session, or the heal's 404.
 fn session_for_capture(inner: &Inner) -> Result<ReplaySession, Refusal> {
@@ -1209,18 +1073,10 @@ fn session_for_capture(inner: &Inner) -> Result<ReplaySession, Refusal> {
     active.ok_or_else(|| recover_stale(inner))
 }
 
-/// `createPreviewSnapshot`: a passthrough session (409 for composite), one snapshot at a time
-/// (429 while `snapshot_busy`), and something recorded (400 while warming up). The snapshot is
-/// the buffer's length now.
+/// `createPreviewSnapshot`: one snapshot at a time (429 while `snapshot_busy`), and something
+/// recorded (400 while warming up). The snapshot is the buffer's length now.
 pub(crate) fn create_snapshot(inner: &Inner) -> Result<Value, Refusal> {
     let session = session_for_capture(inner)?;
-    if !is_passthrough(inner, &session) {
-        return Err(refuse(
-            409,
-            "CONFLICT",
-            "This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).",
-        ));
-    }
     let mut calls = lock(&inner.calls);
     if calls.snapshot_busy {
         return Err(refuse(
@@ -1273,25 +1129,17 @@ fn find_snapshot(inner: &Inner, snapshot_id: &str) -> Result<Snapshot, Refusal> 
         .ok_or_else(snapshot_expired)
 }
 
-/// `getPreviewSnapshot`'s bytes: the snapshot's WebM, the same fixture for every snapshot.
+/// `getPreviewSnapshot`'s bytes: the snapshot's MP4, the same fixture for every snapshot.
 pub(crate) fn snapshot_bytes(inner: &Inner, snapshot_id: &str) -> Result<&'static [u8], Refusal> {
-    find_snapshot(inner, snapshot_id).map(|_| SNAPSHOT_WEBM)
+    find_snapshot(inner, snapshot_id).map(|_| SNAPSHOT_MP4)
 }
 
-/// `captureReplayAsync`: a passthrough session (409 for composite), the destination's checks,
-/// the snapshot (the one named, which must be this share's, or a new one), its range
-/// (`resolveRange`), then the job. Unless `hold_clip_jobs` is on, the clip is made at once and
-/// `replayClipReady` (or `replayClipFailed`) goes out before the 202 does, the order a fast
-/// encode gives; held jobs end on `finish_clip_jobs`.
+/// `captureReplayAsync`: the destination's checks, the snapshot (the one named, which must be
+/// this share's, or a new one), its range (`resolveRange`), then the job. Unless `hold_clip_jobs`
+/// is on, the clip is made at once and `replayClipReady` (or `replayClipFailed`) goes out before
+/// the 202 does, the order a fast copy gives; held jobs end on `finish_clip_jobs`.
 pub(crate) fn capture_async(inner: &Inner, capture: Capture) -> Result<Value, Refusal> {
     let session = session_for_capture(inner)?;
-    if !is_passthrough(inner, &session) {
-        return Err(refuse(
-            409,
-            "CONFLICT",
-            "This replay buffer records with composite: use replay/capture.",
-        ));
-    }
     check_destination(
         inner,
         &capture.destination,

@@ -5,12 +5,11 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
-    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PreviewSegment, PushedCallRing,
-    QueuedCapture, ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySessionView,
-    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, SendingVideo, ShareTracks,
-    SoundCue, SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent,
-    VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView,
-    VoiceRoom, VoiceStatus,
+    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PushedCallRing, QueuedCapture,
+    ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayState, ReplayTrim, SendingVideo, ShareTracks, SoundCue, SoundboardSound, SoundboardView,
+    UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions,
+    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -206,13 +205,6 @@ pub struct ReplaySessionView {
     pub total_seconds: u32,
     pub start_ms: Option<i64>,
     pub end_ms: Option<i64>,
-    pub preview: ReplayPreviewKind,
-}
-
-#[uniffi::remote(Enum)]
-pub enum ReplayPreviewKind {
-    Hls,
-    Snapshot,
 }
 
 #[uniffi::remote(Record)]
@@ -238,12 +230,6 @@ pub enum QueuedCapture {
 pub enum ReplayClipResult {
     Saved { clip: CapturedClip },
     Failed { message: String },
-}
-
-#[uniffi::remote(Record)]
-pub struct PreviewSegment {
-    pub url: String,
-    pub duration_ms: u32,
 }
 
 #[uniffi::remote(Enum)]
@@ -402,16 +388,6 @@ impl SemaphoreCore {
 
     pub fn replay_session(&self) -> ReplaySessionView {
         self.sync(move |core| core.replay_session())
-    }
-
-    pub async fn replay_preview(&self) -> Result<Vec<PreviewSegment>, CoreError> {
-        self.run(move |core| async move { core.replay_preview().await })
-            .await
-    }
-
-    pub async fn replay_segment(&self, segment: PreviewSegment) -> Result<Vec<u8>, CoreError> {
-        self.run(move |core| async move { core.replay_segment(segment).await })
-            .await
     }
 
     pub async fn download_replay(&self, minutes: ReplayMinutes) -> Result<Vec<u8>, CoreError> {

@@ -244,7 +244,7 @@ async def main():
     st, info = http("GET", "/api/livekit/replay/session-info", token=token)
     log("session-info", st, info)
     results["session_info"] = info
-    ok &= info.get("recording") == "passthrough"
+    ok &= info.get("hasActiveSession") is True
 
     t0 = time.time()
     st, snap = http("POST", "/api/livekit/replay/preview/snapshot", {}, token)
@@ -383,8 +383,16 @@ async def main():
         for b in joins:
             seq = next(j + 1 for j in range(len(durations) - 1)
                        if abs(sum(durations[:j + 1]) - clip_from - b) < 0.01)
-            prev = [t - durations[seq - 1] for t, _ in video_packets(chunk_files[seq - 1])]
-            head = [t for t, _ in video_packets(chunk_files[seq]) if t < 0.28]
+            # `durations` follows the snapshot's entries, which follow the
+            # sorted chunk files; the recorder's sequence numbers need not
+            # start at 0.
+            j = seq - 1
+            if j + 1 >= len(chunk_files):
+                # The next chunk is the open one, copied into the snapshot
+                # from its .part file but not among the finished chunk files.
+                continue
+            prev = [t - durations[j] for t, _ in video_packets(chunk_files[j])]
+            head = [t for t, _ in video_packets(chunk_files[j + 1]) if t < 0.28]
             want = [round(t, 3) for t in prev if t > -0.28] + [round(t, 3) for t in head]
 
             def packets_from(k):
@@ -405,7 +413,7 @@ async def main():
                 checked[str(b)].update(chunk_start_offset_ms=round((k - b) * 1000, 1),
                                        packets_around_join=len(want))
         results["joins"]["h264_packets_at_joins"] = checked
-        ok &= len(joins) >= 2 and all(c["ok"] for c in checked.values())
+        ok &= len(checked) >= 2 and all(c["ok"] for c in checked.values())
     else:
         ok &= len(joins) >= 2 and all(v and set(v) == {1} for v in at_joins.values())
 

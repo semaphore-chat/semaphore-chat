@@ -134,10 +134,7 @@ impl PlayerOpener for Counting {
         surface: Option<PlayerSurface>,
     ) -> Box<dyn MediaPlayer> {
         let mut counts = vec![self.live.clone()];
-        if matches!(
-            source,
-            PlaybackSource::ReplayBuffer { .. } | PlaybackSource::ReplaySnapshot { .. }
-        ) {
+        if matches!(source, PlaybackSource::ReplaySnapshot { .. }) {
             counts.push(self.previews.clone());
         }
         let player = self.opener.open(source, events, surface);

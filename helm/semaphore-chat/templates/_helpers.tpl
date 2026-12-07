@@ -81,40 +81,6 @@ app.kubernetes.io/component: recorder
 {{- end }}
 
 {{/*
-Replay worker labels
-*/}}
-{{- define "semaphore-chat.replayWorker.labels" -}}
-{{ include "semaphore-chat.labels" . }}
-app.kubernetes.io/component: replay-worker
-{{- end }}
-
-{{/*
-Replay worker selector labels
-*/}}
-{{- define "semaphore-chat.replayWorker.selectorLabels" -}}
-{{ include "semaphore-chat.selectorLabels" . }}
-app.kubernetes.io/component: replay-worker
-{{- end }}
-
-{{/*
-Replay worker image: replayWorker.image.repository (the replay worker image,
-tagged like the backend), or the backend image when that is empty
-*/}}
-{{- define "semaphore-chat.replayWorker.image" -}}
-{{- with .Values.replayWorker.image.repository -}}
-{{- $registry := $.Values.global.imageRegistry | default "" }}
-{{- $tag := $.Values.replayWorker.image.tag | default $.Values.backend.image.tag | default $.Chart.AppVersion }}
-{{- if $registry }}
-{{- printf "%s/%s:%s" $registry . $tag }}
-{{- else }}
-{{- printf "%s:%s" . $tag }}
-{{- end }}
-{{- else -}}
-{{- include "semaphore-chat.backend.image" $ }}
-{{- end -}}
-{{- end }}
-
-{{/*
 Recorder image
 */}}
 {{- define "semaphore-chat.recorder.image" -}}
@@ -465,38 +431,13 @@ secrets.existingSecret, Bitnami's in redis.auth.existingSecret): nothing to chec
 {{- end }}
 
 {{/*
-Replay settings (replay.*, replayWorker.*): fails the release on values the
-backend would refuse at start, and on a passthrough setup missing a part.
+Replay settings (replay.*): fails the release on a chunk length the backend
+would refuse at start.
 */}}
 {{- define "semaphore-chat.validateReplay" -}}
 {{- $r := .Values.replay -}}
-{{- if not (has (toString $r.recording) (list "composite" "passthrough")) -}}
-{{- fail (printf "semaphore-chat: replay.recording must be composite or passthrough (got %q)." (toString $r.recording)) -}}
-{{- end -}}
 {{- $chunk := int $r.chunkSeconds -}}
 {{- if or (lt $chunk 10) (gt $chunk 300) -}}
 {{- fail (printf "semaphore-chat: replay.chunkSeconds must be from 10 to 300 (got %v)." $r.chunkSeconds) -}}
-{{- end -}}
-{{- if not (has (toString $r.encoder) (list "libx264" "h264_nvenc" "h264_vaapi" "h264_qsv")) -}}
-{{- fail (printf "semaphore-chat: replay.encoder must be libx264, h264_nvenc, h264_vaapi or h264_qsv (got %q)." (toString $r.encoder)) -}}
-{{- end -}}
-{{- if not (has (toString $r.x264.preset) (list "ultrafast" "superfast" "veryfast" "faster" "fast" "medium" "slow" "slower" "veryslow")) -}}
-{{- fail (printf "semaphore-chat: replay.x264.preset must be an x264 preset, ultrafast to veryslow (got %q)." (toString $r.x264.preset)) -}}
-{{- end -}}
-{{- $hwq := int $r.hwQuality -}}
-{{- if or (lt $hwq 1) (gt $hwq 51) -}}
-{{- fail (printf "semaphore-chat: replay.hwQuality must be from 1 to 51 (got %v)." $r.hwQuality) -}}
-{{- end -}}
-{{- $crf := int $r.x264.crf -}}
-{{- if or (lt $crf 0) (gt $crf 51) -}}
-{{- fail (printf "semaphore-chat: replay.x264.crf must be from 0 to 51 (got %v)." $r.x264.crf) -}}
-{{- end -}}
-{{- if and .Values.replayWorker.enabled (not .Values.replayStorage.enabled) -}}
-{{- fail "semaphore-chat: replayWorker.enabled=true needs replayStorage.enabled=true (the worker encodes clips from the replay segments volume, which the backend reads)." -}}
-{{- end -}}
-{{- if eq (toString $r.recording) "passthrough" -}}
-{{- if not (and .Values.replayStorage.enabled .Values.replayWorker.enabled .Values.recorder.enabled) -}}
-{{- fail "semaphore-chat: replay.recording=passthrough needs replayStorage.enabled, recorder.enabled and replayWorker.enabled (the recorder writes the shares, the worker encodes the clips)." -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}

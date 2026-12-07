@@ -1,9 +1,9 @@
 //! The capture dialog, after `CaptureReplayModal.tsx`: how much (a preset or a custom trim),
 //! where it goes (library, a channel, a DM, or a download only), and the buffer's state.
 //!
-//! A passthrough recording's clip is made after the request returns (`capture-async`): the
-//! dialog then says so ([`CaptureReplayDialog::set_processing`]) until the clip's ready or failed
-//! event, and Cancel closes it while the clip is still made (the owner says when it's saved).
+//! A clip is made after the request returns (`capture-async`): the dialog then says so
+//! ([`CaptureReplayDialog::set_processing`]) until the clip's ready or failed event, and Cancel
+//! closes it while the clip is still made (the owner says when it's saved).
 
 use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
 use super::picker::{Picker, confirmed};
@@ -277,7 +277,7 @@ impl CaptureReplayDialog {
         };
         let (trim, snapshot_id) = if self.trim_on {
             let timeline = self.trim.read(cx);
-            if timeline.snapshot_mode() && timeline.snapshot_id().is_none() {
+            if timeline.snapshot_id().is_none() {
                 return self.refuse("The replay preview is still loading", cx);
             }
             match timeline.range() {

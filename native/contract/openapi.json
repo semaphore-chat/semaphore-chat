@@ -5525,80 +5525,6 @@
         ]
       }
     },
-    "/api/livekit/replay/preview/playlist.m3u8": {
-      "get": {
-        "operationId": "LivekitController_getPreviewPlaylist",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "HLS playlist (m3u8) for the active preview session",
-            "content": {
-              "application/vnd.apple.mpegurl": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Serve HLS playlist (m3u8) for preview\nReturns the playlist file for the user's active session",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/preview/segment/{segmentFile}": {
-      "get": {
-        "operationId": "LivekitController_getPreviewSegment",
-        "parameters": [
-          {
-            "name": "segmentFile",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Remuxed MPEG-TS segment",
-            "content": {
-              "video/mp2t": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Serve individual HLS segment (.ts file) for preview\nSegments are remuxed on-the-fly to standard MPEG-TS format\nfor HLS.js compatibility",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
     "/api/livekit/replay/preview/snapshot": {
       "post": {
         "operationId": "LivekitController_createPreviewSnapshot",
@@ -5625,7 +5551,7 @@
             }
           }
         },
-        "summary": "Passthrough recording: snapshot the replay buffer into one WebM for the\ntrim preview (stream copy, no encode). See session-info's `recording`.\nEach copies the whole buffer: 10 a minute, one at a time per user (429).",
+        "summary": "Snapshot the replay buffer into one MP4 for the trim preview (stream\ncopy, no encode). Each copies the whole buffer: 10 a minute, one at a\ntime per user (429).",
         "tags": [
           "Livekit"
         ]
@@ -5646,9 +5572,9 @@
         ],
         "responses": {
           "200": {
-            "description": "Preview snapshot (WebM)",
+            "description": "Preview snapshot (MP4)",
             "content": {
-              "video/webm": {
+              "video/mp4": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -5667,7 +5593,7 @@
             }
           }
         },
-        "summary": "A preview snapshot's WebM (VP8/Opus), with range requests",
+        "summary": "A preview snapshot, with range requests: MP4 (H.264/AAC).",
         "tags": [
           "Livekit"
         ]
@@ -5709,7 +5635,7 @@
             }
           }
         },
-        "summary": "Passthrough recording: queue a clip and answer at once. The clip arrives\nas replayClipReady (or replayClipFailed) on the user's socket.",
+        "summary": "Queue a clip and answer at once. The clip arrives as replayClipReady\n(or replayClipFailed) on the user's socket.",
         "tags": [
           "Livekit"
         ]
@@ -6022,7 +5948,7 @@
             }
           }
         },
-        "summary": "Handle LiveKit webhook events\n\nVerifies webhook signature and processes egress_ended events",
+        "summary": "Handle LiveKit webhook events\n\nVerifies webhook signature and processes room/presence events",
         "tags": [
           "LivekitWebhook"
         ]
@@ -14039,14 +13965,6 @@
           10
         ]
       },
-      "ReplayRecording": {
-        "type": "string",
-        "enum": [
-          "composite",
-          "passthrough"
-        ],
-        "description": "How the session records, which says which preview to use. Absent from\nservers that only record 'composite'."
-      },
       "SessionInfoResponseDto": {
         "type": "object",
         "properties": {
@@ -14057,14 +13975,6 @@
           "totalDurationSeconds": {
             "type": "integer",
             "description": "Total buffer duration in seconds"
-          },
-          "recording": {
-            "description": "How the session records, which says which preview to use. Absent from\nservers that only record 'composite'.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ReplayRecording"
-              }
-            ]
           },
           "hasActiveSession": {
             "type": "boolean",
@@ -14161,7 +14071,7 @@
           },
           "snapshotId": {
             "type": "string",
-            "description": "Passthrough recording only: the preview snapshot (replay/preview/snapshot)\nthe range is cut from. startSeconds/endSeconds are then seconds into that\nsnapshot. Without it the server takes a snapshot of the buffer itself.",
+            "description": "The preview snapshot (replay/preview/snapshot) the range is cut from.\nstartSeconds/endSeconds are then seconds into that snapshot. Without it\nthe server takes a snapshot of the buffer itself.",
             "format": "uuid"
           }
         },
@@ -14340,10 +14250,7 @@
           "room_started",
           "room_finished",
           "participant_joined",
-          "participant_left",
-          "egress_started",
-          "egress_updated",
-          "egress_ended"
+          "participant_left"
         ]
       },
       "LiveKitRoomInfo": {
@@ -14391,51 +14298,6 @@
           "identity"
         ]
       },
-      "LiveKitEgressStatus": {
-        "type": "string",
-        "enum": [
-          "EGRESS_STARTING",
-          "EGRESS_ACTIVE",
-          "EGRESS_ENDING",
-          "EGRESS_COMPLETE",
-          "EGRESS_FAILED",
-          "EGRESS_ABORTED"
-        ]
-      },
-      "LiveKitEgressInfo": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LiveKitEgressStatus"
-              }
-            ]
-          },
-          "startedAt": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "endedAt": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "updatedAt": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "egressId": {
-            "type": "string"
-          },
-          "error": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "egressId"
-        ]
-      },
       "LiveKitWebhookDto": {
         "type": "object",
         "properties": {
@@ -14458,9 +14320,6 @@
           },
           "participant": {
             "$ref": "#/components/schemas/LiveKitParticipantInfo"
-          },
-          "egressInfo": {
-            "$ref": "#/components/schemas/LiveKitEgressInfo"
           }
         },
         "required": [
@@ -19324,6 +19183,7 @@
           "FILE_NOT_OWNED",
           "UPLOAD_TARGET_NOT_ALLOWED",
           "STORAGE_QUOTA_EXCEEDED",
+          "REPLAY_UNSUPPORTED_CODEC",
           "INVITE_NOT_FOUND",
           "INVITE_EXPIRED",
           "INVITE_EXHAUSTED",

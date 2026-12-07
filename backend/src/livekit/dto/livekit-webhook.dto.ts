@@ -34,23 +34,6 @@ export enum LiveKitWebhookEvent {
   // Participant events
   PARTICIPANT_JOINED = 'participant_joined',
   PARTICIPANT_LEFT = 'participant_left',
-
-  // Egress events
-  EGRESS_STARTED = 'egress_started',
-  EGRESS_UPDATED = 'egress_updated',
-  EGRESS_ENDED = 'egress_ended',
-}
-
-/**
- * LiveKit Egress Status
- */
-export enum LiveKitEgressStatus {
-  STARTING = 'EGRESS_STARTING',
-  ACTIVE = 'EGRESS_ACTIVE',
-  ENDING = 'EGRESS_ENDING',
-  COMPLETE = 'EGRESS_COMPLETE',
-  FAILED = 'EGRESS_FAILED',
-  ABORTED = 'EGRESS_ABORTED',
 }
 
 /**
@@ -101,40 +84,6 @@ export class LiveKitParticipantInfo {
 }
 
 /**
- * LiveKit Egress Info (subset of fields we care about)
- */
-export class LiveKitEgressInfo {
-  @IsString()
-  egressId: string;
-
-  @IsEnum(LiveKitEgressStatus)
-  @ApiProperty({
-    enum: LiveKitEgressStatus,
-    enumName: 'LiveKitEgressStatus',
-  })
-  status: LiveKitEgressStatus;
-
-  @IsOptional()
-  @IsString()
-  error?: string;
-
-  @IsOptional()
-  @Int64()
-  @ApiPropertyOptional({ type: 'integer', format: 'int64' })
-  startedAt?: number; // Unix timestamp in nanoseconds
-
-  @IsOptional()
-  @Int64()
-  @ApiPropertyOptional({ type: 'integer', format: 'int64' })
-  endedAt?: number; // Unix timestamp in nanoseconds
-
-  @IsOptional()
-  @Int64()
-  @ApiPropertyOptional({ type: 'integer', format: 'int64' })
-  updatedAt?: number; // Unix timestamp in nanoseconds
-}
-
-/**
  * LiveKit Webhook Payload
  *
  * Sent by LiveKit server to our webhook endpoint.
@@ -168,10 +117,4 @@ export class LiveKitWebhookDto {
   @ValidateNested()
   @Type(() => LiveKitParticipantInfo)
   participant?: LiveKitParticipantInfo;
-
-  // Egress info (present in egress_* events)
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => LiveKitEgressInfo)
-  egressInfo?: LiveKitEgressInfo;
 }

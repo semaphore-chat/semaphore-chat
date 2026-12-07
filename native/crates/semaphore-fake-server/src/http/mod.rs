@@ -657,17 +657,6 @@ async fn control(
         "drop_connections" => {
             inner.close_connections();
         }
-        // `{ "mode": "passthrough" | "composite" }`: how replay buffers started from now on
-        // record (REPLAY_RECORDING). Passthrough: WebM preview snapshots, clips queued
-        // (`replay/capture-async`), and the HLS routes answer 409.
-        "replay_recording" => {
-            let passthrough = match request.get("mode").and_then(Value::as_str) {
-                Some("passthrough") => true,
-                Some("composite") | None => false,
-                Some(_) => return invalid("mode must be passthrough or composite"),
-            };
-            lock(&inner.calls).passthrough = passthrough;
-        }
         // `{ "on": bool }`: a preview snapshot is being made, so another answers 429.
         "snapshot_busy" => {
             lock(&inner.calls).snapshot_busy =

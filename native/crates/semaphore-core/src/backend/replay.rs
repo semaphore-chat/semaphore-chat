@@ -25,20 +25,8 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<wire::SessionInfoResponseDto> {
         Err(unsupported("reading the replay buffer"))
     }
-    /// The preview's HLS playlist, as text.
-    async fn livekit_controller_get_preview_playlist(&self) -> BackendResult<String> {
-        Err(unsupported("the replay preview"))
-    }
-    /// One preview segment's bytes (MPEG-TS).
-    async fn livekit_controller_get_preview_segment(
-        &self,
-        _segment_file: String,
-    ) -> BackendResult<Vec<u8>> {
-        Err(unsupported("the replay preview"))
-    }
     /// The last `duration_minutes` of the buffer (`GET replay/stream`), kept nowhere on the
-    /// server: the web's "Download only". MP4 for an H.264 share, WebM for a VP8 one, as the
-    /// response's `Content-Type` says.
+    /// server: the web's "Download only", as MP4.
     async fn livekit_controller_stream_replay(
         &self,
         _duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
@@ -51,14 +39,14 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<wire::CaptureReplayResponseDto> {
         Err(unsupported("capturing a replay"))
     }
-    /// Passthrough recording: a preview snapshot of the buffer (`POST replay/preview/snapshot`).
+    /// A preview snapshot of the buffer (`POST replay/preview/snapshot`): one MP4.
     async fn livekit_controller_create_preview_snapshot(
         &self,
     ) -> BackendResult<wire::ReplaySnapshotResponseDto> {
         Err(unsupported("the replay preview"))
     }
-    /// Passthrough recording: queue a clip (`POST replay/capture-async`, 202). Its end comes as
-    /// `replayClipReady` or `replayClipFailed`.
+    /// Queue a clip (`POST replay/capture-async`, 202). Its end comes as `replayClipReady` or
+    /// `replayClipFailed`.
     async fn livekit_controller_capture_replay_async(
         &self,
         _body: wire::CaptureReplayDto,

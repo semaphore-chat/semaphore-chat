@@ -50,6 +50,10 @@ export enum ErrorCode {
   UPLOAD_TARGET_NOT_ALLOWED = 'UPLOAD_TARGET_NOT_ALLOWED',
   STORAGE_QUOTA_EXCEEDED = 'STORAGE_QUOTA_EXCEEDED',
 
+  // Replays
+  /** The share isn't H.264, so the replay buffer can't record it. */
+  REPLAY_UNSUPPORTED_CODEC = 'REPLAY_UNSUPPORTED_CODEC',
+
   // Instance invites
   /** No invite exists for the code. */
   INVITE_NOT_FOUND = 'INVITE_NOT_FOUND',

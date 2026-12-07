@@ -2287,9 +2287,8 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     check_events(&heard(&server, &mut me, &["replayBufferFailed"]).await);
     assert!(!server.emit_replay_stopped());
 
-    // A passthrough buffer: its session info, a preview snapshot (the WebM is binary, which the
-    // contract leaves opaque), a queued clip and both of its endings.
-    server.set_replay_passthrough(true);
+    // A buffer: its session info, a preview snapshot (the MP4 is binary, which the contract
+    // leaves opaque), a queued clip and both of its endings.
     check(
         M::POST,
         "/api/livekit/replay/start".into(),
@@ -2303,21 +2302,12 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     .await;
     assert!(server.emit_segments_ready(3));
     check_events(&heard(&server, &mut me, &["egressSegmentsReady"]).await);
-    let info = check(
+    check(
         M::GET,
         "/api/livekit/replay/session-info".into(),
         None,
         200,
         Some(schemas.component("SessionInfoResponseDto")),
-    )
-    .await;
-    assert_eq!(info["recording"], "passthrough");
-    check(
-        M::GET,
-        "/api/livekit/replay/preview/playlist.m3u8".into(),
-        None,
-        409,
-        error(),
     )
     .await;
     let snapshot = check(
@@ -2373,7 +2363,6 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     .await;
     assert_eq!(server.finish_clip_jobs(Some("Encoding failed")), 1);
     check_events(&heard(&server, &mut me, &["replayClipFailed"]).await);
-    server.set_replay_passthrough(false);
 
     // Join failures.
     check(

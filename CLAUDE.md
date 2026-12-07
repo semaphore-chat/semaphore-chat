@@ -249,7 +249,7 @@ The backend dir is mounted at `/spec` inside the frontend container (see `docker
 
 LiveKit Server and LiveKit Egress are included in the dev Docker Compose and start automatically with `docker-compose up`. Voice/video and replay capture work out of the box — no external LiveKit server needed.
 
-**Egress storage** uses a shared Docker named volume (`egress-data`) between `livekit-egress` and `backend`. To use a local bind mount or NFS instead, see `docker-compose.override.yml.example`.
+**Replay storage** uses a shared Docker named volume (`replay-data`) between the `recorder` and `backend` services. The recorder is opt-in (`docker compose --profile passthrough up -d --build recorder`); both mount the volume at the backend's `REPLAY_SEGMENTS_PATH`.
 
 ### 🚨 **Important Notes**
 
@@ -603,7 +603,7 @@ git push origin vX.Y.Z
 
 | Workflow | Publishes |
 |---|---|
-| `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend` (and `-replay-worker`, `-recorder`), tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
+| `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend` (and `-recorder`), tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
 | `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the Electron Windows installer and Linux AppImage, .deb and .rpm (with `latest.yml`, `latest-linux.yml`), the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, and one `SHA256SUMS`. Body: the CHANGELOG section, downloads, and "Native clients (preview)". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
 | `helm-publish.yml` | The Helm chart, version `X.Y.Z`, to GHCR |
 
@@ -634,17 +634,14 @@ tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y
 
 ## Future TODOs
 
-### Configurable LiveKit Egress Output Storage
+### Configurable Replay Recorder Storage
 
-**Current State**: LiveKit egress writes HLS segments to local NFS mount (`/out/` via Docker volume).
+**Current State**: the replay recorder writes chunks to a local NFS or ReadWriteMany mount shared with the backend.
 
-**Future Enhancement**: Support S3/Azure Blob storage for egress output to enable multi-instance scalability.
+**Future Enhancement**: support S3/Azure Blob storage for recorder output to enable multi-instance scalability.
 
 **Requirements**:
-- Configure LiveKit egress to write directly to S3 bucket (LiveKit supports this natively)
-- Update segment discovery to list objects from S3 prefix instead of local filesystem
-- Add `StorageService.downloadFile()` method to download segments to local temp directory before FFmpeg processing
-- FFmpeg still requires local filesystem access, so segments must be downloaded temporarily
-- After processing, upload final clip to remote storage via `StorageService.writeFile()`
-- Consider caching downloaded segments to reduce S3 egress costs
-- Update environment variables: `REPLAY_EGRESS_STORAGE_TYPE`, `REPLAY_EGRESS_S3_BUCKET`, etc.
+- Upload each closed chunk to object storage from the recorder.
+- List a session's chunks from the bucket prefix, and download them temporarily before FFmpeg copies a clip.
+- After processing, upload the final clip via `StorageService.writeFile()`.
+- Consider caching downloaded chunks to reduce egress costs.

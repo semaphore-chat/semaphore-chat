@@ -1,7 +1,6 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { LivekitWebhookController } from './livekit-webhook.controller';
-import { LivekitReplayService } from './livekit-replay.service';
 import { LivekitService } from './livekit.service';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { LivekitAccessService } from './livekit-access.service';
@@ -17,7 +16,6 @@ import { WebhookReceiver } from 'livekit-server-sdk';
 import {
   LiveKitWebhookDto,
   LiveKitWebhookEvent,
-  LiveKitEgressStatus,
 } from './dto/livekit-webhook.dto';
 
 // Mock the livekit-server-sdk module
@@ -37,7 +35,6 @@ jest.mock('livekit-server-sdk', () => ({
 
 describe('LivekitWebhookController', () => {
   let controller: LivekitWebhookController;
-  let replayService: Mocked<LivekitReplayService>;
   let livekitService: Mocked<LivekitService>;
   let livekitAccessService: Mocked<LivekitAccessService>;
   let voicePresenceService: Mocked<VoicePresenceService>;
@@ -46,19 +43,6 @@ describe('LivekitWebhookController', () => {
 
   const createMockRequest = (rawBody?: string) => ({
     rawBody: rawBody ? Buffer.from(rawBody) : undefined,
-  });
-
-  const createEgressEndedWebhook = (
-    egressId: string,
-    status: LiveKitEgressStatus,
-    error?: string,
-  ): LiveKitWebhookDto => ({
-    event: LiveKitWebhookEvent.EGRESS_ENDED,
-    egressInfo: {
-      egressId,
-      status,
-      error,
-    },
   });
 
   beforeEach(async () => {
@@ -86,7 +70,6 @@ describe('LivekitWebhookController', () => {
       .compile();
 
     controller = unit;
-    replayService = unitRef.get(LivekitReplayService);
     livekitService = unitRef.get(LivekitService);
     livekitAccessService = unitRef.get(LivekitAccessService);
     voicePresenceService = unitRef.get(VoicePresenceService);
@@ -126,15 +109,13 @@ describe('LivekitWebhookController', () => {
     describe('signature verification', () => {
       it('should verify webhook signature when credentials are configured', async () => {
         const rawBody = JSON.stringify({
-          event: LiveKitWebhookEvent.EGRESS_ENDED,
-          egressInfo: { egressId: 'test-egress', status: 'COMPLETE' },
+          event: LiveKitWebhookEvent.ROOM_STARTED,
         });
         const req = createMockRequest(rawBody);
         const authorization = 'Bearer valid-signature';
-        const body = createEgressEndedWebhook(
-          'test-egress',
-          LiveKitEgressStatus.COMPLETE,
-        );
+        const body: LiveKitWebhookDto = {
+          event: LiveKitWebhookEvent.ROOM_STARTED,
+        };
 
         webhookReceiverMock.receive.mockResolvedValue(true);
 
@@ -147,12 +128,11 @@ describe('LivekitWebhookController', () => {
       });
 
       it('should throw BadRequestException when signature is invalid', async () => {
-        const req = createMockRequest('{"event":"egress_ended"}');
+        const req = createMockRequest('{"event":"room_started"}');
         const authorization = 'Bearer invalid-signature';
-        const body = createEgressEndedWebhook(
-          'test-egress',
-          LiveKitEgressStatus.COMPLETE,
-        );
+        const body: LiveKitWebhookDto = {
+          event: LiveKitWebhookEvent.ROOM_STARTED,
+        };
 
         webhookReceiverMock.receive.mockResolvedValue(false);
 
@@ -165,12 +145,11 @@ describe('LivekitWebhookController', () => {
       });
 
       it('should throw BadRequestException when signature verification throws an error', async () => {
-        const req = createMockRequest('{"event":"egress_ended"}');
+        const req = createMockRequest('{"event":"room_started"}');
         const authorization = 'Bearer malformed';
-        const body = createEgressEndedWebhook(
-          'test-egress',
-          LiveKitEgressStatus.COMPLETE,
-        );
+        const body: LiveKitWebhookDto = {
+          event: LiveKitWebhookEvent.ROOM_STARTED,
+        };
 
         webhookReceiverMock.receive.mockRejectedValue(
           new Error('Malformed signature'),
@@ -196,10 +175,9 @@ describe('LivekitWebhookController', () => {
           .compile();
 
         const req = createMockRequest();
-        const body = createEgressEndedWebhook(
-          'test-egress',
-          LiveKitEgressStatus.COMPLETE,
-        );
+        const body: LiveKitWebhookDto = {
+          event: LiveKitWebhookEvent.ROOM_STARTED,
+        };
 
         await expect(
           controllerWithoutCreds.handleWebhook(req as any, '', body),
@@ -216,10 +194,9 @@ describe('LivekitWebhookController', () => {
       it('should use JSON.stringify when rawBody is not available', async () => {
         const req = { rawBody: undefined }; // No raw body
         const authorization = 'Bearer signature';
-        const body = createEgressEndedWebhook(
-          'test-egress',
-          LiveKitEgressStatus.COMPLETE,
-        );
+        const body: LiveKitWebhookDto = {
+          event: LiveKitWebhookEvent.ROOM_STARTED,
+        };
 
         webhookReceiverMock.receive.mockResolvedValue(true);
 
@@ -233,136 +210,21 @@ describe('LivekitWebhookController', () => {
       });
     });
 
-    describe('egress_ended event handling', () => {
-      beforeEach(() => {
-        webhookReceiverMock.receive.mockResolvedValue(true);
-      });
+    it('should return success for a room webhook', async () => {
+      const req = createMockRequest('{}');
+      const body: LiveKitWebhookDto = {
+        event: LiveKitWebhookEvent.ROOM_STARTED,
+      };
 
-      it('should process egress_ended event with COMPLETE status', async () => {
-        const req = createMockRequest('{}');
-        const body = createEgressEndedWebhook(
-          'egress-123',
-          LiveKitEgressStatus.COMPLETE,
-        );
+      webhookReceiverMock.receive.mockResolvedValue(true);
 
-        replayService.handleEgressEnded.mockResolvedValue(undefined);
+      const result = await controller.handleWebhook(
+        req as RawBodyRequest<Request>,
+        'Bearer token',
+        body,
+      );
 
-        const result = await controller.handleWebhook(
-          req as any,
-          'Bearer token',
-          body,
-        );
-
-        expect(replayService.handleEgressEnded).toHaveBeenCalledWith(
-          'egress-123',
-          'stopped',
-          undefined,
-        );
-        expect(result).toEqual({ success: true });
-      });
-
-      it('should process egress_ended event with FAILED status', async () => {
-        const req = createMockRequest('{}');
-        const body = createEgressEndedWebhook(
-          'egress-456',
-          LiveKitEgressStatus.FAILED,
-          'Egress failed due to network error',
-        );
-
-        replayService.handleEgressEnded.mockResolvedValue(undefined);
-
-        await controller.handleWebhook(req as any, 'Bearer token', body);
-
-        expect(replayService.handleEgressEnded).toHaveBeenCalledWith(
-          'egress-456',
-          'failed',
-          'Egress failed due to network error',
-        );
-      });
-
-      it('should process egress_ended event with ABORTED status', async () => {
-        const req = createMockRequest('{}');
-        const body = createEgressEndedWebhook(
-          'egress-789',
-          LiveKitEgressStatus.ABORTED,
-        );
-
-        replayService.handleEgressEnded.mockResolvedValue(undefined);
-
-        await controller.handleWebhook(req as any, 'Bearer token', body);
-
-        expect(replayService.handleEgressEnded).toHaveBeenCalledWith(
-          'egress-789',
-          'failed',
-          undefined,
-        );
-      });
-
-      it('should not throw when replay service fails to process event', async () => {
-        const req = createMockRequest('{}');
-        const body = createEgressEndedWebhook(
-          'egress-error',
-          LiveKitEgressStatus.COMPLETE,
-        );
-
-        replayService.handleEgressEnded.mockRejectedValue(
-          new Error('Database connection lost'),
-        );
-
-        // Should not throw - just log and return success
-        const result = await controller.handleWebhook(
-          req as any,
-          'Bearer token',
-          body,
-        );
-
-        expect(result).toEqual({ success: true });
-      });
-    });
-
-    describe('other event types', () => {
-      beforeEach(() => {
-        webhookReceiverMock.receive.mockResolvedValue(true);
-      });
-
-      it('should ignore non-egress_ended events', async () => {
-        const req = createMockRequest('{}');
-        const body = {
-          event: 'room_started' as LiveKitWebhookEvent,
-          egressInfo: {
-            egressId: 'irrelevant',
-            status: LiveKitEgressStatus.ACTIVE,
-          },
-        };
-
-        const result = await controller.handleWebhook(
-          req as any,
-          'Bearer token',
-          body,
-        );
-
-        expect(replayService.handleEgressEnded).not.toHaveBeenCalled();
-        expect(result).toEqual({ success: true });
-      });
-
-      it('should return success for any valid webhook', async () => {
-        const req = createMockRequest('{}');
-        const body = {
-          event: 'participant_joined' as LiveKitWebhookEvent,
-          egressInfo: {
-            egressId: '',
-            status: LiveKitEgressStatus.STARTING,
-          },
-        };
-
-        const result = await controller.handleWebhook(
-          req as any,
-          'Bearer token',
-          body,
-        );
-
-        expect(result).toEqual({ success: true });
-      });
+      expect(result).toEqual({ success: true });
     });
   });
 

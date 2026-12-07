@@ -33,7 +33,6 @@ describe('Replay recorder events (e2e)', () => {
         roomName: channelId,
         channelId,
         segmentPath: id,
-        recording: 'passthrough',
         status: 'active',
         startedAt: new Date(),
       },
@@ -70,19 +69,13 @@ describe('Replay recorder events (e2e)', () => {
     'false',
   ];
 
-  const previousMode = process.env.REPLAY_RECORDING;
-
   beforeAll(async () => {
-    // The consumer runs only with passthrough recording
-    process.env.REPLAY_RECORDING = 'passthrough';
     f = await authzFixture('recorder-events', ['owner']);
     channelId = (await f.community()).generalChannel;
   });
 
   afterAll(async () => {
     await f.app.close();
-    if (previousMode === undefined) delete process.env.REPLAY_RECORDING;
-    else process.env.REPLAY_RECORDING = previousMode;
   });
 
   it('stores each chunk once, tolerates seq gaps, and acknowledges the entries', async () => {

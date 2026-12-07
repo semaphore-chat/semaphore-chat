@@ -1,34 +1,20 @@
 import {
-  Injectable,
   Inject,
+  Injectable,
   Logger,
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   HttpException,
   NotFoundException,
-  OnApplicationBootstrap,
   OnModuleDestroy,
   PayloadTooLargeException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
 import {
-  EgressClient,
   RoomServiceClient,
-  SegmentedFileOutput,
-  SegmentedFileProtocol,
-  EncodingOptions,
-  EncodingOptionsPreset,
-  EgressInfo,
-  EgressStatus,
   ParticipantInfo,
-  VideoCodec,
-  AudioCodec,
   TrackType,
 } from 'livekit-server-sdk';
-import { randomUUID } from 'crypto';
 import { EgressSession, RbacActions } from '@prisma/client';
 import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
 import { PermissionsService } from '@/roles/permissions.service';
@@ -50,16 +36,13 @@ import { getErrorMessage } from '@/common/utils/error.utils';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { FfmpegService } from './ffmpeg.service';
-import { ReplaySegmentsService } from './replay-segments.service';
 import {
   CaptureReplayDto,
   CaptureReplayResponseDto,
-  ReplayRecording,
   ReplaySnapshotResponseDto,
 } from './dto/capture-replay.dto';
 import { createHash } from 'crypto';
 import * as path from 'path';
-import { EGRESS_CLIENT } from './providers/egress-client.provider';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import { withTimeout } from './livekit-request-timeout.util';
 import {
@@ -69,102 +52,27 @@ import {
 import { SNAPSHOT_PREVIEW } from './replay-media';
 import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
-import { knownVideoCodec, videoCodecOf } from './replay-recorder.util';
-import {
-  ReplayClipEncodeResult,
-  ReplayClipFinalizeJobData,
-} from '@/jobs/jobs.types';
+import { assertH264Codec } from './replay-recorder.util';
+import { ReplayClipFinalizeJobData } from '@/jobs/jobs.types';
 import { promises as fsPromises } from 'fs';
 
-/** How long a synchronous capture (old clients) waits for a passthrough clip. */
+/** How long a synchronous capture (old clients) waits for a clip. */
 const SYNC_CLIP_WAIT_MS = 5 * 60 * 1000;
 
-/**
- * LiveKit egress statuses from which `StopEgress` refuses because the egress
- * is over (or finishing on its own): stopping it again is a no-op.
- */
-const ENDED_EGRESS_STATUSES = [
-  'EGRESS_ENDING',
-  'EGRESS_COMPLETE',
-  'EGRESS_FAILED',
-  'EGRESS_ABORTED',
-  'EGRESS_LIMIT_REACHED',
-];
-
-/**
- * True when a stopEgress failure means the egress is already gone or ended
- * on the LiveKit side (so stopping is a no-op, not an error). The SDK throws
- * a `TwirpError` carrying the twirp `code` and LiveKit's message:
- *
- * - `not_found` "egress does not exist": unknown or expired egress ID.
- * - `failed_precondition` "egress with status EGRESS_<X> cannot be stopped"
- *   (livekit-server `pkg/service/egress.go`): ended when X is ENDING,
- *   COMPLETE, FAILED, ABORTED or LIMIT_REACHED.
- *
- * An egress still STARTING or ACTIVE whose stop failed (LiveKit then returns
- * the underlying error, e.g. a timeout) is not ended: that stays an error.
- */
-export function isEgressAlreadyEndedError(error: unknown): boolean {
-  const code =
-    error && typeof error === 'object' && 'code' in error
-      ? String(error.code)
-      : undefined;
-  const message = getErrorMessage(error).toLowerCase();
-  if (code === 'not_found' || message.includes('egress does not exist')) {
-    return true;
-  }
-  const status = /egress with status (egress_[a-z_]+) cannot be stopped/.exec(
-    message,
-  )?.[1];
-  return (
-    status !== undefined && ENDED_EGRESS_STATUSES.includes(status.toUpperCase())
-  );
-}
-
 @Injectable()
-export class LivekitReplayService
-  implements OnApplicationBootstrap, OnModuleDestroy
-{
+export class LivekitReplayService implements OnModuleDestroy {
   private readonly logger = new Logger(LivekitReplayService.name);
   private readonly segmentsPath: string;
-  private readonly egressOutputPath: string;
   private readonly clipsPath: string;
-
-  /**
-   * Egress IDs the reconcile cron failed to find in LiveKit exactly once.
-   *
-   * A single empty listEgress response can be a transient LiveKit blip; if
-   * we flipped the session to 'stopped' (and emitted REPLAY_BUFFER_STOPPED)
-   * on the first miss we would kill the client's capture button for a
-   * perfectly live screen share. We only act on the second consecutive
-   * miss. Per-pod memory is fine here: a duplicate stop event from another
-   * replica is harmless, entries are removed when the egress reappears or
-   * once we act, and the set is pruned to currently-active sessions.
-   */
-  private readonly egressMissedOnce = new Set<string>();
 
   /** How long a track just published may take to show in its participant. */
   private static readonly TRACK_LOOKUP_RETRIES = 4;
   private static readonly TRACK_LOOKUP_DELAY_MS = 500;
 
-  /** Skip the heal's dead-path stop event for sessions older than this. */
-  private static readonly STALE_NOTIFY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-  /**
-   * Non-reentrancy guard for reconcileEgressStatus. The bootstrap kick-off
-   * is fire-and-forget and listEgress has no timeout, so a hung LiveKit
-   * call could still be in flight when the cron fires — overlapping passes
-   * would double-count strikes in egressMissedOnce and race their DB
-   * updates. Per-instance state is fine: the cron is per-pod anyway.
-   */
-  private reconcileInProgress = false;
-
   /** Pending segment readiness checks, cancelled at shutdown: they query the database. */
   private readonly segmentChecks = new Set<NodeJS.Timeout>();
 
   constructor(
-    @Inject(EGRESS_CLIENT)
-    private readonly egressClient: EgressClient,
     @Inject(ROOM_SERVICE_CLIENT)
     private readonly roomServiceClient: RoomServiceClient,
     private readonly configService: ConfigService,
@@ -172,7 +80,6 @@ export class LivekitReplayService
     private readonly storageService: StorageService,
     private readonly websocketService: WebsocketService,
     private readonly ffmpegService: FfmpegService,
-    private readonly replaySegmentsService: ReplaySegmentsService,
     private readonly eventEmitter: EventEmitter2,
     private readonly thumbnailService: ThumbnailService,
     private readonly permissionsService: PermissionsService,
@@ -183,8 +90,6 @@ export class LivekitReplayService
     // Load configuration
     // segmentsPath is now loaded from StorageService which handles prefix resolution
     this.segmentsPath = this.storageService.getSegmentsPrefix();
-    this.egressOutputPath =
-      this.configService.get<string>('REPLAY_EGRESS_OUTPUT_PATH') || '/out';
 
     // Convert clips path to absolute path for FFmpeg compatibility
     // Default must be absolute — relative paths resolve against process.cwd()
@@ -198,22 +103,9 @@ export class LivekitReplayService
     this.logger.log(
       `Segments path (for reading): ${this.segmentsPath} (via StorageService)`,
     );
-    this.logger.log(
-      `Egress output path (for LiveKit API): ${this.egressOutputPath}`,
-    );
     this.logger.log(`Clips path: ${this.clipsPath}`);
   }
 
-  /**
-   * Reconcile egress state once at startup.
-   *
-   * Sessions left 'active' in the database across a backend restart (missed
-   * webhooks, crash mid-egress) would otherwise linger until the first cron
-   * tick. Deliberately fire-and-forget: listEgress has no timeout, so
-   * awaiting it here would let an unreachable LiveKit stall app.listen()
-   * and fail k8s startup/readiness probes. Failures are logged, never
-   * propagated.
-   */
   onModuleDestroy(): void {
     for (const check of this.segmentChecks) {
       clearTimeout(check);
@@ -221,24 +113,18 @@ export class LivekitReplayService
     this.segmentChecks.clear();
   }
 
-  onApplicationBootstrap(): void {
-    void this.reconcileEgressStatus().catch((error) => {
-      this.logger.warn(
-        `Startup egress reconciliation failed: ${getErrorMessage(error)}`,
-      );
-    });
-  }
-
   /**
-   * Start replay buffer egress for a user's screen share
+   * Start the replay buffer for a user's screen share.
    *
    * The room is the authorized channel's (LiveKit rooms are named after their
    * channel), and the tracks must be the caller's own: this records what they
    * publish, not what others do. The client only ever asks for its screen
-   * share (useReplayBuffer).
+   * share (useReplayBuffer). A share known not to be H.264 is refused; one
+   * whose codec LiveKit hasn't listed yet starts, and the first recorder
+   * chunk tells the codec.
    *
-   * Automatically stops any existing active session for the user before starting new one.
-   * Queries the source track to match encoding resolution to the actual screen share quality.
+   * Automatically stops any existing active session for the user before
+   * starting a new one.
    */
   async startReplayBuffer(params: {
     userId: string;
@@ -258,8 +144,12 @@ export class LivekitReplayService
       userId,
       videoTrackId,
       audioTrackId,
-      this.passthrough.recordingMode === 'passthrough',
     );
+    const videoCodec = participant.tracks.find(
+      (t) => t.sid === videoTrackId,
+    )?.mimeType;
+    // Empty is "not listed yet" and allowed; a listed codec must be H.264.
+    assertH264Codec(videoCodec);
 
     // Check if user already has an active session (enforce one session per user)
     const existingSession = await this.databaseService.egressSession.findFirst({
@@ -276,138 +166,22 @@ export class LivekitReplayService
       try {
         await this.stopReplayBuffer(userId);
       } catch (error) {
-        // The egress_ended webhook or the reconcile cron closed the row between the lookup
-        // above and the stop's own lookup: there is nothing left to stop.
+        // The recorder ended the session between the lookup above and the
+        // stop's own lookup: there is nothing left to stop.
         if (!(error instanceof NotFoundException)) {
           throw error;
         }
       }
     }
 
-    if (this.passthrough.recordingMode === 'passthrough') {
-      return this.startPassthroughBuffer({
-        userId,
-        channelId,
-        roomName,
-        videoTrackId,
-        audioTrackId,
-        videoCodec: participant.tracks.find((t) => t.sid === videoTrackId)
-          ?.mimeType,
-      });
-    }
-
-    // Create unique session ID for directory isolation
-    // We generate this BEFORE calling LiveKit API so we know the exact path
-    const sessionId = randomUUID();
-
-    // Create unique segment path using LiveKit egress output directory
-    // This is the path we tell LiveKit Egress to write to (absolute path for LiveKit API)
-    // Organize by session directory for isolation, use {time} template for unique segment names
-    const egressSegmentPath = `${this.egressOutputPath}/${sessionId}/{time}-segment`;
-
-    // Configure segmented HLS output for replay buffer
-    const outputs = {
-      segments: new SegmentedFileOutput({
-        filenamePrefix: egressSegmentPath,
-        playlistName: 'playlist.m3u8',
-        segmentDuration: 10, // 10-second segments
-        protocol: SegmentedFileProtocol.HLS_PROTOCOL,
-      }),
-    };
-
-    try {
-      // Query track resolution to match egress encoding to source quality
-      let encodingOptions: EncodingOptions | EncodingOptionsPreset =
-        EncodingOptionsPreset.H264_1080P_30;
-
-      const videoTrack = participant.tracks.find(
-        (track) => track.sid === videoTrackId,
-      );
-
-      if (videoTrack?.width && videoTrack?.height) {
-        // Calculate intelligent bitrate based on resolution
-        // Screen content needs higher bitrates than camera for sharp text/edges
-        const videoBitrateKbps = this.calculateVideoBitrateKbps(
-          videoTrack.width,
-          videoTrack.height,
-        );
-
-        // LiveKit's EncodingOptions bitrates are in kbps
-        encodingOptions = new EncodingOptions({
-          width: videoTrack.width,
-          height: videoTrack.height,
-          framerate: 30, // Cap at 30fps for reasonable file sizes
-          videoCodec: VideoCodec.H264_HIGH,
-          videoBitrate: videoBitrateKbps, // Intelligent bitrate based on resolution
-          audioBitrate: 128, // 128kbps audio
-          audioCodec: AudioCodec.AAC,
-        });
-
-        this.logger.log(
-          `Using source track: ${videoTrack.width}x${videoTrack.height} @ ${videoBitrateKbps}kbps`,
-        );
-      } else {
-        this.logger.warn(
-          `Track ${videoTrackId} has no resolution info, using default preset`,
-        );
-      }
-
-      // Start track composite egress
-      const egressInfo = await this.egressClient.startTrackCompositeEgress(
-        roomName,
-        outputs,
-        {
-          videoTrackId,
-          ...(audioTrackId ? { audioTrackId } : {}),
-          encodingOptions,
-        },
-      );
-
-      this.logger.log(
-        `Egress started successfully: ${egressInfo.egressId} for user ${userId} in ${sessionId}`,
-      );
-
-      // Store RELATIVE path in DB (just the sessionId directory)
-      // StorageService will resolve this to full path using REPLAY_SEGMENTS_PATH prefix
-      const relativeSegmentPath = sessionId;
-
-      const session = await this.databaseService.egressSession.create({
-        data: {
-          egressId: egressInfo.egressId,
-          userId,
-          roomName,
-          channelId,
-          segmentPath: relativeSegmentPath, // Store relative path for portability
-          status: 'active',
-          startedAt: new Date(),
-        },
-      });
-
-      // Schedule a delayed check to notify the client when segments are available
-      const segmentCheck = setTimeout(() => {
-        this.segmentChecks.delete(segmentCheck);
-        this.checkAndNotifySegmentsReady(session.id, userId, channelId).catch(
-          (err) =>
-            this.logger.warn(
-              `Segment readiness check failed: ${getErrorMessage(err)}`,
-            ),
-        );
-      }, 15_000).unref();
-      this.segmentChecks.add(segmentCheck);
-
-      return {
-        sessionId: session.id,
-        egressId: session.egressId,
-        status: session.status,
-      };
-    } catch (error) {
-      this.logger.error(
-        `Failed to start egress for user ${userId}: ${getErrorMessage(error)}`,
-      );
-      throw new BadRequestException(
-        'Could not start the replay recorder. Please try screen sharing again.',
-      );
-    }
+    return this.startPassthroughBuffer({
+      userId,
+      channelId,
+      roomName,
+      videoTrackId,
+      audioTrackId,
+      videoCodec,
+    });
   }
 
   /**
@@ -416,18 +190,12 @@ export class LivekitReplayService
    * published, so the server may take a moment to list it: asks a few times.
    * Anything else is refused, however it was meant: tracks in other rooms and
    * other people's tracks are not theirs to record.
-   *
-   * With `needCodec` (passthrough recording) it also asks again while the
-   * video track's codec (mimeType) is empty or unknown; still unknown after
-   * the retries, it returns the participant anyway (the recorder's first
-   * chunk tells the codec then).
    */
   private async findOwnTracksParticipant(
     roomName: string,
     userId: string,
     videoTrackId: string,
     audioTrackId?: string,
-    needCodec = false,
   ): Promise<ParticipantInfo> {
     const denied = () =>
       new ForbiddenException('You can only record your own tracks');
@@ -455,12 +223,7 @@ export class LivekitReplayService
         has(videoTrackId, TrackType.VIDEO) &&
         (!audioTrackId || has(audioTrackId, TrackType.AUDIO))
       ) {
-        const mimeType = participant.tracks.find(
-          (track) => track.sid === videoTrackId,
-        )?.mimeType;
-        if (!needCodec || knownVideoCodec(mimeType) || last) {
-          return participant;
-        }
+        return participant;
       }
 
       if (last) throw denied();
@@ -569,9 +332,9 @@ export class LivekitReplayService
   }
 
   /**
-   * Stop replay buffer egress for a user
+   * Stop the replay buffer for a user.
    *
-   * Finds the user's active session and stops it
+   * Finds the user's active session and stops it.
    */
   async stopReplayBuffer(userId: string) {
     this.logger.log(`Stopping replay buffer for user ${userId}`);
@@ -591,77 +354,7 @@ export class LivekitReplayService
       );
     }
 
-    if (session.recording === 'passthrough') {
-      return this.stopPassthroughBuffer(userId, session);
-    }
-
-    try {
-      // Stop LiveKit egress
-      await this.egressClient.stopEgress(session.egressId);
-      this.logger.log(`Egress stopped: ${session.egressId}`);
-    } catch (error) {
-      const errorMsg = getErrorMessage(error);
-      // If the egress is already gone/ended on the LiveKit side, that's
-      // fine - just update the DB. Anything else (network timeout, auth,
-      // an egress still starting) is a real failure. Without this tolerance
-      // a zombie 'active' row whose egress already ended would block the
-      // next screen-share start (the start stops it first) until the
-      // reconcile cron or the egress_ended webhook caught up.
-      if (isEgressAlreadyEndedError(error)) {
-        this.logger.warn(
-          `Egress ${session.egressId} already stopped on LiveKit side, cleaning up database`,
-        );
-      } else {
-        this.logger.error(
-          `Failed to stop egress ${session.egressId}: ${errorMsg}`,
-        );
-        throw new BadRequestException(
-          'Could not stop the replay recorder. Please try again.',
-        );
-      }
-    }
-
-    // Update session status in database (even if egress was already gone).
-    // 'stopped_by_user' tells the stale-session heal this end was deliberate
-    // (the caller knows), so it must not re-send replayBufferStopped (#670).
-    await this.databaseService.egressSession.update({
-      where: { id: session.id },
-      data: {
-        status: 'stopped_by_user',
-        endedAt: new Date(),
-      },
-    });
-
-    this.logger.log(
-      `Session ${session.id} marked as stopped for user ${userId}`,
-    );
-
-    // Delete entire session directory (cleanup segments)
-    // session.segmentPath is now relative, resolve it using StorageService
-    try {
-      await this.storageService.deleteSegmentDirectory(session.segmentPath, {
-        recursive: true,
-        force: true,
-      });
-      const resolvedPath = this.storageService.resolveSegmentPath(
-        session.segmentPath,
-      );
-      this.logger.log(`Cleaned up segment directory: ${resolvedPath}`);
-    } catch (cleanupError) {
-      // Log but don't fail - cleanup is best-effort
-      const resolvedPath = this.storageService.resolveSegmentPath(
-        session.segmentPath,
-      );
-      this.logger.warn(
-        `Failed to cleanup segments at ${resolvedPath}: ${getErrorMessage(cleanupError)}`,
-      );
-    }
-
-    return {
-      sessionId: session.id,
-      egressId: session.egressId,
-      status: 'stopped',
-    };
+    return this.stopPassthroughBuffer(userId, session);
   }
 
   /**
@@ -691,43 +384,8 @@ export class LivekitReplayService
   }
 
   /**
-   * Handle egress ended event from LiveKit webhook
-   *
-   * Called when LiveKit automatically stops an egress (user disconnects, track ends, etc.)
-   * Updates database and notifies user if egress failed
-   *
-   * @param egressId - LiveKit egress ID
-   * @param status - Final status: 'stopped' or 'failed'
-   * @param errorMessage - Optional error message if failed
-   */
-  async handleEgressEnded(
-    egressId: string,
-    status: 'stopped' | 'failed',
-    errorMessage?: string,
-  ) {
-    this.logger.log(
-      `Handling egress ended: ${egressId} with status: ${status}`,
-    );
-
-    // Find session by egress ID
-    const session = await this.databaseService.egressSession.findUnique({
-      where: { egressId },
-    });
-
-    if (!session) {
-      this.logger.warn(
-        `Received egress_ended for unknown egressId: ${egressId}`,
-      );
-      return;
-    }
-
-    await this.endSession(session, status, errorMessage);
-  }
-
-  /**
-   * A passthrough recording ended without a stop request: the share ended
-   * (the recorder's `ended` event), or the recorder gave it up. Same as an
-   * egress_ended webhook for a composite session.
+   * A recording ended without a stop request: the share ended (the
+   * recorder's `ended` event), or the recorder gave it up.
    */
   async endPassthroughSession(
     sessionId: string,
@@ -737,7 +395,7 @@ export class LivekitReplayService
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
     });
-    if (!session || session.recording !== 'passthrough') return;
+    if (!session) return;
     await this.endSession(session, status, errorMessage);
   }
 
@@ -756,7 +414,7 @@ export class LivekitReplayService
     }
 
     // Only while it is still active: of two paths ending it at once (a
-    // webhook and a reconcile, a recorder event and a stop), one goes on
+    // recorder event and a stop), one goes on
     const { count } = await this.databaseService.egressSession.updateMany({
       where: { id: session.id, status: 'active' },
       data: {
@@ -774,11 +432,9 @@ export class LivekitReplayService
       `Session ${session.id} updated to status: ${status} for user ${session.userId}`,
     );
 
-    if (session.recording === 'passthrough') {
-      await this.passthrough.stopRecording(session.id);
-    }
+    await this.passthrough.stopRecording(session.id);
 
-    // Delete entire session directory (cleanup segments)
+    // Delete entire session directory (cleanup chunks)
     // session.segmentPath is now relative, resolve it using StorageService
     try {
       await this.storageService.deleteSegmentDirectory(session.segmentPath, {
@@ -831,347 +487,17 @@ export class LivekitReplayService
     }
   }
 
-  /**
-   * Reconcile egress status with LiveKit
-   *
-   * Runs every 1 minute to verify that our database status matches LiveKit's actual egress status
-   * This catches edge cases where webhooks might have been missed or failed
-   */
-  @Cron('*/1 * * * *') // Every 1 minute
-  async reconcileEgressStatus() {
-    if (this.reconcileInProgress) {
-      this.logger.warn(
-        'Skipping egress status reconciliation: previous pass still in progress',
-      );
-      return;
-    }
-    this.reconcileInProgress = true;
-
-    this.logger.debug('Running egress status reconciliation...');
-
-    try {
-      // Find all active sessions in our database
-      // Passthrough sessions have no egress: ReplayRecorderEventsService
-      // reconciles them with the recorder
-      const activeSessions = await this.databaseService.egressSession.findMany({
-        where: { status: 'active', recording: 'composite' },
-      });
-
-      if (activeSessions.length === 0) {
-        this.egressMissedOnce.clear();
-        this.logger.debug('No active sessions to reconcile');
-        return;
-      }
-
-      // Prune strikes for sessions that are no longer active in the DB
-      // (e.g. resolved by a webhook between passes) so the set can't grow.
-      const activeEgressIds = new Set(activeSessions.map((s) => s.egressId));
-      for (const egressId of this.egressMissedOnce) {
-        if (!activeEgressIds.has(egressId)) {
-          this.egressMissedOnce.delete(egressId);
-        }
-      }
-
-      this.logger.debug(
-        `Reconciling ${activeSessions.length} active sessions with LiveKit`,
-      );
-
-      let reconciledCount = 0;
-
-      for (const session of activeSessions) {
-        try {
-          // Query LiveKit for actual egress status
-          const egressInfoList = await this.egressClient.listEgress({
-            egressId: session.egressId,
-          });
-
-          // Check if egress exists and is actually active
-          const egressInfo =
-            egressInfoList.length > 0 ? egressInfoList[0] : null;
-
-          if (!egressInfo) {
-            // Two-strikes rule: a single empty listEgress response can be a
-            // transient blip. Only mark the session stopped (and notify the
-            // client) on the second consecutive miss.
-            if (!this.egressMissedOnce.has(session.egressId)) {
-              this.egressMissedOnce.add(session.egressId);
-              this.logger.warn(
-                `Egress ${session.egressId} not found in LiveKit (first miss) — will mark stopped if still missing on the next reconcile pass`,
-              );
-              continue;
-            }
-
-            // Second consecutive miss — the egress is genuinely gone.
-            this.egressMissedOnce.delete(session.egressId);
-            this.logger.warn(
-              `Egress ${session.egressId} not found in LiveKit (second consecutive miss), marking as stopped`,
-            );
-
-            await this.databaseService.egressSession.update({
-              where: { id: session.id },
-              data: {
-                status: 'stopped',
-                endedAt: new Date(),
-              },
-            });
-
-            // Notify the client so the capture button clears — without this
-            // the frontend keeps offering capture and gets 404s (issue #302).
-            this.websocketService.sendToRoom(
-              RoomName.user(session.userId),
-              ServerEvents.REPLAY_BUFFER_STOPPED,
-              {
-                sessionId: session.id,
-                egressId: session.egressId,
-                channelId: session.channelId,
-              },
-            );
-
-            reconciledCount++;
-            continue;
-          }
-
-          // Egress reappeared (or was never missing) — clear any pending
-          // first-miss strike so a later isolated blip starts from zero.
-          this.egressMissedOnce.delete(session.egressId);
-
-          // Check LiveKit status
-          const livekitStatus = egressInfo.status;
-
-          // If LiveKit shows egress is not active, update our database
-          if (
-            livekitStatus !== EgressStatus.EGRESS_STARTING &&
-            livekitStatus !== EgressStatus.EGRESS_ACTIVE
-          ) {
-            const isFailed =
-              livekitStatus === EgressStatus.EGRESS_FAILED ||
-              livekitStatus === EgressStatus.EGRESS_ABORTED;
-
-            this.logger.warn(
-              `Egress ${session.egressId} status mismatch: DB=active, LiveKit=${livekitStatus}`,
-            );
-
-            await this.databaseService.egressSession.update({
-              where: { id: session.id },
-              data: {
-                status: isFailed ? 'failed' : 'stopped',
-                endedAt: new Date(),
-              },
-            });
-
-            // Notify user if egress failed
-            if (isFailed) {
-              this.websocketService.sendToRoom(
-                RoomName.user(session.userId),
-                ServerEvents.REPLAY_BUFFER_FAILED,
-                {
-                  sessionId: session.id,
-                  egressId: session.egressId,
-                  channelId: session.channelId,
-                  error: egressInfo.error || 'Unknown error',
-                },
-              );
-            } else {
-              this.websocketService.sendToRoom(
-                RoomName.user(session.userId),
-                ServerEvents.REPLAY_BUFFER_STOPPED,
-                {
-                  sessionId: session.id,
-                  egressId: session.egressId,
-                  channelId: session.channelId,
-                },
-              );
-            }
-
-            reconciledCount++;
-          }
-        } catch (error) {
-          this.logger.error(
-            `Failed to reconcile session ${session.id}: ${getErrorMessage(error)}`,
-          );
-          // Continue with next session
-        }
-      }
-
-      if (reconciledCount > 0) {
-        this.logger.log(
-          `Reconciled ${reconciledCount} sessions with LiveKit status`,
-        );
-      } else {
-        this.logger.debug('All sessions are in sync with LiveKit');
-      }
-    } catch (error) {
-      this.logger.error(
-        `Egress status reconciliation job failed: ${getErrorMessage(error)}`,
-      );
-    } finally {
-      this.reconcileInProgress = false;
-    }
-  }
-
-  /**
-   * On-demand heal for capture/stream/session-info requests that find no
-   * active session.
-   *
-   * The frontend only clears its capture UI on REPLAY_BUFFER_STOPPED/FAILED
-   * events, so a session row that was flipped without an event (missed
-   * webhook, silent reconcile, orphan cleanup) strands the button and every
-   * capture 404s (issues #302/#188). When the active-session lookup misses,
-   * this checks the user's most recent session against LiveKit:
-   *
-   * - Egress still running → the DB was wrongly marked stopped (e.g. a
-   *   transient empty listEgress response); heal the row back to 'active'
-   *   and let the capture/stream proceed.
-   * - Egress genuinely gone → emit the missing REPLAY_BUFFER_STOPPED/FAILED
-   *   event so the client clears its UI, then throw an accurate
-   *   NotFoundException.
-   * - Row stopped by the stop path ('stopped_by_user') → the caller knows it
-   *   ended, and no event was missed: throw the plain NotFoundException
-   *   without asking LiveKit or emitting.
-   * - LiveKit unreachable (listEgress throws) → we cannot tell whether the
-   *   recording is alive, so throw a retryable ServiceUnavailableException
-   *   without emitting any event or touching the DB row.
-   *
-   * @param userId - ID of the user requesting capture/stream
-   * @returns The healed, active session
-   * @throws NotFoundException when no session exists or the egress has ended
-   * @throws ServiceUnavailableException when LiveKit cannot be queried
-   */
-  private async recoverStaleSession(userId: string): Promise<EgressSession> {
-    // Most recent session regardless of status — the row the stranded
-    // capture button is really pointing at.
-    const recentSession = await this.databaseService.egressSession.findFirst({
-      where: { userId },
-      orderBy: { startedAt: 'desc' },
+  /** The caller's active session, or 404. */
+  private async requireActiveSession(userId: string): Promise<EgressSession> {
+    const session = await this.databaseService.egressSession.findFirst({
+      where: { userId, status: 'active' },
     });
-
-    if (!recentSession) {
+    if (!session) {
       throw new NotFoundException(
         'No active replay found. Start screen sharing first.',
       );
     }
-
-    // The stop path (the client's stop button, leaving the channel, or a
-    // restart) already ended this session and the client that asked knows:
-    // there is no missed event to send. Recovery exists for rows that ended
-    // without it (#670) — re-emitting here duplicated replayBufferStopped on
-    // the first session-info GET after a normal stop.
-    if (recentSession.status === 'stopped_by_user') {
-      throw new NotFoundException(
-        'No active replay found. Start screen sharing first.',
-      );
-    }
-
-    // Ask LiveKit whether the egress is actually still running.
-    //
-    // - Missing client → LiveKit is not configured on this instance at all
-    //   (no URL/key/secret), so no egress can possibly be running; falling
-    //   through to the "recording ended" path below is accurate.
-    // - listEgress throws → LiveKit is configured but unreachable. The
-    //   recording may well still be alive, so telling the client it ended
-    //   (and emitting REPLAY_BUFFER_STOPPED) would wrongly kill a live
-    //   capture UI. Surface a retryable 503 instead — no event, no DB write.
-    let egressStatus: EgressStatus | null = null;
-    // A passthrough session has no egress; its recorder events and reconcile
-    // close it, so a row that isn't active is over.
-    if (this.egressClient && recentSession.recording !== 'passthrough') {
-      let egressInfoList: EgressInfo[];
-      try {
-        egressInfoList = await this.egressClient.listEgress({
-          egressId: recentSession.egressId,
-        });
-      } catch (error) {
-        this.logger.warn(
-          `Could not verify egress ${recentSession.egressId} during heal: ${getErrorMessage(error)}`,
-        );
-        throw new ServiceUnavailableException(
-          'Could not check your replay status — please try again.',
-        );
-      }
-      egressStatus =
-        egressInfoList.length > 0 ? egressInfoList[0].status : null;
-    }
-
-    if (
-      egressStatus === EgressStatus.EGRESS_ACTIVE ||
-      egressStatus === EgressStatus.EGRESS_STARTING
-    ) {
-      // The egress is alive but our row says otherwise (e.g. a transient
-      // empty listEgress marked it stopped). Resurrect it with a
-      // compare-and-swap on the status we read: if a webhook or another
-      // replica changed the row in the meantime, we must not blindly stomp
-      // it back to 'active' (heal-vs-webhook zombie-row race).
-      const resurrected = await this.databaseService.egressSession.updateMany({
-        where: { id: recentSession.id, status: recentSession.status },
-        data: {
-          status: 'active',
-          endedAt: null,
-          error: null,
-        },
-      });
-
-      if (resurrected.count === 1) {
-        this.logger.warn(
-          `Healed session ${recentSession.id} for user ${userId}: DB status '${recentSession.status}' but LiveKit egress ${recentSession.egressId} is still running`,
-        );
-        return {
-          ...recentSession,
-          status: 'active',
-          endedAt: null,
-          error: null,
-        };
-      }
-
-      // Lost the CAS — someone else transitioned the row while we were
-      // checking LiveKit. Treat this attempt as not-healed and fall through
-      // to the accurate-ended handling below.
-      this.logger.warn(
-        `Skipped healing session ${recentSession.id} for user ${userId}: row status changed from '${recentSession.status}' during heal`,
-      );
-    }
-
-    // Egress is genuinely gone. If the session ended long ago the client's
-    // state is ancient (e.g. a stale tab) — skip the phantom "ended" toast
-    // and fail with the plain not-found message instead.
-    const endedAtMs = (
-      recentSession.endedAt ?? recentSession.startedAt
-    ).getTime();
-    const notifyMaxAgeMs = LivekitReplayService.STALE_NOTIFY_MAX_AGE_MS;
-    if (Date.now() - endedAtMs > notifyMaxAgeMs) {
-      throw new NotFoundException(
-        'No active replay found. Start screen sharing first.',
-      );
-    }
-
-    // The client is still showing the capture button (or it wouldn't have
-    // hit this endpoint) — emit the event it missed so the UI clears, then
-    // fail with an accurate message.
-    if (recentSession.status === 'failed') {
-      this.websocketService.sendToRoom(
-        RoomName.user(recentSession.userId),
-        ServerEvents.REPLAY_BUFFER_FAILED,
-        {
-          sessionId: recentSession.id,
-          egressId: recentSession.egressId,
-          channelId: recentSession.channelId,
-          error: recentSession.error || 'Unknown error',
-        },
-      );
-    } else {
-      this.websocketService.sendToRoom(
-        RoomName.user(recentSession.userId),
-        ServerEvents.REPLAY_BUFFER_STOPPED,
-        {
-          sessionId: recentSession.id,
-          egressId: recentSession.egressId,
-          channelId: recentSession.channelId,
-        },
-      );
-    }
-
-    throw new NotFoundException(
-      'Your replay recording has ended — start screen sharing again to capture.',
-    );
+    return session;
   }
 
   /**
@@ -1187,73 +513,9 @@ export class LivekitReplayService
       `Streaming ${durationMinutes}-minute replay for user ${userId}`,
     );
 
-    // 1. Find active egress session for this user
-    // If the row was flipped without notifying the client, try to heal it
-    // (or emit the missed stop event and fail accurately).
-    const session =
-      (await this.databaseService.egressSession.findFirst({
-        where: {
-          userId,
-          status: 'active',
-        },
-      })) ?? (await this.recoverStaleSession(userId));
-
+    const session = await this.requireActiveSession(userId);
     await this.assertMayCapture(userId, session.channelId);
-
-    if (session.recording === 'passthrough') {
-      return this.streamPassthroughReplay(userId, session, durationMinutes);
-    }
-
-    // 2. Calculate how many segments we need
-    // Each segment is ~10 seconds, so 6 segments per minute
-    const segmentsNeeded = durationMinutes * 6;
-
-    // 3. Resolve relative segment path to full path
-    const segmentDir = this.storageService.resolveSegmentPath(
-      session.segmentPath,
-    );
-
-    // 4. List only complete segments (>= 10KB) to avoid corrupt/partial data
-    const allSegments =
-      await this.replaySegmentsService.listCompleteSegments(segmentDir);
-
-    if (allSegments.length === 0) {
-      throw new BadRequestException(
-        'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
-      );
-    }
-
-    // 5. Take ONLY the last N segments (most recent)
-    const segments = allSegments.slice(-segmentsNeeded);
-
-    this.logger.log(
-      `Streaming ${segments.length} segments (requested ${segmentsNeeded}) from total ${allSegments.length} available`,
-    );
-
-    // 4. Create temp file path in /tmp
-    const timestamp = Date.now();
-    const tempFilename = `replay-stream-${userId}-${timestamp}.mp4`;
-    const tempPath = path.join('/tmp', tempFilename);
-
-    // 5. Concatenate segments with FFmpeg to temp file. A failed run can
-    // leave a partial file behind, and the controller never learns its path
-    // (this call throws instead of returning it), so remove it here.
-    const segmentPaths = segments.map((s) => s.path);
-    try {
-      await this.ffmpegService.concatenateSegments(segmentPaths, tempPath);
-    } catch (error) {
-      await this.storageService.deleteFile(tempPath).catch((cleanupError) => {
-        this.logger.error(
-          `Failed to remove temp replay file ${tempPath} after FFmpeg failed:`,
-          cleanupError,
-        );
-      });
-      throw error;
-    }
-
-    this.logger.log(`Created temp replay file for streaming at ${tempPath}`);
-
-    return tempPath;
+    return this.streamPassthroughReplay(userId, session, durationMinutes);
   }
 
   /**
@@ -1280,173 +542,36 @@ export class LivekitReplayService
       `Capturing ${durationDescription} replay for user ${userId} (destination: ${dto.destination})`,
     );
 
-    // 1. Find active egress session for this user
-    // If the row was flipped without notifying the client, try to heal it
-    // (or emit the missed stop event and fail accurately).
-    const session =
-      (await this.databaseService.egressSession.findFirst({
-        where: {
-          userId,
-          status: 'active',
-        },
-      })) ?? (await this.recoverStaleSession(userId));
-
+    const session = await this.requireActiveSession(userId);
     await this.assertMayCapture(userId, session.channelId);
 
-    // Check the destination before encoding or creating anything: a refused
-    // capture must not leave an orphan clip behind or charge the quota.
+    // Check the destination before copying anything: a refused capture must
+    // not leave an orphan clip behind or charge the quota.
     await this.assertMayPostToDestination(userId, dto);
 
-    // Already at the quota: don't spend ffmpeg on a clip that can't be kept
+    // Already at the quota: don't copy a clip that can't be kept
     if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
       throw this.quotaExceeded();
     }
 
-    if (session.recording === 'passthrough') {
-      const jobId = await this.enqueuePassthroughClip(userId, session, dto);
-      try {
-        return await this.passthrough.waitForClip<CaptureReplayResponseDto>(
-          jobId,
-          SYNC_CLIP_WAIT_MS,
-        );
-      } catch (error) {
-        throw new BadRequestException(
-          error instanceof ClipAbandonedError
-            ? `Could not make the clip: ${error.message}. Try a shorter clip.`
-            : `Could not make the clip: ${getErrorMessage(error)}`,
-        );
-      }
-    }
-
-    // 2. Resolve relative segment path to full path
-    const segmentDir = this.storageService.resolveSegmentPath(
-      session.segmentPath,
-    );
-
-    // 3. List only complete segments (>= 10KB) to avoid corrupt/partial data
-    const allSegments =
-      await this.replaySegmentsService.listCompleteSegments(segmentDir);
-
-    if (allSegments.length === 0) {
+    const jobId = await this.enqueuePassthroughClip(userId, session, dto);
+    try {
+      return await this.passthrough.waitForClip<CaptureReplayResponseDto>(
+        jobId,
+        SYNC_CLIP_WAIT_MS,
+      );
+    } catch (error) {
       throw new BadRequestException(
-        'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
+        error instanceof ClipAbandonedError
+          ? `Could not make the clip: ${error.message}. Try a shorter clip.`
+          : `Could not make the clip: ${getErrorMessage(error)}`,
       );
     }
-
-    // 4. Select segments based on preset or custom range
-    let segments: typeof allSegments;
-    let trimOptions: { startOffset: number; duration: number } | undefined =
-      undefined;
-
-    if (isCustomRange) {
-      if (dto.startSeconds! >= dto.endSeconds!) {
-        throw new BadRequestException('Start time must be before end time');
-      }
-
-      // The range must start inside the buffered part of the recording. A
-      // start past the end would otherwise clamp to the last segment and
-      // produce a non-positive trim duration for FFmpeg.
-      const bufferedSeconds = allSegments.length * 10;
-      if (dto.startSeconds! >= bufferedSeconds) {
-        throw new BadRequestException(
-          'That part of the replay is no longer available. Try a more recent time range.',
-        );
-      }
-
-      // Custom range: calculate segment indices from timestamps
-      const startSegmentIndex = Math.floor(dto.startSeconds! / 10);
-      const endSegmentIndex = Math.ceil(dto.endSeconds! / 10);
-
-      // Clamp to available segments instead of throwing
-      const clampedStart = Math.min(
-        startSegmentIndex,
-        Math.max(0, allSegments.length - 1),
-      );
-      const clampedEnd = Math.min(endSegmentIndex, allSegments.length);
-
-      if (clampedStart >= clampedEnd) {
-        throw new BadRequestException(
-          'That part of the replay is no longer available. Try a more recent time range.',
-        );
-      }
-
-      if (
-        clampedStart !== startSegmentIndex ||
-        clampedEnd !== endSegmentIndex
-      ) {
-        this.logger.warn(
-          `Clamped capture range: requested [${startSegmentIndex}, ${endSegmentIndex}) -> available [${clampedStart}, ${clampedEnd})`,
-        );
-      }
-
-      segments = allSegments.slice(clampedStart, clampedEnd);
-
-      // Calculate precise trim options for FFmpeg
-      // startOffset: how many seconds into the first segment to skip
-      const startOffset = dto.startSeconds! - clampedStart * 10;
-      const clampedEndSeconds = Math.min(dto.endSeconds!, clampedEnd * 10);
-      const exactDuration = clampedEndSeconds - dto.startSeconds!;
-
-      if (startOffset > 0 || exactDuration !== segments.length * 10) {
-        trimOptions = {
-          startOffset,
-          duration: exactDuration,
-        };
-        this.logger.log(
-          `Precise trim: skip ${startOffset}s into first segment, exact duration ${exactDuration}s`,
-        );
-      }
-    } else {
-      // Preset duration: take last N segments
-      const segmentsNeeded = (dto.durationMinutes || 1) * 6;
-      segments = allSegments.slice(-segmentsNeeded);
-    }
-
-    // Estimate duration for logging (actual will come from FFmpeg probe)
-    const estimatedDurationSeconds = trimOptions
-      ? trimOptions.duration
-      : segments.length * 10;
-
-    this.logger.log(
-      `Selected ${segments.length} segments from total ${allSegments.length} available. Estimated: ${estimatedDurationSeconds}s`,
-    );
-
-    // 6. Prepare output path
-    const timestamp = Date.now();
-    const clipFilename = `replay-${timestamp}.mp4`;
-    const userClipsDir = path.join(this.clipsPath, userId);
-    const clipPath = path.join(userClipsDir, clipFilename);
-
-    // Ensure clips directory exists
-    await this.storageService.ensureDirectory(userClipsDir);
-
-    // 7. Concatenate segments with FFmpeg (with optional precise trimming)
-    const segmentPaths = segments.map((s) => s.path);
-    await this.ffmpegService.concatenateSegments(
-      segmentPaths,
-      clipPath,
-      trimOptions,
-    );
-
-    return this.finalizeClip({
-      userId,
-      channelId: session.channelId,
-      destination: dto.destination,
-      targetChannelId: dto.targetChannelId,
-      targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
-      clipPath,
-      clipFilename,
-      estimatedDurationSeconds,
-      requestedDurationSeconds: isCustomRange
-        ? dto.endSeconds! - dto.startSeconds!
-        : (dto.durationMinutes || 1) * 60,
-    });
   }
 
   /**
-   * Turn an encoded clip file into a clip: probe, quota, checksum, File and
-   * ReplayClip rows, thumbnail, and the optional message. Shared by the
-   * composite capture and the passthrough finalize.
+   * Turn a copied clip file into a clip: probe, quota, checksum, File and
+   * ReplayClip rows, thumbnail, and the optional message.
    */
   private async finalizeClip(params: {
     userId: string;
@@ -1606,7 +731,7 @@ export class LivekitReplayService
   }
 
   // ===========================================================================
-  // Passthrough recording (REPLAY_RECORDING=passthrough, see ReplayPassthroughService)
+  // Replay recording (the replay recorder, see ReplayPassthroughService)
   // ===========================================================================
 
   private async startPassthroughBuffer(params: {
@@ -1689,28 +814,20 @@ export class LivekitReplayService
     };
   }
 
-  /** The caller's active session, healed like capture does, or 404. */
+  /** The caller's active session, or 404. */
   private async activeSessionForCapture(
     userId: string,
   ): Promise<EgressSession> {
-    const session =
-      (await this.databaseService.egressSession.findFirst({
-        where: { userId, status: 'active' },
-      })) ?? (await this.recoverStaleSession(userId));
+    const session = await this.requireActiveSession(userId);
     await this.assertMayCapture(userId, session.channelId);
     return session;
   }
 
-  /** Passthrough preview: snapshot the buffer into one WebM or MP4. */
+  /** Preview: snapshot the buffer into one MP4. */
   async createPreviewSnapshot(
     userId: string,
   ): Promise<ReplaySnapshotResponseDto> {
     const session = await this.activeSessionForCapture(userId);
-    if (session.recording !== 'passthrough') {
-      throw new ConflictException(
-        'This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).',
-      );
-    }
     const snapshot = await this.passthrough.withSnapshotLock(userId, () =>
       this.passthrough.createSnapshot(userId, session),
     );
@@ -1721,10 +838,7 @@ export class LivekitReplayService
     };
   }
 
-  /**
-   * Path and content type of one of the caller's snapshots (served with
-   * range requests): WebM for a VP8 recording, MP4 for an H.264 one.
-   */
+  /** Path and content type of one of the caller's snapshots (MP4). */
   async getPreviewSnapshotPath(
     userId: string,
     snapshotId: string,
@@ -1732,7 +846,7 @@ export class LivekitReplayService
     const snapshot = await this.passthrough.getSnapshot(userId, snapshotId);
     return {
       path: snapshot.path,
-      contentType: SNAPSHOT_PREVIEW[videoCodecOf(snapshot.codec)].contentType,
+      contentType: SNAPSHOT_PREVIEW.contentType,
     };
   }
 
@@ -1745,11 +859,6 @@ export class LivekitReplayService
     dto: CaptureReplayDto,
   ): Promise<{ jobId: string }> {
     const session = await this.activeSessionForCapture(userId);
-    if (session.recording !== 'passthrough') {
-      throw new ConflictException(
-        'This replay buffer records with composite: use replay/capture.',
-      );
-    }
     await this.assertMayPostToDestination(userId, dto);
     if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
       throw this.quotaExceeded();
@@ -1763,11 +872,9 @@ export class LivekitReplayService
     session: EgressSession,
     dto: CaptureReplayDto,
   ): Promise<string> {
-    // Before the snapshot, by the share's codec when known; again after, by
-    // its chunks' (which decide how the clip is made)
-    if (session.videoCodec) {
-      await this.passthrough.assertCanClip(session.videoCodec);
-    }
+    // Before the snapshot, by the share's codec when known; the snapshot's
+    // own codec check follows (it is what decides the clip).
+    assertH264Codec(session.videoCodec);
     const snapshot = dto.snapshotId
       ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
       : await this.passthrough.createSnapshot(userId, session);
@@ -1776,7 +883,6 @@ export class LivekitReplayService
         'This replay preview belongs to an earlier screen share. Open the preview again.',
       );
     }
-    await this.passthrough.assertCanClip(snapshot.codec);
     const isCustomRange =
       dto.startSeconds !== undefined && dto.endSeconds !== undefined;
     const range = this.passthrough.resolveRange(snapshot, dto);
@@ -1801,66 +907,32 @@ export class LivekitReplayService
   }
 
   /**
-   * replay/stream for a passthrough session: the last N minutes, encoded by
-   * the worker (VP8) or copied here and now (H.264).
+   * replay/stream: the last N minutes, copied here and now.
    */
   private async streamPassthroughReplay(
     userId: string,
     session: EgressSession,
     durationMinutes: number,
   ): Promise<string> {
-    if (session.videoCodec) {
-      await this.passthrough.assertCanClip(session.videoCodec);
-    }
+    assertH264Codec(session.videoCodec);
     const snapshot = await this.passthrough.createSnapshot(userId, session);
     const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
-    if (videoCodecOf(snapshot.codec) === 'h264') {
-      try {
-        return await this.passthrough.copyClipNow(snapshot, range);
-      } catch (error) {
-        // Every copy slot stayed taken: busy, not broken
-        if (error instanceof SlotWaitTimeoutError) {
-          throw new ReplayBusyException();
-        }
-        throw new BadRequestException(
-          `Could not make the replay: ${getErrorMessage(error)}`,
-        );
-      }
-    }
-    await this.passthrough.assertCanClip(snapshot.codec);
-    const jobId = await this.passthrough.enqueueClip({
-      snapshot,
-      range,
-      finalize: {
-        userId,
-        sessionId: session.id,
-        channelId: session.channelId,
-        destination: 'download',
-        requestedDurationSeconds: durationMinutes * 60,
-        estimatedDurationSeconds: Math.round(
-          range.endSeconds - range.startSeconds,
-        ),
-      },
-    });
     try {
-      const result = await this.passthrough.waitForClip<ReplayClipEncodeResult>(
-        jobId,
-        SYNC_CLIP_WAIT_MS,
-      );
-      return result.outputPath;
+      return await this.passthrough.copyClipNow(snapshot, range);
     } catch (error) {
+      // Every copy slot stayed taken: busy, not broken
+      if (error instanceof SlotWaitTimeoutError) {
+        throw new ReplayBusyException();
+      }
       throw new BadRequestException(
-        error instanceof ClipAbandonedError
-          ? `Could not make the replay: ${error.message}. Try a shorter one.`
-          : `Could not make the replay: ${getErrorMessage(error)}`,
+        `Could not make the replay: ${getErrorMessage(error)}`,
       );
     }
   }
 
   /**
-   * Finalize of a passthrough clip (ReplayClipFinalizeProcessor): move the
-   * worker's MP4 into the clips directory and make it a clip like a
-   * composite capture.
+   * Finalize of a clip (ReplayClipCopyProcessor): move its MP4 into the
+   * clips directory and make it a clip.
    */
   async finalizePassthroughClip(
     data: ReplayClipFinalizeJobData,
@@ -1869,8 +941,8 @@ export class LivekitReplayService
     if (data.destination === 'download') {
       throw new Error('a download is not saved as a clip');
     }
-    // The destination was checked when the clip was queued; the encode can
-    // take minutes, and a ban, a timeout or a permission change since then
+    // The destination was checked when the clip was queued; the copy can
+    // take a while, and a ban, a timeout or a permission change since then
     // applies. Refused: the clip is still saved, to the library only.
     let destination = data.destination;
     let notPosted: string | undefined;
@@ -1956,49 +1028,7 @@ export class LivekitReplayService
   }
 
   /**
-   * Calculate an appropriate video bitrate based on resolution, in kbps
-   * (LiveKit's EncodingOptions.videoBitrate unit).
-   * Screen sharing content (text, UI) needs higher bitrates than camera video
-   * for sharp, readable output.
-   *
-   * Bitrate recommendations for screen content (H.264):
-   * - 720p (1280x720): 4,000-5,000 kbps
-   * - 1080p (1920x1080): 6,000-8,000 kbps
-   * - 1440p (2560x1440): 10,000-12,000 kbps
-   * - 4K (3840x2160): 15,000-20,000 kbps
-   *
-   * @param width - Video width in pixels
-   * @param height - Video height in pixels
-   * @returns Bitrate in kilobits per second
-   */
-  private calculateVideoBitrateKbps(width: number, height: number): number {
-    const pixels = width * height;
-
-    // Base calculation: ~5 bits per pixel for screen content at 30fps
-    // This is higher than typical camera video (~2-3 bpp) due to
-    // sharp edges, text, and high-contrast UI elements
-    const bitsPerPixel = 5;
-    const baseKbps = (pixels * bitsPerPixel) / 1000;
-
-    // Apply minimum and maximum bounds
-    const minKbps = 3_000; // 3 Mbps minimum (decent 720p)
-    const maxKbps = 20_000; // 20 Mbps maximum (high quality 4K)
-
-    const kbps = Math.round(Math.max(minKbps, Math.min(maxKbps, baseKbps)));
-
-    this.logger.debug(
-      `Calculated bitrate for ${width}x${height}: ${kbps} kbps`,
-    );
-
-    return kbps;
-  }
-
-  /**
-   * Get session info for the user's active replay buffer
-   * Used by frontend to display buffer status and available segments
-   *
-   * @param userId - ID of the user
-   * @returns Session info including segment count and duration
+   * Get session info for the user's active replay buffer.
    */
   async getSessionInfo(userId: string): Promise<{
     hasActiveSession: boolean;
@@ -2007,165 +1037,22 @@ export class LivekitReplayService
     totalDurationSeconds?: number;
     bufferStartTime?: Date;
     bufferEndTime?: Date;
-    recording?: ReplayRecording;
   }> {
-    let session = await this.databaseService.egressSession.findFirst({
-      where: {
-        userId,
-        status: 'active',
-      },
+    const session = await this.databaseService.egressSession.findFirst({
+      where: { userId, status: 'active' },
     });
+    if (!session) return { hasActiveSession: false };
 
-    if (!session) {
-      // Same heal as captureReplay/streamReplay: a row silently flipped to
-      // stopped while the egress is still running would otherwise leave the
-      // capture modal's Custom Trim dead (hasActiveSession: false) even
-      // though plain Capture heals. If the session is genuinely dead,
-      // recoverStaleSession has already emitted the missed stop/fail event.
-      //
-      // A ServiceUnavailableException (LiveKit unreachable during the heal)
-      // deliberately propagates as a 503 rather than being mapped to
-      // hasActiveSession: false — the frontend gates Custom Trim on that
-      // flag, and a transient LiveKit blip must not report a live buffer as
-      // gone. A 503 lets the client keep its current state and retry.
-      try {
-        session = await this.recoverStaleSession(userId);
-      } catch (error) {
-        if (error instanceof NotFoundException) {
-          return { hasActiveSession: false };
-        }
-        throw error;
-      }
-    }
-
-    if (session.recording === 'passthrough') {
-      const buffered = await this.passthrough.bufferedSeconds(session.id);
-      return {
-        hasActiveSession: true,
-        sessionId: session.id,
-        totalSegments: buffered.chunks,
-        totalDurationSeconds: Math.floor(buffered.seconds),
-        ...(buffered.startedAt
-          ? { bufferStartTime: buffered.startedAt, bufferEndTime: new Date() }
-          : {}),
-        recording: ReplayRecording.PASSTHROUGH,
-      };
-    }
-
-    // Resolve relative segment path to full path
-    const segmentDir = this.storageService.resolveSegmentPath(
-      session.segmentPath,
-    );
-    const completeSegments =
-      await this.replaySegmentsService.listCompleteSegments(segmentDir);
-
-    if (completeSegments.length === 0) {
-      return {
-        hasActiveSession: true,
-        sessionId: session.id,
-        totalSegments: 0,
-        totalDurationSeconds: 0,
-      };
-    }
-
-    const totalDurationSeconds = completeSegments.length * 10; // Each segment is ~10 seconds
-
+    const buffered = await this.passthrough.bufferedSeconds(session.id);
     return {
       hasActiveSession: true,
       sessionId: session.id,
-      totalSegments: completeSegments.length,
-      totalDurationSeconds,
-      bufferStartTime: session.startedAt,
-      bufferEndTime: new Date(), // Segments are being created in real-time
+      totalSegments: buffered.chunks,
+      totalDurationSeconds: Math.floor(buffered.seconds),
+      ...(buffered.startedAt
+        ? { bufferStartTime: buffered.startedAt, bufferEndTime: new Date() }
+        : {}),
     };
-  }
-
-  /**
-   * Get the HLS playlist content for the user's active session
-   * Generates a valid m3u8 playlist that references all available segments
-   *
-   * @param userId - ID of the user
-   * @returns m3u8 playlist content as string
-   */
-  async getPlaylistContent(userId: string): Promise<string> {
-    const session = await this.databaseService.egressSession.findFirst({
-      where: {
-        userId,
-        status: 'active',
-      },
-    });
-
-    if (!session) {
-      throw new NotFoundException(
-        'No active replay found. Start screen sharing first.',
-      );
-    }
-
-    await this.assertMayCapture(userId, session.channelId);
-
-    if (session.recording === 'passthrough') {
-      throw new ConflictException(
-        'This replay buffer has no HLS preview. Update the app to preview it.',
-      );
-    }
-
-    // Resolve relative segment path to full path
-    const segmentDir = this.storageService.resolveSegmentPath(
-      session.segmentPath,
-    );
-    const completeSegments =
-      await this.replaySegmentsService.listCompleteSegments(segmentDir);
-
-    if (completeSegments.length === 0) {
-      throw new BadRequestException(
-        'Your replay is still warming up. Please wait a few seconds and try again.',
-      );
-    }
-
-    // Generate m3u8 playlist with absolute segment URLs
-    const lines = [
-      '#EXTM3U',
-      '#EXT-X-VERSION:3',
-      '#EXT-X-TARGETDURATION:10',
-      '#EXT-X-MEDIA-SEQUENCE:0',
-      '#EXT-X-PLAYLIST-TYPE:EVENT', // Indicate this is a growing playlist
-    ];
-
-    for (const segment of completeSegments) {
-      lines.push(`#EXTINF:10.0,`);
-      // Use absolute URL that maps to our segment endpoint
-      lines.push(`/api/livekit/replay/preview/segment/${segment.filename}`);
-    }
-
-    // Add ENDLIST to indicate this is the complete playlist for preview purposes
-    // Without this, HLS.js may only load the last few segments thinking it's live
-    lines.push('#EXT-X-ENDLIST');
-
-    return lines.join('\n');
-  }
-
-  /**
-   * Get a remuxed segment file path for HLS.js compatibility.
-   * Delegates to ReplaySegmentsService (segment lifecycle lives there).
-   *
-   * @param userId - ID of the user
-   * @param segmentFile - Filename of the segment
-   * @returns Full path to the remuxed segment file
-   */
-  async getRemuxedSegmentPath(
-    userId: string,
-    segmentFile: string,
-  ): Promise<string> {
-    const session = await this.databaseService.egressSession.findFirst({
-      where: { userId, status: 'active' },
-      select: { channelId: true },
-    });
-    if (session) await this.assertMayCapture(userId, session.channelId);
-
-    return this.replaySegmentsService.getRemuxedSegmentPath(
-      userId,
-      segmentFile,
-    );
   }
 }
 

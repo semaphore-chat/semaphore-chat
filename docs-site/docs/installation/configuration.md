@@ -100,40 +100,26 @@ Voice/video is optional: set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_S
 
 ### Replay buffer
 
-Configuration for the replay buffer / screen recording feature. Requires LiveKit egress to be set up.
+Configuration for the replay buffer / screen recording feature. Requires the replay recorder and its storage volume to be set up.
 
 | Variable | Description | Default |
 |----------|------------|---------|
-| `REPLAY_SEGMENTS_PATH` | Backend storage path for replay metadata | `/app/storage/replay-segments` |
-| `REPLAY_EGRESS_OUTPUT_PATH` | LiveKit egress output path (must be accessible by egress pods) | `/out` |
-| `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES` | How long to keep replay segments before cleanup | `20` |
-| `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed webhooks, failed cleanups). Set `false` to disable | `true` |
+| `REPLAY_SEGMENTS_PATH` | Backend storage path for replay chunks | `/app/storage/replay-segments` |
+| `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed recorder events, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
-| `REPLAY_RECORDING` | How screen shares are recorded. `composite` transcodes every share live to H.264 HLS segments in the egress. `passthrough` records the tracks as the publisher sent them, with the replay recorder (no live encode), and encodes only the clips people make, in the replay worker (below). Clients older than this release can't preview a `passthrough` buffer | `composite` |
-| `REPLAY_CHUNK_SECONDS` | `passthrough`: the recorder writes each share in WebM chunks of about this length (10-300). Each chunk starts on a keyframe | `30` |
+| `REPLAY_CHUNK_SECONDS` | The recorder's chunk length (10-300). Each chunk starts on a keyframe | `30` |
 
-#### Replay recorder and worker (`REPLAY_RECORDING=passthrough`)
+#### Replay recorder
 
-`passthrough` needs two more processes:
+The replay recorder (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's H.264 video and AAC audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With Docker Compose: `docker compose --profile passthrough up -d recorder`; in the Helm chart: `recorder.enabled`.
 
-- **The replay recorder** (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's video and audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With Docker Compose: `docker compose --profile passthrough up -d recorder`; in the Helm chart: `recorder.enabled`.
-- **The replay worker** encodes clips. It has its own image, `ghcr.io/semaphore-chat/semaphore-chat-replay-worker` (released with the backend, same tags): the worker and an FFmpeg with every clip encoder and the Intel VA driver (for AMD VAAPI, derive an image that adds Debian's `mesa-va-drivers`). The backend image can also run it (`node dist/src/worker.js`, with `SKIP_PRISMA_MIGRATE=true`), with libx264 only. It needs the same Redis settings as the backend and the replay volume mounted at the backend's `REPLAY_SEGMENTS_PATH`; it doesn't use the database. With libx264, give it its own CPU: a 60-second 3440x1440 clip takes roughly 15-60 s on 4 cores with the default x264 settings. With a GPU, set `REPLAY_ENCODER` and give the container the device (see the encoder settings above and the Helm chart's README); the worker test-encodes one frame at start and exits with the reason if that fails. `node dist/src/queue-check.js` in the worker image queues one clip job through Redis to check a running worker end to end. The worker keeps a heartbeat key in Redis (`replay:worker:*`); while none is live, capture requests fail with 503. With Docker Compose: `docker compose --profile passthrough up -d replay-worker`; in the Helm chart: `replayWorker.enabled` (and `replay.recording`, `replay.encoder` and the rest under `replay.*` for the settings above).
+Replay records H.264 shares only. A share whose video codec is not H.264 is refused with HTTP 422 `REPLAY_UNSUPPORTED_CODEC`; the web and native clients show the message. A share whose codec LiveKit has not listed yet starts normally, and the recorder's first chunk settles it.
 
 **LiveKit setting required for replay:** `video.codec_regression_threshold: 1` in the LiveKit server config (the Compose files in this repository set it). LiveKit's `video.codec_regression_threshold` (default 5) makes the server switch a share to its backup codec for every subscriber, the replay recorder included, when a viewer that can't decode H.264 joins a room with fewer participants than the threshold. Screen shares are published in H.264 with a VP8 backup, so with the default a single older client in a small call turns the rest of that share into VP8 and its replay stops. `1` keeps H.264 for everyone else and sends VP8 only to the viewers that need it. The recorder ends a recording whose codec changes mid-share (`codec_changed`) rather than mixing codecs.
 
-The preview is a snapshot of the finished chunks plus what the recorder has written of the current one, joined without re-encoding (one at a time per user, at most 10 a minute). If a recorder stops mid-share, another one takes the share over after a few seconds; that stretch is missing from the replay, which plays the parts on either side back to back.
+The preview is a snapshot of the finished chunks plus what the recorder has written of the current one, joined without re-encoding (one at a time per user, at most 10 a minute). A clip is the selected chunks stream-copied into an MP4; nothing is re-encoded, and no separate clip encoder runs.
 
-Snapshots and clip encodes work in `_replay-work/` under `REPLAY_SEGMENTS_PATH`, apart from the session directories, so a clip queued just before the share ends is still made. The backend tidies that directory itself: a preview goes after 5 minutes unused (the newest one stays while the share lasts), a snapshot after 2 hours unused, or 5 minutes once its share is over, and never while a queued clip uses it. Before a queued clip is posted, the channel or conversation is checked again; if the user may no longer post there (a ban, a timeout, a changed permission), the clip is saved to their library only and they are told.
-
-| Variable | Description | Default |
-|----------|------------|---------|
-| `REPLAY_ENCODER` | Clip encoder: `libx264` (CPU), or a hardware encoder: `h264_nvenc` (an NVIDIA GPU), `h264_qsv` (an Intel GPU, Tiger Lake or newer), `h264_vaapi` (an Intel or AMD GPU). The worker test-encodes one frame at start, stepping down through the encoder's settings tiers (NVENC drops features older GPUs lack; QSV/VAAPI fall back from ICQ to constant QP), and exits with the reason if none works | `libx264` |
-| `REPLAY_ENCODER_DEVICE` | Render node for `h264_vaapi` / `h264_qsv`. Empty = the first Intel (QSV) or Intel/AMD (VAAPI) node under `/dev/dri` | empty |
-| `REPLAY_HW_QUALITY` | Hardware encoders' constant quality, 1-51, lower is better (NVENC `-cq`, QSV/VAAPI ICQ or constant QP). 25 is a little above libx264 crf 18 on screen content with NVENC, at about 1.3x the file size | `25` |
-| `REPLAY_ENCODER_FALLBACK` | Encode a clip again with libx264 when the hardware encoder fails on it | `true` |
-| `REPLAY_X264_PRESET` | x264 preset | `faster` |
-| `REPLAY_X264_CRF` | x264 constant quality (lower is better) | `18` |
-| `REPLAY_CLIP_WORKER_CONCURRENCY` | Clips one worker encodes at once | `1` |
+Snapshot and clip copies work in `_replay-work/` under `REPLAY_SEGMENTS_PATH`, apart from the session directories, so a clip queued just before the share ends is still made. The backend tidies that directory itself: a preview goes after 5 minutes unused (the newest one stays while the share lasts), a snapshot after 2 hours unused, or 5 minutes once its share is over, and never while a queued clip uses it. Before a queued clip is posted, the channel or conversation is checked again; if the user may no longer post there (a ban, a timeout, a changed permission), the clip is saved to their library only and they are told.
 
 ### Reverse proxy
 

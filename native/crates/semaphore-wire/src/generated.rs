@@ -247,6 +247,7 @@ pub mod enums {
             FileNotOwned = "FILE_NOT_OWNED",
             UploadTargetNotAllowed = "UPLOAD_TARGET_NOT_ALLOWED",
             StorageQuotaExceeded = "STORAGE_QUOTA_EXCEEDED",
+            ReplayUnsupportedCodec = "REPLAY_UNSUPPORTED_CODEC",
             InviteNotFound = "INVITE_NOT_FOUND",
             InviteExpired = "INVITE_EXPIRED",
             InviteExhausted = "INVITE_EXHAUSTED",
@@ -309,27 +310,12 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
-        /// `LiveKitEgressStatus`
-        LiveKitEgressStatus {
-            EgressStarting = "EGRESS_STARTING",
-            EgressActive = "EGRESS_ACTIVE",
-            EgressEnding = "EGRESS_ENDING",
-            EgressComplete = "EGRESS_COMPLETE",
-            EgressFailed = "EGRESS_FAILED",
-            EgressAborted = "EGRESS_ABORTED",
-        }
-    }
-
-    tolerant_string_enum! {
         /// `LiveKitWebhookEvent`
         LiveKitWebhookEvent {
             RoomStarted = "room_started",
             RoomFinished = "room_finished",
             ParticipantJoined = "participant_joined",
             ParticipantLeft = "participant_left",
-            EgressStarted = "egress_started",
-            EgressUpdated = "egress_updated",
-            EgressEnded = "egress_ended",
         }
     }
 
@@ -504,14 +490,6 @@ pub mod enums {
             M2 = 2,
             M5 = 5,
             M10 = 10,
-        }
-    }
-
-    tolerant_string_enum! {
-        /// `ReplayRecording`: How the session records, which says which preview to use. Absent from servers that only record 'composite'.
-        ReplayRecording {
-            Composite = "composite",
-            Passthrough = "passthrough",
         }
     }
 
@@ -1364,9 +1342,9 @@ pub mod types {
             default
         )]
         pub end_seconds: ::std::option::Option<::std::num::NonZeroU64>,
-        /**Passthrough recording only: the preview snapshot (replay/preview/snapshot)
-        the range is cut from. startSeconds/endSeconds are then seconds into that
-        snapshot. Without it the server takes a snapshot of the buffer itself.*/
+        /**The preview snapshot (replay/preview/snapshot) the range is cut from.
+        startSeconds/endSeconds are then seconds into that snapshot. Without it
+        the server takes a snapshot of the buffer itself.*/
         #[serde(
             rename = "snapshotId",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -4241,33 +4219,6 @@ pub mod types {
         pub title: ::std::option::Option<::std::string::String>,
         pub url: ::std::string::String,
     }
-    ///`LiveKitEgressInfo`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct LiveKitEgressInfo {
-        #[serde(rename = "egressId")]
-        pub egress_id: ::std::string::String,
-        #[serde(
-            rename = "endedAt",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub ended_at: ::std::option::Option<i64>,
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub error: ::std::option::Option<::std::string::String>,
-        #[serde(
-            rename = "startedAt",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub started_at: ::std::option::Option<i64>,
-        pub status: semaphore_wire::enums::LiveKitEgressStatus,
-        #[serde(
-            rename = "updatedAt",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub updated_at: ::std::option::Option<i64>,
-    }
     ///`LiveKitParticipantInfo`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct LiveKitParticipantInfo {
@@ -4313,12 +4264,6 @@ pub mod types {
             default
         )]
         pub created_at: ::std::option::Option<i64>,
-        #[serde(
-            rename = "egressInfo",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub egress_info: ::std::option::Option<LiveKitEgressInfo>,
         pub event: semaphore_wire::enums::LiveKitWebhookEvent,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub id: ::std::option::Option<::std::string::String>,
@@ -6215,10 +6160,6 @@ pub mod types {
         ///Whether there's an active replay buffer session
         #[serde(rename = "hasActiveSession")]
         pub has_active_session: bool,
-        /**How the session records, which says which preview to use. Absent from
-        servers that only record 'composite'.*/
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub recording: ::std::option::Option<semaphore_wire::enums::ReplayRecording>,
         ///Session ID (if active)
         #[serde(
             rename = "sessionId",

@@ -6,10 +6,10 @@
 //!   player feature); the destinations from the call's community's text channels or my DMs;
 //!   `Core::capture_replay`, or `Core::download_replay` saved where the user chooses
 //!   (`files::ask_save_path`: the config's save dialog, the system's or the rig's queue).
-//! - **Passthrough recordings** (`ReplayPreviewKind::Snapshot`): the trim's snapshot from
-//!   `Core::replay_snapshot`, and the clip queued (`Core::queue_replay_capture`). The dialog says
-//!   it's being made until `CoreEvent::ReplayClipFinished`: "Recording saved" and closed, or the
-//!   failure in it. Closed before then, the end comes as a toast, as the web's snackbar does.
+//! - **The trim's snapshot**: from `Core::replay_snapshot`, and the clip it trims queued
+//!   (`Core::queue_replay_capture`). The dialog says it's being made until
+//!   `CoreEvent::ReplayClipFinished`: "Recording saved" and closed, or the failure in it. Closed
+//!   before then, the end comes as a toast, as the web's snackbar does.
 //! - **Clip libraries** (`ClipLibrary`) on profile pages: mine (`Core::clips`) on my page, the
 //!   user's public ones (`Core::user_clips`) on theirs, played by the window's `Players`.
 //! - **Sharing** a clip (`ShareClipDialog`) to a channel of one of my communities or a DM.
@@ -32,7 +32,7 @@ use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayPreviewKind, ReplayWait, ViewKey, VoiceRoom,
+    ReplayWait, ViewKey, VoiceRoom,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -458,51 +458,8 @@ impl AppRoot {
                     capture.waits.register(wait);
                 }
             }
-            CaptureEvent::Capture(request)
-                if core.replay_session().preview == ReplayPreviewKind::Snapshot =>
-            {
-                self.queue_capture(dialog, request, window, cx);
-            }
             CaptureEvent::Capture(request) => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
-                    return;
-                };
-                dialog.update(cx, |dialog, cx| {
-                    dialog.set_failed(None, cx);
-                    dialog.set_busy(true, cx);
-                });
-                let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-                let wait = ReplayWait::default();
-                let task_wait = wait.clone();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.capture_replay_waiting(request, &task_wait).await },
-                    move |root, result, _, cx| {
-                        if session.upgrade().is_none() {
-                            return;
-                        }
-                        match result {
-                            Ok(_) => {
-                                root.close_capture(&weak, cx);
-                                root.show_toast("Recording saved", cx);
-                            }
-                            // The dialog closed while the server was busy: nothing was asked again.
-                            Err(CoreError::Cancelled { .. }) => {}
-                            Err(error) => {
-                                let message = refusal("Failed to capture replay", &error);
-                                weak.update(cx, |dialog, cx| {
-                                    dialog.set_busy(false, cx);
-                                    dialog.set_failed(Some(message), cx);
-                                })
-                                .ok();
-                            }
-                        }
-                    },
-                );
-                if let Some(capture) = &mut self.replay.capture {
-                    capture.waits.register(wait);
-                }
+                self.queue_capture(dialog, request, window, cx);
             }
             CaptureEvent::DownloadOnly { minutes } => {
                 let now_ms = self.config.clock.now_ms();
@@ -537,7 +494,7 @@ impl AppRoot {
         }
     }
 
-    /// A passthrough recording's capture: queued, then the dialog waits for its end.
+    /// A capture: queued, then the dialog waits for its end.
     fn queue_capture(
         &mut self,
         dialog: &Entity<CaptureReplayDialog>,

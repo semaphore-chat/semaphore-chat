@@ -18,7 +18,6 @@ import { LivekitService } from './livekit.service';
 import { LivekitAccessService } from './livekit-access.service';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { FULL_PUBLISH_GRANT, publishGrantFor } from './publish-grant.util';
-import { LivekitReplayService } from './livekit-replay.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import {
   hasRecorderIdentity,
@@ -27,7 +26,6 @@ import {
 import {
   LiveKitWebhookDto,
   LiveKitWebhookEvent,
-  LiveKitEgressStatus,
 } from './dto/livekit-webhook.dto';
 
 /**
@@ -41,8 +39,8 @@ const PARTICIPANT_KIND_EGRESS = 2;
 /**
  * LiveKit Webhook Controller
  *
- * Receives webhook events from LiveKit server for egress status updates.
- * Verifies webhook signatures and delegates to LivekitReplayService.
+ * Receives webhook events from LiveKit server for room/presence changes.
+ * Verifies webhook signatures before applying them.
  *
  * @example
  * Configure in LiveKit Cloud dashboard or self-hosted server:
@@ -57,7 +55,6 @@ export class LivekitWebhookController {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly livekitReplayService: LivekitReplayService,
     private readonly voicePresenceService: VoicePresenceService,
     private readonly livekitService: LivekitService,
     private readonly livekitAccessService: LivekitAccessService,
@@ -85,7 +82,7 @@ export class LivekitWebhookController {
   /**
    * Handle LiveKit webhook events
    *
-   * Verifies webhook signature and processes egress_ended events
+   * Verifies webhook signature and processes room/presence events
    *
    * @param req - Raw request (needed for signature verification)
    * @param authorization - Authorization header containing webhook signature
@@ -142,10 +139,6 @@ export class LivekitWebhookController {
 
       case LiveKitWebhookEvent.PARTICIPANT_LEFT:
         await this.handleParticipantLeft(body);
-        break;
-
-      case LiveKitWebhookEvent.EGRESS_ENDED:
-        await this.handleEgressEnded(body);
         break;
 
       case LiveKitWebhookEvent.ROOM_FINISHED:
@@ -357,48 +350,6 @@ export class LivekitWebhookController {
         `Failed to handle participant_left for ${participant.identity} in room ${room.name}: ${error instanceof Error ? error.message : String(error)}`,
       );
       // Don't throw - acknowledge webhook receipt even if processing fails
-    }
-  }
-
-  /**
-   * Handle egress_ended webhook event
-   *
-   * Updates session status in database and notifies user if egress failed
-   */
-  private async handleEgressEnded(webhook: LiveKitWebhookDto) {
-    const { egressInfo } = webhook;
-
-    if (!egressInfo) {
-      this.logger.warn('egress_ended webhook missing egressInfo');
-      return;
-    }
-
-    const { egressId, status, error: errorMessage } = egressInfo;
-
-    this.logger.log(
-      `Egress ended: ${egressId} with status: ${status}${errorMessage ? ` (error: ${errorMessage})` : ''}`,
-    );
-
-    // Determine if egress completed successfully or failed
-    const isFailed =
-      status === LiveKitEgressStatus.FAILED ||
-      status === LiveKitEgressStatus.ABORTED;
-
-    try {
-      // Delegate to replay service to handle the egress end
-      await this.livekitReplayService.handleEgressEnded(
-        egressId,
-        isFailed ? 'failed' : 'stopped',
-        errorMessage,
-      );
-
-      this.logger.log(`Successfully processed egress_ended for ${egressId}`);
-    } catch (serviceError) {
-      this.logger.error(
-        `Failed to process egress_ended for ${egressId}: ${serviceError instanceof Error ? serviceError.message : String(serviceError)}`,
-      );
-      // Don't throw - we don't want LiveKit to retry webhooks for internal errors
-      // Just log and return success to acknowledge webhook receipt
     }
   }
 }
