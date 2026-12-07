@@ -5,6 +5,8 @@
 #include <modules/video_coding/include/video_error_codes.h>
 #include <third_party/libyuv/include/libyuv/convert.h>
 
+#include <exception>
+
 #include "NvDecoder/NvDecoder.h"
 #include "Utils/NvCodecUtils.h"
 #include "rtc_base/checks.h"
@@ -63,9 +65,14 @@ bool NvidiaH265DecoderImpl::Configure(const Settings& settings) {
   int maxWidth = 4096;
   int maxHeight = 4096;
 
-  decoder_ = std::make_unique<NvDecoder>(
-      cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
-      false, maxWidth, maxHeight);
+  try {
+    decoder_ = std::make_unique<NvDecoder>(
+        cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
+        false, maxWidth, maxHeight);
+  } catch (const std::exception& error) {
+    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
+    return false;
+  }
   return true;
 }
 
@@ -101,13 +108,23 @@ int32_t NvidiaH265DecoderImpl::Decode(const EncodedImage& input_image,
     RTC_LOG(LS_ERROR) << "decode failed: input image is null";
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
+  if (!decoder_) {
+    RTC_LOG(LS_ERROR) << "decode failed: Decode before Configure";
+    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+  }
 
   int nFrameReturned = 0;
-  do {
-    nFrameReturned = decoder_->Decode(
-        input_image.data(), static_cast<int>(input_image.size()),
-        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
-  } while (nFrameReturned == 0);
+  try {
+    do {
+      nFrameReturned = decoder_->Decode(
+          input_image.data(), static_cast<int>(input_image.size()),
+          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
+    } while (nFrameReturned == 0);
+  } catch (const std::exception& error) {
+    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
+    // No software H265 decoder exists to fall back to.
+    return WEBRTC_VIDEO_CODEC_ERROR;
+  }
 
   is_configured_decoder_ = true;
 

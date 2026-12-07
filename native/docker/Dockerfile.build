@@ -30,6 +30,22 @@ RUN echo 'Server = https://archive.archlinux.org/repos/2026/11/01/$repo/os/$arch
     done \
  && rm -rf /var/cache/pacman/pkg/*
 
+# CUDA's headers only, for webrtc-sys's NVENC/NVDEC C++ (third_party/PATCHES.md). The
+# redistributable is pinned by version and SHA-256; the toolkit is not installed, nothing CUDA is
+# linked (libcuda and libnvidia-encode are dlopened at runtime, from the user's driver), and no
+# header is committed to the repository. Every x86_64 Linux image that compiles webrtc-sys needs
+# this, or release builds silently lose the NVIDIA encoders.
+ARG CUDA_CUDART_VERSION=12.6.77
+ARG CUDA_CUDART_SHA256=f74689258a60fd9c5bdfa7679458527a55e22442691ba678dcfaeffbf4391ef9
+RUN curl -fsSL -o /tmp/cuda_cudart.tar.xz \
+      "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-${CUDA_CUDART_VERSION}-archive.tar.xz" \
+ && echo "${CUDA_CUDART_SHA256}  /tmp/cuda_cudart.tar.xz" | sha256sum -c - \
+ && mkdir -p /usr/local/cuda/include \
+ && tar --strip-components=2 -xJf /tmp/cuda_cudart.tar.xz -C /usr/local/cuda/include \
+      "cuda_cudart-linux-x86_64-${CUDA_CUDART_VERSION}-archive/include" \
+ && rm -rf /tmp/cuda_cudart.tar.xz
+ENV CUDA_HOME=/usr/local/cuda
+
 # Baked in so runs need no network for the toolchain. Keep in step with
 # rust-toolchain.toml (the image tag hashes both files).
 ENV RUSTUP_HOME=/opt/rustup

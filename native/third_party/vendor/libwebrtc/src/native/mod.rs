@@ -33,6 +33,10 @@ pub mod media_stream_track;
 pub mod openh264;
 // Semaphore patch: the VA-API H.264 encoder, probed only when asked.
 pub mod vaapi;
+// Semaphore patch: the NVENC H.264 encoder, probed only when asked.
+pub mod nvenc;
+// Semaphore patch: the decoder probe, for the NVDEC test.
+pub mod video_decoder_probe;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;

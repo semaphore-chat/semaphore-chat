@@ -1,6 +1,6 @@
-diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs
-+++ b/src/desktop_capturer.rs
+diff -r la/src/desktop_capturer.rs lb/src/desktop_capturer.rs
+--- la/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ lb/src/desktop_capturer.rs	2026-12-07 14:14:51.919217028 -0800
 @@ -66,6 +66,19 @@
          self.sys_handle = self.sys_handle.with_cursor(include);
      }
@@ -35,9 +35,9 @@ diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
      /// Retrieves a list of available capture sources.
      ///
      /// Returns a list of screens or windows that can be captured, depending
-diff -ruN a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs
-+++ b/src/lib.rs
+diff -r la/src/lib.rs lb/src/lib.rs
+--- la/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
++++ lb/src/lib.rs	2026-12-07 14:42:56.849420620 -0800
 @@ -74,6 +74,14 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
@@ -45,7 +45,7 @@ diff -ruN a/src/lib.rs b/src/lib.rs
 +
 +    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
 +    /// (Semaphore patch.)
-+    pub use crate::imp::{openh264, vaapi, video_encoder_probe};
++    pub use crate::imp::{openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe};
 +
 +    /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
 +    #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -53,9 +53,9 @@ diff -ruN a/src/lib.rs b/src/lib.rs
  }
  
  #[cfg(target_os = "android")]
-diff -ruN a/src/native/camera_capturer.rs b/src/native/camera_capturer.rs
---- a/src/native/camera_capturer.rs
-+++ b/src/native/camera_capturer.rs
+diff -r la/src/native/camera_capturer.rs lb/src/native/camera_capturer.rs
+--- la/src/native/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/camera_capturer.rs	2026-12-07 14:14:51.919408509 -0800
 @@ -0,0 +1,246 @@
 +// Semaphore patch: cameras through libwebrtc's VideoCaptureModule. PipeWire or V4L2 on Linux,
 +// DirectShow on Windows. Licensed under the Apache License, Version 2.0, like this crate.
@@ -303,9 +303,9 @@ diff -ruN a/src/native/camera_capturer.rs b/src/native/camera_capturer.rs
 +
 +    fn on_constraints_changed(&self, _constraints: sys_vt::ffi::VideoTrackSourceConstraints) {}
 +}
-diff -ruN a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
---- a/src/native/desktop_capturer.rs
-+++ b/src/native/desktop_capturer.rs
+diff -r la/src/native/desktop_capturer.rs lb/src/native/desktop_capturer.rs
+--- la/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ lb/src/native/desktop_capturer.rs	2026-12-07 14:14:51.919408509 -0800
 @@ -27,6 +27,8 @@
  pub(crate) struct DesktopCapturerOptions {
      source_type: SourceType,
@@ -362,9 +362,9 @@ diff -ruN a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
      pub(crate) fn start<T>(&mut self, callback: T)
      where
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
-diff -ruN a/src/native/mod.rs b/src/native/mod.rs
---- a/src/native/mod.rs
-+++ b/src/native/mod.rs
+diff -r la/src/native/mod.rs lb/src/native/mod.rs
+--- la/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
++++ lb/src/native/mod.rs	2026-12-07 14:42:56.848028125 -0800
 @@ -20,6 +20,8 @@
  pub mod audio_source;
  pub mod audio_stream;
@@ -374,7 +374,7 @@ diff -ruN a/src/native/mod.rs b/src/native/mod.rs
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
  pub mod desktop_capturer;
-@@ -27,6 +29,10 @@
+@@ -27,6 +29,14 @@
  pub mod ice_candidate;
  pub mod media_stream;
  pub mod media_stream_track;
@@ -382,10 +382,14 @@ diff -ruN a/src/native/mod.rs b/src/native/mod.rs
 +pub mod openh264;
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked.
 +pub mod vaapi;
++// Semaphore patch: the NVENC H.264 encoder, probed only when asked.
++pub mod nvenc;
++// Semaphore patch: the decoder probe, for the NVDEC test.
++pub mod video_decoder_probe;
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -35,6 +41,7 @@
+@@ -35,6 +45,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod session_description;
@@ -393,9 +397,57 @@ diff -ruN a/src/native/mod.rs b/src/native/mod.rs
  pub mod video_frame;
  pub mod video_source;
  pub mod video_stream;
-diff -ruN a/src/native/openh264.rs b/src/native/openh264.rs
---- a/src/native/openh264.rs
-+++ b/src/native/openh264.rs
+diff -r la/src/native/nvenc.rs lb/src/native/nvenc.rs
+--- la/src/native/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/nvenc.rs	2026-12-07 14:19:04.879250799 -0800
+@@ -0,0 +1,44 @@
++//! Semaphore patch: the NVENC H.264 encoder, probed only when asked.
++//!
++//! The encoder factory lists no NVENC format until [`probe`] has found a GPU that
++//! encodes H.264, so a peer connection made before that offers nothing from
++//! NVENC, and building the factory starts no CUDA context. Call [`probe`] (it
++//! blocks) when the first share that could use it starts. The probe releases
++//! its temporary context; the encoders release the shared one when the last of
++//! them is destroyed.
++
++use webrtc_sys::nvenc::ffi as sys_nvenc;
++
++pub use sys_nvenc::{NvencGuess as Guess, NvencProbe as Probe};
++
++/// Whether this build has the NVENC encoder at all.
++pub fn compiled_in() -> bool {
++    sys_nvenc::nvenc_compiled_in()
++}
++
++/// Probes once per process (blocking: it initialises CUDA and opens an encode
++/// session) and returns what it found; later calls return the same.
++pub fn probe() -> Probe {
++    sys_nvenc::nvenc_probe()
++}
++
++/// What [`probe`] found, without probing: `probed` is false before it ran.
++pub fn state() -> Probe {
++    sys_nvenc::nvenc_probe_state()
++}
++
++/// Whether [`probe`] is likely to find an encoder, from files alone:
++/// `/proc/driver/nvidia/version` exists and `libcuda.so.1` and
++/// `libnvidia-encode.so.1` are on the loader path. Loads nothing; computed
++/// once. Before the probe has run, the encoder factory lists NVENC H.264 when
++/// this says so: a peer connection offers only what was listed when it was
++/// made.
++pub fn likely() -> Guess {
++    sys_nvenc::nvenc_likely()
++}
++
++/// [`likely`] against another version file and library folders, not cached.
++/// For tests.
++pub fn likely_in(proc_version: &str, library_dirs: &[String]) -> Guess {
++    sys_nvenc::nvenc_likely_in(proc_version, library_dirs)
++}
+diff -r la/src/native/openh264.rs lb/src/native/openh264.rs
+--- la/src/native/openh264.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/openh264.rs	2026-12-07 14:14:51.919408509 -0800
 @@ -0,0 +1,28 @@
 +//! Semaphore patch: Cisco's OpenH264 binary, loaded at runtime.
 +//!
@@ -425,9 +477,9 @@ diff -ruN a/src/native/openh264.rs b/src/native/openh264.rs
 +    let version = sys_oh::openh264_version();
 +    (!version.is_empty()).then_some(version)
 +}
-diff -ruN a/src/native/vaapi.rs b/src/native/vaapi.rs
---- a/src/native/vaapi.rs
-+++ b/src/native/vaapi.rs
+diff -r la/src/native/vaapi.rs lb/src/native/vaapi.rs
+--- la/src/native/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/vaapi.rs	2026-12-07 14:14:51.919408509 -0800
 @@ -0,0 +1,45 @@
 +//! Semaphore patch: the VA-API H.264 encoder (x86 Linux), probed only when
 +//! asked.
@@ -474,9 +526,43 @@ diff -ruN a/src/native/vaapi.rs b/src/native/vaapi.rs
 +pub fn likely_in(sys_class_drm: &str, driver_dirs: &[String], driver_name: &str) -> Guess {
 +    sys_va::vaapi_likely_in(sys_class_drm, driver_dirs, driver_name)
 +}
-diff -ruN a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
---- a/src/native/video_encoder_probe.rs
-+++ b/src/native/video_encoder_probe.rs
+diff -r la/src/native/video_decoder_probe.rs lb/src/native/video_decoder_probe.rs
+--- la/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/video_decoder_probe.rs	2026-12-07 14:42:55.201707369 -0800
+@@ -0,0 +1,30 @@
++//! Semaphore patch: decodes frames through the decoder factory the peer
++//! connections use (NVDEC and its software fallback), and returns every
++//! decoded frame, for tests and diagnostics.
++
++use webrtc_sys::video_decoder_probe::ffi as sys_probe;
++
++pub use sys_probe::{DecoderProbeFrame, DecoderProbeOutputFrame, DecoderProbeResult};
++
++#[derive(Debug, Clone)]
++pub struct DecoderProbe {
++    /// "H264".
++    pub codec: String,
++    /// The stream's size, as the encoder settings declare it.
++    pub width: u32,
++    pub height: u32,
++    /// In decode order; an IDR with SPS and PPS starts the stream.
++    pub frames: Vec<DecoderProbeFrame>,
++}
++
++/// Runs the probe. Fails if no decoder for the codec exists on this host, it
++/// cannot be configured, or a frame fails to decode.
++pub fn decode(probe: &DecoderProbe) -> Result<DecoderProbeResult, String> {
++    let config = sys_probe::DecoderProbeConfig {
++        codec: probe.codec.clone(),
++        width: probe.width,
++        height: probe.height,
++        frames: probe.frames.clone(),
++    };
++    sys_probe::decode_probe(&config).map_err(|e| e.what().to_owned())
++}
+diff -r la/src/native/video_encoder_probe.rs lb/src/native/video_encoder_probe.rs
+--- la/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/video_encoder_probe.rs	2026-12-07 14:14:51.919408509 -0800
 @@ -0,0 +1,64 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback

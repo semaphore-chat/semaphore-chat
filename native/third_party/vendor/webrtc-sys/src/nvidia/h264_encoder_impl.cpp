@@ -104,6 +104,12 @@ NvidiaH264EncoderImpl::NvidiaH264EncoderImpl(
     nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
   }
 
+  // Semaphore patch: the factory only offers H.264 Constrained Baseline (42e01f), the profile
+  // every other encoder here sends. Upstream left this GUID zeroed, so NVENC autoselected
+  // (High), and the stream did not match the SDP. Baseline is CAVLC, and the config below has
+  // no B frames and no periodic IDRs.
+  nv_profile_guid_ = NV_ENC_H264_PROFILE_BASELINE_GUID;
+
   RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
 }
 

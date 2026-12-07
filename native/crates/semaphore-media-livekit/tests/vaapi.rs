@@ -140,7 +140,7 @@ fn the_guess_needs_an_intel_or_amd_node_with_its_va_driver() {
 #[test]
 fn the_probe_never_initialises_an_nvidia_render_node() {
     if !vaapi::compiled_in() {
-        assert!(!openh264::hardware_probe_pending());
+        // NVENC may still be pending; neither probe has anything to say about VA-API here.
         return;
     }
     let guess = vaapi::likely();
@@ -156,15 +156,16 @@ fn the_probe_never_initialises_an_nvidia_render_node() {
     for line in probe.report.lines().filter(|line| line.contains("nvidia")) {
         assert!(line.contains("skipped before vaInitialize"), "{line}");
     }
+    // The probe loads no VA driver for the NVIDIA node. (`libcuda` is not asserted: the NVENC
+    // probe that shares this hook maps it, without a context, on an NVIDIA machine.)
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
-    for library in ["libcuda", "nvidia_drv_video", "libnvidia-"] {
-        assert!(!maps.contains(library), "{library} was loaded");
-    }
+    assert!(
+        !maps.contains("nvidia_drv_video"),
+        "NVIDIA's VA driver was loaded"
+    );
     assert_eq!(openh264::needed(), openh264::own_encoder().is_none());
     if probe.available {
         assert_eq!(openh264::own_encoder().as_deref(), Some("VA-API"));
-    } else {
-        assert_eq!(openh264::own_encoder(), None);
     }
 }
 

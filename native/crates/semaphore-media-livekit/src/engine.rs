@@ -2931,9 +2931,9 @@ impl Inner {
             return Err("this call doesn't let you share your screen".into());
         }
         let source = self.video_sources.screen(&request)?;
-        // The hardware encoders probed only when needed (VA-API) are probed now, the first time
-        // a share starts, never when a call starts: probing opens GPU devices and loads drivers.
-        // Blocking, so off the async threads.
+        // The hardware encoders probed only when needed (VA-API, NVENC) are probed now, the
+        // first time a share starts, never when a call starts: probing opens GPU devices and
+        // loads drivers. Blocking, so off the async threads.
         if crate::openh264::hardware_probe_pending() {
             let _ = tokio::task::spawn_blocking(crate::openh264::probe_hardware).await;
         }

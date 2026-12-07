@@ -8,14 +8,13 @@
 #include "api/environment/environment.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_decoder_factory.h"
-#include "cuda_context.h"
 
 namespace webrtc {
 
 class NvidiaVideoDecoderFactory : public VideoDecoderFactory {
  public:
   NvidiaVideoDecoderFactory();
-  ~NvidiaVideoDecoderFactory() override;
+  ~NvidiaVideoDecoderFactory() override = default;
 
   static bool IsSupported();
 
@@ -26,7 +25,6 @@ class NvidiaVideoDecoderFactory : public VideoDecoderFactory {
 
  private:
   std::vector<SdpVideoFormat> supported_formats_;
-  livekit_ffi::CudaContext* cu_context_;
 };
 
 }  // namespace webrtc

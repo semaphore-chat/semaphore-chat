@@ -3,11 +3,11 @@
 #include <modules/video_coding/codecs/h264/include/h264.h>
 
 #include <cstdlib>
-#include <dlfcn.h>
 #include <memory>
 #include <mutex>
 
 #include "cuda_context.h"
+#include "nvenc_probe.h"
 #include "h264_decoder_impl.h"
 #include "h265_decoder_impl.h"
 #include "rtc_base/logging.h"
@@ -15,6 +15,54 @@
 namespace webrtc {
 
 namespace {
+
+// Semaphore patch: the NVDEC decoder holds the CUDA context's reference. The factory does not:
+// it lives for the peer connection factory's life (a call, at least), while the context has to
+// go when the decoders do. Each decoder takes its own reference, and CudaContext destroys the
+// context when the last encoder or decoder is destroyed. Release() does not drop it: WebRTC may
+// configure and decode the same decoder again.
+class CudaReferencedDecoder : public VideoDecoder {
+ public:
+  CudaReferencedDecoder(livekit_ffi::CudaContext* context,
+                        std::unique_ptr<VideoDecoder> decoder)
+      : context_(context), decoder_(std::move(decoder)) {}
+
+  ~CudaReferencedDecoder() override {
+    decoder_.reset();
+    context_->Shutdown();
+  }
+
+  bool Configure(const Settings& settings) override {
+    return decoder_->Configure(settings);
+  }
+
+  int32_t Decode(const EncodedImage& input_image,
+                 int64_t render_time_ms) override {
+    return decoder_->Decode(input_image, /*missing_frames=*/false,
+                            render_time_ms);
+  }
+
+  int32_t Decode(const EncodedImage& input_image,
+                 bool missing_frames,
+                 int64_t render_time_ms) override {
+    return decoder_->Decode(input_image, missing_frames, render_time_ms);
+  }
+
+  int32_t RegisterDecodeCompleteCallback(
+      DecodedImageCallback* callback) override {
+    return decoder_->RegisterDecodeCompleteCallback(callback);
+  }
+
+  int32_t Release() override { return decoder_->Release(); }
+
+  DecoderInfo GetDecoderInfo() const override {
+    return decoder_->GetDecoderInfo();
+  }
+
+ private:
+  livekit_ffi::CudaContext* context_;
+  std::unique_ptr<VideoDecoder> decoder_;
+};
 
 constexpr char kDisableNvdecEnvVar[] = "LK_DISABLE_NVDEC";
 
@@ -34,68 +82,27 @@ void LogNvdecDisabledByEnv() {
 
 constexpr char kSdpKeyNameCodecImpl[] = "implementation_name";
 constexpr char kCodecName[] = "NvCodec";
-constexpr char kNvdecRuntimeLibrary[] = "libnvcuvid.so.1";
 
-namespace {
-
-bool IsNvdecRuntimeAvailable() {
-  void* hModule = dlopen(kNvdecRuntimeLibrary, RTLD_LAZY | RTLD_LOCAL);
-  if (!hModule) {
-    RTC_LOG(LS_WARNING) << "NVDEC runtime library (" << kNvdecRuntimeLibrary
-                        << ") not found, hardware decoding unavailable.";
-    return false;
-  }
-
-  dlclose(hModule);
-  return true;
-}
-
-}  // namespace
-
-static int GetCudaDeviceCapabilityMajorVersion(CUcontext context) {
-  cuCtxSetCurrent(context);
-
-  CUdevice device;
-  cuCtxGetDevice(&device);
-
-  int major;
-  cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,
-                       device);
-
-  return major;
-}
-
-std::vector<SdpVideoFormat> SupportedNvDecoderCodecs(CUcontext context) {
-  std::vector<SdpVideoFormat> supportedFormats;
-
-  // HardwareGeneration Kepler is 3.x
-  // https://docs.nvidia.com/deploy/cuda-compatibility/index.html#faq
-  // Kepler support h264 profile Main, Highprofile up to Level4.1
-  // https://docs.nvidia.com/video-technologies/video-codec-sdk/nvdec-video-decoder-api-prog-guide/index.html#video-decoder-capabilities__table_o3x_fms_3lb
-  if (GetCudaDeviceCapabilityMajorVersion(context) <= 3) {
-    supportedFormats = {
-        CreateH264Format(webrtc::H264Profile::kProfileHigh,
-                         webrtc::H264Level::kLevel4_1, "1"),
-        CreateH264Format(webrtc::H264Profile::kProfileMain,
-                         webrtc::H264Level::kLevel4_1, "1"),
-    };
-  } else {
-    supportedFormats = {
-        // Constrained Baseline Profile does not support NvDecoder, but WebRTC
-        // uses this profile by default,
-        // so it must be returned in this method.
-        CreateH264Format(webrtc::H264Profile::kProfileConstrainedBaseline,
-                         webrtc::H264Level::kLevel5_1, "1"),
-        CreateH264Format(webrtc::H264Profile::kProfileBaseline,
-                         webrtc::H264Level::kLevel5_1, "1"),
-        CreateH264Format(webrtc::H264Profile::kProfileHigh,
-                         webrtc::H264Level::kLevel5_1, "1"),
-        CreateH264Format(webrtc::H264Profile::kProfileMain,
-                         webrtc::H264Level::kLevel5_1, "1"),
-        SdpVideoFormat("H265"),
-        SdpVideoFormat("HEVC"),
-    };
-  }
+// Semaphore patch: no CUDA here. Finding the GPU's compute capability needs a CUDA context,
+// and building this factory happens when a call starts; #1106 is what that cost. NVDEC's
+// formats are listed from files alone (IsSupported), which is every GPU since Maxwell. A
+// Kepler GPU is advertised formats it then fails to decode, and WebRTC falls back.
+std::vector<SdpVideoFormat> SupportedNvDecoderCodecs() {
+  std::vector<SdpVideoFormat> supportedFormats = {
+      // Constrained Baseline Profile does not support NvDecoder, but WebRTC
+      // uses this profile by default,
+      // so it must be returned in this method.
+      CreateH264Format(webrtc::H264Profile::kProfileConstrainedBaseline,
+                       webrtc::H264Level::kLevel5_1, "1"),
+      CreateH264Format(webrtc::H264Profile::kProfileBaseline,
+                       webrtc::H264Level::kLevel5_1, "1"),
+      CreateH264Format(webrtc::H264Profile::kProfileHigh,
+                       webrtc::H264Level::kLevel5_1, "1"),
+      CreateH264Format(webrtc::H264Profile::kProfileMain,
+                       webrtc::H264Level::kLevel5_1, "1"),
+      SdpVideoFormat("H265"),
+      SdpVideoFormat("HEVC"),
+  };
 
   for (auto& format : supportedFormats) {
     format.parameters.emplace(kSdpKeyNameCodecImpl, kCodecName);
@@ -104,39 +111,23 @@ std::vector<SdpVideoFormat> SupportedNvDecoderCodecs(CUcontext context) {
   return supportedFormats;
 }
 
-NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory()
-    : cu_context_(nullptr) {
+NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory() {
   if (IsNvdecDisabledByEnv()) {
     LogNvdecDisabledByEnv();
     return;
   }
 
-  if (!IsNvdecRuntimeAvailable()) {
+  // Semaphore patch: list formats from files, and make no CUDA context until a decoder is
+  // actually created (Create does that).
+  if (!livekit_ffi::NvdecLikely()) {
     RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory created without NVDEC "
-                        "support because the runtime library is unavailable.";
+                        "support because the driver's libraries are unavailable.";
     return;
   }
 
-  cu_context_ = livekit_ffi::CudaContext::GetInstance();
-  if (cu_context_->Initialize()) {
-    supported_formats_ = SupportedNvDecoderCodecs(cu_context_->GetContext());
-  } else {
-    RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
-    cu_context_ = nullptr;
-  }
+  supported_formats_ = SupportedNvDecoderCodecs();
   RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory created with "
                    << supported_formats_.size() << " supported formats.";
-}
-
-NvidiaVideoDecoderFactory::~NvidiaVideoDecoderFactory() {
-  if (cu_context_) {
-    // This ownership model relies on WebRTC releasing decoders before their
-    // owning factory, so the factory lifetime bounds this context reference.
-    RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory destroyed; releasing CUDA "
-                        "context.";
-    cu_context_->Shutdown();
-    cu_context_ = nullptr;
-  }
 }
 
 bool NvidiaVideoDecoderFactory::IsSupported() {
@@ -145,16 +136,13 @@ bool NvidiaVideoDecoderFactory::IsSupported() {
     return false;
   }
 
-  if (!livekit_ffi::CudaContext::IsAvailable()) {
-    RTC_LOG(LS_WARNING) << "Cuda Context is not available.";
+  // Semaphore patch: files only, no cuInit at call start. Create makes the context.
+  if (!livekit_ffi::NvdecLikely()) {
+    RTC_LOG(LS_WARNING) << "NVDEC's driver libraries are not available.";
     return false;
   }
 
-  if (!IsNvdecRuntimeAvailable()) {
-    return false;
-  }
-
-  std::cout << "Nvidia Decoder is supported." << std::endl;
+  RTC_LOG(LS_INFO) << "Nvidia Decoder is supported.";
   return true;
 }
 
@@ -164,23 +152,25 @@ std::unique_ptr<VideoDecoder> NvidiaVideoDecoderFactory::Create(
   // Check if the requested format is supported.
   for (const auto& supported_format : supported_formats_) {
     if (format.IsSameCodec(supported_format)) {
-      // If the format is supported, create and return the decoder.
-      if (!cu_context_) {
-        auto* ctx = livekit_ffi::CudaContext::GetInstance();
-        if (!ctx->Initialize()) {
-          RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
-          return nullptr;
-        }
-        cu_context_ = ctx;
+      // Semaphore patch: the decoder takes the reference, the factory holds none. A context
+      // that cannot start means no decoder: the caller falls back to software for H264.
+      auto* ctx = livekit_ffi::CudaContext::GetInstance();
+      if (!ctx->Initialize()) {
+        RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
+        return nullptr;
       }
       if (format.name == "H264") {
         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H264";
-        return std::make_unique<NvidiaH264DecoderImpl>(cu_context_->GetContext());
+        return std::make_unique<CudaReferencedDecoder>(
+            ctx, std::make_unique<NvidiaH264DecoderImpl>(ctx->GetContext()));
       }
       if (format.name == "H265" || format.name == "HEVC") {
         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H265/HEVC";
-        return std::make_unique<NvidiaH265DecoderImpl>(cu_context_->GetContext());
+        return std::make_unique<CudaReferencedDecoder>(
+            ctx, std::make_unique<NvidiaH265DecoderImpl>(ctx->GetContext()));
       }
+      ctx->Shutdown();
+      return nullptr;
     }
   }
   return nullptr;

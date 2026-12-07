@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-07
+
+### Added
+
+- **On Linux, the native desktop app encodes screen shares with an NVIDIA GPU's hardware encoder (NVENC)** where the driver has one, so those computers no longer need to download Cisco's OpenH264 and high-resolution shares stay smooth instead of dropping frames in software. Nothing touches the GPU until a share starts, and the CUDA context is released when the last share encoder is; machines without NVIDIA use VA-API or OpenH264 exactly as before.
+
+### Fixed
+
+- **On Linux, the native desktop app decodes H.264 on an NVIDIA GPU (NVDEC) and falls back to software decoding if the GPU fails**, instead of showing a black screen; the GPU is released when the last decoder goes.
+
 ## [0.13.1] - 2026-12-07
 
 ### Fixed

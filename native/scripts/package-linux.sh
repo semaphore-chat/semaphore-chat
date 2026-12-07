@@ -96,9 +96,11 @@ in_image() {
   bin="$target_dir/dist/$BIN_NAME"
   [ -x "$bin" ] || die "no binary at $bin"
   file "$bin"
-  # The VA-API H.264 encoder is built in, and libva is only ever dlopened, when a screen share's
-  # probe runs (third_party/PATCHES.md): a package must never link it.
+  # The VA-API and NVENC H.264 encoders are built in, and libva, libcuda and libnvidia-encode are
+  # only ever dlopened, when a screen share's probe runs (third_party/PATCHES.md): a package must
+  # never link them.
   "$NATIVE_DIR/scripts/check-vaapi-lazy.sh" "$bin" || die "$bin: see check-vaapi-lazy above"
+  "$NATIVE_DIR/scripts/check-nvenc-lazy.sh" "$bin" || die "$bin: see check-nvenc-lazy above"
 
   WORK_DIR="$(mktemp -d)"
   trap 'rm -rf "$WORK_DIR"' EXIT
