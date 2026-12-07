@@ -5,6 +5,8 @@
 #include <modules/video_coding/include/video_error_codes.h>
 #include <third_party/libyuv/include/libyuv/convert.h>
 
+#include <exception>
+
 #include "NvDecoder/NvDecoder.h"
 #include "Utils/NvCodecUtils.h"
 #include "rtc_base/checks.h"
@@ -70,9 +72,16 @@ bool NvidiaH264DecoderImpl::Configure(const Settings& settings) {
   int maxHeight = 4096;
 
   // bUseDeviceFrame: allocate in memory or cuda device memory
-  decoder_ = std::make_unique<NvDecoder>(
-      cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
-      false, maxWidth, maxHeight);
+  // Semaphore patch: NvCodec reports a decoder that cannot start by throwing; Configure answers
+  // false, which makes the software fallback wrapper decode in software.
+  try {
+    decoder_ = std::make_unique<NvDecoder>(
+        cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
+        false, maxWidth, maxHeight);
+  } catch (const std::exception& error) {
+    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
+    return false;
+  }
   return true;
 }
 
@@ -93,12 +102,12 @@ int32_t NvidiaH264DecoderImpl::Decode(const EncodedImage& input_image,
   CUcontext current;
   if (!ck(cuCtxGetCurrent(&current))) {
     RTC_LOG(LS_ERROR) << "decode failed on cuCtxGetCurrent is failed";
-    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
   }
   if (current != cu_context_) {
     RTC_LOG(LS_ERROR)
         << "decode failed on not match current context and hold context";
-    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
   }
   if (decoded_complete_callback_ == nullptr) {
     RTC_LOG(LS_ERROR) << "decode failed on not set m_decodedCompleteCallback";
@@ -107,6 +116,10 @@ int32_t NvidiaH264DecoderImpl::Decode(const EncodedImage& input_image,
   if (!input_image.data() || !input_image.size()) {
     RTC_LOG(LS_ERROR) << "decode failed on input image is null";
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+  }
+  if (!decoder_) {
+    RTC_LOG(LS_ERROR) << "decode failed on Decode before Configure";
+    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
 
   h264_bitstream_parser_.ParseBitstream(input_image);
@@ -122,11 +135,18 @@ int32_t NvidiaH264DecoderImpl::Decode(const EncodedImage& input_image,
   }
 
   int nFrameReturnd = 0;
-  do {
-    nFrameReturnd = decoder_->Decode(
-        input_image.data(), static_cast<int>(input_image.size()),
-        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
-  } while (nFrameReturnd == 0);
+  // Semaphore patch: NvCodec reports a failed decode by throwing. The software fallback wrapper
+  // turns this into the rest of the stream decoding in software.
+  try {
+    do {
+      nFrameReturnd = decoder_->Decode(
+          input_image.data(), static_cast<int>(input_image.size()),
+          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
+    } while (nFrameReturnd == 0);
+  } catch (const std::exception& error) {
+    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+  }
 
   is_configured_decoder_ = true;
 
@@ -136,7 +156,7 @@ int32_t NvidiaH264DecoderImpl::Decode(const EncodedImage& input_image,
   if (decoder_->GetOutputFormat() != cudaVideoSurfaceFormat_NV12) {
     RTC_LOG(LS_ERROR) << "not supported this format: "
                       << decoder_->GetOutputFormat();
-    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
   }
 
   // Pass on color space from input frame if explicitly specified.

@@ -37,7 +37,7 @@ diff -r la/src/desktop_capturer.rs lb/src/desktop_capturer.rs
      /// Returns a list of screens or windows that can be captured, depending
 diff -r la/src/lib.rs lb/src/lib.rs
 --- la/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/lib.rs	2026-12-07 14:19:04.880682567 -0800
++++ lb/src/lib.rs	2026-12-07 14:42:56.849420620 -0800
 @@ -74,6 +74,14 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
@@ -45,7 +45,7 @@ diff -r la/src/lib.rs lb/src/lib.rs
 +
 +    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
 +    /// (Semaphore patch.)
-+    pub use crate::imp::{openh264, vaapi, nvenc, video_encoder_probe};
++    pub use crate::imp::{openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe};
 +
 +    /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
 +    #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -364,7 +364,7 @@ diff -r la/src/native/desktop_capturer.rs lb/src/native/desktop_capturer.rs
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
 diff -r la/src/native/mod.rs lb/src/native/mod.rs
 --- la/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/native/mod.rs	2026-12-07 14:19:04.879298259 -0800
++++ lb/src/native/mod.rs	2026-12-07 14:42:56.848028125 -0800
 @@ -20,6 +20,8 @@
  pub mod audio_source;
  pub mod audio_stream;
@@ -374,7 +374,7 @@ diff -r la/src/native/mod.rs lb/src/native/mod.rs
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
  pub mod desktop_capturer;
-@@ -27,6 +29,12 @@
+@@ -27,6 +29,14 @@
  pub mod ice_candidate;
  pub mod media_stream;
  pub mod media_stream_track;
@@ -384,10 +384,12 @@ diff -r la/src/native/mod.rs lb/src/native/mod.rs
 +pub mod vaapi;
 +// Semaphore patch: the NVENC H.264 encoder, probed only when asked.
 +pub mod nvenc;
++// Semaphore patch: the decoder probe, for the NVDEC test.
++pub mod video_decoder_probe;
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -35,6 +43,7 @@
+@@ -35,6 +45,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod session_description;
@@ -523,6 +525,40 @@ diff -r la/src/native/vaapi.rs lb/src/native/vaapi.rs
 +/// `LIBVA_DRIVER_NAME` (`""` when unset), not cached. For tests.
 +pub fn likely_in(sys_class_drm: &str, driver_dirs: &[String], driver_name: &str) -> Guess {
 +    sys_va::vaapi_likely_in(sys_class_drm, driver_dirs, driver_name)
++}
+diff -r la/src/native/video_decoder_probe.rs lb/src/native/video_decoder_probe.rs
+--- la/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ lb/src/native/video_decoder_probe.rs	2026-12-07 14:42:55.201707369 -0800
+@@ -0,0 +1,30 @@
++//! Semaphore patch: decodes frames through the decoder factory the peer
++//! connections use (NVDEC and its software fallback), and returns every
++//! decoded frame, for tests and diagnostics.
++
++use webrtc_sys::video_decoder_probe::ffi as sys_probe;
++
++pub use sys_probe::{DecoderProbeFrame, DecoderProbeOutputFrame, DecoderProbeResult};
++
++#[derive(Debug, Clone)]
++pub struct DecoderProbe {
++    /// "H264".
++    pub codec: String,
++    /// The stream's size, as the encoder settings declare it.
++    pub width: u32,
++    pub height: u32,
++    /// In decode order; an IDR with SPS and PPS starts the stream.
++    pub frames: Vec<DecoderProbeFrame>,
++}
++
++/// Runs the probe. Fails if no decoder for the codec exists on this host, it
++/// cannot be configured, or a frame fails to decode.
++pub fn decode(probe: &DecoderProbe) -> Result<DecoderProbeResult, String> {
++    let config = sys_probe::DecoderProbeConfig {
++        codec: probe.codec.clone(),
++        width: probe.width,
++        height: probe.height,
++        frames: probe.frames.clone(),
++    };
++    sys_probe::decode_probe(&config).map_err(|e| e.what().to_owned())
 +}
 diff -r la/src/native/video_encoder_probe.rs lb/src/native/video_encoder_probe.rs
 --- la/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800

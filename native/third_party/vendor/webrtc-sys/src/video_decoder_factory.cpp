@@ -17,9 +17,11 @@
 #include "livekit/video_decoder_factory.h"
 
 #include <modules/video_coding/codecs/av1/av1_svc_config.h>
+#include "absl/strings/match.h"
 #include "api/environment/environment.h"
 #include "api/video_codecs/av1_profile.h"
 #include "api/video_codecs/sdp_video_format.h"
+#include "api/video_codecs/video_decoder_software_fallback_wrapper.h"
 #include "livekit/objc_video_factory.h"
 #include "media/base/media_constants.h"
 #include "modules/video_coding/codecs/h264/include/h264.h"
@@ -67,6 +69,36 @@ bool IsInternalH264DecoderAvailable() {
   }
   return true;
 }
+
+// Semaphore patch: NVDEC's H264 decoder is hardware. WebRTC gives a factory-made decoder no
+// software fallback of its own (VideoReceiveStream2 substitutes a NullVideoDecoder when Create
+// fails, and never retries), so the wrapper goes here, where the software H264 decoder is known
+// to work. Configure goes to NVDEC and, if it fails, to the software decoder; a Decode that
+// reports WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE switches the rest of the stream.
+std::unique_ptr<webrtc::VideoDecoder> WithSoftwareFallback(
+    const webrtc::Environment& env,
+    const webrtc::SdpVideoFormat& format,
+    bool internal_h264_decoder_works,
+    bool is_nvidia,
+    std::unique_ptr<webrtc::VideoDecoder> decoder) {
+  if (!is_nvidia || !absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName) ||
+      !internal_h264_decoder_works) {
+    return decoder;
+  }
+  if (!decoder) {
+    // No CUDA context, or NVDEC refuses the stream: decode in software.
+    RTC_LOG(LS_WARNING) << "NVDEC created no H264 decoder; decoding in "
+                           "software instead.";
+    return webrtc::H264Decoder::Create();
+  }
+  std::unique_ptr<webrtc::VideoDecoder> software =
+      webrtc::H264Decoder::Create();
+  if (!software) {
+    return decoder;
+  }
+  return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
+      env, std::move(software), std::move(decoder));
+}
 }  // namespace
 
 VideoDecoderFactory::VideoDecoderFactory()
@@ -81,7 +113,9 @@ VideoDecoderFactory::VideoDecoderFactory()
 
 #if defined(USE_NVIDIA_VIDEO_CODEC)
   if (webrtc::NvidiaVideoDecoderFactory::IsSupported()) {
-    factories_.push_back(std::make_unique<webrtc::NvidiaVideoDecoderFactory>());
+    auto factory = std::make_unique<webrtc::NvidiaVideoDecoderFactory>();
+    nvidia_factory_ = factory.get();
+    factories_.push_back(std::move(factory));
   }
 #endif
 
@@ -136,10 +170,20 @@ VideoDecoderFactory::CodecSupport VideoDecoderFactory::QueryCodecSupport(
 
 std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
     const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
+  auto create = [&](const std::unique_ptr<webrtc::VideoDecoderFactory>& factory,
+                    const webrtc::SdpVideoFormat& requested) {
+    bool is_nvidia = false;
+#if defined(USE_NVIDIA_VIDEO_CODEC)
+    is_nvidia = factory.get() == nvidia_factory_;
+#endif
+    return WithSoftwareFallback(env, requested, internal_h264_decoder_works_,
+                                is_nvidia, factory->Create(env, requested));
+  };
+
   for (const auto& factory : factories_) {
     for (const auto& supported_format : factory->GetSupportedFormats()) {
       if (supported_format.IsSameCodec(format))
-        return factory->Create(env, format);
+        return create(factory, format);
     }
   }
 
@@ -159,7 +203,7 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
         else
           adjusted.parameters.erase("packetization-mode");
         if (sf.IsSameCodec(adjusted))
-          return factory->Create(env, adjusted);
+          return create(factory, adjusted);
       }
     }
   }

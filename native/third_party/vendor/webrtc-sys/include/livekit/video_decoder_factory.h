@@ -20,6 +20,12 @@
 #include "api/video_codecs/video_decoder_factory.h"
 #include "absl/strings/match.h"
 
+#if defined(USE_NVIDIA_VIDEO_CODEC)
+namespace webrtc {
+class NvidiaVideoDecoderFactory;
+}
+#endif
+
 namespace livekit_ffi {
 class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
  public:
@@ -36,5 +42,9 @@ class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
  private:
   std::vector<std::unique_ptr<webrtc::VideoDecoderFactory>> factories_;
   const bool internal_h264_decoder_works_;
+#if defined(USE_NVIDIA_VIDEO_CODEC)
+  // Not owned; the entry in factories_.
+  webrtc::NvidiaVideoDecoderFactory* nvidia_factory_ = nullptr;
+#endif
 };
 }  // namespace livekit_ffi

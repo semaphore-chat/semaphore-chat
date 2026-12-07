@@ -1,13 +1,14 @@
 diff -r a/build.rs b/build.rs
 --- a/build.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/build.rs	2026-12-07 14:18:40.376296166 -0800
-@@ -56,11 +56,23 @@
++++ b/build.rs	2026-12-07 14:42:48.974971198 -0800
+@@ -56,11 +56,24 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
          "src/packet_trailer.rs",
 +        // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
 +        "src/openh264.rs",
 +        "src/video_encoder_probe.rs",
++        "src/video_decoder_probe.rs",
 +        // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
 +        "src/vaapi.rs",
 +        // Semaphore patch: the NVENC encoder, probed only when asked (src/nvenc).
@@ -25,7 +26,7 @@ diff -r a/build.rs b/build.rs
  
      let mut builder = cxx_build::bridges(rust_files);
  
-@@ -99,11 +111,21 @@
+@@ -99,11 +112,22 @@
          "src/av1_bitstream.cpp",
          "src/packet_trailer.cpp",
          "src/packet_trailer_av1.cpp",
@@ -34,6 +35,7 @@ diff -r a/build.rs b/build.rs
 +        "src/openh264/openh264_library.cpp",
 +        "src/openh264/openh264_encoder.cpp",
 +        "src/video_encoder_probe.cpp",
++        "src/video_decoder_probe.cpp",
 +        "src/vaapi.cpp",
 +        "src/nvenc.cpp",
      ]);
@@ -47,7 +49,7 @@ diff -r a/build.rs b/build.rs
  
      let webrtc_dir = webrtc_sys_build::webrtc_dir();
      let webrtc_include = webrtc_dir.join("include");
-@@ -151,6 +173,8 @@
+@@ -151,6 +175,8 @@
              println!("cargo:rustc-link-lib=dylib=dxgi");
              println!("cargo:rustc-link-lib=dylib=dwmapi");
              println!("cargo:rustc-link-lib=dylib=shcore");
@@ -56,7 +58,7 @@ diff -r a/build.rs b/build.rs
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
-@@ -200,28 +224,35 @@
+@@ -200,28 +226,35 @@
              let x86 = target_arch == "x86_64" || target_arch == "i686";
              let arm = target_arch == "aarch64" || target_arch.contains("arm");
  
@@ -111,7 +113,7 @@ diff -r a/build.rs b/build.rs
              if arm {
                  println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                  let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
-@@ -300,6 +331,7 @@
+@@ -300,6 +333,7 @@
                          .file("src/nvidia/h265_decoder_impl.cpp")
                          .file("src/nvidia/nvidia_decoder_factory.cpp")
                          .file("src/nvidia/nvidia_encoder_factory.cpp")
@@ -119,7 +121,7 @@ diff -r a/build.rs b/build.rs
                          .file("src/nvidia/cuda_context.cpp")
                          .flag("-Wno-deprecated-declarations")
                          .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
-@@ -408,6 +440,11 @@
+@@ -408,6 +442,11 @@
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
  
@@ -290,6 +292,50 @@ diff -r a/include/livekit/vaapi.h b/include/livekit/vaapi.h
 +VaapiGuess vaapi_likely_in(rust::Str sys_class_drm,
 +                           rust::Slice<const rust::String> driver_dirs,
 +                           rust::Str driver_name);
++}  // namespace livekit_ffi
+diff -r a/include/livekit/video_decoder_factory.h b/include/livekit/video_decoder_factory.h
+--- a/include/livekit/video_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
++++ b/include/livekit/video_decoder_factory.h	2026-12-07 14:42:47.063419784 -0800
+@@ -20,6 +20,12 @@
+ #include "api/video_codecs/video_decoder_factory.h"
+ #include "absl/strings/match.h"
+ 
++#if defined(USE_NVIDIA_VIDEO_CODEC)
++namespace webrtc {
++class NvidiaVideoDecoderFactory;
++}
++#endif
++
+ namespace livekit_ffi {
+ class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
+  public:
+@@ -36,5 +42,9 @@
+  private:
+   std::vector<std::unique_ptr<webrtc::VideoDecoderFactory>> factories_;
+   const bool internal_h264_decoder_works_;
++#if defined(USE_NVIDIA_VIDEO_CODEC)
++  // Not owned; the entry in factories_.
++  webrtc::NvidiaVideoDecoderFactory* nvidia_factory_ = nullptr;
++#endif
+ };
+ }  // namespace livekit_ffi
+diff -r a/include/livekit/video_decoder_probe.h b/include/livekit/video_decoder_probe.h
+--- a/include/livekit/video_decoder_probe.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/video_decoder_probe.h	2026-12-07 14:42:51.186420136 -0800
+@@ -0,0 +1,14 @@
++// Semaphore patch: decodes frames through the decoder factory the peer
++// connections use (NVDEC and its software fallback), and returns every decoded
++// frame. For tests and diagnostics; see src/video_decoder_probe.rs.
++
++#pragma once
++
++#include "rust/cxx.h"
++
++namespace livekit_ffi {
++struct DecoderProbeConfig;
++struct DecoderProbeResult;
++
++DecoderProbeResult decode_probe(const DecoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -r a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
 --- a/include/livekit/video_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
@@ -625,7 +671,7 @@ diff -r a/src/desktop_capturer.rs b/src/desktop_capturer.rs
          fn width(self: &DesktopFrame) -> i32;
 diff -r a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/lib.rs	2026-12-07 14:18:40.377296166 -0800
++++ b/src/lib.rs	2026-12-07 14:42:48.975421517 -0800
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -647,11 +693,12 @@ diff -r a/src/lib.rs b/src/lib.rs
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -38,6 +45,7 @@
+@@ -38,6 +45,8 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod video_frame;
 +pub mod video_encoder_probe;
++pub mod video_decoder_probe;
  pub mod video_frame_buffer;
  pub mod video_track;
  pub mod webrtc;
@@ -819,6 +866,97 @@ diff -r a/src/nvenc.rs b/src/nvenc.rs
 +        ) -> NvencGuess;
 +    }
 +}
+diff -r a/src/nvidia/h264_decoder_impl.cpp b/src/nvidia/h264_decoder_impl.cpp
+--- a/src/nvidia/h264_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-07 14:42:40.935949197 -0800
+@@ -5,6 +5,8 @@
+ #include <modules/video_coding/include/video_error_codes.h>
+ #include <third_party/libyuv/include/libyuv/convert.h>
+ 
++#include <exception>
++
+ #include "NvDecoder/NvDecoder.h"
+ #include "Utils/NvCodecUtils.h"
+ #include "rtc_base/checks.h"
+@@ -70,9 +72,16 @@
+   int maxHeight = 4096;
+ 
+   // bUseDeviceFrame: allocate in memory or cuda device memory
+-  decoder_ = std::make_unique<NvDecoder>(
+-      cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
+-      false, maxWidth, maxHeight);
++  // Semaphore patch: NvCodec reports a decoder that cannot start by throwing; Configure answers
++  // false, which makes the software fallback wrapper decode in software.
++  try {
++    decoder_ = std::make_unique<NvDecoder>(
++        cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
++        false, maxWidth, maxHeight);
++  } catch (const std::exception& error) {
++    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
++    return false;
++  }
+   return true;
+ }
+ 
+@@ -93,12 +102,12 @@
+   CUcontext current;
+   if (!ck(cuCtxGetCurrent(&current))) {
+     RTC_LOG(LS_ERROR) << "decode failed on cuCtxGetCurrent is failed";
+-    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+   }
+   if (current != cu_context_) {
+     RTC_LOG(LS_ERROR)
+         << "decode failed on not match current context and hold context";
+-    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+   }
+   if (decoded_complete_callback_ == nullptr) {
+     RTC_LOG(LS_ERROR) << "decode failed on not set m_decodedCompleteCallback";
+@@ -108,6 +117,10 @@
+     RTC_LOG(LS_ERROR) << "decode failed on input image is null";
+     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+   }
++  if (!decoder_) {
++    RTC_LOG(LS_ERROR) << "decode failed on Decode before Configure";
++    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++  }
+ 
+   h264_bitstream_parser_.ParseBitstream(input_image);
+   std::optional<int> qp = h264_bitstream_parser_.GetLastSliceQp();
+@@ -122,11 +135,18 @@
+   }
+ 
+   int nFrameReturnd = 0;
+-  do {
+-    nFrameReturnd = decoder_->Decode(
+-        input_image.data(), static_cast<int>(input_image.size()),
+-        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
+-  } while (nFrameReturnd == 0);
++  // Semaphore patch: NvCodec reports a failed decode by throwing. The software fallback wrapper
++  // turns this into the rest of the stream decoding in software.
++  try {
++    do {
++      nFrameReturnd = decoder_->Decode(
++          input_image.data(), static_cast<int>(input_image.size()),
++          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
++    } while (nFrameReturnd == 0);
++  } catch (const std::exception& error) {
++    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
++    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
++  }
+ 
+   is_configured_decoder_ = true;
+ 
+@@ -136,7 +156,7 @@
+   if (decoder_->GetOutputFormat() != cudaVideoSurfaceFormat_NV12) {
+     RTC_LOG(LS_ERROR) << "not supported this format: "
+                       << decoder_->GetOutputFormat();
+-    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
++    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+   }
+ 
+   // Pass on color space from input frame if explicitly specified.
 diff -r a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
 --- a/src/nvidia/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
 +++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 14:19:02.640298068 -0800
@@ -834,6 +972,65 @@ diff -r a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
 +
    RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
  }
+ 
+diff -r a/src/nvidia/h265_decoder_impl.cpp b/src/nvidia/h265_decoder_impl.cpp
+--- a/src/nvidia/h265_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-07 14:42:42.217419370 -0800
+@@ -5,6 +5,8 @@
+ #include <modules/video_coding/include/video_error_codes.h>
+ #include <third_party/libyuv/include/libyuv/convert.h>
+ 
++#include <exception>
++
+ #include "NvDecoder/NvDecoder.h"
+ #include "Utils/NvCodecUtils.h"
+ #include "rtc_base/checks.h"
+@@ -63,9 +65,14 @@
+   int maxWidth = 4096;
+   int maxHeight = 4096;
+ 
+-  decoder_ = std::make_unique<NvDecoder>(
+-      cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
+-      false, maxWidth, maxHeight);
++  try {
++    decoder_ = std::make_unique<NvDecoder>(
++        cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
++        false, maxWidth, maxHeight);
++  } catch (const std::exception& error) {
++    RTC_LOG(LS_ERROR) << "initialization failed on NvDecoder: " << error.what();
++    return false;
++  }
+   return true;
+ }
+ 
+@@ -101,13 +108,23 @@
+     RTC_LOG(LS_ERROR) << "decode failed: input image is null";
+     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+   }
++  if (!decoder_) {
++    RTC_LOG(LS_ERROR) << "decode failed: Decode before Configure";
++    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++  }
+ 
+   int nFrameReturned = 0;
+-  do {
+-    nFrameReturned = decoder_->Decode(
+-        input_image.data(), static_cast<int>(input_image.size()),
+-        CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
+-  } while (nFrameReturned == 0);
++  try {
++    do {
++      nFrameReturned = decoder_->Decode(
++          input_image.data(), static_cast<int>(input_image.size()),
++          CUVID_PKT_TIMESTAMP, input_image.RtpTimestamp());
++    } while (nFrameReturned == 0);
++  } catch (const std::exception& error) {
++    RTC_LOG(LS_ERROR) << "decode failed on NvDecoder: " << error.what();
++    // No software H265 decoder exists to fall back to.
++    return WEBRTC_VIDEO_CODEC_ERROR;
++  }
+ 
+   is_configured_decoder_ = true;
  
 diff -r a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nvenc_probe.cpp
 --- a/src/nvidia/nvenc_probe.cpp	1969-12-31 16:00:00.000000000 -0800
@@ -1278,7 +1475,7 @@ diff -r a/src/nvidia/nvenc_probe.h b/src/nvidia/nvenc_probe.h
 +#endif  // WEBRTC_NVIDIA_NVENC_PROBE_H_
 diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_factory.cpp
 --- a/src/nvidia/nvidia_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 14:18:59.877840206 -0800
++++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 14:43:20.846422671 -0800
 @@ -3,11 +3,11 @@
  #include <modules/video_coding/codecs/h264/include/h264.h>
  
@@ -1292,7 +1489,62 @@ diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_fact
  #include "h264_decoder_impl.h"
  #include "h265_decoder_impl.h"
  #include "rtc_base/logging.h"
-@@ -34,69 +34,28 @@
+@@ -16,6 +16,54 @@
+ 
+ namespace {
+ 
++// Semaphore patch: the NVDEC decoder holds the CUDA context's reference. The factory does not:
++// it lives for the peer connection factory's life (a call, at least), while the context has to
++// go when the decoders do. Each decoder takes its own reference, and CudaContext destroys the
++// context when the last encoder or decoder is destroyed. Release() does not drop it: WebRTC may
++// configure and decode the same decoder again.
++class CudaReferencedDecoder : public VideoDecoder {
++ public:
++  CudaReferencedDecoder(livekit_ffi::CudaContext* context,
++                        std::unique_ptr<VideoDecoder> decoder)
++      : context_(context), decoder_(std::move(decoder)) {}
++
++  ~CudaReferencedDecoder() override {
++    decoder_.reset();
++    context_->Shutdown();
++  }
++
++  bool Configure(const Settings& settings) override {
++    return decoder_->Configure(settings);
++  }
++
++  int32_t Decode(const EncodedImage& input_image,
++                 int64_t render_time_ms) override {
++    return decoder_->Decode(input_image, /*missing_frames=*/false,
++                            render_time_ms);
++  }
++
++  int32_t Decode(const EncodedImage& input_image,
++                 bool missing_frames,
++                 int64_t render_time_ms) override {
++    return decoder_->Decode(input_image, missing_frames, render_time_ms);
++  }
++
++  int32_t RegisterDecodeCompleteCallback(
++      DecodedImageCallback* callback) override {
++    return decoder_->RegisterDecodeCompleteCallback(callback);
++  }
++
++  int32_t Release() override { return decoder_->Release(); }
++
++  DecoderInfo GetDecoderInfo() const override {
++    return decoder_->GetDecoderInfo();
++  }
++
++ private:
++  livekit_ffi::CudaContext* context_;
++  std::unique_ptr<VideoDecoder> decoder_;
++};
++
+ constexpr char kDisableNvdecEnvVar[] = "LK_DISABLE_NVDEC";
+ 
+ bool IsNvdecDisabledByEnv() {
+@@ -34,69 +82,28 @@
  
  constexpr char kSdpKeyNameCodecImpl[] = "implementation_name";
  constexpr char kCodecName[] = "NvCodec";
@@ -1382,7 +1634,15 @@ diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_fact
    for (auto& format : supportedFormats) {
      format.parameters.emplace(kSdpKeyNameCodecImpl, kCodecName);
    }
-@@ -111,19 +70,15 @@
+@@ -104,57 +111,38 @@
+   return supportedFormats;
+ }
+ 
+-NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory()
+-    : cu_context_(nullptr) {
++NvidiaVideoDecoderFactory::NvidiaVideoDecoderFactory() {
+   if (IsNvdecDisabledByEnv()) {
+     LogNvdecDisabledByEnv();
      return;
    }
  
@@ -1407,7 +1667,21 @@ diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_fact
    RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory created with "
                     << supported_formats_.size() << " supported formats.";
  }
-@@ -145,16 +100,13 @@
+ 
+-NvidiaVideoDecoderFactory::~NvidiaVideoDecoderFactory() {
+-  if (cu_context_) {
+-    // This ownership model relies on WebRTC releasing decoders before their
+-    // owning factory, so the factory lifetime bounds this context reference.
+-    RTC_LOG(LS_INFO) << "NvidiaVideoDecoderFactory destroyed; releasing CUDA "
+-                        "context.";
+-    cu_context_->Shutdown();
+-    cu_context_ = nullptr;
+-  }
+-}
+-
+ bool NvidiaVideoDecoderFactory::IsSupported() {
+   if (IsNvdecDisabledByEnv()) {
+     LogNvdecDisabledByEnv();
      return false;
    }
  
@@ -1428,6 +1702,69 @@ diff -r a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_fact
    return true;
  }
  
+@@ -164,23 +152,25 @@
+   // Check if the requested format is supported.
+   for (const auto& supported_format : supported_formats_) {
+     if (format.IsSameCodec(supported_format)) {
+-      // If the format is supported, create and return the decoder.
+-      if (!cu_context_) {
+-        auto* ctx = livekit_ffi::CudaContext::GetInstance();
+-        if (!ctx->Initialize()) {
+-          RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
+-          return nullptr;
+-        }
+-        cu_context_ = ctx;
++      // Semaphore patch: the decoder takes the reference, the factory holds none. A context
++      // that cannot start means no decoder: the caller falls back to software for H264.
++      auto* ctx = livekit_ffi::CudaContext::GetInstance();
++      if (!ctx->Initialize()) {
++        RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
++        return nullptr;
+       }
+       if (format.name == "H264") {
+         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H264";
+-        return std::make_unique<NvidiaH264DecoderImpl>(cu_context_->GetContext());
++        return std::make_unique<CudaReferencedDecoder>(
++            ctx, std::make_unique<NvidiaH264DecoderImpl>(ctx->GetContext()));
+       }
+       if (format.name == "H265" || format.name == "HEVC") {
+         RTC_LOG(LS_INFO) << "Using NVIDIA HW decoder (NVDEC) for H265/HEVC";
+-        return std::make_unique<NvidiaH265DecoderImpl>(cu_context_->GetContext());
++        return std::make_unique<CudaReferencedDecoder>(
++            ctx, std::make_unique<NvidiaH265DecoderImpl>(ctx->GetContext()));
+       }
++      ctx->Shutdown();
++      return nullptr;
+     }
+   }
+   return nullptr;
+diff -r a/src/nvidia/nvidia_decoder_factory.h b/src/nvidia/nvidia_decoder_factory.h
+--- a/src/nvidia/nvidia_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
++++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-07 14:42:35.927418832 -0800
+@@ -8,14 +8,13 @@
+ #include "api/environment/environment.h"
+ #include "api/video_codecs/sdp_video_format.h"
+ #include "api/video_codecs/video_decoder_factory.h"
+-#include "cuda_context.h"
+ 
+ namespace webrtc {
+ 
+ class NvidiaVideoDecoderFactory : public VideoDecoderFactory {
+  public:
+   NvidiaVideoDecoderFactory();
+-  ~NvidiaVideoDecoderFactory() override;
++  ~NvidiaVideoDecoderFactory() override = default;
+ 
+   static bool IsSupported();
+ 
+@@ -26,7 +25,6 @@
+ 
+  private:
+   std::vector<SdpVideoFormat> supported_formats_;
+-  livekit_ffi::CudaContext* cu_context_;
+ };
+ 
+ }  // namespace webrtc
 diff -r a/src/nvidia/nvidia_encoder_factory.cpp b/src/nvidia/nvidia_encoder_factory.cpp
 --- a/src/nvidia/nvidia_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
 +++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 14:36:25.875387212 -0800
@@ -5112,6 +5449,296 @@ diff -r a/src/vaapi.rs b/src/vaapi.rs
 +            driver_dirs: &[String],
 +            driver_name: &str,
 +        ) -> VaapiGuess;
++    }
++}
+diff -r a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
+--- a/src/video_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/video_decoder_factory.cpp	2026-12-07 14:42:45.813419677 -0800
+@@ -17,9 +17,11 @@
+ #include "livekit/video_decoder_factory.h"
+ 
+ #include <modules/video_coding/codecs/av1/av1_svc_config.h>
++#include "absl/strings/match.h"
+ #include "api/environment/environment.h"
+ #include "api/video_codecs/av1_profile.h"
+ #include "api/video_codecs/sdp_video_format.h"
++#include "api/video_codecs/video_decoder_software_fallback_wrapper.h"
+ #include "livekit/objc_video_factory.h"
+ #include "media/base/media_constants.h"
+ #include "modules/video_coding/codecs/h264/include/h264.h"
+@@ -67,6 +69,36 @@
+   }
+   return true;
+ }
++
++// Semaphore patch: NVDEC's H264 decoder is hardware. WebRTC gives a factory-made decoder no
++// software fallback of its own (VideoReceiveStream2 substitutes a NullVideoDecoder when Create
++// fails, and never retries), so the wrapper goes here, where the software H264 decoder is known
++// to work. Configure goes to NVDEC and, if it fails, to the software decoder; a Decode that
++// reports WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE switches the rest of the stream.
++std::unique_ptr<webrtc::VideoDecoder> WithSoftwareFallback(
++    const webrtc::Environment& env,
++    const webrtc::SdpVideoFormat& format,
++    bool internal_h264_decoder_works,
++    bool is_nvidia,
++    std::unique_ptr<webrtc::VideoDecoder> decoder) {
++  if (!is_nvidia || !absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName) ||
++      !internal_h264_decoder_works) {
++    return decoder;
++  }
++  if (!decoder) {
++    // No CUDA context, or NVDEC refuses the stream: decode in software.
++    RTC_LOG(LS_WARNING) << "NVDEC created no H264 decoder; decoding in "
++                           "software instead.";
++    return webrtc::H264Decoder::Create();
++  }
++  std::unique_ptr<webrtc::VideoDecoder> software =
++      webrtc::H264Decoder::Create();
++  if (!software) {
++    return decoder;
++  }
++  return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
++      env, std::move(software), std::move(decoder));
++}
+ }  // namespace
+ 
+ VideoDecoderFactory::VideoDecoderFactory()
+@@ -81,7 +113,9 @@
+ 
+ #if defined(USE_NVIDIA_VIDEO_CODEC)
+   if (webrtc::NvidiaVideoDecoderFactory::IsSupported()) {
+-    factories_.push_back(std::make_unique<webrtc::NvidiaVideoDecoderFactory>());
++    auto factory = std::make_unique<webrtc::NvidiaVideoDecoderFactory>();
++    nvidia_factory_ = factory.get();
++    factories_.push_back(std::move(factory));
+   }
+ #endif
+ 
+@@ -136,10 +170,20 @@
+ 
+ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
+     const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
++  auto create = [&](const std::unique_ptr<webrtc::VideoDecoderFactory>& factory,
++                    const webrtc::SdpVideoFormat& requested) {
++    bool is_nvidia = false;
++#if defined(USE_NVIDIA_VIDEO_CODEC)
++    is_nvidia = factory.get() == nvidia_factory_;
++#endif
++    return WithSoftwareFallback(env, requested, internal_h264_decoder_works_,
++                                is_nvidia, factory->Create(env, requested));
++  };
++
+   for (const auto& factory : factories_) {
+     for (const auto& supported_format : factory->GetSupportedFormats()) {
+       if (supported_format.IsSameCodec(format))
+-        return factory->Create(env, format);
++        return create(factory, format);
+     }
+   }
+ 
+@@ -159,7 +203,7 @@
+         else
+           adjusted.parameters.erase("packetization-mode");
+         if (sf.IsSameCodec(adjusted))
+-          return factory->Create(env, adjusted);
++          return create(factory, adjusted);
+       }
+     }
+   }
+diff -r a/src/video_decoder_probe.cpp b/src/video_decoder_probe.cpp
+--- a/src/video_decoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/video_decoder_probe.cpp	2026-12-07 14:42:55.201051241 -0800
+@@ -0,0 +1,139 @@
++// Semaphore patch: see src/video_decoder_probe.rs.
++
++#include "livekit/video_decoder_probe.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "api/environment/environment.h"
++#include "api/environment/environment_factory.h"
++#include "api/video/encoded_image.h"
++#include "api/video/render_resolution.h"
++#include "api/video/video_frame.h"
++#include "api/video/video_frame_type.h"
++#include "api/video_codecs/sdp_video_format.h"
++#include "api/video_codecs/video_decoder.h"
++#include "api/video_codecs/video_decoder_factory.h"
++#include "livekit/video_decoder_factory.h"
++#include "modules/video_coding/include/video_error_codes.h"
++#include "webrtc-sys/src/video_decoder_probe.rs.h"
++
++namespace livekit_ffi {
++
++namespace {
++
++bool SameName(const std::string& a, const std::string& b) {
++  return a.size() == b.size() &&
++         std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
++           return std::tolower(static_cast<unsigned char>(x)) ==
++                  std::tolower(static_cast<unsigned char>(y));
++         });
++}
++
++class Collector : public webrtc::DecodedImageCallback {
++ public:
++  int32_t Decoded(webrtc::VideoFrame& frame) override { return Store(frame); }
++
++  int32_t Decoded(webrtc::VideoFrame& frame,
++                  int64_t /*decode_time_ms*/) override {
++    return Store(frame);
++  }
++
++  void Decoded(webrtc::VideoFrame& frame,
++               std::optional<int32_t> /*decode_time_ms*/,
++               std::optional<uint8_t> /*qp*/) override {
++    Store(frame);
++  }
++
++  int32_t Store(webrtc::VideoFrame& frame) {
++    DecoderProbeOutputFrame out;
++    out.width = static_cast<uint32_t>(frame.width());
++    out.height = static_cast<uint32_t>(frame.height());
++    out.rtp_timestamp = frame.rtp_timestamp();
++    frames.push_back(std::move(out));
++    return WEBRTC_VIDEO_CODEC_OK;
++  }
++
++  rust::Vec<DecoderProbeOutputFrame> frames;
++};
++
++}  // namespace
++
++DecoderProbeResult decode_probe(const DecoderProbeConfig& config) {
++  const std::string codec_name(config.codec);
++  if (!SameName(codec_name, "H264")) {
++    throw std::runtime_error("the probe decodes H264, not " + codec_name);
++  }
++  if (config.width == 0 || config.height == 0 || config.width > 65535 ||
++      config.height > 65535) {
++    throw std::runtime_error("the stream's size must be 1 to 65535 per side");
++  }
++  if (config.frames.empty()) {
++    throw std::runtime_error("no frames to decode");
++  }
++
++  webrtc::Environment env = webrtc::CreateEnvironment();
++  // The same factory the peer connections get: NVDEC first, then software.
++  VideoDecoderFactory factory;
++  std::optional<webrtc::SdpVideoFormat> format;
++  for (const auto& supported : factory.GetSupportedFormats()) {
++    if (SameName(supported.name, "H264")) {
++      format = supported;
++      break;
++    }
++  }
++  if (!format) {
++    throw std::runtime_error("no H264 decoder on this host");
++  }
++
++  std::unique_ptr<webrtc::VideoDecoder> decoder = factory.Create(env, *format);
++  if (!decoder) {
++    throw std::runtime_error("the factory created no H264 decoder");
++  }
++
++  webrtc::VideoDecoder::Settings settings;
++  settings.set_codec_type(webrtc::kVideoCodecH264);
++  settings.set_number_of_cores(4);
++  settings.set_max_render_resolution(webrtc::RenderResolution(
++      static_cast<int>(config.width), static_cast<int>(config.height)));
++  if (!decoder->Configure(settings)) {
++    throw std::runtime_error("the H264 decoder failed to configure");
++  }
++
++  Collector collector;
++  decoder->RegisterDecodeCompleteCallback(&collector);
++  for (size_t i = 0; i < config.frames.size(); ++i) {
++    const DecoderProbeFrame& input = config.frames[i];
++    webrtc::EncodedImage image;
++    image.SetEncodedData(webrtc::EncodedImageBuffer::Create(
++        input.data.data(), input.data.size()));
++    image._encodedWidth = config.width;
++    image._encodedHeight = config.height;
++    image.SetRtpTimestamp(input.rtp_timestamp);
++    image.SetFrameType(input.keyframe ? webrtc::VideoFrameType::kVideoFrameKey
++                                      : webrtc::VideoFrameType::kVideoFrameDelta);
++    const int32_t result = decoder->Decode(image, /*render_time_ms=*/0);
++    if (result != WEBRTC_VIDEO_CODEC_OK) {
++      decoder->Release();
++      throw std::runtime_error("Decode failed with " + std::to_string(result) +
++                               " at frame " + std::to_string(i));
++    }
++  }
++
++  DecoderProbeResult out;
++  const webrtc::VideoDecoder::DecoderInfo info = decoder->GetDecoderInfo();
++  out.implementation = rust::String(info.implementation_name);
++  out.hardware_accelerated = info.is_hardware_accelerated;
++  decoder->Release();
++  out.frames = std::move(collector.frames);
++  return out;
++}
++
++}  // namespace livekit_ffi
+diff -r a/src/video_decoder_probe.rs b/src/video_decoder_probe.rs
+--- a/src/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/video_decoder_probe.rs	2026-12-07 14:42:51.186077335 -0800
+@@ -0,0 +1,49 @@
++// Semaphore patch: decodes frames through the same decoder factory the peer
++// connections use (NVDEC and its software fallback), and returns every decoded
++// frame. Tests check that NVDEC is the decoder picked and that every frame
++// comes back, without a peer connection or a network.
++
++#[cxx::bridge(namespace = "livekit_ffi")]
++pub mod ffi {
++    #[derive(Debug, Clone)]
++    pub struct DecoderProbeFrame {
++        /// Annex B (start codes) for H264.
++        pub data: Vec<u8>,
++        pub rtp_timestamp: u32,
++        /// An IDR with SPS and PPS before it.
++        pub keyframe: bool,
++    }
++
++    #[derive(Debug, Clone)]
++    pub struct DecoderProbeConfig {
++        /// "H264".
++        pub codec: String,
++        /// The stream's size, as the encoder settings declare it.
++        pub width: u32,
++        pub height: u32,
++        /// In decode order.
++        pub frames: Vec<DecoderProbeFrame>,
++    }
++
++    #[derive(Debug, Clone)]
++    pub struct DecoderProbeOutputFrame {
++        pub width: u32,
++        pub height: u32,
++        pub rtp_timestamp: u32,
++    }
++
++    #[derive(Debug, Clone)]
++    pub struct DecoderProbeResult {
++        /// The decoder's implementation name, as WebRTC stats report it.
++        pub implementation: String,
++        pub hardware_accelerated: bool,
++        /// In output order.
++        pub frames: Vec<DecoderProbeOutputFrame>,
++    }
++
++    unsafe extern "C++" {
++        include!("livekit/video_decoder_probe.h");
++
++        fn decode_probe(config: &DecoderProbeConfig) -> Result<DecoderProbeResult>;
 +    }
 +}
 diff -r a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp

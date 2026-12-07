@@ -46,6 +46,7 @@ pub mod rtp_sender;
 pub mod rtp_transceiver;
 pub mod video_frame;
 pub mod video_encoder_probe;
+pub mod video_decoder_probe;
 pub mod video_frame_buffer;
 pub mod video_track;
 pub mod webrtc;
