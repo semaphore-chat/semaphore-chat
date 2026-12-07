@@ -10,7 +10,7 @@
 # fingerprint). Same release as backend/Dockerfile.prod. The image carries
 # the source tarball and the licence next to the binary.
 # ============================================
-FROM alpine:3.22 AS ffmpeg
+FROM alpine:3.24 AS ffmpeg
 ARG FFMPEG_VERSION=8.1.4
 ARG FFMPEG_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 ARG FFMPEG_KEY_FINGERPRINT=FCF986EA15E6E293A5644F10B4322F04D67658D8
