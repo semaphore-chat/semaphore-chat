@@ -14,8 +14,8 @@ use crate::commands::calls::ReplayOp;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, PreviewSegment,
     QueuedCapture, REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind,
-    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, SegmentFailure, ViewKey,
-    VoiceRoom,
+    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayWait,
+    SegmentFailure, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
 use crate::platform::CoreEvent;
@@ -215,11 +215,25 @@ impl Drop for ReplayBusyNotice {
     }
 }
 
+/// Why a replay request didn't finish: its dialog closed during the busy wait, or the server
+/// refused it.
+enum ReplayFailure {
+    /// The wait was called off (`ReplayWait::cancel`): no retry is sent.
+    Cancelled,
+    Request(BackendError),
+}
+
 impl Core {
     /// Runs one replay request, retrying it once when the server is busy (503): the busy notice
     /// goes out, the wait is the server's `Retry-After` clamped by [`replay_busy_wait_ms`], and the
-    /// second answer is returned as it is. Every other failure is returned at once.
-    async fn replay_request<T, F, Fut>(&self, mut attempt: F) -> Result<T, BackendError>
+    /// second answer is returned as it is. Every other failure is returned at once. Cancelling
+    /// `wait` drops the retry and nothing else: a first attempt already on the wire, and the
+    /// retry's own request once sent, run to their answer.
+    async fn replay_request<T, F, Fut>(
+        &self,
+        wait: &ReplayWait,
+        mut attempt: F,
+    ) -> Result<T, ReplayFailure>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, BackendError>>,
@@ -227,27 +241,46 @@ impl Core {
         let error = match attempt().await {
             Ok(value) => return Ok(value),
             Err(error) if error.status == 503 => error,
-            Err(error) => return Err(error),
+            Err(error) => return Err(ReplayFailure::Request(error)),
         };
-        let wait = crate::model::replay_busy_wait_ms(error.retry_after_ms);
+        let wait_ms = crate::model::replay_busy_wait_ms(error.retry_after_ms);
         let notice = ReplayBusyNotice(self.clone());
         self.set_replay_busy(true);
-        let wait = std::time::Duration::from_millis(wait);
-        log::info!("replay request busy; trying once more in {wait:?}");
-        tokio::time::sleep(wait).await;
+        let wait_for = std::time::Duration::from_millis(wait_ms);
+        log::info!("replay request busy; trying once more in {wait_for:?}");
+        tokio::select! {
+            biased;
+            () = wait.wait() => {
+                drop(notice);
+                log::info!("the dialog closed; the busy replay isn't tried again");
+                return Err(ReplayFailure::Cancelled);
+            }
+            () = tokio::time::sleep(wait_for) => {}
+        }
         drop(notice);
+        wait.settled();
         // The session may have ended while waiting: there is nothing left to ask with.
         if !self.read(|state| matches!(state.session, crate::model::SessionState::SignedIn { .. }))
         {
-            return Err(BackendError {
+            return Err(ReplayFailure::Request(BackendError {
                 status: 401,
                 code: semaphore_wire::enums::ErrorCode::Unauthenticated,
                 message: "the session ended while the replay was busy".into(),
                 retryable: false,
                 retry_after_ms: None,
-            });
+            }));
         }
-        attempt().await
+        attempt().await.map_err(ReplayFailure::Request)
+    }
+
+    /// A replay request's [`CoreError`]: called off, or the server's refusal in the web's words.
+    fn replay_error(&self, failure: ReplayFailure, what: &str) -> CoreError {
+        match failure {
+            ReplayFailure::Cancelled => CoreError::Cancelled {
+                what: what.to_owned(),
+            },
+            ReplayFailure::Request(error) => self.replay_failure(error),
+        }
     }
 
     /// The busy notice for the capture dialog, while a 503's wait runs.
@@ -505,16 +538,27 @@ impl Core {
         &self,
         minutes: ReplayMinutes,
     ) -> Result<crate::model::ReplayDownload, CoreError> {
+        self.download_replay_waiting(minutes, &ReplayWait::default())
+            .await
+    }
+
+    /// [`Core::download_replay`], with the busy wait `wait` calls off when the dialog closes: no
+    /// retry is sent then, but a request already on the wire finishes.
+    pub async fn download_replay_waiting(
+        &self,
+        minutes: ReplayMinutes,
+        wait: &ReplayWait,
+    ) -> Result<crate::model::ReplayDownload, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("downloading a replay"))?;
-        self.replay_request(|| {
+        self.replay_request(wait, || {
             services
                 .backend
                 .livekit_controller_stream_replay(wire_minutes(minutes))
         })
         .await
-        .map_err(|error| self.replay_failure(error))
+        .map_err(|failure| self.replay_error(failure, "the replay download"))
     }
 
     /// The capture's body, checked: a trim must end after it starts, and (against the HLS
@@ -581,18 +625,28 @@ impl Core {
     /// channel or DM, and answers once it's made: an HLS ([`ReplayPreviewKind::Hls`]) buffer's
     /// way. A trim must end after it starts, within the window.
     pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {
+        self.capture_replay_waiting(request, &ReplayWait::default())
+            .await
+    }
+
+    /// [`Core::capture_replay`], with the busy wait `wait` calls off when the dialog closes.
+    pub async fn capture_replay_waiting(
+        &self,
+        request: CaptureRequest,
+        wait: &ReplayWait,
+    ) -> Result<CapturedClip, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
         let clip = self
-            .replay_request(|| {
+            .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_capture_replay(body.clone())
             })
             .await
-            .map_err(|error| self.replay_failure(error))?;
+            .map_err(|failure| self.replay_error(failure, "the replay capture"))?;
         self.write(|state, _| {
             state.invalidate(&keys::op(keys::CLIPS));
         });
@@ -639,11 +693,19 @@ impl Core {
     /// A passthrough buffer's preview: the server copies the buffer as it is now into one WebM.
     /// One at a time per user (a second while one is made: 429).
     pub async fn replay_snapshot(&self) -> Result<ReplaySnapshotResult, CoreError> {
+        self.replay_snapshot_waiting(&ReplayWait::default()).await
+    }
+
+    /// [`Core::replay_snapshot`], with the busy wait `wait` calls off when the dialog closes.
+    pub async fn replay_snapshot_waiting(
+        &self,
+        wait: &ReplayWait,
+    ) -> Result<ReplaySnapshotResult, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("the replay preview"))?;
         let snapshot = match self
-            .replay_request(|| {
+            .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_create_preview_snapshot()
@@ -651,12 +713,17 @@ impl Core {
             .await
         {
             Ok(snapshot) => snapshot,
-            Err(error) if error.status == 429 => {
+            Err(ReplayFailure::Cancelled) => {
+                return Err(CoreError::Cancelled {
+                    what: "the replay snapshot".into(),
+                });
+            }
+            Err(ReplayFailure::Request(error)) if error.status == 429 => {
                 return Ok(ReplaySnapshotResult::Busy {
                     message: error.message,
                 });
             }
-            Err(error) => return Err(self.replay_failure(error)),
+            Err(ReplayFailure::Request(error)) => return Err(self.replay_failure(error)),
         };
         let seconds = snapshot.duration_seconds;
         let snapshot = ReplaySnapshot {

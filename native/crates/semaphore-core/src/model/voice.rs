@@ -228,7 +228,7 @@ pub enum ShareVp8Reason {
     /// unavailable for this target.
     OpenH264Unavailable,
     /// The call connected before H.264 was ready. Only its peer connection is stuck without it;
-    /// the next call will publish H.264.
+    /// rejoining publishes H.264.
     NextCall,
     /// No H.264 encoder on this computer at all.
     NoEncoder,
@@ -245,7 +245,7 @@ impl ShareVp8Reason {
                 "Replay needs an H.264 screen share; this one is VP8 (OpenH264 is still downloading or unavailable)."
             }
             Self::NextCall => {
-                "Replay needs an H.264 screen share; this one is VP8. Replay will work from your next screen share."
+                "Replay needs an H.264 screen share; this one is VP8. Replay will work after you rejoin the call."
             }
             Self::NoEncoder => {
                 "Replay needs an H.264 screen share; this one is VP8 (this computer has no H.264 encoder)."

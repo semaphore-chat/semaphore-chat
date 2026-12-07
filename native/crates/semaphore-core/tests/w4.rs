@@ -11,8 +11,8 @@ use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
     ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps,
-    VoiceRoom, VoiceStatus, VoiceView,
+    ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest, ShareTracks, SoundCue,
+    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -2262,6 +2262,65 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
         .await
         .expect("the snapshot retries");
     assert_eq!(rig.backend.w4.count("snapshot"), 2);
+}
+
+/// Closing the dialog while a busy (503) answer waits out its `Retry-After`: no retry is sent.
+#[tokio::test(start_paused = true)]
+async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
+    let rig = signed_in().await;
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(2_500);
+    rig.backend.w4.fail_next("stream", busy);
+    let wait = ReplayWait::default();
+    let core = rig.core.clone();
+    let task_wait = wait.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+            .await
+    });
+    // The first request is answered at once; the wait has begun by the time this returns.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    wait.cancel();
+    let result = request.await.expect("the request's task");
+    assert!(
+        matches!(&result, Err(CoreError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert_eq!(
+        rig.backend.w4.calls(),
+        vec!["stream 1"],
+        "the retry is dropped, not sent"
+    );
+}
+
+/// Closing the dialog after the retry went out doesn't stop it: the request, and the file write
+/// that follows it, finish as they would have.
+#[tokio::test(start_paused = true)]
+async fn a_wait_called_off_after_the_retry_started_lets_it_finish() {
+    let rig = signed_in().await;
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(1_000);
+    rig.backend.w4.fail_next("stream", busy);
+    let wait = ReplayWait::default();
+    let core = rig.core.clone();
+    let task_wait = wait.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The retry is held once it starts, so the wait is called off while it's on the wire.
+    let gate = rig.backend.w4.hold("stream");
+    tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
+    wait.cancel();
+    gate.send(()).expect("the retry's gate");
+    let download = request
+        .await
+        .expect("the request's task")
+        .expect("the retry finishes");
+    assert_eq!(download.bytes, vec![1, 2, 3, 4]);
+    assert_eq!(rig.backend.w4.count("stream"), 2);
 }
 
 #[tokio::test]

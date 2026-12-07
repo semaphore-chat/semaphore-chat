@@ -32,7 +32,7 @@ use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayPreviewKind, ViewKey, VoiceRoom,
+    ReplayPreviewKind, ReplayWait, ViewKey, VoiceRoom,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -75,16 +75,28 @@ struct Capture {
     wants_dms: bool,
     /// The queued clip this dialog waits for.
     job: Option<String>,
-    /// The request on its way (a snapshot, a capture or a download): aborted when the dialog
-    /// closes, so a busy server's wait doesn't outlive it.
-    in_flight: Option<tokio::task::AbortHandle>,
+    /// The busy waits of the requests asked for here, one per request (a snapshot, a capture, a
+    /// download), so a newer request doesn't forget an older one still waiting.
+    waits: Waits,
     _subscription: Subscription,
 }
 
-impl Drop for Capture {
+/// A capture dialog's busy waits, called off when the dialog closes: a retry not yet sent is
+/// dropped, while a request already on the wire (or a download being written) finishes and says
+/// how it went.
+#[derive(Default)]
+struct Waits(Vec<ReplayWait>);
+
+impl Waits {
+    fn register(&mut self, wait: ReplayWait) {
+        self.0.push(wait);
+    }
+}
+
+impl Drop for Waits {
     fn drop(&mut self) {
-        if let Some(task) = &self.in_flight {
-            task.abort();
+        for wait in &self.0 {
+            wait.cancel();
         }
     }
 }
@@ -319,7 +331,7 @@ impl AppRoot {
             wants_channels: false,
             wants_dms: false,
             job: None,
-            in_flight: None,
+            waits: Waits::default(),
             _subscription: subscription,
         });
         cx.notify();
@@ -417,23 +429,33 @@ impl AppRoot {
                 let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
                 };
-                let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-                let task = exec.run_abortable(
+                let wait = ReplayWait::default();
+                let (session, weak, task_wait) = (
+                    Rc::downgrade(&self.replay.session),
+                    dialog.downgrade(),
+                    wait.clone(),
+                );
+                exec.run(
                     window,
                     cx,
-                    async move { core.replay_snapshot().await },
+                    async move { core.replay_snapshot_waiting(&task_wait).await },
                     move |_, result, _, cx| {
                         if session.upgrade().is_none() {
                             return;
                         }
-                        let result = result
-                            .map_err(|error| refusal(semaphore_ui::replay::PREVIEW_ERROR, &error));
+                        let result = match result {
+                            // The dialog closed while the server was busy: nothing was asked again.
+                            Err(CoreError::Cancelled { .. }) => return,
+                            result => result.map_err(|error| {
+                                refusal(semaphore_ui::replay::PREVIEW_ERROR, &error)
+                            }),
+                        };
                         weak.update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx))
                             .ok();
                     },
                 );
                 if let Some(capture) = &mut self.replay.capture {
-                    capture.in_flight = Some(task);
+                    capture.waits.register(wait);
                 }
             }
             CaptureEvent::Capture(request)
@@ -450,10 +472,12 @@ impl AppRoot {
                     dialog.set_busy(true, cx);
                 });
                 let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-                let task = exec.run_abortable(
+                let wait = ReplayWait::default();
+                let task_wait = wait.clone();
+                exec.run(
                     window,
                     cx,
-                    async move { core.capture_replay(request).await },
+                    async move { core.capture_replay_waiting(request, &task_wait).await },
                     move |root, result, _, cx| {
                         if session.upgrade().is_none() {
                             return;
@@ -463,6 +487,8 @@ impl AppRoot {
                                 root.close_capture(&weak, cx);
                                 root.show_toast("Recording saved", cx);
                             }
+                            // The dialog closed while the server was busy: nothing was asked again.
+                            Err(CoreError::Cancelled { .. }) => {}
                             Err(error) => {
                                 let message = refusal("Failed to capture replay", &error);
                                 weak.update(cx, |dialog, cx| {
@@ -475,12 +501,15 @@ impl AppRoot {
                     },
                 );
                 if let Some(capture) = &mut self.replay.capture {
-                    capture.in_flight = Some(task);
+                    capture.waits.register(wait);
                 }
             }
             CaptureEvent::DownloadOnly { minutes } => {
                 let now_ms = self.config.clock.now_ms();
-                let name = format!("replay-{now_ms}.mp4");
+                // The share's codec decides the name before the dialog opens it, so the path the
+                // user confirms is the one written, overwrite prompt included.
+                let extension = files::replay_extension(core.voice().local.screen_codec);
+                let name = format!("replay-{now_ms}.{extension}");
                 let chosen = files::ask_save_path(&name, cx);
                 let weak = dialog.downgrade();
                 let session = Rc::downgrade(&self.replay.session);
@@ -641,17 +670,26 @@ impl AppRoot {
             })
             .ok();
         let session = Rc::downgrade(&self.replay.session);
-        let task = exec.run_abortable(
+        let wait = ReplayWait::default();
+        let task_wait = wait.clone();
+        exec.run(
             window,
             cx,
             async move {
-                let download = core
-                    .download_replay(minutes)
+                let download = core.download_replay_waiting(minutes, &task_wait).await?;
+                // The name came from the share's codec, so the server should agree. If it
+                // doesn't, keep the path the user confirmed: it's theirs to choose.
+                if let Some(content_type) = download.content_type.as_deref()
+                    && !files::replay_content_type_matches(&path, content_type)
+                {
+                    log::warn!(
+                        "the replay saved as {} came back as {content_type}; keeping the chosen name",
+                        path.display()
+                    );
+                }
+                files::write_file(path, download.bytes)
                     .await
-                    .map_err(|error| error.to_string())?;
-                // A VP8 share's replay is WebM, though the dialog named the file `.mp4`.
-                let path = files::replay_path(path, download.content_type.as_deref());
-                files::write_file(path, download.bytes).await
+                    .map_err(|message| CoreError::Failed { message })
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
@@ -662,6 +700,8 @@ impl AppRoot {
                         root.close_capture(&dialog, cx);
                         root.show_toast("Replay clip downloaded successfully!", cx);
                     }
+                    // The dialog closed while the server was busy: nothing was asked again.
+                    Err(CoreError::Cancelled { .. }) => {}
                     Err(error) => {
                         log::warn!("downloading the replay: {error}");
                         dialog
@@ -676,7 +716,7 @@ impl AppRoot {
             },
         );
         if let Some(capture) = &mut self.replay.capture {
-            capture.in_flight = Some(task);
+            capture.waits.register(wait);
         }
     }
 
@@ -977,5 +1017,31 @@ impl AppRoot {
         cx.defer(move |cx| {
             handle.update(cx, |_, window, cx| update(window, cx)).ok();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::rust_2024::test;
+
+    #[test]
+    fn closing_the_dialog_calls_off_every_requests_wait() {
+        let (snapshot, capture, download) = (
+            ReplayWait::default(),
+            ReplayWait::default(),
+            ReplayWait::default(),
+        );
+        let unregistered = ReplayWait::default();
+        {
+            let mut waits = Waits::default();
+            waits.register(snapshot.clone());
+            waits.register(capture.clone());
+            waits.register(download.clone());
+        }
+        assert!(snapshot.cancelled(), "the snapshot still waiting");
+        assert!(capture.cancelled(), "a capture asked for after it");
+        assert!(download.cancelled(), "the download in its wait");
+        assert!(!unregistered.cancelled(), "a wait the dialog never held");
     }
 }

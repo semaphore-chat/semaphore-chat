@@ -473,7 +473,10 @@ pub enum ShareVp8Reason {
 pub struct LocalMediaView {
     pub camera: LocalShare,
     pub screen: LocalShare,
+    // No default: 0.32's Kotlin bindings can't render an enum variant as a record field's default
+    // (there is no enum literal in the proc-macro attribute grammar), so Kotlin callers pass it.
     pub screen_codec: ShareVideoCodec,
+    #[uniffi(default = None)]
     pub screen_vp8_reason: Option<ShareVp8Reason>,
     pub screen_audio: LocalShare,
     pub may_camera: bool,

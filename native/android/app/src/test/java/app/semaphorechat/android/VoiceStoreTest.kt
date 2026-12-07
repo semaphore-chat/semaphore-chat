@@ -39,6 +39,7 @@ import uniffi.semaphore.ParticipantView
 import uniffi.semaphore.ReplayState
 import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.ShareResolution
+import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceEnded
@@ -1143,6 +1144,8 @@ private fun connected(
 private fun media(camera: LocalShare = LocalShare.Off) = LocalMediaView(
     camera = camera,
     screen = LocalShare.Off,
+    screenCodec = ShareVideoCodec.H264,
+    screenVp8Reason = null,
     screenAudio = LocalShare.Off,
     mayCamera = false,
     mayShare = false,
