@@ -123,10 +123,11 @@ install_and_check() { # <image> <package-manager> <package path> <label>
       for size in $ICON_SIZES; do
         check_file "/usr/share/icons/hicolor/${size}x${size}/apps/$APP_ID.png"
       done
-      # Cisco's OpenH264 licence, condition 4 included (packaging/openh264/README.md).
+      # The OpenH264 binary licence from Cisco, condition 4 included (packaging/openh264/README.md).
+      # (No apostrophes here: this runs inside a single-quoted script.)
       grep -q "must reproduce all of the above text, as well as this last condition" \
         "/usr/share/doc/$PACKAGE/THIRD-PARTY-LICENCES.txt" \
-        || { echo "THIRD-PARTY-LICENCES.txt lacks Cisco's OpenH264 licence"; fail=1; }
+        || { echo "THIRD-PARTY-LICENCES.txt lacks the Cisco OpenH264 licence"; fail=1; }
       [ "$fail" = 0 ] || exit 1
 
       desktop-file-validate "/usr/share/applications/$APP_ID.desktop"
