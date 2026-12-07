@@ -265,19 +265,12 @@ void AddVaapiFactory(
     std::vector<VideoEncoderBackendFactory>& factories,
     bool preferred) {
 #if defined(USE_VAAPI_VIDEO_CODEC)
-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
-    AddBackendFactory(
-        factories,
-        VideoEncoderBackend::Vaapi,
-        std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
-    return;
-  }
-
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
-           "is unavailable; falling back to other encoders.";
-  }
+  // Semaphore patch: added without probing, so a call's start never opens a
+  // VA display. The factory lists nothing until `ProbeVaapi` (a screen
+  // share's start) finds an encoder.
+  (void)preferred;
+  AddBackendFactory(factories, VideoEncoderBackend::Vaapi,
+                    std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
 #else
   (void)factories;
   if (preferred) {

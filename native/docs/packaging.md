@@ -513,7 +513,7 @@ Missing ones disable a feature rather than stopping the app, so they are `Recomm
 | `libpulse.so.0` | `libpulse0` | `pulseaudio-libs` | PulseAudio devices through `cpal` |
 | `libwayland-client.so.0`, `libwayland-egl.so.1` | `libwayland-client0`, `libwayland-egl1` | `wayland-libs-client`, `wayland-libs-egl` | Wayland windows and capture |
 | `libX11.so.6`, `libXext`, `libXfixes`, `libXdamage`, `libXcomposite`, `libXrandr` | `libx11-6`, `libxext6`, `libxfixes3`, `libxdamage1`, `libxcomposite1`, `libxrandr2` | `libX11`, `libXext`, `libXfixes`, `libXdamage`, `libXcomposite`, `libXrandr` | X11 windows and capture |
-| `libva.so.2`, `libva-drm.so.2` | `libva2`, `libva-drm2` | `libva` | VA-API hardware video |
+| `libva.so.2`, `libva-drm.so.2` | `libva2`, `libva-drm2` | `libva` | the VA-API H.264 encoder for screen shares (x86, Intel or AMD GPU, with the GPU's VA driver: `intel-media-va-driver`/`mesa-va-drivers`); dlopened when a share starts, never linked |
 | `libdrm.so.2`, `libgbm.so.1` | `libdrm2`, `libgbm1` | `libdrm`, `mesa-libgbm` | DMA-BUF video frames |
 | colour emoji font | `fonts-noto-color-emoji` | `google-noto-color-emoji-fonts` | colour emoji (text falls back to the system's fonts otherwise) |
 | `xdg-open` | `xdg-utils` | `xdg-utils` | opening links in the browser |
@@ -523,7 +523,8 @@ Missing ones disable a feature rather than stopping the app, so they are `Recomm
 
 No package contains an H.264 encoder library. Cisco's patent licence covers only Cisco's own
 OpenH264 binary, downloaded separately from the app, so where a build has no H.264 encoder of its
-own (today: Linux and Windows; macOS has VideoToolbox) the app downloads it, without asking, into
+own (macOS has VideoToolbox; x86 Linux with an Intel or AMD GPU and its VA driver has VA-API;
+everywhere else, Windows included, it needs Cisco's) the app downloads it, without asking, into
 `<data dir>/codecs/openh264/` and loads it from there. Settings → Voice & video has the switch (on
 by default), a status line and, always, the credit Cisco's licence requires where the user controls
 the binary ("OpenH264 Video Codec provided by Cisco Systems, Inc.", condition 3); About shows it too

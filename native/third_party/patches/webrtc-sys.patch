@@ -1,13 +1,15 @@
 diff -ruN a/build.rs b/build.rs
 --- a/build.rs
 +++ b/build.rs
-@@ -56,11 +56,19 @@
+@@ -56,11 +56,21 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
          "src/packet_trailer.rs",
 +        // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
 +        "src/openh264.rs",
 +        "src/video_encoder_probe.rs",
++        // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
++        "src/vaapi.rs",
      ];
  
      if is_desktop {
@@ -21,7 +23,7 @@ diff -ruN a/build.rs b/build.rs
  
      let mut builder = cxx_build::bridges(rust_files);
  
-@@ -99,11 +107,19 @@
+@@ -99,11 +109,20 @@
          "src/av1_bitstream.cpp",
          "src/packet_trailer.cpp",
          "src/packet_trailer_av1.cpp",
@@ -30,6 +32,7 @@ diff -ruN a/build.rs b/build.rs
 +        "src/openh264/openh264_library.cpp",
 +        "src/openh264/openh264_encoder.cpp",
 +        "src/video_encoder_probe.cpp",
++        "src/vaapi.cpp",
      ]);
  
      if is_desktop {
@@ -41,7 +44,7 @@ diff -ruN a/build.rs b/build.rs
  
      let webrtc_dir = webrtc_sys_build::webrtc_dir();
      let webrtc_include = webrtc_dir.join("include");
-@@ -151,6 +167,8 @@
+@@ -151,6 +170,8 @@
              println!("cargo:rustc-link-lib=dylib=dxgi");
              println!("cargo:rustc-link-lib=dylib=dwmapi");
              println!("cargo:rustc-link-lib=dylib=shcore");
@@ -50,11 +53,17 @@ diff -ruN a/build.rs b/build.rs
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
-@@ -200,28 +218,11 @@
+@@ -200,28 +221,35 @@
              let x86 = target_arch == "x86_64" || target_arch == "i686";
              let arm = target_arch == "aarch64" || target_arch.contains("arm");
  
--            if x86 {
++            // Semaphore patch: the VA-API H.264 encoder (src/vaapi) on x86 Linux, as upstream:
++            // libva's headers at build time, the libraries dlopened through the implib stubs
++            // (never NEEDED). Unlike upstream nothing opens a VA display when a call starts:
++            // only ProbeVaapi does, which the app calls when a screen share starts, and it
++            // skips nvidia-drm render nodes before vaInitialize (NVIDIA's VA driver builds a
++            // CUDA context and only decodes). See third_party/PATCHES.md.
+             if x86 {
 -                if let Some(libva_include) = pkg_config::get_variable("libva", "includedir").ok() {
 -                    // Do not use pkg_config::probe_library because libva is dlopened
 -                    // and pkg_config::probe_library would link it.
@@ -73,18 +82,33 @@ diff -ruN a/build.rs b/build.rs
 -                    );
 -                } else {
 -                    println!("cargo:warning=libva not found; building without hardware accelerated video codecs");
--                }
--            }
++                match pkg_config::get_variable("libva", "includedir") {
++                    Ok(libva_include) => {
++                        builder
++                            .include(libva_include)
++                            .file("src/vaapi/vaapi_display_drm.cpp")
++                            .file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
++                            .file("src/vaapi/vaapi_encoder_factory.cpp")
++                            .file("src/vaapi/h264_encoder_impl.cpp")
++                            .flag("-DUSE_VAAPI_VIDEO_CODEC=1");
++                        add_lazy_load_so(
++                            &mut builder,
++                            "vaapi",
++                            ["va", "va-drm"].iter().map(|lib| lib.to_string()).collect(),
++                        );
++                    }
++                    Err(error) => {
++                        println!(
++                            "cargo:warning=libva not found ({error}); building without the VA-API H.264 encoder"
++                        );
++                    }
+                 }
+             }
 -
-+            // Semaphore patch: no VA-API encoder (src/vaapi), even where libva is installed.
-+            // Its factory probes VA-API when a call starts, and on an NVIDIA GPU with the
-+            // NVIDIA VA-API driver that builds a CUDA context (hundreds of MiB of VRAM, about
-+            // 100 MB RSS and a thread that outlive the call). The app publishes VP8, and that
-+            // factory only encodes H.264, so it was never used. See third_party/PATCHES.md.
              if arm {
                  println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                  let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
-@@ -408,6 +409,11 @@
+@@ -408,6 +436,11 @@
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
  
@@ -211,6 +235,29 @@ diff -ruN a/include/livekit/openh264.h b/include/livekit/openh264.h
 +// The loaded library's version, or "" when none is loaded.
 +rust::String openh264_version();
 +
++}  // namespace livekit_ffi
+diff -ruN a/include/livekit/vaapi.h b/include/livekit/vaapi.h
+--- a/include/livekit/vaapi.h
++++ b/include/livekit/vaapi.h
+@@ -0,0 +1,19 @@
++// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
++// src/vaapi.rs.
++
++#pragma once
++
++#include "rust/cxx.h"
++
++namespace livekit_ffi {
++struct VaapiProbe;
++struct VaapiGuess;
++
++bool vaapi_compiled_in();
++VaapiProbe vaapi_probe();
++VaapiProbe vaapi_probe_state();
++VaapiGuess vaapi_likely();
++VaapiGuess vaapi_likely_in(rust::Str sys_class_drm,
++                           rust::Slice<const rust::String> driver_dirs,
++                           rust::Str driver_name);
 +}  // namespace livekit_ffi
 diff -ruN a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
 --- a/include/livekit/video_encoder_factory.h
@@ -556,16 +603,17 @@ diff -ruN a/src/lib.rs b/src/lib.rs
  pub mod candidate;
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-@@ -28,6 +30,8 @@
+@@ -28,6 +30,9 @@
  pub mod jsep;
  pub mod media_stream;
  pub mod media_stream_track;
 +// Semaphore patch: Cisco's OpenH264 at runtime.
 +pub mod openh264;
++pub mod vaapi;
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -38,6 +42,7 @@
+@@ -38,6 +43,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod video_frame;
@@ -2895,6 +2943,870 @@ diff -ruN a/src/openh264.rs b/src/openh264.rs
 +        fn openh264_version() -> String;
 +    }
 +}
+diff -ruN a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
+--- a/src/vaapi/h264_encoder_impl.cpp
++++ b/src/vaapi/h264_encoder_impl.cpp
+@@ -135,11 +135,11 @@
+   configuration_.max_bps = codec_.maxBitrate * 1000;
+ 
+   if (!encoder_->IsInitialized()) {
+-    // Initialize encoder.
+-    int keyFrameInterval = 60;
+-    if (codec_.maxFramerate > 0) {
+-      keyFrameInterval = codec_.maxFramerate * 5;
+-    }
++    // Semaphore patch: keyframes only when asked (the first frame, and a PLI
++    // or FIR), as OpenH264 here: an intra and IDR period of 0 means none.
++    // Upstream sent an IDR every 5 s, which costs a burst of bitrate a viewer
++    // that is already decoding doesn't need.
++    const int keyFrameInterval = 0;
+     auto va_profile = GetVAProfile();
+     if (va_profile == VAProfileNone) {
+       RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
+diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
+--- a/src/vaapi/vaapi_display_drm.cpp
++++ b/src/vaapi/vaapi_display_drm.cpp
+@@ -1,10 +1,17 @@
+ #include "vaapi_display_drm.h"
+ 
++#include <dirent.h>
++#include <errno.h>
++#include <dlfcn.h>
+ #include <fcntl.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
+ #include <unistd.h>
+ 
++#include <algorithm>
++#include <mutex>
+ #include <vector>
+ 
+ #ifdef IN_LIBVA
+@@ -15,113 +22,350 @@
+ 
+ #include "rtc_base/logging.h"
+ 
+-static bool check_h264_encoding_support(VADisplay va_display) {
+-  VAProfile profile_list[] = {VAProfileH264High, VAProfileH264Main,
+-                              VAProfileH264ConstrainedBaseline};
+-
+-  VAProfile h264_profile = VAProfileH264ConstrainedBaseline;
+-  int slice_entrypoint;
+-  bool support_encode = false;
+-  int selected_entrypoint = -1;
+-  uint32_t i;
+-
+-  if (!va_display) {
+-    return false;
+-  }
++namespace {
+ 
++// Semaphore patch: whether the display can encode H.264 Constrained Baseline
++// (the only profile the app sends). Upstream checked High, Main and CB in turn
++// but, starting from CB, only ever looked at CB; this says so.
++bool CanEncodeConstrainedBaseline(VADisplay va_display) {
+   const int max_entrypoints = vaMaxNumEntrypoints(va_display);
+   if (max_entrypoints <= 0) {
+-    RTC_LOG(LS_ERROR) << "VAAPI reported no entrypoints";
+     return false;
+   }
+   std::vector<VAEntrypoint> entrypoints(max_entrypoints);
++  int count = max_entrypoints;
++  if (vaQueryConfigEntrypoints(va_display, VAProfileH264ConstrainedBaseline,
++                               entrypoints.data(),
++                               &count) != VA_STATUS_SUCCESS) {
++    return false;
++  }
++  for (int i = 0; i < count; i++) {
++    if (entrypoints[i] == VAEntrypointEncSlice ||
++        entrypoints[i] == VAEntrypointEncSliceLP) {
++      return true;
++    }
++  }
++  return false;
++}
+ 
+-  /* use the highest profile */
+-  for (i = 0; i < sizeof(profile_list) / sizeof(profile_list[0]); i++) {
+-    if ((h264_profile != ~0) && h264_profile != profile_list[i])
+-      continue;
++// The kernel's DRM_IOCTL_VERSION (drm.h), spelled out so no libdrm header or
++// library is needed. The ABI has not changed since DRM began.
++struct DrmVersion {
++  int version_major;
++  int version_minor;
++  int version_patchlevel;
++  size_t name_len;
++  char* name;
++  size_t date_len;
++  char* date;
++  size_t desc_len;
++  char* desc;
++};
++constexpr unsigned long kDrmIoctlVersion = _IOWR('d', 0x00, DrmVersion);
++
++// The DRM driver behind `fd` ("i915", "xe", "amdgpu", "nvidia-drm"), or "".
++// One ioctl: no driver library is loaded and no GPU context is made.
++std::string DrmDriverName(int fd) {
++  char name[64] = {};
++  DrmVersion version = {};
++  version.name_len = sizeof(name) - 1;
++  version.name = name;
++  if (ioctl(fd, kDrmIoctlVersion, &version) != 0) {
++    return std::string();
++  }
++  return std::string(name, strnlen(name, sizeof(name)));
++}
+ 
+-    h264_profile = profile_list[i];
+-    int num_entrypoints = max_entrypoints;
+-    vaQueryConfigEntrypoints(va_display, h264_profile, entrypoints.data(),
+-                             &num_entrypoints);
+-    for (slice_entrypoint = 0; slice_entrypoint < num_entrypoints;
+-         slice_entrypoint++) {
+-      if ((entrypoints[slice_entrypoint] == VAEntrypointEncSlice) ||
+-          (entrypoints[slice_entrypoint] == VAEntrypointEncSliceLP)) {
+-        support_encode = true;
+-        selected_entrypoint = entrypoints[slice_entrypoint];
+-        break;
+-      }
+-    }
+-    if (support_encode) {
+-      RTC_LOG(LS_INFO) << "Using EntryPoint - " << selected_entrypoint;
+-      break;
++// /dev/dri/renderD*, in order.
++std::vector<std::string> RenderNodes() {
++  std::vector<std::string> nodes;
++  DIR* dir = opendir("/dev/dri");
++  if (!dir) {
++    return nodes;
++  }
++  while (dirent* entry = readdir(dir)) {
++    if (strncmp(entry->d_name, "renderD", 7) == 0) {
++      nodes.push_back(std::string("/dev/dri/") + entry->d_name);
+     }
+   }
++  closedir(dir);
++  std::sort(nodes.begin(), nodes.end());
++  return nodes;
++}
+ 
+-  if (support_encode) {
+-    RTC_LOG(LS_INFO) << "Supported H264 Encoder, Using EntryPoint - "
+-                     << selected_entrypoint;
+-  } else {
+-    RTC_LOG(LS_ERROR)
+-        << "Can't find VAEntrypointEncSlice or VAEntrypointEncSliceLP for "
+-           "H264 profiles";
++bool LibraryLoads(const char* name) {
++  void* handle = dlopen(name, RTLD_LAZY);
++  if (!handle) {
+     return false;
+   }
++  dlclose(handle);
++  return true;
++}
+ 
++// Opens `path` as a VA display: `*fd` and the display, or false. Never opens
++// a node on nvidia-drm. `skipped` says why a node was passed over.
++bool OpenNode(const std::string& path,
++              int* fd,
++              VADisplay* display,
++              std::string* skipped) {
++  *fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
++  if (*fd < 0) {
++    *skipped = std::string("can't open: ") + strerror(errno);
++    return false;
++  }
++  const std::string driver = DrmDriverName(*fd);
++  if (driver == "nvidia-drm") {
++    *skipped = "nvidia-drm, skipped before vaInitialize";
++    close(*fd);
++    *fd = -1;
++    return false;
++  }
++  *display = vaGetDisplayDRM(*fd);
++  if (!*display) {
++    *skipped = "DRM driver " + driver + ": no VA display";
++    close(*fd);
++    *fd = -1;
++    return false;
++  }
++  vaSetErrorCallback(*display, NULL, NULL);
++  vaSetInfoCallback(*display, NULL, NULL);
++  int major = 0;
++  int minor = 0;
++  const VAStatus status = vaInitialize(*display, &major, &minor);
++  if (status != VA_STATUS_SUCCESS) {
++    *skipped = "DRM driver " + driver + ": vaInitialize: " + vaErrorStr(status);
++    vaTerminate(*display);
++    *display = nullptr;
++    close(*fd);
++    *fd = -1;
++    return false;
++  }
+   return true;
+ }
+ 
+-static VADisplay va_open_display_drm(int* drm_fd) {
+-  VADisplay va_dpy;
+-  int i;
+-
+-  static const char* drm_device_paths[] = {"/dev/dri/renderD128",
+-                                           "/dev/dri/renderD129", NULL};
+-  for (i = 0; drm_device_paths[i]; i++) {
+-    *drm_fd = open(drm_device_paths[i], O_RDWR);
+-    if (*drm_fd < 0)
+-      continue;
++// The VA drivers that may serve a kernel driver, by file stem
++// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
++std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
++  if (kernel_driver == "i915") {
++    return {"iHD", "i965"};
++  }
++  if (kernel_driver == "xe") {
++    return {"iHD"};
++  }
++  if (kernel_driver == "amdgpu" || kernel_driver == "radeon") {
++    return {"radeonsi"};
++  }
++  return {};
++}
+ 
+-    va_dpy = vaGetDisplayDRM(*drm_fd);
+-    if (!va_dpy) {
+-      close(*drm_fd);
+-      *drm_fd = -1;
+-      continue;
++// Where libva looks for drivers when LIBVA_DRIVERS_PATH is unset: its
++// built-in path differs by distribution, so every common one.
++std::vector<std::string> DefaultVaDriverDirs() {
++  return {
++      "/usr/lib/x86_64-linux-gnu/dri",  // Debian, Ubuntu
++      "/usr/lib64/dri",                 // Fedora, openSUSE
++      "/usr/lib64/dri-nonfree",         // Fedora: intel-media-driver
++      "/usr/lib64/dri-freeworld",       // Fedora: RPM Fusion's Mesa
++      "/usr/lib/dri",                   // Arch
++      "/usr/local/lib/dri",
++      "/usr/local/lib/x86_64-linux-gnu/dri",
++      "/usr/lib/x86_64-linux-gnu/GL/default/lib/dri",  // Flatpak
++  };
++}
++
++std::vector<std::string> SplitPath(const char* value) {
++  std::vector<std::string> parts;
++  std::string current;
++  for (const char* c = value; *c; ++c) {
++    if (*c == ':') {
++      if (!current.empty()) {
++        parts.push_back(current);
++      }
++      current.clear();
++    } else {
++      current += *c;
+     }
++  }
++  if (!current.empty()) {
++    parts.push_back(current);
++  }
++  return parts;
++}
+ 
+-    vaSetErrorCallback(va_dpy, NULL, NULL);
+-    vaSetInfoCallback(va_dpy, NULL, NULL);
++bool FileExists(const std::string& path) {
++  return access(path.c_str(), R_OK) == 0;
++}
+ 
+-    int major_ver = 0;
+-    int minor_ver = 0;
+-    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
+-    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
+-      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
+-      return va_dpy;
+-    }
+-    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
+-                      << vaErrorStr(va_status);
+-    vaTerminate(va_dpy);
+-    close(*drm_fd);
+-    *drm_fd = -1;
++std::mutex g_probe_mutex;
++livekit_ffi::VaapiProbeResult g_probe;
++
++livekit_ffi::VaapiProbeResult Probe() {
++  livekit_ffi::VaapiProbeResult result;
++  result.state = livekit_ffi::VaapiState::kUnavailable;
++  // Before any va* call: they go through lazy-load stubs that abort the
++  // process if the library is missing.
++  if (!LibraryLoads("libva.so.2") || !LibraryLoads("libva-drm.so.2")) {
++    result.report = "libva.so.2 or libva-drm.so.2 is not installed";
++    return result;
++  }
++  const std::vector<std::string> nodes = RenderNodes();
++  if (nodes.empty()) {
++    result.report = "no render node in /dev/dri";
++    return result;
++  }
++  for (const std::string& path : nodes) {
++    int fd = -1;
++    VADisplay display = nullptr;
++    std::string skipped;
++    if (!OpenNode(path, &fd, &display, &skipped)) {
++      result.report += path + ": " + skipped + "\n";
++      continue;
++    }
++    const char* vendor = vaQueryVendorString(display);
++    const std::string vendor_string = vendor ? vendor : "";
++    const bool encodes = CanEncodeConstrainedBaseline(display);
++    vaTerminate(display);
++    close(fd);
++    if (!encodes) {
++      result.report += path + ": " + vendor_string +
++                       ": no H.264 Constrained Baseline encoder\n";
++      continue;
++    }
++    result.report += path + ": " + vendor_string + ": encodes H.264\n";
++    result.state = livekit_ffi::VaapiState::kAvailable;
++    result.device = path;
++    result.vendor = vendor_string;
++    break;
+   }
+-  return NULL;
++  return result;
+ }
+ 
++}  // namespace
++
+ namespace livekit_ffi {
+ 
++VaapiProbeResult ProbeVaapi() {
++  std::lock_guard<std::mutex> lock(g_probe_mutex);
++  if (g_probe.state == VaapiState::kNotProbed) {
++    g_probe = Probe();
++    RTC_LOG(LS_INFO) << "VA-API probe: "
++                     << (g_probe.state == VaapiState::kAvailable
++                             ? "H.264 on " + g_probe.device
++                             : std::string("unavailable"))
++                     << "\n"
++                     << g_probe.report;
++  }
++  return g_probe;
++}
++
++VaapiProbeResult VaapiProbeState() {
++  std::lock_guard<std::mutex> lock(g_probe_mutex);
++  return g_probe;
++}
++
++bool VaapiLikelyIn(const std::string& sys_class_drm,
++                   const std::vector<std::string>& driver_dirs,
++                   const std::string& driver_name,
++                   std::string* reason) {
++  std::string found;
++  bool likely = false;
++  DIR* dir = opendir(sys_class_drm.c_str());
++  if (!dir) {
++    if (reason) {
++      *reason = "no " + sys_class_drm;
++    }
++    return false;
++  }
++  std::vector<std::string> nodes;
++  while (dirent* entry = readdir(dir)) {
++    if (strncmp(entry->d_name, "renderD", 7) == 0) {
++      nodes.push_back(entry->d_name);
++    }
++  }
++  closedir(dir);
++  std::sort(nodes.begin(), nodes.end());
++  for (const std::string& node : nodes) {
++    // device/driver links to the kernel driver's folder; its name is the
++    // driver's. Reading the link touches no device.
++    const std::string link = sys_class_drm + "/" + node + "/device/driver";
++    char target[4096];
++    const ssize_t length = readlink(link.c_str(), target, sizeof(target) - 1);
++    if (length <= 0) {
++      found += node + ": no driver link\n";
++      continue;
++    }
++    target[length] = '\0';
++    const char* slash = strrchr(target, '/');
++    const std::string kernel_driver = slash ? slash + 1 : target;
++    std::vector<std::string> va_drivers = VaDriversFor(kernel_driver);
++    if (va_drivers.empty()) {
++      found += node + ": " + kernel_driver + ", no VA-API encoder expected\n";
++      continue;
++    }
++    if (!driver_name.empty()) {
++      va_drivers = {driver_name};
++    }
++    std::string installed;
++    for (const std::string& va_driver : va_drivers) {
++      for (const std::string& folder : driver_dirs) {
++        const std::string file = folder + "/" + va_driver + "_drv_video.so";
++        if (FileExists(file)) {
++          installed = file;
++          break;
++        }
++      }
++      if (!installed.empty()) {
++        break;
++      }
++    }
++    if (installed.empty()) {
++      found += node + ": " + kernel_driver + ", no VA driver installed\n";
++      continue;
++    }
++    found += node + ": " + kernel_driver + ", " + installed + "\n";
++    likely = true;
++    break;
++  }
++  if (reason) {
++    *reason = nodes.empty() ? "no render node" : found;
++  }
++  return likely;
++}
++
++bool VaapiLikely(std::string* reason) {
++  static std::once_flag once;
++  static bool likely = false;
++  static std::string why;
++  std::call_once(once, [] {
++    const char* paths = getenv("LIBVA_DRIVERS_PATH");
++    const char* name = getenv("LIBVA_DRIVER_NAME");
++    const std::vector<std::string> dirs = paths && *paths
++                                              ? SplitPath(paths)
++                                              : DefaultVaDriverDirs();
++    likely = VaapiLikelyIn("/sys/class/drm", dirs, name ? name : "", &why);
++  });
++  if (reason) {
++    *reason = why;
++  }
++  return likely;
++}
++
+ VaapiDisplayDrm::~VaapiDisplayDrm() {
+   Close();
+ }
+ 
+ bool VaapiDisplayDrm::Open() {
+   Close();
+-  va_display_ = va_open_display_drm(&drm_fd_);
+-  if (!va_display_) {
+-    RTC_LOG(LS_ERROR) << "Failed to open VA drm display. Maybe the AMD video "
+-                         "driver or libva-dev/libdrm-dev is not installed?";
++  const VaapiProbeResult probe = VaapiProbeState();
++  if (probe.state != VaapiState::kAvailable) {
++    RTC_LOG(LS_ERROR) << "VA-API display requested before the probe found one";
++    return false;
++  }
++  std::string skipped;
++  if (!OpenNode(probe.device, &drm_fd_, &va_display_, &skipped)) {
++    RTC_LOG(LS_ERROR) << "Failed to open VA display " << probe.device << ": "
++                      << skipped;
++    va_display_ = nullptr;
+     return false;
+   }
+   return true;
+diff -ruN a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
+--- a/src/vaapi/vaapi_display_drm.h
++++ b/src/vaapi/vaapi_display_drm.h
+@@ -4,8 +4,52 @@
+ #include <stdio.h>
+ #include <va/va.h>
+ 
++#include <string>
++#include <vector>
++
+ namespace livekit_ffi {
+ 
++// Semaphore patch: whether VA-API can encode H.264 Constrained Baseline here,
++// found by `ProbeVaapi` and only by it. Nothing else opens a VA display before
++// the probe has found a device: the encoder factory lists no format until then.
++enum class VaapiState { kNotProbed, kAvailable, kUnavailable };
++
++struct VaapiProbeResult {
++  VaapiState state = VaapiState::kNotProbed;
++  // The render node that encodes ("/dev/dri/renderD129"), if any.
++  std::string device;
++  // The driver's vendor string, if a device was found.
++  std::string vendor;
++  // One line per render node: what was found, or why it was skipped.
++  std::string report;
++};
++
++// Probes once per process; later calls return the first result. Render nodes
++// driven by `nvidia-drm` are skipped before `vaInitialize`: NVIDIA's VA driver
++// builds a CUDA context there (hundreds of MiB of VRAM, a thread and about
++// 100 MB of RSS for the rest of the process) and only decodes anyway.
++// libva and libva-drm are dlopened (never linked); without them VA-API is
++// unavailable.
++VaapiProbeResult ProbeVaapi();
++
++// What the probe found, without probing.
++VaapiProbeResult VaapiProbeState();
++
++// Whether the probe is likely to find an encoder, from files alone: a render
++// node whose kernel driver is i915, xe, amdgpu or radeon (read from sysfs, the
++// device is not opened), and a VA driver for it installed. Loads no library and
++// opens no device, so the encoder factory may ask when a call starts; its peer
++// connections can only offer what the factory lists then. Computed once.
++// `reason` (optional) says what was found.
++bool VaapiLikely(std::string* reason = nullptr);
++
++// VaapiLikely for a given sysfs class folder ("/sys/class/drm"), VA driver
++// folders and LIBVA_DRIVER_NAME (empty: unset), not cached. For tests.
++bool VaapiLikelyIn(const std::string& sys_class_drm,
++                   const std::vector<std::string>& driver_dirs,
++                   const std::string& driver_name,
++                   std::string* reason);
++
+ // VAAPI drm display wrapper class
+ class VaapiDisplayDrm {
+  public:
+@@ -13,7 +57,8 @@
+   VaapiDisplayDrm(const VaapiDisplayDrm&) = delete;
+   ~VaapiDisplayDrm();
+ 
+-  // Initialize the VAAPI display
++  // Opens the render node the probe found. Fails if the probe found none, or
++  // hasn't run.
+   bool Open();
+ 
+   // Check if the VAAPI display is open
+diff -ruN a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
+--- a/src/vaapi/vaapi_encoder_factory.cpp
++++ b/src/vaapi/vaapi_encoder_factory.cpp
+@@ -2,7 +2,6 @@
+ 
+ #include <memory>
+ #include <iostream>
+-#include <dlfcn.h>
+ 
+ #include "h264_encoder_impl.h"
+ #include "rtc_base/logging.h"
+@@ -37,57 +36,52 @@
+ 
+ VAAPIVideoEncoderFactory::~VAAPIVideoEncoderFactory() {}
+ 
++// Semaphore patch: never opens a display. Upstream opened one here, which the
++// encoder factory did when a call started; on NVIDIA's VA driver that built a
++// CUDA context for the rest of the process. Before the probe has run (the app
++// runs it when a screen share starts) this answers from files alone
++// (VaapiLikely), because a peer connection only ever offers the formats listed
++// when it was made; once it has run, it answers with what the probe found.
+ bool VAAPIVideoEncoderFactory::IsSupported() {
+-  // Ensure that libva and libva-drm are actually available for loading.
+-  // Otherwise, we will immediately abort.
+-  void* libva_ptr = dlopen("libva.so.2", RTLD_LAZY);
+-  if (!libva_ptr) {
+-    RTC_LOG(LS_INFO) << "libva.so.2 is not found";
+-    return false;
++  switch (livekit_ffi::VaapiProbeState().state) {
++    case livekit_ffi::VaapiState::kNotProbed:
++      return livekit_ffi::VaapiLikely();
++    case livekit_ffi::VaapiState::kAvailable:
++      return true;
++    case livekit_ffi::VaapiState::kUnavailable:
++      return false;
+   }
+-  dlclose(libva_ptr);
+-
+-  void* libvadrm_ptr = dlopen("libva-drm.so.2", RTLD_LAZY);
+-  if (!libvadrm_ptr) {
+-    RTC_LOG(LS_INFO) << "libva-drm.so.2 is not found";
+-    return false;
+-  }
+-  dlclose(libvadrm_ptr);
+-  
+-  // Check if VAAPI is supported by the environment.
+-  // This could involve checking if the VAAPI display can be opened.
+-  VaapiDisplay vaapi_display;
+-  if (!vaapi_display.Open()) {
+-    RTC_LOG(LS_WARNING) << "Failed to open VAAPI display.";
+-    return false;
+-  }
+-
+-  vaapi_display.Close();
+-  // If we can open the VAAPI display, we consider it supported.
+-  RTC_LOG(LS_INFO) << "VAAPI is supported.";
+-  return true;
++  return false;
+ }
+ 
+ std::unique_ptr<VideoEncoder> VAAPIVideoEncoderFactory::Create(
+     const Environment& env,
+     const SdpVideoFormat& format) {
+-  // Check if the requested format is supported.
++  // An encoder is only made to encode, so probing here is still lazy; the app
++  // normally probed already, off this thread. Nothing (and a fallback to
++  // another encoder) when the probe found no encoder.
++  if (livekit_ffi::ProbeVaapi().state != livekit_ffi::VaapiState::kAvailable) {
++    return nullptr;
++  }
+   for (const auto& supported_format : supported_formats_) {
+     if (format.IsSameCodec(supported_format)) {
+-      // If the format is supported, create and return the encoder.
+       return std::make_unique<VAAPIH264EncoderWrapper>(env, format);
+     }
+   }
+   return nullptr;
+ }
++
+ std::vector<SdpVideoFormat> VAAPIVideoEncoderFactory::GetSupportedFormats()
+     const {
++  if (!IsSupported()) {
++    return {};
++  }
+   return supported_formats_;
+ }
+ 
+ std::vector<SdpVideoFormat> VAAPIVideoEncoderFactory::GetImplementations()
+     const {
+-  return supported_formats_;
++  return GetSupportedFormats();
+ }
+ 
+ }  // namespace webrtc
+diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
+@@ -37,10 +37,14 @@
+ 
+ #define BITSTREAM_ALLOCATE_STEPPING 4096
+ 
+-static const uint32_t MaxFrameNum = (2 << 16);
+-static const uint32_t MaxPicOrderCntLsb = (2 << 8);
++// Semaphore patch: 1 << Log2, as the SPS says. Upstream had 2 << 16 and 2 << 8,
++// twice the field widths; an IDR every 5 s hid it, but with keyframes only on
++// request pic_order_cnt_lsb passes 255 after about 8 s and is cut to 8 bits, so
++// a decoder sees the picture order go backwards.
+ static const uint32_t Log2MaxFrameNum = 16;
+ static const uint32_t Log2MaxPicOrderCntLsb = 8;
++static const uint32_t MaxFrameNum = (1 << Log2MaxFrameNum);
++static const uint32_t MaxPicOrderCntLsb = (1 << Log2MaxPicOrderCntLsb);
+ static const uint32_t num_ref_frames = 2;
+ static const int srcyuv_fourcc = VA_FOURCC_NV12;
+ static const uint32_t frame_slices = 1;
+@@ -775,6 +779,10 @@
+         RTC_LOG(LS_INFO) << "Use profile VAProfileH264ConstrainedBaseline";
+         context->constraint_set_flag |= (1 << 0 | 1 << 1); /* Annex A.2.2 */
+         context->config.ip_period = 1;
++        // Semaphore patch: Baseline has no CABAC (A.2.1). Upstream kept the
++        // CABAC it sets in Initialize, making a stream that says Constrained
++        // Baseline and isn't.
++        context->config.h264_entropy_mode = ENTROPY_MODE_CAVLC;
+         break;
+ 
+       case VAProfileH264Main:
+@@ -792,6 +800,7 @@
+         context->constraint_set_flag |=
+             (1 << 0 | 1 << 1); /* Annex A.2.1 & A.2.2 */
+         context->config.ip_period = 1;
++        context->config.h264_entropy_mode = ENTROPY_MODE_CAVLC;
+         break;
+     }
+   }
+@@ -1135,7 +1144,7 @@
+ 
+   if (context->current_frame_type != FRAME_B)
+     context->current_frame_num++;
+-  if (context->current_frame_num > MaxFrameNum)
++  if (context->current_frame_num >= MaxFrameNum)
+     context->current_frame_num = 0;
+ 
+   return 0;
+@@ -1355,7 +1364,8 @@
+ }
+ 
+ static int calc_poc(VA264Context* context, int pic_order_cnt_lsb) {
+-  static int PicOrderCntMsb_ref = 0, pic_order_cnt_lsb_ref = 0;
++  int& PicOrderCntMsb_ref = context->poc_msb_ref;
++  int& pic_order_cnt_lsb_ref = context->poc_lsb_ref;
+   int prevPicOrderCntMsb, prevPicOrderCntLsb;
+   int PicOrderCntMsb, TopFieldOrderCnt;
+ 
+diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h
+@@ -79,6 +79,11 @@
+   int current_frame_type;
+   uint64_t current_frame_encoding;
+   uint64_t current_frame_display;
++  // Semaphore patch: calc_poc's previous reference picture, per encoder.
++  // Upstream kept it in function statics shared by every encoder in the
++  // process, and a simulcast share runs one encoder per layer.
++  int poc_msb_ref;
++  int poc_lsb_ref;
+   uint64_t current_idr_display;
+ 
+   uint8_t* encoded_buffer;
+diff -ruN a/src/vaapi.cpp b/src/vaapi.cpp
+--- a/src/vaapi.cpp
++++ b/src/vaapi.cpp
+@@ -0,0 +1,96 @@
++// Semaphore patch: the cxx side of src/vaapi.rs.
++
++#include "livekit/vaapi.h"
++
++#include "webrtc-sys/src/vaapi.rs.h"
++
++#if defined(USE_VAAPI_VIDEO_CODEC)
++#include "vaapi/vaapi_display_drm.h"
++#endif
++
++namespace livekit_ffi {
++
++#if defined(USE_VAAPI_VIDEO_CODEC)
++namespace {
++VaapiProbe ToRust(const VaapiProbeResult& result) {
++  VaapiProbe probe;
++  probe.probed = result.state != VaapiState::kNotProbed;
++  probe.available = result.state == VaapiState::kAvailable;
++  probe.device = rust::String(result.device);
++  probe.vendor = rust::String(result.vendor);
++  probe.report = rust::String(result.report);
++  return probe;
++}
++}  // namespace
++
++bool vaapi_compiled_in() {
++  return true;
++}
++
++VaapiProbe vaapi_probe() {
++  return ToRust(ProbeVaapi());
++}
++
++VaapiProbe vaapi_probe_state() {
++  return ToRust(VaapiProbeState());
++}
++
++VaapiGuess vaapi_likely() {
++  std::string reason;
++  VaapiGuess guess;
++  guess.likely = VaapiLikely(&reason);
++  guess.reason = rust::String(reason);
++  return guess;
++}
++
++VaapiGuess vaapi_likely_in(rust::Str sys_class_drm,
++                           rust::Slice<const rust::String> driver_dirs,
++                           rust::Str driver_name) {
++  std::vector<std::string> dirs;
++  for (const rust::String& dir : driver_dirs) {
++    dirs.push_back(std::string(dir));
++  }
++  std::string reason;
++  VaapiGuess guess;
++  guess.likely = VaapiLikelyIn(std::string(sys_class_drm), dirs,
++                               std::string(driver_name), &reason);
++  guess.reason = rust::String(reason);
++  return guess;
++}
++#else
++namespace {
++VaapiProbe NotCompiledIn(bool probed) {
++  VaapiProbe probe;
++  probe.probed = probed;
++  probe.available = false;
++  probe.report = rust::String("this build has no VA-API encoder");
++  return probe;
++}
++}  // namespace
++
++bool vaapi_compiled_in() {
++  return false;
++}
++
++VaapiProbe vaapi_probe() {
++  return NotCompiledIn(true);
++}
++
++VaapiProbe vaapi_probe_state() {
++  return NotCompiledIn(true);
++}
++
++VaapiGuess vaapi_likely() {
++  VaapiGuess guess;
++  guess.likely = false;
++  guess.reason = rust::String("this build has no VA-API encoder");
++  return guess;
++}
++
++VaapiGuess vaapi_likely_in(rust::Str, rust::Slice<const rust::String>,
++                           rust::Str) {
++  return vaapi_likely();
++}
++#endif
++
++}  // namespace livekit_ffi
+diff -ruN a/src/vaapi.rs b/src/vaapi.rs
+--- a/src/vaapi.rs
++++ b/src/vaapi.rs
+@@ -0,0 +1,60 @@
++// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
++// The encoder factory lists no VA-API format until `vaapi_probe` has found a
++// render node that encodes H.264 Constrained Baseline; nothing opens a VA
++// display before that, so a call that never shares its screen never loads a
++// VA driver.
++
++#[cxx::bridge(namespace = "livekit_ffi")]
++pub mod ffi {
++    #[derive(Debug, Clone)]
++    pub struct VaapiProbe {
++        /// Whether the probe has run. Always true from `vaapi_probe`.
++        pub probed: bool,
++        /// A render node encodes H.264 Constrained Baseline: the factory lists it.
++        pub available: bool,
++        /// That render node ("/dev/dri/renderD128").
++        pub device: String,
++        /// Its VA driver's vendor string.
++        pub vendor: String,
++        /// One line per render node: what was found, or why it was skipped.
++        pub report: String,
++    }
++
++    /// What files alone say about VA-API, without loading anything.
++    #[derive(Debug, Clone)]
++    pub struct VaapiGuess {
++        pub likely: bool,
++        /// One line per render node looked at.
++        pub reason: String,
++    }
++
++    unsafe extern "C++" {
++        include!("livekit/vaapi.h");
++
++        /// Whether this build has the VA-API encoder at all (x86 Linux with
++        /// libva's headers at build time).
++        fn vaapi_compiled_in() -> bool;
++
++        /// Probes once per process (blocking: opens and initialises VA displays)
++        /// and returns the result; later calls return the first one. Render
++        /// nodes on nvidia-drm are skipped before vaInitialize.
++        fn vaapi_probe() -> VaapiProbe;
++
++        /// What the probe found, without probing.
++        fn vaapi_probe_state() -> VaapiProbe;
++
++        /// Whether the probe is likely to find an encoder, from files alone
++        /// (sysfs and the VA driver folders): loads no library, opens no
++        /// device. Computed once. Before the probe has run, the encoder
++        /// factory lists VA-API H.264 when this says so.
++        fn vaapi_likely() -> VaapiGuess;
++
++        /// `vaapi_likely` against another sysfs DRM class folder, VA driver
++        /// folders and LIBVA_DRIVER_NAME ("" when unset), not cached. For tests.
++        fn vaapi_likely_in(
++            sys_class_drm: &str,
++            driver_dirs: &[String],
++            driver_name: &str,
++        ) -> VaapiGuess;
++    }
++}
 diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 --- a/src/video_encoder_factory.cpp
 +++ b/src/video_encoder_factory.cpp
@@ -2918,7 +3830,33 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
  #ifdef WEBRTC_ANDROID
  #include "livekit/android.h"
-@@ -292,15 +290,69 @@
+@@ -267,19 +265,12 @@
+     std::vector<VideoEncoderBackendFactory>& factories,
+     bool preferred) {
+ #if defined(USE_VAAPI_VIDEO_CODEC)
+-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
+-    AddBackendFactory(
+-        factories,
+-        VideoEncoderBackend::Vaapi,
+-        std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
+-    return;
+-  }
+-
+-  if (preferred) {
+-    RTC_LOG(LS_WARNING)
+-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
+-           "is unavailable; falling back to other encoders.";
+-  }
++  // Semaphore patch: added without probing, so a call's start never opens a
++  // VA display. The factory lists nothing until `ProbeVaapi` (a screen
++  // share's start) finds an encoder.
++  (void)preferred;
++  AddBackendFactory(factories, VideoEncoderBackend::Vaapi,
++                    std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
+ #else
+   (void)factories;
+   if (preferred) {
+@@ -292,15 +283,69 @@
  
  }  // namespace
  
@@ -2997,7 +3935,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
  rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
    rust::Vec<VideoEncoderBackend> backends;
-@@ -390,9 +442,14 @@
+@@ -390,9 +435,14 @@
      if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
        continue;
      }
@@ -3015,7 +3953,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -674,6 +731,34 @@
+@@ -674,6 +724,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -3050,7 +3988,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -828,8 +913,16 @@
+@@ -828,8 +906,16 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {

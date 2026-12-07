@@ -32,6 +32,7 @@ pub mod media_stream;
 pub mod media_stream_track;
 // Semaphore patch: Cisco's OpenH264 at runtime.
 pub mod openh264;
+pub mod vaapi;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;

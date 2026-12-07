@@ -79,6 +79,11 @@ typedef struct {
   int current_frame_type;
   uint64_t current_frame_encoding;
   uint64_t current_frame_display;
+  // Semaphore patch: calc_poc's previous reference picture, per encoder.
+  // Upstream kept it in function statics shared by every encoder in the
+  // process, and a simulcast share runs one encoder per layer.
+  int poc_msb_ref;
+  int poc_lsb_ref;
   uint64_t current_idr_display;
 
   uint8_t* encoded_buffer;
