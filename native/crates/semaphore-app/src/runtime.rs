@@ -72,13 +72,26 @@ impl Exec {
         work: impl Future<Output = R> + Send + 'static,
         done: impl FnOnce(&mut T, R, &mut Window, &mut Context<T>) + 'static,
     ) {
+        self.run_abortable(window, cx, work, done);
+    }
+
+    /// [`Self::run`], returning the work's abort handle: a dialog that closes can cancel a wait it
+    /// no longer wants.
+    pub fn run_abortable<T: 'static, R: Send + 'static>(
+        &self,
+        window: &Window,
+        cx: &mut Context<T>,
+        work: impl Future<Output = R> + Send + 'static,
+        done: impl FnOnce(&mut T, R, &mut Window, &mut Context<T>) + 'static,
+    ) -> tokio::task::AbortHandle {
         let (sender, receiver) = async_channel::bounded(1);
         let activity = self.activity.clone();
-        self.handle.spawn(async move {
+        let spawned = self.handle.spawn(async move {
             let result = work.await;
             let _ = sender.send(result).await;
             activity.bump();
         });
+        let abort = spawned.abort_handle();
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(result) = receiver.recv().await {
                 this.update_in(cx, |this, window, cx| done(this, result, window, cx))
@@ -86,6 +99,7 @@ impl Exec {
             }
         })
         .detach();
+        abort
     }
 }
 

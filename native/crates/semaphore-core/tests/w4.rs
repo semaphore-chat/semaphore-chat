@@ -11,8 +11,8 @@ use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
     ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps,
-    VoiceRoom, VoiceStatus, VoiceView,
+    ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest, ShareTracks, SoundCue,
+    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -2138,18 +2138,189 @@ async fn a_preset_capture_sends_its_minutes_only() {
 }
 
 #[tokio::test]
-async fn downloading_a_replay_hands_back_its_bytes() {
+async fn downloading_a_replay_hands_back_its_bytes_and_type() {
     let rig = signed_in().await;
     rig.backend
         .w4
         .answer("stream", json!([0, 0, 0, 24, 102, 116, 121, 112]));
-    let bytes = rig.core.download_replay(ReplayMinutes::Two).await.unwrap();
-    assert_eq!(&bytes[4..8], b"ftyp");
+    let download = rig.core.download_replay(ReplayMinutes::Two).await.unwrap();
+    assert_eq!(&download.bytes[4..8], b"ftyp");
+    assert_eq!(download.content_type, None, "a bare answer says no type");
     assert_eq!(rig.backend.w4.calls(), vec!["stream 2"]);
+
+    rig.backend.w4.answer(
+        "stream",
+        json!({ "bytes": [1, 2, 3, 4], "contentType": "video/webm" }),
+    );
+    let download = rig.core.download_replay(ReplayMinutes::One).await.unwrap();
+    assert_eq!(download.bytes, vec![1, 2, 3, 4]);
+    assert_eq!(download.content_type.as_deref(), Some("video/webm"));
+
     rig.backend
         .w4
         .fail_next("stream", refusal(400, "BAD_REQUEST"));
     assert!(rig.core.download_replay(ReplayMinutes::One).await.is_err());
+}
+
+/// The web's `retryAfterMs`: 1 s .. 60 s, 10 s when the server doesn't say.
+#[test]
+fn a_busy_replays_wait_is_clamped() {
+    use semaphore_core::model::replay_busy_wait_ms;
+    assert_eq!(replay_busy_wait_ms(None), 10_000);
+    assert_eq!(replay_busy_wait_ms(Some(0)), 1_000);
+    assert_eq!(replay_busy_wait_ms(Some(2_500)), 2_500);
+    assert_eq!(replay_busy_wait_ms(Some(120_000)), 60_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_download_is_retried_once_after_retry_after() {
+    let rig = signed_in().await;
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(2_500);
+    rig.backend.w4.fail_next("stream", busy);
+    let started = tokio::time::Instant::now();
+    let download = rig.core.download_replay(ReplayMinutes::One).await.unwrap();
+    assert_eq!(download.bytes, vec![1, 2, 3, 4]);
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(2_500),
+        "waited {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        rig.backend.w4.calls(),
+        vec!["stream 1", "stream 1"],
+        "one retry"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_busy_answer_stops_with_the_busy_message() {
+    let rig = signed_in().await;
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(1_000);
+    rig.backend.w4.fail_always("stream", busy);
+    let error = rig
+        .core
+        .download_replay(ReplayMinutes::One)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        semaphore_core::model::REPLAY_BUSY_MESSAGE
+    );
+    assert_eq!(
+        rig.backend.w4.calls(),
+        vec!["stream 1", "stream 1"],
+        "the one retry, then no more"
+    );
+}
+
+#[tokio::test]
+async fn an_unsupported_codec_says_what_to_do_and_is_not_retried() {
+    let rig = signed_in().await;
+    rig.backend
+        .w4
+        .fail_next("stream", refusal(422, "REPLAY_UNSUPPORTED_CODEC"));
+    let error = rig
+        .core
+        .download_replay(ReplayMinutes::One)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        semaphore_core::model::REPLAY_UNSUPPORTED_CODEC_MESSAGE
+    );
+    assert_eq!(rig.backend.w4.calls(), vec!["stream 1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_capture_and_snapshot_are_retried_too() {
+    let rig = signed_in().await;
+    captured_answer(&rig);
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(1_000);
+    rig.backend.w4.fail_next("capture", busy.clone());
+    rig.core
+        .capture_replay(CaptureRequest {
+            minutes: ReplayMinutes::One,
+            trim: None,
+            destination: ClipDestination::Library,
+            snapshot_id: None,
+        })
+        .await
+        .expect("the capture goes through on the retry");
+    assert_eq!(rig.backend.w4.count("capture"), 2);
+
+    rig.backend.w4.answer(
+        "snapshot",
+        json!({ "snapshotId": SNAPSHOT_ID, "durationSeconds": 30, "bufferStartTime": "2026-11-01T00:00:00Z" }),
+    );
+    rig.backend.w4.fail_next("snapshot", busy);
+    rig.core
+        .replay_snapshot()
+        .await
+        .expect("the snapshot retries");
+    assert_eq!(rig.backend.w4.count("snapshot"), 2);
+}
+
+/// Closing the dialog while a busy (503) answer waits out its `Retry-After`: no retry is sent.
+#[tokio::test(start_paused = true)]
+async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
+    let rig = signed_in().await;
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(2_500);
+    rig.backend.w4.fail_next("stream", busy);
+    let wait = ReplayWait::default();
+    let core = rig.core.clone();
+    let task_wait = wait.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+            .await
+    });
+    // The first request is answered at once; the wait has begun by the time this returns.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    wait.cancel();
+    let result = request.await.expect("the request's task");
+    assert!(
+        matches!(&result, Err(CoreError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert_eq!(
+        rig.backend.w4.calls(),
+        vec!["stream 1"],
+        "the retry is dropped, not sent"
+    );
+}
+
+/// Closing the dialog after the retry went out doesn't stop it: the request, and the file write
+/// that follows it, finish as they would have.
+#[tokio::test(start_paused = true)]
+async fn a_wait_called_off_after_the_retry_started_lets_it_finish() {
+    let rig = signed_in().await;
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(1_000);
+    rig.backend.w4.fail_next("stream", busy);
+    let wait = ReplayWait::default();
+    let core = rig.core.clone();
+    let task_wait = wait.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The retry is held once it starts, so the wait is called off while it's on the wire.
+    let gate = rig.backend.w4.hold("stream");
+    tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
+    wait.cancel();
+    gate.send(()).expect("the retry's gate");
+    let download = request
+        .await
+        .expect("the request's task")
+        .expect("the retry finishes");
+    assert_eq!(download.bytes, vec![1, 2, 3, 4]);
+    assert_eq!(rig.backend.w4.count("stream"), 2);
 }
 
 #[tokio::test]

@@ -1070,6 +1070,39 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn a_vp8_share_and_a_busy_server_are_said_in_the_dialog(cx: &mut TestAppContext) {
+        let rig = rig(cx, 1000., CaptureReplayDialog::new);
+        assert!(!rig.has(cx, "replay-capture-vp8"));
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_screen_replay_note(
+                    Some(
+                        semaphore_core::model::ShareVp8Reason::NoEncoder
+                            .replay_note()
+                            .to_owned(),
+                    ),
+                    cx,
+                )
+            })
+        });
+        assert!(rig.has(cx, "replay-capture-vp8"));
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.set_screen_replay_note(None, cx))
+        });
+        assert!(!rig.has(cx, "replay-capture-vp8"));
+
+        assert!(!rig.has(cx, "replay-capture-busy"));
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.set_replay_busy(true, cx))
+        });
+        assert!(rig.has(cx, "replay-capture-busy"));
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.set_replay_busy(false, cx))
+        });
+        assert!(!rig.has(cx, "replay-capture-busy"));
+    }
+
+    #[gpui_kit::test]
     fn an_answer_to_an_older_request_is_dropped(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = snapshot_timeline(cx, &fake);

@@ -2,6 +2,10 @@
 //! the clip library.
 
 use super::{ErrorView, LoadState};
+use std::future::poll_fn;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 
 /// The replay buffer of my screen share. It starts by itself when a share is published in a
 /// channel call (as on the web) and stops with the share or the call.
@@ -194,4 +198,103 @@ pub struct SegmentFailure {
     /// No response, a 5xx or a 429: trying again may work.
     pub transient: bool,
     pub error: crate::platform::CoreError,
+}
+
+/// A replay download's bytes and the response's `Content-Type`: `video/mp4` for an H.264 share,
+/// `video/webm` for a VP8 one. The name is chosen before the request from the share's codec; the
+/// type is only checked against it (a mismatch keeps the user's name and warns), since the same
+/// bytes are written under the name the user confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayDownload {
+    pub bytes: Vec<u8>,
+    pub content_type: Option<String>,
+}
+
+/// The server had no free slot to copy the replay in time (503). One more try is made after its
+/// `Retry-After`, then this is what the user sees.
+pub const REPLAY_BUSY_MESSAGE: &str = "Replay is busy, try again in a moment.";
+
+/// The server refused a replay because the share isn't H.264 (422, `REPLAY_UNSUPPORTED_CODEC`):
+/// an old client published it, or one that can't encode H.264.
+pub const REPLAY_UNSUPPORTED_CODEC_MESSAGE: &str =
+    "Replay needs an H.264 screen share. Update the app, or use a browser that can send H.264.";
+
+/// The server's error code for [`REPLAY_UNSUPPORTED_CODEC_MESSAGE`].
+pub const REPLAY_UNSUPPORTED_CODEC: &str = "REPLAY_UNSUPPORTED_CODEC";
+
+/// The wait before the one retry of a busy replay, when the server doesn't say: the web's 10 s.
+pub const REPLAY_BUSY_DEFAULT_WAIT_MS: u64 = 10_000;
+/// The shortest wait worth making, and the longest a `Retry-After` may hold a replay request.
+pub const REPLAY_BUSY_MIN_WAIT_MS: u64 = 1_000;
+pub const REPLAY_BUSY_MAX_WAIT_MS: u64 = 60_000;
+
+/// How long to wait after a busy (503) replay response: its `Retry-After` in milliseconds,
+/// clamped to 1 s .. 60 s, or 10 s when it didn't say. The web's `retryAfterMs`.
+pub fn replay_busy_wait_ms(retry_after_ms: Option<u64>) -> u64 {
+    retry_after_ms
+        .unwrap_or(REPLAY_BUSY_DEFAULT_WAIT_MS)
+        .clamp(REPLAY_BUSY_MIN_WAIT_MS, REPLAY_BUSY_MAX_WAIT_MS)
+}
+
+/// A replay request's busy wait, which the dialog that asked for it calls off when it closes: the
+/// retry after a busy (503) answer is dropped, so nothing more is sent. It never interrupts a
+/// request already on the wire, nor a download being written after it.
+#[derive(Clone, Default)]
+pub struct ReplayWait(Arc<ReplayWaitInner>);
+
+#[derive(Default)]
+struct ReplayWaitInner {
+    cancelled: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl ReplayWait {
+    /// Calls off this request's busy wait.
+    pub fn cancel(&self) {
+        self.0.cancelled.store(true, Ordering::SeqCst);
+        let waker = self
+            .0
+            .waker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// Whether [`Self::cancel`] was called.
+    pub fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Forgets the registered waiter once the wait ended on its own, so a stored waker doesn't
+    /// keep the finished request's task alive until the dialog closes.
+    pub(crate) fn settled(&self) {
+        self.0
+            .waker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+    }
+
+    /// Resolves once [`Self::cancel`] is called, at once when it already was.
+    pub(crate) async fn wait(&self) {
+        poll_fn(|cx| {
+            if self.cancelled() {
+                return Poll::Ready(());
+            }
+            *self
+                .0
+                .waker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cx.waker().clone());
+            if self.cancelled() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    }
 }

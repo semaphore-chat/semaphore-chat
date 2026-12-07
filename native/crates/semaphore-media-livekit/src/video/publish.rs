@@ -2,9 +2,11 @@
 //! `frontend/src/utils/screenShareQuality.ts` and `voiceActions.ts` (`toggleCameraUnified`), with
 //! the vectors of `screenShareQuality.test.ts`. Pure: nothing here touches a room.
 //!
-//! - **Screen share:** VP8 with rid simulcast. The top layer is the capture size at the chosen
-//!   frame rate with a bitrate sized for both; the lower layers stay cheap, so a weak viewer gets a
-//!   lower layer rather than a stall (the SFU forwards, it doesn't transcode).
+//! - **Screen share:** H.264 with a VP8 backup codec where this computer can encode H.264 (the
+//!   web's choice, and what the server's replay can copy without an encode), VP8 alone where it
+//!   can't; rid simulcast either way. The top layer is the capture size at the chosen frame rate
+//!   with a bitrate sized for both; the lower layers stay cheap, so a weak viewer gets a lower
+//!   layer rather than a stall (the SFU forwards, it doesn't transcode).
 //! - **Camera:** 1280x720 at 30 fps, VP8 simulcast, with livekit-client's 720p encodings (1.7 Mbps
 //!   on top, 180p and 360p below).
 //!
@@ -14,9 +16,11 @@
 //! two compete evenly.
 
 use livekit::options::{
-    DegradationPreference, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
+    BackupCodecPolicy, DegradationPreference, TrackPublishOptions, VideoCodec, VideoEncoding,
+    VideoPreset,
 };
 use livekit::track::TrackSource;
+use semaphore_core::model::{ShareVideoCodec, ShareVp8Reason};
 
 /// Frame rates a screen share can be captured at.
 pub const SCREEN_SHARE_FPS_OPTIONS: [u32; 3] = [15, 30, 60];
@@ -83,27 +87,65 @@ fn even(n: f64) -> u32 {
     ((n / 2.0).floor() as u32 * 2).max(2)
 }
 
-/// 30 fps and up asks for smooth motion (games, video); 15 for sharp, mostly static content.
+/// What the encoder gives up first when CPU or bandwidth runs short: resolution, never frame rate,
+/// at every frame rate (the web's `SCREEN_SHARE_DEGRADATION_PREFERENCE`). Screen content is text and
+/// UI, which has to stay readable even when a share has to drop frames.
+pub fn degradation_preference() -> DegradationPreference {
+    DegradationPreference::MaintainResolution
+}
+
+/// What a screen share can encode on this machine, at the moment its peer connection was made and
+/// now. Pure inputs, so the rule can be tested without a room or a loaded library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentHint {
-    Motion,
-    Detail,
+pub struct ShareCodecInputs {
+    /// A hardware or OS encoder of our own (`openh264::own_encoder`).
+    pub own_encoder: bool,
+    /// The app's OpenH264 setting (`VoiceSettings.openh264`).
+    pub setting_on: bool,
+    /// Cisco's OpenH264 is loaded in this process.
+    pub openh264_loaded: bool,
+    /// H.264 was in libwebrtc's encoder list when this call's peer connection was created. That
+    /// list is read once per connection, so a library that loads later can't help this call.
+    pub pc_had_h264: bool,
+    /// H.264 is in the encoder list now (after the VA-API probe).
+    pub h264_now: bool,
 }
 
-pub fn content_hint(fps: u32) -> ContentHint {
-    if normalize_fps(fps) >= 30 {
-        ContentHint::Motion
-    } else {
-        ContentHint::Detail
+/// The screen share's codec choice and, for VP8, why H.264 wasn't used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareCodecChoice {
+    pub codec: ShareVideoCodec,
+    pub vp8_reason: Option<ShareVp8Reason>,
+}
+
+/// Picks the screen share's codec: H.264 with a VP8 backup only when this connection can offer it
+/// and something on this machine can encode it; VP8 alone otherwise, with the reason the capture
+/// dialog shows. The web, Electron and Android publish H.264 because the server's replay can copy
+/// it without an encode; VP8 shares can't be replayed that way.
+pub fn screen_share_codec(inputs: ShareCodecInputs) -> ShareCodecChoice {
+    let h264 = inputs.pc_had_h264
+        && inputs.h264_now
+        && (inputs.own_encoder || (inputs.setting_on && inputs.openh264_loaded));
+    if h264 {
+        return ShareCodecChoice {
+            codec: ShareVideoCodec::H264,
+            vp8_reason: None,
+        };
     }
-}
-
-/// What the encoder gives up first when CPU or bandwidth runs short: motion keeps a balance of
-/// frame rate and resolution, detail keeps resolution, so text stays readable.
-pub fn degradation_preference(fps: u32) -> DegradationPreference {
-    match content_hint(fps) {
-        ContentHint::Motion => DegradationPreference::Balanced,
-        ContentHint::Detail => DegradationPreference::MaintainResolution,
+    let vp8_reason = if !inputs.own_encoder && !inputs.setting_on {
+        ShareVp8Reason::SettingOff
+    } else if !inputs.own_encoder && !inputs.openh264_loaded {
+        ShareVp8Reason::OpenH264Unavailable
+    } else if !inputs.pc_had_h264 && inputs.h264_now {
+        ShareVp8Reason::NextCall
+    } else {
+        // No encoder at all, or one that was there at connect and is gone now: both leave nothing
+        // this call can encode H.264 with.
+        ShareVp8Reason::NoEncoder
+    };
+    ShareCodecChoice {
+        codec: ShareVideoCodec::Vp8,
+        vp8_reason: Some(vp8_reason),
     }
 }
 
@@ -156,14 +198,26 @@ impl ScreenSharePublish {
             } else {
                 vec![mid]
             },
-            degradation: degradation_preference(top_fps),
+            degradation: degradation_preference(),
         }
     }
 
-    pub fn track_publish_options(&self) -> TrackPublishOptions {
+    /// The share's options for `codec`: H.264 carries a VP8 backup the SFU asks for when a viewer
+    /// can't decode H.264 (`BackupCodecPolicy::Simulcast` keeps both flowing for whoever needs
+    /// each); VP8 has no backup. Layers and bitrates are the same either way.
+    pub fn track_publish_options(&self, codec: ShareVideoCodec) -> TrackPublishOptions {
+        let (video_codec, backup) = match codec {
+            ShareVideoCodec::H264 => (
+                VideoCodec::H264,
+                Some((VideoCodec::VP8, BackupCodecPolicy::Simulcast)),
+            ),
+            ShareVideoCodec::Vp8 => (VideoCodec::VP8, None),
+        };
         TrackPublishOptions {
             source: TrackSource::Screenshare,
-            video_codec: VideoCodec::VP8,
+            video_codec,
+            backup_codec: backup.map(|(codec, _)| codec),
+            backup_codec_policy: backup.map(|(_, policy)| policy).unwrap_or_default(),
             simulcast: true,
             video_encoding: Some(VideoEncoding {
                 max_bitrate: self.top.max_bitrate,
@@ -278,7 +332,7 @@ mod tests {
         assert_eq!(low.max_bitrate, bitrate(480, 270, 15));
         assert!(mid.max_bitrate < o.top.max_bitrate);
         assert!(low.max_bitrate < mid.max_bitrate);
-        let options = o.track_publish_options();
+        let options = o.track_publish_options(ShareVideoCodec::Vp8);
         assert!(options.simulcast);
         assert!(matches!(options.video_codec, VideoCodec::VP8));
         assert_eq!(options.source, TrackSource::Screenshare);
@@ -321,12 +375,141 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_degradation_preference_from_fps() {
-        let pick = |fps| ScreenSharePublish::new(1920, 1080, fps).degradation;
-        assert!(matches!(pick(60), DegradationPreference::Balanced));
-        assert!(matches!(pick(30), DegradationPreference::Balanced));
+    fn keeps_resolution_at_every_frame_rate() {
+        for fps in [15, 30, 60] {
+            let publish = ScreenSharePublish::new(1920, 1080, fps);
+            assert_eq!(
+                publish.degradation,
+                DegradationPreference::MaintainResolution
+            );
+            assert_eq!(
+                publish
+                    .track_publish_options(ShareVideoCodec::Vp8)
+                    .degradation_preference,
+                Some(DegradationPreference::MaintainResolution)
+            );
+        }
+    }
+
+    #[test]
+    fn h264_options_carry_the_vp8_backup_and_vp8_options_have_none() {
+        let publish = ScreenSharePublish::new(1920, 1080, 60);
+        let h264 = publish.track_publish_options(ShareVideoCodec::H264);
+        assert_eq!(h264.video_codec, VideoCodec::H264);
+        assert_eq!(h264.backup_codec, Some(VideoCodec::VP8));
+        assert_eq!(h264.backup_codec_policy, BackupCodecPolicy::Simulcast);
+
+        let vp8 = publish.track_publish_options(ShareVideoCodec::Vp8);
+        assert_eq!(vp8.video_codec, VideoCodec::VP8);
+        assert_eq!(vp8.backup_codec, None);
+        assert_eq!(vp8.backup_codec_policy, BackupCodecPolicy::default());
+    }
+
+    #[test]
+    fn both_codecs_use_the_same_layers_and_bitrates() {
+        let publish = ScreenSharePublish::new(2560, 1440, 30);
+        let h264 = publish.track_publish_options(ShareVideoCodec::H264);
+        let vp8 = publish.track_publish_options(ShareVideoCodec::Vp8);
+        assert_eq!(h264.simulcast, vp8.simulcast);
+        let (h, v) = (
+            h264.video_encoding.as_ref().expect("top encoding"),
+            vp8.video_encoding.as_ref().expect("top encoding"),
+        );
+        assert_eq!(
+            (h.max_bitrate, h.max_framerate),
+            (v.max_bitrate, v.max_framerate)
+        );
+        let encodings = |options| {
+            compute_video_encodings(2560, 1440, options)
+                .into_iter()
+                .map(|encoding| {
+                    (
+                        encoding.rid,
+                        encoding.max_bitrate,
+                        encoding.max_framerate,
+                        encoding.scale_resolution_down_by,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(encodings(&h264), encodings(&vp8));
+    }
+
+    // The codec decision: one case per reason.
+
+    fn choice(
+        own_encoder: bool,
+        setting_on: bool,
+        openh264_loaded: bool,
+        pc_had_h264: bool,
+        h264_now: bool,
+    ) -> ShareCodecChoice {
+        screen_share_codec(ShareCodecInputs {
+            own_encoder,
+            setting_on,
+            openh264_loaded,
+            pc_had_h264,
+            h264_now,
+        })
+    }
+
+    #[test]
+    fn an_own_encoder_sends_h264_even_with_the_setting_off() {
+        assert_eq!(
+            choice(true, false, false, true, true),
+            ShareCodecChoice {
+                codec: ShareVideoCodec::H264,
+                vp8_reason: None,
+            }
+        );
+    }
+
+    #[test]
+    fn openh264_sends_h264_when_the_setting_is_on_and_it_is_loaded() {
+        assert_eq!(
+            choice(false, true, true, true, true).codec,
+            ShareVideoCodec::H264
+        );
+    }
+
+    #[test]
+    fn a_library_left_loaded_with_the_setting_off_is_not_used() {
+        assert_eq!(
+            choice(false, false, true, true, true),
+            ShareCodecChoice {
+                codec: ShareVideoCodec::Vp8,
+                vp8_reason: Some(ShareVp8Reason::SettingOff),
+            }
+        );
+    }
+
+    #[test]
+    fn a_needed_library_that_is_not_loaded_sends_vp8() {
+        assert_eq!(
+            choice(false, true, false, true, true).vp8_reason,
+            Some(ShareVp8Reason::OpenH264Unavailable)
+        );
+    }
+
+    #[test]
+    fn h264_that_arrived_after_connect_waits_for_the_next_call() {
+        assert_eq!(
+            choice(false, true, true, false, true),
+            ShareCodecChoice {
+                codec: ShareVideoCodec::Vp8,
+                vp8_reason: Some(ShareVp8Reason::NextCall),
+            }
+        );
+    }
+
+    #[test]
+    fn no_h264_encoder_now_sends_vp8() {
+        assert_eq!(
+            choice(false, true, true, true, false).vp8_reason,
+            Some(ShareVp8Reason::NoEncoder)
+        );
         assert!(matches!(
-            pick(15),
+            degradation_preference(),
             DegradationPreference::MaintainResolution
         ));
     }
@@ -337,19 +520,13 @@ mod tests {
         assert_eq!(ScreenSharePublish::new(1920, 1080, 0).top.max_framerate, 30);
     }
 
-    #[test]
-    fn maps_fps_to_a_content_hint() {
-        assert_eq!(content_hint(60), ContentHint::Motion);
-        assert_eq!(content_hint(30), ContentHint::Motion);
-        assert_eq!(content_hint(15), ContentHint::Detail);
-    }
-
     // What the SDK builds from them: the same rid layers livekit-client builds.
 
     #[test]
     fn the_sdk_sends_our_three_screen_layers() {
         let o = ScreenSharePublish::new(1920, 1080, 60);
-        let encodings = compute_video_encodings(1920, 1080, &o.track_publish_options());
+        let encodings =
+            compute_video_encodings(1920, 1080, &o.track_publish_options(ShareVideoCodec::Vp8));
         let got: Vec<_> = encodings
             .iter()
             .map(|e| {
@@ -374,7 +551,8 @@ mod tests {
     #[test]
     fn the_sdk_sends_two_screen_layers_below_960px() {
         let o = ScreenSharePublish::new(800, 600, 30);
-        let encodings = compute_video_encodings(800, 600, &o.track_publish_options());
+        let encodings =
+            compute_video_encodings(800, 600, &o.track_publish_options(ShareVideoCodec::Vp8));
         let got: Vec<_> = encodings
             .iter()
             .map(|e| {

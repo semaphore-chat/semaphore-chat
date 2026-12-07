@@ -7,7 +7,7 @@ use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
     Conversation, ListOp, MediaDiagnostics, OsNotification, RemovalCause, ScreenShareRequest,
-    SoundCue, VideoDemand, ViewKey, WatchedStream,
+    ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -83,6 +83,11 @@ pub enum CoreEvent {
     ReplayClipFinished {
         job_id: String,
         result: crate::model::ReplayClipResult,
+    },
+    /// A replay request got its busy (503) answer: `true` while core waits out the server's
+    /// `Retry-After` before its one retry, `false` once that wait is over or the request ended.
+    ReplayBusy {
+        busy: bool,
     },
 }
 
@@ -177,6 +182,10 @@ pub struct ScreenShareStarted {
     /// Its system audio: `None` when not asked for, otherwise whether it started. The screen is
     /// shared either way.
     pub audio: Option<Result<(), String>>,
+    /// What the share publishes. H.264 (with a VP8 backup) is what replay can use; VP8 alone
+    /// can't be replayed without an encode, and [`Self::vp8_reason`] says why it wasn't H.264.
+    pub codec: ShareVideoCodec,
+    pub vp8_reason: Option<ShareVp8Reason>,
 }
 
 /// A voice/video session. Frames and audio devices stay behind the implementation.

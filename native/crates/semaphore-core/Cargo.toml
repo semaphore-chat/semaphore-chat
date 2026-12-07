@@ -11,7 +11,7 @@ publish.workspace = true
 fixtures = []
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "test-util"] }
 # Inline, not workspace, for the same reason as jiff below.
 proptest = "1.12"
 
@@ -21,6 +21,9 @@ proptest = "1.12"
 # in src/platform.rs, implemented in other crates.
 [dependencies]
 async-trait.workspace = true
+# The wait before a busy replay's one retry (`commands/replay.rs`), and the tests' paused clock.
+# Pure Rust, no C, so the core stays checkable for iOS and Android.
+tokio = { version = "1", features = ["macros", "time"] }
 # Inline, not workspace, because scripts/test-policy.sh copies this crate into its own workspace.
 # Timestamps (`Timestamp`, read and written as RFC 3339 by the wire types) and DND windows in the
 # user's timezone. Reads the system tz database on Linux, macOS, Android and iOS; on Windows,

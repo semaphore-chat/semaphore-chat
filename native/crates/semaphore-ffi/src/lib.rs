@@ -34,9 +34,9 @@ use semaphore_core::model::{
     LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
     MessageDraft, MessageLink, MessageRow, ParticipantView, PinnedList, PinnedRow, RailCounts,
     ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
-    SendState, SessionState, ShareResolution, TextSeg, TextStyle, ThreadInfo, UnreadMarker,
-    UploadView, UserView, VideoDemand, VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions,
-    VoiceStatus, VoiceView, WebhookView,
+    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVp8Reason, TextSeg, TextStyle,
+    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
+    VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom};
@@ -455,10 +455,29 @@ pub enum LocalShare {
     Failed { message: String },
 }
 
+#[uniffi::remote(Enum)]
+pub enum ShareVideoCodec {
+    H264,
+    Vp8,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ShareVp8Reason {
+    SettingOff,
+    OpenH264Unavailable,
+    NextCall,
+    NoEncoder,
+}
+
 #[uniffi::remote(Record)]
 pub struct LocalMediaView {
     pub camera: LocalShare,
     pub screen: LocalShare,
+    // No default: 0.32's Kotlin bindings can't render an enum variant as a record field's default
+    // (there is no enum literal in the proc-macro attribute grammar), so Kotlin callers pass it.
+    pub screen_codec: ShareVideoCodec,
+    #[uniffi(default = None)]
+    pub screen_vp8_reason: Option<ShareVp8Reason>,
     pub screen_audio: LocalShare,
     pub may_camera: bool,
     pub may_share: bool,
@@ -789,6 +808,9 @@ pub enum CoreEvent {
     ReplayClipFinished {
         job_id: String,
         result: semaphore_core::model::ReplayClipResult,
+    },
+    ReplayBusy {
+        busy: bool,
     },
 }
 

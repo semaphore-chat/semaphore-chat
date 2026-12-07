@@ -74,7 +74,7 @@ impl HttpFile {
         }
     }
 
-    /// The preview snapshot `snapshot_id`'s WebM.
+    /// The preview snapshot `snapshot_id`: WebM for a VP8 share, MP4 for an H.264 one.
     pub fn snapshot(backend: HttpBackend, snapshot_id: impl Into<String>) -> Self {
         Self {
             backend,

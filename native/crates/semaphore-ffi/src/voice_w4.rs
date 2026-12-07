@@ -415,8 +415,12 @@ impl SemaphoreCore {
     }
 
     pub async fn download_replay(&self, minutes: ReplayMinutes) -> Result<Vec<u8>, CoreError> {
-        self.run(move |core| async move { core.download_replay(minutes).await })
-            .await
+        self.run(move |core| async move {
+            core.download_replay(minutes)
+                .await
+                .map(|download| download.bytes)
+        })
+        .await
     }
 
     pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {

@@ -509,6 +509,7 @@ impl Shell {
             | CoreEvent::WithdrawNotifications { .. }
             | CoreEvent::DesktopSignedIn { .. }
             | CoreEvent::ReplayClipFinished { .. }
+            | CoreEvent::ReplayBusy { .. }
             | CoreEvent::Sound { .. } => {}
             // W5: the community has gone for this user (the owner shows why): home, if it's on
             // screen, and nothing of it to reopen.

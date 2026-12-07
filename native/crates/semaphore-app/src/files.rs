@@ -37,7 +37,7 @@ const _: () = assert!(
 use crate::runtime::Exec;
 use gpui_kit::{AssetSource, Resource, SharedString};
 use semaphore_core::Core;
-use semaphore_core::model::{AttachmentKind, AttachmentView};
+use semaphore_core::model::{AttachmentKind, AttachmentView, ShareVideoCodec};
 use semaphore_ui::kit::UiAssets;
 use semaphore_ui::messages::{MediaRef, MediaSource};
 use std::borrow::Cow;
@@ -576,6 +576,32 @@ pub fn ask_save_path(
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::Task<Option<std::path::PathBuf>> {
     crate::ask_save_path(name, cx)
+}
+
+/// The extension a replay is saved under, from the share's codec: MP4 for an H.264 share, WebM
+/// for a VP8 one. Picked before the save dialog, so the name the user confirms is the one written.
+pub fn replay_extension(codec: ShareVideoCodec) -> &'static str {
+    match codec {
+        ShareVideoCodec::H264 => "mp4",
+        ShareVideoCodec::Vp8 => "webm",
+    }
+}
+
+/// Whether a replay's `content_type` agrees with `path`'s extension. A type we don't know, and a
+/// name we can't read, agree: only MP4-against-WebM is a disagreement, and the user's confirmed
+/// name is kept either way.
+pub fn replay_content_type_matches(path: &std::path::Path, content_type: &str) -> bool {
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    let extension = path.extension().and_then(|value| value.to_str());
+    let named =
+        |expected: &str| extension.is_some_and(|value| value.eq_ignore_ascii_case(expected));
+    if mime.eq_ignore_ascii_case("video/mp4") {
+        named("mp4")
+    } else if mime.eq_ignore_ascii_case("video/webm") {
+        named("webm")
+    } else {
+        true
+    }
 }
 
 /// Writes a download where the user chose, on a blocking thread of the net runtime, and marks it
@@ -1665,6 +1691,29 @@ mod tests {
             budget::animation_cost(&kept).unwrap().frames,
             1,
             "a single frame"
+        );
+    }
+
+    #[test]
+    fn a_replays_extension_follows_the_shares_codec() {
+        assert_eq!(replay_extension(ShareVideoCodec::H264), "mp4");
+        assert_eq!(replay_extension(ShareVideoCodec::Vp8), "webm");
+    }
+
+    #[test]
+    fn a_download_whose_type_disagrees_with_the_name_is_kept() {
+        let named = |path: &str, content_type: &str| {
+            replay_content_type_matches(std::path::Path::new(path), content_type)
+        };
+        assert!(named("/tmp/replay-1.mp4", "video/mp4"));
+        assert!(named("/tmp/replay-1.webm", "video/webm"));
+        assert!(named("/tmp/replay-1.webm", "video/webm; codecs=vp8"));
+        assert!(!named("/tmp/replay-1.webm", "video/mp4"));
+        assert!(!named("/tmp/replay-1.mp4", "video/webm"));
+        assert!(named("/tmp/replay-1.mp4", "application/octet-stream"));
+        assert!(
+            !named("/tmp/replay-1", "video/webm"),
+            "no extension to agree with"
         );
     }
 }

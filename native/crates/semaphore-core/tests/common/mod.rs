@@ -1244,7 +1244,11 @@ impl MediaEngine for FakeMedia {
                 Some(message) => Err(message),
                 None => Ok(()),
             });
-        Ok(ScreenShareStarted { audio })
+        Ok(ScreenShareStarted {
+            audio,
+            codec: semaphore_core::model::ShareVideoCodec::H264,
+            vp8_reason: None,
+        })
     }
     async fn stop_screen_share(&self) {
         self.calls.lock().unwrap().push("screen stop".into());

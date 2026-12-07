@@ -62,7 +62,11 @@ impl From<ShareStarted> for ScreenShareStarted {
             ShareStarted::Started => Some(Ok(())),
             ShareStarted::Failed { message } => Some(Err(message)),
         };
-        Self { audio }
+        Self {
+            audio,
+            codec: semaphore_core::model::ShareVideoCodec::H264,
+            vp8_reason: None,
+        }
     }
 }
 
@@ -248,6 +252,8 @@ impl MediaReport {
             local: LocalMediaView {
                 camera: share(self.local.camera_on),
                 screen: share(self.local.screen_on),
+                screen_codec: semaphore_core::model::ShareVideoCodec::H264,
+                screen_vp8_reason: None,
                 screen_audio: share_audio(
                     self.local.screen_audio_on,
                     self.local.screen_audio_error,
@@ -973,21 +979,19 @@ mod tests {
     #[test]
     fn share_started_maps_each_case() {
         runtime().block_on(async {
+            let expected = |audio| ScreenShareStarted {
+                audio,
+                codec: semaphore_core::model::ShareVideoCodec::H264,
+                vp8_reason: None,
+            };
             let cases = [
-                (ShareStarted::NotAsked, ScreenShareStarted { audio: None }),
-                (
-                    ShareStarted::Started,
-                    ScreenShareStarted {
-                        audio: Some(Ok(())),
-                    },
-                ),
+                (ShareStarted::NotAsked, expected(None)),
+                (ShareStarted::Started, expected(Some(Ok(())))),
                 (
                     ShareStarted::Failed {
                         message: "system audio unavailable".into(),
                     },
-                    ScreenShareStarted {
-                        audio: Some(Err("system audio unavailable".into())),
-                    },
+                    expected(Some(Err("system audio unavailable".into()))),
                 ),
             ];
             for (started, expected) in cases {
