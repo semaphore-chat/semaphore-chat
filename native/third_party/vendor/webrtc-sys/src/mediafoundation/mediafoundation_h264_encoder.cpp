@@ -37,8 +37,7 @@ VARIANT RatioVariant(uint32_t numerator, uint32_t denominator) {
   VARIANT variant;
   VariantInit(&variant);
   variant.vt = VT_UI8;
-  variant.uhVal.QuadPart =
-      (static_cast<ULONGLONG>(numerator) << 32) | denominator;
+  variant.ullVal = (static_cast<ULONGLONG>(numerator) << 32) | denominator;
   return variant;
 }
 
@@ -108,6 +107,7 @@ MediaFoundationH264Encoder::~MediaFoundationH264Encoder() {
 int32_t MediaFoundationH264Encoder::InitEncode(
     const VideoCodec* inst,
     const VideoEncoder::Settings& settings) {
+  (void)settings;
   if (!inst || inst->codecType != kVideoCodecH264) {
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
@@ -163,7 +163,7 @@ int32_t MediaFoundationH264Encoder::InitEncode(
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
 
-  if (!mediafoundation::EnsureStarted()) {
+  if (!livekit_ffi::mediafoundation::EnsureStarted()) {
     RTC_LOG(LS_ERROR) << "Media Foundation: MFStartup failed";
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
@@ -189,9 +189,11 @@ int32_t MediaFoundationH264Encoder::InitEncode(
 bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
                                                      std::string* error) {
   std::string name;
-  if (!mediafoundation::ActivateEncoder(true, &transform_, &name, error)) {
+  if (!livekit_ffi::mediafoundation::ActivateEncoder(true, &transform_, &name,
+                                                     error)) {
     const std::string hardware_error = *error;
-    if (!mediafoundation::ActivateEncoder(false, &transform_, &name, error)) {
+    if (!livekit_ffi::mediafoundation::ActivateEncoder(false, &transform_,
+                                                       &name, error)) {
       *error = hardware_error + "; " + *error;
       return false;
     }
@@ -201,7 +203,8 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
   }
   mft_name_ = name;
 
-  if (!mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_)) {
+  if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(),
+                                                      &async_)) {
     *error = "MF_TRANSFORM_ASYNC_UNLOCK failed";
     return false;
   }
@@ -214,8 +217,8 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
   }
 
   if (hardware_) {
-    if (!mediafoundation::CreateD3dDevice(&d3d_device_, &d3d_context_,
-                                          &device_manager_, error)) {
+    if (!livekit_ffi::mediafoundation::CreateD3dDevice(
+            &d3d_device_, &d3d_context_, &device_manager_, error)) {
       return false;
     }
     transform_->ProcessMessage(
@@ -224,7 +227,7 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
     d3d_ = true;
   }
 
-  if (!mediafoundation::ConfigureEncoder(
+  if (!livekit_ffi::mediafoundation::ConfigureEncoder(
           transform_.Get(), codec.width, codec.height, codec.maxFramerate,
           codec.startBitrate * 1000, d3d_, error)) {
     return false;
@@ -405,7 +408,7 @@ bool MediaFoundationH264Encoder::SubmitFrame(
   }
 
   SetForceKeyFrame(keyframe);
-  ComPtr<IMFSample> sample;
+  Microsoft::WRL::ComPtr<IMFSample> sample;
   HRESULT hr = MFCreateSample(sample.ReleaseAndGetAddressOf());
   if (FAILED(hr) || !sample) {
     *error = "MFCreateSample failed";
@@ -831,8 +834,9 @@ void MediaFoundationH264Encoder::SetRates(
 VideoEncoder::EncoderInfo MediaFoundationH264Encoder::GetEncoderInfo() const {
   EncoderInfo info;
   info.supports_native_handle = false;
-  const std::string name =
-      mft_name_.empty() ? mediafoundation::EncoderName() : mft_name_;
+  const std::string name = mft_name_.empty()
+                               ? livekit_ffi::mediafoundation::EncoderName()
+                               : mft_name_;
   info.implementation_name = name.empty() ? "Media Foundation H.264 encoder"
                                           : "Media Foundation (" + name + ")";
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;

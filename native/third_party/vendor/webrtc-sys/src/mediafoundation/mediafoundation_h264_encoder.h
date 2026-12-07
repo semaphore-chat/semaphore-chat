@@ -26,24 +26,21 @@
 #include "modules/video_coding/codecs/h264/include/h264.h"
 #include "modules/video_coding/include/video_codec_interface.h"
 
-// Forward declarations: ComPtr<T> members are only destroyed in the .cpp,
-// which includes the Windows SDK headers. Keeps <windows.h> out of every
-// translation unit that includes the encoder factory header.
-struct IMFTransform;
-struct IMFMediaEventGenerator;
-struct IMFDXGIDeviceManager;
-struct IMFAttributes;
-struct ID3D11Device;
-struct ID3D11DeviceContext;
-struct ID3D11Texture2D;
-struct IMFMediaBuffer;
-struct IMFSample;
-namespace Microsoft {
-namespace WRL {
-template <typename T>
-class ComPtr;
-}  // namespace WRL
-}  // namespace Microsoft
+// ComPtr<T> members need the SDK's header definitions, not just forward
+// declarations: ComPtr's destructor and special members instantiate in every
+// translation unit that destroys this object.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+// clang-format off
+#include <d3d11.h>
+#include <mfobjects.h>
+#include <mftransform.h>
+#include <wrl/client.h>
+// clang-format on
 
 namespace webrtc {
 

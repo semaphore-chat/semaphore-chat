@@ -217,8 +217,7 @@ VARIANT RatioValue(uint32_t numerator, uint32_t denominator) {
   VARIANT variant;
   VariantInit(&variant);
   variant.vt = VT_UI8;
-  variant.uhVal.QuadPart =
-      (static_cast<ULONGLONG>(numerator) << 32) | denominator;
+  variant.ullVal = (static_cast<ULONGLONG>(numerator) << 32) | denominator;
   return variant;
 }
 
