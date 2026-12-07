@@ -1,5 +1,5 @@
 -- AlterTable
-ALTER TABLE "EgressSession" ADD COLUMN "videoCodec" TEXT NOT NULL DEFAULT 'vp8';
+ALTER TABLE "EgressSession" ADD COLUMN "videoCodec" TEXT;
 
 -- AlterTable
 ALTER TABLE "ReplayChunk" ADD COLUMN "codec" TEXT NOT NULL DEFAULT 'vp8',

@@ -108,6 +108,17 @@ export function videoCodecOf(
   return codec === 'h264' ? 'h264' : 'vp8';
 }
 
+/**
+ * The codec of a published track's MIME type (or a codec name) when it is
+ * one the recorder records; null when it is empty or anything else.
+ */
+export function knownVideoCodec(
+  value: string | null | undefined,
+): ReplayVideoCodec | null {
+  const codec = (value ?? '').toLowerCase().replace(/^video\//, '');
+  return codec === 'h264' || codec === 'vp8' ? codec : null;
+}
+
 /** A `chunk` event, checked and parsed (the fields of a ReplayChunk row). */
 export interface RecorderChunk {
   seq: number;

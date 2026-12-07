@@ -59,6 +59,7 @@ import {
   RecorderSpec,
   ReplayVideoCodec,
   eventFields,
+  knownVideoCodec,
   parseChunkEvent,
   recorderKeys,
   videoCodecOf,
@@ -244,7 +245,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     roomName: string;
     videoTrackId: string;
     audioTrackId?: string;
-    /** The published track's codec (its MIME type or codec name) */
+    /** The published track's codec (its MIME type or codec name; empty: not known yet) */
     videoCodec?: string;
   }): Promise<EgressSession> {
     const { userId, channelId, roomName, videoTrackId, audioTrackId } = params;
@@ -260,7 +261,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         channelId,
         segmentPath: sessionId,
         recording: 'passthrough',
-        videoCodec: videoCodecOf(params.videoCodec),
+        // null when the track's codec isn't known yet: the first chunk's
+        videoCodec: knownVideoCodec(params.videoCodec),
         status: 'active',
         startedAt: new Date(),
       },

@@ -67,7 +67,9 @@ import {
   ReplayPassthroughService,
 } from './replay-passthrough.service';
 import { SNAPSHOT_PREVIEW } from './replay-media';
-import { videoCodecOf } from './replay-recorder.util';
+import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
+import { ReplayBusyException } from './exceptions/replay-busy.exception';
+import { knownVideoCodec, videoCodecOf } from './replay-recorder.util';
 import {
   ReplayClipEncodeResult,
   ReplayClipFinalizeJobData,
@@ -256,6 +258,7 @@ export class LivekitReplayService
       userId,
       videoTrackId,
       audioTrackId,
+      this.passthrough.recordingMode === 'passthrough',
     );
 
     // Check if user already has an active session (enforce one session per user)
@@ -413,12 +416,18 @@ export class LivekitReplayService
    * published, so the server may take a moment to list it: asks a few times.
    * Anything else is refused, however it was meant: tracks in other rooms and
    * other people's tracks are not theirs to record.
+   *
+   * With `needCodec` (passthrough recording) it also asks again while the
+   * video track's codec (mimeType) is empty or unknown; still unknown after
+   * the retries, it returns the participant anyway (the recorder's first
+   * chunk tells the codec then).
    */
   private async findOwnTracksParticipant(
     roomName: string,
     userId: string,
     videoTrackId: string,
     audioTrackId?: string,
+    needCodec = false,
   ): Promise<ParticipantInfo> {
     const denied = () =>
       new ForbiddenException('You can only record your own tracks');
@@ -441,14 +450,20 @@ export class LivekitReplayService
         participant.tracks.some(
           (track) => track.sid === sid && track.type === type,
         );
+      const last = attempt >= LivekitReplayService.TRACK_LOOKUP_RETRIES;
       if (
         has(videoTrackId, TrackType.VIDEO) &&
         (!audioTrackId || has(audioTrackId, TrackType.AUDIO))
       ) {
-        return participant;
+        const mimeType = participant.tracks.find(
+          (track) => track.sid === videoTrackId,
+        )?.mimeType;
+        if (!needCodec || knownVideoCodec(mimeType) || last) {
+          return participant;
+        }
       }
 
-      if (attempt >= LivekitReplayService.TRACK_LOOKUP_RETRIES) throw denied();
+      if (last) throw denied();
       await new Promise((resolve) =>
         setTimeout(resolve, LivekitReplayService.TRACK_LOOKUP_DELAY_MS),
       );
@@ -1748,9 +1763,11 @@ export class LivekitReplayService
     session: EgressSession,
     dto: CaptureReplayDto,
   ): Promise<string> {
-    // Before the snapshot, by the codec the share started in; again after,
-    // by its chunks' (which decide how the clip is made)
-    await this.passthrough.assertCanClip(session.videoCodec);
+    // Before the snapshot, by the share's codec when known; again after, by
+    // its chunks' (which decide how the clip is made)
+    if (session.videoCodec) {
+      await this.passthrough.assertCanClip(session.videoCodec);
+    }
     const snapshot = dto.snapshotId
       ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
       : await this.passthrough.createSnapshot(userId, session);
@@ -1792,13 +1809,19 @@ export class LivekitReplayService
     session: EgressSession,
     durationMinutes: number,
   ): Promise<string> {
-    await this.passthrough.assertCanClip(session.videoCodec);
+    if (session.videoCodec) {
+      await this.passthrough.assertCanClip(session.videoCodec);
+    }
     const snapshot = await this.passthrough.createSnapshot(userId, session);
     const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
     if (videoCodecOf(snapshot.codec) === 'h264') {
       try {
         return await this.passthrough.copyClipNow(snapshot, range);
       } catch (error) {
+        // Every copy slot stayed taken: busy, not broken
+        if (error instanceof SlotWaitTimeoutError) {
+          throw new ReplayBusyException();
+        }
         throw new BadRequestException(
           `Could not make the replay: ${getErrorMessage(error)}`,
         );

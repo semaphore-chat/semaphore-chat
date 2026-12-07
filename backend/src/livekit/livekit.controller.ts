@@ -31,6 +31,7 @@ import { DatabaseService } from '@/database/database.service';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { FULL_PUBLISH_GRANT, publishGrantFor } from './publish-grant.util';
 import { LivekitReplayService } from './livekit-replay.service';
+import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { ClipLibraryService } from './clip-library.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import { CreateTokenDto } from './dto/create-token.dto';
@@ -380,10 +381,17 @@ export class LivekitController {
     };
 
     try {
-      tempPath = await this.livekitReplayService.streamReplay(
-        userId,
-        query.durationMinutes,
-      );
+      try {
+        tempPath = await this.livekitReplayService.streamReplay(
+          userId,
+          query.durationMinutes,
+        );
+      } catch (error) {
+        if (error instanceof ReplayBusyException) {
+          res.setHeader('Retry-After', String(error.retryAfterSeconds));
+        }
+        throw error;
+      }
       const pathToSend = tempPath;
 
       const stats = await this.storageService.getFileStats(pathToSend);

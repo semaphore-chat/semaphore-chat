@@ -156,6 +156,8 @@ describe('ReplayPassthroughService', () => {
         status: 'active',
       });
       expect(result.id).toBe(data.id);
+      // no codec given: not known yet (the first chunk's)
+      expect(data.videoCodec).toBeNull();
       expect(redis.hset).toHaveBeenCalledWith(
         'replay:rec:want',
         data.id,
@@ -171,6 +173,20 @@ describe('ReplayPassthroughService', () => {
         chunkSeconds: 20,
       });
       expect(redis.publish).toHaveBeenCalledWith('replay:rec:changed', data.id);
+    });
+
+    it('stores the codec of the published track', async () => {
+      const { service, db, redis } = setup();
+      heartbeat(redis, { active: 0, capacity: 8 });
+      db.egressSession.create.mockImplementation(({ data }) =>
+        Promise.resolve(data),
+      );
+      await service.start({ ...params, videoCodec: 'video/H264' });
+      await service.start({ ...params, videoCodec: 'video/VP8' });
+      await service.start({ ...params, videoCodec: 'video/AV1' });
+      expect(
+        db.egressSession.create.mock.calls.map((c) => c[0].data.videoCodec),
+      ).toEqual(['h264', 'vp8', null]);
     });
 
     it('is 503 without a live recorder heartbeat, and nothing is created', async () => {

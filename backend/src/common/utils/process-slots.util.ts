@@ -3,6 +3,14 @@ import {
   MEDIA_SLOT_WAIT_MS,
 } from '@/common/constants/media-limits.constant';
 
+/** A task that waited the whole wait limit for a slot and didn't get one. */
+export class SlotWaitTimeoutError extends Error {
+  constructor(waitMs: number) {
+    super(`No free media slot after ${waitMs} ms`);
+    this.name = 'SlotWaitTimeoutError';
+  }
+}
+
 /**
  * A process-wide counting semaphore: at most `size` tasks run at once, and a
  * task that can't start within `waitMs` is rejected instead of queueing
@@ -40,7 +48,7 @@ export class ProcessSlots {
       const timer = setTimeout(() => {
         const index = this.waiting.indexOf(grant);
         if (index !== -1) this.waiting.splice(index, 1);
-        reject(new Error(`No free media slot after ${this.waitMs} ms`));
+        reject(new SlotWaitTimeoutError(this.waitMs));
       }, this.waitMs);
       this.waiting.push(grant);
     });

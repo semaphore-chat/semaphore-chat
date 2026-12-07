@@ -811,9 +811,10 @@ model EgressSession {
   // "passthrough" (the replay recorder's chunks as published, no transcode; egressId is then a
   // placeholder, "recorder-<id>"). Fixed when the session starts.
   recording   String    @default("composite")
-  // Passthrough: the codec the share was published in when the session started, "vp8" or
-  // "h264" (anything else counts as "vp8"). The chunks' own codec decides how a clip is made.
-  videoCodec  String    @default("vp8")
+  // Passthrough: the codec the share is published in, "vp8" or "h264": from the track at start,
+  // or, when LiveKit didn't list its codec yet, from the recorder's first chunk (null until then).
+  // The chunks' own codec decides how a clip is made.
+  videoCodec  String?
   startedAt   DateTime
   endedAt     DateTime?
   createdAt   DateTime  @default(now())

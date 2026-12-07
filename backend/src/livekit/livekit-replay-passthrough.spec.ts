@@ -1,4 +1,5 @@
 import { TestBed } from '@suites/unit';
+import { TrackType } from 'livekit-server-sdk';
 import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
@@ -19,6 +20,8 @@ import {
   ClipAbandonedError,
   ReplayPassthroughService,
 } from './replay-passthrough.service';
+import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
+import { ReplayBusyException } from './exceptions/replay-busy.exception';
 
 /** The passthrough branches of LivekitReplayService (REPLAY_RECORDING=passthrough). */
 describe('LivekitReplayService (passthrough recording)', () => {
@@ -27,6 +30,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
   let passthrough: any;
   let unitRef: any;
   const egressClient = { stopEgress: jest.fn(), listEgress: jest.fn() };
+  const roomService = { getParticipant: jest.fn() };
 
   const session = {
     id: 'session-1',
@@ -45,7 +49,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
       .mock(EGRESS_CLIENT)
       .final(egressClient)
       .mock(ROOM_SERVICE_CLIENT)
-      .final({ getParticipant: jest.fn() })
+      .final(roomService)
       .mock(ConfigService)
       .final({ get: jest.fn() })
       .compile();
@@ -293,6 +297,37 @@ describe('LivekitReplayService (passthrough recording)', () => {
     expect(passthrough.waitForClip).not.toHaveBeenCalled();
   });
 
+  it('a download that finds every copy slot taken is a 503 "busy", not a 400', async () => {
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'h264',
+    });
+    passthrough.createSnapshot.mockResolvedValue({ codec: 'h264' });
+    passthrough.resolveRange.mockReturnValue({
+      startSeconds: 0,
+      endSeconds: 60,
+    });
+    passthrough.copyClipNow.mockRejectedValue(new SlotWaitTimeoutError(60_000));
+
+    const error = await service
+      .streamReplay('user-1', 1)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ReplayBusyException);
+    expect((error as ReplayBusyException).getStatus()).toBe(503);
+    expect((error as ReplayBusyException).message).toBe(
+      'Replay is busy, try again in a moment.',
+    );
+    expect((error as ReplayBusyException).retryAfterSeconds).toBeGreaterThan(0);
+    // any other copy failure stays a 400
+    passthrough.copyClipNow.mockRejectedValue(
+      new Error('ffmpeg exited with 1'),
+    );
+    await expect(service.streamReplay('user-1', 1)).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
   it('serves an H.264 preview as MP4 and a VP8 one as WebM', async () => {
     passthrough.getSnapshot.mockResolvedValueOnce({
       path: '/w/preview.mp4',
@@ -306,6 +341,70 @@ describe('LivekitReplayService (passthrough recording)', () => {
     await expect(
       service.getPreviewSnapshotPath('user-1', 'snap-1'),
     ).resolves.toEqual({ path: '/w/preview.webm', contentType: 'video/webm' });
+  });
+
+  describe('start without a codec on the track yet', () => {
+    const delay = (LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS;
+    beforeAll(() => ((LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS = 0));
+    afterAll(
+      () => ((LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS = delay),
+    );
+    const tracks = (mimeType: string) => ({
+      tracks: [{ sid: 'TR_v', type: TrackType.VIDEO, mimeType }],
+    });
+    const start = () =>
+      service.startReplayBuffer({
+        userId: 'user-1',
+        channelId: 'channel-1',
+        videoTrackId: 'TR_v',
+      });
+
+    beforeEach(() => {
+      roomService.getParticipant.mockReset();
+      db.egressSession.findFirst.mockResolvedValue(null);
+      passthrough.recordingMode = 'passthrough';
+      passthrough.start.mockResolvedValue(session);
+    });
+
+    it('asks again while the mimeType is empty', async () => {
+      const getParticipant = roomService.getParticipant;
+      getParticipant
+        .mockResolvedValueOnce(tracks(''))
+        .mockResolvedValueOnce(tracks('video/H264'));
+      await start();
+      expect(getParticipant).toHaveBeenCalledTimes(2);
+      expect(passthrough.start).toHaveBeenCalledWith(
+        expect.objectContaining({ videoCodec: 'video/H264' }),
+      );
+    });
+
+    it('still empty after the retries: starts anyway, the first chunk tells the codec', async () => {
+      const getParticipant = roomService.getParticipant;
+      getParticipant.mockResolvedValue(tracks(''));
+      await start();
+      expect(getParticipant).toHaveBeenCalledTimes(5);
+      expect(passthrough.start).toHaveBeenCalledWith(
+        expect.objectContaining({ videoCodec: '' }),
+      );
+    });
+
+    it('a clip before the first chunk skips the worker check until the chunks say the codec', async () => {
+      db.egressSession.findFirst.mockResolvedValue({
+        ...session,
+        videoCodec: null,
+      });
+      const snapshot = { snapshotId: 'snap-1', codec: 'h264' };
+      passthrough.createSnapshot.mockResolvedValue(snapshot);
+      passthrough.resolveRange.mockReturnValue({
+        startSeconds: 0,
+        endSeconds: 60,
+      });
+      passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
+      await expect(service.streamReplay('user-1', 1)).resolves.toBe(
+        '/work/clips/x.mp4',
+      );
+      expect(passthrough.assertCanClip).not.toHaveBeenCalled();
+    });
   });
 
   it('start records the codec the share is published in', async () => {
@@ -393,7 +492,10 @@ describe('LivekitReplayService (passthrough recording)', () => {
   });
 
   it('capture-async queues a clip from the given snapshot', async () => {
-    db.egressSession.findFirst.mockResolvedValue(session);
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'vp8',
+    });
     const snapshot = { snapshotId: 'snap-1', sessionId: 'session-1' };
     passthrough.getSnapshot.mockResolvedValue(snapshot);
     passthrough.resolveRange.mockReturnValue({
@@ -412,7 +514,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     ).resolves.toEqual({ jobId: 'job-1' });
 
     // by the session's codec before the snapshot, by the snapshot's after
-    expect(passthrough.assertCanClip).toHaveBeenNthCalledWith(1, undefined);
+    expect(passthrough.assertCanClip).toHaveBeenNthCalledWith(1, 'vp8');
     expect(passthrough.assertCanClip).toHaveBeenNthCalledWith(2, undefined);
     expect(passthrough.enqueueClip).toHaveBeenCalledWith({
       snapshot,
