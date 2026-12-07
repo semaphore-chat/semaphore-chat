@@ -7,6 +7,7 @@ import {
   TIMEOUT_EXPIRY_QUEUE,
   REPLAY_CLIP_ENCODE_QUEUE,
   REPLAY_CLIP_FINALIZE_QUEUE,
+  REPLAY_CLIP_QUEUE,
   JOBS_QUEUE_PREFIX,
 } from './jobs.constants';
 
@@ -111,6 +112,15 @@ import {
       },
       {
         name: REPLAY_CLIP_FINALIZE_QUEUE,
+        defaultJobOptions: {
+          attempts: 1,
+          removeOnComplete: { age: 3600 },
+          removeOnFail: { age: 86400 },
+        },
+      },
+      {
+        // H.264 clips: copy and finalize in one job, in the API
+        name: REPLAY_CLIP_QUEUE,
         defaultJobOptions: {
           attempts: 1,
           removeOnComplete: { age: 3600 },

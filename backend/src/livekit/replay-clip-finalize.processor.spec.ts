@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
+import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
 
 function job(
   data: Record<string, unknown>,
@@ -34,9 +35,8 @@ describe('ReplayClipFinalizeProcessor', () => {
   const ws = { sendToRoom: jest.fn() };
   const metrics = { recordEncode: jest.fn() };
   const processor = new ReplayClipFinalizeProcessor(
-    replay as any,
     passthrough as any,
-    ws as any,
+    new ReplayClipOutcomeService(replay as any, passthrough as any, ws as any),
     metrics as any,
   );
 

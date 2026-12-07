@@ -5625,7 +5625,7 @@
             }
           }
         },
-        "summary": "Passthrough recording: snapshot the replay buffer into one WebM for the\ntrim preview (stream copy, no encode). See session-info's `recording`.\nEach copies the whole buffer: 10 a minute, one at a time per user (429).",
+        "summary": "Passthrough recording: snapshot the replay buffer into one WebM (VP8)\nor MP4 (H.264) for the trim preview (stream copy, no encode). See session-info's `recording`.\nEach copies the whole buffer: 10 a minute, one at a time per user (429).",
         "tags": [
           "Livekit"
         ]
@@ -5646,9 +5646,15 @@
         ],
         "responses": {
           "200": {
-            "description": "Preview snapshot (WebM)",
+            "description": "Preview snapshot (WebM or MP4)",
             "content": {
               "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -5667,7 +5673,7 @@
             }
           }
         },
-        "summary": "A preview snapshot's WebM (VP8/Opus), with range requests",
+        "summary": "A preview snapshot, with range requests: WebM (VP8/Opus) for a VP8\nrecording, MP4 (H.264/AAC) for an H.264 one",
         "tags": [
           "Livekit"
         ]

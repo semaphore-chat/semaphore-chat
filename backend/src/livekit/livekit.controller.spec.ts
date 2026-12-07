@@ -40,6 +40,7 @@ function makeDownloadResponse(
   return res;
 }
 import { LivekitException } from './exceptions/livekit.exception';
+import { ReplayBusyException } from './exceptions/replay-busy.exception';
 
 describe('LivekitController', () => {
   let controller: LivekitController;
@@ -671,6 +672,21 @@ describe('LivekitController', () => {
 
   describe('streamReplay', () => {
     const replayPath = '/tmp/replay-stream-user.mp4';
+    it('a busy server answers 503 with Retry-After', async () => {
+      replayService.streamReplay.mockRejectedValueOnce(
+        new ReplayBusyException(10),
+      );
+      const res = makeDownloadResponse(() => undefined);
+      await expect(
+        controller.streamReplay(
+          { durationMinutes: 1 },
+          { user: { id: 'busy-user' } } as unknown as AuthenticatedRequest,
+          res as unknown as Response,
+        ),
+      ).rejects.toBeInstanceOf(ReplayBusyException);
+      expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '10');
+    });
+
     const query: StreamReplayDto = { durationMinutes: 1 };
     const reqFor = (userId: string) =>
       ({ user: { id: userId } }) as unknown as AuthenticatedRequest;

@@ -18,8 +18,10 @@ function setup(mode = 'passthrough') {
         id: 'session-1',
         status: 'active',
         recording: 'passthrough',
+        videoCodec: 'vp8',
       }),
       findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     replayChunk: { upsert: jest.fn().mockResolvedValue({}) },
   };
@@ -80,6 +82,9 @@ describe('ReplayRecorderEventsService', () => {
           epochSync: 'sr',
           recovered: false,
           recorder: 'rec-a',
+          codec: 'vp8',
+          audioCodec: 'opus',
+          spsHash: null,
         },
         update: {},
       });
@@ -87,6 +92,51 @@ describe('ReplayRecorderEventsService', () => {
       expect(redis.del).toHaveBeenCalledWith(
         'replay:recorder-failures:session-1',
       );
+    });
+
+    it('stores an H.264 chunk with its codecs and parameter-set hash', async () => {
+      const { service, db } = setup();
+      await service.handleEvent(
+        chunkEvent({
+          file: 'c-000004.mkv',
+          codec: 'h264',
+          audioCodec: 'aac',
+          spsHash: '9f3c',
+        }),
+      );
+      expect(db.replayChunk.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            filename: 'c-000004.mkv',
+            codec: 'h264',
+            audioCodec: 'aac',
+            spsHash: '9f3c',
+          }),
+        }),
+      );
+    });
+
+    it("takes the share's codec from the first chunk when the start didn't know it", async () => {
+      const { service, db } = setup();
+      db.egressSession.findUnique.mockResolvedValue({
+        id: 'session-1',
+        status: 'active',
+        recording: 'passthrough',
+        videoCodec: null,
+      });
+      await service.handleEvent(
+        chunkEvent({ file: 'c-000004.mkv', codec: 'h264', audioCodec: 'aac' }),
+      );
+      expect(db.egressSession.updateMany).toHaveBeenCalledWith({
+        where: { id: 'session-1', videoCodec: null },
+        data: { videoCodec: 'h264' },
+      });
+    });
+
+    it('leaves a known codec alone', async () => {
+      const { service, db } = setup();
+      await service.handleEvent(chunkEvent());
+      expect(db.egressSession.updateMany).not.toHaveBeenCalled();
     });
 
     it('is idempotent: the same event twice is the same upsert', async () => {

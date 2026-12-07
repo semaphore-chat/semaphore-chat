@@ -357,6 +357,8 @@ services:
       REDIS_PORT: "6379"
       RECORDER_OUTPUT_PATH: /out
       RECORDER_ID: recorder-dev
+      # Record H.264 shares too (the backend copies their clips, no encode)
+      RECORDER_H264: ${RECORDER_H264:-true}
     volumes:
       - egress-data:/out
     depends_on:

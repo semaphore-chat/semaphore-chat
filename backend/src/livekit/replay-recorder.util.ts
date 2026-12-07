@@ -85,6 +85,40 @@ export const RECORDER_EVENTS_GROUP = 'backend';
 /** One recorder event, its fields as strings (recorder/README.md). */
 export type RecorderEvent = Record<string, string>;
 
+/** A recording's video codec: VP8 chunks are WebM, H.264 chunks Matroska. */
+export type ReplayVideoCodec = 'vp8' | 'h264';
+
+/** The audio that goes with each video codec in a chunk. */
+const CHUNK_FORMATS: Record<
+  ReplayVideoCodec,
+  { extension: string; audioCodec: string }
+> = {
+  vp8: { extension: '.webm', audioCodec: 'opus' },
+  h264: { extension: '.mkv', audioCodec: 'aac' },
+};
+
+/**
+ * The codec of a recorder record or a published track: 'h264' for H.264,
+ * anything else (absent: records from before H.264) 'vp8'.
+ */
+export function videoCodecOf(
+  value: string | null | undefined,
+): ReplayVideoCodec {
+  const codec = (value ?? '').toLowerCase().replace(/^video\//, '');
+  return codec === 'h264' ? 'h264' : 'vp8';
+}
+
+/**
+ * The codec of a published track's MIME type (or a codec name) when it is
+ * one the recorder records; null when it is empty or anything else.
+ */
+export function knownVideoCodec(
+  value: string | null | undefined,
+): ReplayVideoCodec | null {
+  const codec = (value ?? '').toLowerCase().replace(/^video\//, '');
+  return codec === 'h264' || codec === 'vp8' ? codec : null;
+}
+
 /** A `chunk` event, checked and parsed (the fields of a ReplayChunk row). */
 export interface RecorderChunk {
   seq: number;
@@ -99,11 +133,18 @@ export interface RecorderChunk {
   epochSync: string;
   recovered: boolean;
   recorder: string | null;
+  codec: ReplayVideoCodec;
+  audioCodec: string;
+  /** H.264: identifies the chunk's parameter sets */
+  spsHash: string | null;
 }
 
 /**
  * Parse a `chunk` event; null when it is malformed. The file name must be a
- * plain `.webm` name, so it can only point inside the session's directory.
+ * plain name, so it can only point inside the session's directory, ending in
+ * its codec's extension: `.webm` for VP8 (also when `codec` is absent),
+ * `.mkv` for H.264. Other codecs, and audio other than the codec's (Opus
+ * with VP8, AAC with H.264), are refused.
  */
 export function parseChunkEvent(event: RecorderEvent): RecorderChunk | null {
   const seq = Number(event.seq);
@@ -113,7 +154,13 @@ export function parseChunkEvent(event: RecorderEvent): RecorderChunk | null {
   const width = Number(event.width);
   const height = Number(event.height);
   const file = event.file ?? '';
+  const codec = event.codec || 'vp8';
+  const format =
+    codec === 'vp8' || codec === 'h264' ? CHUNK_FORMATS[codec] : undefined;
+  const audioCodec = event.audioCodec || format?.audioCodec;
   if (
+    !format ||
+    audioCodec !== format.audioCodec ||
     !Number.isInteger(seq) ||
     seq < 0 ||
     !Number.isFinite(startSeconds) ||
@@ -125,7 +172,7 @@ export function parseChunkEvent(event: RecorderEvent): RecorderChunk | null {
     file.includes('/') ||
     file.includes('\\') ||
     file.startsWith('.') ||
-    !file.endsWith('.webm')
+    !file.endsWith(format.extension)
   ) {
     return null;
   }
@@ -141,6 +188,9 @@ export function parseChunkEvent(event: RecorderEvent): RecorderChunk | null {
     epochSync: event.epochSync || event.sync || 'sr',
     recovered: event.recovered === 'true',
     recorder: event.recorder || null,
+    codec: codec as ReplayVideoCodec,
+    audioCodec,
+    spsHash: event.spsHash || null,
   };
 }
 

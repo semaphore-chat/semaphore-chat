@@ -13,6 +13,11 @@ export const REPLAY_CLIP_ENCODE_QUEUE = 'replay-clip-encode';
 export const JOBS_QUEUE_PREFIX = 'semaphore:jobs';
 /** Passthrough replay: parent of each encode, turns the encoded file into a clip (API). */
 export const REPLAY_CLIP_FINALIZE_QUEUE = 'replay-clip-finalize';
+/**
+ * Passthrough replay, H.264 recordings: the clip stream-copied into an MP4
+ * and made a clip in one job, consumed by the API (no worker, no encode).
+ */
+export const REPLAY_CLIP_QUEUE = 'replay-clip';
 
 /**
  * Deterministic id of the delayed job that ends a community timeout, one per

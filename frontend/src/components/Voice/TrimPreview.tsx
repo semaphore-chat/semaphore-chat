@@ -89,7 +89,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     refetchInterval: false, // No polling — use WebSocket event + manual refresh
   });
 
-  // Passthrough recording: the preview is a snapshot of the buffer (one WebM
+  // Passthrough recording: the preview is a snapshot of the buffer (one WebM or MP4
   // played by a plain <video>), not the HLS playlist.
   const isPassthrough = sessionInfo?.recording === 'passthrough';
   const [snapshot, setSnapshot] = useState<ReplaySnapshotResponseDto | null>(null);

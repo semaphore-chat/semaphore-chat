@@ -26,6 +26,8 @@ import { ReplayPassthroughService } from './replay-passthrough.service';
 import { ReplayRecorderEventsService } from './replay-recorder-events.service';
 import { ReplayWorkerMetricsService } from './replay-worker-metrics.service';
 import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
+import { ReplayClipCopyProcessor } from './replay-clip-copy.processor';
+import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
 
 @Module({
   imports: [
@@ -60,6 +62,8 @@ import { ReplayClipFinalizeProcessor } from './replay-clip-finalize.processor';
     ReplayPassthroughService,
     ReplayRecorderEventsService,
     ReplayClipFinalizeProcessor,
+    ReplayClipCopyProcessor,
+    ReplayClipOutcomeService,
     ReplayWorkerMetricsService,
   ],
   exports: [

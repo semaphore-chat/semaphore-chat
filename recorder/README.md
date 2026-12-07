@@ -63,7 +63,7 @@ Every event also carries `sessionId` and `recorder`. When a recorder shuts down 
 | `RECORDER_ID` | hostname | |
 | `RECORDER_HTTP_PORT` | 8090 | `/healthz`, `/readyz` (Redis reachable), `/metrics` (Prometheus, `recorder_*`). |
 | `RECORDER_REPORT_WAIT_SECONDS` | 15 | How long to wait for a first sender report before mapping by arrival time. |
-| `RECORDER_H264` | false | Record H.264 shares. Off until the backend reads H.264 chunks: while off, an H.264 share fails with `code=unsupported_codec`, as before (Helm: `recorder.h264`). |
+| `RECORDER_H264` | false | Record H.264 shares. The Helm chart (`recorder.h264`) and Compose turn it on: the backend copies H.264 clips into MP4 without an encode. Needs a backend that reads H.264 chunks; while off, an H.264 share fails with `code=unsupported_codec`. |
 | `RECORDER_KEYFRAME_SECONDS` | 10 | H.264: ask for a keyframe when none has come for this long (0: off). |
 | `RECORDER_FFMPEG` | `/ffmpeg` | H.264: the FFmpeg binary for the live AAC encoder. |
 | `LOG_LEVEL` | info | JSON logs on stdout. |

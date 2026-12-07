@@ -49,8 +49,9 @@ function setup(env: Record<string, string> = {}) {
     xrange: jest.fn().mockResolvedValue([]),
     xrevrange: jest.fn().mockResolvedValue([]),
   };
-  const finalizeQueue = { opts: {} };
+  const finalizeQueue = { name: 'replay-clip-finalize', opts: {} };
   const flow = { add: jest.fn() };
+  const clipQueue = { name: 'replay-clip', opts: {}, add: jest.fn() };
   const config = {
     get: jest.fn(
       (key: string) =>
@@ -67,8 +68,9 @@ function setup(env: Record<string, string> = {}) {
     redis as any,
     finalizeQueue as any,
     flow as any,
+    clipQueue as any,
   );
-  return { service, db, storage, redis, flow };
+  return { service, db, storage, redis, flow, clipQueue };
 }
 
 /** A live recorder with `active` of `capacity` recordings. */
@@ -154,6 +156,8 @@ describe('ReplayPassthroughService', () => {
         status: 'active',
       });
       expect(result.id).toBe(data.id);
+      // no codec given: not known yet (the first chunk's)
+      expect(data.videoCodec).toBeNull();
       expect(redis.hset).toHaveBeenCalledWith(
         'replay:rec:want',
         data.id,
@@ -169,6 +173,20 @@ describe('ReplayPassthroughService', () => {
         chunkSeconds: 20,
       });
       expect(redis.publish).toHaveBeenCalledWith('replay:rec:changed', data.id);
+    });
+
+    it('stores the codec of the published track', async () => {
+      const { service, db, redis } = setup();
+      heartbeat(redis, { active: 0, capacity: 8 });
+      db.egressSession.create.mockImplementation(({ data }) =>
+        Promise.resolve(data),
+      );
+      await service.start({ ...params, videoCodec: 'video/H264' });
+      await service.start({ ...params, videoCodec: 'video/VP8' });
+      await service.start({ ...params, videoCodec: 'video/AV1' });
+      expect(
+        db.egressSession.create.mock.calls.map((c) => c[0].data.videoCodec),
+      ).toEqual(['h264', 'vp8', null]);
     });
 
     it('is 503 without a live recorder heartbeat, and nothing is created', async () => {
@@ -391,6 +409,115 @@ describe('ReplayPassthroughService', () => {
       expect(snapshot.concat).toContain(
         `file '${path.join(snapDir, 'open-c-000001.webm')}'\nduration 12.500000`,
       );
+    });
+
+    /** An H.264 chunk row (Matroska, AAC) */
+    const h264 = (seq: number, over: Record<string, unknown> = {}) =>
+      row(seq, {
+        filename: `c-${String(seq).padStart(6, '0')}.mkv`,
+        codec: 'h264',
+        audioCodec: 'aac',
+        spsHash: 'aa11',
+        ...over,
+      });
+
+    it('H.264: Matroska chunks into an MP4 preview; chunks of another codec are left out', async () => {
+      const { service, db } = snapshotSetup();
+      const rows = [row(0), h264(1, { hasAudio: false }), h264(2)];
+      for (const r of rows) await fs.writeFile(path.join(dir, r.filename), '');
+      db.replayChunk.findMany.mockResolvedValue([...rows].reverse());
+
+      const snapshot = await service.createSnapshot('user-1', session);
+
+      const snapDir = path.dirname(snapshot.path);
+      expect(snapshot.codec).toBe('h264');
+      expect(path.basename(snapshot.path)).toBe('preview.mp4');
+      // Chunk 1 has no audio: silent AAC in Matroska takes its place
+      expect(ffmpeg[0]).toEqual(
+        expect.arrayContaining([
+          path.join(snapDir, 'c-000001.mkv'),
+          'aac',
+          'matroska',
+          path.join(snapDir, 'silent-1.mkv'),
+        ]),
+      );
+      expect(snapshot.concat).toBe(
+        [
+          'ffconcat version 1.0',
+          `file '${path.join(snapDir, 'silent-1.mkv')}'`,
+          'duration 30.000000',
+          `file '${path.join(snapDir, 'c-000002.mkv')}'`,
+          'duration 30.000000',
+          '',
+        ].join('\n'),
+      );
+      expect(ffmpeg[1].slice(-3)).toEqual(['-f', 'mp4', snapshot.path]);
+    });
+
+    it('H.264: remuxes the open chunk as Matroska', async () => {
+      const { service, db, redis } = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      await fs.writeFile(path.join(dir, 'c-000001.mkv.part'), '');
+      db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const open = {
+        seq: 1,
+        file: 'c-000001.mkv',
+        startSeconds: 30,
+        width: 1920,
+        height: 1080,
+        hasAudio: true,
+        sync: 'sr',
+        epochSync: 'sr',
+        codec: 'h264',
+        spsHash: 'aa11',
+      };
+      redis.get.mockImplementation((key: string) =>
+        Promise.resolve(
+          key === 'replay:rec:open:session-1' ? JSON.stringify(open) : null,
+        ),
+      );
+      jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
+        durationSeconds: 8,
+        startSeconds: 0,
+        width: 1920,
+        height: 1080,
+      });
+
+      const snapshot = await service.createSnapshot('user-1', session);
+
+      const snapDir = path.dirname(snapshot.path);
+      expect(ffmpeg[0].slice(-4)).toEqual([
+        'copy',
+        '-f',
+        'matroska',
+        path.join(snapDir, 'open-c-000001.mkv'),
+      ]);
+      expect(snapshot.codec).toBe('h264');
+      expect(snapshot.plan.durationSeconds).toBe(38);
+    });
+
+    it('H.264: copyClipNow copies the range in the request and lets go of the snapshot', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await service.createSnapshot('user-1', session);
+      ffmpeg = [];
+
+      const out = await service.copyClipNow(snapshot, {
+        startSeconds: 5,
+        endSeconds: 25,
+      });
+
+      expect(path.dirname(out)).toBe(path.join(root, '_replay-work', 'clips'));
+      expect(ffmpeg).toHaveLength(1);
+      expect(ffmpeg[0]).toEqual(
+        expect.arrayContaining(['-ss', '5.000', '-c', 'copy', '-t', '20.000']),
+      );
+      expect(ffmpeg[0].at(-1)).toBe(out);
+      // no hold on the snapshot and no list left behind
+      const files = await fs.readdir(snapshot.dir);
+      expect(files.filter((f) => f.startsWith('ref-'))).toEqual([]);
+      await expect(fs.access(`${out}.ffconcat`)).rejects.toThrow();
     });
 
     it('reads the duration of a recovered chunk from its file and skips removed ones', async () => {
@@ -781,9 +908,7 @@ describe('ReplayPassthroughService', () => {
 
     describe('a request that gives up waiting', () => {
       function waiting(service: ReplayPassthroughService, results: unknown[]) {
-        (service as any).queueEvents = {
-          waitUntilReady: jest.fn().mockResolvedValue(undefined),
-        };
+        jest.spyOn(service as any, 'eventsOf').mockResolvedValue({});
         const job = {
           waitUntilFinished: jest.fn(),
           isFailed: jest.fn().mockResolvedValue(false),
@@ -846,6 +971,81 @@ describe('ReplayPassthroughService', () => {
         redis.get.mockResolvedValueOnce('finalize');
         await expect(service.claimClipOutcome('job-1')).resolves.toBe(true);
       });
+    });
+
+    it('a clip of an H.264 recording needs no worker; one of a VP8 recording does', async () => {
+      const { service, redis } = setup();
+      redis.scan.mockResolvedValue(['0', []]);
+      await expect(service.assertCanClip('h264')).resolves.toBeUndefined();
+      await expect(service.assertCanClip('vp8')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      await expect(service.assertCanClip(undefined)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('enqueueClip queues an H.264 clip as one replay-clip job (copy, then finalize)', async () => {
+      const { service, flow, clipQueue } = setup();
+      const snapDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snap-'));
+      const snapshot: ReplaySnapshot = {
+        ...fixture,
+        dir: snapDir,
+        codec: 'h264',
+      };
+      const finalize = {
+        userId: 'user-1',
+        sessionId: 'session-1',
+        channelId: 'room-1',
+        destination: 'library' as const,
+        requestedDurationSeconds: 60,
+        estimatedDurationSeconds: 60,
+      };
+      const jobId = await service.enqueueClip({
+        snapshot,
+        range: { startSeconds: 240, endSeconds: 300 },
+        finalize,
+      });
+      expect(flow.add).not.toHaveBeenCalled();
+      expect(clipQueue.add).toHaveBeenCalledWith(
+        'clip',
+        {
+          copy: {
+            startSeconds: 240,
+            endSeconds: 300,
+            outputPath: `/segments/_replay-work/clips/${jobId}.mp4`,
+            source: {
+              concat: fixture.concat,
+              durationSeconds: 300,
+              hasAudio: true,
+              width: 1920,
+              height: 1080,
+            },
+          },
+          finalize: { ...finalize, snapshotDir: snapDir },
+        },
+        expect.objectContaining({ jobId, attempts: 1 }),
+      );
+      await expect(
+        fs.access(path.join(snapDir, `ref-${jobId}`)),
+      ).resolves.toBeUndefined();
+      await fs.rm(snapDir, { recursive: true, force: true });
+    });
+
+    it('waitForClip finds a clip in the replay-clip queue', async () => {
+      const { service } = setup();
+      const job = { waitUntilFinished: jest.fn().mockResolvedValue('done') };
+      const fromId = jest
+        .spyOn(Job, 'fromId')
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(job as any);
+      const events = jest
+        .spyOn(service as any, 'eventsOf')
+        .mockResolvedValue({});
+      await expect(service.waitForClip('job-1', 10)).resolves.toBe('done');
+      expect((fromId.mock.calls[1][0] as any).name).toBe('replay-clip');
+      expect((events.mock.calls[0][0] as any).name).toBe('replay-clip');
+      jest.restoreAllMocks();
     });
 
     it('enqueueClip adds a finalize with the encode as its child', async () => {

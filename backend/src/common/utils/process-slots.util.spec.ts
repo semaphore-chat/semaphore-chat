@@ -1,4 +1,4 @@
-import { ProcessSlots } from './process-slots.util';
+import { ProcessSlots, SlotWaitTimeoutError } from './process-slots.util';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -57,11 +57,14 @@ describe('ProcessSlots', () => {
     const task = jest.fn(() => Promise.resolve());
 
     const waiting = slots.run(task);
+    // Its own type, so callers can tell "busy" from a failed task
     const assertion = expect(waiting).rejects.toThrow(
-      'No free media slot after 10000 ms',
+      new SlotWaitTimeoutError(10_000),
     );
+    const typed = expect(waiting).rejects.toBeInstanceOf(SlotWaitTimeoutError);
     await jest.advanceTimersByTimeAsync(10_001);
     await assertion;
+    await typed;
     expect(task).not.toHaveBeenCalled();
 
     // The timed-out waiter left the queue: the slot frees normally

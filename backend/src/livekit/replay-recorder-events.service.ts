@@ -351,7 +351,7 @@ export class ReplayRecorderEventsService
     if (!sessionId) return;
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, status: true, recording: true },
+      select: { id: true, status: true, recording: true, videoCodec: true },
     });
     if (
       !session ||
@@ -371,7 +371,7 @@ export class ReplayRecorderEventsService
         );
         return;
       case 'chunk':
-        await this.handleChunk(sessionId, event);
+        await this.handleChunk(sessionId, event, session.videoCodec);
         return;
       case 'ended':
         if (event.reason === 'unpublished' || event.reason === 'left') {
@@ -392,7 +392,11 @@ export class ReplayRecorderEventsService
     }
   }
 
-  private async handleChunk(sessionId: string, event: RecorderEvent) {
+  private async handleChunk(
+    sessionId: string,
+    event: RecorderEvent,
+    sessionCodec: string | null,
+  ) {
     const chunk = parseChunkEvent(event);
     if (!chunk) {
       this.logger.warn(
@@ -406,6 +410,14 @@ export class ReplayRecorderEventsService
       create: { sessionId, ...chunk },
       update: {},
     });
+    if (sessionCodec === null) {
+      // LiveKit didn't list the track's codec when the share started: the
+      // recording's is the share's (only while still unknown)
+      await this.databaseService.egressSession.updateMany({
+        where: { id: sessionId, videoCodec: null },
+        data: { videoCodec: chunk.codec },
+      });
+    }
     await this.redis.del(failuresKey(sessionId));
   }
 

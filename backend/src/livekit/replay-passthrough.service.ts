@@ -22,12 +22,16 @@ import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { getErrorMessage } from '@/common/utils/error.utils';
+import { ProcessSlots } from '@/common/utils/process-slots.util';
 import {
   REPLAY_CLIP_ENCODE_QUEUE,
   REPLAY_CLIP_FINALIZE_QUEUE,
+  REPLAY_CLIP_QUEUE,
 } from '@/jobs/jobs.constants';
 import {
+  ReplayClipCopyJobData,
   ReplayClipEncodeJobData,
+  ReplayClipEncodeResult,
   ReplayClipFinalizeJobData,
 } from '@/jobs/jobs.types';
 import {
@@ -39,7 +43,9 @@ import {
 import {
   PlanChunk,
   RecordingPlan,
+  SNAPSHOT_PREVIEW,
   buildRecordingPlan,
+  clipCopyArgs,
   concatList,
   silenceArgs,
   snapshotArgs,
@@ -51,9 +57,12 @@ import {
   RecorderChunk,
   RecorderHeartbeat,
   RecorderSpec,
+  ReplayVideoCodec,
   eventFields,
+  knownVideoCodec,
   parseChunkEvent,
   recorderKeys,
+  videoCodecOf,
 } from './replay-recorder.util';
 
 /** The longest stretch a snapshot covers: the longest clip (10 minutes). */
@@ -93,7 +102,9 @@ const CLIP_OUTPUT_MAX_AGE_MS = 24 * 3600 * 1000;
  */
 const SNAPSHOT_USED_FILE = '.used';
 const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
-const SNAPSHOT_PREVIEW_FILE = 'preview.webm';
+const SNAPSHOT_PREVIEW_FILES = Object.values(SNAPSHOT_PREVIEW).map(
+  (p) => p.file,
+);
 const CLIP_REF_PREFIX = 'ref-';
 /** Recorder events not yet consumed that a snapshot looks at, at most. */
 const UNCONSUMED_SCAN_MAX = 1000;
@@ -111,6 +122,15 @@ const SNAPSHOT_MAX_CHUNKS = 300;
 const STOP_WAIT_MS = 5_000;
 /** The open chunk's file while the recorder writes it. */
 const PART_SUFFIX = '.part';
+/** An H.264 clip's stream copy: seconds even for a 10-minute clip */
+const COPY_TIMEOUT_MS = 120_000;
+/**
+ * H.264 downloads (replay/stream) copy inline in the request: at most this
+ * many at once per API process, and a request that can't start within
+ * COPY_SLOT_WAIT_MS fails rather than queueing on.
+ */
+const COPY_DOWNLOAD_SLOTS = 2;
+const COPY_SLOT_WAIT_MS = 60_000;
 
 export interface ReplaySnapshot {
   snapshotId: string;
@@ -118,8 +138,10 @@ export interface ReplaySnapshot {
   sessionId: string;
   /** Absolute path of the snapshot's directory (outside the session's) */
   dir: string;
-  /** Absolute path of the preview .webm */
+  /** Absolute path of the preview (.webm for VP8, .mp4 for H.264) */
   path: string;
+  /** The chunks' video codec (absent: a snapshot from before H.264, VP8) */
+  codec?: ReplayVideoCodec;
   plan: RecordingPlan;
   /** The plan's ffconcat list (absolute paths in the snapshot's directory) */
   concat: string;
@@ -142,6 +164,9 @@ interface OpenChunk {
   hasAudio: boolean;
   sync: string;
   epochSync: string;
+  /** Absent: a record from before H.264 (VP8) */
+  codec?: string;
+  spsHash?: string;
   /** The lease holder when it was read (not part of the record) */
   recorder?: string | null;
 }
@@ -156,16 +181,24 @@ interface OpenChunk {
  *   removes it to stop. The recorder reports finished chunks on its events
  *   stream (ReplayRecorderEventsService), which become ReplayChunk rows.
  * - Preview: a snapshot, the finished chunks plus what the recorder has
- *   written of the open one, stream-copied into one WebM.
- * - Clips: a BullMQ flow; the encode (child) runs in the worker, the finalize
- *   (parent, ReplayClipFinalizeProcessor) in the API.
+ *   written of the open one, stream-copied into one WebM (VP8) or MP4
+ *   (H.264).
+ * - Clips of a VP8 share: a BullMQ flow; the encode (child) runs in the
+ *   worker, the finalize (parent, ReplayClipFinalizeProcessor) in the API.
+ * - Clips of an H.264 share: no encode. The chunks are stream-copied into an
+ *   MP4 in the API, in a `replay-clip` job (ReplayClipCopyProcessor) that
+ *   then finalizes it the same way, or inline for a download.
  */
 @Injectable()
 export class ReplayPassthroughService implements OnModuleDestroy {
   private readonly logger = new Logger(ReplayPassthroughService.name);
   readonly recordingMode: ReplayRecordingMode;
   private readonly chunkSeconds: number;
-  private queueEvents: QueueEvents | null = null;
+  private readonly queueEvents = new Map<string, QueueEvents>();
+  private readonly copySlots = new ProcessSlots(
+    COPY_DOWNLOAD_SLOTS,
+    COPY_SLOT_WAIT_MS,
+  );
 
   constructor(
     private readonly configService: ConfigService,
@@ -176,6 +209,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     private readonly finalizeQueue: Queue<ReplayClipFinalizeJobData>,
     @InjectFlowProducer(REPLAY_CLIP_FINALIZE_QUEUE)
     private readonly flowProducer: FlowProducer,
+    @InjectQueue(REPLAY_CLIP_QUEUE)
+    private readonly clipQueue: Queue<ReplayClipCopyJobData>,
   ) {
     const env = {
       REPLAY_RECORDING: this.configService.get<string>('REPLAY_RECORDING'),
@@ -193,7 +228,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.queueEvents?.close();
+    await Promise.all([...this.queueEvents.values()].map((e) => e.close()));
   }
 
   // ---------------------------------------------------------------------------
@@ -210,6 +245,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     roomName: string;
     videoTrackId: string;
     audioTrackId?: string;
+    /** The published track's codec (its MIME type or codec name; empty: not known yet) */
+    videoCodec?: string;
   }): Promise<EgressSession> {
     const { userId, channelId, roomName, videoTrackId, audioTrackId } = params;
     await this.assertRecorderAvailable();
@@ -224,6 +261,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         channelId,
         segmentPath: sessionId,
         recording: 'passthrough',
+        // null when the track's codec isn't known yet: the first chunk's
+        videoCodec: knownVideoCodec(params.videoCodec),
         status: 'active',
         startedAt: new Date(),
       },
@@ -396,8 +435,9 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   // ---------------------------------------------------------------------------
 
   /**
-   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS) into one WebM: the
-   * finished chunks and what the recorder has written of the open one.
+   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS) into one WebM or
+   * MP4: the finished chunks and what the recorder has written of the open
+   * one.
    */
   async createSnapshot(
     userId: string,
@@ -430,7 +470,10 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         session,
         snapshotId,
         dir,
-        chunks: mergeChunks(rows, unconsumed),
+        chunks: mergeChunks(
+          rows.map((row) => ({ ...row, codec: videoCodecOf(row.codec) })),
+          unconsumed,
+        ),
         open,
       });
     } catch (error) {
@@ -487,8 +530,15 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }): Promise<ReplaySnapshot> {
     const { userId, session, snapshotId, dir } = params;
     const sessionDir = this.sessionDir(session);
+    // One codec per plan (a VP8 chunk can't join an H.264 one): the newest
+    // chunk's. The codec is fixed for a share, so this only drops anything
+    // when the share was published again in another codec.
+    const codec = params.open
+      ? videoCodecOf(params.open.codec)
+      : (params.chunks.at(-1)?.codec ?? videoCodecOf(session.videoCodec));
     const chunks: PlanChunk[] = [];
     for (const row of params.chunks) {
+      if (row.codec !== codec) continue;
       const source = path.join(sessionDir, row.filename);
       try {
         // The snapshot keeps its own link to each chunk: the segment cleanup
@@ -525,6 +575,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       dir,
       params.open,
       params.chunks.at(-1)?.seq ?? -1,
+      codec,
     );
     if (open) chunks.push(open);
     if (chunks.length === 0) throw warmingUp();
@@ -532,17 +583,21 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const plan = buildRecordingPlan(chunks, SNAPSHOT_MAX_SECONDS);
     for (const entry of plan.entries) {
       if (!entry.needsSilence) continue;
-      const filled = path.join(dir, `silent-${entry.seq}.webm`);
-      await runFfmpeg(silenceArgs(entry.path, entry.durationSeconds, filled), {
-        timeoutMs: 60_000,
-      });
+      const filled = path.join(
+        dir,
+        `silent-${entry.seq}${path.extname(entry.path)}`,
+      );
+      await runFfmpeg(
+        silenceArgs(entry.path, entry.durationSeconds, filled, codec),
+        { timeoutMs: 60_000 },
+      );
       entry.path = filled;
     }
     const concat = concatList(plan);
     const concatPath = path.join(dir, SNAPSHOT_PLAN_FILE);
-    const output = path.join(dir, SNAPSHOT_PREVIEW_FILE);
+    const output = path.join(dir, SNAPSHOT_PREVIEW[codec].file);
     await fs.writeFile(concatPath, concat);
-    await runFfmpeg(snapshotArgs(plan, concatPath, output), {
+    await runFfmpeg(snapshotArgs(plan, concatPath, output, codec), {
       timeoutMs: 120_000,
     });
 
@@ -552,6 +607,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       sessionId: session.id,
       dir,
       path: output,
+      codec,
       plan,
       concat,
       startWallMs: await this.startWallMs(session, plan),
@@ -563,7 +619,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       SNAPSHOT_TTL_SECONDS,
     );
     this.logger.log(
-      `Snapshot ${snapshotId} of ${session.id}: ${plan.durationSeconds.toFixed(1)}s from ${plan.entries.length} chunks in ${plan.segments} segment(s)${open ? ' (with the open chunk)' : ''}`,
+      `Snapshot ${snapshotId} of ${session.id} (${codec}): ${plan.durationSeconds.toFixed(1)}s from ${plan.entries.length} chunks in ${plan.segments} segment(s)${open ? ' (with the open chunk)' : ''}`,
     );
     return snapshot;
   }
@@ -666,11 +722,13 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     dir: string,
     open: OpenChunk | null,
     afterSeq: number,
+    codec: ReplayVideoCodec,
   ): Promise<PlanChunk | null> {
     if (
       !open ||
       open.seq <= afterSeq ||
-      path.basename(open.file) !== open.file
+      path.basename(open.file) !== open.file ||
+      videoCodecOf(open.codec) !== codec
     ) {
       return null;
     }
@@ -678,7 +736,18 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const copy = path.join(dir, `open-${open.file}`);
     try {
       await runFfmpeg(
-        ['-v', 'error', '-y', '-i', part, '-c', 'copy', '-f', 'webm', copy],
+        [
+          '-v',
+          'error',
+          '-y',
+          '-i',
+          part,
+          '-c',
+          'copy',
+          '-f',
+          codec === 'h264' ? 'matroska' : 'webm',
+          copy,
+        ],
         { timeoutMs: 60_000 },
       );
       const { durationSeconds } = await probeVideo(copy);
@@ -773,6 +842,14 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 
   /**
+   * 503 when a clip of a recording in `codec` can't be made: VP8 needs the
+   * replay worker; H.264 is copied in the API, so always can.
+   */
+  async assertCanClip(codec: string | undefined): Promise<void> {
+    if (videoCodecOf(codec) === 'vp8') await this.assertWorkerRunning();
+  }
+
+  /**
    * The range a capture request asks for, in seconds of the snapshot:
    * a custom range (clamped to the snapshot) or the last N minutes.
    */
@@ -806,7 +883,31 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     return { startSeconds: Math.max(0, length - wanted), endSeconds: length };
   }
 
-  /** Queue a clip: the encode in the worker, then the finalize in the API. Returns the job id. */
+  /** A clip's source and output (the encode's or the copy's job data). */
+  private clipJob(
+    snapshot: ReplaySnapshot,
+    range: ClipRange,
+    outputPath: string,
+  ): ReplayClipEncodeJobData {
+    return {
+      source: {
+        concat: snapshot.concat,
+        durationSeconds: snapshot.plan.durationSeconds,
+        hasAudio: snapshot.plan.hasAudio,
+        width: snapshot.plan.width,
+        height: snapshot.plan.height,
+      },
+      startSeconds: range.startSeconds,
+      endSeconds: range.endSeconds,
+      outputPath,
+    };
+  }
+
+  /**
+   * Queue a clip and return its job id. VP8: the encode in the worker, then
+   * the finalize in the API. H.264: the copy and the finalize in one
+   * `replay-clip` job in the API.
+   */
   async enqueueClip(params: {
     snapshot: ReplaySnapshot;
     range: ClipRange;
@@ -823,45 +924,26 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       ...params.finalize,
       snapshotDir: snapshot.dir,
     };
-    const encode: ReplayClipEncodeJobData = {
-      source: {
-        concat: snapshot.concat,
-        durationSeconds: snapshot.plan.durationSeconds,
-        hasAudio: snapshot.plan.hasAudio,
-        width: snapshot.plan.width,
-        height: snapshot.plan.height,
-      },
-      startSeconds: range.startSeconds,
-      endSeconds: range.endSeconds,
-      outputPath: path.join(dir, `${jobId}.mp4`),
-    };
+    const encode = this.clipJob(
+      snapshot,
+      range,
+      path.join(dir, `${jobId}.mp4`),
+    );
     try {
-      await this.flowProducer.add({
-        name: 'finalize',
-        queueName: REPLAY_CLIP_FINALIZE_QUEUE,
-        data: finalize,
-        opts: {
-          jobId,
-          attempts: 1,
-          removeOnComplete: { age: 3600 },
-          removeOnFail: { age: 86400 },
-        },
-        children: [
+      if (videoCodecOf(snapshot.codec) === 'h264') {
+        await this.clipQueue.add(
+          'clip',
+          { copy: encode, finalize },
           {
-            name: 'encode',
-            queueName: REPLAY_CLIP_ENCODE_QUEUE,
-            data: encode,
-            opts: {
-              attempts: 2,
-              backoff: { type: 'fixed', delay: 2000 },
-              removeOnComplete: { age: 3600 },
-              removeOnFail: { age: 86400 },
-              // A failed encode still runs the finalize, which reports it.
-              ignoreDependencyOnFailure: true,
-            },
+            jobId,
+            attempts: 1,
+            removeOnComplete: { age: 3600 },
+            removeOnFail: { age: 86400 },
           },
-        ],
-      });
+        );
+      } else {
+        await this.addEncodeFlow(jobId, finalize, encode);
+      }
     } catch (error) {
       await fs.rm(ref, { force: true });
       throw error;
@@ -871,6 +953,102 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       SNAPSHOT_TTL_SECONDS,
     );
     return jobId;
+  }
+
+  private async addEncodeFlow(
+    jobId: string,
+    finalize: ReplayClipFinalizeJobData,
+    encode: ReplayClipEncodeJobData,
+  ): Promise<void> {
+    await this.flowProducer.add({
+      name: 'finalize',
+      queueName: REPLAY_CLIP_FINALIZE_QUEUE,
+      data: finalize,
+      opts: {
+        jobId,
+        attempts: 1,
+        removeOnComplete: { age: 3600 },
+        removeOnFail: { age: 86400 },
+      },
+      children: [
+        {
+          name: 'encode',
+          queueName: REPLAY_CLIP_ENCODE_QUEUE,
+          data: encode,
+          opts: {
+            attempts: 2,
+            backoff: { type: 'fixed', delay: 2000 },
+            removeOnComplete: { age: 3600 },
+            removeOnFail: { age: 86400 },
+            // A failed encode still runs the finalize, which reports it.
+            ignoreDependencyOnFailure: true,
+          },
+        },
+      ],
+    });
+  }
+
+  /**
+   * An H.264 clip, stream-copied from the chunks into `outputPath` (MP4;
+   * see clipCopyArgs). Used by the `replay-clip` job and inline downloads.
+   */
+  async copyClip(
+    data: ReplayClipEncodeJobData,
+    clipId: string,
+  ): Promise<ReplayClipEncodeResult> {
+    const { source, startSeconds, endSeconds, outputPath } = data;
+    const concatPath = `${outputPath}.ffconcat`;
+    const started = Date.now();
+    await fs.writeFile(concatPath, source.concat);
+    try {
+      await runFfmpeg(
+        clipCopyArgs({
+          plan: source,
+          concatPath,
+          startSeconds,
+          endSeconds,
+          outputPath,
+        }),
+        { timeoutMs: COPY_TIMEOUT_MS },
+      );
+    } catch (error) {
+      await fs.rm(outputPath, { force: true });
+      throw error;
+    } finally {
+      await fs.rm(concatPath, { force: true });
+    }
+    this.logger.log(
+      `Copied clip ${clipId} (${(endSeconds - startSeconds).toFixed(1)}s, no encode) in ${((Date.now() - started) / 1000).toFixed(1)}s`,
+    );
+    return { outputPath };
+  }
+
+  /**
+   * A download of an H.264 recording (replay/stream): copied now, in the
+   * request, in one of this process's copy slots. Returns the MP4's path
+   * (the caller deletes it).
+   */
+  async copyClipNow(
+    snapshot: ReplaySnapshot,
+    range: ClipRange,
+  ): Promise<string> {
+    const id = randomUUID();
+    const dir = this.workPath('clips');
+    await this.storageService.ensureDirectory(dir);
+    // Hold the snapshot's files while copying, like a queued clip
+    const ref = path.join(snapshot.dir, `${CLIP_REF_PREFIX}${id}`);
+    await fs.writeFile(ref, '');
+    try {
+      const { outputPath } = await this.copySlots.run(() =>
+        this.copyClip(
+          this.clipJob(snapshot, range, path.join(dir, `${id}.mp4`)),
+          id,
+        ),
+      );
+      return outputPath;
+    } finally {
+      await fs.rm(ref, { force: true });
+    }
   }
 
   /** A clip's finalize is over (posted, failed or discarded): drop its hold on the snapshot. */
@@ -903,17 +1081,35 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     return set === 'OK' || (await this.redis.get(key)) === 'finalize';
   }
 
-  /** Wait for a queued clip's finalize; resolves with its return value. */
+  /** The events of a queue, opened on first use. */
+  private async eventsOf(queue: Queue): Promise<QueueEvents> {
+    let events = this.queueEvents.get(queue.name);
+    if (!events) {
+      events = new QueueEvents(queue.name, {
+        connection: queue.opts.connection,
+        prefix: queue.opts.prefix,
+      });
+      this.queueEvents.set(queue.name, events);
+    }
+    await events.waitUntilReady();
+    return events;
+  }
+
+  /**
+   * Wait for a queued clip's finalize (VP8) or its `replay-clip` job
+   * (H.264); resolves with its return value.
+   */
   async waitForClip<T>(jobId: string, timeoutMs: number): Promise<T> {
-    this.queueEvents ??= new QueueEvents(REPLAY_CLIP_FINALIZE_QUEUE, {
-      connection: this.finalizeQueue.opts.connection,
-      prefix: this.finalizeQueue.opts.prefix,
-    });
-    await this.queueEvents.waitUntilReady();
-    const job = await Job.fromId(this.finalizeQueue, jobId);
+    let job = await Job.fromId(this.finalizeQueue, jobId);
+    let queue: Queue = this.finalizeQueue;
+    if (!job) {
+      job = await Job.fromId(this.clipQueue, jobId);
+      queue = this.clipQueue;
+    }
     if (!job) throw new Error(`clip job ${jobId} not found`);
+    const queueEvents = await this.eventsOf(queue);
     try {
-      return (await job.waitUntilFinished(this.queueEvents, timeoutMs)) as T;
+      return (await job.waitUntilFinished(queueEvents, timeoutMs)) as T;
     } catch (error) {
       if (await job.isFailed().catch(() => false)) throw error;
       // Timed out. Give the clip up unless its finalize already has it, so
@@ -931,10 +1127,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
           'it took too long, so it was cancelled (nothing was saved or posted)',
         );
       }
-      return (await job.waitUntilFinished(
-        this.queueEvents,
-        CLIP_LATE_WAIT_MS,
-      )) as T;
+      return (await job.waitUntilFinished(queueEvents, CLIP_LATE_WAIT_MS)) as T;
     }
   }
 
@@ -983,7 +1176,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
             dir,
             usedAt,
             finished: files.includes(SNAPSHOT_PLAN_FILE),
-            hasPreview: files.includes(SNAPSHOT_PREVIEW_FILE),
+            preview: SNAPSHOT_PREVIEW_FILES.find((f) => files.includes(f)),
             clips: refTimes.filter(
               (t) => t !== null && t > now - CLIP_REF_MAX_AGE_MS,
             ).length,
@@ -1005,11 +1198,11 @@ export class ReplayPassthroughService implements OnModuleDestroy {
           await fs.rm(info.dir, { recursive: true, force: true });
         } else if (
           info.finished &&
-          info.hasPreview &&
+          info.preview &&
           info !== newest &&
           idle > PREVIEW_IDLE_MS
         ) {
-          await fs.rm(path.join(info.dir, SNAPSHOT_PREVIEW_FILE), {
+          await fs.rm(path.join(info.dir, info.preview), {
             force: true,
           });
         }

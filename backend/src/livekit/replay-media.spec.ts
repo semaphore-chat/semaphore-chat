@@ -9,6 +9,7 @@ import {
   ENCODER_TIERS,
   encodeFailureMessage,
   failedEncoder,
+  clipCopyArgs,
   silenceArgs,
   snapshotArgs,
 } from './replay-media';
@@ -201,6 +202,50 @@ describe('silenceArgs and snapshotArgs', () => {
     expect(
       snapshotArgs({ ...plan, hasAudio: true }, '/s/plan', '/s/p.webm'),
     ).toEqual(expect.arrayContaining(['-map', '0:a:0']));
+  });
+
+  it('H.264: silence is AAC-LC in Matroska, the preview an MP4', () => {
+    expect(
+      silenceArgs('/r/c-0.mkv', 30, '/s/silent-0.mkv', 'h264').join(' '),
+    ).toBe(
+      '-v error -y -i /r/c-0.mkv -f lavfi -t 30.000000 -i anullsrc=r=48000:cl=stereo ' +
+        '-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -profile:a aac_low -b:a 160k -f matroska /s/silent-0.mkv',
+    );
+    const plan = { hasAudio: true, width: 1920, height: 1080 };
+    expect(snapshotArgs(plan, '/s/plan', '/s/p.mp4', 'h264').join(' ')).toBe(
+      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -map 0:a:0 -c copy -f mp4 /s/p.mp4',
+    );
+  });
+});
+
+describe('clipCopyArgs', () => {
+  it('seeks the list to the start and copies the range into a faststart MP4', () => {
+    const plan = { hasAudio: true, width: 1920, height: 1080 };
+    expect(
+      clipCopyArgs({
+        plan,
+        concatPath: '/c/1.mp4.ffconcat',
+        startSeconds: 15,
+        endSeconds: 50.5,
+        outputPath: '/c/1.mp4',
+      }).join(' '),
+    ).toBe(
+      '-v error -y -f concat -safe 0 -ss 15.000 -i /c/1.mp4.ffconcat -map 0:v:0 -map 0:a:0 ' +
+        '-c copy -t 35.500 -movflags +faststart -f mp4 /c/1.mp4',
+    );
+    // From the start: no seek; no audio: no audio map
+    expect(
+      clipCopyArgs({
+        plan: { ...plan, hasAudio: false },
+        concatPath: '/c/1.mp4.ffconcat',
+        startSeconds: 0,
+        endSeconds: 10,
+        outputPath: '/c/1.mp4',
+      }).join(' '),
+    ).toBe(
+      '-v error -y -f concat -safe 0 -i /c/1.mp4.ffconcat -map 0:v:0 ' +
+        '-c copy -t 10.000 -movflags +faststart -f mp4 /c/1.mp4',
+    );
   });
 });
 
