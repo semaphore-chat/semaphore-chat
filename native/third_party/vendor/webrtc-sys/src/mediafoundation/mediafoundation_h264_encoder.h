@@ -78,29 +78,35 @@ class MediaFoundationH264Encoder : public VideoEncoder {
     void SetStreamState(bool send_stream);
   };
 
+  /// Logs `detail` at LS_ERROR with this MFT's kind and name, records it as
+  /// the process-wide last error and returns the full text.
+  std::string Failed(const std::string& detail);
+  std::string Failed(const std::string& step, HRESULT hr);
+  std::string MftDescription() const;
+
   bool InitializeTransform(const VideoCodec& codec, std::string* error);
-  bool CreateInputBuffer(const VideoCodec& codec, std::string* error);
   bool SubmitFrame(const webrtc::VideoFrame& frame,
                    const webrtc::I420BufferInterface& buffer,
                    bool keyframe,
                    std::string* error);
-  bool SubmitMemoryFrame(const webrtc::I420BufferInterface& buffer,
-                         bool keyframe);
-  bool SubmitTextureFrame(const webrtc::I420BufferInterface& buffer,
-                          bool keyframe);
-  bool PumpAsyncForOutput();
-  bool WaitForNeedInput();
+  bool PumpAsyncForOutput(std::string* error);
+  bool WaitForNeedInput(std::string* error);
   bool NextEvent(Microsoft::WRL::ComPtr<IMFMediaEvent>* event,
-                 uint32_t timeout_ms);
-  bool ProcessOutputs();
+                 uint32_t timeout_ms,
+                 std::string* error);
+  bool ProcessOutputs(std::string* error);
   // 1: a frame was delivered, 0: the MFT needs more input, -1: error.
-  int ProcessOneOutput();
+  int ProcessOneOutput(std::string* error);
+  // Sends MFT_MESSAGE_COMMAND_DRAIN and takes what the MFT still holds: an
+  // encoder (the software one included) may keep a few frames back, and the
+  // last input frames would otherwise be lost.
+  void FlushOutputs();
   void DrainOutputs();
   void DeliverOutput(const uint8_t* data,
                      size_t size,
                      uint32_t rtp_timestamp,
                      bool keyframe);
-  void SetForceKeyFrame(bool keyframe);
+  bool SetForceKeyFrame(bool keyframe);
   std::vector<uint8_t> WithParameterSets(const uint8_t* data, size_t size);
   void RememberParameterSets(const uint8_t* data, size_t size);
 
@@ -117,6 +123,13 @@ class MediaFoundationH264Encoder : public VideoEncoder {
   std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> d3d_textures_;
   std::vector<Microsoft::WRL::ComPtr<IMFMediaBuffer>> memory_buffers_;
   size_t next_input_ = 0;
+  // What SubmitFrame converts into: NV12 normally, I420 when the MFT rejected
+  // NV12. `input_buffer_size_` is at least the MFT's GetInputStreamInfo size.
+  bool input_is_nv12_ = true;
+  size_t input_buffer_size_ = 0;
+  // The first sample of a stream is a discontinuity: it starts a fresh
+  // sequence, not a continuation of whatever the MFT encoded before.
+  bool first_sample_ = true;
 
   bool async_ = false;
   bool d3d_ = false;

@@ -51,4 +51,8 @@ uint64_t mediafoundation_activation_count() {
   return static_cast<uint64_t>(mediafoundation::ActivationCount());
 }
 
+rust::String mediafoundation_last_error() {
+  return rust::String(mediafoundation::LastError());
+}
+
 }  // namespace livekit_ffi

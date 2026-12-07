@@ -368,7 +368,7 @@ diff -ruN a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
 diff -ruN a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 --- a/src/native/mediafoundation.rs
 +++ b/src/native/mediafoundation.rs
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,58 @@
 +//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
 +//! when asked.
 +//!
@@ -420,6 +420,12 @@ diff -ruN a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 +/// encoder factory activates nothing.
 +pub fn activation_count() -> u64 {
 +    sys_mf::mediafoundation_activation_count()
++}
++
++/// The last encoder failure: step, HRESULT in hex and the MFT's kind. Empty
++/// before one; the encoder clears it in `InitEncode`.
++pub fn last_error() -> String {
++    sys_mf::mediafoundation_last_error()
 +}
 diff -ruN a/src/native/mod.rs b/src/native/mod.rs
 --- a/src/native/mod.rs
@@ -539,7 +545,7 @@ diff -ruN a/src/native/vaapi.rs b/src/native/vaapi.rs
 diff -ruN a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
 --- a/src/native/video_encoder_probe.rs
 +++ b/src/native/video_encoder_probe.rs
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,78 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback
 +//! included) and returns the encoded frames, for tests and diagnostics.
@@ -591,7 +597,9 @@ diff -ruN a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.r
 +}
 +
 +/// Runs the probe. Fails if the configuration is invalid ([`validate`]), no
-+/// encoder for the codec exists on this host, or the encoder fails.
++/// encoder for the codec exists on this host, or the encoder fails. On
++/// Windows the failure carries the encoder's last step and HRESULT when the
++/// Media Foundation backend set one.
 +pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
 +    validate(probe)?;
 +    let config = sys_probe::EncoderProbeConfig {
@@ -602,5 +610,17 @@ diff -ruN a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.r
 +        frames: probe.frames,
 +        keyframe_requests: probe.keyframe_requests.clone(),
 +    };
-+    sys_probe::encode_probe(&config).map_err(|e| e.what().to_owned())
++    sys_probe::encode_probe(&config).map_err(|e| {
++        let message = e.what().to_owned();
++        #[cfg(target_os = "windows")]
++        let message = {
++            let last = super::mediafoundation::last_error();
++            if last.is_empty() {
++                message
++            } else {
++                format!("{message}: {last}")
++            }
++        };
++        message
++    })
 +}

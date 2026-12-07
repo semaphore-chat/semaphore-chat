@@ -50,3 +50,9 @@ pub fn probe_pending() -> bool {
 pub fn activation_count() -> u64 {
     sys_mf::mediafoundation_activation_count()
 }
+
+/// The last encoder failure: step, HRESULT in hex and the MFT's kind. Empty
+/// before one; the encoder clears it in `InitEncode`.
+pub fn last_error() -> String {
+    sys_mf::mediafoundation_last_error()
+}

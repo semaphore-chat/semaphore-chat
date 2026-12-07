@@ -33,4 +33,8 @@ bool mediafoundation_probe_pending();
 /// MFT activation attempts so far; tests check that factory creation makes
 /// none.
 uint64_t mediafoundation_activation_count();
+
+/// The last encoder failure: step, HRESULT in hex and the MFT's kind, empty
+/// before one. Cleared by InitEncode; for a failing encode's panic message.
+rust::String mediafoundation_last_error();
 }  // namespace livekit_ffi

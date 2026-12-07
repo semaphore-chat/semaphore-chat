@@ -49,7 +49,9 @@ pub fn validate(probe: &EncoderProbe) -> Result<(), String> {
 }
 
 /// Runs the probe. Fails if the configuration is invalid ([`validate`]), no
-/// encoder for the codec exists on this host, or the encoder fails.
+/// encoder for the codec exists on this host, or the encoder fails. On
+/// Windows the failure carries the encoder's last step and HRESULT when the
+/// Media Foundation backend set one.
 pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
     validate(probe)?;
     let config = sys_probe::EncoderProbeConfig {
@@ -60,5 +62,17 @@ pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
         frames: probe.frames,
         keyframe_requests: probe.keyframe_requests.clone(),
     };
-    sys_probe::encode_probe(&config).map_err(|e| e.what().to_owned())
+    sys_probe::encode_probe(&config).map_err(|e| {
+        let message = e.what().to_owned();
+        #[cfg(target_os = "windows")]
+        let message = {
+            let last = super::mediafoundation::last_error();
+            if last.is_empty() {
+                message
+            } else {
+                format!("{message}: {last}")
+            }
+        };
+        message
+    })
 }

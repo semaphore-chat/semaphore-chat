@@ -16,6 +16,13 @@
 namespace livekit_ffi {
 namespace mediafoundation {
 
+std::string HresultText(HRESULT hr) {
+  char buffer[24];
+  std::snprintf(buffer, sizeof(buffer), "0x%08lx",
+                static_cast<unsigned long>(hr));
+  return buffer;
+}
+
 namespace {
 
 /// Initializes COM for the calling thread when it isn't yet. A thread already
@@ -62,13 +69,6 @@ std::string Narrow(const wchar_t* wide) {
   WideCharToMultiByte(CP_UTF8, 0, wide, length, narrow.data(), size, nullptr,
                       nullptr);
   return narrow;
-}
-
-std::string HresultText(HRESULT hr) {
-  char buffer[24];
-  std::snprintf(buffer, sizeof(buffer), "0x%08lx",
-                static_cast<unsigned long>(hr));
-  return buffer;
 }
 
 std::string FriendlyName(IMFActivate* activate) {
@@ -188,11 +188,301 @@ ProbeResult g_probe;
 
 std::atomic<uint64_t> g_activations{0};
 
-HRESULT SetCodecValue(ICodecAPI* api, const GUID* property, VARIANT value) {
-  if (api == nullptr) {
-    return E_NOINTERFACE;
+bool SetTypeGuid(IMFMediaType* type,
+                 const GUID& key,
+                 const GUID& value,
+                 const char* name,
+                 std::string* error) {
+  const HRESULT hr = type->SetGUID(key, value);
+  if (SUCCEEDED(hr)) {
+    return true;
   }
-  return api->SetValue(property, &value);
+  *error = std::string("setting ") + name + " failed: " + HresultText(hr);
+  return false;
+}
+
+bool SetTypeUInt32(IMFMediaType* type,
+                   const GUID& key,
+                   uint32_t value,
+                   const char* name,
+                   std::string* error) {
+  const HRESULT hr = type->SetUINT32(key, value);
+  if (SUCCEEDED(hr)) {
+    return true;
+  }
+  *error = std::string("setting ") + name + " failed: " + HresultText(hr);
+  return false;
+}
+
+bool SetTypeSize(IMFMediaType* type,
+                 uint32_t width,
+                 uint32_t height,
+                 std::string* error) {
+  const HRESULT hr = MFSetAttributeSize(type, MF_MT_FRAME_SIZE, width, height);
+  if (SUCCEEDED(hr)) {
+    return true;
+  }
+  *error = "setting MF_MT_FRAME_SIZE failed: " + HresultText(hr);
+  return false;
+}
+
+bool SetTypeRatio(IMFMediaType* type,
+                  const GUID& key,
+                  uint32_t numerator,
+                  uint32_t denominator,
+                  const char* name,
+                  std::string* error) {
+  const HRESULT hr = MFSetAttributeRatio(type, key, numerator, denominator);
+  if (SUCCEEDED(hr)) {
+    return true;
+  }
+  *error = std::string("setting ") + name + " failed: " + HresultText(hr);
+  return false;
+}
+
+/// One media type's size, frame rate and progressive mode, the attributes
+/// every encoder MFT requires on an input or output type. A type returned by
+/// GetInputAvailableType is adjusted in place; a fresh one is filled the same
+/// way.
+bool SetTypeGeometry(IMFMediaType* type,
+                     uint32_t width,
+                     uint32_t height,
+                     uint32_t fps,
+                     std::string* error) {
+  if (!SetTypeSize(type, width, height, error) ||
+      !SetTypeRatio(type, MF_MT_FRAME_RATE, fps, 1, "MF_MT_FRAME_RATE",
+                    error) ||
+      !SetTypeUInt32(type, MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive,
+                     "MF_MT_INTERLACE_MODE", error) ||
+      !SetTypeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1,
+                    "MF_MT_PIXEL_ASPECT_RATIO", error)) {
+    return false;
+  }
+  return true;
+}
+
+HRESULT SetH264OutputType(IMFTransform* transform,
+                          uint32_t width,
+                          uint32_t height,
+                          uint32_t fps,
+                          uint32_t bitrate_bps,
+                          std::string* error) {
+  // The software MFT documents Base, Main and High; it may accept Constrained
+  // Baseline too, so try that first and fall back. The SPS is patched to the
+  // constrained bit anyway (see PatchConstrainedBaselineSps).
+  const UINT32 profiles[] = {eAVEncH264VProfile_ConstrainedBase,
+                             eAVEncH264VProfile_Base};
+  HRESULT last = E_FAIL;
+  std::string attempts;
+  for (UINT32 profile : profiles) {
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+      *error = "MFCreateMediaType failed: " + HresultText(hr);
+      return hr;
+    }
+    if (!SetTypeGuid(type.Get(), MF_MT_MAJOR_TYPE, MFMediaType_Video,
+                     "MF_MT_MAJOR_TYPE", error) ||
+        !SetTypeGuid(type.Get(), MF_MT_SUBTYPE, MFVideoFormat_H264,
+                     "MF_MT_SUBTYPE", error) ||
+        !SetTypeUInt32(type.Get(), MF_MT_AVG_BITRATE, bitrate_bps,
+                       "MF_MT_AVG_BITRATE", error) ||
+        !SetTypeUInt32(type.Get(), MF_MT_INTERLACE_MODE,
+                       MFVideoInterlace_Progressive, "MF_MT_INTERLACE_MODE",
+                       error) ||
+        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_PROFILE, profile,
+                       "MF_MT_MPEG2_PROFILE", error) ||
+        !SetTypeGeometry(type.Get(), width, height, fps, error)) {
+      return E_FAIL;
+    }
+    hr = transform->SetOutputType(0, type.Get(), 0);
+    if (SUCCEEDED(hr)) {
+      return S_OK;
+    }
+    last = hr;
+    if (!attempts.empty()) {
+      attempts += "; ";
+    }
+    attempts += "profile " + std::to_string(profile) + ": " + HresultText(hr);
+    RTC_LOG(LS_WARNING) << "Media Foundation: SetOutputType(H264, profile "
+                        << profile << ") failed: " << HresultText(hr)
+                        << "; trying the next profile";
+  }
+  *error = "SetOutputType(H264) failed: " + attempts;
+  return last;
+}
+
+/// A fresh input type of `subtype` with the geometry the MFT needs.
+HRESULT MakeInputType(const GUID& subtype,
+                      uint32_t width,
+                      uint32_t height,
+                      uint32_t fps,
+                      bool d3d,
+                      Microsoft::WRL::ComPtr<IMFMediaType>* out,
+                      std::string* error) {
+  Microsoft::WRL::ComPtr<IMFMediaType> type;
+  HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
+  if (FAILED(hr)) {
+    *error = "MFCreateMediaType failed: " + HresultText(hr);
+    return hr;
+  }
+  if (!SetTypeGuid(type.Get(), MF_MT_MAJOR_TYPE, MFMediaType_Video,
+                   "MF_MT_MAJOR_TYPE", error) ||
+      !SetTypeGuid(type.Get(), MF_MT_SUBTYPE, subtype, "MF_MT_SUBTYPE",
+                   error) ||
+      !SetTypeUInt32(type.Get(), MF_MT_DEFAULT_STRIDE, width,
+                     "MF_MT_DEFAULT_STRIDE", error) ||
+      !SetTypeGeometry(type.Get(), width, height, fps, error)) {
+    return E_FAIL;
+  }
+  if (d3d) {
+    // The MFT renders into the texture we hand it; this is what Chromium and
+    // the Media Foundation samples ask for.
+    if (!SetTypeUInt32(type.Get(), MF_SA_D3D11_BINDFLAGS,
+                       D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+                       "MF_SA_D3D11_BINDFLAGS", error)) {
+      return E_FAIL;
+    }
+  }
+  *out = std::move(type);
+  return S_OK;
+}
+
+/// I420 and IYUV are the same planar 4:2:0 layout but different GUIDs; the
+/// H.264 encoder lists both.
+bool IsI420Subtype(const GUID& subtype) {
+  return IsEqualGUID(subtype, MFVideoFormat_I420) ||
+         IsEqualGUID(subtype, MFVideoFormat_IYUV);
+}
+
+/// Tries one of the MFT's own input types, adjusted to our geometry.
+HRESULT SetAvailableInputType(IMFTransform* transform,
+                              uint32_t width,
+                              uint32_t height,
+                              uint32_t fps,
+                              std::string* error) {
+  HRESULT last = E_FAIL;
+  for (DWORD index = 0;; ++index) {
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    HRESULT hr = transform->GetInputAvailableType(
+        0, index, type.ReleaseAndGetAddressOf());
+    if (hr == MF_E_NO_MORE_TYPES || hr == E_NOTIMPL) {
+      break;
+    }
+    if (FAILED(hr)) {
+      last = hr;
+      break;
+    }
+    GUID available = {};
+    hr = type->GetGUID(MF_MT_SUBTYPE, &available);
+    if (FAILED(hr)) {
+      last = hr;
+      continue;
+    }
+    if (!IsI420Subtype(available)) {
+      continue;
+    }
+    if (!SetTypeUInt32(type.Get(), MF_MT_DEFAULT_STRIDE, width,
+                       "MF_MT_DEFAULT_STRIDE", error) ||
+        !SetTypeGeometry(type.Get(), width, height, fps, error)) {
+      return E_FAIL;
+    }
+    hr = transform->SetInputType(0, type.Get(), 0);
+    if (SUCCEEDED(hr)) {
+      return S_OK;
+    }
+    last = hr;
+  }
+  return last;
+}
+
+HRESULT SetInputType(IMFTransform* transform,
+                     uint32_t width,
+                     uint32_t height,
+                     uint32_t fps,
+                     bool d3d,
+                     std::string* error) {
+  Microsoft::WRL::ComPtr<IMFMediaType> nv12;
+  std::string nv12_error;
+  HRESULT hr = MakeInputType(MFVideoFormat_NV12, width, height, fps, d3d, &nv12,
+                             &nv12_error);
+  if (SUCCEEDED(hr)) {
+    hr = transform->SetInputType(0, nv12.Get(), 0);
+    if (SUCCEEDED(hr)) {
+      return S_OK;
+    }
+  }
+  const HRESULT nv12_hr = hr;
+  RTC_LOG(LS_WARNING) << "Media Foundation: SetInputType(NV12) failed: "
+                      << HresultText(nv12_hr)
+                      << "; trying I420 (the software MFT lists it)";
+  if (d3d) {
+    *error = "SetInputType(NV12) failed: " + HresultText(nv12_hr);
+    if (!nv12_error.empty()) {
+      *error += " (" + nv12_error + ")";
+    }
+    return nv12_hr;
+  }
+
+  // Microsoft's software MFT also takes I420/IYUV; some third-party software
+  // MFTs list only one of them. Prefer a type the MFT offers, then construct
+  // each subtype directly.
+  *error = {};
+  hr = SetAvailableInputType(transform, width, height, fps, error);
+  if (SUCCEEDED(hr)) {
+    return S_OK;
+  }
+  const HRESULT listed_hr = hr;
+  const std::string listed_error = *error;
+  std::string attempts;
+  for (const GUID& subtype : {MFVideoFormat_I420, MFVideoFormat_IYUV}) {
+    Microsoft::WRL::ComPtr<IMFMediaType> i420;
+    *error = {};
+    hr = MakeInputType(subtype, width, height, fps, d3d, &i420, error);
+    if (SUCCEEDED(hr)) {
+      hr = transform->SetInputType(0, i420.Get(), 0);
+      if (SUCCEEDED(hr)) {
+        return S_OK;
+      }
+    }
+    if (!attempts.empty()) {
+      attempts += "; ";
+    }
+    attempts += HresultText(hr);
+    if (!error->empty()) {
+      attempts += " (" + *error + ")";
+    }
+  }
+  *error = "SetInputType(NV12) failed: " + HresultText(nv12_hr);
+  if (!nv12_error.empty()) {
+    *error += " (" + nv12_error + ")";
+  }
+  *error += "; SetInputType(I420/IYUV) failed: " + attempts +
+            " (listed type: " + HresultText(listed_hr);
+  if (!listed_error.empty()) {
+    *error += " " + listed_error;
+  }
+  *error += ")";
+  return hr;
+}
+
+bool SetCodecValue(ICodecAPI* api,
+                   const GUID& property,
+                   VARIANT value,
+                   const char* name) {
+  if (api == nullptr) {
+    return false;
+  }
+  const HRESULT hr = api->SetValue(&property, &value);
+  if (SUCCEEDED(hr)) {
+    return true;
+  }
+  // Optional properties are commonly unimplemented; the encoder's default
+  // stands. E_NOTIMPL and E_INVALIDARG are expected on the software MFT.
+  RTC_LOG(LS_WARNING) << "Media Foundation: ICodecAPI " << name
+                      << " not taken: " << HresultText(hr)
+                      << "; the MFT's default stands";
+  return false;
 }
 
 VARIANT UInt32Value(uint32_t value) {
@@ -221,100 +511,54 @@ VARIANT RatioValue(uint32_t numerator, uint32_t denominator) {
   return variant;
 }
 
-HRESULT SetH264OutputType(IMFTransform* transform,
-                          uint32_t width,
-                          uint32_t height,
-                          uint32_t fps,
-                          uint32_t bitrate_bps,
-                          std::string* error) {
-  const UINT32 profiles[] = {eAVEncH264VProfile_ConstrainedBase,
-                             eAVEncH264VProfile_Base};
-  HRESULT last = E_FAIL;
-  for (UINT32 profile : profiles) {
-    Microsoft::WRL::ComPtr<IMFMediaType> type;
-    HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
-    if (FAILED(hr)) {
-      *error = "MFCreateMediaType failed: " + HresultText(hr);
-      return hr;
-    }
-    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-    type->SetUINT32(MF_MT_AVG_BITRATE, bitrate_bps);
-    type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    type->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
-    MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, width, height);
-    MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps, 1);
-    MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    hr = transform->SetOutputType(0, type.Get(), 0);
-    if (SUCCEEDED(hr)) {
-      return S_OK;
-    }
-    last = hr;
+/// Properties that the documentation requires before SetOutputType
+/// (rate control, B frames) or that shape the session (latency, GOP).
+void ConfigureCodecApiBeforeTypes(ICodecAPI* api, uint32_t fps) {
+  if (api == nullptr) {
+    return;
   }
-  *error = "SetOutputType(H264) failed: " + HresultText(last);
-  return last;
-}
-
-HRESULT SetNv12InputType(IMFTransform* transform,
-                         uint32_t width,
-                         uint32_t height,
-                         uint32_t fps,
-                         bool d3d,
-                         std::string* error) {
-  Microsoft::WRL::ComPtr<IMFMediaType> type;
-  HRESULT hr = MFCreateMediaType(type.ReleaseAndGetAddressOf());
-  if (FAILED(hr)) {
-    *error = "MFCreateMediaType failed: " + HresultText(hr);
-    return hr;
+  SetCodecValue(api, CODECAPI_AVLowLatencyMode, BoolValue(true),
+                "CODECAPI_AVLowLatencyMode");
+  SetCodecValue(api, CODECAPI_AVEncCommonRealTime, BoolValue(true),
+                "CODECAPI_AVEncCommonRealTime");
+  SetCodecValue(api, CODECAPI_AVEncMPVDefaultBPictureCount, UInt32Value(0),
+                "CODECAPI_AVEncMPVDefaultBPictureCount");
+  // Zero lets the encoder choose a GOP, and the H.264 encoder then inserts
+  // periodic IDRs of its own. Ask for an hour of pictures instead so the only
+  // IDRs are the ones WebRTC requests; a huge value is refused by some MFTs.
+  const uint64_t hour_of_frames =
+      static_cast<uint64_t>(fps > 0 ? fps : 30) * 3600u;
+  if (!SetCodecValue(api, CODECAPI_AVEncMPVGOPSize,
+                     UInt32Value(static_cast<uint32_t>(
+                         std::min<uint64_t>(hour_of_frames, 0xFFFFFFFEu))),
+                     "CODECAPI_AVEncMPVGOPSize")) {
+    SetCodecValue(api, CODECAPI_AVEncMPVGOPSize, UInt32Value(0xFFFFFFFFu),
+                  "CODECAPI_AVEncMPVGOPSize (unbounded)");
   }
-  type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-  type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-  type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-  type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
-  MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, width, height);
-  MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps, 1);
-  MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-  if (d3d) {
-    // The MFT renders into the texture we hand it; this is what Chromium and
-    // the Media Foundation samples ask for.
-    type->SetUINT32(MF_SA_D3D11_BINDFLAGS,
-                    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-  }
-  hr = transform->SetInputType(0, type.Get(), 0);
-  if (FAILED(hr)) {
-    *error = "SetInputType(NV12) failed: " + HresultText(hr);
-    return hr;
-  }
-  return S_OK;
-}
-
-HRESULT ConfigureCodecApi(IMFTransform* transform,
-                          uint32_t bitrate_bps,
-                          uint32_t fps) {
-  Microsoft::WRL::ComPtr<ICodecAPI> api;
-  HRESULT hr = transform->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()));
-  if (FAILED(hr) || !api) {
-    return hr;
-  }
-  // Low latency, no B frames and no periodic IDR: a keyframe only when asked.
-  SetCodecValue(api.Get(), &CODECAPI_AVLowLatencyMode, BoolValue(true));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonRealTime, BoolValue(true));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVDefaultBPictureCount,
-                UInt32Value(0));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVGOPSize, UInt32Value(0));
   // No keyframe from a scene change either; a share's only IDRs are the ones
   // WebRTC asks for.
-  SetCodecValue(api.Get(), &CODECAPI_AVEncMPVSceneDetection,
-                UInt32Value(eAVEncMPVSceneDetection_None));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncH264CABACEnable, BoolValue(false));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonRateControlMode,
-                UInt32Value(eAVEncCommonRateControlMode_CBR));
-  SetCodecValue(api.Get(), &CODECAPI_AVEncCommonMeanBitRate,
-                UInt32Value(bitrate_bps));
+  SetCodecValue(api, CODECAPI_AVEncMPVSceneDetection,
+                UInt32Value(eAVEncMPVSceneDetection_None),
+                "CODECAPI_AVEncMPVSceneDetection");
+  SetCodecValue(api, CODECAPI_AVEncH264CABACEnable, BoolValue(false),
+                "CODECAPI_AVEncH264CABACEnable");
+  SetCodecValue(api, CODECAPI_AVEncCommonRateControlMode,
+                UInt32Value(eAVEncCommonRateControlMode_CBR),
+                "CODECAPI_AVEncCommonRateControlMode");
+}
+
+/// Properties that may change during the session.
+void ConfigureCodecApiAfterTypes(ICodecAPI* api,
+                                 uint32_t bitrate_bps,
+                                 uint32_t fps) {
+  if (api == nullptr) {
+    return;
+  }
+  SetCodecValue(api, CODECAPI_AVEncCommonMeanBitRate, UInt32Value(bitrate_bps),
+                "CODECAPI_AVEncCommonMeanBitRate");
   // A frame-rate change follows the encoder's SetRates, not a new media type.
-  SetCodecValue(api.Get(), &CODECAPI_AVEncVideoOutputFrameRate,
-                RatioValue(fps, 1));
-  return S_OK;
+  SetCodecValue(api, CODECAPI_AVEncVideoOutputFrameRate, RatioValue(fps, 1),
+                "CODECAPI_AVEncVideoOutputFrameRate");
 }
 
 HRESULT Activate(IMFActivate* activate,
@@ -328,19 +572,50 @@ HRESULT Activate(IMFActivate* activate,
 
 }  // namespace
 
+namespace {
+
+// MFStartup's result, written once by EnsureStarted.
+HRESULT g_startup_result = E_FAIL;
+
+// The last encoder failure. A few hundred bytes is enough for a step, an
+// HRESULT and the MFT's name; anything longer is truncated.
+constexpr size_t kMaxLastError = 512;
+std::mutex g_last_error_mutex;
+std::string g_last_error;
+
+}  // namespace
+
 bool EnsureStarted() {
   static std::once_flag once;
-  static HRESULT result = E_FAIL;
   std::call_once(once, [] {
-    result = MFStartup(MF_VERSION, MFSTARTUP_FULL);
-    if (SUCCEEDED(result)) {
+    g_startup_result = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    if (SUCCEEDED(g_startup_result)) {
       // MFStartup is reference counted; release it at process exit so the
       // platform threads go with the process.
       static MfShutdown shutdown;
       (void)shutdown;
     }
   });
-  return SUCCEEDED(result);
+  return SUCCEEDED(g_startup_result);
+}
+
+HRESULT StartupResult() {
+  return g_startup_result;
+}
+
+std::string LastError() {
+  std::lock_guard<std::mutex> lock(g_last_error_mutex);
+  return g_last_error;
+}
+
+void ClearLastError() {
+  std::lock_guard<std::mutex> lock(g_last_error_mutex);
+  g_last_error.clear();
+}
+
+void SetLastError(const std::string& error) {
+  std::lock_guard<std::mutex> lock(g_last_error_mutex);
+  g_last_error = error.substr(0, kMaxLastError);
 }
 
 EnumeratedChoice Enumerated() {
@@ -381,7 +656,7 @@ bool ActivateEncoder(bool hardware,
     return false;
   }
   if (!EnsureStarted()) {
-    *error = "MFStartup failed";
+    *error = "MFStartup failed: " + HresultText(StartupResult());
     return false;
   }
 
@@ -417,21 +692,32 @@ bool ActivateEncoder(bool hardware,
   return false;
 }
 
-bool IsAsyncAndUnlock(IMFTransform* transform, bool* async) {
+bool IsAsyncAndUnlock(IMFTransform* transform,
+                      bool* async,
+                      std::string* error) {
   *async = false;
   Microsoft::WRL::ComPtr<IMFAttributes> attributes;
   HRESULT hr = transform->GetAttributes(attributes.GetAddressOf());
   if (FAILED(hr) || !attributes) {
+    *error = "GetAttributes failed: " + HresultText(hr);
     return false;
   }
   UINT32 is_async = 0;
-  if (FAILED(attributes->GetUINT32(MF_TRANSFORM_ASYNC, &is_async)) ||
-      is_async == 0) {
+  hr = attributes->GetUINT32(MF_TRANSFORM_ASYNC, &is_async);
+  if (hr == MF_E_ATTRIBUTENOTFOUND) {
+    return true;
+  }
+  if (FAILED(hr)) {
+    *error = "GetUINT32(MF_TRANSFORM_ASYNC) failed: " + HresultText(hr);
+    return false;
+  }
+  if (is_async == 0) {
     return true;
   }
   // An asynchronous MFT refuses SetInputType/SetOutputType until unlocked.
   hr = attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
   if (FAILED(hr)) {
+    *error = "MF_TRANSFORM_ASYNC_UNLOCK failed: " + HresultText(hr);
     return false;
   }
   *async = true;
@@ -488,18 +774,83 @@ bool ConfigureEncoder(IMFTransform* transform,
                       uint32_t bitrate_bps,
                       bool d3d,
                       std::string* error) {
-  HRESULT hr =
-      SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
+  // The low-latency mode is an MFT attribute, not a CodecAPI property; ask for
+  // it before the media types. Not every MFT has it.
+  Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+  HRESULT hr = transform->GetAttributes(attributes.GetAddressOf());
+  if (SUCCEEDED(hr) && attributes) {
+    hr = attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
+    if (FAILED(hr)) {
+      RTC_LOG(LS_WARNING) << "Media Foundation: MF_LOW_LATENCY not taken: "
+                          << HresultText(hr);
+    }
+  } else {
+    RTC_LOG(LS_WARNING) << "Media Foundation: GetAttributes failed: "
+                        << HresultText(hr);
+  }
+
+  // Rate control, B frames and GOP are read when the output type is set, so
+  // they go first; not every MFT implements ICodecAPI, and encoding still
+  // works without it.
+  Microsoft::WRL::ComPtr<ICodecAPI> api;
+  hr = transform->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()));
+  if (FAILED(hr) || !api) {
+    RTC_LOG(LS_WARNING) << "Media Foundation: ICodecAPI unavailable ("
+                        << HresultText(hr)
+                        << "); the MFT's default rate control stands";
+  }
+  ConfigureCodecApiBeforeTypes(api.Get(), fps);
+
+  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
   if (FAILED(hr)) {
     return false;
   }
-  hr = SetNv12InputType(transform, width, height, fps, d3d, error);
+  hr = SetInputType(transform, width, height, fps, d3d, error);
   if (FAILED(hr)) {
     return false;
   }
-  // Not every MFT implements ICodecAPI; encoding still works without it.
-  ConfigureCodecApi(transform, bitrate_bps, fps);
+  ConfigureCodecApiAfterTypes(api.Get(), bitrate_bps, fps);
   return true;
+}
+
+bool RenegotiateOutputType(IMFTransform* transform, std::string* error) {
+  HRESULT last = E_FAIL;
+  for (DWORD index = 0;; ++index) {
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    HRESULT hr = transform->GetOutputAvailableType(
+        0, index, type.ReleaseAndGetAddressOf());
+    if (hr == MF_E_NO_MORE_TYPES || hr == E_NOTIMPL) {
+      break;
+    }
+    if (hr == MF_E_TRANSFORM_TYPE_NOT_SET) {
+      *error =
+          "GetOutputAvailableType after MF_E_TRANSFORM_STREAM_CHANGE: "
+          "the input type is not set: " +
+          HresultText(hr);
+      return false;
+    }
+    if (FAILED(hr)) {
+      last = hr;
+      break;
+    }
+    GUID subtype = {};
+    hr = type->GetGUID(MF_MT_SUBTYPE, &subtype);
+    if (FAILED(hr)) {
+      last = hr;
+      continue;
+    }
+    if (!IsEqualGUID(subtype, MFVideoFormat_H264)) {
+      continue;
+    }
+    hr = transform->SetOutputType(0, type.Get(), 0);
+    if (SUCCEEDED(hr)) {
+      return true;
+    }
+    last = hr;
+  }
+  *error = "SetOutputType after MF_E_TRANSFORM_STREAM_CHANGE failed: " +
+           HresultText(last);
+  return false;
 }
 
 ProbeResult Probe() {
@@ -519,8 +870,8 @@ ProbeResult Probe() {
 
   ScopedCom com;
   if (!com.ok() || !EnsureStarted()) {
-    result.report =
-        "CoInitializeEx/MFStartup failed: " + HresultText(com.result());
+    result.report = "CoInitializeEx failed: " + HresultText(com.result()) +
+                    "; MFStartup failed: " + HresultText(StartupResult());
   } else {
     {
       std::string report;
@@ -534,8 +885,8 @@ ProbeResult Probe() {
         }
 
         bool async = false;
-        if (!IsAsyncAndUnlock(transform.Get(), &async)) {
-          report += name + ": MF_TRANSFORM_ASYNC_UNLOCK failed\n";
+        if (!IsAsyncAndUnlock(transform.Get(), &async, &error)) {
+          report += name + ": " + error + "\n";
           continue;
         }
 
@@ -549,8 +900,14 @@ ProbeResult Probe() {
             report += name + ": " + error + "\n";
             continue;
           }
-          transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
-                                    reinterpret_cast<ULONG_PTR>(manager.Get()));
+          const HRESULT d3d_hr = transform->ProcessMessage(
+              MFT_MESSAGE_SET_D3D_MANAGER,
+              reinterpret_cast<ULONG_PTR>(manager.Get()));
+          if (FAILED(d3d_hr)) {
+            report += name + ": MFT_MESSAGE_SET_D3D_MANAGER failed: " +
+                      HresultText(d3d_hr) + "\n";
+            continue;
+          }
         }
 
         // The same type negotiation and low-latency settings the encoder uses,

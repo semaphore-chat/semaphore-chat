@@ -22,8 +22,21 @@ namespace webrtc {
 
 namespace {
 
-constexpr size_t kMaxPendingFrames = 8;
+// One entry per submitted frame not yet output. Low-latency mode keeps this
+// tiny; an encoder that ignores it (multi-frame encoding) may hold a dozen
+// pictures, and losing a timestamp would mislabel the frames after it.
+constexpr size_t kMaxPendingFrames = 32;
 constexpr size_t kInputBufferCount = 3;
+// MF_E_TRANSFORM_STREAM_CHANGE is handled by re-reading and setting the output
+// type; a well-behaved MFT does that once, at the first picture.
+constexpr int kMaxStreamChanges = 3;
+// A per-frame ProcessInput may make at most one output; this bounds the drain
+// of an MFT that holds several pictures back.
+constexpr size_t kMaxOutputsPerCall = 64;
+// How long a frame waits for an asynchronous MFT's first event. An encoder may
+// legitimately hold the picture back for a later frame, so no output is not an
+// error and the wait is short.
+constexpr uint32_t kOutputWaitMs = 5;
 
 VARIANT Uint32Variant(uint32_t value) {
   VARIANT variant;
@@ -108,19 +121,28 @@ int32_t MediaFoundationH264Encoder::InitEncode(
     const VideoCodec* inst,
     const VideoEncoder::Settings& settings) {
   (void)settings;
+  // A fresh encoder starts with a clean diagnostic slate; a failure from the
+  // previous session must not be mistaken for this one's.
+  livekit_ffi::mediafoundation::ClearLastError();
   if (!inst || inst->codecType != kVideoCodecH264) {
+    Failed("InitEncode: not an H.264 codec (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
   if (inst->maxFramerate == 0) {
+    Failed("InitEncode: 0 fps (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
   if (inst->width < 1 || inst->height < 1) {
+    Failed("InitEncode: " + std::to_string(inst->width) + "x" +
+           std::to_string(inst->height) + " (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
   if (inst->width % 2 != 0 || inst->height % 2 != 0) {
-    // NV12 needs even sizes; every simulcast layer has them.
-    RTC_LOG(LS_ERROR) << "Media Foundation: odd frame size " << inst->width
-                      << "x" << inst->height;
+    // NV12 needs even sizes; every simulcast layer has them. The software MFT
+    // accepts any even size (no 16-pixel padding is needed; the test's
+    // 270- and 1080-line layers are both even).
+    Failed("InitEncode: odd frame size " + std::to_string(inst->width) + "x" +
+           std::to_string(inst->height) + " (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
 
@@ -159,18 +181,18 @@ int32_t MediaFoundationH264Encoder::InitEncode(
     // Already in an apartment (a test harness, a UI thread): usable as is.
     com_initialized_ = true;
   } else {
-    RTC_LOG(LS_ERROR) << "Media Foundation: CoInitializeEx failed";
+    Failed("CoInitializeEx(COINIT_MULTITHREADED)", com);
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
 
   if (!livekit_ffi::mediafoundation::EnsureStarted()) {
-    RTC_LOG(LS_ERROR) << "Media Foundation: MFStartup failed";
+    Failed("MFStartup", livekit_ffi::mediafoundation::StartupResult());
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
 
   std::string error;
   if (!InitializeTransform(codec_, &error)) {
-    RTC_LOG(LS_ERROR) << "Media Foundation: " << error;
+    Failed(error);
     Release();
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
@@ -182,7 +204,8 @@ int32_t MediaFoundationH264Encoder::InitEncode(
   SetRates(RateControlParameters(allocation, codec_.maxFramerate));
 
   RTC_LOG(LS_INFO) << "Media Foundation H.264 encoder: " << mft_name_
-                   << (hardware_ ? " (hardware)" : " (software)");
+                   << (hardware_ ? " (hardware)" : " (software)")
+                   << (input_is_nv12_ ? ", NV12" : ", I420");
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
@@ -203,15 +226,15 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
   }
   mft_name_ = name;
 
-  if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(),
-                                                      &async_)) {
-    *error = "MF_TRANSFORM_ASYNC_UNLOCK failed";
+  if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_,
+                                                      error)) {
     return false;
   }
   if (async_) {
     transform_.As(&events_);
     if (!events_) {
-      *error = "the MFT has no IMFMediaEventGenerator";
+      *error =
+          "the asynchronous MFT has no IMFMediaEventGenerator (no HRESULT)";
       return false;
     }
   }
@@ -221,9 +244,14 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
             &d3d_device_, &d3d_context_, &device_manager_, error)) {
       return false;
     }
-    transform_->ProcessMessage(
+    const HRESULT d3d_hr = transform_->ProcessMessage(
         MFT_MESSAGE_SET_D3D_MANAGER,
         reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
+    if (FAILED(d3d_hr)) {
+      *error = "MFT_MESSAGE_SET_D3D_MANAGER failed: " +
+               livekit_ffi::mediafoundation::HresultText(d3d_hr);
+      return false;
+    }
     d3d_ = true;
   }
 
@@ -233,14 +261,52 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
     return false;
   }
 
-  MFT_OUTPUT_STREAM_INFO output_info = {};
-  HRESULT hr = transform_->GetOutputStreamInfo(0, &output_info);
+  // What the MFT chose: NV12 unless ConfigureEncoder fell back to I420/IYUV.
+  Microsoft::WRL::ComPtr<IMFMediaType> input_type;
+  HRESULT hr = transform_->GetInputCurrentType(0, input_type.GetAddressOf());
+  if (FAILED(hr) || !input_type) {
+    *error = "GetInputCurrentType failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  GUID subtype = {};
+  hr = input_type->GetGUID(MF_MT_SUBTYPE, &subtype);
   if (FAILED(hr)) {
-    *error = "GetOutputStreamInfo failed";
+    *error = "MF_MT_SUBTYPE of the input type failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  input_is_nv12_ = IsEqualGUID(subtype, MFVideoFormat_NV12) != FALSE;
+  if (!input_is_nv12_ && !IsEqualGUID(subtype, MFVideoFormat_I420) &&
+      !IsEqualGUID(subtype, MFVideoFormat_IYUV)) {
+    *error =
+        "the MFT chose an input subtype this encoder cannot feed (no HRESULT)";
+    return false;
+  }
+
+  MFT_OUTPUT_STREAM_INFO output_info = {};
+  hr = transform_->GetOutputStreamInfo(0, &output_info);
+  if (FAILED(hr)) {
+    *error = "GetOutputStreamInfo failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
     return false;
   }
   output_buffer_size_ =
       output_info.cbSize ? output_info.cbSize : 4u * 1024u * 1024u;
+
+  MFT_INPUT_STREAM_INFO input_info = {};
+  hr = transform_->GetInputStreamInfo(0, &input_info);
+  if (FAILED(hr)) {
+    *error = "GetInputStreamInfo failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  const size_t frame_size =
+      static_cast<size_t>(codec.width) * codec.height * 3 / 2;
+  input_buffer_size_ = std::max<size_t>(input_info.cbSize, frame_size);
+  // MFCreateAlignedMemoryBuffer wants the alignment minus one; Media
+  // Foundation recommends 16 even when the MFT asks for less.
+  const DWORD input_alignment = std::max<DWORD>(input_info.cbAlignment, 16) - 1;
 
   if (d3d_) {
     D3D11_TEXTURE2D_DESC desc = {};
@@ -257,30 +323,51 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
       hr = d3d_device_->CreateTexture2D(&desc, nullptr,
                                         texture.ReleaseAndGetAddressOf());
       if (FAILED(hr) || !texture) {
-        *error = "CreateTexture2D(NV12) failed";
+        *error = "CreateTexture2D(NV12) failed: " +
+                 livekit_ffi::mediafoundation::HresultText(hr);
         return false;
       }
       d3d_textures_.push_back(std::move(texture));
     }
-    nv12_.resize(static_cast<size_t>(codec.width) * codec.height * 3 / 2);
+    nv12_.resize(frame_size);
   } else {
-    const size_t size = static_cast<size_t>(codec.width) * codec.height * 3 / 2;
     for (size_t i = 0; i < kInputBufferCount; ++i) {
       Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
-      hr = MFCreateMemoryBuffer(static_cast<DWORD>(size),
-                                buffer.ReleaseAndGetAddressOf());
+      hr = MFCreateAlignedMemoryBuffer(static_cast<DWORD>(input_buffer_size_),
+                                       input_alignment,
+                                       buffer.ReleaseAndGetAddressOf());
       if (FAILED(hr) || !buffer) {
-        *error = "MFCreateMemoryBuffer failed";
+        *error = "MFCreateAlignedMemoryBuffer(" +
+                 std::to_string(input_buffer_size_) +
+                 ") failed: " + livekit_ffi::mediafoundation::HresultText(hr);
         return false;
       }
       memory_buffers_.push_back(std::move(buffer));
     }
   }
 
-  transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-  transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+  // A fresh MFT starts from a clean stream state. FLUSH is optional (some MFTs
+  // do not implement it), BEGIN_STREAMING and START_OF_STREAM are not.
+  hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+  if (FAILED(hr)) {
+    RTC_LOG(LS_WARNING) << "Media Foundation: MFT_MESSAGE_COMMAND_FLUSH: "
+                        << livekit_ffi::mediafoundation::HresultText(hr);
+  }
+  hr = transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+  if (FAILED(hr)) {
+    *error = "MFT_MESSAGE_NOTIFY_BEGIN_STREAMING failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  hr = transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+  if (FAILED(hr)) {
+    *error = "MFT_MESSAGE_NOTIFY_START_OF_STREAM failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
   streaming_ = true;
   input_ready_ = false;
+  first_sample_ = true;
   pending_frames_.clear();
   parameter_sets_.clear();
   return true;
@@ -294,16 +381,29 @@ int32_t MediaFoundationH264Encoder::RegisterEncodeCompleteCallback(
 
 int32_t MediaFoundationH264Encoder::Release() {
   if (transform_ && streaming_) {
-    if (async_) {
-      DrainOutputs();
-    } else {
-      // A synchronous MFT hands everything back in ProcessOutput; take the
-      // last frame before tearing the types down.
-      ProcessOutputs();
+    // An encoder (Microsoft's software one included, unless low-latency mode
+    // was taken) may hold a few pictures back. Drain them before the types go
+    // away: the last inputs would otherwise be lost, and a test counting one
+    // output per input would come up short.
+    FlushOutputs();
+    HRESULT hr =
+        transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+    if (FAILED(hr)) {
+      RTC_LOG(LS_WARNING) << "Media Foundation: "
+                             "MFT_MESSAGE_NOTIFY_END_OF_STREAM: "
+                          << livekit_ffi::mediafoundation::HresultText(hr);
     }
-    transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-    transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-    transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+    hr = transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+    if (FAILED(hr)) {
+      RTC_LOG(LS_WARNING) << "Media Foundation: "
+                             "MFT_MESSAGE_NOTIFY_END_STREAMING: "
+                          << livekit_ffi::mediafoundation::HresultText(hr);
+    }
+    hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+    if (FAILED(hr)) {
+      RTC_LOG(LS_WARNING) << "Media Foundation: MFT_MESSAGE_COMMAND_FLUSH: "
+                          << livekit_ffi::mediafoundation::HresultText(hr);
+    }
     streaming_ = false;
   }
 
@@ -318,6 +418,10 @@ int32_t MediaFoundationH264Encoder::Release() {
   d3d_ = false;
   hardware_ = false;
   input_ready_ = false;
+  first_sample_ = true;
+  input_is_nv12_ = true;
+  input_buffer_size_ = 0;
+  mft_name_.clear();
   pending_frames_.clear();
   parameter_sets_.clear();
   nv12_.clear();
@@ -349,10 +453,10 @@ int32_t MediaFoundationH264Encoder::Encode(
   webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
       input_frame.video_frame_buffer()->ToI420();
   if (!frame_buffer) {
-    RTC_LOG(LS_ERROR) << "Failed to convert "
-                      << VideoFrameBufferTypeToString(
-                             input_frame.video_frame_buffer()->type())
-                      << " image to I420. Can't encode frame.";
+    Failed("Encode: ToI420 produced no buffer from " +
+           std::string(VideoFrameBufferTypeToString(
+               input_frame.video_frame_buffer()->type())) +
+           " (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
   }
   RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420 ||
@@ -379,17 +483,20 @@ int32_t MediaFoundationH264Encoder::Encode(
 
   std::string error;
   if (!SubmitFrame(input_frame, *frame_buffer, send_key_frame, &error)) {
-    RTC_LOG(LS_ERROR) << "Media Foundation: " << error;
+    Failed(error);
     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
   }
 
   if (async_) {
-    if (!PumpAsyncForOutput()) {
-      RTC_LOG(LS_ERROR) << "Media Foundation: no output from the MFT";
+    // No output after an input is normal: the MFT may hold the picture for a
+    // later frame, or ask for more input first. Encode() then returns OK with
+    // no EncodedImage; the next call (or the flush in Release) takes it.
+    if (!PumpAsyncForOutput(&error)) {
+      Failed(error);
       return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
     }
-  } else if (!ProcessOutputs()) {
-    RTC_LOG(LS_ERROR) << "Media Foundation: ProcessOutput failed";
+  } else if (!ProcessOutputs(&error)) {
+    Failed(error);
     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
   }
   return WEBRTC_VIDEO_CODEC_OK;
@@ -401,18 +508,50 @@ bool MediaFoundationH264Encoder::SubmitFrame(
     bool keyframe,
     std::string* error) {
   if (async_ && !input_ready_) {
-    if (!WaitForNeedInput()) {
-      *error = "waiting for METransformNeedInput failed";
+    if (!WaitForNeedInput(error)) {
       return false;
     }
   }
 
+  // A refused keyframe request is not fatal (the frame is encoded as a P
+  // frame), but it is an error worth reporting: the caller asked for an IDR.
   SetForceKeyFrame(keyframe);
   Microsoft::WRL::ComPtr<IMFSample> sample;
   HRESULT hr = MFCreateSample(sample.ReleaseAndGetAddressOf());
   if (FAILED(hr) || !sample) {
-    *error = "MFCreateSample failed";
+    *error = "MFCreateSample failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
     return false;
+  }
+
+  // Media Foundation samples carry 100 ns units. The encoder's rate control
+  // and the output timestamps use them; leaving them out is not an error, but
+  // some MFTs pace their output from them.
+  const LONGLONG sample_time = static_cast<LONGLONG>(frame.timestamp_us()) * 10;
+  const double frames_per_second =
+      configuration_.max_frame_rate > 0 ? configuration_.max_frame_rate : 30.0;
+  const LONGLONG duration = std::max<LONGLONG>(
+      1, static_cast<LONGLONG>(10000000.0 / frames_per_second + 0.5));
+  hr = sample->SetSampleTime(sample_time);
+  if (FAILED(hr)) {
+    *error = "SetSampleTime failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  hr = sample->SetSampleDuration(duration);
+  if (FAILED(hr)) {
+    *error = "SetSampleDuration failed: " +
+             livekit_ffi::mediafoundation::HresultText(hr);
+    return false;
+  }
+  if (first_sample_) {
+    // Start a fresh sequence rather than continuing whatever came before.
+    hr = sample->SetUINT32(MFSampleExtension_Discontinuity, TRUE);
+    if (FAILED(hr)) {
+      RTC_LOG(LS_WARNING)
+          << "Media Foundation: MFSampleExtension_Discontinuity: "
+          << livekit_ffi::mediafoundation::HresultText(hr);
+    }
   }
 
   const uint32_t width = static_cast<uint32_t>(configuration_.width);
@@ -440,7 +579,8 @@ bool MediaFoundationH264Encoder::SubmitFrame(
     hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), texture, 0, FALSE,
                                    surface.ReleaseAndGetAddressOf());
     if (FAILED(hr) || !surface) {
-      *error = "MFCreateDXGISurfaceBuffer failed";
+      *error = "MFCreateDXGISurfaceBuffer failed: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
       return false;
     }
     hr = sample->AddBuffer(surface.Get());
@@ -450,36 +590,71 @@ bool MediaFoundationH264Encoder::SubmitFrame(
     DWORD capacity = 0;
     hr = input->Lock(&data, &capacity, nullptr);
     if (FAILED(hr) || !data) {
-      *error = "locking the input buffer failed";
+      *error = "locking the input buffer failed: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
       return false;
     }
-    uint8_t* dst_uv = data + static_cast<size_t>(stride) * height;
-    libyuv::I420ToNV12(buffer.DataY(), buffer.StrideY(), buffer.DataU(),
+    if (capacity < size) {
+      input->Unlock();
+      *error = "the input buffer holds " + std::to_string(capacity) +
+               " bytes, " + std::to_string(size) + " are needed (no HRESULT)";
+      return false;
+    }
+    if (input_is_nv12_) {
+      uint8_t* dst_uv = data + static_cast<size_t>(stride) * height;
+      libyuv::I420ToNV12(buffer.DataY(), buffer.StrideY(), buffer.DataU(),
+                         buffer.StrideU(), buffer.DataV(), buffer.StrideV(),
+                         data, static_cast<int>(stride), dst_uv,
+                         static_cast<int>(stride), static_cast<int>(width),
+                         static_cast<int>(height));
+    } else {
+      // I420/IYUV: Y, then U and V, the 4:2:0 planes packed. The Y stride is
+      // MF_MT_DEFAULT_STRIDE; each chroma plane is half as wide.
+      uint8_t* dst_u = data + static_cast<size_t>(stride) * height;
+      uint8_t* dst_v = dst_u + static_cast<size_t>(stride / 2) * (height / 2);
+      libyuv::I420Copy(buffer.DataY(), buffer.StrideY(), buffer.DataU(),
                        buffer.StrideU(), buffer.DataV(), buffer.StrideV(), data,
-                       static_cast<int>(stride), dst_uv,
-                       static_cast<int>(stride), static_cast<int>(width),
+                       static_cast<int>(stride), dst_u,
+                       static_cast<int>(stride / 2), dst_v,
+                       static_cast<int>(stride / 2), static_cast<int>(width),
                        static_cast<int>(height));
+    }
     input->Unlock();
-    input->SetCurrentLength(static_cast<DWORD>(size));
+    hr = input->SetCurrentLength(static_cast<DWORD>(size));
+    if (FAILED(hr)) {
+      *error = "SetCurrentLength failed: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
+      return false;
+    }
     hr = sample->AddBuffer(input);
   }
   if (FAILED(hr)) {
-    *error = "AddBuffer failed";
+    *error =
+        "AddBuffer failed: " + livekit_ffi::mediafoundation::HresultText(hr);
     return false;
   }
 
   hr = transform_->ProcessInput(0, sample.Get(), 0);
-  if (hr == MF_E_NOTACCEPTING && async_) {
-    if (!WaitForNeedInput()) {
-      *error = "the MFT never asked for the next frame";
+  if (hr == MF_E_NOTACCEPTING) {
+    // The MFT has output waiting: the encoder contract says it refuses input
+    // until the client takes it. True for synchronous MFTs too, not just
+    // asynchronous ones.
+    std::string drain_error;
+    const bool drained =
+        async_ ? WaitForNeedInput(&drain_error) : ProcessOutputs(&drain_error);
+    if (!drained) {
+      *error = "ProcessInput returned MF_E_NOTACCEPTING and draining failed: " +
+               drain_error;
       return false;
     }
     hr = transform_->ProcessInput(0, sample.Get(), 0);
   }
   if (FAILED(hr)) {
-    *error = "ProcessInput failed";
+    *error =
+        "ProcessInput failed: " + livekit_ffi::mediafoundation::HresultText(hr);
     return false;
   }
+  first_sample_ = false;
   // Only after the MFT took it: a wait above may have delivered an earlier
   // frame's output, and the timestamp queue is matched in order.
   pending_frames_.emplace_back(frame.rtp_timestamp(), keyframe);
@@ -492,7 +667,12 @@ bool MediaFoundationH264Encoder::SubmitFrame(
 
 bool MediaFoundationH264Encoder::NextEvent(
     Microsoft::WRL::ComPtr<IMFMediaEvent>* event,
-    uint32_t timeout_ms) {
+    uint32_t timeout_ms,
+    std::string* error) {
+  if (!events_) {
+    *error = "GetEvent: the MFT has no event generator (no HRESULT)";
+    return false;
+  }
   const ULONGLONG deadline = GetTickCount64() + timeout_ms;
   while (true) {
     HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
@@ -501,64 +681,109 @@ bool MediaFoundationH264Encoder::NextEvent(
       return true;
     }
     if (hr != MF_E_NO_EVENTS_AVAILABLE) {
+      *error = "GetEvent: " + livekit_ffi::mediafoundation::HresultText(hr);
       return false;
     }
     if (GetTickCount64() >= deadline) {
+      *error = "GetEvent timed out after " + std::to_string(timeout_ms) +
+               " ms (no HRESULT)";
       return false;
     }
     Sleep(1);
   }
 }
 
-bool MediaFoundationH264Encoder::WaitForNeedInput() {
+bool MediaFoundationH264Encoder::WaitForNeedInput(std::string* error) {
   while (true) {
     Microsoft::WRL::ComPtr<IMFMediaEvent> event;
-    if (!NextEvent(&event, 5000)) {
+    if (!NextEvent(&event, 5000, error)) {
       return false;
     }
     MediaEventType type = MEUnknown;
-    event->GetType(&type);
+    HRESULT hr = event->GetType(&type);
+    if (FAILED(hr)) {
+      *error = "IMFMediaEvent::GetType: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
+      return false;
+    }
     if (type == METransformNeedInput) {
       input_ready_ = true;
       return true;
     }
     if (type == METransformHaveOutput) {
-      const int result = ProcessOneOutput();
-      if (result < 0) {
+      if (ProcessOneOutput(error) < 0) {
         return false;
       }
       continue;
     }
     if (type == MEError) {
+      HRESULT status = E_FAIL;
+      event->GetStatus(&status);
+      *error = "the MFT reported MEError: " +
+               livekit_ffi::mediafoundation::HresultText(status);
       return false;
     }
   }
 }
 
-bool MediaFoundationH264Encoder::PumpAsyncForOutput() {
-  while (true) {
+bool MediaFoundationH264Encoder::PumpAsyncForOutput(std::string* error) {
+  if (!events_) {
+    *error = "GetEvent: the MFT has no event generator (no HRESULT)";
+    return false;
+  }
+  // Deliver what is ready now. An encoder may hold the picture back for a
+  // later frame and ask for more input first, so no output is not an error:
+  // Encode() returns OK with no EncodedImage and the next call (or the flush
+  // in Release) takes it.
+  const ULONGLONG deadline = GetTickCount64() + kOutputWaitMs;
+  size_t handled = 0;
+  while (handled < kMaxOutputsPerCall) {
     Microsoft::WRL::ComPtr<IMFMediaEvent> event;
-    if (!NextEvent(&event, 5000)) {
+    HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
+                                   event.ReleaseAndGetAddressOf());
+    if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+      if (handled > 0 || GetTickCount64() >= deadline) {
+        return true;
+      }
+      Sleep(1);
+      continue;
+    }
+    if (FAILED(hr) || !event) {
+      *error = "GetEvent: " + livekit_ffi::mediafoundation::HresultText(hr);
       return false;
     }
+    ++handled;
     MediaEventType type = MEUnknown;
-    event->GetType(&type);
+    hr = event->GetType(&type);
+    if (FAILED(hr)) {
+      *error = "IMFMediaEvent::GetType: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
+      return false;
+    }
     if (type == METransformHaveOutput) {
-      return ProcessOneOutput() >= 0;
+      if (ProcessOneOutput(error) < 0) {
+        return false;
+      }
+      continue;
     }
     if (type == METransformNeedInput) {
       input_ready_ = true;
       continue;
     }
     if (type == MEError) {
+      HRESULT status = E_FAIL;
+      event->GetStatus(&status);
+      *error = "the MFT reported MEError: " +
+               livekit_ffi::mediafoundation::HresultText(status);
       return false;
     }
   }
+  return true;
 }
 
-bool MediaFoundationH264Encoder::ProcessOutputs() {
-  while (true) {
-    const int result = ProcessOneOutput();
+bool MediaFoundationH264Encoder::ProcessOutputs(std::string* error) {
+  for (size_t i = 0; i < kMaxOutputsPerCall; ++i) {
+    const int result = ProcessOneOutput(error);
     if (result < 0) {
       return false;
     }
@@ -566,65 +791,113 @@ bool MediaFoundationH264Encoder::ProcessOutputs() {
       return true;
     }
   }
+  RTC_LOG(LS_WARNING) << "Media Foundation: " << MftDescription()
+                      << " produced " << kMaxOutputsPerCall
+                      << " outputs in one call; leaving the rest queued";
+  return true;
 }
 
-int MediaFoundationH264Encoder::ProcessOneOutput() {
+int MediaFoundationH264Encoder::ProcessOneOutput(std::string* error) {
   std::vector<uint8_t> output;
-  MFT_OUTPUT_STREAM_INFO info = {};
-  HRESULT hr = transform_->GetOutputStreamInfo(0, &info);
-  if (FAILED(hr)) {
-    return -1;
-  }
-  const DWORD storage_size = static_cast<DWORD>(
-      output_buffer_size_ > 0 ? output_buffer_size_ : 4u * 1024u * 1024u);
+  int stream_changes = 0;
 
-  // A single output may be split over several MFT_OUTPUT_DATA_BUFFERs (the
-  // INCOMPLETE status); the slices form one access unit.
-  bool need_more_input = false;
-  DWORD status = 0;
-  do {
+  while (true) {
+    MFT_OUTPUT_STREAM_INFO info = {};
+    HRESULT hr = transform_->GetOutputStreamInfo(0, &info);
+    if (FAILED(hr)) {
+      *error = "GetOutputStreamInfo: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
+      return -1;
+    }
+    if (info.cbSize > 0) {
+      output_buffer_size_ = info.cbSize;
+    }
+    const DWORD storage_size = static_cast<DWORD>(
+        output_buffer_size_ > 0 ? output_buffer_size_ : 4u * 1024u * 1024u);
+    // MFCreateAlignedMemoryBuffer wants the alignment minus one; Media
+    // Foundation recommends 16 even when the MFT asks for less.
+    const DWORD output_alignment = std::max<DWORD>(info.cbAlignment, 16) - 1;
+
     MFT_OUTPUT_DATA_BUFFER buffer = {};
     buffer.dwStreamID = 0;
     Microsoft::WRL::ComPtr<IMFSample> sample;
     if ((info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) == 0) {
-      Microsoft::WRL::ComPtr<IMFMediaBuffer> storage;
       hr = MFCreateSample(sample.ReleaseAndGetAddressOf());
       if (FAILED(hr) || !sample) {
+        *error = "MFCreateSample(out) failed: " +
+                 livekit_ffi::mediafoundation::HresultText(hr);
         return -1;
       }
-      hr = MFCreateMemoryBuffer(storage_size, storage.ReleaseAndGetAddressOf());
+      Microsoft::WRL::ComPtr<IMFMediaBuffer> storage;
+      hr = MFCreateAlignedMemoryBuffer(storage_size, output_alignment,
+                                       storage.ReleaseAndGetAddressOf());
       if (FAILED(hr) || !storage) {
+        *error = "MFCreateAlignedMemoryBuffer(" + std::to_string(storage_size) +
+                 ") failed: " + livekit_ffi::mediafoundation::HresultText(hr);
         return -1;
       }
-      sample->AddBuffer(storage.Get());
+      hr = sample->AddBuffer(storage.Get());
+      if (FAILED(hr)) {
+        *error = "AddBuffer(out) failed: " +
+                 livekit_ffi::mediafoundation::HresultText(hr);
+        return -1;
+      }
       buffer.pSample = sample.Get();
     }
 
-    status = 0;
+    DWORD status = 0;
     hr = transform_->ProcessOutput(0, 1, &buffer, &status);
     if (buffer.pEvents) {
       buffer.pEvents->Release();
       buffer.pEvents = nullptr;
     }
     if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+      // Normal encoder latency, not an error: there is no output for this
+      // input yet. Deliver anything earlier slices already formed.
       if (buffer.pSample && buffer.pSample != sample.Get()) {
         buffer.pSample->Release();
       }
-      need_more_input = true;
-      break;
+      return output.empty() ? 0 : 1;
     }
     if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+      // The encoder updated its output type (Microsoft's software MFT adds
+      // MF_MT_MPEG_SEQUENCE_HEADER this way). Take the new type and retry;
+      // slices from before the change are not part of the new access unit.
       if (buffer.pSample && buffer.pSample != sample.Get()) {
         buffer.pSample->Release();
       }
-      RTC_LOG(LS_ERROR) << "Media Foundation: the MFT changed its output type";
-      return -1;
+      output.clear();
+      if (++stream_changes > kMaxStreamChanges) {
+        *error = "the MFT kept returning MF_E_TRANSFORM_STREAM_CHANGE (" +
+                 livekit_ffi::mediafoundation::HresultText(
+                     MF_E_TRANSFORM_STREAM_CHANGE) +
+                 ") after " + std::to_string(kMaxStreamChanges) +
+                 " renegotiations";
+        return -1;
+      }
+      std::string renegotiate_error;
+      if (!livekit_ffi::mediafoundation::RenegotiateOutputType(
+              transform_.Get(), &renegotiate_error)) {
+        *error = renegotiate_error;
+        return -1;
+      }
+      RTC_LOG(LS_INFO) << "Media Foundation: " << MftDescription()
+                       << " renegotiated its output type after "
+                          "MF_E_TRANSFORM_STREAM_CHANGE";
+      continue;
     }
     if (FAILED(hr) || !buffer.pSample) {
       if (buffer.pSample && buffer.pSample != sample.Get()) {
         buffer.pSample->Release();
       }
-      RTC_LOG(LS_ERROR) << "Media Foundation: ProcessOutput failed";
+      *error =
+          "ProcessOutput: " + livekit_ffi::mediafoundation::HresultText(hr);
+      if (status != 0) {
+        *error += " (MFT_OUTPUT_DATA_BUFFER status " +
+                  livekit_ffi::mediafoundation::HresultText(
+                      static_cast<HRESULT>(status)) +
+                  ")";
+      }
       return -1;
     }
 
@@ -636,6 +909,8 @@ int MediaFoundationH264Encoder::ProcessOneOutput() {
       if (produced != sample.Get()) {
         produced->Release();
       }
+      *error = "ConvertToContiguousBuffer: " +
+               livekit_ffi::mediafoundation::HresultText(hr);
       return -1;
     }
     BYTE* data = nullptr;
@@ -646,6 +921,8 @@ int MediaFoundationH264Encoder::ProcessOneOutput() {
       if (produced != sample.Get()) {
         produced->Release();
       }
+      *error = "IMFMediaBuffer::Lock(out): " +
+               livekit_ffi::mediafoundation::HresultText(hr);
       return -1;
     }
     output.insert(output.end(), data, data + length);
@@ -653,10 +930,15 @@ int MediaFoundationH264Encoder::ProcessOneOutput() {
     if (produced != sample.Get()) {
       produced->Release();
     }
-  } while ((status & MFT_OUTPUT_DATA_BUFFER_INCOMPLETE) != 0);
+    if ((status & MFT_OUTPUT_DATA_BUFFER_INCOMPLETE) == 0) {
+      break;
+    }
+  }
 
   if (output.empty()) {
-    return need_more_input ? 0 : 1;
+    // ProcessOutput said S_OK but produced nothing: not an error, just no
+    // frame yet.
+    return 0;
   }
 
   uint32_t rtp_timestamp = 0;
@@ -748,28 +1030,77 @@ void MediaFoundationH264Encoder::RememberParameterSets(const uint8_t* data,
   }
 }
 
-void MediaFoundationH264Encoder::SetForceKeyFrame(bool keyframe) {
+std::string MediaFoundationH264Encoder::MftDescription() const {
+  if (mft_name_.empty()) {
+    return "H.264 encoder MFT";
+  }
+  return (hardware_ ? "hardware MFT \"" : "software MFT \"") + mft_name_ + "\"";
+}
+
+std::string MediaFoundationH264Encoder::Failed(const std::string& detail) {
+  const std::string text = detail + " (" + MftDescription() + ")";
+  RTC_LOG(LS_ERROR) << "Media Foundation: " << text;
+  livekit_ffi::mediafoundation::SetLastError(text);
+  return text;
+}
+
+std::string MediaFoundationH264Encoder::Failed(const std::string& step,
+                                               HRESULT hr) {
+  return Failed(step + ": " + livekit_ffi::mediafoundation::HresultText(hr));
+}
+
+bool MediaFoundationH264Encoder::SetForceKeyFrame(bool keyframe) {
   if (!keyframe || !transform_) {
-    return;
+    return true;
   }
   Microsoft::WRL::ComPtr<ICodecAPI> api;
-  if (FAILED(transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()))) ||
-      !api) {
-    return;
+  HRESULT hr = transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()));
+  if (FAILED(hr) || !api) {
+    Failed("ICodecAPI for CODECAPI_AVEncVideoForceKeyFrame", hr);
+    return false;
   }
   VARIANT value = Uint32Variant(1);
-  api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &value);
+  hr = api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &value);
+  if (FAILED(hr)) {
+    Failed("CODECAPI_AVEncVideoForceKeyFrame", hr);
+    return false;
+  }
+  return true;
+}
+
+void MediaFoundationH264Encoder::FlushOutputs() {
+  if (!transform_ || !streaming_) {
+    return;
+  }
+  if (async_) {
+    DrainOutputs();
+    return;
+  }
+  // A synchronous MFT hands held pictures back only after COMMAND_DRAIN and a
+  // ProcessOutput until MF_E_TRANSFORM_NEED_MORE_INPUT.
+  const HRESULT hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+  if (FAILED(hr)) {
+    Failed("MFT_MESSAGE_COMMAND_DRAIN", hr);
+  }
+  std::string error;
+  if (!ProcessOutputs(&error)) {
+    Failed(error);
+  }
 }
 
 void MediaFoundationH264Encoder::DrainOutputs() {
-  transform_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+  HRESULT hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+  if (FAILED(hr)) {
+    Failed("MFT_MESSAGE_COMMAND_DRAIN", hr);
+    return;
+  }
   // Bounded: a broken driver must not hang a share's stop. One output per
   // input arrives while encoding, so there is usually nothing left.
   const ULONGLONG deadline = GetTickCount64() + 1000;
   while (GetTickCount64() < deadline) {
     Microsoft::WRL::ComPtr<IMFMediaEvent> event;
-    HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
-                                   event.ReleaseAndGetAddressOf());
+    hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT,
+                           event.ReleaseAndGetAddressOf());
     if (hr == MF_E_NO_EVENTS_AVAILABLE) {
       if (pending_frames_.empty()) {
         return;
@@ -778,20 +1109,32 @@ void MediaFoundationH264Encoder::DrainOutputs() {
       continue;
     }
     if (FAILED(hr) || !event) {
+      Failed("GetEvent while draining", hr);
       return;
     }
     MediaEventType type = MEUnknown;
-    event->GetType(&type);
+    hr = event->GetType(&type);
+    if (FAILED(hr)) {
+      Failed("IMFMediaEvent::GetType while draining", hr);
+      return;
+    }
     if (type == METransformHaveOutput) {
-      if (ProcessOneOutput() < 0) {
+      std::string error;
+      if (ProcessOneOutput(&error) < 0) {
+        Failed(error);
         return;
       }
     } else if (type == METransformDrainComplete) {
       return;
     } else if (type == MEError) {
+      HRESULT status = E_FAIL;
+      event->GetStatus(&status);
+      Failed("MEError while draining", status);
       return;
     }
   }
+  RTC_LOG(LS_WARNING) << "Media Foundation: draining " << MftDescription()
+                      << " timed out (no HRESULT)";
 }
 
 void MediaFoundationH264Encoder::SetRates(
@@ -820,15 +1163,28 @@ void MediaFoundationH264Encoder::SetRates(
   configuration_.SetStreamState(true);
 
   Microsoft::WRL::ComPtr<ICodecAPI> api;
-  if (FAILED(transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()))) ||
-      !api) {
+  HRESULT hr = transform_->QueryInterface(IID_PPV_ARGS(api.GetAddressOf()));
+  if (FAILED(hr) || !api) {
+    RTC_LOG(LS_WARNING) << "Media Foundation: SetRates: ICodecAPI unavailable ("
+                        << livekit_ffi::mediafoundation::HresultText(hr)
+                        << "); the bitrate stays at the media type's value";
     return;
   }
   VARIANT bitrate = Uint32Variant(configuration_.target_bps);
-  api->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bitrate);
+  hr = api->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bitrate);
+  if (FAILED(hr)) {
+    RTC_LOG(LS_WARNING)
+        << "Media Foundation: SetRates: CODECAPI_AVEncCommonMeanBitRate: "
+        << livekit_ffi::mediafoundation::HresultText(hr);
+  }
   VARIANT framerate =
       RatioVariant(static_cast<uint32_t>(parameters.framerate_fps), 1);
-  api->SetValue(&CODECAPI_AVEncVideoOutputFrameRate, &framerate);
+  hr = api->SetValue(&CODECAPI_AVEncVideoOutputFrameRate, &framerate);
+  if (FAILED(hr)) {
+    RTC_LOG(LS_WARNING)
+        << "Media Foundation: SetRates: CODECAPI_AVEncVideoOutputFrameRate: "
+        << livekit_ffi::mediafoundation::HresultText(hr);
+  }
 }
 
 VideoEncoder::EncoderInfo MediaFoundationH264Encoder::GetEncoderInfo() const {

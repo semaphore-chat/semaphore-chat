@@ -51,5 +51,9 @@ pub mod ffi {
         /// MFT activation attempts so far. For tests: factory creation makes
         /// none.
         fn mediafoundation_activation_count() -> u64;
+
+        /// The last encoder failure: step, HRESULT in hex and the MFT's kind.
+        /// Empty before one; the encoder clears it in InitEncode.
+        fn mediafoundation_last_error() -> String;
     }
 }

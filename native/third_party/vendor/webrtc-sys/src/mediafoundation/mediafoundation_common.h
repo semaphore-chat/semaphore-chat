@@ -53,9 +53,22 @@ struct ProbeResult {
   std::string report;
 };
 
+/// An HRESULT as "0x%08lx", for logs and reports.
+std::string HresultText(HRESULT hr);
+
 /// Starts Media Foundation once per process (MFShutdown at exit). COM must be
 /// initialized on the calling thread first.
 bool EnsureStarted();
+
+/// MFStartup's result: E_FAIL before [`EnsureStarted`] runs.
+HRESULT StartupResult();
+
+/// The last encoder failure, as "step: 0x... (software MFT \"...\")", bounded
+/// to a few hundred bytes. Empty before one. The H.264 encoder clears it in
+/// InitEncode and records every fatal failure (and a refused keyframe request).
+std::string LastError();
+void ClearLastError();
+void SetLastError(const std::string& error);
 
 /// Enumerates H.264 encoder MFTs, hardware first, and caches the result. No
 /// MFT is activated: no GPU work.
@@ -91,9 +104,9 @@ bool ActivateEncoder(bool hardware,
                      std::string* name,
                      std::string* error);
 
-/// Sets an NV12 input type and an H.264 Constrained Baseline output type, and
-/// the low-latency CodecAPI settings. For an asynchronous MFT this must run
-/// after the async unlock.
+/// Sets an NV12 (or I420/IYUV when the MFT rejects NV12) input type and an
+/// H.264 Constrained Baseline output type, and the low-latency CodecAPI
+/// settings. For an asynchronous MFT this must run after the async unlock.
 bool ConfigureEncoder(IMFTransform* transform,
                       uint32_t width,
                       uint32_t height,
@@ -102,9 +115,14 @@ bool ConfigureEncoder(IMFTransform* transform,
                       bool d3d,
                       std::string* error);
 
+/// Re-negotiates the output type after MF_E_TRANSFORM_STREAM_CHANGE: picks an
+/// H.264 type from GetOutputAvailableType and sets it. `error` says which step
+/// failed and its HRESULT when false.
+bool RenegotiateOutputType(IMFTransform* transform, std::string* error);
+
 /// Whether the transform is asynchronous, and unlocks it
 /// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.
-bool IsAsyncAndUnlock(IMFTransform* transform, bool* async);
+bool IsAsyncAndUnlock(IMFTransform* transform, bool* async, std::string* error);
 
 /// Creates a D3D11 video device and its Media Foundation device manager.
 bool CreateD3dDevice(Microsoft::WRL::ComPtr<ID3D11Device>* device,

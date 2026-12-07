@@ -29,6 +29,24 @@ fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// libwebrtc's RTC_LOG lines, for a failing encoder. The crate's sink forwards
+/// every message at `debug` (it drops the original severity), so the encoder's
+/// own LS_ERROR lines only reach this logger if debug is enabled for it.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target().starts_with("libwebrtc")
+            || (metadata.target().starts_with("livekit") && metadata.level() <= log::Level::Info)
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 #[test]
 fn compiled_into_the_windows_build() {
     let _serial = serial();
@@ -121,6 +139,13 @@ fn mediafoundation_encodes_constrained_baseline_simulcast() {
         );
     }
 
+    // Surface WebRTC's own RTC_LOG output, including the encoder's step and
+    // HRESULT lines. The sink is installed by the factory constructors, and
+    // creating one activates no MFT (factory_creation_activates_no_mft).
+    let _ = log::set_logger(&StderrLog);
+    log::set_max_level(log::LevelFilter::Debug);
+    let _factory = PeerConnectionFactory::default();
+
     // Past 256 frames, so pic_order_cnt_lsb (8 bits) wraps before the keyframe
     // request, and three layers: the SimulcastEncoderAdapter makes three MFT
     // instances.
@@ -133,15 +158,27 @@ fn mediafoundation_encodes_constrained_baseline_simulcast() {
         layer(960, 540, 30, 1_700_000),
         layer(1920, 1080, 30, 5_400_000),
     ];
-    let result = video_encoder_probe::encode(&EncoderProbe {
+    let result = match video_encoder_probe::encode(&EncoderProbe {
         codec: "H264".into(),
         backend: VideoEncoderBackend::Hardware,
         screenshare: true,
         layers: layers.clone(),
         frames: run.frames,
         keyframe_requests: vec![run.keyframe_request],
-    })
-    .expect("encode with Media Foundation");
+    }) {
+        Ok(result) => result,
+        Err(error) => {
+            let last = mediafoundation::last_error();
+            if !last.is_empty() {
+                eprintln!("last Media Foundation error: {last}");
+            }
+            panic!("encode with Media Foundation: {error}");
+        }
+    };
+    let last = mediafoundation::last_error();
+    if !last.is_empty() {
+        eprintln!("last Media Foundation error: {last}");
+    }
     eprintln!("implementation: {}", result.implementation);
     assert!(
         result.implementation.contains("Media Foundation"),
