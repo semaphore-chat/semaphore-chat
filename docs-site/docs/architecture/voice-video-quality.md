@@ -97,18 +97,31 @@ bandwidth for that, or ask people to share at 1080p.
 
 ### Codec
 
-Screen shares use **VP8 with simulcast**, LiveKit's default codec. Every
-browser and Electron build can encode and decode it.
+Screen shares use **H.264 with simulcast**, with **VP8 as the backup codec**,
+on the web, in the Electron app and on Android. Cameras stay on VP8.
+
+- **Why H.264.** A replay clip of an H.264 share is the recorded packets
+  copied into an MP4, with no encode on the server, and H.264 plays everywhere a
+  clip is posted. H.264 is a non-SVC codec in livekit-client 2.22.3, so a share
+  keeps the three simulcast layers above.
+- **Encoders.** Browsers send Constrained Baseline: the hardware encoder where
+  there is one, otherwise OpenH264 (built into Chrome, Edge and Electron;
+  Firefox downloads it as a plugin). A browser that can't encode H.264 (for
+  example Firefox before its plugin is in) shares in VP8 as before. Android uses
+  the device's MediaCodec encoder.
+- **Viewers that can't decode H.264** (older clients) get VP8: when such a
+  viewer subscribes, the SFU asks the sharer for a VP8 copy (one layer). The
+  web clients publish with the "simulcast" backup policy, so everyone else, and
+  the replay recorder, keeps getting H.264 meanwhile; the sharer encodes both
+  only while someone needs VP8.
+- **Resolution is kept.** When CPU or bandwidth runs short, the encoder lowers
+  the frame rate, not the resolution (`maintain-resolution`, at every frame
+  rate), so a recording seldom changes resolution mid-share.
 
 VP9 and AV1 compress screen content better. However, livekit-client 2.22.3
 publishes a VP9 or AV1 screen share as a single spatial layer (`L1T3`) unless
-it can use rid-based "SVC simulcast". Safari can't use that mode, and the
-screen-share backup codec is single-layer too. Viewers on weak connections
-would then have no lower layer to fall back to. AV1 software encoding at 1440p60
-or 4K60 is also too heavy for many CPUs. VP8 at the bitrates above gives
-high-quality 60 fps shares and keeps graceful degradation, so it is the
-default. Moving to VP9 is a follow-up for when every client can publish it with
-lower layers.
+it can use rid-based "SVC simulcast", which Safari can't use, and a replay of
+them would need an encode. They are not used for screen shares.
 
 ## Voice
 

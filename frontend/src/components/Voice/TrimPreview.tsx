@@ -26,7 +26,7 @@ import { livekitControllerCreatePreviewSnapshot } from '../../api-client/sdk.gen
 import type { ReplaySnapshotResponseDto } from '../../api-client/types.gen';
 import { useServerEvent } from '../../socket-hub/useServerEvent';
 import { logger } from '../../utils/logger';
-import { getErrorMessage } from '../../utils/format';
+import { replayErrorMessage } from '../../utils/replayRequest';
 import { useResponsive } from '../../hooks/useResponsive';
 import TrimTimeline from './TrimTimeline';
 
@@ -155,7 +155,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
       .catch((err: unknown) => {
         if (cancelled) return;
         logger.error('Replay snapshot failed:', err);
-        setError(getErrorMessage(err, 'Could not load the video preview. Please try again.'));
+        setError(replayErrorMessage(err, 'Could not load the video preview. Please try again.'));
         setIsLoading(false);
       });
     return () => {
