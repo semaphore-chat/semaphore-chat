@@ -61,6 +61,8 @@ fn main() {
         "src/video_encoder_probe.rs",
         // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
         "src/vaapi.rs",
+        // Semaphore patch: the NVENC encoder, probed only when asked (src/nvenc).
+        "src/nvenc.rs",
     ];
 
     if is_desktop {
@@ -115,6 +117,7 @@ fn main() {
         "src/openh264/openh264_encoder.cpp",
         "src/video_encoder_probe.cpp",
         "src/vaapi.cpp",
+        "src/nvenc.cpp",
     ]);
 
     if is_desktop {
@@ -328,6 +331,7 @@ fn main() {
                         .file("src/nvidia/h265_decoder_impl.cpp")
                         .file("src/nvidia/nvidia_decoder_factory.cpp")
                         .file("src/nvidia/nvidia_encoder_factory.cpp")
+                        .file("src/nvidia/nvenc_probe.cpp")
                         .file("src/nvidia/cuda_context.cpp")
                         .flag("-Wno-deprecated-declarations")
                         .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");

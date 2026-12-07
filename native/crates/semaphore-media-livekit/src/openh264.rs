@@ -119,15 +119,27 @@ impl std::error::Error for LoadError {}
 /// The H.264 encoder this computer has besides Cisco's library, if it can count on one; then the
 /// library isn't needed. Cheap: no library is loaded, no device opened, no GPU context made.
 /// - macOS: VideoToolbox, always.
-/// - Linux x86: VA-API, once the probe a screen share's start runs ([`probe_hardware`]) found
-///   it, and before that if files alone say it likely will (a render node on an Intel or AMD
-///   kernel driver with its VA driver installed: [`livekit::webrtc::native::vaapi::likely`]).
+/// - Linux x86: VA-API or NVENC, once the probe a screen share's start runs ([`probe_hardware`])
+///   found one, and before that if files alone say it likely will (a render node on an Intel or
+///   AMD kernel driver with its VA driver installed: [`livekit::webrtc::native::vaapi::likely`];
+///   NVIDIA's driver and an encode-capable GPU:
+///   [`livekit::webrtc::native::nvenc::likely`]).
 /// - Windows: none yet.
 pub fn own_encoder() -> Option<String> {
     if cfg!(target_os = "macos") {
         return Some("VideoToolbox".into());
     }
-    vaapi_encoder()
+    hardware_encoder()
+}
+
+#[cfg(target_os = "linux")]
+fn hardware_encoder() -> Option<String> {
+    vaapi_encoder().or_else(nvenc_encoder)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn hardware_encoder() -> Option<String> {
+    None
 }
 
 /// Whether this build needs Cisco's library to encode H.264: no hardware or OS encoder it can
@@ -157,6 +169,21 @@ fn vaapi_encoder() -> Option<String> {
     None
 }
 
+#[cfg(target_os = "linux")]
+fn nvenc_encoder() -> Option<String> {
+    use livekit::webrtc::native::nvenc;
+    if !nvenc::compiled_in() {
+        return None;
+    }
+    let probe = nvenc::state();
+    let available = if probe.probed {
+        probe.available
+    } else {
+        nvenc::likely().likely
+    };
+    available.then(|| "NVENC".to_owned())
+}
+
 type NeededListener = Box<dyn Fn() + Send + Sync>;
 static NEEDED_LISTENER: OnceLock<NeededListener> = OnceLock::new();
 
@@ -166,27 +193,42 @@ pub fn set_needed_listener(listener: impl Fn() + Send + Sync + 'static) {
     let _ = NEEDED_LISTENER.set(Box::new(listener));
 }
 
-/// Probes the hardware H.264 encoders that are probed only when needed (VA-API), once per
-/// process. Blocking: it opens and initialises VA displays, so it runs off the async threads,
-/// when a screen share starts. Render nodes driven by `nvidia-drm` are skipped before anything
-/// initialises them. Free once done, and where nothing is compiled in.
+/// Probes the hardware H.264 encoders that are probed only when needed (VA-API, NVENC), once
+/// per process. Blocking: it opens VA displays and initialises CUDA, so it runs off the async
+/// threads, when a screen share starts. Render nodes driven by `nvidia-drm` are skipped before
+/// anything initialises them. Free once done, and where nothing is compiled in.
 pub fn probe_hardware() {
     #[cfg(target_os = "linux")]
     {
-        use livekit::webrtc::native::vaapi;
-        if !vaapi::compiled_in() || vaapi::state().probed {
+        if !hardware_probe_pending() {
             return;
         }
         let needed_before = needed();
-        let probe = vaapi::probe();
-        if probe.available {
-            log::info!(
-                "VA-API encodes H.264 on {} ({})",
-                probe.device,
-                probe.vendor
-            );
-        } else {
-            log::info!("VA-API: no H.264 encoder\n{}", probe.report.trim_end());
+        {
+            use livekit::webrtc::native::vaapi;
+            if vaapi::compiled_in() && !vaapi::state().probed {
+                let probe = vaapi::probe();
+                if probe.available {
+                    log::info!(
+                        "VA-API encodes H.264 on {} ({})",
+                        probe.device,
+                        probe.vendor
+                    );
+                } else {
+                    log::info!("VA-API: no H.264 encoder\n{}", probe.report.trim_end());
+                }
+            }
+        }
+        {
+            use livekit::webrtc::native::nvenc;
+            if nvenc::compiled_in() && !nvenc::state().probed {
+                let probe = nvenc::probe();
+                if probe.available {
+                    log::info!("NVENC encodes H.264 on {}", probe.device);
+                } else {
+                    log::info!("NVENC: no H.264 encoder\n{}", probe.report.trim_end());
+                }
+            }
         }
         if !needed_before
             && needed()
@@ -201,8 +243,9 @@ pub fn probe_hardware() {
 pub fn hardware_probe_pending() -> bool {
     #[cfg(target_os = "linux")]
     {
-        use livekit::webrtc::native::vaapi;
-        vaapi::compiled_in() && !vaapi::state().probed
+        use livekit::webrtc::native::{nvenc, vaapi};
+        (vaapi::compiled_in() && !vaapi::state().probed)
+            || (nvenc::compiled_in() && !nvenc::state().probed)
     }
     #[cfg(not(target_os = "linux"))]
     {
