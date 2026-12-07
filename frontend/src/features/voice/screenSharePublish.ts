@@ -23,11 +23,13 @@ import type {
   AudioCaptureOptions,
 } from 'livekit-client';
 import {
+  canEncodeH264,
   computeScreenSharePublishOptions,
   getScreenShareContentHint,
   normalizeScreenShareFps,
   SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS,
   type ScreenShareQualitySettings,
+  type ScreenShareVideoCodec,
 } from '../../utils/screenShareQuality';
 import { getResolutionConfig } from '../../utils/screenShareResolution';
 import { logger } from '../../utils/logger';
@@ -65,8 +67,10 @@ export function getScreenShareCaptureOptions(
 }
 
 /**
- * Publish options for a captured screen-share video track of the given size.
- * VideoPreset is passed in so this stays testable without livekit-client.
+ * Publish options for a captured screen-share video track of the given size:
+ * H.264 with a VP8 backup codec (simulcast policy), or plain VP8 when `codec`
+ * says the browser can't encode H.264. VideoPreset is passed in so this stays
+ * testable without livekit-client.
  */
 export function buildScreenSharePublishOptions(
   width: number,
@@ -78,11 +82,17 @@ export function buildScreenSharePublishOptions(
     maxBitrate: number,
     maxFramerate?: number,
   ) => NonNullable<TrackPublishOptions['screenShareSimulcastLayers']>[number],
+  codec: ScreenShareVideoCodec = 'h264',
 ): TrackPublishOptions {
-  const spec = computeScreenSharePublishOptions(width, height, fps);
+  const spec = computeScreenSharePublishOptions(width, height, fps, codec);
   return {
     simulcast: spec.simulcast,
     videoCodec: spec.videoCodec,
+    ...(spec.backupCodec && {
+      backupCodec: spec.backupCodec,
+      // The same number as livekit-client's BackupCodecPolicy.SIMULCAST.
+      backupCodecPolicy: spec.backupCodecPolicy as TrackPublishOptions['backupCodecPolicy'],
+    }),
     screenShareEncoding: spec.screenShareEncoding,
     screenShareSimulcastLayers: spec.screenShareSimulcastLayers.map(
       (l) => new VideoPresetCtor(l.width, l.height, l.encoding.maxBitrate, l.encoding.maxFramerate),
@@ -114,13 +124,15 @@ export async function publishScreenShare(
         const trackSettings = track.mediaStreamTrack.getSettings();
         const width = trackSettings.width ?? captureOptions.resolution?.width ?? 1920;
         const height = trackSettings.height ?? captureOptions.resolution?.height ?? 1080;
+        const codec: ScreenShareVideoCodec = canEncodeH264() ? 'h264' : 'vp8';
         const options = {
-          ...buildScreenSharePublishOptions(width, height, fps, VideoPreset),
+          ...buildScreenSharePublishOptions(width, height, fps, VideoPreset, codec),
           source: Track.Source.ScreenShare,
         };
         logger.info('[Voice] Publishing screen share:', JSON.stringify({
           captured: { width, height, frameRate: trackSettings.frameRate },
           contentHint: track.mediaStreamTrack.contentHint,
+          codec,
           encoding: options.screenShareEncoding,
           layers: options.screenShareSimulcastLayers?.map((l) => ({
             width: l.width, height: l.height, ...l.encoding,

@@ -30,6 +30,9 @@ services:
           node_ip: 127.0.0.1
         redis:
           address: ${E2E_STACK:-semaphore-e2e}-redis:6379
+        # Replay: keep H.264 for everyone (the recorder too) when a viewer needs the VP8 backup codec.
+        video:
+          codec_regression_threshold: 1
         keys:
           devkey: secret-that-is-at-least-32-characters-long
         # participant_joined/left drive voice presence and remove revoked

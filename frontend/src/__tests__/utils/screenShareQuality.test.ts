@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { BackupCodecPolicy } from 'livekit-client';
 import {
+  BACKUP_CODEC_POLICY_SIMULCAST,
+  canEncodeH264,
   computeScreenShareBitrate as bitrate,
   computeScreenSharePublishOptions,
   getScreenShareContentHint,
@@ -48,7 +51,9 @@ describe('computeScreenSharePublishOptions', () => {
     expect(o.screenShareEncoding.maxFramerate).toBe(60);
     expect(o.screenShareEncoding.maxBitrate).toBe(bitrate(1920, 1080, 60));
     expect(o.simulcast).toBe(true);
-    expect(o.videoCodec).toBe('vp8');
+    expect(o.videoCodec).toBe('h264');
+    expect(o.backupCodec).toEqual({ codec: 'vp8' });
+    expect(o.backupCodecPolicy).toBe(BackupCodecPolicy.SIMULCAST);
     expect(o.screenShareSimulcastLayers).toHaveLength(2);
     const [low, mid] = o.screenShareSimulcastLayers;
     expect(mid).toMatchObject({ width: 960, height: 540, encoding: { maxFramerate: 30 } });
@@ -89,10 +94,20 @@ describe('computeScreenSharePublishOptions', () => {
     }
   });
 
-  it('picks the degradation preference from fps', () => {
-    expect(computeScreenSharePublishOptions(1920, 1080, 60).degradationPreference).toBe('balanced');
-    expect(computeScreenSharePublishOptions(1920, 1080, 30).degradationPreference).toBe('balanced');
-    expect(computeScreenSharePublishOptions(1920, 1080, 15).degradationPreference).toBe('maintain-resolution');
+  it('keeps resolution at every frame rate', () => {
+    for (const fps of [15, 30, 60]) {
+      expect(computeScreenSharePublishOptions(1920, 1080, fps).degradationPreference).toBe('maintain-resolution');
+    }
+  });
+
+  it('publishes plain VP8, with the same layers and no backup, when asked for', () => {
+    const vp8 = computeScreenSharePublishOptions(1920, 1080, 60, 'vp8');
+    const h264 = computeScreenSharePublishOptions(1920, 1080, 60);
+    expect(vp8.videoCodec).toBe('vp8');
+    expect(vp8.backupCodec).toBeUndefined();
+    expect(vp8.backupCodecPolicy).toBeUndefined();
+    expect(vp8.screenShareSimulcastLayers).toEqual(h264.screenShareSimulcastLayers);
+    expect(vp8.screenShareEncoding).toEqual(h264.screenShareEncoding);
   });
 
   it('normalizes invalid fps to 30', () => {
@@ -115,5 +130,38 @@ describe('SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS', () => {
     expect(SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS.dtx).toBe(false);
     expect(SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS.audioPreset.maxBitrate).toBe(128000);
     expect(SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS.forceStereo).toBe(true);
+  });
+});
+
+describe('canEncodeH264', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const stubSender = (mimeTypes: string[] | null) => {
+    vi.stubGlobal('RTCRtpSender', {
+      getCapabilities: () => (mimeTypes ? { codecs: mimeTypes.map((mimeType) => ({ mimeType })) } : null),
+    });
+  };
+
+  it('is true when the sender capabilities list H.264', () => {
+    stubSender(['video/VP8', 'video/H264', 'video/rtx']);
+    expect(canEncodeH264()).toBe(true);
+  });
+
+  it('is false without H.264 (Firefox before its OpenH264 plugin is in)', () => {
+    stubSender(['video/VP8', 'video/VP9']);
+    expect(canEncodeH264()).toBe(false);
+  });
+
+  it('is false without WebRTC capabilities', () => {
+    stubSender(null);
+    expect(canEncodeH264()).toBe(false);
+    vi.stubGlobal('RTCRtpSender', undefined);
+    expect(canEncodeH264()).toBe(false);
+  });
+
+  it('matches livekit-client BackupCodecPolicy.SIMULCAST', () => {
+    expect(BACKUP_CODEC_POLICY_SIMULCAST).toBe(BackupCodecPolicy.SIMULCAST);
   });
 });

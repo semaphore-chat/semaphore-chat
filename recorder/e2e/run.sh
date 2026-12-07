@@ -75,6 +75,9 @@ rtc:
   port_range_end: ${RTC_PORTS#*-}
   use_external_ip: false
   node_ip: 127.0.0.1
+# Replay: keep H.264 for everyone (the recorder too) when a viewer needs the VP8 backup codec.
+video:
+  codec_regression_threshold: 1
 keys:
   $KEY: $SECRET
 " livekit/livekit-server:v1.13.7 >/dev/null

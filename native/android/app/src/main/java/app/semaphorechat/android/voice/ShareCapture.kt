@@ -2,10 +2,15 @@
 
 package app.semaphorechat.android.voice
 
+import io.livekit.android.room.participant.BackupVideoCodec
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.VideoCodec
+import io.livekit.android.room.track.VideoEncoding
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToLong
+import livekit.org.webrtc.RtpParameters
 import uniffi.semaphore.ShareResolution
 
 /**
@@ -61,3 +66,19 @@ fun screenShareBitrate(width: Int, height: Int, fps: Int): Int {
     val rounded = (raw / 100_000.0).roundToLong() * 100_000
     return rounded.coerceIn(150_000L, 50_000_000L).toInt()
 }
+
+/**
+ * The screen share's publish defaults, as the web client publishes a share: H.264 (the device's
+ * MediaCodec encoder) so a replay clip of it is the recorded packets copied into an MP4, with no
+ * encode on the server; VP8 as the backup codec, which the SFU asks for only while a viewer that
+ * can't decode H.264 (an old client) watches; resolution kept and frame rate given up first when
+ * the encoder runs short (each resolution step is a new H.264 SPS in the recording). The SDK
+ * (v2.31.0) sends no backup codec policy, so LiveKit's default applies to the backup.
+ */
+fun screenSharePublishDefaults(width: Int, height: Int, fps: Int): VideoTrackPublishDefaults =
+    VideoTrackPublishDefaults(
+        videoEncoding = VideoEncoding(screenShareBitrate(width, height, fps), fps),
+        videoCodec = VideoCodec.H264.codecName,
+        backupCodec = BackupVideoCodec(codec = VideoCodec.VP8.codecName),
+        degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION,
+    )

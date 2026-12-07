@@ -252,6 +252,16 @@ webhook:
 
     The endpoint itself lives at `POST /api/livekit/webhook` and verifies the signature with `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET` — there is no separate webhook secret.
 
+!!! warning "Replay needs `video.codec_regression_threshold: 1`"
+    Set this in your LiveKit server's config:
+
+    ```yaml
+    video:
+      codec_regression_threshold: 1
+    ```
+
+    LiveKit's `video.codec_regression_threshold` (default 5) makes the server switch a share to its backup codec for every subscriber, the replay recorder included, when a viewer that can't decode H.264 joins a room with fewer participants than the threshold. Screen shares are published in H.264 with a VP8 backup, so with the default a single older client in a small call turns the rest of that share into VP8 and its replay stops. `1` keeps H.264 for everyone else and sends VP8 only to the viewers that need it.
+
 !!! tip "Users on restricted networks can't join voice"
     Direct WebRTC uses UDP 7882 (and TCP 7881). If some users are behind firewalls that only allow 80/443, enable LiveKit's built-in TURN server and expose its relay UDP range on the LoadBalancer. See [TURN behind a reverse proxy](livekit-turn.md).
 

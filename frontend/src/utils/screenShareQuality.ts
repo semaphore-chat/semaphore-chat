@@ -12,12 +12,22 @@
  * viewers on weak connections (and small tiles, via adaptiveStream) get a
  * lower layer instead of stalling: the SFU forwards, it doesn't transcode.
  *
- * Codec: VP8 with rid simulcast (LiveKit's default codec). livekit-client
- * 2.22.3 publishes VP9/AV1 screen shares as a single spatial layer (L1T3)
- * unless rid "SVC simulcast" is possible, which Safari can't do, and its
- * screen-share backup codec is single-layer too. That would leave weak
- * viewers without a lower layer, so VP8 is the robust default; see the docs
- * (docs-site/docs/architecture/voice-video-quality.md) for the trade-off.
+ * Codec: H.264 with rid simulcast, VP8 as the backup codec. A replay clip of
+ * an H.264 share is the recorded packets copied into an MP4, with no encode on
+ * the server, and H.264 plays everywhere a clip is posted. H.264 is a
+ * non-SVC codec in livekit-client 2.22.3, so it keeps the same three rid
+ * layers VP8 had (VP9/AV1 would publish a screen share as one L1T3 layer).
+ * Browsers send Constrained Baseline: the hardware encoder where there is one,
+ * else OpenH264 (built into Chromium and Electron; a plugin Firefox downloads).
+ * A browser that can't encode H.264 (Firefox without its OpenH264 plugin)
+ * publishes VP8 as before; see canEncodeH264().
+ *
+ * Viewers that can't decode H.264 (old clients) get the VP8 backup: the SFU
+ * asks the sharer for a VP8 copy only while such a viewer subscribes. The
+ * backup policy is "simulcast", so the H.264 stream keeps going to everyone
+ * else (and to the replay recorder) meanwhile; LiveKit's default policy
+ * would switch every viewer to VP8 instead. The VP8 backup is a single layer.
+ * See the docs (docs-site/docs/architecture/voice-video-quality.md).
  *
  * Pure functions, no livekit-client runtime import: the livekit chunk stays
  * lazy (bundle budget). Presets are plain `{ width, height, encoding }`
@@ -47,21 +57,51 @@ export interface ScreenSharePublishSpec {
   /** Lower simulcast layers, low to high. */
   screenShareSimulcastLayers: ScreenSharePresetSpec[];
   simulcast: true;
-  videoCodec: 'vp8';
+  videoCodec: ScreenShareVideoCodec;
+  /** VP8 for viewers that can't decode H.264; absent when the share is VP8. */
+  backupCodec?: { codec: 'vp8' };
+  /** livekit-client's `BackupCodecPolicy.SIMULCAST`, with the backup codec. */
+  backupCodecPolicy?: typeof BACKUP_CODEC_POLICY_SIMULCAST;
   degradationPreference: RTCDegradationPreference;
+}
+
+export type ScreenShareVideoCodec = 'h264' | 'vp8';
+
+/**
+ * livekit-client's `BackupCodecPolicy.SIMULCAST` (a numeric enum; not imported
+ * here to keep this module free of livekit-client at runtime): the sharer
+ * sends the primary codec and, while someone needs it, the backup codec, both
+ * at once. The default (PREFER_REGRESSION) would move every viewer, and the
+ * replay recorder, to the backup codec as soon as one viewer needs it.
+ */
+export const BACKUP_CODEC_POLICY_SIMULCAST = 1;
+
+/**
+ * Whether this browser can encode H.264 for WebRTC. livekit-client doesn't
+ * check before publishing, so a share asks for H.264 only when the sender
+ * capabilities list it (Firefox lists it once its OpenH264 plugin is in).
+ */
+export function canEncodeH264(): boolean {
+  try {
+    const caps = globalThis.RTCRtpSender?.getCapabilities?.('video');
+    return !!caps?.codecs.some((c) => c.mimeType.toLowerCase() === 'video/h264');
+  } catch {
+    return false;
+  }
 }
 
 /** Frame rates the app accepts for screen capture. */
 export const SCREEN_SHARE_FPS_OPTIONS = [15, 30, 60] as const;
 
 const DEFAULT_FPS = 30;
-/** Floor for any layer: below this VP8 falls apart at any resolution. */
+/** Floor for any layer: below this the picture falls apart at any resolution. */
 const MIN_LAYER_BITRATE = 150_000;
 /** Ceiling for the top layer (an 8K60 "native" capture would compute more). */
 const MAX_TOP_BITRATE = 50_000_000;
 
 /**
- * Bitrate for a VP8 stream of `width` x `height` at `fps`.
+ * Bitrate for a screen-share stream of `width` x `height` at `fps` (sized for
+ * VP8; H.264 Constrained Baseline, which WebRTC sends, needs about the same).
  *
  * bitrate = 7.65 * (pixels per second)^0.75, rounded to 100 kbps.
  *
@@ -92,7 +132,8 @@ function even(n: number): number {
 
 /**
  * Publish options for a captured screen share of `width` x `height`, captured
- * at the user's chosen `fps`.
+ * at the user's chosen `fps`, in `codec` (H.264 unless the browser can't
+ * encode it, see canEncodeH264()).
  *
  * Layers (rid q / h / f, what livekit-client builds from these):
  *   f: full capture size, chosen fps, computeScreenShareBitrate()
@@ -109,6 +150,7 @@ export function computeScreenSharePublishOptions(
   width: number,
   height: number,
   fps: number,
+  codec: ScreenShareVideoCodec = 'h264',
 ): ScreenSharePublishSpec {
   const topFps = normalizeScreenShareFps(fps);
   const w = Math.max(2, Math.round(width));
@@ -140,8 +182,12 @@ export function computeScreenSharePublishOptions(
     },
     screenShareSimulcastLayers: longSide >= 960 ? [low, mid] : [mid],
     simulcast: true,
-    videoCodec: 'vp8',
-    degradationPreference: getScreenShareDegradationPreference(topFps),
+    videoCodec: codec,
+    ...(codec === 'h264' && {
+      backupCodec: { codec: 'vp8' as const },
+      backupCodecPolicy: BACKUP_CODEC_POLICY_SIMULCAST,
+    }),
+    degradationPreference: SCREEN_SHARE_DEGRADATION_PREFERENCE,
   };
 }
 
@@ -158,13 +204,13 @@ export function getScreenShareContentHint(fps: number): 'motion' | 'detail' {
 }
 
 /**
- * What the encoder gives up first when CPU or bandwidth runs short: motion
- * shares keep a balance of fps and resolution; detail shares keep resolution
- * (text must stay readable).
+ * What the encoder gives up first when CPU or bandwidth runs short: frame
+ * rate, never resolution, at every frame rate. Each resolution step would be a
+ * new H.264 SPS in the recording, and a replay clip that crosses one plays
+ * less reliably in some players; text also stays readable. (Before H.264,
+ * 30 and 60 fps shares used 'balanced'.)
  */
-export function getScreenShareDegradationPreference(fps: number): RTCDegradationPreference {
-  return getScreenShareContentHint(fps) === 'motion' ? 'balanced' : 'maintain-resolution';
-}
+export const SCREEN_SHARE_DEGRADATION_PREFERENCE: RTCDegradationPreference = 'maintain-resolution';
 
 /**
  * Publish options for the screen-share audio track (tab/system audio): music,

@@ -1008,6 +1008,20 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun screenSharePublishesH264WithAVp8Backup() {
+        val defaults = screenSharePublishDefaults(1920, 1080, 30)
+        assertEquals("h264", defaults.videoCodec)
+        assertEquals("vp8", defaults.backupCodec?.codec)
+        assertEquals(
+            livekit.org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION,
+            defaults.degradationPreference,
+        )
+        assertEquals(5_400_000, defaults.videoEncoding?.maxBitrate)
+        assertEquals(30, defaults.videoEncoding?.maxFps)
+        assertEquals(true, defaults.simulcast)
+    }
+
+    @Test
     fun cameraOnReportsLocalOn() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()

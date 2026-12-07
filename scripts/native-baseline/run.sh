@@ -150,6 +150,7 @@ if ! docker inspect "$LIVEKIT" >/dev/null 2>&1; then
       '  port_range_start: 50000' '  port_range_end: 50199' \
       '  use_external_ip: false' \
       'redis:' "  address: $TICKET-redis:6379" \
+      'video:' '  codec_regression_threshold: 1' \
       'keys:' "  $LIVEKIT_KEY: $LIVEKIT_SECRET")" \
     "$LIVEKIT_IMAGE" >/dev/null
 fi

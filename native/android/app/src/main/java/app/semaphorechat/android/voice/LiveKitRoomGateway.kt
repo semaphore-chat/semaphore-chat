@@ -251,9 +251,7 @@ class LiveKitRoomGateway(
             isScreencast = true,
             captureParams = VideoCaptureParameter(maxOf(width, height), minOf(width, height), capture.fps),
         )
-        local.screenShareTrackPublishDefaults = VideoTrackPublishDefaults(
-            videoEncoding = VideoEncoding(screenShareBitrate(width, height, capture.fps), capture.fps),
-        )
+        local.screenShareTrackPublishDefaults = screenSharePublishDefaults(width, height, capture.fps)
         val notification = shareNotification()
         // This share's track, held before the publish so a stop that races it can release it.
         val disposal = ShareTrackDisposal<LocalScreencastVideoTrack> { it.dispose() }

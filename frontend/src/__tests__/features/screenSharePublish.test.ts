@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 class FakePreset {
   width: number;
@@ -64,7 +64,10 @@ describe('buildScreenSharePublishOptions', () => {
     const o = buildScreenSharePublishOptions(1920, 1080, 60, FakePreset as never);
     expect(o.screenShareEncoding?.maxFramerate).toBe(60);
     expect(o.simulcast).toBe(true);
-    expect(o.videoCodec).toBe('vp8');
+    expect(o.videoCodec).toBe('h264');
+    expect(o.backupCodec).toEqual({ codec: 'vp8' });
+    expect(o.backupCodecPolicy).toBe(1); // BackupCodecPolicy.SIMULCAST
+    expect(o.degradationPreference).toBe('maintain-resolution');
     const layers = o.screenShareSimulcastLayers as unknown as FakePreset[];
     expect(layers).toHaveLength(2);
     expect(layers.every((l) => l instanceof FakePreset)).toBe(true);
@@ -74,6 +77,15 @@ describe('buildScreenSharePublishOptions', () => {
       height: 540,
       encoding: { maxFramerate: 30, maxBitrate: computeScreenShareBitrate(960, 540, 30) },
     });
+  });
+});
+
+describe('buildScreenSharePublishOptions without H.264', () => {
+  it('publishes VP8 without a backup codec', () => {
+    const o = buildScreenSharePublishOptions(1920, 1080, 60, FakePreset as never, 'vp8');
+    expect(o.videoCodec).toBe('vp8');
+    expect(o).not.toHaveProperty('backupCodec');
+    expect(o).not.toHaveProperty('backupCodecPolicy');
   });
 });
 
@@ -132,6 +144,36 @@ describe('publishScreenShare', () => {
     expect(aOpts.dtx).toBe(false);
     expect(aOpts.audioPreset.maxBitrate).toBe(128000);
     expect(result).toEqual({ sid: 'video-pub' });
+  });
+
+  describe('codec', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    const publishWith = async (mimeTypes: string[]) => {
+      vi.stubGlobal('RTCRtpSender', {
+        getCapabilities: () => ({ codecs: mimeTypes.map((mimeType) => ({ mimeType })) }),
+      });
+      lp.createScreenTracks.mockResolvedValue([videoTrack()]);
+      await publishScreenShare(room, settings, false);
+      return lp.publishTrack.mock.calls[0][1];
+    };
+
+    it('publishes H.264 with a VP8 backup when the browser can encode H.264', async () => {
+      const vOpts = await publishWith(['video/VP8', 'video/H264']);
+      expect(vOpts.videoCodec).toBe('h264');
+      expect(vOpts.backupCodec).toEqual({ codec: 'vp8' });
+      expect(vOpts.backupCodecPolicy).toBe(1);
+      expect(vOpts.degradationPreference).toBe('maintain-resolution');
+      expect(vOpts.screenShareSimulcastLayers).toHaveLength(2);
+    });
+
+    it('falls back to VP8 when it can\'t', async () => {
+      const vOpts = await publishWith(['video/VP8', 'video/VP9']);
+      expect(vOpts.videoCodec).toBe('vp8');
+      expect(vOpts.backupCodec).toBeUndefined();
+      expect(vOpts.screenShareSimulcastLayers).toHaveLength(2);
+    });
   });
 
   it('unpublishes and stops every track when publishing fails, then rethrows', async () => {

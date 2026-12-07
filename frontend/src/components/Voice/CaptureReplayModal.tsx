@@ -23,11 +23,26 @@ import { useNotification } from '../../contexts/NotificationContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   channelsControllerFindAllForCommunityOptions,
-  livekitControllerCaptureReplayMutation,
-  livekitControllerCaptureReplayAsyncMutation,
   livekitControllerGetSessionInfoOptions,
   directMessagesControllerFindUserDmGroupsOptions,
 } from '../../api-client/@tanstack/react-query.gen';
+import {
+  livekitControllerCaptureReplay,
+  livekitControllerCaptureReplayAsync,
+} from '../../api-client/sdk.gen';
+import type {
+  LivekitControllerCaptureReplayData,
+  LivekitControllerCaptureReplayAsyncData,
+} from '../../api-client/types.gen';
+import {
+  callReplayApi,
+  isAbortError,
+  replayErrorMessage,
+  replayFileExtension,
+  retryOnceIfReplayBusy,
+  ReplayHttpError,
+} from '../../utils/replayRequest';
+import { downloadBlob } from '../../utils/format';
 import { invalidateClipQueries } from '../../utils/queryInvalidation';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { useServerEvent } from '../../socket-hub/useServerEvent';
@@ -79,14 +94,31 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   const [trimSnapshotId, setTrimSnapshotId] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
+  const { showNotification } = useNotification();
+  // A busy server (503) says when to come back: show it, then retry once.
+  const onBusy = useCallback((message: string) => showNotification(message, 'info'), [showNotification]);
+  // The request in flight (with its busy wait); closing the dialog aborts it,
+  // so nothing is saved, posted or downloaded after the user has left.
+  const requestRef = useRef<AbortController | null>(null);
+  const newRequest = () => {
+    requestRef.current?.abort();
+    requestRef.current = new AbortController();
+    return requestRef.current.signal;
+  };
+  useEffect(() => {
+    if (!open) requestRef.current?.abort();
+  }, [open]);
+  useEffect(() => () => requestRef.current?.abort(), []);
   const { mutateAsync: captureReplay, isPending: isCaptureLoading } = useMutation({
-    ...livekitControllerCaptureReplayMutation(),
+    mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayData, 'body'> & { signal: AbortSignal }) =>
+      callReplayApi(() => livekitControllerCaptureReplay({ body, signal }), onBusy, { signal }),
     onSuccess: () => invalidateClipQueries(queryClient),
   });
-  // Passthrough recording: clips are encoded in the background; the result
+  // Passthrough recording: clips are made in the background; the result
   // arrives as replayClipReady / replayClipFailed.
   const { mutateAsync: captureReplayAsync, isPending: isQueueing } = useMutation({
-    ...livekitControllerCaptureReplayAsyncMutation(),
+    mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayAsyncData, 'body'> & { signal: AbortSignal }) =>
+      callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
   });
   const isLoading = isCaptureLoading || isQueueing;
   const { data: sessionInfo } = useQuery({
@@ -111,7 +143,6 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   const handleCustomRangeChange = useCallback((start: number, end: number) => {
     setCustomRange({ start, end });
   }, []);
-  const { showNotification } = useNotification();
 
   // Reset all state when modal opens
   useEffect(() => {
@@ -144,34 +175,32 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   // Filter to text channels only (no VOICE channels)
   const textChannels = channelsData?.filter((ch: Channel) => ch.type !== 'VOICE') || [];
 
-  // Helper function to download file via blob (with authentication)
-  const downloadFileBlob = async (url: string, filename: string) => {
+  // Downloads the replay via blob (with authentication). The file type
+  // follows the response: MP4 for an H.264 share, WebM for an older one.
+  const downloadReplay = async (url: string, signal: AbortSignal) => {
     const token = getAccessToken();
     if (!token) {
       throw new Error('Not authenticated');
     }
 
-    const response = await fetch(getApiUrl(url), {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+    const response = await retryOnceIfReplayBusy(
+      () => fetch(getApiUrl(url), { headers: { Authorization: `Bearer ${token}` }, signal }),
+      (r) => r,
+      onBusy,
+      { signal },
+    );
 
     if (!response.ok) {
-      throw new Error(`Failed to download file: ${response.status}`);
+      throw await ReplayHttpError.from(response);
     }
 
+    const extension = replayFileExtension(response.headers.get('Content-Type'));
     const blob = await response.blob();
+    if (signal.aborted) return;
     const blobUrl = URL.createObjectURL(blob);
 
     try {
-      // Create temporary link and trigger download
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      downloadBlob(blobUrl, `replay-${Date.now()}.${extension}`);
     } finally {
       // Always clean up blob URL to prevent memory leaks
       URL.revokeObjectURL(blobUrl);
@@ -179,6 +208,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   };
 
   const handleCapture = async () => {
+    const signal = newRequest();
     try {
       // Validate destination-specific fields
       if (destination === 'channel' && !selectedChannelId) {
@@ -194,14 +224,14 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
       if (destination === 'download') {
         setIsDownloading(true);
         try {
-          const url = `/livekit/replay/stream?durationMinutes=${selectedDuration}`;
-          const filename = `replay-${Date.now()}.mp4`;
-          await downloadFileBlob(url, filename);
+          await downloadReplay(`/livekit/replay/stream?durationMinutes=${selectedDuration}`, signal);
+          if (signal.aborted) return;
           showNotification('Replay clip downloaded successfully!', 'success');
           onClose();
         } catch (error) {
+          if (isAbortError(error) || signal.aborted) return;
           logger.error('Failed to download replay:', error);
-          showNotification('Failed to download replay clip', 'error');
+          showNotification(replayErrorMessage(error, 'Failed to download replay clip'), 'error');
         } finally {
           setIsDownloading(false);
         }
@@ -230,6 +260,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
             ...captureRequest,
             ...(useCustomTrim && trimSnapshotId && { snapshotId: trimSnapshotId }),
           },
+          signal,
         });
         pendingClipJobs.current.add(jobId);
         showNotification("Making your clip. We'll let you know when it's saved.", 'info');
@@ -237,15 +268,15 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
         return;
       }
 
-      await captureReplay({ body: captureRequest });
+      await captureReplay({ body: captureRequest, signal });
 
       showNotification('Recording saved', 'success');
 
       onClose();
     } catch (error: unknown) {
+      if (isAbortError(error) || signal.aborted) return;
       logger.error('Failed to capture replay:', error);
-      const errorMessage = (error as { data?: { message?: string } })?.data?.message || 'Failed to capture replay';
-      showNotification(errorMessage, 'error');
+      showNotification(replayErrorMessage(error, 'Failed to capture replay'), 'error');
     }
   };
 

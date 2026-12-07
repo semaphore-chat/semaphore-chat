@@ -168,6 +168,9 @@ services:
         redis:
           address: redis:6379
           password: ${REDIS_PASSWORD}
+        # Replay: keep H.264 for everyone (the recorder too) when a viewer needs the VP8 backup codec.
+        video:
+          codec_regression_threshold: 1
         keys:
           ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
         webhook:
@@ -355,6 +358,9 @@ services:
         redis:
           address: redis:6379
           password: ${REDIS_PASSWORD}
+        # Replay: keep H.264 for everyone (the recorder too) when a viewer needs the VP8 backup codec.
+        video:
+          codec_regression_threshold: 1
         keys:
           ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
         webhook:

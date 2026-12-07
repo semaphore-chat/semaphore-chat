@@ -251,3 +251,20 @@ func TestFailedRecordingIsRetried(t *testing.T) {
 		t.Fatalf("events %v", types)
 	}
 }
+
+func TestCodecChangeFailsWithItsCode(t *testing.T) {
+	rdb, prefix := redisClient(t)
+	ctl := control.New(rdb, prefix, "rec-a", fast.leaseTTL)
+	f := newFake()
+	f.result = []error{fmt.Errorf("%w: h264 to video/VP8", session.ErrCodecChanged)}
+	want(t, rdb, prefix, "s1")
+	start(t, ctl, f, fast)
+	waitRunning(t, f) // the second attempt
+	msgs, err := rdb.XRange(context.Background(), prefix+"events", "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Values["type"] != "failed" || msgs[0].Values["code"] != "codec_changed" {
+		t.Fatalf("events %v", msgs)
+	}
+}

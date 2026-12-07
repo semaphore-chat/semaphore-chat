@@ -202,8 +202,11 @@ func (m *manager) finish(spec control.Spec, err error, log *slog.Logger) {
 	default:
 		log.Error("recording failed", "err", err)
 		ev := control.Event{Type: control.EventFailed, SessionID: id, Error: fmt.Sprint(err)}
-		if errors.Is(err, session.ErrUnsupportedCodec) {
+		switch {
+		case errors.Is(err, session.ErrUnsupportedCodec):
 			ev.Code = "unsupported_codec"
+		case errors.Is(err, session.ErrCodecChanged):
+			ev.Code = "codec_changed"
 		}
 		_ = m.ctl.Publish(ctx, ev)
 		_ = m.ctl.Release(ctx, id)

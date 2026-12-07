@@ -25,6 +25,7 @@ import { useNotification } from '../contexts/NotificationContext';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { useVoiceConnection } from './useVoiceConnection';
 import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
+import { isReplayUnsupportedCodec, REPLAY_UNSUPPORTED_CODEC_MESSAGE } from '../utils/replayRequest';
 
 export const useReplayBuffer = () => {
   const { state } = useVoiceConnection();
@@ -113,7 +114,11 @@ export const useReplayBuffer = () => {
         logger.dev('[ReplayBuffer] Replay buffer started successfully');
       } catch (error) {
         logger.error('[ReplayBuffer] Failed to start replay buffer:', error);
-        showNotification('Replay unavailable', 'error');
+        // A share an old client published in VP8 can't be replayed.
+        showNotification(
+          isReplayUnsupportedCodec(error) ? REPLAY_UNSUPPORTED_CODEC_MESSAGE : 'Replay unavailable',
+          'error',
+        );
       } finally {
         isOperationPendingRef.current = false;
         processPendingOperation();

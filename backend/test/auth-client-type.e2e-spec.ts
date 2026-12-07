@@ -584,5 +584,16 @@ describe('Auth client-type contract (e2e)', () => {
         'X-Continuation-Token',
       );
     });
+
+    it('lets page script read Retry-After (a busy replay answers 503 with it)', async () => {
+      const res = await request(server())
+        .get('/api/health')
+        .set('Origin', WEB_ORIGIN)
+        .expect(200);
+
+      expect(res.headers['access-control-expose-headers']).toContain(
+        'Retry-After',
+      );
+    });
   });
 });
