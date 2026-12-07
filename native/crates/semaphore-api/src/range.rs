@@ -40,8 +40,8 @@ impl Client {
         self.get_range(url, start, end).await
     }
 
-    /// Bytes `start..=end` of a passthrough replay's preview snapshot (its WebM), as
-    /// [`Self::file_controller_get_file_range`] reads a file.
+    /// Bytes `start..=end` of a passthrough replay's preview snapshot (WebM for a VP8 share, MP4
+    /// for an H.264 one), as [`Self::file_controller_get_file_range`] reads a file.
     #[allow(clippy::result_large_err)]
     pub async fn livekit_controller_get_preview_snapshot_range(
         &self,

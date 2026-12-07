@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use semaphore_wire::types as wire;
 
 use super::{BackendResult, unsupported};
+use crate::model::ReplayDownload;
 
 /// Part of [`Backend`](super::Backend). Defaults until a backend has them.
 #[async_trait]
@@ -35,12 +36,13 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<Vec<u8>> {
         Err(unsupported("the replay preview"))
     }
-    /// The last `duration_minutes` of the buffer as an MP4 (`GET replay/stream`), kept nowhere on
-    /// the server: the web's "Download only".
+    /// The last `duration_minutes` of the buffer (`GET replay/stream`), kept nowhere on the
+    /// server: the web's "Download only". MP4 for an H.264 share, WebM for a VP8 one, as the
+    /// response's `Content-Type` says.
     async fn livekit_controller_stream_replay(
         &self,
         _duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
-    ) -> BackendResult<Vec<u8>> {
+    ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
     }
     async fn livekit_controller_capture_replay(

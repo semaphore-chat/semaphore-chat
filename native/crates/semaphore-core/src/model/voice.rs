@@ -208,6 +208,52 @@ pub struct VoiceEnded {
     pub options: VoiceJoinOptions,
 }
 
+/// What our screen share publishes. The web, Electron and Android send H.264 with a VP8 backup;
+/// the native app does the same wherever it can encode H.264, so the server's replay can copy the
+/// share with no encode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShareVideoCodec {
+    #[default]
+    H264,
+    Vp8,
+}
+
+/// Why a screen share went out as VP8 rather than H.264. The capture dialog explains what replay
+/// can do with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareVp8Reason {
+    /// The OpenH264 setting is off and this computer has no H.264 encoder of its own.
+    SettingOff,
+    /// The computer needs Cisco's OpenH264, and it isn't loaded: still downloading, failed, or
+    /// unavailable for this target.
+    OpenH264Unavailable,
+    /// The call connected before H.264 was ready. Only its peer connection is stuck without it;
+    /// the next call will publish H.264.
+    NextCall,
+    /// No H.264 encoder on this computer at all.
+    NoEncoder,
+}
+
+impl ShareVp8Reason {
+    /// What the replay capture dialog says about a VP8 share.
+    pub fn replay_note(self) -> &'static str {
+        match self {
+            Self::SettingOff => {
+                "Replay needs an H.264 screen share; this one is VP8 (H.264 is turned off in settings)."
+            }
+            Self::OpenH264Unavailable => {
+                "Replay needs an H.264 screen share; this one is VP8 (OpenH264 is still downloading or unavailable)."
+            }
+            Self::NextCall => {
+                "Replay needs an H.264 screen share; this one is VP8. Replay will work from your next screen share."
+            }
+            Self::NoEncoder => {
+                "Replay needs an H.264 screen share; this one is VP8 (this computer has no H.264 encoder)."
+            }
+        }
+    }
+}
+
 /// One thing we may send, as its button shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LocalShare {
@@ -226,6 +272,10 @@ pub enum LocalShare {
 pub struct LocalMediaView {
     pub camera: LocalShare,
     pub screen: LocalShare,
+    /// What our screen share publishes. H.264 lets the server's replay copy it without an encode;
+    /// VP8 does not, and [`Self::screen_vp8_reason`] says why.
+    pub screen_codec: ShareVideoCodec,
+    pub screen_vp8_reason: Option<ShareVp8Reason>,
     /// The system audio that goes with the screen. Its failing leaves the screen on.
     pub screen_audio: LocalShare,
     /// Whether this call lets us send a camera, and a screen with its audio: the room's publish

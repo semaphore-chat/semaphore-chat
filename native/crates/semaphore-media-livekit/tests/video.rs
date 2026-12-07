@@ -10,12 +10,14 @@ mod server_api;
 #[path = "../examples/common/token.rs"]
 mod token;
 
+use livekit::rtc_engine::receive_codec_filter;
 use semaphore_core::model::{
-    LocalShare, ParticipantView, ScreenShareRequest, ShareResolution, VideoDemand, WatchKind,
-    WatchedStream,
+    LocalShare, ParticipantView, ScreenShareRequest, ShareResolution, ShareVideoCodec,
+    ShareVp8Reason, VideoDemand, WatchKind, WatchedStream,
 };
 use semaphore_core::platform::MediaEngine;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
+use semaphore_media_livekit::openh264;
 use semaphore_media_livekit::testing::{FakeSystemAudio, FakeVideoSources};
 use semaphore_media_livekit::{
     EngineOptions, LiveKitEngine, MediaSnapshot, VideoFrameRef, VideoSink,
@@ -37,6 +39,44 @@ macro_rules! server {
             }
         }
     };
+}
+
+/// `LK_URL` and the pinned OpenH264, loaded before any engine connects. Skips loudly without
+/// them; `SEMAPHORE_OPENH264_REQUIRED=1` makes a missing library a failure.
+macro_rules! openh264_server {
+    () => {{
+        let Ok(url) = std::env::var("LK_URL") else {
+            eprintln!("SKIPPED: no LK_URL");
+            return;
+        };
+        let Some(path) = std::env::var_os(openh264::PATH_ENV).filter(|p| !p.is_empty()) else {
+            assert!(
+                std::env::var("SEMAPHORE_OPENH264_REQUIRED").as_deref() != Ok("1"),
+                "{} is not set, and SEMAPHORE_OPENH264_REQUIRED=1",
+                openh264::PATH_ENV
+            );
+            eprintln!("SKIPPED: {} is not set", openh264::PATH_ENV);
+            return;
+        };
+        openh264::load(std::path::Path::new(&path)).expect("load the pinned OpenH264");
+        url
+    }};
+}
+
+/// The path `SEMAPHORE_OPENH264_PATH` names, without loading it.
+macro_rules! openh264_path {
+    () => {{
+        let Some(path) = std::env::var_os(openh264::PATH_ENV).filter(|p| !p.is_empty()) else {
+            assert!(
+                std::env::var("SEMAPHORE_OPENH264_REQUIRED").as_deref() != Ok("1"),
+                "{} is not set, and SEMAPHORE_OPENH264_REQUIRED=1",
+                openh264::PATH_ENV
+            );
+            eprintln!("SKIPPED: {} is not set", openh264::PATH_ENV);
+            return;
+        };
+        std::path::PathBuf::from(path)
+    }};
 }
 
 fn room_name(test: &str) -> String {
@@ -91,6 +131,22 @@ impl Peer {
     }
 
     async fn join_with(url: &str, room: &str, identity: &str, sources: Option<&[&str]>) -> Self {
+        Self::join_with_openh264(url, room, identity, sources, true).await
+    }
+
+    /// Joins without loading `SEMAPHORE_OPENH264_PATH` at engine start, so a test can load the
+    /// library after this call's peer connection exists.
+    async fn join_late_openh264(url: &str, room: &str, identity: &str) -> Self {
+        Self::join_with_openh264(url, room, identity, None, false).await
+    }
+
+    async fn join_with_openh264(
+        url: &str,
+        room: &str,
+        identity: &str,
+        sources: Option<&[&str]>,
+        openh264_from_env: bool,
+    ) -> Self {
         let frames = Arc::new(Frames::default());
         let video = Arc::new(FakeVideoSources::default());
         let audio = Arc::new(FakeSystemAudio::default());
@@ -98,6 +154,7 @@ impl Peer {
             audio_io: Arc::new(VirtualIo::new()),
             video_sources: video.clone(),
             system_audio: Some(audio.clone()),
+            openh264_from_env,
             ..EngineOptions::default()
         });
         engine.set_video_sink(frames.clone());
@@ -153,6 +210,142 @@ async fn eventually(what: &str, deadline: Duration, mut check: impl FnMut() -> b
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("{what}: still false after {deadline:?}");
+}
+
+/// Keeps the process-wide receive codec filter clear, even when a test panics.
+struct CodecFilter;
+
+impl CodecFilter {
+    fn only(codecs: &[&str]) -> Self {
+        receive_codec_filter::set(codecs);
+        Self
+    }
+}
+
+impl Drop for CodecFilter {
+    fn drop(&mut self) {
+        receive_codec_filter::set(&[]);
+    }
+}
+
+/// Polls a viewer's inbound stats until it decodes `want` frames of `sid` with `codec`.
+async fn viewer_decodes(viewer: &Peer, sid: &str, codec: &str) {
+    let started = Instant::now();
+    let mut last = (viewer.frames.of(sid).0, String::new());
+    while started.elapsed() < WAIT {
+        let seen_codec = viewer
+            .engine
+            .inbound_video_codecs()
+            .await
+            .get(sid)
+            .cloned()
+            .unwrap_or_default();
+        last = (viewer.frames.of(sid).0, seen_codec.clone());
+        if seen_codec == codec && last.0 >= 15 {
+            println!(
+                "viewer decodes {codec} for {sid}: {} ms",
+                started.elapsed().as_millis()
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("no {codec} frames of {sid} within {WAIT:?}; last seen {last:?}");
+}
+
+/// The remote sid of `sender`'s screen share as `viewer` sees it.
+async fn shared_sid(viewer: &Peer, sender: &str) -> String {
+    eventually("the viewer sees the share", WAIT, || {
+        viewer.person(sender).screen_share.is_some()
+    })
+    .await;
+    viewer
+        .person(sender)
+        .screen_share
+        .expect("the share is in the roster")
+        .track_sid
+}
+
+/// Source order matters here: with `--test-threads=1` this runs before the tests that load
+/// OpenH264 at engine start, because it needs the library absent when the call connects.
+#[tokio::test(flavor = "multi_thread")]
+async fn h264_that_arrives_after_connect_starts_on_the_next_call() {
+    let Ok(url) = std::env::var("LK_URL") else {
+        eprintln!("SKIPPED: no LK_URL");
+        return;
+    };
+    if !openh264::needed() {
+        eprintln!("SKIPPED: this machine has its own H.264 encoder");
+        return;
+    }
+    let path = openh264_path!();
+    assert!(
+        openh264::loaded_version().is_none(),
+        "another test loaded OpenH264 first: run with --test-threads=1"
+    );
+
+    let room = room_name("late-openh264");
+    let me = Peer::join_late_openh264(&url, &room, "sender").await;
+    // The call is connected. Loading the library now can't change this peer connection's
+    // encoder list; only a new connection can offer H.264.
+    openh264::load(&path).expect("load the pinned OpenH264");
+    let started = me
+        .engine
+        .start_screen_share(share(ShareResolution::P720, 15, false))
+        .await
+        .expect("the share starts");
+    assert_eq!(started.codec, ShareVideoCodec::Vp8);
+    assert_eq!(started.vp8_reason, Some(ShareVp8Reason::NextCall));
+
+    me.engine.stop_screen_share().await;
+    me.engine.disconnect().await;
+    let token = token::dev_token_publishing(&room, "sender", "sender", None);
+    me.engine
+        .connect(url.clone(), token, 2)
+        .await
+        .expect("rejoins");
+    let started = me
+        .engine
+        .start_screen_share(share(ShareResolution::P720, 15, false))
+        .await
+        .expect("the second share starts");
+    assert_eq!(started.codec, ShareVideoCodec::H264);
+    assert_eq!(started.vp8_reason, None);
+
+    me.engine.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_h264_screen_share_reaches_a_viewer_and_its_vp8_backup_does_too() {
+    let url = openh264_server!();
+    let room = room_name("h264-share");
+    let me = Peer::join(&url, &room, "sender").await;
+    let started = me
+        .engine
+        .start_screen_share(share(ShareResolution::P720, 30, false))
+        .await
+        .expect("the share starts");
+    assert_eq!(started.codec, ShareVideoCodec::H264);
+    assert_eq!(started.vp8_reason, None);
+
+    // A viewer that decodes H.264 gets the primary.
+    let h264_viewer = Peer::join(&url, &room, "viewer-h264").await;
+    let sid = shared_sid(&h264_viewer, "sender").await;
+    h264_viewer.watch(&sid);
+    viewer_decodes(&h264_viewer, &sid, "h264").await;
+    h264_viewer.engine.disconnect().await;
+
+    // One that can't offer H.264 makes the SFU ask for the VP8 backup.
+    let vp8_viewer = {
+        let _filter = CodecFilter::only(&["h264"]);
+        let viewer = Peer::join(&url, &room, "viewer-vp8").await;
+        let sid = shared_sid(&viewer, "sender").await;
+        viewer.watch(&sid);
+        viewer_decodes(&viewer, &sid, "vp8").await;
+        viewer
+    };
+    vp8_viewer.engine.disconnect().await;
+    me.engine.disconnect().await;
 }
 
 fn share(resolution: ShareResolution, fps: u32, audio: bool) -> ScreenShareRequest {

@@ -578,6 +578,28 @@ pub fn ask_save_path(
     crate::ask_save_path(name, cx)
 }
 
+/// Where a replay download is written: `path`, unless the server said the body is WebM while the
+/// chosen name ends in `.mp4` (the capture dialog's default), in which case the extension follows
+/// the bytes. MP4 and an unknown type keep the user's name.
+pub fn replay_path(path: std::path::PathBuf, content_type: Option<&str>) -> std::path::PathBuf {
+    let mime = content_type
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let webm = mime.eq_ignore_ascii_case("video/webm");
+    let named_mp4 = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"));
+    if webm && named_mp4 {
+        path.with_extension("webm")
+    } else {
+        path
+    }
+}
+
 /// Writes a download where the user chose, on a blocking thread of the net runtime, and marks it
 /// as downloaded from the internet (Windows' Mark-of-the-Web), as a browser does. A volume that
 /// can't hold the mark (FAT32) keeps the file: the user chose where it goes, and nothing opens it
@@ -1665,6 +1687,38 @@ mod tests {
             budget::animation_cost(&kept).unwrap().frames,
             1,
             "a single frame"
+        );
+    }
+
+    #[test]
+    fn a_webm_replay_named_mp4_is_saved_as_webm() {
+        let chosen = std::path::PathBuf::from("/tmp/replay-1.mp4");
+        assert_eq!(
+            replay_path(chosen.clone(), Some("video/webm")),
+            std::path::PathBuf::from("/tmp/replay-1.webm")
+        );
+        assert_eq!(
+            replay_path(chosen.clone(), Some("video/webm; codecs=vp8")),
+            std::path::PathBuf::from("/tmp/replay-1.webm"),
+            "parameters don't change the type"
+        );
+    }
+
+    #[test]
+    fn mp4_and_unknown_replays_keep_the_chosen_name() {
+        let chosen = std::path::PathBuf::from("/tmp/replay-1.mp4");
+        assert_eq!(
+            replay_path(chosen.clone(), Some("video/mp4")),
+            chosen.clone()
+        );
+        assert_eq!(replay_path(chosen.clone(), None), chosen);
+        assert_eq!(
+            replay_path(
+                std::path::PathBuf::from("/tmp/replay-2.webm"),
+                Some("video/webm")
+            ),
+            std::path::PathBuf::from("/tmp/replay-2.webm"),
+            "only an .mp4 name is changed"
         );
     }
 }

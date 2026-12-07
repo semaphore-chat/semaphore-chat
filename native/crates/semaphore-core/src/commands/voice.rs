@@ -5,8 +5,9 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
     JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode, VoiceJoinOptions,
-    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView, WatchedStream,
+    ShareVideoCodec, SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode,
+    VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView,
+    WatchedStream,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -711,6 +712,8 @@ impl Core {
             }
             state.screen_ask += 1;
             state.voice.local.screen = LocalShare::Starting;
+            state.voice.local.screen_codec = ShareVideoCodec::H264;
+            state.voice.local.screen_vp8_reason = None;
             state.voice.local.screen_audio = if audio {
                 LocalShare::Starting
             } else {
@@ -730,6 +733,8 @@ impl Core {
                 let cue = match &result {
                     Ok(started) => {
                         local.screen = LocalShare::On;
+                        local.screen_codec = started.codec;
+                        local.screen_vp8_reason = started.vp8_reason;
                         local.screen_audio = match &started.audio {
                             None => LocalShare::Off,
                             Some(Ok(())) => LocalShare::On,
@@ -747,11 +752,15 @@ impl Core {
                     // The user closed the picker: nothing was shared, nothing failed.
                     Err(CoreError::Cancelled { .. }) => {
                         local.screen = LocalShare::Off;
+                        local.screen_codec = ShareVideoCodec::H264;
+                        local.screen_vp8_reason = None;
                         local.screen_audio = LocalShare::Off;
                         Vec::new()
                     }
                     Err(error) => {
                         local.screen = failed(error);
+                        local.screen_codec = ShareVideoCodec::H264;
+                        local.screen_vp8_reason = None;
                         local.screen_audio = LocalShare::Off;
                         vec![SoundCue::ScreenShareFailed]
                     }
@@ -775,6 +784,8 @@ impl Core {
                 });
             }
             state.voice.local.screen = LocalShare::Off;
+            state.voice.local.screen_codec = ShareVideoCodec::H264;
+            state.voice.local.screen_vp8_reason = None;
             state.voice.local.screen_audio = LocalShare::Off;
             state.view_changed(ViewKey::Voice);
         });
@@ -949,6 +960,8 @@ impl Core {
                 }
                 if ended(&local.screen, &before.screen, &media.local.screen) {
                     local.screen = media.local.screen.clone();
+                    local.screen_codec = ShareVideoCodec::H264;
+                    local.screen_vp8_reason = None;
                     local.screen_audio = LocalShare::Off;
                     // It ended on its own (the window closed, the system's "stop sharing").
                     stopped_on_its_own = true;

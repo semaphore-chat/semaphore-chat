@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
 use semaphore_core::backend::{BackendResult, ReplayBackend};
+use semaphore_core::model::ReplayDownload;
 use semaphore_wire::types as wire;
 
 use super::*;
@@ -59,9 +60,29 @@ impl ReplayBackend for HttpBackend {
     async fn livekit_controller_stream_replay(
         &self,
         duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
-    ) -> BackendResult<Vec<u8>> {
-        let duration_minutes = &duration_minutes;
-        bytes(rpc!(self, c => c.livekit_controller_stream_replay(duration_minutes))?).await
+    ) -> BackendResult<ReplayDownload> {
+        // The headers name the container (MP4 for an H.264 share, WebM for VP8), so they are read
+        // before the body is consumed.
+        let response = self
+            .call(|client| {
+                let duration_minutes = duration_minutes.clone();
+                async move {
+                    client
+                        .livekit_controller_stream_replay(&duration_minutes)
+                        .await
+                }
+            })
+            .await?;
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let bytes = bytes(response.into_inner()).await?;
+        Ok(ReplayDownload {
+            bytes,
+            content_type,
+        })
     }
 
     async fn livekit_controller_capture_replay(

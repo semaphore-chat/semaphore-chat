@@ -75,7 +75,18 @@ struct Capture {
     wants_dms: bool,
     /// The queued clip this dialog waits for.
     job: Option<String>,
+    /// The request on its way (a snapshot, a capture or a download): aborted when the dialog
+    /// closes, so a busy server's wait doesn't outlive it.
+    in_flight: Option<tokio::task::AbortHandle>,
     _subscription: Subscription,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if let Some(task) = &self.in_flight {
+            task.abort();
+        }
+    }
 }
 
 struct Share {
@@ -152,6 +163,14 @@ impl AppRoot {
     pub(super) fn replay_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         if let CoreEvent::ReplayClipFinished { job_id, result } = event {
             return self.clip_finished(job_id, result.clone(), cx);
+        }
+        if let CoreEvent::ReplayBusy { busy } = event {
+            if let Some(capture) = &self.replay.capture {
+                capture
+                    .dialog
+                    .update(cx, |dialog, cx| dialog.set_replay_busy(*busy, cx));
+            }
+            return;
         }
         let CoreEvent::ViewChanged { view } = event else {
             return;
@@ -284,10 +303,15 @@ impl AppRoot {
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
         let voice = core.voice();
         let session = core.replay_session();
+        let note = voice
+            .local
+            .screen_vp8_reason
+            .map(|reason| reason.replay_note().to_owned());
         let players = self.players.clone();
         dialog.update(cx, |dialog, cx| {
             dialog.set_players(players, cx);
             dialog.set_state(voice.replay, session, cx);
+            dialog.set_screen_replay_note(note, cx);
         });
         let subscription = cx.subscribe_in(&dialog, window, Self::on_capture);
         self.replay.capture = Some(Capture {
@@ -295,6 +319,7 @@ impl AppRoot {
             wants_channels: false,
             wants_dms: false,
             job: None,
+            in_flight: None,
             _subscription: subscription,
         });
         cx.notify();
@@ -350,9 +375,14 @@ impl AppRoot {
             return;
         };
         let (voice, session) = (core.voice(), core.replay_session());
-        capture
-            .dialog
-            .update(cx, |dialog, cx| dialog.set_state(voice.replay, session, cx));
+        let note = voice
+            .local
+            .screen_vp8_reason
+            .map(|reason| reason.replay_note().to_owned());
+        capture.dialog.update(cx, |dialog, cx| {
+            dialog.set_state(voice.replay, session, cx);
+            dialog.set_screen_replay_note(note, cx);
+        });
     }
 
     fn on_capture(
@@ -388,7 +418,7 @@ impl AppRoot {
                     return;
                 };
                 let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-                exec.run(
+                let task = exec.run_abortable(
                     window,
                     cx,
                     async move { core.replay_snapshot().await },
@@ -402,6 +432,9 @@ impl AppRoot {
                             .ok();
                     },
                 );
+                if let Some(capture) = &mut self.replay.capture {
+                    capture.in_flight = Some(task);
+                }
             }
             CaptureEvent::Capture(request)
                 if core.replay_session().preview == ReplayPreviewKind::Snapshot =>
@@ -417,7 +450,7 @@ impl AppRoot {
                     dialog.set_busy(true, cx);
                 });
                 let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-                exec.run(
+                let task = exec.run_abortable(
                     window,
                     cx,
                     async move { core.capture_replay(request).await },
@@ -441,6 +474,9 @@ impl AppRoot {
                         }
                     },
                 );
+                if let Some(capture) = &mut self.replay.capture {
+                    capture.in_flight = Some(task);
+                }
             }
             CaptureEvent::DownloadOnly { minutes } => {
                 let now_ms = self.config.clock.now_ms();
@@ -605,15 +641,17 @@ impl AppRoot {
             })
             .ok();
         let session = Rc::downgrade(&self.replay.session);
-        exec.run(
+        let task = exec.run_abortable(
             window,
             cx,
             async move {
-                let bytes = core
+                let download = core
                     .download_replay(minutes)
                     .await
                     .map_err(|error| error.to_string())?;
-                files::write_file(path, bytes).await
+                // A VP8 share's replay is WebM, though the dialog named the file `.mp4`.
+                let path = files::replay_path(path, download.content_type.as_deref());
+                files::write_file(path, download.bytes).await
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
@@ -637,6 +675,9 @@ impl AppRoot {
                 }
             },
         );
+        if let Some(capture) = &mut self.replay.capture {
+            capture.in_flight = Some(task);
+        }
     }
 
     /// Drops the capture dialog if it's still this one.

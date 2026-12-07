@@ -55,9 +55,25 @@ impl ReplayBackend for FakeBackend {
     async fn livekit_controller_stream_replay(
         &self,
         duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
-    ) -> BackendResult<Vec<u8>> {
+    ) -> BackendResult<semaphore_core::model::ReplayDownload> {
         let minutes = serde_json::to_string(&duration_minutes).unwrap();
-        self.w4.run("stream", &[&minutes]).await
+        // A bare array is MP4 bytes; an object says its `contentType` too (a VP8 share's WebM).
+        let value: Value = self.w4.run("stream", &[&minutes]).await?;
+        let (bytes, content_type) = match value {
+            Value::Array(_) => (serde_json::from_value(value).unwrap(), None),
+            Value::Object(mut object) => {
+                let content_type = object
+                    .remove("contentType")
+                    .and_then(|value| value.as_str().map(str::to_owned));
+                let bytes = serde_json::from_value(object.remove("bytes").unwrap()).unwrap();
+                (bytes, content_type)
+            }
+            other => panic!("stream answer is bytes or an object: {other}"),
+        };
+        Ok(semaphore_core::model::ReplayDownload {
+            bytes,
+            content_type,
+        })
     }
     async fn livekit_controller_capture_replay(
         &self,

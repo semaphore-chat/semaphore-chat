@@ -19,6 +19,8 @@ pub struct W2Fakes {
     pub answers: Mutex<HashMap<&'static str, Value>>,
     /// The next call of an operation fails with this.
     pub errors: Mutex<HashMap<&'static str, BackendError>>,
+    /// Every call of an operation fails with this, until cleared.
+    pub always_errors: Mutex<HashMap<&'static str, BackendError>>,
     /// The next call of an operation waits for this.
     pub gates: Mutex<HashMap<&'static str, oneshot::Receiver<()>>>,
     /// Every call, as `operation argument...`.
@@ -32,6 +34,11 @@ impl W2Fakes {
 
     pub fn fail_next(&self, op: &'static str, error: BackendError) {
         self.errors.lock().unwrap().insert(op, error);
+    }
+
+    /// Every call of `op` fails with `error` until this is called again with the map cleared.
+    pub fn fail_always(&self, op: &'static str, error: BackendError) {
+        self.always_errors.lock().unwrap().insert(op, error);
     }
 
     /// Holds the next call of `op` until the sender fires.
@@ -68,6 +75,9 @@ impl W2Fakes {
             let _ = gate.await;
         }
         if let Some(error) = self.errors.lock().unwrap().remove(op) {
+            return Err(error);
+        }
+        if let Some(error) = self.always_errors.lock().unwrap().get(op).cloned() {
             return Err(error);
         }
         let answer = self.answers.lock().unwrap().get(op).cloned();

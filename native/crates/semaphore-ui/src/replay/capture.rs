@@ -41,6 +41,10 @@ pub struct CaptureReplayDialog {
     failed: Option<String>,
     /// Said, not failed: the snapshot was made again ([`SNAPSHOT_RENEWED`]).
     notice: Option<String>,
+    /// The share is VP8, so the server can't replay it without an encode: why it wasn't H.264.
+    screen_note: Option<String>,
+    /// A replay request got a busy (503) answer: the server's words while core waits to retry.
+    busy_note: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +90,8 @@ impl CaptureReplayDialog {
             processing: false,
             failed: None,
             notice: None,
+            screen_note: None,
+            busy_note: None,
             _subscriptions: subscriptions,
         }
     }
@@ -131,6 +137,19 @@ impl CaptureReplayDialog {
     /// Why the last capture failed, shown above the actions; `None` clears it.
     pub fn set_failed(&mut self, message: Option<String>, cx: &mut Context<Self>) {
         self.failed = message;
+        cx.notify();
+    }
+
+    /// The share went out as VP8 rather than H.264, so replay can't copy it: the reason from
+    /// `ShareVp8Reason::replay_note`, or `None` when it is H.264 or no share is running.
+    pub fn set_screen_replay_note(&mut self, note: Option<String>, cx: &mut Context<Self>) {
+        self.screen_note = note;
+        cx.notify();
+    }
+
+    /// Core got the server's busy (503) answer and is waiting to try once more.
+    pub fn set_replay_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.busy_note = busy.then(|| semaphore_core::model::REPLAY_BUSY_MESSAGE.to_owned());
         cx.notify();
     }
 
@@ -584,6 +603,20 @@ impl Render for CaptureReplayDialog {
                         Severity::Info,
                         message,
                     ))
+            }))
+            .children(self.screen_note.clone().map(|message| {
+                div()
+                    .id("capture-screen-note")
+                    .test_support()
+                    .mt(px(16.))
+                    .child(Alert::new("replay-capture-vp8", Severity::Info, message))
+            }))
+            .children(self.busy_note.clone().map(|message| {
+                div()
+                    .id("capture-busy-note")
+                    .test_support()
+                    .mt(px(16.))
+                    .child(Alert::new("replay-capture-busy", Severity::Info, message))
             }))
             .children(self.failed.clone().map(|message| {
                 div().mt(px(16.)).child(Alert::new(

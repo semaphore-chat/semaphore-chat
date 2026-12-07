@@ -110,7 +110,11 @@ impl MediaEngine for StandInMedia {
         &self,
         _request: ScreenShareRequest,
     ) -> Result<ScreenShareStarted, CoreError> {
-        Ok(ScreenShareStarted { audio: None })
+        Ok(ScreenShareStarted {
+            audio: None,
+            codec: semaphore_core::model::ShareVideoCodec::H264,
+            vp8_reason: None,
+        })
     }
     async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), CoreError> {
         self.sounds.lock().unwrap().push((sound_id, bytes));
@@ -815,8 +819,8 @@ async fn a_trim_counts_from_the_buffers_start_and_download_only_keeps_nothing() 
         [201, 201]
     );
 
-    let bytes = core.download_replay(ReplayMinutes::Two).await.unwrap();
-    assert_eq!(&bytes[4..8], b"ftyp");
+    let download = core.download_replay(ReplayMinutes::Two).await.unwrap();
+    assert_eq!(&download.bytes[4..8], b"ftyp");
     assert_eq!(statuses(&server, "LivekitController_streamReplay"), [200]);
     // The two captures only: the download is kept nowhere.
     until("the library", || core.clips().clips.len() == 2).await;
