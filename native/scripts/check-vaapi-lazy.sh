@@ -10,8 +10,10 @@ if readelf -d "$binary" | grep -E 'NEEDED.*libva'; then
   echo "check-vaapi-lazy: $binary links libva; it must only dlopen it" >&2
   exit 1
 fi
-# The stubs define vaInitialize inside the binary: VA-API is compiled in.
-if ! nm "$binary" | grep -qE ' [Tt] vaInitialize$'; then
+# VA-API is compiled in: the probe's own message is there, and the dlopen stub's (the release
+# binary is stripped, so look for strings, not symbols).
+if ! grep -aq 'skipped before vaInitialize' "$binary" \
+  || ! grep -aq "implib-gen: libva.so.2" "$binary"; then
   echo "check-vaapi-lazy: $binary has no VA-API encoder (was libva's pkg-config missing at build time?)" >&2
   exit 1
 fi
