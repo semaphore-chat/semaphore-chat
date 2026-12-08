@@ -10,9 +10,9 @@ use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
-    ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest, ShareTracks, SoundCue,
-    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
+    ReplayWait, ScreenShareRequest, ShareTracks, SoundCue, VoiceModerationCaps, VoiceRoom,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -849,6 +849,24 @@ async fn the_replay_buffer_starts_with_a_published_share_and_stops_with_it() {
 }
 
 #[tokio::test]
+async fn a_refused_start_says_the_share_needs_h264() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.backend
+        .w4
+        .fail_next("replay_start", refusal(422, "REPLAY_UNSUPPORTED_CODEC"));
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Failed {
+            message: semaphore_core::model::REPLAY_UNSUPPORTED_CODEC_MESSAGE.into()
+        }
+    );
+}
+
+#[tokio::test]
 async fn a_share_without_audio_starts_the_buffer_with_the_video_alone() {
     let mut rig = in_channel_call(&[ME]).await;
     rig.backend.w4.answer(
@@ -930,23 +948,6 @@ async fn segments_ready_reads_the_session_again() {
     ));
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("session_info"), 2);
-}
-
-#[tokio::test]
-async fn the_preview_lists_its_segments_on_this_server() {
-    let rig = signed_in().await;
-    rig.backend.w4.answer(
-        "playlist",
-        json!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.000,\nsegment/seg_0001.ts\n#EXTINF:4.5,\n/api/livekit/replay/preview/segment/seg_0002.ts\n#EXT-X-ENDLIST\n"),
-    );
-    let segments = rig.core.replay_preview().await.unwrap();
-    assert_eq!(segments.len(), 2);
-    assert_eq!(
-        segments[0].url,
-        "http://server/api/livekit/replay/preview/segment/seg_0001.ts"
-    );
-    assert_eq!(segments[0].duration_ms, 10_000);
-    assert_eq!(segments[1].duration_ms, 4_500);
 }
 
 #[tokio::test]
@@ -2418,16 +2419,16 @@ async fn a_late_leave_of_the_previous_call_does_not_end_the_next_ring() {
     assert!(rig.core.incoming_call().is_some());
 }
 
-// ----- Passthrough recording: the snapshot preview and queued clips -----------------------------
+// ----- The snapshot preview and queued clips ----------------------------------------------------
 
 const SNAPSHOT_ID: &str = "0b5c8f0e-2a63-4f43-9d1b-5e1f6a0c7d11";
 
-fn passthrough_session(rig: &Rig) {
+fn session_with_buffer(rig: &Rig) {
     rig.backend.w4.answer(
         "session_info",
         json!({
             "hasActiveSession": true, "sessionId": "sess", "totalSegments": 3,
-            "totalDurationSeconds": 95, "recording": "passthrough",
+            "totalDurationSeconds": 95,
         }),
     );
 }
@@ -2450,27 +2451,6 @@ fn ready(job: &str) -> Value {
         "requestedDurationSeconds": 30, "sizeBytes": 1234, "downloadUrl": "/file/f9",
         "messageId": null,
     })
-}
-
-#[tokio::test]
-async fn the_session_says_which_preview_it_has() {
-    let mut rig = signed_in().await;
-    passthrough_session(&rig);
-    rig.core.replay_session();
-    rig.settle().await;
-    assert_eq!(
-        rig.core.replay_session().preview,
-        ReplayPreviewKind::Snapshot
-    );
-
-    let mut rig = signed_in().await;
-    rig.backend.w4.answer(
-        "session_info",
-        json!({ "hasActiveSession": true, "sessionId": "sess", "totalSegments": 3, "totalDurationSeconds": 30 }),
-    );
-    rig.core.replay_session();
-    rig.settle().await;
-    assert_eq!(rig.core.replay_session().preview, ReplayPreviewKind::Hls);
 }
 
 #[tokio::test]
@@ -2571,7 +2551,7 @@ async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
 #[tokio::test]
 async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
     let mut rig = signed_in().await;
-    passthrough_session(&rig);
+    session_with_buffer(&rig);
     rig.core.replay_session();
     rig.settle().await;
     rig.backend

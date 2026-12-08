@@ -307,7 +307,7 @@ export class LivekitController {
   }
 
   /**
-   * Start replay buffer egress for screen share
+   * Start the replay buffer (the replay recorder) for a screen share
    */
   @Post('replay/start')
   @RequiredActions(RbacActions.JOIN_CHANNEL, RbacActions.CAPTURE_REPLAY)
@@ -330,7 +330,7 @@ export class LivekitController {
   }
 
   /**
-   * Stop replay buffer egress for current user
+   * Stop the current user's replay buffer
    */
   @Post('replay/stop')
   @ApiCreatedResponse({ type: StopReplayResponseDto })
@@ -437,68 +437,9 @@ export class LivekitController {
   }
 
   /**
-   * Serve HLS playlist (m3u8) for preview
-   * Returns the playlist file for the user's active session
-   */
-  @Get('replay/preview/playlist.m3u8')
-  @ApiOkResponse({
-    description: 'HLS playlist (m3u8) for the active preview session',
-    content: {
-      'application/vnd.apple.mpegurl': { schema: { type: 'string' } },
-    },
-  })
-  async getPreviewPlaylist(
-    @Req() req: AuthenticatedRequest,
-    @Res() res: Response,
-  ): Promise<void> {
-    const playlist = await this.livekitReplayService.getPlaylistContent(
-      req.user.id,
-    );
-
-    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.send(playlist);
-  }
-
-  /**
-   * Serve individual HLS segment (.ts file) for preview
-   * Segments are remuxed on-the-fly to standard MPEG-TS format
-   * for HLS.js compatibility
-   */
-  @Get('replay/preview/segment/:segmentFile')
-  @ApiOkResponse({
-    description: 'Remuxed MPEG-TS segment',
-    content: {
-      'video/mp2t': { schema: { type: 'string', format: 'binary' } },
-    },
-  })
-  async getPreviewSegment(
-    @Param('segmentFile') segmentFile: string,
-    @Req() req: AuthenticatedRequest,
-    @Res() res: Response,
-  ): Promise<void> {
-    // Get remuxed segment path (with caching)
-    const segmentPath = await this.livekitReplayService.getRemuxedSegmentPath(
-      req.user.id,
-      segmentFile,
-    );
-
-    res.setHeader('Content-Type', 'video/mp2t');
-    res.setHeader('Cache-Control', 'max-age=86400'); // Segments are immutable
-    res.sendFile(segmentPath, (err) => {
-      if (err) {
-        this.logger.error(`Error serving segment ${segmentFile}:`, err);
-        if (!res.headersSent) {
-          res.status(500).send('Error serving segment');
-        }
-      }
-    });
-  }
-
-  /**
-   * Passthrough recording: snapshot the replay buffer into one WebM (VP8)
-   * or MP4 (H.264) for the trim preview (stream copy, no encode). See session-info's `recording`.
-   * Each copies the whole buffer: 10 a minute, one at a time per user (429).
+   * Snapshot the replay buffer into one MP4 for the trim preview (stream
+   * copy, no encode). Each copies the whole buffer: 10 a minute, one at a
+   * time per user (429).
    */
   @Post('replay/preview/snapshot')
   @Throttle({
@@ -511,15 +452,11 @@ export class LivekitController {
     return this.livekitReplayService.createPreviewSnapshot(req.user.id);
   }
 
-  /**
-   * A preview snapshot, with range requests: WebM (VP8/Opus) for a VP8
-   * recording, MP4 (H.264/AAC) for an H.264 one
-   */
+  /** A preview snapshot, with range requests: MP4 (H.264/AAC). */
   @Get('replay/preview/snapshot/:snapshotId')
   @ApiOkResponse({
-    description: 'Preview snapshot (WebM or MP4)',
+    description: 'Preview snapshot (MP4)',
     content: {
-      'video/webm': { schema: { type: 'string', format: 'binary' } },
       'video/mp4': { schema: { type: 'string', format: 'binary' } },
     },
   })
@@ -546,8 +483,8 @@ export class LivekitController {
   }
 
   /**
-   * Passthrough recording: queue a clip and answer at once. The clip arrives
-   * as replayClipReady (or replayClipFailed) on the user's socket.
+   * Queue a clip and answer at once. The clip arrives as replayClipReady
+   * (or replayClipFailed) on the user's socket.
    */
   @Post('replay/capture-async')
   @HttpCode(HttpStatus.ACCEPTED)

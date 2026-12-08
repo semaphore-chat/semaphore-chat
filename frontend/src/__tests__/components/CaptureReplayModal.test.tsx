@@ -24,47 +24,15 @@ vi.mock('../../utils/tokenService', async (importOriginal) => ({
 
 const BASE_URL = 'http://localhost:3000';
 
-function mockApi(recording: 'composite' | 'passthrough' | undefined) {
+function mockApi() {
   const calls: { path: string; body: unknown }[] = [];
-  let served!: () => void;
-  sessionInfoServed = new Promise<void>((resolve) => (served = resolve)).then(
-    () => new Promise((r) => setTimeout(r, 0)),
-  );
   server.use(
-    http.get(`${BASE_URL}/api/livekit/replay/session-info`, () => {
-      setTimeout(served, 0);
-      return HttpResponse.json({
-        hasActiveSession: true,
-        totalDurationSeconds: 300,
-        ...(recording && { recording }),
-      });
-    }),
-    http.post(`${BASE_URL}/api/livekit/replay/capture`, async ({ request }) => {
-      calls.push({ path: 'capture', body: await request.json() });
-      return HttpResponse.json(
-        {
-          clipId: 'clip-1',
-          fileId: 'file-1',
-          durationSeconds: 300,
-          requestedDurationSeconds: 300,
-          sizeBytes: 1,
-          downloadUrl: '/file/file-1',
-        },
-        { status: 201 },
-      );
-    }),
     http.post(`${BASE_URL}/api/livekit/replay/capture-async`, async ({ request }) => {
       calls.push({ path: 'capture-async', body: await request.json() });
       return HttpResponse.json({ jobId: 'job-1' }, { status: 202 });
     }),
   );
   return calls;
-}
-
-/** The modal reads how the buffer records from session-info before capturing. */
-let sessionInfoServed: Promise<void> = Promise.resolve();
-async function waitUntilModeKnown() {
-  await act(() => sessionInfoServed);
 }
 
 function renderModal(onClose = vi.fn()) {
@@ -78,23 +46,9 @@ function renderModal(onClose = vi.fn()) {
 }
 
 describe('CaptureReplayModal', () => {
-  it('captures synchronously for a composite buffer', async () => {
-    const calls = mockApi(undefined);
-    const { user, onClose } = renderModal();
-
-    await user.click(screen.getByRole('button', { name: 'Capture' }));
-
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(calls).toEqual([
-      { path: 'capture', body: { durationMinutes: 5, destination: 'library' } },
-    ]);
-    expect(await screen.findByText('Recording saved')).toBeInTheDocument();
-  });
-
   it('queues the clip for a passthrough buffer and reports it when ready', async () => {
-    const calls = mockApi('passthrough');
+    const calls = mockApi();
     const { user, bus, onClose } = renderModal();
-    await waitUntilModeKnown();
 
     await user.click(screen.getByRole('button', { name: 'Capture' }));
 
@@ -123,9 +77,8 @@ describe('CaptureReplayModal', () => {
   });
 
   it('shows a failed passthrough clip', async () => {
-    mockApi('passthrough');
+    mockApi();
     const { user, bus } = renderModal();
-    await waitUntilModeKnown();
     await user.click(screen.getByRole('button', { name: 'Capture' }));
     await screen.findByText(/Making your clip/);
 
@@ -144,7 +97,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('shows the busy message on a 503 download, retries once after Retry-After, and names the file from its type', async () => {
-      mockApi('passthrough');
+      mockApi();
       let requests = 0;
       server.use(
         http.get(`${BASE_URL}/api/livekit/replay/stream`, () => {
@@ -167,7 +120,6 @@ describe('CaptureReplayModal', () => {
         downloads.push(this.download);
       });
       const { user, onClose } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('radio', { name: /Download only/ }));
       await user.click(screen.getByRole('button', { name: 'Capture' }));
@@ -180,7 +132,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('shows the busy message when the retry is busy too', async () => {
-      mockApi('passthrough');
+      mockApi();
       let requests = 0;
       server.use(
         http.get(`${BASE_URL}/api/livekit/replay/stream`, () => {
@@ -192,7 +144,6 @@ describe('CaptureReplayModal', () => {
         }),
       );
       const { user, onClose } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('radio', { name: /Download only/ }));
       await user.click(screen.getByRole('button', { name: 'Capture' }));
@@ -204,7 +155,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('retries a busy clip once after Retry-After', async () => {
-      const calls = mockApi('passthrough');
+      const calls = mockApi();
       let attempts = 0;
       server.use(
         http.post(`${BASE_URL}/api/livekit/replay/capture-async`, async ({ request }) => {
@@ -220,7 +171,6 @@ describe('CaptureReplayModal', () => {
         }),
       );
       const { user, onClose } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('button', { name: 'Capture' }));
 
@@ -233,7 +183,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('closing the dialog during the busy wait cancels the retry: no clip is made', async () => {
-      mockApi('passthrough');
+      mockApi();
       let attempts = 0;
       server.use(
         http.post(`${BASE_URL}/api/livekit/replay/capture-async`, () => {
@@ -248,7 +198,6 @@ describe('CaptureReplayModal', () => {
         }),
       );
       const { user, rerender, bus } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('button', { name: 'Capture' }));
       expect(await screen.findByText('Replay is busy, try again in a moment.')).toBeInTheDocument();
@@ -264,7 +213,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('unmounting during a busy download wait downloads nothing', async () => {
-      mockApi('passthrough');
+      mockApi();
       let requests = 0;
       server.use(
         http.get(`${BASE_URL}/api/livekit/replay/stream`, () => {
@@ -280,7 +229,6 @@ describe('CaptureReplayModal', () => {
       );
       const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
       const { user, unmount } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('radio', { name: /Download only/ }));
       await user.click(screen.getByRole('button', { name: 'Capture' }));
@@ -293,7 +241,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('explains a share in a codec replay cannot use (422 REPLAY_UNSUPPORTED_CODEC)', async () => {
-      mockApi('passthrough');
+      mockApi();
       server.use(
         http.post(`${BASE_URL}/api/livekit/replay/capture-async`, () =>
           HttpResponse.json(
@@ -303,7 +251,6 @@ describe('CaptureReplayModal', () => {
         ),
       );
       const { user, onClose } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('button', { name: 'Capture' }));
 
@@ -314,7 +261,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('explains an unsupported codec on a download too', async () => {
-      mockApi('passthrough');
+      mockApi();
       server.use(
         http.get(`${BASE_URL}/api/livekit/replay/stream`, () =>
           HttpResponse.json(
@@ -324,7 +271,6 @@ describe('CaptureReplayModal', () => {
         ),
       );
       const { user } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('radio', { name: /Download only/ }));
       await user.click(screen.getByRole('button', { name: 'Capture' }));

@@ -1,4 +1,4 @@
-//! Queued clips' bookkeeping (passthrough recordings): which jobs this session waits for, ends
+//! Queued clips' bookkeeping: which jobs this session waits for, ends
 //! that came before their job's 202 reached here, and where an end goes. The core event can
 //! reach the UI before the queue call's answer does, so the app keeps its own early ends.
 

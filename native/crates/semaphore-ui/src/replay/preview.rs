@@ -2,19 +2,17 @@
 //! window's [`Players`], and the web's controls under it: jump to the selection's start, play or pause, play the
 //! selection from its start, jump to its end (end less 1 s), Loop (off at first) and Refresh.
 //!
-//! - **Opens paused** at the selection's start, as the web seeks there once the playlist loads.
+//! - **Opens paused** at the selection's start, as the web seeks there once the snapshot opens.
 //! - **The selection's end** is core's rule ([`selection_step`]): at each position while playing,
 //!   within 0.1 s of the end, loop back to the start or pause.
 //! - **States:** loading (a spinner on the black box), failed (the web's "Could not load the video
 //!   preview. Please try again." and Retry), and a recording with no sound this player can decode
 //!   (no audio track, or unsupported audio: only AAC-LC is decoded, docs/player.md): video only,
 //!   said under the controls.
-//! - **Refresh** is the timeline's: it takes the buffer's new length and reopens here, at the
-//!   playhead, so the newest segments are listed.
-//! - **The source** is the session's preview kind ([`PreviewSource`]): a composite recording's
-//!   HLS segments (`PlaybackSource::ReplayBuffer`), or a passthrough recording's snapshot, one
-//!   WebM read in ranges (`PlaybackSource::ReplaySnapshot`). A snapshot is fixed: Refresh and
-//!   Retry ask the timeline for a fresh one, and while it comes the spinner shows.
+//! - **Refresh** is the timeline's: a snapshot is fixed, so it asks for a fresh one and reopens
+//!   here at the playhead. Retry asks for a fresh one too, and while it comes the spinner shows.
+//! - **The source** is a snapshot of the buffer, one MP4 read in ranges
+//!   (`PlaybackSource::ReplaySnapshot`).
 
 use crate::kit::IconButtonVariant;
 use crate::kit::{
@@ -45,34 +43,15 @@ const BEFORE_END: Duration = Duration::from_secs(1);
 /// What the preview asks of the timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewEvent {
-    /// Refresh segments: the timeline takes the buffer's new length, then reopens the preview.
-    /// For a snapshot, Retry asks this too: a snapshot that failed is not opened again.
+    /// Refresh: the timeline asks for a fresh snapshot, then reopens the preview. Retry asks
+    /// this too: a snapshot that failed is not opened again.
     Refresh,
-}
-
-/// What the preview plays: the session's HLS buffer, or a snapshot of a passthrough one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PreviewSource {
-    /// `ReplayState::Recording`'s session, read as HLS segments.
-    Buffer { session_id: String },
-    /// `Core::replay_snapshot`'s id: its WebM, by range.
-    Snapshot { snapshot_id: String },
-}
-
-impl PreviewSource {
-    fn at(&self, at: Duration) -> PlaybackSource {
-        match self {
-            Self::Buffer { session_id } => PlaybackSource::replay_buffer(session_id.clone(), at),
-            Self::Snapshot { snapshot_id } => {
-                PlaybackSource::replay_snapshot(snapshot_id.clone(), at)
-            }
-        }
-    }
 }
 
 pub struct TrimPreview {
     playback: Playback,
-    source: PreviewSource,
+    /// `Core::replay_snapshot`'s id: its MP4, by range.
+    snapshot_id: String,
     /// A fresh snapshot is on its way: the spinner, whatever the player says.
     fetching: bool,
     /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
@@ -82,24 +61,26 @@ pub struct TrimPreview {
     looping: bool,
     /// A loop's seek back is on its way: positions at the end until it lands don't seek again.
     wrapping: bool,
-    /// The buffer grew since the timeline froze its length: Refresh shows it.
-    has_more: bool,
     _inbox: Task<()>,
 }
 
 impl EventEmitter<PreviewEvent> for TrimPreview {}
 
 impl TrimPreview {
-    /// Opens `source` paused at `start`, the selection `start..end`.
+    /// Opens snapshot `snapshot_id` paused at `start`, the selection `start..end`.
     pub fn new(
         players: &Players,
-        source: PreviewSource,
+        snapshot_id: impl Into<String>,
         start: Duration,
         end: Duration,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut playback =
-            Playback::new(source.at(start), players.opener(), Some(players.frames()));
+        let snapshot_id = snapshot_id.into();
+        let mut playback = Playback::new(
+            PlaybackSource::replay_snapshot(snapshot_id.clone(), start),
+            players.opener(),
+            Some(players.frames()),
+        );
         playback.autoplay = false;
         let inbox = playback.inbox.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -113,14 +94,13 @@ impl TrimPreview {
         playback.open();
         let mut preview = Self {
             playback,
-            source,
+            snapshot_id,
             fetching: false,
             snapshot_error: None,
             start,
             end,
             looping: false,
             wrapping: false,
-            has_more: false,
             _inbox: task,
         };
         preview.sync(cx);
@@ -129,10 +109,6 @@ impl TrimPreview {
 
     pub fn phase(&self) -> &Phase {
         &self.playback.phase
-    }
-
-    pub fn source(&self) -> &PreviewSource {
-        &self.source
     }
 
     /// A fresh snapshot is on its way.
@@ -156,7 +132,7 @@ impl TrimPreview {
     pub fn set_snapshot(&mut self, snapshot_id: String, at: Duration, cx: &mut Context<Self>) {
         self.fetching = false;
         self.snapshot_error = None;
-        self.source = PreviewSource::Snapshot { snapshot_id };
+        self.snapshot_id = snapshot_id;
         self.playback.phase = Phase::Idle;
         self.reopen(at, cx);
     }
@@ -197,13 +173,6 @@ impl TrimPreview {
         self.start = start;
         self.end = end;
         cx.notify();
-    }
-
-    pub fn set_has_more(&mut self, has_more: bool, cx: &mut Context<Self>) {
-        if self.has_more != has_more {
-            self.has_more = has_more;
-            cx.notify();
-        }
     }
 
     pub fn set_looping(&mut self, looping: bool, cx: &mut Context<Self>) {
@@ -252,31 +221,27 @@ impl TrimPreview {
         self.commanded(cx);
     }
 
-    /// Opens the buffer again at `at`, listing its segments anew; plays on if it was playing.
+    /// Opens the snapshot again at `at`; plays on if it was playing.
     pub fn reopen(&mut self, at: Duration, cx: &mut Context<Self>) {
         self.playback.autoplay = self.playback.phase.is_playing();
-        self.playback.set_source(self.source.at(at));
+        self.playback.set_source(PlaybackSource::replay_snapshot(
+            self.snapshot_id.clone(),
+            at,
+        ));
         self.wrapping = false;
         self.playback.open();
         self.commanded(cx);
     }
 
-    /// Refresh's half here: the newest segments, at the playhead.
+    /// Refresh's half here: the snapshot's new length, at the playhead.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let at = self.playback.position;
         self.reopen(at, cx);
     }
 
-    /// After a failure: open again at the selection's start, paused. A snapshot asks the
-    /// timeline for a fresh one, as the web does.
+    /// After a failure: ask the timeline for a fresh snapshot, as the web does.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.source, PreviewSource::Snapshot { .. }) {
-            cx.emit(PreviewEvent::Refresh);
-            return;
-        }
-        self.playback.phase = Phase::Idle;
-        let start = self.start;
-        self.reopen(start, cx);
+        cx.emit(PreviewEvent::Refresh);
     }
 
     fn commanded(&mut self, cx: &mut Context<Self>) {
@@ -392,16 +357,11 @@ impl TrimPreview {
             })
             .child(with_tip(
                 div().id("trim-refresh-tip").child(
-                    IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh segments")
+                    IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
                         .small()
-                        .selected(self.has_more)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Refresh))),
                 ),
-                if self.has_more {
-                    "Refresh segments: more has been recorded"
-                } else {
-                    "Refresh segments"
-                },
+                "Refresh preview",
             ))
     }
 

@@ -71,12 +71,11 @@ Copy the Compose file for your chosen setup:
           LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
           LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
           REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
-          REPLAY_EGRESS_OUTPUT_PATH: /out
           # Caddy is the one proxy hop. The backend publishes no port, so it is only reachable through Caddy.
           TRUST_PROXY: 1
         volumes:
           - uploads:/app/backend/uploads
-          - egress-data:/app/storage/replay-segments  # shared with livekit-egress
+          - replay-data:/app/storage/replay-segments  # shared with the replay recorder
         depends_on:
           volume-init:
             condition: service_completed_successfully
@@ -125,25 +124,22 @@ Copy the Compose file for your chosen setup:
         image: busybox
         volumes:
           - uploads:/uploads
-          - egress-data:/out
+          - replay-data:/out
         command: sh -c 'chown -R 1001:0 /uploads /out'
         restart: "no"
 
-      livekit-egress:
-        image: livekit/egress:v1.14.1
+      recorder:
+        image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
         restart: unless-stopped
-        cap_add:
-          - SYS_ADMIN
         environment:
-          EGRESS_CONFIG_BODY: |
-            api_key: ${LIVEKIT_API_KEY}
-            api_secret: ${LIVEKIT_API_SECRET}
-            ws_url: ws://livekit:7880
-            redis:
-              address: redis:6379
-              password: ${REDIS_PASSWORD}
+          LIVEKIT_URL: ws://livekit:7880
+          LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+          LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+          REDIS_HOST: redis
+          REDIS_PASSWORD: ${REDIS_PASSWORD}
+          RECORDER_OUTPUT_PATH: /out
         volumes:
-          - egress-data:/out
+          - replay-data:/out
         depends_on:
           volume-init:
             condition: service_completed_successfully
@@ -186,7 +182,7 @@ Copy the Compose file for your chosen setup:
       pgdata:
       redisdata:
       uploads:
-      egress-data:
+      replay-data:
       caddy_data:
       caddy_config:
     ```
@@ -245,10 +241,9 @@ Copy the Compose file for your chosen setup:
           # Must equal the number of proxy hops in front of the backend. See "Reverse proxy and HTTPS".
           TRUST_PROXY: 1
           REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
-          REPLAY_EGRESS_OUTPUT_PATH: /out
         volumes:
           - uploads:/app/backend/uploads
-          - egress-data:/app/storage/replay-segments  # shared with livekit-egress
+          - replay-data:/app/storage/replay-segments  # shared with the replay recorder
         depends_on:
           volume-init:
             condition: service_completed_successfully
@@ -305,25 +300,22 @@ Copy the Compose file for your chosen setup:
         image: busybox
         volumes:
           - uploads:/uploads
-          - egress-data:/out
+          - replay-data:/out
         command: sh -c 'chown -R 1001:0 /uploads /out'
         restart: "no"
 
-      livekit-egress:
-        image: livekit/egress:v1.14.1
+      recorder:
+        image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
         restart: unless-stopped
-        cap_add:
-          - SYS_ADMIN
         environment:
-          EGRESS_CONFIG_BODY: |
-            api_key: ${LIVEKIT_API_KEY}
-            api_secret: ${LIVEKIT_API_SECRET}
-            ws_url: ws://livekit:7880
-            redis:
-              address: redis:6379
-              password: ${REDIS_PASSWORD}
+          LIVEKIT_URL: ws://livekit:7880
+          LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+          LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+          REDIS_HOST: redis
+          REDIS_PASSWORD: ${REDIS_PASSWORD}
+          RECORDER_OUTPUT_PATH: /out
         volumes:
-          - egress-data:/out
+          - replay-data:/out
         depends_on:
           volume-init:
             condition: service_completed_successfully
@@ -366,7 +358,7 @@ Copy the Compose file for your chosen setup:
       pgdata:
       redisdata:
       uploads:
-      egress-data:
+      replay-data:
     ```
 
     **What's in the LiveKit config:**
@@ -624,7 +616,7 @@ If you chose the "Bring your own LiveKit" setup, follow these steps to enable vo
     Semaphore Chat needs LiveKit server **1.7+** (LiveKit Cloud is always current; the bundled `livekit/livekit-server:v1.13.7` image qualifies). It relies on participant attributes, which older servers don't support, to end a user's voice access when they log out, their session is revoked, their password changes, or they are banned or deleted. With an older server, someone who just logged in again after a password change can be removed from voice as if they were using an old token.
 
 !!! note "LiveKit images are pinned, not `:latest`"
-    The Compose examples use `livekit/livekit-server:v1.13.7` and `livekit/egress:v1.14.1` instead of `:latest`, so a deployment gets the same release the docs and tests were run against. To bump: change the tag in `docker-compose.yml` (and `docker-compose.voice-e2e.yml`), then `docker compose pull livekit livekit-egress`. Any LiveKit server 1.7+ works, and LiveKit Cloud needs no pin. Check the current releases at [livekit/livekit](https://github.com/livekit/livekit/releases) and [livekit/egress](https://github.com/livekit/egress/releases).
+    The Compose examples use `livekit/livekit-server:v1.13.7` instead of `:latest`, so a deployment gets the same release the docs and tests were run against. To bump: change the tag in `docker-compose.yml` (and `docker-compose.voice-e2e.yml`), then `docker compose pull livekit`. Any LiveKit server 1.7+ works, and LiveKit Cloud needs no pin. Check the current releases at [livekit/livekit](https://github.com/livekit/livekit/releases).
 
 ### LiveKit Cloud
 
@@ -639,8 +631,8 @@ If you chose the "Bring your own LiveKit" setup, follow these steps to enable vo
 4. **Configure webhooks** in the LiveKit Cloud dashboard — set the URL to `https://your-domain.com/api/livekit/webhook`
 5. **Restart**: `docker compose down && docker compose up -d`
 
-!!! note "Replay capture not yet supported with LiveKit Cloud"
-    The replay/clip capture feature requires LiveKit egress and Semaphore Chat to share a filesystem for HLS segment access. LiveKit Cloud writes egress output to cloud storage (S3/GCS/Azure Blob), which Semaphore Chat can't read from yet. Voice and video calls work normally — only replay capture is affected. See [#227](https://github.com/semaphore-chat/semaphore-chat/issues/227) for progress on cloud storage support.
+!!! note "Replay needs the replay recorder"
+    Replay capture needs the replay recorder and a volume shared with the backend; see [Replay capture](#replay-capture-replay-recorder). LiveKit Cloud needs no other change: the recorder subscribes over the normal WebRTC API.
 
 ### Self-hosted LiveKit
 
@@ -713,29 +705,40 @@ services:
           memory: 512M
 ```
 
-### Replay capture (LiveKit egress)
+### Replay capture (replay recorder)
 
-The replay/clip capture feature requires LiveKit egress to write HLS segments to a location that the Semaphore Chat backend can also read from. Both services need access to the same storage path.
+The replay recorder joins a room as a hidden subscriber and writes each H.264 screen share, as received, into chunks on a volume the backend also reads. No LiveKit egress is involved; the recorder copies the H.264 video as received and transcodes only the audio to AAC.
 
-Mount a shared volume into both the LiveKit egress container and the Semaphore Chat backend:
+Mount a shared volume into both the recorder and the Semaphore Chat backend:
 
 ```yaml
 services:
   backend:
     volumes:
-      - egress-data:/out
+      - replay-data:/app/storage/replay-segments
     environment:
-      REPLAY_EGRESS_OUTPUT_PATH: /out
-      REPLAY_SEGMENTS_PATH: /out
+      REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
 
-  # Your LiveKit egress service must also mount egress-data:/out
+  recorder:
+    image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
+    environment:
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RECORDER_OUTPUT_PATH: /out
+    volumes:
+      - replay-data:/out
 
 volumes:
-  egress-data:
+  replay-data:
 ```
 
+Starting a replay buffer fails with 503 while no recorder runs. Replay records H.264 shares only: a share in another codec answers HTTP 422 `REPLAY_UNSUPPORTED_CODEC`, and the clients show why.
+
 !!! note "LiveKit Cloud"
-    LiveKit Cloud writes egress output to cloud storage (S3/GCS/Azure Blob), which Semaphore Chat can't read from yet. Replay capture is not available with LiveKit Cloud until cloud storage support is added. See [#227](https://github.com/semaphore-chat/semaphore-chat/issues/227) for progress.
+    The recorder subscribes over the normal WebRTC API, so replay works with LiveKit Cloud as long as the recorder can reach it and share the replay volume with the backend.
 
 ### Dynamic IP support
 

@@ -637,16 +637,7 @@ async fn each_community_lists_its_sounds_by_name_and_their_files_download() {
 
 /// Me in vc-squad's call with a running replay buffer of `segments` complete segments.
 async fn recording(segments: usize) -> (FakeServer, reqwest::Client, String, Socket) {
-    recording_as(segments, false).await
-}
-
-/// [`recording`], the buffer recording passthrough (`passthrough`) or composite.
-async fn recording_as(
-    segments: usize,
-    passthrough: bool,
-) -> (FakeServer, reqwest::Client, String, Socket) {
     let (server, client, base) = showcase().await;
-    server.set_replay_passthrough(passthrough);
     let mut me = connect_as(&base, &id("me")).await;
     let squad = id("vc-squad");
     post(
@@ -774,10 +765,8 @@ async fn starting_needs_the_call_and_a_restart_replaces_the_session() {
 }
 
 #[tokio::test]
-async fn segments_ready_fills_the_session_playlist_and_segments() {
+async fn segments_ready_fills_the_session() {
     let (server, client, base, mut me) = recording(0).await;
-    let (status, body) = get(&client, &base, "/api/livekit/replay/preview/playlist.m3u8").await;
-    assert_eq!(status, 400, "warming up: {body}");
     let (status, _) = control(
         &client,
         &base,
@@ -796,52 +785,6 @@ async fn segments_ready_fills_the_session_playlist_and_segments() {
     assert_eq!(info["totalDurationSeconds"], 30);
     assert_eq!(info["sessionId"], heard[0].1["sessionId"]);
     assert!(info["bufferStartTime"].is_string() && info["bufferEndTime"].is_string());
-
-    let response = client
-        .get(format!("{base}/api/livekit/replay/preview/playlist.m3u8"))
-        .header("Authorization", TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/vnd.apple.mpegurl"
-    );
-    let playlist = response.text().await.unwrap();
-    assert!(playlist.starts_with("#EXTM3U\n"), "{playlist}");
-    assert!(playlist.ends_with("#EXT-X-ENDLIST"), "{playlist}");
-    let segments: Vec<&str> = playlist
-        .lines()
-        .filter(|line| line.starts_with("/api/"))
-        .collect();
-    assert_eq!(segments.len(), 3);
-    let response = client
-        .get(format!("{base}{}", segments[1]))
-        .header("Authorization", TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["content-type"], "video/mp2t");
-    let bytes = response.bytes().await.unwrap();
-    assert!(bytes.len() >= 10_000 && bytes[0] == 0x47 && bytes.len() % 188 == 0);
-    // Real media: the player's fixtures, segment i serving fixture i % 3.
-    assert_eq!(&bytes[..], include_bytes!("../fixtures/replay/seg1.ts"));
-
-    let (status, _) = get(
-        &client,
-        &base,
-        "/api/livekit/replay/preview/segment/missing-segment_00009.ts",
-    )
-    .await;
-    assert_eq!(status, 404);
-    let (status, _) = get(
-        &client,
-        &base,
-        "/api/livekit/replay/preview/segment/bad.name.ts",
-    )
-    .await;
-    assert_eq!(status, 400);
 }
 
 #[tokio::test]
@@ -1188,7 +1131,7 @@ async fn the_clip_library_lists_mine_and_others_public_and_updates_shares_and_de
     assert_eq!(clips, json!([]));
 }
 
-// ----- Passthrough recording --------------------------------------------------------------------
+// ----- Snapshot preview and queued clips --------------------------------------------------------
 
 /// `GET` with a `Range` header: status, the headers asked for, the body.
 async fn get_range(
@@ -1218,56 +1161,11 @@ async fn get_range(
     )
 }
 
-const SNAPSHOT: &[u8] = include_bytes!("../fixtures/replay/snapshot.webm");
-
-#[tokio::test]
-async fn a_passthrough_session_says_so_and_its_hls_routes_answer_409() {
-    let (_server, client, base, _me) = recording_as(3, true).await;
-    let (_, info) = get(&client, &base, "/api/livekit/replay/session-info").await;
-    assert_eq!(info["recording"], "passthrough");
-    assert_eq!(info["totalDurationSeconds"], 30);
-    assert!(info["bufferStartTime"].is_string());
-    let (status, body) = get(&client, &base, "/api/livekit/replay/preview/playlist.m3u8").await;
-    assert_eq!(status, 409, "{body}");
-    assert_eq!(
-        body["message"],
-        "This replay buffer has no HLS preview. Update the app to preview it."
-    );
-    let (status, _) = get(
-        &client,
-        &base,
-        "/api/livekit/replay/preview/segment/x-segment_00000.ts",
-    )
-    .await;
-    assert_eq!(status, 409);
-}
-
-#[tokio::test]
-async fn a_composite_session_has_no_snapshot_and_no_queued_clips() {
-    let (_server, client, base, _me) = recording(3).await;
-    let (_, info) = get(&client, &base, "/api/livekit/replay/session-info").await;
-    assert!(info.get("recording").is_none(), "{info}");
-    let (status, _) = post(
-        &client,
-        &base,
-        "/api/livekit/replay/preview/snapshot",
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, 409);
-    let (status, _) = post(
-        &client,
-        &base,
-        "/api/livekit/replay/capture-async",
-        json!({ "durationMinutes": 1, "destination": "library" }),
-    )
-    .await;
-    assert_eq!(status, 409);
-}
+const SNAPSHOT: &[u8] = include_bytes!("../fixtures/replay/snapshot.mp4");
 
 #[tokio::test]
 async fn a_snapshot_is_made_once_warm_and_served_with_ranges_to_its_owner() {
-    let (server, client, base, _me) = recording_as(0, true).await;
+    let (server, client, base, _me) = recording(0).await;
     let snap = "/api/livekit/replay/preview/snapshot";
     let (status, body) = post(&client, &base, snap, json!({})).await;
     assert_eq!(status, 400, "warming up: {body}");
@@ -1286,7 +1184,7 @@ async fn a_snapshot_is_made_once_warm_and_served_with_ranges_to_its_owner() {
 
     let url = format!("{base}{snap}/{snapshot}");
     let (status, kind, range, bytes) = get_range(&client, &url, None).await;
-    assert_eq!((status, kind.as_deref()), (200, Some("video/webm")));
+    assert_eq!((status, kind.as_deref()), (200, Some("video/mp4")));
     assert_eq!(range, None);
     assert_eq!(bytes, SNAPSHOT);
     let (status, _, range, bytes) = get_range(&client, &url, Some("bytes=100-199")).await;
@@ -1313,7 +1211,7 @@ async fn a_snapshot_is_made_once_warm_and_served_with_ranges_to_its_owner() {
 
 #[tokio::test]
 async fn a_queued_clip_answers_202_then_its_end_comes_on_the_socket() {
-    let (server, client, base, mut me) = recording_as(6, true).await;
+    let (server, client, base, mut me) = recording(6).await;
     settle(&server, &mut [&mut me]).await;
     let (_, made) = post(
         &client,
@@ -1401,7 +1299,7 @@ async fn a_queued_clip_answers_202_then_its_end_comes_on_the_socket() {
 
 #[tokio::test]
 async fn a_queued_clip_is_refused_as_the_backend_refuses_it() {
-    let (server, client, base, _me) = recording_as(6, true).await;
+    let (server, client, base, _me) = recording(6).await;
     let queue = |body: Value| post(&client, &base, "/api/livekit/replay/capture-async", body);
     let (status, _) =
         queue(json!({ "durationMinutes": 1, "destination": "library", "snapshotId": "x" })).await;
@@ -1581,19 +1479,29 @@ async fn every_w4_operation_can_be_failed_by_its_operation_id() {
             "/api/livekit/replay/session-info".into(),
         ),
         (
-            "LivekitController_getPreviewPlaylist",
-            M::GET,
-            "/api/livekit/replay/preview/playlist.m3u8".into(),
+            "LivekitController_createPreviewSnapshot",
+            M::POST,
+            "/api/livekit/replay/preview/snapshot".into(),
         ),
         (
-            "LivekitController_getPreviewSegment",
+            "LivekitController_getPreviewSnapshot",
             M::GET,
-            "/api/livekit/replay/preview/segment/a.ts".into(),
+            format!("/api/livekit/replay/preview/snapshot/{some}"),
+        ),
+        (
+            "LivekitController_captureReplayAsync",
+            M::POST,
+            "/api/livekit/replay/capture-async".into(),
         ),
         (
             "LivekitController_captureReplay",
             M::POST,
             "/api/livekit/replay/capture".into(),
+        ),
+        (
+            "LivekitController_streamReplay",
+            M::GET,
+            "/api/livekit/replay/stream?durationMinutes=1".into(),
         ),
         (
             "LivekitController_getMyClips",

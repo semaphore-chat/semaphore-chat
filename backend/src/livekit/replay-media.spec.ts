@@ -1,31 +1,13 @@
 import {
-  clipSize,
   PlanChunk,
   buildRecordingPlan,
-  clipEncodeArgs,
   concatList,
   continues,
-  encoderArgs,
-  ENCODER_TIERS,
-  encodeFailureMessage,
-  failedEncoder,
   clipCopyArgs,
+  SNAPSHOT_PREVIEW,
   silenceArgs,
   snapshotArgs,
 } from './replay-media';
-import type {
-  EncoderTier,
-  ReplayEncoderSettings,
-} from './replay-recording.config';
-
-const x264: ReplayEncoderSettings = {
-  encoder: 'libx264',
-  device: '/dev/dri/renderD128',
-  x264Preset: 'faster',
-  x264Crf: 18,
-  hwQuality: 25,
-  fallback: true,
-};
 
 /** A chunk as the recorder reports it: 30 s, on the sender's clock. */
 function chunk(seq: number, over: Partial<PlanChunk> = {}): PlanChunk {
@@ -187,34 +169,30 @@ describe('buildRecordingPlan', () => {
 });
 
 describe('silenceArgs and snapshotArgs', () => {
-  it('copies the video and adds 48 kHz stereo silence of the chunk length', () => {
-    expect(silenceArgs('/r/c-0.webm', 30, '/s/silent-0.webm').join(' ')).toBe(
-      '-v error -y -i /r/c-0.webm -f lavfi -t 30.000000 -i anullsrc=r=48000:cl=stereo ' +
-        '-map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -b:a 32k -f webm /s/silent-0.webm',
-    );
-  });
-
-  it('stream-copies the list, with the audio only when the plan has it', () => {
-    const plan = { hasAudio: false, width: 1920, height: 1080 };
-    expect(snapshotArgs(plan, '/s/plan', '/s/p.webm').join(' ')).toBe(
-      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -c copy -f webm /s/p.webm',
-    );
-    expect(
-      snapshotArgs({ ...plan, hasAudio: true }, '/s/plan', '/s/p.webm'),
-    ).toEqual(expect.arrayContaining(['-map', '0:a:0']));
-  });
-
-  it('H.264: silence is AAC-LC in Matroska, the preview an MP4', () => {
-    expect(
-      silenceArgs('/r/c-0.mkv', 30, '/s/silent-0.mkv', 'h264').join(' '),
-    ).toBe(
+  it('copies the video and adds 48 kHz stereo AAC-LC silence in Matroska', () => {
+    const args = silenceArgs('/r/c-0.mkv', 30, '/s/silent-0.mkv');
+    expect(args.join(' ')).toBe(
       '-v error -y -i /r/c-0.mkv -f lavfi -t 30.000000 -i anullsrc=r=48000:cl=stereo ' +
         '-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -profile:a aac_low -b:a 160k -f matroska /s/silent-0.mkv',
     );
-    const plan = { hasAudio: true, width: 1920, height: 1080 };
-    expect(snapshotArgs(plan, '/s/plan', '/s/p.mp4', 'h264').join(' ')).toBe(
-      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -map 0:a:0 -c copy -f mp4 /s/p.mp4',
+    expect(args.slice(-3, -1)).toEqual(['-f', 'matroska']);
+  });
+
+  it('stream-copies the list into an MP4 preview, with the audio only when the plan has it', () => {
+    const plan = { hasAudio: false, width: 1920, height: 1080 };
+    const args = snapshotArgs(plan, '/s/plan', '/s/p.mp4');
+    expect(args.join(' ')).toBe(
+      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -c copy -f mp4 /s/p.mp4',
     );
+    expect(args.slice(-3, -1)).toEqual(['-f', 'mp4']);
+    expect(SNAPSHOT_PREVIEW).toEqual({
+      file: 'preview.mp4',
+      format: 'mp4',
+      contentType: 'video/mp4',
+    });
+    expect(
+      snapshotArgs({ ...plan, hasAudio: true }, '/s/plan', '/s/p.mp4'),
+    ).toEqual(expect.arrayContaining(['-map', '0:a:0']));
   });
 });
 
@@ -246,178 +224,5 @@ describe('clipCopyArgs', () => {
       '-v error -y -f concat -safe 0 -i /c/1.mp4.ffconcat -map 0:v:0 ' +
         '-c copy -t 10.000 -movflags +faststart -f mp4 /c/1.mp4',
     );
-  });
-});
-
-describe('encoderArgs and clipEncodeArgs', () => {
-  it('makes H.264 High with every encoder', () => {
-    for (const encoder of [
-      'libx264',
-      'h264_nvenc',
-      'h264_vaapi',
-      'h264_qsv',
-    ] as const) {
-      const { video } = encoderArgs({ ...x264, encoder });
-      expect(video).toEqual(
-        expect.arrayContaining(['-c:v', encoder, '-profile:v', 'high']),
-      );
-    }
-    expect(encoderArgs(x264).video).toEqual(
-      expect.arrayContaining(['-preset', 'faster', '-crf', '18']),
-    );
-    const vaapi = encoderArgs({ ...x264, encoder: 'h264_vaapi' });
-    expect(vaapi.global).toEqual(['-vaapi_device', '/dev/dri/renderD128']);
-    expect(vaapi.filter).toBe('format=nv12,hwupload');
-  });
-
-  it('gives each hardware encoder its constant-quality settings', () => {
-    const nvenc = encoderArgs({
-      ...x264,
-      encoder: 'h264_nvenc',
-      hwQuality: 21,
-    });
-    expect(nvenc.global).toEqual([]);
-    expect(nvenc.video.join(' ')).toContain(
-      '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 21 -b:v 0 -spatial-aq 1 -temporal-aq 1',
-    );
-    const vaapi = encoderArgs({ ...x264, encoder: 'h264_vaapi' });
-    expect(vaapi.video.join(' ')).toContain('-rc_mode ICQ -global_quality 25');
-    const cqp = encoderArgs({
-      ...x264,
-      encoder: 'h264_vaapi',
-      tier: 'cqp',
-    });
-    expect(cqp.video.join(' ')).toContain('-rc_mode CQP -qp 25');
-    const qsv = encoderArgs({
-      ...x264,
-      encoder: 'h264_qsv',
-      device: '/dev/dri/renderD129',
-    });
-    expect(qsv.global).toEqual([
-      '-init_hw_device',
-      'vaapi=va:/dev/dri/renderD129',
-      '-init_hw_device',
-      'qsv=qs@va',
-      '-filter_hw_device',
-      'qs',
-    ]);
-    expect(qsv.filter).toBe('format=nv12');
-    expect(qsv.video.join(' ')).toContain('-c:v h264_qsv -global_quality 25');
-    const qsvCqp = encoderArgs({ ...x264, encoder: 'h264_qsv', tier: 'cqp' });
-    expect(qsvCqp.video.join(' ')).toBe(
-      '-c:v h264_qsv -q:v 25 -profile:v high',
-    );
-  });
-
-  it('drops what older NVENC generations lack, tier by tier', () => {
-    const nvenc = (tier?: EncoderTier) =>
-      encoderArgs({ ...x264, encoder: 'h264_nvenc', tier }).video.join(' ');
-    const common =
-      '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 25 -b:v 0 -spatial-aq 1';
-    expect(nvenc()).toBe(nvenc('full'));
-    expect(nvenc('full')).toBe(
-      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 3 -b_ref_mode middle -profile:v high`,
-    );
-    expect(nvenc('no-bref')).toBe(
-      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 3 -profile:v high`,
-    );
-    expect(nvenc('no-bframes')).toBe(
-      `${common} -temporal-aq 1 -rc-lookahead 20 -bf 0 -profile:v high`,
-    );
-    expect(nvenc('no-temporal-aq')).toBe(
-      `${common} -rc-lookahead 20 -bf 0 -profile:v high`,
-    );
-    expect(ENCODER_TIERS.h264_nvenc).toEqual([
-      'full',
-      'no-bref',
-      'no-bframes',
-      'no-temporal-aq',
-    ]);
-  });
-
-  it('names the configured encoder in a failure message, and reads it back', () => {
-    const message = encodeFailureMessage('h264_qsv', 'ffmpeg exited with 1');
-    expect(message).toBe('h264_qsv encode failed: ffmpeg exited with 1');
-    expect(failedEncoder(message)).toBe('h264_qsv');
-    expect(failedEncoder('job stalled more than allowable limit')).toBe(
-      undefined,
-    );
-    expect(failedEncoder('rm -rf encode failed: x')).toBe(undefined);
-    expect(failedEncoder(undefined)).toBe(undefined);
-  });
-
-  it('limits the clip size to what the encoder can do', () => {
-    // as recorded, made even
-    expect(clipSize(3441, 1439, 'libx264')).toEqual({
-      width: 3440,
-      height: 1438,
-    });
-    expect(clipSize(3440, 1440, 'h264_qsv')).toEqual({
-      width: 3440,
-      height: 1440,
-    });
-    // NVENC: 4096 a side, aspect kept
-    expect(clipSize(5120, 1440, 'h264_nvenc')).toEqual({
-      width: 4096,
-      height: 1152,
-    });
-    // Intel: 4096x2304
-    expect(clipSize(3840, 3840, 'h264_vaapi')).toEqual({
-      width: 2304,
-      height: 2304,
-    });
-    // libx264: level 5.2's frame size
-    expect(clipSize(7680, 4320, 'libx264')).toEqual({
-      width: 4096,
-      height: 2304,
-    });
-    expect(clipSize(5120, 1440, 'libx264')).toEqual({
-      width: 5120,
-      height: 1440,
-    });
-    // at least 256x144
-    expect(clipSize(120, 60, 'h264_nvenc')).toEqual({
-      width: 256,
-      height: 144,
-    });
-  });
-
-  it('encodes [start, end) into a fixed even size with AAC-LC', () => {
-    const args = clipEncodeArgs({
-      plan: { hasAudio: true, width: 3441, height: 1439 },
-      concatPath: '/c',
-      startSeconds: 100,
-      endSeconds: 160,
-      settings: x264,
-      outputPath: '/o.mp4',
-    });
-    const line = args.join(' ');
-    expect(line).toContain(
-      '-f concat -safe 0 -ss 100.000 -i /c -map 0:v:0 -map 0:a:0',
-    );
-    expect(line).toContain(
-      'scale=3440:1438:force_original_aspect_ratio=decrease,pad=3440:1438:(ow-iw)/2:(oh-ih)/2,format=yuv420p',
-    );
-    // the recorded frame timing, not a guessed constant rate
-    expect(line).toContain(
-      '-fps_mode passthrough -enc_time_base:v demux -c:v libx264',
-    );
-    expect(line).toContain(
-      '-af aresample=async=1:first_pts=0 -c:a aac -profile:a aac_low',
-    );
-    expect(line).toContain('-t 60.000 -movflags +faststart -f mp4 /o.mp4');
-  });
-
-  it('encodes video only when the plan has no audio', () => {
-    const args = clipEncodeArgs({
-      plan: { hasAudio: false, width: 1920, height: 1080 },
-      concatPath: '/c',
-      startSeconds: 0,
-      endSeconds: 10,
-      settings: x264,
-      outputPath: '/o.mp4',
-    });
-    expect(args).not.toContain('0:a:0');
-    expect(args).not.toContain('aac');
   });
 });

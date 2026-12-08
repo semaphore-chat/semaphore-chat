@@ -230,11 +230,11 @@ crate isn't linked at all. Bytes, MB = 10^6:
 
 Not in this round: the feature on by default.
 
-## The replay preview's segments (W14, lane 1)
+## The MPEG-TS segment reader (W14, lane 1)
 
-The trim preview plays the replay buffer's HLS (`GET /livekit/replay/preview/playlist.m3u8`,
-segments of MPEG-TS with H.264 and AAC, `#EXTINF:10.0` each). The FFmpeg here has no MPEG-TS
-demuxer, so:
+The player can play a buffer cut into MPEG-TS segments (H.264 and AAC, 10 s each). The app no
+longer uses it: the trim preview plays an MP4 snapshot as a ranged file. The FFmpeg here has no
+MPEG-TS demuxer, so:
 
 - **`src/ts.rs`** demuxes by hand: 188-byte packets (what egress writes, and what the backend's
   `-f mpegts` remux writes) or 192-byte M2TS (a 4-byte timestamp before each packet: ffmpeg's
@@ -249,34 +249,29 @@ demuxer, so:
   ADTS AAC, parameters in band). AAC-LC decodes (in every shipped build, above); a segment whose
   ADTS profile is not LC is audio this player refuses, so the preview is video only.
 - **`src/segments.rs`** (`Media::open_segments`, or `Opened::Segments` from an `Opener`): segment
-  `i` starts at the sum of the `#EXTINF` lengths before it and time inside it counts from its
-  first video PTS, the model the backend captures with. A seek decodes from the segment's last
-  keyframe at or before the target. Segments come through `SegmentFetch` (the app's will call
-  `Core::replay_segment`), retried 3 times for transient failures, the next one prefetched, kept
-  in a 64 MiB cache; the opened segment is fetched first, so opening at the selection's start
-  doesn't fetch the buffer's beginning.
-- **Fixtures**: `fixtures/ts/` (gen.sh): three 10 s segments cut by ffmpeg's HLS muxer (red, green,
+  `i` starts at the sum of the segment lengths before it and time inside it counts from its
+  first video PTS. A seek decodes from the segment's last keyframe at or before the target.
+  Segments come through `SegmentFetch`, retried 3 times for transient failures, the next one
+  prefetched, kept in a 64 MiB cache; the opened segment is fetched first, so opening at a
+  segment's start doesn't fetch the buffer's beginning.
+- **Fixtures**: `fixtures/ts/` (gen.sh): three 10 s segments cut by ffmpeg's segment muxer (red, green,
   blue; 440, 660, 880 Hz; a keyframe every 2 s), segment 1 again as M2TS, and H.264 with Opus.
-  `egress-1080p-raw.ts` is 1.5 s of egress's own HLS segment (truncated on a packet boundary, no
-  re-mux, the form the backend's remux-failure fallback serves; its PAT/PMT arrive after the first
+  `egress-1080p-raw.ts` is 1.5 s of a real egress segment (truncated on a packet boundary, no
+  re-mux; its PAT/PMT arrive after the first
   0.34 s of audio, which the demuxer cannot attribute); `egress-1080p-remuxed.ts` is
   0.6 s of one cut by stream copy and `egress-1080p-m2ts.ts` the same data remuxed to 192-byte
-  M2TS, whose PMT names the AAC as private data 0x06 (a form the backend never serves).
-- **Core and the app (lane 2):** `PlaybackSource` is an enum, `Attachment(AttachmentSource)` (the
-  old struct, renamed) or `ReplayBuffer { session_id, segments, start }`. The app's opener plays
-  the latter as `Opened::Segments`: an empty `segments` is listed on the player's thread
-  (`Core::replay_preview`), each segment fetched by `CoreSegments` through
-  `Core::fetch_replay_segment` (no answer, 5xx, 429: `Transient`; a refusal: `Failed`; a cancelled
-  player: `Cancelled`). `semaphore_core::player::selection_step` is the web's end-of-selection
-  rule (within 0.1 s of the end: loop to the start, or pause). The fake server serves these
-  fixtures as the preview's segments (`fixtures/replay/`, segment `i` is fixture `i % 3`).
+  M2TS, whose PMT names the AAC as private data 0x06 (a form from other tools).
+- **Core and the app (lane 2):** `PlaybackSource` is an enum, `Attachment(AttachmentSource)` or
+  `ReplaySnapshot { snapshot_id, start }` (the trim preview's MP4, read in ranges). The segment
+  reader remains available to a host that supplies a `SegmentFetch`. The fake server serves
+  `fixtures/replay/snapshot.mp4` as the preview.
 - **The trim preview (lane 3):** `semaphore_ui::replay::TrimPreview` above the capture dialog's
   trim timeline, only while the trim is shown and the window has `Players` (the app's `player`
   feature). It opens paused at the selection's start; the web's controls (jump to start,
   play/pause, play selection from start, jump to end less 1 s, Loop off at first, Refresh
   segments); `selection_step` on every position while playing. The timeline draws the playhead; a
   press on a handle drags it, anywhere else seeks; a start dragged past the playhead takes it
-  along; Refresh reopens the preview at the playhead with the newest playlist. States: loading,
+  along; Refresh asks for a fresh snapshot and reopens the preview at the playhead. States: loading,
   "Could not load the video preview. Please try again." with Retry, and "Video only" only when
   the recording has no sound this player can decode (no audio track, or unsupported audio such as
   a non-LC AAC profile); the wording is the web's. Stories `replay-preview-*` (`rigs/shot/

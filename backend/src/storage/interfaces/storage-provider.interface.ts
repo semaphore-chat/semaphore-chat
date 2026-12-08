@@ -13,8 +13,8 @@ import { Readable } from 'stream';
  * URL). Directory-oriented filesystem operations (ensureDirectory,
  * deleteDirectory, listFiles, deleteOldFiles, resolvePath, ...) are NOT part
  * of this interface — S3 has no directory concept, and those operations are
- * used exclusively by the LiveKit replay/egress pipeline and thumbnail
- * generation, which inherently require a local scratch filesystem (ffmpeg
+ * used exclusively by the replay pipeline and thumbnail generation, which
+ * inherently require a local scratch filesystem (ffmpeg
  * reads/writes real files on disk). That surface stays local-only: see
  * `LocalStorageProvider`'s additional public methods, which `StorageService`
  * addresses directly (not through this interface).
@@ -99,7 +99,7 @@ export interface IStorageProvider {
  * Local-filesystem-only types. Kept out of IStorageProvider (see module
  * doc). Used by LocalStorageProvider's directory-oriented methods, which
  * StorageService exposes as local-only convenience methods for the
- * LiveKit replay/egress pipeline.
+ * replay pipeline.
  */
 export interface DeleteDirectoryOptions {
   recursive?: boolean;

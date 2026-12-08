@@ -73,28 +73,14 @@ pub struct CaptureRequest {
     pub minutes: ReplayMinutes,
     pub trim: Option<ReplayTrim>,
     pub destination: ClipDestination,
-    /// Passthrough recording only ([`ReplayPreviewKind::Snapshot`]): the preview snapshot the
-    /// trim was set on (`ReplaySnapshot::snapshot_id`). The trim's seconds are then seconds into
-    /// that snapshot. Without one the server snapshots the buffer itself.
+    /// The preview snapshot the trim was set on (`ReplaySnapshot::snapshot_id`). The trim's
+    /// seconds are then seconds into that snapshot. Without one the server snapshots the buffer
+    /// itself.
     pub snapshot_id: Option<String>,
 }
 
-/// How the trim previews the buffer, from `session-info`'s `recording`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ReplayPreviewKind {
-    /// `composite` (and servers that don't say): the HLS playlist and its segments
-    /// (`Core::replay_preview`), and clips made at once (`Core::capture_replay`).
-    #[default]
-    Hls,
-    /// `passthrough`: one WebM of the buffer as it was when asked (`Core::replay_snapshot`),
-    /// played with range requests, and clips encoded in the background
-    /// (`Core::queue_replay_capture`, then `CoreEvent::ReplayClipFinished`). The HLS routes
-    /// answer 409.
-    Snapshot,
-}
-
-/// A preview snapshot of a passthrough buffer (`POST replay/preview/snapshot`): its WebM (VP8
-/// and Opus) is at `replay/preview/snapshot/{snapshot_id}`, with `Range`, for its owner only.
+/// A preview snapshot of the buffer (`POST replay/preview/snapshot`): its MP4 (H.264 and AAC) is
+/// at `replay/preview/snapshot/{snapshot_id}`, with `Range`, for its owner only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplaySnapshot {
     pub snapshot_id: String,
@@ -181,29 +167,12 @@ pub struct ReplaySessionView {
     pub total_seconds: u32,
     pub start_ms: Option<i64>,
     pub end_ms: Option<i64>,
-    /// Which preview the session has, and so how clips are made.
-    pub preview: ReplayPreviewKind,
 }
 
-/// One HLS segment of the buffer's preview. Fetching it needs the session's `Authorization`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreviewSegment {
-    pub url: String,
-    pub duration_ms: u32,
-}
-
-/// Why a preview segment didn't come (`Core::fetch_replay_segment`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SegmentFailure {
-    /// No response, a 5xx or a 429: trying again may work.
-    pub transient: bool,
-    pub error: crate::platform::CoreError,
-}
-
-/// A replay download's bytes and the response's `Content-Type`: `video/mp4` for an H.264 share,
-/// `video/webm` for a VP8 one. The name is chosen before the request from the share's codec; the
-/// type is only checked against it (a mismatch keeps the user's name and warns), since the same
-/// bytes are written under the name the user confirmed.
+/// A replay download's bytes and the response's `Content-Type`: `video/mp4`. The name is chosen
+/// before the request from the share's codec; the type is only checked against it (a mismatch
+/// keeps the user's name and warns), since the same bytes are written under the name the user
+/// confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayDownload {
     pub bytes: Vec<u8>,

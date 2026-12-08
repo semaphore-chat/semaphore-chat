@@ -12,7 +12,6 @@
 //! - [`Exclusive`]: one player plays at a time, app-wide; starting another pauses it.
 //! - [`selection_step`]: the trim preview's rule at the selection's end (loop or pause).
 
-use crate::model::PreviewSegment;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,15 +20,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaybackSource {
     Attachment(AttachmentSource),
-    /// The replay buffer's HLS segments (`Core::replay_preview`), opened at `start` on their
-    /// timeline (0 is the buffer's first segment). An empty `segments` asks the opener to list
-    /// them itself, so a Retry or Refresh picks up the buffer's newest playlist.
-    ReplayBuffer {
-        session_id: String,
-        segments: Vec<PreviewSegment>,
-        start: Duration,
-    },
-    /// A passthrough buffer's preview snapshot (`Core::replay_snapshot`): one WebM at
+    /// A buffer's preview snapshot (`Core::replay_snapshot`): one MP4 at
     /// `/livekit/replay/preview/snapshot/{snapshot_id}`, read with `Range` and the session's
     /// token as an attachment is, opened at `start` on its timeline.
     ReplaySnapshot {
@@ -39,15 +30,6 @@ pub enum PlaybackSource {
 }
 
 impl PlaybackSource {
-    /// The replay buffer of session `session_id`, at `start`, its segments listed by the opener.
-    pub fn replay_buffer(session_id: impl Into<String>, start: Duration) -> Self {
-        Self::ReplayBuffer {
-            session_id: session_id.into(),
-            segments: Vec::new(),
-            start,
-        }
-    }
-
     /// A preview snapshot, at `start`.
     pub fn replay_snapshot(snapshot_id: impl Into<String>, start: Duration) -> Self {
         Self::ReplaySnapshot {
@@ -60,16 +42,14 @@ impl PlaybackSource {
     pub fn kind(&self) -> MediaKind {
         match self {
             Self::Attachment(attachment) => attachment.kind(),
-            Self::ReplayBuffer { .. } | Self::ReplaySnapshot { .. } => MediaKind::Video,
+            Self::ReplaySnapshot { .. } => MediaKind::Video,
         }
     }
 
-    /// A key unique among what plays: the file's id, `replay:<session>` or
-    /// `replay-snapshot:<snapshot>`.
+    /// A key unique among what plays: the file's id, or `replay-snapshot:<snapshot>`.
     pub fn id(&self) -> String {
         match self {
             Self::Attachment(attachment) => attachment.file_id.clone(),
-            Self::ReplayBuffer { session_id, .. } => format!("replay:{session_id}"),
             Self::ReplaySnapshot { snapshot_id, .. } => format!("replay-snapshot:{snapshot_id}"),
         }
     }
@@ -78,14 +58,14 @@ impl PlaybackSource {
     pub fn start(&self) -> Duration {
         match self {
             Self::Attachment(_) => Duration::ZERO,
-            Self::ReplayBuffer { start, .. } | Self::ReplaySnapshot { start, .. } => *start,
+            Self::ReplaySnapshot { start, .. } => *start,
         }
     }
 
     pub fn attachment(&self) -> Option<&AttachmentSource> {
         match self {
             Self::Attachment(attachment) => Some(attachment),
-            Self::ReplayBuffer { .. } | Self::ReplaySnapshot { .. } => None,
+            Self::ReplaySnapshot { .. } => None,
         }
     }
 }
@@ -818,11 +798,6 @@ mod tests {
             (played.kind(), played.id()),
             (MediaKind::Video, "f1".into())
         );
-        let replay = PlaybackSource::replay_buffer("s1", Duration::from_secs(40));
-        assert_eq!(replay.kind(), MediaKind::Video);
-        assert_eq!(replay.id(), "replay:s1");
-        assert!(replay.attachment().is_none());
-        assert_eq!(replay.start(), Duration::from_secs(40));
         let snapshot = PlaybackSource::replay_snapshot("p1", Duration::from_secs(7));
         assert_eq!(snapshot.kind(), MediaKind::Video);
         assert_eq!(snapshot.id(), "replay-snapshot:p1");

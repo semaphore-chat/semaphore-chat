@@ -14,8 +14,8 @@ use common::until;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
     CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, ReplayClipResult,
-    ReplayMinutes, ReplayPreviewKind, ReplayState, ScreenShareRequest, SessionState, ShareTracks,
-    SoundCue, VideoDemand, VoiceRoom, VoiceStatus, VoiceView,
+    ReplayMinutes, ReplayState, ScreenShareRequest, SessionState, ShareTracks, SoundCue,
+    VideoDemand, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, ScreenShareStarted, SecretStore,
@@ -584,29 +584,6 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
     .await;
     assert_eq!(core.replay_session().total_seconds, 30);
 
-    let segments = core.replay_preview().await.unwrap();
-    assert_eq!(segments.len(), 3);
-    assert!(segments[0].url.starts_with(&server.base_url()));
-    assert_eq!(
-        segments.iter().map(|s| s.duration_ms).collect::<Vec<_>>(),
-        [10_000; 3]
-    );
-    let bytes = core.replay_segment(segments[0].clone()).await.unwrap();
-    assert!(!bytes.is_empty());
-    // MPEG-TS the player reads: sync bytes every 188.
-    assert!(bytes.len() > 10_000 && bytes.len() % 188 == 0);
-    assert!(bytes.iter().step_by(188).all(|byte| *byte == 0x47));
-    // A segment that isn't there is refused for good: the player doesn't retry it.
-    let gone = semaphore_core::model::PreviewSegment {
-        url: format!(
-            "{}/api/livekit/replay/preview/segment/missing-segment_00009.ts",
-            server.base_url()
-        ),
-        duration_ms: 10_000,
-    };
-    let failure = core.fetch_replay_segment(gone).await.unwrap_err();
-    assert!(!failure.transient, "{failure:?}");
-
     let library = core
         .capture_replay(CaptureRequest {
             minutes: ReplayMinutes::One,
@@ -859,19 +836,15 @@ async fn a_failed_join_reaches_the_server_as_a_native_join_failure_report() {
     );
 }
 
-/// A passthrough buffer: the session says so, the preview is a snapshot whose WebM comes in ranges
-/// with the session's token, and a clip is queued and heard of on the socket.
+/// The buffer previews as a snapshot whose MP4 comes in ranges with the session's token, and a
+/// clip is queued and heard of on the socket.
 #[tokio::test]
-async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
+async fn a_buffer_previews_a_snapshot_and_queues_its_clips() {
     let server = server().await;
-    server.set_replay_passthrough(true);
     let client = recording(&server).await;
     let core = &client.core;
     assert!(server.emit_segments_ready(6));
     until("six chunks", || core.replay_session().total_seconds == 60).await;
-    assert_eq!(core.replay_session().preview, ReplayPreviewKind::Snapshot);
-    // The HLS routes are refused for good.
-    assert!(core.replay_preview().await.is_err());
 
     let semaphore_core::model::ReplaySnapshotResult::Ready { snapshot } =
         core.replay_snapshot().await.unwrap()
@@ -887,14 +860,14 @@ async fn a_passthrough_buffer_previews_a_snapshot_and_queues_its_clips() {
             .await
             .is_err()
     );
-    let webm: &[u8] = include_bytes!("../../semaphore-fake-server/fixtures/replay/snapshot.webm");
+    let mp4: &[u8] = include_bytes!("../../semaphore-fake-server/fixtures/replay/snapshot.mp4");
     let range = client
         .backend
         .snapshot_range(&snapshot.snapshot_id, 100, 199)
         .await
         .unwrap();
-    assert_eq!(range.bytes, &webm[100..200]);
-    assert_eq!(range.size, Some(webm.len() as u64));
+    assert_eq!(range.bytes, &mp4[100..200]);
+    assert_eq!(range.size, Some(mp4.len() as u64));
 
     client.events.0.lock().unwrap().clear();
     let job = core

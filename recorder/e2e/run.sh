@@ -10,9 +10,10 @@
 #   recorder/e2e/run.sh [run-name]          # output in recorder/e2e/out-<run-name>
 #   PUB=chromium recorder/e2e/run.sh h264   # an H.264 share from headless Chromium
 #
-# PUB=py (default) publishes VP8 with pub.py (the native client's libwebrtc).
-# PUB=chromium publishes H.264 from headless Chromium with livekit-client
-# (pub.mjs, as the web client will), and by default runs its scenario: the
+# PUB=chromium (default) publishes H.264 from headless Chromium with
+# livekit-client (pub.mjs, as the web client does); set PUB=py to publish VP8
+# with pub.py, which the recorder refuses. The chromium run by default runs
+# its scenario: the
 # top simulcast layer off for GAP_SECONDS (10) at GAP_AT (40 s after
 # publishing), and the window resized at RESIZE_AT (82 s); set either to 0
 # to skip it. analyze.py then also checks the H.264 rules (keyframe cadence,
@@ -20,7 +21,7 @@
 #
 # Env: IMAGE (semaphore-recorder:e2e), RECORD_SECONDS (80; 110 with
 # chromium), CHUNK_SECONDS (20), LK_PORT (7880; the RTC TCP port is the
-# next one), RTC_PORTS (UDP range, 50000-50100), RECORDER_H264 (true).
+# next one), RTC_PORTS (UDP range, 50000-50100).
 # Uses the host network (LiveKit on LK_PORT and UDP RTC_PORTS, Redis on 16379,
 # recorder metrics on 18090): stop anything on those ports first. The output
 # directory holds the recorder's logs, which include network addresses: it is
@@ -33,7 +34,7 @@ IMAGE=${IMAGE:-semaphore-recorder:e2e}
 P=rec-e2e
 KEY=e2ekey
 SECRET=$(openssl rand -hex 32)
-PUB=${PUB:-py}
+PUB=${PUB:-chromium}
 if [[ $PUB == chromium ]]; then RECORD_SECONDS=${RECORD_SECONDS:-110}; fi
 RECORD_SECONDS=${RECORD_SECONDS:-80}
 CHUNK_SECONDS=${CHUNK_SECONDS:-20}
@@ -110,7 +111,7 @@ wait_for publisher 60 test -s "$OUT/pub.json"
 docker run -d --name $P-rec --network host -u "$(id -u):$(id -g)" -v "$OUT/rec:/rec" \
   -e LIVEKIT_URL=$LK_URL -e LIVEKIT_API_KEY=$KEY -e LIVEKIT_API_SECRET="$SECRET" \
   -e REDIS_HOST=127.0.0.1 -e REDIS_PORT=$REDIS_PORT -e RECORDER_OUTPUT_PATH=/rec \
-  -e RECORDER_HTTP_PORT=$METRICS_PORT -e RECORDER_ID=e2e-recorder -e RECORDER_H264=${RECORDER_H264:-true} "$IMAGE" >/dev/null
+  -e RECORDER_HTTP_PORT=$METRICS_PORT -e RECORDER_ID=e2e-recorder "$IMAGE" >/dev/null
 wait_for "recorder ready" 30 curl -sf http://127.0.0.1:$METRICS_PORT/readyz
 
 # Ask for the recording, as the backend does

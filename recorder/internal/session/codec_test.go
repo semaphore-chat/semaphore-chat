@@ -5,25 +5,7 @@ import (
 	"testing"
 
 	"github.com/pion/webrtc/v4"
-
-	"github.com/semaphore-chat/semaphore-chat/recorder/internal/mux"
 )
-
-func TestCodecChangeEndsAnH264RecordingThatTurnsVP8(t *testing.T) {
-	if err := codecChange("", webrtc.MimeTypeVP8); err != nil {
-		t.Fatalf("first video track: %v", err)
-	}
-	if err := codecChange(mux.H264, "video/h264"); err != nil {
-		t.Fatalf("same codec (case aside): %v", err)
-	}
-	err := codecChange(mux.H264, webrtc.MimeTypeVP8)
-	if !errors.Is(err, ErrCodecChanged) {
-		t.Fatalf("H.264 to VP8: got %v, want ErrCodecChanged", err)
-	}
-	if !errors.Is(codecChange(mux.VP8, webrtc.MimeTypeH264), ErrCodecChanged) {
-		t.Fatal("VP8 to H.264 must end the recording too")
-	}
-}
 
 func TestCodecWatchNoticesAPayloadTypeMovingToAnotherCodec(t *testing.T) {
 	mime := webrtc.MimeTypeH264
@@ -42,5 +24,11 @@ func TestCodecWatchNoticesAPayloadTypeMovingToAnotherCodec(t *testing.T) {
 	mime = webrtc.MimeTypeVP8
 	if err := w.check(96, now); !errors.Is(err, ErrCodecChanged) {
 		t.Fatalf("H.264 to VP8: got %v, want ErrCodecChanged", err)
+	}
+}
+
+func TestIsH264(t *testing.T) {
+	if !isH264(webrtc.MimeTypeH264) || isH264(webrtc.MimeTypeVP8) {
+		t.Fatal("H.264 detection is wrong")
 	}
 }

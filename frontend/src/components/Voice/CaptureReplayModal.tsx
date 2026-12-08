@@ -23,17 +23,10 @@ import { useNotification } from '../../contexts/NotificationContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   channelsControllerFindAllForCommunityOptions,
-  livekitControllerGetSessionInfoOptions,
   directMessagesControllerFindUserDmGroupsOptions,
 } from '../../api-client/@tanstack/react-query.gen';
-import {
-  livekitControllerCaptureReplay,
-  livekitControllerCaptureReplayAsync,
-} from '../../api-client/sdk.gen';
-import type {
-  LivekitControllerCaptureReplayData,
-  LivekitControllerCaptureReplayAsyncData,
-} from '../../api-client/types.gen';
+import { livekitControllerCaptureReplayAsync } from '../../api-client/sdk.gen';
+import type { LivekitControllerCaptureReplayAsyncData } from '../../api-client/types.gen';
 import {
   callReplayApi,
   isAbortError,
@@ -55,8 +48,8 @@ import type { DirectMessageGroup } from '../../types/direct-message.type';
 import { logger } from '../../utils/logger';
 import { useResponsive } from '../../hooks/useResponsive';
 
-// TrimPreview is the sole hls.js importer in the app; lazy-load it so hls.js
-// is only fetched when the user opens the custom-trim UI (see PR-11).
+// Lazy-load TrimPreview so the trim UI (and its video player) is only fetched
+// when the user opens the custom-trim UI.
 const TrimPreview = lazy(() => import('./TrimPreview').then((m) => ({ default: m.TrimPreview })));
 
 interface CaptureReplayModalProps {
@@ -90,7 +83,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [useCustomTrim, setUseCustomTrim] = useState(false);
   const [customRange, setCustomRange] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
-  // Passthrough recording: the preview snapshot the custom range refers to
+  // the preview snapshot the custom range refers to
   const [trimSnapshotId, setTrimSnapshotId] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
@@ -109,23 +102,12 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
     if (!open) requestRef.current?.abort();
   }, [open]);
   useEffect(() => () => requestRef.current?.abort(), []);
-  const { mutateAsync: captureReplay, isPending: isCaptureLoading } = useMutation({
-    mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayData, 'body'> & { signal: AbortSignal }) =>
-      callReplayApi(() => livekitControllerCaptureReplay({ body, signal }), onBusy, { signal }),
-    onSuccess: () => invalidateClipQueries(queryClient),
-  });
-  // Passthrough recording: clips are made in the background; the result
-  // arrives as replayClipReady / replayClipFailed.
-  const { mutateAsync: captureReplayAsync, isPending: isQueueing } = useMutation({
+  // Clips are made in the background; the result arrives as replayClipReady
+  // / replayClipFailed.
+  const { mutateAsync: captureReplayAsync, isPending: isLoading } = useMutation({
     mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayAsyncData, 'body'> & { signal: AbortSignal }) =>
       callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
   });
-  const isLoading = isCaptureLoading || isQueueing;
-  const { data: sessionInfo } = useQuery({
-    ...livekitControllerGetSessionInfoOptions(),
-    enabled: open,
-  });
-  const isPassthrough = sessionInfo?.recording === 'passthrough';
   const pendingClipJobs = useRef(new Set<string>());
 
   useServerEvent(ServerEvents.REPLAY_CLIP_READY, (payload) => {
@@ -254,24 +236,15 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
             ...(destination === 'dm' && { targetDirectMessageGroupId: selectedDmGroupId }),
           };
 
-      if (isPassthrough) {
-        const { jobId } = await captureReplayAsync({
-          body: {
-            ...captureRequest,
-            ...(useCustomTrim && trimSnapshotId && { snapshotId: trimSnapshotId }),
-          },
-          signal,
-        });
-        pendingClipJobs.current.add(jobId);
-        showNotification("Making your clip. We'll let you know when it's saved.", 'info');
-        onClose();
-        return;
-      }
-
-      await captureReplay({ body: captureRequest, signal });
-
-      showNotification('Recording saved', 'success');
-
+      const { jobId } = await captureReplayAsync({
+        body: {
+          ...captureRequest,
+          ...(useCustomTrim && trimSnapshotId && { snapshotId: trimSnapshotId }),
+        },
+        signal,
+      });
+      pendingClipJobs.current.add(jobId);
+      showNotification("Making your clip. We'll let you know when it's saved.", 'info');
       onClose();
     } catch (error: unknown) {
       if (isAbortError(error) || signal.aborted) return;

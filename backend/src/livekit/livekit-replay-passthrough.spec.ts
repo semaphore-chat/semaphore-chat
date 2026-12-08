@@ -3,8 +3,8 @@ import { TrackType } from 'livekit-server-sdk';
 import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
-  ConflictException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -14,7 +14,6 @@ import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
-import { EGRESS_CLIENT } from './providers/egress-client.provider';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import {
   ClipAbandonedError,
@@ -23,13 +22,12 @@ import {
 import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 
-/** The passthrough branches of LivekitReplayService (REPLAY_RECORDING=passthrough). */
+/** The replay-recording branches of LivekitReplayService. */
 describe('LivekitReplayService (passthrough recording)', () => {
   let service: LivekitReplayService;
   let db: any;
   let passthrough: any;
   let unitRef: any;
-  const egressClient = { stopEgress: jest.fn(), listEgress: jest.fn() };
   const roomService = { getParticipant: jest.fn() };
 
   const session = {
@@ -40,14 +38,11 @@ describe('LivekitReplayService (passthrough recording)', () => {
     roomName: 'channel-1',
     status: 'active',
     segmentPath: 'session-1',
-    recording: 'passthrough',
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     const compiled = await TestBed.solitary(LivekitReplayService)
-      .mock(EGRESS_CLIENT)
-      .final(egressClient)
       .mock(ROOM_SERVICE_CLIENT)
       .final(roomService)
       .mock(ConfigService)
@@ -93,7 +88,6 @@ describe('LivekitReplayService (passthrough recording)', () => {
       where: { id: 'session-1', status: 'active' },
       data: expect.objectContaining({ status: 'stopped_by_user' }),
     });
-    expect(egressClient.stopEgress).not.toHaveBeenCalled();
   });
 
   it('stopReplayBuffer leaves a session that ended meanwhile to the path that ended it', async () => {
@@ -126,12 +120,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     );
   });
 
-  it('endPassthroughSession leaves composite and finished sessions alone', async () => {
-    db.egressSession.findUnique.mockResolvedValueOnce({
-      ...session,
-      recording: 'composite',
-    });
-    await service.endPassthroughSession('session-1', 'stopped');
+  it('endPassthroughSession leaves finished sessions alone', async () => {
     db.egressSession.findUnique.mockResolvedValueOnce({
       ...session,
       status: 'stopped_by_user',
@@ -288,7 +277,6 @@ describe('LivekitReplayService (passthrough recording)', () => {
       '/work/clips/x.mp4',
     );
 
-    expect(passthrough.assertCanClip).toHaveBeenCalledWith('h264');
     expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
       startSeconds: 0,
       endSeconds: 60,
@@ -328,27 +316,14 @@ describe('LivekitReplayService (passthrough recording)', () => {
     );
   });
 
-  it('serves an H.264 preview as MP4 and a VP8 one as WebM', async () => {
-    passthrough.getSnapshot.mockResolvedValueOnce({
-      path: '/w/preview.mp4',
-      codec: 'h264',
-    });
+  it('serves a preview as MP4', async () => {
+    passthrough.getSnapshot.mockResolvedValueOnce({ path: '/w/preview.mp4' });
     await expect(
       service.getPreviewSnapshotPath('user-1', 'snap-1'),
     ).resolves.toEqual({ path: '/w/preview.mp4', contentType: 'video/mp4' });
-    // a snapshot from before H.264 has no codec
-    passthrough.getSnapshot.mockResolvedValueOnce({ path: '/w/preview.webm' });
-    await expect(
-      service.getPreviewSnapshotPath('user-1', 'snap-1'),
-    ).resolves.toEqual({ path: '/w/preview.webm', contentType: 'video/webm' });
   });
 
-  describe('start without a codec on the track yet', () => {
-    const delay = (LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS;
-    beforeAll(() => ((LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS = 0));
-    afterAll(
-      () => ((LivekitReplayService as any).TRACK_LOOKUP_DELAY_MS = delay),
-    );
+  describe('start with a codec the track does not have yet', () => {
     const tracks = (mimeType: string) => ({
       tracks: [{ sid: 'TR_v', type: TrackType.VIDEO, mimeType }],
     });
@@ -362,38 +337,24 @@ describe('LivekitReplayService (passthrough recording)', () => {
     beforeEach(() => {
       roomService.getParticipant.mockReset();
       db.egressSession.findFirst.mockResolvedValue(null);
-      passthrough.recordingMode = 'passthrough';
       passthrough.start.mockResolvedValue(session);
     });
 
-    it('asks again while the mimeType is empty', async () => {
-      const getParticipant = roomService.getParticipant;
-      getParticipant
-        .mockResolvedValueOnce(tracks(''))
-        .mockResolvedValueOnce(tracks('video/H264'));
+    it('starts anyway: the first chunk tells the codec', async () => {
+      roomService.getParticipant.mockResolvedValue(tracks(''));
       await start();
-      expect(getParticipant).toHaveBeenCalledTimes(2);
-      expect(passthrough.start).toHaveBeenCalledWith(
-        expect.objectContaining({ videoCodec: 'video/H264' }),
-      );
-    });
-
-    it('still empty after the retries: starts anyway, the first chunk tells the codec', async () => {
-      const getParticipant = roomService.getParticipant;
-      getParticipant.mockResolvedValue(tracks(''));
-      await start();
-      expect(getParticipant).toHaveBeenCalledTimes(5);
+      expect(roomService.getParticipant).toHaveBeenCalledTimes(1);
       expect(passthrough.start).toHaveBeenCalledWith(
         expect.objectContaining({ videoCodec: '' }),
       );
     });
 
-    it('a clip before the first chunk skips the worker check until the chunks say the codec', async () => {
+    it('a clip before the first chunk has no codec check to fail', async () => {
       db.egressSession.findFirst.mockResolvedValue({
         ...session,
         videoCodec: null,
       });
-      const snapshot = { snapshotId: 'snap-1', codec: 'h264' };
+      const snapshot = { snapshotId: 'snap-1' };
       passthrough.createSnapshot.mockResolvedValue(snapshot);
       passthrough.resolveRange.mockReturnValue({
         startSeconds: 0,
@@ -403,7 +364,16 @@ describe('LivekitReplayService (passthrough recording)', () => {
       await expect(service.streamReplay('user-1', 1)).resolves.toBe(
         '/work/clips/x.mp4',
       );
-      expect(passthrough.assertCanClip).not.toHaveBeenCalled();
+    });
+
+    it('refuses a known non-H.264 share with 422', async () => {
+      roomService.getParticipant.mockResolvedValue(tracks('video/VP8'));
+      const error = await start().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect((error as any).getResponse()).toMatchObject({
+        errorCode: 'REPLAY_UNSUPPORTED_CODEC',
+      });
+      expect(passthrough.start).not.toHaveBeenCalled();
     });
   });
 
@@ -412,7 +382,6 @@ describe('LivekitReplayService (passthrough recording)', () => {
       tracks: [{ sid: 'TR_v', mimeType: 'video/H264' }],
     });
     db.egressSession.findFirst.mockResolvedValue(null);
-    passthrough.recordingMode = 'passthrough';
     passthrough.start.mockResolvedValue({ ...session, videoCodec: 'h264' });
     await service.startReplayBuffer({
       userId: 'user-1',
@@ -427,21 +396,11 @@ describe('LivekitReplayService (passthrough recording)', () => {
     );
   });
 
-  it('reconciles only composite sessions with the egress service', async () => {
-    db.egressSession.findMany.mockResolvedValue([]);
-    await service.reconcileEgressStatus();
-    expect(db.egressSession.findMany).toHaveBeenCalledWith({
-      where: { status: 'active', recording: 'composite' },
-    });
-    expect(egressClient.listEgress).not.toHaveBeenCalled();
-  });
-
   it('start passes the 503 of a missing recorder through', async () => {
     jest
       .spyOn(service as any, 'findOwnTracksParticipant')
       .mockResolvedValue({ tracks: [] });
     db.egressSession.findFirst.mockResolvedValue(null);
-    passthrough.recordingMode = 'passthrough';
     passthrough.start.mockRejectedValue(
       new ServiceUnavailableException('no recorder'),
     );
@@ -454,14 +413,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     ).rejects.toThrow(ServiceUnavailableException);
   });
 
-  it('has no HLS playlist', async () => {
-    db.egressSession.findFirst.mockResolvedValue(session);
-    await expect(service.getPlaylistContent('user-1')).rejects.toThrow(
-      ConflictException,
-    );
-  });
-
-  it('reports the recording mode and buffer length in session info', async () => {
+  it('reports the buffer length in session info', async () => {
     db.egressSession.findFirst.mockResolvedValue(session);
     passthrough.bufferedSeconds.mockResolvedValue({
       seconds: 95.6,
@@ -473,28 +425,13 @@ describe('LivekitReplayService (passthrough recording)', () => {
       sessionId: 'session-1',
       totalSegments: 4,
       totalDurationSeconds: 95,
-      recording: 'passthrough',
     });
-  });
-
-  it('capture-async refuses a composite buffer', async () => {
-    db.egressSession.findFirst.mockResolvedValue({
-      ...session,
-      recording: 'composite',
-    });
-    await expect(
-      service.captureReplayAsync('user-1', {
-        destination: 'library',
-        durationMinutes: 1,
-      } as any),
-    ).rejects.toThrow(ConflictException);
-    expect(passthrough.enqueueClip).not.toHaveBeenCalled();
   });
 
   it('capture-async queues a clip from the given snapshot', async () => {
     db.egressSession.findFirst.mockResolvedValue({
       ...session,
-      videoCodec: 'vp8',
+      videoCodec: 'h264',
     });
     const snapshot = { snapshotId: 'snap-1', sessionId: 'session-1' };
     passthrough.getSnapshot.mockResolvedValue(snapshot);
@@ -513,9 +450,6 @@ describe('LivekitReplayService (passthrough recording)', () => {
       } as any),
     ).resolves.toEqual({ jobId: 'job-1' });
 
-    // by the session's codec before the snapshot, by the snapshot's after
-    expect(passthrough.assertCanClip).toHaveBeenNthCalledWith(1, 'vp8');
-    expect(passthrough.assertCanClip).toHaveBeenNthCalledWith(2, undefined);
     expect(passthrough.enqueueClip).toHaveBeenCalledWith({
       snapshot,
       range: { startSeconds: 10, endSeconds: 40 },

@@ -97,12 +97,8 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 		if err != nil {
 			return nil, err
 		}
-		seq, file = n, ChunkFileFor(n, c.Codec)
-		if c.Codec == mux.H264 {
-			w, err = webm.CreateH264(filepath.Join(s.dir, file), c.Width, c.Height, c.VideoConfig, c.HasAudio, aac.ASC)
-		} else {
-			w, err = webm.Create(filepath.Join(s.dir, file), c.Width, c.Height, c.HasAudio)
-		}
+		seq, file = n, ChunkFile(n)
+		w, err = webm.CreateH264(filepath.Join(s.dir, file), c.Width, c.Height, c.VideoConfig, c.HasAudio, aac.ASC)
 		if err == nil {
 			break
 		}
@@ -141,14 +137,6 @@ func (s *chunkSink) openRecord(c mux.Chunk, seq int, file string) control.OpenCh
 	}
 }
 
-// audioCodec is the audio codec of a chunk of the given video codec.
-func audioCodec(video string) string {
-	if video == string(mux.H264) {
-		return "aac"
-	}
-	return "opus"
-}
-
 func (s *chunkSink) closed(c mux.Chunk) {
 	oc := s.chunks[c.Index]
 	delete(s.chunks, c.Index)
@@ -158,7 +146,7 @@ func (s *chunkSink) closed(c mux.Chunk) {
 			Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: oc.seq, File: oc.file,
 			StartSeconds: seconds(c.StartNs - s.epoch), DurationSeconds: seconds(c.EndNs - c.StartNs),
 			Width: c.Width, Height: c.Height, HasAudio: c.HasAudio, Sync: string(c.Sync), EpochSync: s.epochSync,
-			Codec: string(c.Codec), AudioCodec: audioCodec(string(c.Codec)), SPSHash: c.ParamHash,
+			Codec: string(c.Codec), AudioCodec: "aac", SPSHash: c.ParamHash,
 		},
 		frames: c.Frames, audioPackets: c.AudioPackets, droppedFrames: c.DroppedFrames,
 		gapFrames: c.GapFrames, silentAudio: c.SilentAudio,
@@ -260,10 +248,10 @@ func (s *chunkSink) recover() error {
 	// can't point outside the session's directory
 	codec := o.Codec
 	if codec == "" {
-		codec = string(mux.VP8)
+		codec = string(mux.H264)
 	}
-	if o.File != ChunkFileFor(o.Seq, mux.Codec(codec)) {
-		return fmt.Errorf("open chunk with an unexpected file name %q (seq %d)", o.File, o.Seq)
+	if codec != string(mux.H264) || o.File != ChunkFile(o.Seq) {
+		return fmt.Errorf("open chunk with an unexpected codec or file name %q (seq %d)", o.File, o.Seq)
 	}
 	path := filepath.Join(s.dir, o.File)
 	_, finalErr := os.Lstat(path)
@@ -284,6 +272,6 @@ func (s *chunkSink) recover() error {
 		Type: control.EventChunk, SessionID: s.spec.SessionID, Seq: o.Seq, File: o.File,
 		StartSeconds: o.StartSeconds, Width: o.Width, Height: o.Height, HasAudio: o.HasAudio,
 		Sync: o.Sync, EpochSync: o.EpochSync, Recovered: true,
-		Codec: codec, AudioCodec: audioCodec(codec), SPSHash: o.SPSHash,
+		Codec: codec, AudioCodec: "aac", SPSHash: o.SPSHash,
 	})
 }

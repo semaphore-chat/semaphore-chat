@@ -2,6 +2,8 @@
  * The backend's side of the replay recorder's Redis contract (see
  * recorder/README.md) and how the recorder shows up in LiveKit rooms.
  */
+import { UnprocessableEntityException } from '@nestjs/common';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 /** Prefix of every key the recorder and the backend share. */
 export const RECORDER_KEY_PREFIX = 'replay:rec:';
@@ -118,6 +120,24 @@ export function knownVideoCodec(
   const codec = (value ?? '').toLowerCase().replace(/^video\//, '');
   return codec === 'h264' || codec === 'vp8' ? codec : null;
 }
+
+/**
+ * Replay records H.264 shares only. A known codec that isn't H.264 (or a
+ * chunk whose codec isn't) is refused with a 422 clients already handle.
+ * `undefined`/`null` is still unknown and allowed.
+ */
+export function assertH264Codec(value: string | null | undefined): void {
+  if (value === null || value === undefined || value === '') return;
+  if (videoCodecOf(value) === 'h264') return;
+  throw new UnprocessableEntityException(REPLAY_UNSUPPORTED_CODEC_MESSAGE, {
+    description: 'Unprocessable Entity',
+    errorCode: ErrorCode.REPLAY_UNSUPPORTED_CODEC,
+  });
+}
+
+/** The message clients show for a share replay can't record. */
+export const REPLAY_UNSUPPORTED_CODEC_MESSAGE =
+  'Replay needs an H.264 screen share. Update the app, or use a browser that can send H.264.';
 
 /** A `chunk` event, checked and parsed (the fields of a ReplayChunk row). */
 export interface RecorderChunk {

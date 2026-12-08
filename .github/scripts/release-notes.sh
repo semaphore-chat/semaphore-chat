@@ -52,7 +52,7 @@ Installed copies update themselves (\`latest.yml\`, \`latest-linux.yml\`).
 
 ### Server
 
-- Images, tagged \`$version\`: \`$image-backend\`, \`$image-frontend\`, \`$image-replay-worker\` and \`$image-recorder\`
+- Images, tagged \`$version\`: \`$image-backend\`, \`$image-frontend\` and \`$image-recorder\`
 - Helm chart: \`oci://ghcr.io/${repo,,}/charts/semaphore-chat\`, version \`$version\`
 EOF
 

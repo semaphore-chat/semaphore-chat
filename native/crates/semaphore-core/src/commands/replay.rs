@@ -12,16 +12,15 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
-    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, PreviewSegment,
-    QueuedCapture, REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind,
-    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayWait,
-    SegmentFailure, ViewKey, VoiceRoom,
+    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, QueuedCapture,
+    REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
+    ReplaySnapshotResult, ReplayState, ReplayWait, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
 use crate::platform::CoreEvent;
 use crate::resync::unavailable;
 use semaphore_wire::enums::{
-    CaptureReplayDestination, ReplayDurationMinutes, ReplayRecording, ShareClipDestination,
+    CaptureReplayDestination, ReplayDurationMinutes, ShareClipDestination,
 };
 use std::future::Future;
 
@@ -66,36 +65,6 @@ fn wire_minutes(minutes: ReplayMinutes) -> ReplayDurationMinutes {
         ReplayMinutes::Five => ReplayDurationMinutes::M5,
         ReplayMinutes::Ten => ReplayDurationMinutes::M10,
     }
-}
-
-/// The segments of an HLS playlist, in order, with their `#EXTINF` lengths. Each URI's file name
-/// is all the server's segment route needs, so a relative or absolute URI alike becomes
-/// `{base}/api/livekit/replay/preview/segment/{file}`.
-/// Whether a segment fetch that failed with this status is worth trying again.
-fn segment_transient(status: u16, retryable: bool) -> bool {
-    retryable || status == 0 || status == 429 || status >= 500
-}
-
-pub(crate) fn parse_playlist(text: &str, base: &str) -> Vec<PreviewSegment> {
-    let mut segments = Vec::new();
-    let mut duration_ms = None;
-    for line in text.lines().map(str::trim) {
-        if let Some(info) = line.strip_prefix("#EXTINF:") {
-            let seconds = info.split(',').next().unwrap_or("").trim();
-            duration_ms = seconds
-                .parse::<f64>()
-                .ok()
-                .map(|seconds| (seconds * 1000.0).round().max(0.0) as u32);
-        } else if !line.is_empty() && !line.starts_with('#') {
-            let path = line.split(['?', '#']).next().unwrap_or(line);
-            let file = path.rsplit('/').next().unwrap_or(path);
-            segments.push(PreviewSegment {
-                url: format!("{base}/api/livekit/replay/preview/segment/{file}"),
-                duration_ms: duration_ms.take().unwrap_or(0),
-            });
-        }
-    }
-    segments
 }
 
 impl State {
@@ -336,7 +305,7 @@ impl Core {
                     // Only the old servers' stop wedge passes: servers before #876 refuse every
                     // start for up to a minute after a share ends. Any other 400 fails at once.
                     let retry = error.status == 400 && error.message.contains(STOP_WEDGE_MESSAGE);
-                    (self.backend_failed(error), retry)
+                    (self.replay_failure(error), retry)
                 }),
             Err(error) => Err((error, false)),
         };
@@ -463,71 +432,8 @@ impl Core {
                     .clamp(0, i64::from(u32::MAX)) as u32,
                 start_ms: info.buffer_start_time.map(|at| at.as_millisecond()),
                 end_ms: info.buffer_end_time.map(|at| at.as_millisecond()),
-                preview: match info.recording {
-                    Some(ReplayRecording::Passthrough) => ReplayPreviewKind::Snapshot,
-                    _ => ReplayPreviewKind::Hls,
-                },
             }
         })
-    }
-
-    /// The buffer's preview: its HLS segments in order, with URLs on this server that need the
-    /// session's `Authorization`.
-    pub async fn replay_preview(&self) -> Result<Vec<PreviewSegment>, CoreError> {
-        let services = self
-            .services()
-            .ok_or_else(|| unavailable("the replay preview"))?;
-        let base = self
-            .read(|state| state.reading.server_url.clone())
-            .ok_or_else(|| unavailable("the replay preview while signed out"))?;
-        let playlist = services
-            .backend
-            .livekit_controller_get_preview_playlist()
-            .await
-            .map_err(|error| self.backend_failed(error))?;
-        Ok(parse_playlist(&playlist, base.trim_end_matches('/')))
-    }
-
-    /// One preview segment's bytes (MPEG-TS), fetched with this session's token, for a player
-    /// that can't add `Authorization` itself.
-    pub async fn replay_segment(&self, segment: PreviewSegment) -> Result<Vec<u8>, CoreError> {
-        self.fetch_replay_segment(segment)
-            .await
-            .map_err(|failure| failure.error)
-    }
-
-    /// [`Core::replay_segment`], saying whether a failure is worth retrying: no response, a 5xx
-    /// or a 429 is; a refusal (4xx), a URL that isn't a segment or no session isn't. For the
-    /// desktop player's segment reader.
-    pub async fn fetch_replay_segment(
-        &self,
-        segment: PreviewSegment,
-    ) -> Result<Vec<u8>, SegmentFailure> {
-        let lasting = |error| SegmentFailure {
-            transient: false,
-            error,
-        };
-        let services = self
-            .services()
-            .ok_or_else(|| lasting(unavailable("the replay preview")))?;
-        let file = segment
-            .url
-            .rsplit('/')
-            .next()
-            .filter(|file| !file.is_empty())
-            .ok_or_else(|| {
-                lasting(CoreError::Failed {
-                    message: "not a replay segment".into(),
-                })
-            })?;
-        services
-            .backend
-            .livekit_controller_get_preview_segment(file.to_owned())
-            .await
-            .map_err(|error| SegmentFailure {
-                transient: segment_transient(error.status, error.retryable),
-                error: self.backend_failed(error),
-            })
     }
 
     /// The last `minutes` of the buffer, saved nowhere on the server ("Download only",
@@ -561,9 +467,9 @@ impl Core {
         .map_err(|failure| self.replay_error(failure, "the replay download"))
     }
 
-    /// The capture's body, checked: a trim must end after it starts, and (against the HLS
-    /// buffer's length, when it's been read) within it. A trim on a snapshot counts in the
-    /// snapshot's seconds, which the server checks.
+    /// The capture's body, checked: a trim must end after it starts, and (against the buffer's
+    /// length, when it's been read) within it. A trim on a snapshot counts in the snapshot's
+    /// seconds, which the server checks.
     fn capture_body(&self, request: &CaptureRequest) -> Result<wire::CaptureReplayDto, CoreError> {
         // A trim counts from the buffer's start, which holds about 20 minutes: it's checked
         // against the buffer's length when that's been read, not against `minutes`.
@@ -622,8 +528,8 @@ impl Core {
     }
 
     /// Saves the last `minutes` (trimmed when asked) as a clip, to the library or posted to a
-    /// channel or DM, and answers once it's made: an HLS ([`ReplayPreviewKind::Hls`]) buffer's
-    /// way. A trim must end after it starts, within the window.
+    /// channel or DM, and answers once it's made. A trim must end after it starts, within the
+    /// window.
     pub async fn capture_replay(&self, request: CaptureRequest) -> Result<CapturedClip, CoreError> {
         self.capture_replay_waiting(request, &ReplayWait::default())
             .await
@@ -660,10 +566,9 @@ impl Core {
         })
     }
 
-    /// A passthrough ([`ReplayPreviewKind::Snapshot`]) buffer's capture: the server queues the
-    /// encode and answers with its job id at once. Its end comes as
-    /// `CoreEvent::ReplayClipFinished` with that id, once, even when it beat this answer home.
-    /// Checked as [`Core::capture_replay`] checks.
+    /// A capture the server makes in the background: it queues the copy and answers with its job
+    /// id at once. Its end comes as `CoreEvent::ReplayClipFinished` with that id, once, even when
+    /// it beat this answer home. Checked as [`Core::capture_replay`] checks.
     pub async fn queue_replay_capture(
         &self,
         request: CaptureRequest,
@@ -690,8 +595,8 @@ impl Core {
         Ok(QueuedCapture::Queued { job_id: job.job_id })
     }
 
-    /// A passthrough buffer's preview: the server copies the buffer as it is now into one WebM.
-    /// One at a time per user (a second while one is made: 429).
+    /// The buffer's preview: the server copies the buffer as it is now into one MP4. One at a
+    /// time per user (a second while one is made: 429).
     pub async fn replay_snapshot(&self) -> Result<ReplaySnapshotResult, CoreError> {
         self.replay_snapshot_waiting(&ReplayWait::default()).await
     }
@@ -866,40 +771,4 @@ impl Core {
 /// earlier share (400; the server says so only in its message, which this reads).
 fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
     error.status == 404 || (error.status == 400 && error.message.contains("earlier screen share"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{parse_playlist, segment_transient};
-
-    #[test]
-    fn only_no_answer_5xx_and_429_are_worth_another_try() {
-        for (status, retryable, want) in [
-            (0, false, true),
-            (429, false, true),
-            (500, false, true),
-            (503, false, true),
-            (400, false, false),
-            (401, false, false),
-            (404, false, false),
-            (404, true, true),
-        ] {
-            assert_eq!(segment_transient(status, retryable), want, "{status}");
-        }
-    }
-
-    #[test]
-    fn a_playlist_without_lengths_or_with_queries_still_lists_its_segments() {
-        let segments = parse_playlist(
-            "#EXTM3U\nseg_1.ts?x=1\n\n#EXTINF:2,\nseg_2.ts\n",
-            "http://s",
-        );
-        assert_eq!(segments.len(), 2);
-        assert_eq!(
-            segments[0].url,
-            "http://s/api/livekit/replay/preview/segment/seg_1.ts"
-        );
-        assert_eq!(segments[0].duration_ms, 0);
-        assert_eq!(segments[1].duration_ms, 2000);
-    }
 }

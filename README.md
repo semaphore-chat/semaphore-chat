@@ -132,11 +132,10 @@ services:
       # Caddy is the one proxy hop. The backend publishes no port, so it is only reachable through Caddy.
       TRUST_PROXY: 1
       REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
-      REPLAY_EGRESS_OUTPUT_PATH: /out
       REPLAY_CLIPS_PATH: /app/backend/uploads/replays
     volumes:
       - uploads:/app/backend/uploads
-      - egress-data:/app/storage/replay-segments  # shared with livekit-egress
+      - replay-data:/app/storage/replay-segments  # shared with the replay recorder
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -185,25 +184,22 @@ services:
     image: busybox
     volumes:
       - uploads:/uploads
-      - egress-data:/out
+      - replay-data:/out
     command: sh -c 'chown -R 1001:0 /uploads /out'
     restart: "no"
 
-  livekit-egress:
-    image: livekit/egress:v1.14.1
+  recorder:
+    image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
     restart: unless-stopped
-    cap_add:
-      - SYS_ADMIN
     environment:
-      EGRESS_CONFIG_BODY: |
-        api_key: ${LIVEKIT_API_KEY}
-        api_secret: ${LIVEKIT_API_SECRET}
-        ws_url: ws://livekit:7880
-        redis:
-          address: redis:6379
-          password: ${REDIS_PASSWORD}
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RECORDER_OUTPUT_PATH: /out
     volumes:
-      - egress-data:/out
+      - replay-data:/out
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -246,7 +242,7 @@ volumes:
   pgdata:
   redisdata:
   uploads:
-  egress-data:
+  replay-data:
   caddy_data:
   caddy_config:
 ```
@@ -315,11 +311,10 @@ services:
       # Must equal the number of proxy hops in front of the backend. See "Reverse proxy routing".
       TRUST_PROXY: 1
       REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
-      REPLAY_EGRESS_OUTPUT_PATH: /out
       REPLAY_CLIPS_PATH: /app/backend/uploads/replays
     volumes:
       - uploads:/app/backend/uploads
-      - egress-data:/app/storage/replay-segments  # shared with livekit-egress
+      - replay-data:/app/storage/replay-segments  # shared with the replay recorder
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -376,25 +371,22 @@ services:
     image: busybox
     volumes:
       - uploads:/uploads
-      - egress-data:/out
+      - replay-data:/out
     command: sh -c 'chown -R 1001:0 /uploads /out'
     restart: "no"
 
-  livekit-egress:
-    image: livekit/egress:v1.14.1
+  recorder:
+    image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
     restart: unless-stopped
-    cap_add:
-      - SYS_ADMIN
     environment:
-      EGRESS_CONFIG_BODY: |
-        api_key: ${LIVEKIT_API_KEY}
-        api_secret: ${LIVEKIT_API_SECRET}
-        ws_url: ws://livekit:7880
-        redis:
-          address: redis:6379
-          password: ${REDIS_PASSWORD}
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RECORDER_OUTPUT_PATH: /out
     volumes:
-      - egress-data:/out
+      - replay-data:/out
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -437,7 +429,7 @@ volumes:
   pgdata:
   redisdata:
   uploads:
-  egress-data:
+  replay-data:
 ```
 
 #### Reverse proxy routing

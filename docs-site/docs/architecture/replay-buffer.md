@@ -5,24 +5,27 @@ Continuous screen recording during screen share sessions, allowing users to retr
 ## How it works
 
 1. User enables replay buffer while screen sharing
-2. LiveKit records the last 10 minutes as HLS segments (10-second chunks) via Track Composite Egress
+2. The replay recorder joins the room as a hidden subscriber and writes the share's H.264 video, as received, and its audio (transcoded live to AAC-LC) into 30-second chunks (10-300 s with `REPLAY_CHUNK_SECONDS`), so the video is never re-encoded
 3. User clicks "Capture Replay" to save the last 1, 2, 5, or 10 minutes
-4. Backend concatenates segments with FFmpeg (stream copy, no re-encoding) into a single MP4
+4. The backend joins the chunks with FFmpeg (stream copy, no re-encoding) into a single MP4
 
 ```mermaid
 graph TD
-    Browser["Browser<br/>(Screen Share)"] -->|WebRTC| LiveKit["LiveKit Server"]
-    LiveKit -->|"HLS Segments<br/>(10s chunks)"| Storage["Shared Storage<br/>/replay-buffer/"]
-    Storage -->|Read segments| Backend["Semaphore Chat Backend"]
+    Browser["Browser<br/>(H.264 Screen Share)"] -->|WebRTC| LiveKit["LiveKit Server"]
+    LiveKit -->|"H.264 + Opus"| Recorder["Replay Recorder<br/>(hidden subscriber)"]
+    Recorder -->|"Matroska chunks<br/>(H.264 + AAC)"| Storage["Shared Storage<br/>/replay-segments/"]
+    Storage -->|Read chunks| Backend["Semaphore Chat Backend"]
     Backend -->|"FFmpeg concat<br/>(stream copy)"| Replays["Saved Replays<br/>/replays/"]
     Backend -->|File record| PostgreSQL[(PostgreSQL)]
 ```
 
 ## Key details
 
-- **Egress type**: Track Composite Egress (GStreamer, ~1 CPU / ~1 GB RAM per recording — no Chrome instance needed)
-- **Codec**: H.264 video, AAC-LC audio (44.1 kHz stereo; egress's segmented HLS output encodes AAC even when the encoding preset names Opus)
-- **Storage**: sizes follow from the target video bitrate for the source resolution (plus 128 kbps audio). At 1080p (10,368 kbps video): ~945 MB per active 12-min buffer, ~790 MB per saved 10-min clip. At 1440p (18,432 kbps): ~1.67 GB per buffer, ~1.39 GB per clip
-- **Cleanup**: Cron job every 5 min deletes segments older than 12 min; hourly cron stops orphaned egress sessions
+- **Recording**: the replay recorder (`recorder/`, its own image) joins each shared room as a hidden participant. It requests the top simulcast layer and subscribes to the share's audio, so recording costs a fraction of a CPU core per share.
+- **Codec**: replay records H.264 screen shares only. Every client publishes screen shares as H.264 (VP8 only as a backup codec for old viewers); a share whose video is not H.264 is refused with HTTP 422 `REPLAY_UNSUPPORTED_CODEC`. A share whose codec LiveKit has not listed yet starts normally, and the recorder's first chunk settles it.
+- **Chunks**: Matroska files (`.mkv`) with H.264 video and AAC-LC audio, written as `.part` and renamed when a chunk closes. Each chunk starts on a keyframe; chunks join with a plain concat list, so no frame is re-encoded.
+- **Clips**: the backend stream-copies the selected chunks into an MP4 (H.264 as published plus AAC-LC, `faststart`), starting at the asked-for time rather than the keyframe before it. A `replay-clip` job makes a posted clip; a download (`replay/stream`) is copied in the request, two at a time per replica.
+- **Preview**: the trim preview is a snapshot of the buffer's chunks (finished plus what the recorder has written of the open one) stream-copied into one MP4.
+- **Storage**: a ReadWriteMany volume shared by the recorder and the backend, at the backend's `REPLAY_SEGMENTS_PATH`. Cleanup: the stop path and a recorder event delete a session's directory; an hourly orphan sweep deletes directories no active session references; the backend tidies snapshot and clip work files itself.
 - **Access control**: `ENABLE_REPLAY_BUFFER` permission + per-community concurrent limit (default 5) + per-user storage quota (default 5 GB)
-- **Shared storage required**: LiveKit egress and the backend must read/write the same path — see the storage setup in [Docker Compose](../installation/docker-compose.md#replay-capture-livekit-egress) or [Kubernetes](../installation/kubernetes.md#replay-storage-livekit-egress)
+- **LiveKit setting**: `video.codec_regression_threshold: 1`. Screen shares are H.264 with a VP8 backup; with LiveKit's default (5), one older viewer in a small call moves the whole share to VP8 and its replay stops.

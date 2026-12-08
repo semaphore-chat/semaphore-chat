@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
@@ -13,108 +13,76 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-interface MockHlsInstance {
-  loadSource: ReturnType<typeof vi.fn>;
-  attachMedia: ReturnType<typeof vi.fn>;
-  on: ReturnType<typeof vi.fn>;
-  destroy: ReturnType<typeof vi.fn>;
-}
-
-// Every `new Hls()` TrimPreview makes, in order.
-const hls = vi.hoisted(() => ({ instances: [] as MockHlsInstance[] }));
-
-vi.mock('hls.js', () => {
-  class MockHls {
-    static isSupported() {
-      return true;
-    }
-    static Events = {
-      MANIFEST_PARSED: 'hlsManifestParsed',
-      ERROR: 'hlsError',
-      FRAG_LOADED: 'hlsFragLoaded',
-    };
-    loadSource = vi.fn();
-    attachMedia = vi.fn();
-    on = vi.fn();
-    destroy = vi.fn();
-    constructor() {
-      hls.instances.push(this);
-    }
-  }
-  return { default: MockHls };
-});
-
 const BASE_URL = 'http://localhost:3000';
 
-/** Serve session info; each request takes the next duration (the last one repeats). */
-function mockSessionInfo(...durations: number[]) {
+/** Serve one snapshot per request; each request takes the next duration (the last one repeats). */
+function mockSnapshots(...durations: number[]) {
   const queue = [...durations];
+  let made = 0;
   server.use(
-    http.get(`${BASE_URL}/api/livekit/replay/session-info`, () => {
-      const totalDurationSeconds = queue.length > 1 ? queue.shift()! : queue[0];
-      return HttpResponse.json({ hasActiveSession: true, totalDurationSeconds });
+    http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
+      HttpResponse.json({ hasActiveSession: true }),
+    ),
+    http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, () => {
+      const durationSeconds = queue.length > 1 ? queue.shift()! : queue[0];
+      made += 1;
+      return HttpResponse.json({
+        snapshotId: `snap-${made}`,
+        durationSeconds,
+        bufferStartTime: new Date(0).toISOString(),
+      });
     }),
   );
+  return { made: () => made };
 }
 
 describe('TrimPreview', () => {
-  beforeEach(() => {
-    hls.instances.length = 0;
-  });
-
-  it('creates the HLS player exactly once, after the first duration snapshot', async () => {
-    mockSessionInfo(120);
+  it('takes one snapshot and points the player at it', async () => {
+    const snapshots = mockSnapshots(120);
     const onRangeChange = vi.fn();
-    renderWithProviders(<TrimPreview onRangeChange={onRangeChange} />);
-
-    expect(await screen.findByLabelText('Replay buffer preview')).toBeInTheDocument();
-    await waitFor(() => expect(hls.instances).toHaveLength(1));
-    expect(hls.instances[0].loadSource).toHaveBeenCalledWith(
-      expect.stringContaining('/livekit/replay/preview/playlist.m3u8'),
+    const onSnapshotChange = vi.fn();
+    renderWithProviders(
+      <TrimPreview onRangeChange={onRangeChange} onSnapshotChange={onSnapshotChange} />,
     );
-    expect(hls.instances[0].attachMedia).toHaveBeenCalledWith(
-      screen.getByLabelText('Replay buffer preview'),
+
+    const video = await screen.findByLabelText('Replay buffer preview');
+    await waitFor(() =>
+      expect(video.getAttribute('src')).toContain('/livekit/replay/preview/snapshot/snap-1'),
     );
     // Default range: the last 60 seconds of the buffer.
     expect(onRangeChange).toHaveBeenCalledWith(60, 120);
-
-    // Nothing else re-creates it while the user trims.
-    await new Promise((r) => setTimeout(r, 50));
-    expect(hls.instances).toHaveLength(1);
-    expect(hls.instances[0].destroy).not.toHaveBeenCalled();
+    expect(onSnapshotChange).toHaveBeenCalledWith('snap-1');
+    expect(snapshots.made()).toBe(1);
   });
 
-  it('does not create a player while the buffer has no duration yet', async () => {
-    mockSessionInfo(0);
+  it('does not take a snapshot while the buffer has no duration yet', async () => {
+    mockSnapshots(0);
     renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
 
     expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
-    expect(hls.instances).toHaveLength(0);
   });
 
-  it('"Refresh segments" grows the buffer and reloads the player once', async () => {
-    mockSessionInfo(120, 150);
+  it('"Refresh segments" takes a fresh snapshot and grows the buffer', async () => {
+    const snapshots = mockSnapshots(120, 150);
     const onRangeChange = vi.fn();
-    const { user } = renderWithProviders(<TrimPreview onRangeChange={onRangeChange} />);
+    const { user } = renderWithProviders(
+      <TrimPreview onRangeChange={onRangeChange} />,
+    );
 
-    await waitFor(() => expect(hls.instances).toHaveLength(1));
-    expect(screen.getByText(/Buffer: 2:00 total/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Buffer: 2:00 total/)).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: 'Refresh segments' }));
 
-    await waitFor(() => expect(hls.instances).toHaveLength(2));
-    expect(hls.instances[0].destroy).toHaveBeenCalled();
-    expect(hls.instances[1].destroy).not.toHaveBeenCalled();
-    expect(screen.getByText(/Buffer: 2:30 total/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/Buffer: 2:30 total/)).toBeInTheDocument(),
+    );
+    expect(snapshots.made()).toBe(2);
     // The end handle sat at the old maximum, so it follows the new one.
-    expect(onRangeChange).toHaveBeenLastCalledWith(60, 150);
-
-    await new Promise((r) => setTimeout(r, 50));
-    expect(hls.instances).toHaveLength(2);
+    expect(onRangeChange).toHaveBeenLastCalledWith(90, 150);
   });
 
   it('exposes the loop toggle as a switch with aria-checked', async () => {
-    mockSessionInfo(120);
+    mockSnapshots(120);
     const { user } = renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
 
     const loop = await screen.findByRole('switch', { name: 'Toggle loop playback' });
