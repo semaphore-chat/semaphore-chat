@@ -9,6 +9,7 @@
 
 namespace livekit_ffi {
 struct MediaFoundationProbe;
+struct MediaFoundationEncoder;
 
 /// Whether this build has the encoder at all (Windows builds do).
 bool mediafoundation_compiled_in();
@@ -41,4 +42,19 @@ uint64_t mediafoundation_activation_count();
 /// The last encoder failure: step, HRESULT in hex and the MFT's kind, empty
 /// before one. Cleared by InitEncode; for a failing encode's panic message.
 rust::String mediafoundation_last_error();
+
+/// Every H.264 encoder MFT, fresh from the registry, in the order the automatic
+/// choice tries them. Activates nothing.
+rust::Vec<MediaFoundationEncoder> mediafoundation_encoders();
+
+/// Tries this MFT first at the next share; the automatic order follows when it
+/// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
+/// LUIDs change.
+void mediafoundation_set_preferred_encoder(rust::Str label,
+                                           rust::Str clsid,
+                                           uint32_t vendor_id,
+                                           rust::Str adapter);
+
+/// Back to the automatic order.
+void mediafoundation_clear_preferred_encoder();
 }  // namespace livekit_ffi

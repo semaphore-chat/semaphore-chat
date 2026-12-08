@@ -356,6 +356,9 @@ struct Wanted {
     /// The app's OpenH264 setting: whether Cisco's library may encode H.264 screen shares. On by
     /// default, as the settings file is.
     openh264: bool,
+    /// The Video encoder setting: a stable id from `video_encoder_options()`, or `None` for
+    /// Automatic. A screen share tries it first and falls back to the automatic order.
+    video_encoder: Option<String>,
 }
 
 impl Wanted {
@@ -816,6 +819,12 @@ impl LiveKitEngine {
     /// library stays loaded (it is unloaded only at restart).
     pub fn set_openh264(&self, on: bool) {
         lock(&self.inner.wanted).openh264 = on;
+    }
+
+    /// The Video encoder setting: which H.264 encoder a screen share tries first. `None` is
+    /// Automatic. Applies to the next share; a rejoin republishes with the same choice.
+    pub fn set_video_encoder(&self, choice: Option<String>) {
+        lock(&self.inner.wanted).video_encoder = choice;
     }
 
     /// Takes effect for the mic and playout at once, without dropping the call.
@@ -2919,7 +2928,13 @@ impl Inner {
         let source = self.video_sources.camera(device.as_deref())?;
         let video = self
             .clone()
-            .start_video(source, TrackSource::Camera, None, None)
+            .start_video(
+                source,
+                TrackSource::Camera,
+                None,
+                None,
+                livekit::webrtc::rtp_sender::VideoEncoderBackend::Auto,
+            )
             .await
             .map_err(String::from)?;
         self.go_live(&room, &self.camera, video).await.map(|_| ())
@@ -3074,6 +3089,30 @@ impl Inner {
             return Err("this call doesn't let you share your screen".into());
         }
         let source = self.video_sources.screen(&request)?;
+        // The Video encoder setting, before anything opens a GPU: a chosen MFT or VA-API render
+        // node goes first, NVENC or VA-API as the sender's backend. Enumeration is file and
+        // registry checks only.
+        let chosen_encoder = lock(&self.wanted).video_encoder.clone();
+        let encoder_options = crate::video::encoder_choice::options();
+        let encoder =
+            crate::video::encoder_choice::select(chosen_encoder.as_deref(), &encoder_options);
+        crate::video::encoder_choice::apply(&encoder);
+        match &encoder {
+            crate::video::encoder_choice::Selection::Chosen { label, .. } => {
+                log::info!(target: "voice", "video encoder: trying {label}");
+            }
+            crate::video::encoder_choice::Selection::Automatic => {
+                if let Some(id) = chosen_encoder
+                    .as_deref()
+                    .filter(|id| *id != crate::video::encoder_choice::AUTOMATIC_ID)
+                {
+                    log::warn!(
+                        target: "voice",
+                        "video encoder: chosen {id} failed (not found); using automatic"
+                    );
+                }
+            }
+        }
         // The hardware encoders probed only when needed (VA-API, NVENC) are probed now, the
         // first time a share starts, never when a call starts: probing opens GPU devices and
         // loads drivers. Blocking, so off the async threads.
@@ -3083,6 +3122,20 @@ impl Inner {
         // The probe records what each backend did; get it into the log before
         // the choice it leads to.
         crate::encoder_log::drain();
+        // A pick that the probe found unusable falls back to Automatic before the share starts,
+        // so a stale setting never breaks it. The exact line a voice log is searched for.
+        let (screen_encoder, failure) = crate::video::encoder_choice::effective(&encoder);
+        if let Some(reason) = failure {
+            if let crate::video::encoder_choice::Selection::Chosen { label, .. } = &encoder {
+                log::warn!(
+                    target: "voice",
+                    "video encoder: chosen {label} failed ({reason}); using automatic"
+                );
+            }
+            crate::video::encoder_choice::apply(
+                &crate::video::encoder_choice::Selection::Automatic,
+            );
+        }
         let (choice, inputs) = self.share_codec_choice();
         log::info!(
             target: "voice",
@@ -3118,6 +3171,7 @@ impl Inner {
                 TrackSource::Screenshare,
                 Some(&request),
                 Some(choice.codec),
+                screen_encoder,
             )
             .await?;
         let layers = video
@@ -3212,6 +3266,7 @@ impl Inner {
         kind: TrackSource,
         screen: Option<&ScreenShareRequest>,
         screen_codec: Option<ShareVideoCodec>,
+        screen_encoder: livekit::webrtc::rtp_sender::VideoEncoderBackend,
     ) -> Result<LocalVideo, StartError> {
         let id = self.next_capture.fetch_add(1, Ordering::Relaxed);
         let resolution = screen.map_or(ShareResolution::P720, |request| request.resolution);
@@ -3283,9 +3338,8 @@ impl Inner {
             Err(_) => return Err("no picture came in time".into()),
         };
         let options = match (fps, screen_codec) {
-            (Some(fps), Some(codec)) => {
-                ScreenSharePublish::new(width, height, fps).track_publish_options(codec)
-            }
+            (Some(fps), Some(codec)) => ScreenSharePublish::new(width, height, fps)
+                .track_publish_options_for(codec, screen_encoder),
             _ => camera_publish_options(),
         };
         log::info!(

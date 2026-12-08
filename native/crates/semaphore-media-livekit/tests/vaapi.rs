@@ -168,7 +168,14 @@ fn the_probe_never_initialises_an_nvidia_render_node() {
     );
     assert_eq!(openh264::needed(), openh264::own_encoder().is_none());
     if probe.available {
-        assert_eq!(openh264::own_encoder().as_deref(), Some("VA-API"));
+        // The automatic order is NVENC, then VA-API: on a machine with both, NVENC is the one
+        // `own_encoder` names.
+        let nvenc_available = livekit::webrtc::native::nvenc::compiled_in()
+            && livekit::webrtc::native::nvenc::state().available;
+        assert_eq!(
+            openh264::own_encoder().as_deref(),
+            Some(if nvenc_available { "NVENC" } else { "VA-API" })
+        );
     }
 }
 

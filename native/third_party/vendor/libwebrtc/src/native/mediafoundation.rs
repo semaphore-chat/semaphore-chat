@@ -11,7 +11,7 @@
 
 use webrtc_sys::mediafoundation::ffi as sys_mf;
 
-pub use sys_mf::MediaFoundationProbe as Probe;
+pub use sys_mf::{MediaFoundationEncoder as Encoder, MediaFoundationProbe as Probe};
 
 /// Whether this build has the encoder at all (Windows builds do).
 pub fn compiled_in() -> bool {
@@ -61,4 +61,27 @@ pub fn activation_count() -> u64 {
 /// before one; the encoder clears it in `InitEncode`.
 pub fn last_error() -> String {
     sys_mf::mediafoundation_last_error()
+}
+
+/// Every H.264 encoder MFT, fresh from the registry, in the order the
+/// automatic choice tries them. Activates nothing.
+pub fn encoders() -> Vec<Encoder> {
+    sys_mf::mediafoundation_encoders()
+}
+
+/// Tries this MFT first at the next share; the automatic order follows when it
+/// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
+/// LUIDs change.
+pub fn set_preferred_encoder(label: &str, clsid: &str, vendor_id: u32, adapter: &str) {
+    sys_mf::mediafoundation_set_preferred_encoder(
+        label.to_owned(),
+        clsid.to_owned(),
+        vendor_id,
+        adapter.to_owned(),
+    );
+}
+
+/// Back to the automatic order.
+pub fn clear_preferred_encoder() {
+    sys_mf::mediafoundation_clear_preferred_encoder();
 }

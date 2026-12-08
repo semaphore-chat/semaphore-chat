@@ -45,8 +45,13 @@ struct EncoderChoice {
   bool hardware = false;
   /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT").
   std::string name;
+  /// The MFT's CLSID ("{...}"), stable across reboots; empty if unknown.
+  std::string clsid;
   /// The DXGI adapter that drives the MFT, when enumeration could tell.
   std::string adapter;
+  /// That adapter's PCI vendor id (0x10de NVIDIA, 0x8086 Intel, 0x1002 AMD),
+  /// or 0 when unknown. Stable across reboots, unlike the LUID.
+  uint32_t vendor_id = 0;
   /// That adapter's LUID as "0x%08lx:0x%08lx" (low:high), empty if unknown.
   std::string luid;
   LUID adapter_luid = {};
@@ -81,6 +86,16 @@ std::vector<EncoderChoice> Choices();
 /// hardware MFT to one.
 std::string DescribeChoice(const EncoderChoice& choice);
 
+/// What the Video encoder setting lists: one MFT, without its activation
+/// object. Nothing is activated.
+struct EncoderSummary {
+  bool hardware = false;
+  std::string name;
+  std::string clsid;
+  std::string adapter;
+  uint32_t vendor_id = 0;
+};
+
 /// The share-start probe's result. `probed` is false before it ran.
 struct ProbeResult {
   bool probed = false;
@@ -110,6 +125,25 @@ void SetLastError(const std::string& error);
 /// Enumerates H.264 encoder MFTs, hardware first, and caches the result. No
 /// MFT is activated: no GPU work.
 EnumeratedChoice Enumerated();
+
+/// Every H.264 encoder MFT, fresh from the registry, without activating one.
+std::vector<EncoderSummary> Summaries();
+
+/// The MFT the Video encoder setting picked: tried first by `Choices`, then
+/// the automatic order if it fails. `clsid` is matched exactly, and
+/// `vendor_id` or `adapter` identifies the GPU when the machine has two; an
+/// empty `clsid` or no match leaves the automatic order alone.
+void SetPreferredEncoder(const std::string& label,
+                         const std::string& clsid,
+                         uint32_t vendor_id,
+                         const std::string& adapter);
+void ClearPreferredEncoder();
+
+/// Whether `choice` is the preferred MFT, for the fallback log.
+bool IsPreferredChoice(const EncoderChoice& choice);
+
+/// The preferred MFT's label, empty when none is set.
+std::string PreferredLabel();
 
 /// Whether an encoder is usable: what the probe found once it has run,
 /// otherwise what enumeration says.

@@ -57,6 +57,21 @@ VaapiGuess vaapi_likely_in(rust::Str sys_class_drm,
   guess.reason = rust::String(reason);
   return guess;
 }
+
+rust::Vec<VaapiCandidate> vaapi_candidates() {
+  rust::Vec<VaapiCandidate> candidates;
+  for (const VaapiNode& node : VaapiCandidates()) {
+    VaapiCandidate candidate;
+    candidate.device = rust::String(node.device);
+    candidate.kernel_driver = rust::String(node.kernel_driver);
+    candidates.push_back(std::move(candidate));
+  }
+  return candidates;
+}
+
+void vaapi_set_preferred_device(rust::String device) {
+  SetVaapiPreferredDevice(std::string(device));
+}
 #else
 namespace {
 VaapiProbe NotCompiledIn(bool probed) {
@@ -91,6 +106,12 @@ VaapiGuess vaapi_likely_in(rust::Str, rust::Slice<const rust::String>,
                            rust::Str) {
   return vaapi_likely();
 }
+
+rust::Vec<VaapiCandidate> vaapi_candidates() {
+  return rust::Vec<VaapiCandidate>();
+}
+
+void vaapi_set_preferred_device(rust::String) {}
 #endif
 
 }  // namespace livekit_ffi

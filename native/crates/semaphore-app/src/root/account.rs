@@ -38,9 +38,10 @@ use semaphore_ui::profile::{
 };
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
-    DesktopAppState, DeviceLists, DeviceOption, LinkHandler, PrivacyEvent, PrivacySettings,
-    Processing, SessionsEvent, SessionsSettings, SettingsScreen, SettingsShellEvent, SettingsTab,
-    ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    DesktopAppState, DeviceLists, DeviceOption, EncoderOption, LinkHandler, PrivacyEvent,
+    PrivacySettings, Processing, SessionsEvent, SessionsSettings, SettingsScreen,
+    SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits, VoiceSettingsEvent,
+    VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
@@ -579,6 +580,27 @@ impl AppRoot {
             tab.set_state(state, window, cx);
             tab.set_openh264_status(openh264, cx);
         });
+        // The encoders this machine has, listed off the UI thread when the page opens. The
+        // registry and file checks activate nothing.
+        let encoder_tab = tab.downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let options = cx
+                .background_spawn(async move { semaphore_media_livekit::video_encoder_options() })
+                .await;
+            let options = options
+                .into_iter()
+                .map(|option| EncoderOption {
+                    id: option.id,
+                    label: option.label,
+                })
+                .collect();
+            encoder_tab
+                .update_in(cx, |tab, window, cx| {
+                    tab.set_encoder_options(options, window, cx)
+                })
+                .ok();
+        })
+        .detach();
     }
 
     fn device_lists(&self) -> DeviceLists {
@@ -1672,6 +1694,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
             audio: voice.screen_share.audio,
         },
         openh264: voice.openh264,
+        video_encoder: voice.video_encoder.clone(),
     }
 }
 
@@ -1699,6 +1722,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.screen_share.fps = state.share.fps;
     voice.screen_share.audio = state.share.audio;
     voice.openh264 = state.openh264;
+    voice.video_encoder = state.video_encoder.clone();
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
@@ -1723,6 +1747,7 @@ mod tests {
             mic_quality: MicQuality::Standard,
             push_to_talk_key: Some("f13".into()),
             openh264: false,
+            video_encoder: Some("vaapi:/dev/dri/renderD128".into()),
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

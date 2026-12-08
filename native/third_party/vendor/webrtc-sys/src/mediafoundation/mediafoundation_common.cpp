@@ -16,6 +16,7 @@
 #include <d3d10.h>
 #include <dxgi.h>
 
+#include "livekit/diagnostics.h"
 #include "rtc_base/logging.h"
 
 namespace livekit_ffi {
@@ -159,6 +160,7 @@ bool SameLuid(const LUID& a, const LUID& b) {
 struct DxgiAdapter {
   LUID luid = {};
   std::string description;
+  uint32_t vendor_id = 0;
 };
 
 /// Microsoft's software renderer (WARP) is not an encoder adapter.
@@ -191,6 +193,7 @@ std::vector<DxgiAdapter> DxgiAdapters() {
     DxgiAdapter found;
     found.luid = desc.AdapterLuid;
     found.description = Narrow(desc.Description);
+    found.vendor_id = desc.VendorId;
     adapters.push_back(std::move(found));
   }
   return adapters;
@@ -209,9 +212,8 @@ bool ReadAdapterLuid(IMFActivate* activate, LUID* luid) {
   return true;
 }
 
-/// The identity used to drop an MFT enumerated twice: per adapter, then in the
-/// fallback pass. Its CLSID when the activation object has one.
-std::string ActivateKey(IMFActivate* activate) {
+/// A CLSID as "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}", empty if unknown.
+std::string ClsidText(IMFActivate* activate) {
   GUID clsid = {};
   if (SUCCEEDED(activate->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid))) {
     wchar_t text[64] = {};
@@ -219,7 +221,14 @@ std::string ActivateKey(IMFActivate* activate) {
       return Narrow(text);
     }
   }
-  return FriendlyName(activate);
+  return std::string();
+}
+
+/// The identity used to drop an MFT enumerated twice: per adapter, then in the
+/// fallback pass. Its CLSID when the activation object has one.
+std::string ActivateKey(IMFActivate* activate) {
+  const std::string clsid = ClsidText(activate);
+  return clsid.empty() ? FriendlyName(activate) : clsid;
 }
 
 /// Collects the hardware H.264 encoder MFTs in the order they are tried. With
@@ -246,7 +255,11 @@ void CollectHardware(const MFT_REGISTER_TYPE_INFO& input,
     EncoderChoice choice;
     choice.hardware = true;
     choice.name = FriendlyName(activate.Get());
+    choice.clsid = ClsidText(activate.Get());
     choice.activate = activate;
+    if (adapter != nullptr) {
+      choice.vendor_id = adapter->vendor_id;
+    }
     if (luid != nullptr) {
       choice.has_adapter_luid = true;
       choice.adapter_luid = *luid;
@@ -398,9 +411,29 @@ void CollectSoftware(const MFT_REGISTER_TYPE_INFO& input,
   for (const auto& activate : found) {
     EncoderChoice choice;
     choice.name = FriendlyName(activate.Get());
+    choice.clsid = ClsidText(activate.Get());
     choice.activate = activate;
     choices->push_back(std::move(choice));
   }
+}
+
+std::mutex g_preferred_mutex;
+std::string g_preferred_label;
+std::string g_preferred_clsid;
+uint32_t g_preferred_vendor_id = 0;
+std::string g_preferred_adapter;
+
+bool MatchesPreferred(const EncoderChoice& choice) {
+  std::lock_guard<std::mutex> lock(g_preferred_mutex);
+  if (g_preferred_clsid.empty() || choice.clsid != g_preferred_clsid) {
+    return false;
+  }
+  // The CLSID is stable across reboots; the LUID is not. The GPU is matched
+  // by its PCI vendor id or its description.
+  return (g_preferred_vendor_id != 0 &&
+          choice.vendor_id == g_preferred_vendor_id) ||
+         (!g_preferred_adapter.empty() && choice.adapter == g_preferred_adapter) ||
+         (g_preferred_vendor_id == 0 && g_preferred_adapter.empty());
 }
 
 std::vector<EncoderChoice> ChoicesImpl(bool* failed) {
@@ -419,6 +452,13 @@ std::vector<EncoderChoice> ChoicesImpl(bool* failed) {
                                          MFVideoFormat_H264};
   CollectHardware(input, output, failed, &choices);
   CollectSoftware(input, output, failed, &choices);
+  // The Video encoder setting's pick first; anything else keeps the automatic
+  // order, so a stale setting is Automatic.
+  const auto preferred =
+      std::find_if(choices.begin(), choices.end(), MatchesPreferred);
+  if (preferred != choices.end()) {
+    std::rotate(choices.begin(), preferred, preferred + 1);
+  }
   return choices;
 }
 
@@ -909,6 +949,49 @@ void ClearLastError() {
 void SetLastError(const std::string& error) {
   std::lock_guard<std::mutex> lock(g_last_error_mutex);
   g_last_error = error.substr(0, kMaxLastError);
+}
+
+std::vector<EncoderSummary> Summaries() {
+  std::vector<EncoderSummary> summaries;
+  for (const auto& choice : ChoicesImpl(nullptr)) {
+    EncoderSummary summary;
+    summary.hardware = choice.hardware;
+    summary.name = choice.name;
+    summary.clsid = choice.clsid;
+    summary.adapter = choice.adapter;
+    summary.vendor_id = choice.vendor_id;
+    summaries.push_back(std::move(summary));
+  }
+  return summaries;
+}
+
+void SetPreferredEncoder(const std::string& label,
+                         const std::string& clsid,
+                         uint32_t vendor_id,
+                         const std::string& adapter) {
+  std::lock_guard<std::mutex> lock(g_preferred_mutex);
+  g_preferred_label = label;
+  g_preferred_clsid = clsid;
+  g_preferred_vendor_id = vendor_id;
+  g_preferred_adapter = adapter;
+  EncoderDiagnostic("video encoder: chosen \"" + label + "\" (" + clsid + ")");
+}
+
+void ClearPreferredEncoder() {
+  std::lock_guard<std::mutex> lock(g_preferred_mutex);
+  g_preferred_label.clear();
+  g_preferred_clsid.clear();
+  g_preferred_vendor_id = 0;
+  g_preferred_adapter.clear();
+}
+
+bool IsPreferredChoice(const EncoderChoice& choice) {
+  return MatchesPreferred(choice);
+}
+
+std::string PreferredLabel() {
+  std::lock_guard<std::mutex> lock(g_preferred_mutex);
+  return g_preferred_label;
 }
 
 EnumeratedChoice Enumerated() {

@@ -226,6 +226,49 @@ bool FileExists(const std::string& path) {
 std::mutex g_probe_mutex;
 livekit_ffi::VaapiProbeResult g_probe;
 
+// The node the Video encoder setting picked, for the next ProbeVaapi. Empty
+// keeps the /dev/dri order.
+std::mutex g_preferred_mutex;
+std::string g_preferred_device;
+
+// Whether a VA driver for `kernel_driver` is installed in `driver_dirs`, and
+// its path when it is. No library is loaded.
+bool VaDriverInstalled(const std::string& kernel_driver,
+                       const std::string& driver_name,
+                       const std::vector<std::string>& driver_dirs,
+                       std::string* installed) {
+  std::vector<std::string> va_drivers = VaDriversFor(kernel_driver);
+  if (va_drivers.empty() || !VaDriverNameFits(kernel_driver, driver_name)) {
+    return false;
+  }
+  if (!driver_name.empty()) {
+    va_drivers = {driver_name};
+  }
+  for (const std::string& va_driver : va_drivers) {
+    for (const std::string& folder : driver_dirs) {
+      const std::string file = folder + "/" + va_driver + "_drv_video.so";
+      if (FileExists(file)) {
+        *installed = file;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The kernel driver behind /sys/class/drm/<node>, or "".
+std::string SysfsKernelDriver(const std::string& node) {
+  const std::string link = std::string("/sys/class/drm/") + node + "/device/driver";
+  char target[4096];
+  const ssize_t length = readlink(link.c_str(), target, sizeof(target) - 1);
+  if (length <= 0) {
+    return std::string();
+  }
+  target[length] = '\0';
+  const char* slash = strrchr(target, '/');
+  return slash ? slash + 1 : target;
+}
+
 livekit_ffi::VaapiProbeResult Probe() {
   livekit_ffi::VaapiProbeResult result;
   result.state = livekit_ffi::VaapiState::kUnavailable;
@@ -235,10 +278,23 @@ livekit_ffi::VaapiProbeResult Probe() {
     result.report = "libva.so.2 or libva-drm.so.2 is not installed";
     return result;
   }
-  const std::vector<std::string> nodes = RenderNodes();
+  std::vector<std::string> nodes = RenderNodes();
   if (nodes.empty()) {
     result.report = "no render node in /dev/dri";
     return result;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_preferred_mutex);
+    if (!g_preferred_device.empty()) {
+      const auto it = std::find(nodes.begin(), nodes.end(), g_preferred_device);
+      if (it != nodes.end()) {
+        std::rotate(nodes.begin(), it, it + 1);
+        result.report += "chosen render node first: " + g_preferred_device + "\n";
+      } else {
+        result.report += "chosen render node " + g_preferred_device +
+                         " is not present; using /dev/dri order\n";
+      }
+    }
   }
   for (const std::string& path : nodes) {
     int fd = -1;
@@ -362,6 +418,29 @@ bool VaapiLikelyIn(const std::string& sys_class_drm,
     *reason = nodes.empty() ? "no render node" : found;
   }
   return likely;
+}
+
+std::vector<VaapiNode> VaapiCandidates() {
+  std::vector<VaapiNode> candidates;
+  const char* paths = getenv("LIBVA_DRIVERS_PATH");
+  const std::vector<std::string> dirs =
+      paths && *paths ? SplitPath(paths) : DefaultVaDriverDirs();
+  const std::string driver_name = DriverNameEnv();
+  for (const std::string& path : RenderNodes()) {
+    const std::string node = path.substr(path.find_last_of('/') + 1);
+    const std::string kernel_driver = SysfsKernelDriver(node);
+    std::string installed;
+    if (!VaDriverInstalled(kernel_driver, driver_name, dirs, &installed)) {
+      continue;
+    }
+    candidates.push_back({path, kernel_driver});
+  }
+  return candidates;
+}
+
+void SetVaapiPreferredDevice(const std::string& device) {
+  std::lock_guard<std::mutex> lock(g_preferred_mutex);
+  g_preferred_device = device;
 }
 
 bool VaapiLikely(std::string* reason) {
