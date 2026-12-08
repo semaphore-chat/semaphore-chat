@@ -30,6 +30,18 @@ android {
         // (native/scripts/android-device-test.sh).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // The signed feed the Android updater reads (semaphore-update's DEFAULT_FEED_URL). A
+        // release build gets the fixed feed; a debug build gets the same URL but only checks when
+        // UPDATE_CHECKS_IN_DEBUG is on (see native/docs/android-update-test.md). Both can be
+        // overridden with -Psemaphore.updateFeedUrl / -Psemaphore.updatePublicKey.
+        val updateFeedUrl = providers.gradleProperty("semaphore.updateFeedUrl")
+            .getOrElse("https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json")
+        buildConfigField("String", "UPDATE_FEED_URL", "\"$updateFeedUrl\"")
+        val updatePublicKey = providers.gradleProperty("semaphore.updatePublicKey").getOrElse("")
+        buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
+        val updateChecksInDebug = providers.gradleProperty("semaphore.updateChecksInDebug").getOrElse("false")
+        buildConfigField("boolean", "UPDATE_CHECKS_IN_DEBUG", updateChecksInDebug)
+
         // Only the ABIs native/scripts/android.sh built, which it passes as `-Psemaphore.abis`.
         // Its default is arm64-v8a alone: cargo-ndk is asked for that, and the image carries the
         // Rust targets it needs (x86_64-linux-android for the emulator as well).
@@ -53,6 +65,9 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig carries the update feed URL, its optional test key, and whether a debug
+        // build may check (native/docs/android-update-test.md).
+        buildConfig = true
     }
 
     testOptions {

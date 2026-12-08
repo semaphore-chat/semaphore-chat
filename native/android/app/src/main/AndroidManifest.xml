@@ -39,6 +39,10 @@
     <!-- The notification troubleshooter's battery fix: the system's exemption dialog for the
          background connection. The app ships through GitHub releases, with no store listing. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Updates: the app downloads the signed release feed's APK and hands it to Android's
+         PackageInstaller. Android grants "install unknown apps" per app, once, in Settings;
+         until then the app explains and opens that page. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- "Get ntfy" in the push setup guide: an installed F-Droid client, else any app store. -->
     <queries>

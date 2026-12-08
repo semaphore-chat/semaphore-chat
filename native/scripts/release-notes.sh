@@ -34,7 +34,8 @@ $intro
 | Android (arm64) | \`semaphore-chat-native-$version-android-arm64.apk\` (Android 8.0 or later) |
 
 The Windows files are not code-signed yet, so SmartScreen warns before the first start.
-On Android, install the APK directly, or add this repository to
+On Android, install the APK directly: a release build updates itself from the signed feed
+(Android asks once for permission to install apps from this app). Or add this repository to
 [Obtainium](https://github.com/ImranR98/Obtainium) with the release
 title filter \`^Semaphore Chat\` and the APK filter \`android-arm64\\.apk$\` to be offered
 each new version. There is no Play Store or
@@ -43,8 +44,8 @@ F-Droid listing. A debug build of the app must be uninstalled first (it is signe
 EOF
 
 cat <<EOF
-\`native-latest.json\` is the native desktop update manifest and \`native-latest.json.sig\` its
-Ed25519 signature; installed native copies read the same two files from the
+\`native-latest.json\` is the native clients' update manifest and \`native-latest.json.sig\` its
+Ed25519 signature; installed desktop and Android copies read the same two files from the
 [native update feed](https://github.com/$repo/releases/tag/native-preview-feed) and refuse
 an unsigned or wrongly signed feed. \`SHA256SUMS\` lists the SHA-256 of every file in this release.
 EOF

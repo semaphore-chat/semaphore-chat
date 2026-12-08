@@ -11,7 +11,7 @@ import org.junit.Test
 class SettingsModelsTest {
     @Test
     fun sectionsFollowTheWebsOrder() {
-        assertEquals(listOf("Profile", "Notifications", "Voice & video", "Appearance", "Privacy", "Sessions"), SettingsSection.entries.map { it.title })
+        assertEquals(listOf("Profile", "Notifications", "Voice & video", "Appearance", "Privacy", "Sessions", "Updates"), SettingsSection.entries.map { it.title })
     }
 
     @Test

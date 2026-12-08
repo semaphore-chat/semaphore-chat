@@ -392,6 +392,43 @@ adb install -r native/android/out/semaphore-android-debug.apk
 `-r` re-installs over an existing copy, which works because the debug key comes from the volume
 above.
 
+## Updates
+
+Release installs update themselves from the signed release feed, like Signal's website APK: no
+Play Store, no Obtainium needed.
+
+- **Check.** At launch, and then at most every six hours while the process is alive,
+  `UpdateController` asks `semaphore-update` (through `checkForUpdate` in `semaphore-mobile`) for
+  the `apk` artifact on the `native-preview-feed` feed. The feed's Ed25519 signature is verified
+  with the same trusted keys and policy as the desktop updater, before the manifest is parsed.
+  The result is `UpdateState`: Idle, Checking, UpToDate, Available, Downloading, Verifying,
+  Installing, NeedsPermission or Failed. Nothing in the check is fatal; a failure is a state.
+- **Show.** A non-blocking `UpdateBanner` row ("Update available (X.Y.Z)") sits over every screen
+  except Settings → Updates, which has the same controls. Settings → Updates has "Check for
+  updates automatically" (on by default) and "Check now". A debug build checks only when built
+  with `-Psemaphore.updateChecksInDebug=true` (`SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=1` through
+  `android.sh`), so a development install never tries to replace itself. `android.sh` also
+  forwards `SEMAPHORE_UPDATE_FEED_URL` and `SEMAPHORE_UPDATE_PUBLIC_KEY` for a test feed
+  (`native/docs/android-update-test.md`).
+- **Install.** Pressing Update downloads the APK to `cacheDir/updates`, checks the exact size and
+  SHA-256 against the signed manifest (`UpdateFiles`), and hands it to `UpdateInstaller`, which
+  uses `PackageInstaller` with `USER_ACTION_NOT_REQUIRED` on API 31+. The status broadcast is
+  handled: a confirmation intent on API 30 and older, success, or a clear failure — a signature
+  mismatch is named as such. The file is deleted once the session has it.
+- **Permission.** `REQUEST_INSTALL_PACKAGES` is in the manifest; Android still grants "install
+  unknown apps" per app. Without it the app explains, opens
+  `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` for its package, and continues the waiting
+  download when the user returns (`MainActivity.onStart`). This is the one-time step.
+- **Key.** Android only installs an update signed by the same certificate as the installed app.
+  Every release APK is signed with the release keystore (`docs/packaging.md`, "Android release
+  APK"); a debug or throwaway-signed build cannot update a release install. The app says so when
+  Android refuses it.
+
+The JVM tests cover the state machine (`screens/src/test/.../UpdateMachineTest.kt`), the hash and
+size checks, and the install failure words (`app/src/test/.../UpdateFilesRobolectricTest.kt`).
+The end-to-end run on the emulator is not automated yet: `native/docs/android-update-test.md` has
+the manual steps (two test-signed versions and a test-signed feed).
+
 ## CI
 
 `.github/workflows/native-android.yml` runs the same script on pull requests that touch

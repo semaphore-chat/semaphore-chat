@@ -60,15 +60,18 @@ grep -qE "^[0-9a-f]{64}  semaphore-chat-native-$VERSION-android-arm64\.apk\$" "$
   || fail "SHA256SUMS doesn't list the APK"
 [ -s "$release/semaphore-chat-native-$VERSION-android-arm64.apk" ] || fail "the APK isn't among the assets"
 ok "latest.json and SHA256SUMS for 6 artifacts, the APK among them"
-python3 - "$release/latest.json" <<'EOF' || fail "latest.json should list the 5 desktop files and not the APK"
+python3 - "$release/latest.json" <<'EOF' || fail "latest.json should list all six files, with the APK for arm64"
 import json, sys
 artifacts = json.load(open(sys.argv[1]))["artifacts"]
-assert len(artifacts) == 5, artifacts
-assert not any(a["url"].endswith(".apk") or a["kind"].startswith("android") for a in artifacts)
+assert len(artifacts) == 6, artifacts
+apk = [a for a in artifacts if a["kind"] == "apk"]
+assert len(apk) == 1 and apk[0]["arch"] == "arm64", artifacts
+assert apk[0]["url"].endswith(".apk"), apk[0]
+assert all(a["arch"] == "x86_64" for a in artifacts if a["kind"] != "apk"), artifacts
 EOF
-ok "the APK is left out of latest.json (the desktop updater's manifest)"
+ok "latest.json lists the 5 desktop files and the APK (kind apk, arch arm64)"
 
-assembled=("$release"/*.AppImage "$release"/*.deb "$release"/*.rpm "$release"/*.zip "$release"/*.exe)
+assembled=("$release"/*.AppImage "$release"/*.deb "$release"/*.rpm "$release"/*.zip "$release"/*.exe "$release"/*.apk)
 python3 "$SCRIPTS/check-manifest.py" --base-url "$BASE" \
   --notes-url "https://github.com/$REPO/releases/tag/$TAG" "$release/latest.json" "${assembled[@]}"
 ok "check-manifest.py accepts the assembled manifest against the files"

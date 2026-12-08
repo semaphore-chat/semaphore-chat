@@ -28,6 +28,8 @@
 
 uniffi::setup_scaffolding!("semaphore_mobile");
 
+mod update;
+
 /// Linked into this library so its exports (the whole core surface) are in the same `.so`.
 pub use semaphore_ffi;
 
