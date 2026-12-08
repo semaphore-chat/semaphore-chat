@@ -5456,11 +5456,31 @@
         "parameters": [
           {
             "name": "durationMinutes",
-            "required": true,
+            "required": false,
             "in": "query",
-            "description": "Duration preset in minutes\nUser selects from: 1, 2, 5, or 10 minutes",
+            "description": "Duration preset in minutes (optional if using custom range)\nUser selects from: 1, 2, 5, or 10 minutes",
             "schema": {
               "$ref": "#/components/schemas/ReplayDurationMinutes"
+            }
+          },
+          {
+            "name": "startSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip start time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "endSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip end time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
