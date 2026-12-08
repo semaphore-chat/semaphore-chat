@@ -819,7 +819,10 @@ async fn a_trim_counts_from_the_buffers_start_and_download_only_keeps_nothing() 
         [201, 201]
     );
 
-    let download = core.download_replay(ReplayMinutes::Two).await.unwrap();
+    let download = core
+        .download_replay(ReplayMinutes::Two, None)
+        .await
+        .unwrap();
     assert_eq!(&download.bytes[4..8], b"ftyp");
     assert_eq!(statuses(&server, "LivekitController_streamReplay"), [200]);
     // The two captures only: the download is kept nowhere.

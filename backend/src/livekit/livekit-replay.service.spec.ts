@@ -6,6 +6,7 @@ import { CLIP_MESSAGE_CREATE } from '@/common/events/clip-message.events';
 import {
   BadRequestException,
   ForbiddenException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -195,6 +196,76 @@ describe('LivekitReplayService', () => {
         await jest.advanceTimersByTimeAsync(15_000);
 
         expect(databaseService.egressSession.findUnique).not.toHaveBeenCalled();
+      });
+
+      it('a missing session directory is quiet, and the check retries until a chunk lands', async () => {
+        const warn = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+        databaseService.egressSession.findUnique.mockResolvedValue({
+          status: 'active',
+          segmentPath: 'session-1',
+        });
+        storageService.directoryExists.mockResolvedValue(false);
+
+        await service.startReplayBuffer(startParams);
+        warn.mockClear(); // the start's own warning about the default preset
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(storageService.directoryExists).toHaveBeenCalledWith(
+          '/app/storage/replay-segments/session-1',
+        );
+        expect(warn).not.toHaveBeenCalled();
+        expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+
+        // Still warming up 10 s later.
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(storageService.directoryExists).toHaveBeenCalledTimes(2);
+        expect(warn).not.toHaveBeenCalled();
+
+        // The recorder's first chunk created the directory: tell the user.
+        storageService.directoryExists.mockResolvedValue(true);
+        storageService.listFiles.mockResolvedValue(['chunk-0.webm']);
+        await jest.advanceTimersByTimeAsync(10_000);
+
+        expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+          'user:user-123',
+          ServerEvents.EGRESS_SEGMENTS_READY,
+          { sessionId: 'session-1', channelId: 'channel-456' },
+        );
+
+        // Found: the chain stops.
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+      });
+
+      it('stops retrying once the buffer is stopped', async () => {
+        databaseService.egressSession.findFirst.mockResolvedValue({
+          id: 'session-1',
+          userId: 'user-123',
+          channelId: 'channel-456',
+          egressId: 'egress-123',
+          status: 'active',
+          recording: 'composite',
+          segmentPath: 'session-1',
+        });
+        databaseService.egressSession.update.mockResolvedValue({});
+        mockEgressClient.stopEgress.mockResolvedValue({});
+        storageService.deleteSegmentDirectory.mockResolvedValue(undefined);
+
+        await service.startReplayBuffer(startParams);
+        await service.stopReplayBuffer('user-123');
+        databaseService.egressSession.findUnique.mockClear();
+
+        await jest.advanceTimersByTimeAsync(30_000);
+
+        expect(databaseService.egressSession.findUnique).not.toHaveBeenCalled();
+        expect(websocketService.sendToRoom).not.toHaveBeenCalledWith(
+          'user:user-123',
+          ServerEvents.EGRESS_SEGMENTS_READY,
+          expect.anything(),
+        );
       });
     });
 
@@ -1878,10 +1949,36 @@ describe('LivekitReplayService', () => {
     it('should stream from an active session', async () => {
       databaseService.egressSession.findFirst.mockResolvedValue(activeSession);
 
-      const result = await service.streamReplay(userId, 1);
+      const result = await service.streamReplay(userId, { durationMinutes: 1 });
 
       expect(result).toContain('replay-stream-user-123');
       expect(ffmpegService.concatenateSegments).toHaveBeenCalled();
+    });
+
+    it('cuts a custom range for the download, as a capture would', async () => {
+      databaseService.egressSession.findFirst.mockResolvedValue(activeSession);
+      replaySegmentsService.listCompleteSegments.mockResolvedValue(
+        Array.from({ length: 12 }, (_, sequence) => ({
+          filename: `segment_${sequence}.ts`,
+          sequence,
+          path: `/app/storage/replay-segments/session-1/segment_${sequence}.ts`,
+        })),
+      );
+
+      await service.streamReplay(userId, {
+        startSeconds: 15,
+        endSeconds: 25,
+      });
+
+      // Segments 1-2 cover [10, 30); the trim skips 5 s and keeps 10.
+      expect(ffmpegService.concatenateSegments).toHaveBeenCalledWith(
+        [
+          '/app/storage/replay-segments/session-1/segment_1.ts',
+          '/app/storage/replay-segments/session-1/segment_2.ts',
+        ],
+        expect.stringContaining('replay-stream-user-123'),
+        { startOffset: 5, duration: 10 },
+      );
     });
 
     it('should delete the temp file and rethrow when FFmpeg fails', async () => {
@@ -1891,9 +1988,9 @@ describe('LivekitReplayService', () => {
         new Error('ffmpeg exited 1'),
       );
 
-      await expect(service.streamReplay(userId, 1)).rejects.toThrow(
-        'ffmpeg exited 1',
-      );
+      await expect(
+        service.streamReplay(userId, { durationMinutes: 1 }),
+      ).rejects.toThrow('ffmpeg exited 1');
 
       expect(storageService.deleteFile).toHaveBeenCalledWith(
         expect.stringContaining('replay-stream-user-123'),
@@ -1909,7 +2006,7 @@ describe('LivekitReplayService', () => {
       ]);
       databaseService.egressSession.updateMany.mockResolvedValue({ count: 1 });
 
-      const result = await service.streamReplay(userId, 1);
+      const result = await service.streamReplay(userId, { durationMinutes: 1 });
 
       expect(result).toContain('replay-stream-user-123');
       expect(databaseService.egressSession.updateMany).toHaveBeenCalledWith({
@@ -1928,7 +2025,9 @@ describe('LivekitReplayService', () => {
         });
       mockEgressClient.listEgress.mockResolvedValue([]);
 
-      await expect(service.streamReplay(userId, 1)).rejects.toThrow(
+      await expect(
+        service.streamReplay(userId, { durationMinutes: 1 }),
+      ).rejects.toThrow(
         'Your replay recording has ended — start screen sharing again to capture.',
       );
 

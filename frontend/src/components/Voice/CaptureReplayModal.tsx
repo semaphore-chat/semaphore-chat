@@ -224,7 +224,12 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
       if (destination === 'download') {
         setIsDownloading(true);
         try {
-          await downloadReplay(`/livekit/replay/stream?durationMinutes=${selectedDuration}`, signal);
+          // A trim downloads the same range it would cut into a clip; the
+          // server ignores the preset when a range is sent.
+          const query = useCustomTrim
+            ? `startSeconds=${customRange.start}&endSeconds=${customRange.end}`
+            : `durationMinutes=${selectedDuration}`;
+          await downloadReplay(`/livekit/replay/stream?${query}`, signal);
           if (signal.aborted) return;
           showNotification('Replay clip downloaded successfully!', 'success');
           onClose();

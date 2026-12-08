@@ -15,9 +15,10 @@ use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CaptureRequest, ClipDestination, ReplayMinutes, ReplaySessionView, ReplayState,
+    CaptureRequest, ClipDestination, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
 };
 use semaphore_design::LoungeIcon;
+use std::time::{Duration, Instant};
 
 /// After a capture found its snapshot expired or of an earlier share, and a fresh one was asked.
 pub const SNAPSHOT_RENEWED: &str =
@@ -45,6 +46,10 @@ pub struct CaptureReplayDialog {
     screen_note: Option<String>,
     /// A replay request got a busy (503) answer: the server's words while core waits to retry.
     busy_note: Option<String>,
+    /// The buffered seconds the session view last gave and when: the status line counts from them.
+    buffered: Option<(u32, Instant)>,
+    /// Ticks the status line once a second while recording.
+    ticker: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -92,6 +97,8 @@ impl CaptureReplayDialog {
             notice: None,
             screen_note: None,
             busy_note: None,
+            buffered: None,
+            ticker: None,
             _subscriptions: subscriptions,
         }
     }
@@ -107,12 +114,27 @@ impl CaptureReplayDialog {
             ReplayState::Recording { session_id } => Some(session_id.clone()),
             _ => None,
         };
+        let now = cx.background_executor().now();
         self.state = state;
         self.session = session.clone();
+        self.buffered = match &self.state {
+            ReplayState::Recording { .. }
+                if self.session.state == LoadState::Ready && self.session.total_seconds > 0 =>
+            {
+                match self.buffered {
+                    Some((seconds, at)) if seconds == self.session.total_seconds => {
+                        Some((seconds, at))
+                    }
+                    _ => Some((self.session.total_seconds, now)),
+                }
+            }
+            _ => None,
+        };
         self.trim.update(cx, |trim, cx| {
             trim.set_session(session, cx);
             trim.set_session_id(session_id, cx);
         });
+        self.tick(cx);
         cx.notify();
     }
 
@@ -198,8 +220,38 @@ impl CaptureReplayDialog {
         &self.trim
     }
 
-    pub fn status(&self) -> BufferStatus {
-        model::buffer_status(&self.state, &self.session)
+    pub fn status(&self, cx: &App) -> BufferStatus {
+        let elapsed = self.buffered.map_or(Duration::ZERO, |(_, at)| {
+            cx.background_executor().now().saturating_duration_since(at)
+        });
+        model::buffer_status(&self.state, &self.session, elapsed)
+    }
+
+    /// Whether the status line counts up: recording, with a known buffer length above zero.
+    fn counting(&self) -> bool {
+        matches!(self.state, ReplayState::Recording { .. })
+            && self.session.state == LoadState::Ready
+            && self.session.total_seconds > 0
+    }
+
+    /// Re-renders once a second while the line counts: a new server value resets the base.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() || !self.counting() {
+            return;
+        }
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let going = this.update(cx, |dialog, cx| {
+                    cx.notify();
+                    dialog.counting()
+                });
+                if !matches!(going, Ok(true)) {
+                    this.update(cx, |dialog, _| dialog.ticker = None).ok();
+                    break;
+                }
+            }
+        }));
     }
 
     pub fn set_minutes(&mut self, minutes: ReplayMinutes, cx: &mut Context<Self>) {
@@ -249,15 +301,25 @@ impl CaptureReplayDialog {
 
     /// Capture: what the choices ask for, or why not.
     pub fn capture(&mut self, cx: &mut Context<Self>) {
-        if self.waiting() || !self.status().can_capture() {
+        if self.waiting() || !self.status(cx).can_capture() {
             return;
         }
         self.notice = None;
         let destination = match self.target {
             CaptureTarget::Download => {
-                // The stream endpoint takes a preset only (`/livekit/replay/stream`), as on the web.
+                let trim = if self.trim_on {
+                    // The stream endpoint cuts the same range a capture would.
+                    let trim = self.trim.read(cx).range().map(|range| range.trim());
+                    if trim.is_none() {
+                        return self.refuse("There's nothing to trim yet", cx);
+                    }
+                    trim
+                } else {
+                    None
+                };
                 cx.emit(CaptureEvent::DownloadOnly {
                     minutes: self.minutes,
+                    trim,
                 });
                 return;
             }
@@ -391,7 +453,7 @@ impl CaptureReplayDialog {
     }
 
     fn status_line(&self, cx: &App) -> Option<AnyElement> {
-        let status = self.status();
+        let status = self.status(cx);
         // With the trim open, the timeline says it's warming up or not recording itself.
         if self.trim_on && matches!(status, BufferStatus::WarmingUp | BufferStatus::NotRecording) {
             return None;
@@ -447,7 +509,7 @@ impl Render for CaptureReplayDialog {
         };
         let body_max = (f32::from(viewport.height) - 200.).max(240.);
         let sem = cx.sem().clone();
-        let can_capture = self.status().can_capture();
+        let can_capture = self.status(cx).can_capture();
         let view = cx.weak_entity();
         let close = {
             let view = view.clone();
@@ -517,17 +579,6 @@ impl Render for CaptureReplayDialog {
                     .text_color(sem.role.text_secondary),
                 )
         });
-        let download_note = (self.trim_on && self.target == CaptureTarget::Download).then(|| {
-            text(
-                Variant::Caption,
-                format!(
-                    "A download takes the whole {} preset, not the trim.",
-                    model::preset_label(self.minutes)
-                ),
-            )
-            .text_color(sem.role.warning)
-            .ml(px(42.))
-        });
         let body = div()
             .id("capture-body")
             .test_support()
@@ -590,7 +641,6 @@ impl Render for CaptureReplayDialog {
                 "Download to your device without saving to server",
                 cx,
             ))
-            .children(download_note)
             .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
             .children(note)
             .children(self.notice.clone().map(|message| {

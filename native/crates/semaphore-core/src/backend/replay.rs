@@ -36,12 +36,14 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<Vec<u8>> {
         Err(unsupported("the replay preview"))
     }
-    /// The last `duration_minutes` of the buffer (`GET replay/stream`), kept nowhere on the
-    /// server: the web's "Download only". MP4 for an H.264 share, WebM for a VP8 one, as the
-    /// response's `Content-Type` says.
+    /// The last `duration_minutes` of the buffer or a `start_seconds`/`end_seconds` range
+    /// (`GET replay/stream`), kept nowhere on the server: the web's "Download only". MP4 for an
+    /// H.264 share, WebM for a VP8 one, as the response's `Content-Type` says.
     async fn livekit_controller_stream_replay(
         &self,
-        _duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
+        _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        _end_seconds: Option<std::num::NonZeroU64>,
+        _start_seconds: Option<u64>,
     ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
     }

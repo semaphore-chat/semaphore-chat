@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { renderWithProviders } from '../test-utils';
@@ -90,6 +90,27 @@ describe('TrimPreview', () => {
 
     expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
     expect(hls.instances).toHaveLength(0);
+  });
+
+  it('reads the buffer again while it is warming up, and stops once it has a duration', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // The one-shot egressSegmentsReady never comes: the poll must find the growth.
+      mockSessionInfo(0, 120);
+      renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+
+      expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+      expect(hls.instances).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(await screen.findByLabelText('Replay buffer preview')).toBeInTheDocument();
+      await waitFor(() => expect(hls.instances).toHaveLength(1));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('"Refresh segments" grows the buffer and reloads the player once', async () => {

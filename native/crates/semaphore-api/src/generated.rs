@@ -4734,12 +4734,18 @@ impl Client {
     Sends a `GET` request to `/api/livekit/replay/stream`
 
     Arguments:
-    - `duration_minutes`: Duration preset in minutes
+    - `duration_minutes`: Duration preset in minutes (optional if using custom range)
     User selects from: 1, 2, 5, or 10 minutes
+    - `end_seconds`: Custom clip end time in seconds from buffer start
+    Required if using custom range (no durationMinutes)
+    - `start_seconds`: Custom clip start time in seconds from buffer start
+    Required if using custom range (no durationMinutes)
     */
     pub async fn livekit_controller_stream_replay<'a>(
         &'a self,
-        duration_minutes: &'a semaphore_wire::enums::ReplayDurationMinutes,
+        duration_minutes: Option<&'a semaphore_wire::enums::ReplayDurationMinutes>,
+        end_seconds: Option<::std::num::NonZeroU64>,
+        start_seconds: Option<u64>,
     ) -> Result<ResponseValue<ByteStream>, Error<()>> {
         let url = format!("{}/api/livekit/replay/stream", self.baseurl,);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
@@ -4754,6 +4760,14 @@ impl Client {
             .query(&progenitor_client::QueryParam::new(
                 "durationMinutes",
                 &duration_minutes,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "endSeconds",
+                &end_seconds,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "startSeconds",
+                &start_seconds,
             ))
             .headers(header_map)
             .build()?;
@@ -4869,8 +4883,8 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Passthrough recording: snapshot the replay buffer into one WebM for the
-    trim preview (stream copy, no encode). See session-info's `recording`.
+    /**Passthrough recording: snapshot the replay buffer into one WebM (VP8)
+    or MP4 (H.264) for the trim preview (stream copy, no encode). See session-info's `recording`.
     Each copies the whole buffer: 10 a minute, one at a time per user (429)
 
     Sends a `POST` request to `/api/livekit/replay/preview/snapshot`
@@ -4907,7 +4921,8 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**A preview snapshot's WebM (VP8/Opus), with range requests
+    /**A preview snapshot, with range requests: WebM (VP8/Opus) for a VP8
+    recording, MP4 (H.264/AAC) for an H.264 one
 
     Sends a `GET` request to `/api/livekit/replay/preview/snapshot/{snapshotId}`
 

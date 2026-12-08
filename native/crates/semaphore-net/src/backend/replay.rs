@@ -59,7 +59,9 @@ impl ReplayBackend for HttpBackend {
 
     async fn livekit_controller_stream_replay(
         &self,
-        duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
+        duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        end_seconds: Option<std::num::NonZeroU64>,
+        start_seconds: Option<u64>,
     ) -> BackendResult<ReplayDownload> {
         // The headers name the container (MP4 for an H.264 share, WebM for VP8), so they are read
         // before the body is consumed.
@@ -68,7 +70,11 @@ impl ReplayBackend for HttpBackend {
                 let duration_minutes = duration_minutes.clone();
                 async move {
                     client
-                        .livekit_controller_stream_replay(&duration_minutes)
+                        .livekit_controller_stream_replay(
+                            duration_minutes.as_ref(),
+                            end_seconds,
+                            start_seconds,
+                        )
                         .await
                 }
             })

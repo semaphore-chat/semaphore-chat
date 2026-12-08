@@ -123,6 +123,8 @@ pub struct W4State {
     pub(crate) replay_audio_waived: Option<String>,
     /// The share's video track whose start the server refused (400), and when it's asked again.
     pub(crate) replay_retry: Option<(String, u64)>,
+    /// When `session-info` is read again while the buffer still reports no seconds.
+    pub(crate) replay_session_poll_at: Option<u64>,
     /// How many times this share's start has been asked again (`REPLAY_RETRY_DELAYS_MS`).
     pub(crate) replay_retries: usize,
     pub(crate) clips_busy: Vec<String>,
