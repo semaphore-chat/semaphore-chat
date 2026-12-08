@@ -233,12 +233,19 @@ fn forced_hardware_failure_still_encodes_h264_with_the_software_mft() {
     );
 
     let lines = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("SEMAPHORE_MF_FORCE_HW_FAIL")),
-        "the forced failure is not in the diagnostics: {lines:#?}"
-    );
+    // A runner with no hardware MFT (the CI ones) has nothing to force-fail: it goes
+    // straight to the software MFT, so the forced failure is only logged with hardware.
+    let has_hardware = lines.iter().any(|line| {
+        line.starts_with("encoder backend Media Foundation:") && line.contains(" on adapter ")
+    });
+    if has_hardware {
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("SEMAPHORE_MF_FORCE_HW_FAIL")),
+            "the forced failure is not in the diagnostics: {lines:#?}"
+        );
+    }
     assert!(
         lines
             .iter()
