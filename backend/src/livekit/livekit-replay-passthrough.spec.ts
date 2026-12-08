@@ -351,9 +351,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     passthrough.copyClipNow.mockRejectedValue(
       new Error('ffmpeg exited with 1'),
     );
-    await expect(service.streamReplay('user-1', 1)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.streamReplay('user-1', { durationMinutes: 1 }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('serves an H.264 preview as MP4 and a VP8 one as WebM', async () => {
@@ -428,9 +428,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
         endSeconds: 60,
       });
       passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
-      await expect(service.streamReplay('user-1', 1)).resolves.toBe(
-        '/work/clips/x.mp4',
-      );
+      await expect(
+        service.streamReplay('user-1', { durationMinutes: 1 }),
+      ).resolves.toBe('/work/clips/x.mp4');
       expect(passthrough.assertCanClip).not.toHaveBeenCalled();
     });
   });

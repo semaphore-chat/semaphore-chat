@@ -434,6 +434,11 @@ export class ReplayRecorderEventsService
       });
     }
     await this.redis.del(failuresKey(sessionId));
+    // The first chunk is the moment the buffer has something to capture: tell
+    // its user now rather than wait for a timer that may have already passed.
+    // Every chunk keeps the trim timeline current, and the event is a cheap
+    // invalidate.
+    this.livekitReplayService.notifySegmentsReady(sessionId, userId, channelId);
   }
 
   private async handleFailed(sessionId: string, event: RecorderEvent) {

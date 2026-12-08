@@ -2206,7 +2206,11 @@ async fn downloading_a_replay_hands_back_its_bytes_and_type() {
     rig.backend
         .w4
         .answer("stream", json!([0, 0, 0, 24, 102, 116, 121, 112]));
-    let download = rig.core.download_replay(ReplayMinutes::Two).await.unwrap();
+    let download = rig
+        .core
+        .download_replay(ReplayMinutes::Two, None)
+        .await
+        .unwrap();
     assert_eq!(&download.bytes[4..8], b"ftyp");
     assert_eq!(download.content_type, None, "a bare answer says no type");
     assert_eq!(rig.backend.w4.calls(), vec!["stream 2"]);
@@ -2215,14 +2219,23 @@ async fn downloading_a_replay_hands_back_its_bytes_and_type() {
         "stream",
         json!({ "bytes": [1, 2, 3, 4], "contentType": "video/webm" }),
     );
-    let download = rig.core.download_replay(ReplayMinutes::One).await.unwrap();
+    let download = rig
+        .core
+        .download_replay(ReplayMinutes::One, None)
+        .await
+        .unwrap();
     assert_eq!(download.bytes, vec![1, 2, 3, 4]);
     assert_eq!(download.content_type.as_deref(), Some("video/webm"));
 
     rig.backend
         .w4
         .fail_next("stream", refusal(400, "BAD_REQUEST"));
-    assert!(rig.core.download_replay(ReplayMinutes::One).await.is_err());
+    assert!(
+        rig.core
+            .download_replay(ReplayMinutes::One, None)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -2266,7 +2279,11 @@ async fn a_busy_download_is_retried_once_after_retry_after() {
     busy.retry_after_ms = Some(2_500);
     rig.backend.w4.fail_next("stream", busy);
     let started = tokio::time::Instant::now();
-    let download = rig.core.download_replay(ReplayMinutes::One).await.unwrap();
+    let download = rig
+        .core
+        .download_replay(ReplayMinutes::One, None)
+        .await
+        .unwrap();
     assert_eq!(download.bytes, vec![1, 2, 3, 4]);
     assert!(
         started.elapsed() >= std::time::Duration::from_millis(2_500),

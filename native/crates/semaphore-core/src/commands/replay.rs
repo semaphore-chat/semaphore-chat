@@ -584,6 +584,11 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("downloading a replay"))?;
+        // With a trim the server takes the range and ignores the preset, as a capture does.
+        let duration_minutes = trim.is_none().then(|| wire_minutes(minutes));
+        let end_seconds =
+            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds)));
+        let start_seconds = trim.map(|trim| u64::from(trim.start_seconds));
         self.replay_request(wait, || {
             services.backend.livekit_controller_stream_replay(
                 duration_minutes.clone(),

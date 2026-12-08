@@ -1988,9 +1988,9 @@ describe('LivekitReplayService', () => {
         new Error('ffmpeg exited 1'),
       );
 
-      await expect(service.streamReplay(userId, 1)).rejects.toThrow(
-        'ffmpeg exited 1',
-      );
+      await expect(
+        service.streamReplay(userId, { durationMinutes: 1 }),
+      ).rejects.toThrow('ffmpeg exited 1');
 
       expect(storageService.deleteFile).toHaveBeenCalledWith(
         expect.stringContaining('replay-stream-user-123'),
@@ -2025,7 +2025,9 @@ describe('LivekitReplayService', () => {
         });
       mockEgressClient.listEgress.mockResolvedValue([]);
 
-      await expect(service.streamReplay(userId, 1)).rejects.toThrow(
+      await expect(
+        service.streamReplay(userId, { durationMinutes: 1 }),
+      ).rejects.toThrow(
         'Your replay recording has ended — start screen sharing again to capture.',
       );
 
