@@ -141,6 +141,9 @@ if [ "${1:-}" != --inner ] && [ "${1:-}" != --sign ]; then
     -e "CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}" \
     -e "CI=${CI:-false}" \
     -e "ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a}" \
+    -e "SEMAPHORE_UPDATE_FEED_URL=${SEMAPHORE_UPDATE_FEED_URL:-}" \
+    -e "SEMAPHORE_UPDATE_PUBLIC_KEY=${SEMAPHORE_UPDATE_PUBLIC_KEY:-}" \
+    -e "SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=${SEMAPHORE_UPDATE_CHECKS_IN_DEBUG:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "${build_args[@]}"
   }
@@ -170,6 +173,21 @@ fi
 
 ANDROID_DIR="$NATIVE_DIR/android"
 APP="$ANDROID_DIR/app"
+
+# A test feed for the Android updater (native/docs/android-update-test.md): the URL, the test key
+# (base64 of the raw 32 bytes) and whether a debug build may check. Empty means the release feed.
+update_gradle_args=()
+[ -n "${SEMAPHORE_UPDATE_FEED_URL:-}" ] && update_gradle_args+=("-Psemaphore.updateFeedUrl=$SEMAPHORE_UPDATE_FEED_URL")
+[ -n "${SEMAPHORE_UPDATE_PUBLIC_KEY:-}" ] && update_gradle_args+=("-Psemaphore.updatePublicKey=$SEMAPHORE_UPDATE_PUBLIC_KEY")
+[ "${SEMAPHORE_UPDATE_CHECKS_IN_DEBUG:-}" = 1 ] && update_gradle_args+=("-Psemaphore.updateChecksInDebug=true")
+
+# A debug build with a version of its own, for the two-version update test
+# (native/docs/android-update-test.md). The release path always names the release's version.
+debug_version_args=()
+if [ -z "${release_version:-}" ] && [ -n "${SEMAPHORE_ANDROID_VERSION_NAME:-}" ]; then
+  debug_version_args+=("-Psemaphore.versionName=$SEMAPHORE_ANDROID_VERSION_NAME" \
+    "-Psemaphore.versionCode=$("$NATIVE_DIR/scripts/android-version-code.sh" "$SEMAPHORE_ANDROID_VERSION_NAME")")
+fi
 
 # ----- the signing step (its own container, --network none) -------------------
 if [ "${1:-}" = --sign ]; then
@@ -425,7 +443,8 @@ release_build() {
   ./gradlew --no-daemon --console=plain assembleRelease \
     -Psemaphore.abis="$ANDROID_ABIS" \
     -Psemaphore.versionName="$release_version" \
-    -Psemaphore.versionCode="$version_code"
+    -Psemaphore.versionCode="$version_code" \
+    "${update_gradle_args[@]}"
 
   apk_out="$APP/build/outputs/apk/release/app-release-unsigned.apk"
   [ -f "$apk_out" ] || { echo "android.sh: no $apk_out" >&2; exit 1; }
@@ -479,7 +498,8 @@ echo "=== gradle assembleDebug testDebugUnitTest"
   -Psemaphore.hostLibDir="$HOST_LIB_DIR" \
   -Psemaphore.fakeServer="$fake_url" \
   -Psemaphore.channelId="$(entity cc-general)" \
-  -Psemaphore.authorId="$(entity u-priya)"
+  -Psemaphore.authorId="$(entity u-priya)" \
+  "${update_gradle_args[@]}" "${debug_version_args[@]}"
 
 # The app's JVM tests (the bindings, the palette through the FFI, the app flow on the fake server),
 # the kit's and the screens' (their unit tests and every screenshot story, under Robolectric).

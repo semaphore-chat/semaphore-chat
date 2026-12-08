@@ -23,13 +23,14 @@
 //! A missing, malformed or wrong signature fails the check without retry ([`SignatureError`]),
 //! and nothing is downloaded.
 //!
-//! **The primitive is handed in** ([`Ed25519Verify`]): the app passes
-//! `semaphore_net::ed25519::verify` (ring). ring compiles C, and this crate's Windows check in the
-//! build image has no MSVC headers, so the one crate that already builds ring does the maths.
+//! **The primitive is handed in** ([`Ed25519Verify`]): the desktop app and the Android bridge pass
+//! `semaphore_net::ed25519::verify` (ring). ring compiles C, and this crate must build without a C
+//! toolchain (the desktop crate's Windows check in the build image has no MSVC headers), so the
+//! crate that already builds ring does the maths.
 //!
-//! [`ReleaseManifest::parse`]: crate::update::manifest::ReleaseManifest::parse
+//! [`ReleaseManifest::parse`]: crate::manifest::ReleaseManifest::parse
 
-use crate::update::manifest::is_loopback;
+use crate::manifest::is_loopback;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::fmt;
@@ -276,11 +277,11 @@ pub fn verify_signature(
     }
 }
 
-/// A stand-in for Ed25519 in tests that can't link ring (this crate's Windows check): the
+/// A stand-in for Ed25519 in tests that can't link ring (the desktop updater's Windows check): the
 /// "signature" is two SHA-256 digests over the key and the message, so it is deterministic,
 /// bound to both, and wrong for any other key or byte.
-#[cfg(test)]
-pub(crate) mod fake {
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake {
     use sha2::{Digest as _, Sha256};
 
     pub fn sign(key: &[u8; 32], message: &[u8]) -> [u8; 64] {

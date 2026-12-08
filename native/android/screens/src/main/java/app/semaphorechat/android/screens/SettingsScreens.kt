@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,6 +82,8 @@ object SettingsTags {
     const val SIGN_OUT_ROW = "settings-sign-out"
     const val SAVE = "settings-save"
     const val RESET = "settings-reset"
+    const val UPDATE_AUTOMATIC = "settings-update-automatic"
+    const val UPDATE_CHECK_NOW = "settings-update-check-now"
 }
 
 /**
@@ -195,6 +198,77 @@ fun SettingsListScreen(
     }
 }
 
+// ----- updates ---------------------------------------------------------------------------------
+
+/**
+ * Settings > Updates: the automatic switch (on by default), "Check now", and what the last
+ * answer was. A failure is a warning with Try again, never a blocking dialog. The Android
+ * "install unknown apps" grant is asked for only when an update is ready.
+ */
+@Composable
+fun UpdatesScreen(model: UpdateSettingsModel, actions: UpdateSettingsActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Updates.title, onBack) {
+        SettingsGroup(UpdateText.TITLE) {
+            Switch(
+                checked = model.automatic,
+                onCheckedChange = actions.onAutomatic,
+                label = UpdateText.AUTOMATIC,
+                description = UpdateText.AUTOMATIC_DESCRIPTION,
+                modifier = Modifier.testTag(SettingsTags.UPDATE_AUTOMATIC),
+            )
+            ListRow(
+                UpdateText.CHECK_NOW,
+                leading = { Icon(Icons.RefreshCw, size = IconSize.Md) },
+                onClick = actions.onCheckNow,
+                modifier = Modifier.testTag(SettingsTags.UPDATE_CHECK_NOW),
+            )
+        }
+        when (val state = model.state) {
+            UpdateState.Idle -> Text(UpdateText.NOT_CHECKED, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            UpdateState.Checking -> Text(UpdateText.CHECKING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            UpdateState.UpToDate -> Text(UpdateText.UP_TO_DATE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.Available -> {
+                Text(UpdateText.available(state.update.version), variant = TextVariant.BodyStrong)
+                Button(
+                    UpdateText.UPDATE,
+                    onClick = { actions.onInstall(state.update) },
+                    variant = ButtonVariant.Primary,
+                    fullWidth = true,
+                )
+            }
+            is UpdateState.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Text(UpdateText.downloading(state.received, state.total), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                UpdateProgressBar(if (state.total > 0) state.received.toFloat() / state.total else 0f)
+            }
+            is UpdateState.Verifying -> Text(UpdateText.VERIFYING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.Installing -> Text(UpdateText.INSTALLING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.NeedsPermission -> Alert(
+                AlertSeverity.Warning,
+                UpdateText.INSTALL_PERMISSION,
+                action = AlertAction(UpdateText.OPEN_SETTINGS, actions.onOpenSettings),
+            )
+            is UpdateState.Failed -> Alert(
+                AlertSeverity.Danger,
+                state.message,
+                title = UpdateText.FAILED,
+                action = AlertAction(UpdateText.RETRY, actions.onRetry),
+            )
+        }
+    }
+}
+
+/** A thin determinate bar for the update download (the same look as an attachment upload's). */
+@Composable
+internal fun UpdateProgressBar(fraction: Float) {
+    val palette = Kit.palette
+    Box(
+        Modifier.fillMaxWidth().height(Tokens.Space.Xs).clip(CircleShape).background(palette.hairline)
+            .clearAndSetSemantics {},
+    ) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(palette.accent))
+    }
+}
+
 private fun SettingsSection.icon() = when (this) {
     SettingsSection.Profile -> Icons.User
     SettingsSection.Notifications -> Icons.Bell
@@ -202,6 +276,7 @@ private fun SettingsSection.icon() = when (this) {
     SettingsSection.Appearance -> Icons.Eye
     SettingsSection.Privacy -> Icons.Lock
     SettingsSection.Sessions -> Icons.Shield
+    SettingsSection.Updates -> Icons.RefreshCw
 }
 
 /** The confirm Sign out… opens (the web's `signOutConfirm`). */

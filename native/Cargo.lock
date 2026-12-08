@@ -8307,6 +8307,7 @@ dependencies = [
  "semaphore-player",
  "semaphore-sysaudio",
  "semaphore-ui",
+ "semaphore-update",
  "semver",
  "serde",
  "serde_json",
@@ -8413,6 +8414,7 @@ dependencies = [
  "semaphore-ffi",
  "semaphore-mobile",
  "semaphore-net",
+ "semaphore-update",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -8451,7 +8453,6 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "async-trait",
- "base64 0.22.1",
  "directories",
  "futures-util",
  "keyring",
@@ -8463,6 +8464,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "semaphore-core",
+ "semaphore-update",
  "semver",
  "serde",
  "serde_json",
@@ -8518,6 +8520,17 @@ dependencies = [
  "sha2 0.10.9",
  "spellbook",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "semaphore-update"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "semver",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
 ]
 
 [[package]]

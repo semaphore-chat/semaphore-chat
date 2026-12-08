@@ -35,6 +35,8 @@ import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.screens.ComposerCaps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.setContent
@@ -93,7 +95,11 @@ import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInScreen
+import app.semaphorechat.android.screens.UpdateBanner
+import app.semaphorechat.android.screens.UpdateInfo
+import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.VoiceCallScreen
@@ -141,6 +147,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SemaphoreHost.foregrounded()
+        // Back from Android's "install unknown apps" page: carry on with the update that waited.
+        runCatching { UpdateHost.get(this).onPermissionResult(this) }
         // Several distributors installed and none chosen: the OS picker (or the current default)
         // chooses one. One distributor is saved by PushRegistrar itself, and none means the socket.
         if (runCatching { UnifiedPush.getDistributors(this) }.getOrDefault(emptyList()).size > 1) {
@@ -240,6 +248,22 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val callRoom by voice.room.collectOnMain()
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
+    // The update check and install, process-wide: a rotation during a download keeps it.
+    val updates = remember(context) { UpdateHost.get(context) }
+    val updateState by updates.state.collectOnMain()
+    val activity = context.findActivity()
+    // At launch, then while the process is alive: the controller itself refuses more than one
+    // check in six hours. A debug build opts in at build time (see UpdateController).
+    LaunchedEffect(updates) {
+        while (isActive) {
+            updates.maybeCheck()
+            delay(30 * 60 * 1000L)
+        }
+    }
+    val updateRetry: () -> Unit = {
+        val waiting = (updates.state.value as? UpdateState.Failed)?.update
+        if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
+    }
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
     BackHandler(enabled = stack.size > 1) { model.back() }
@@ -437,7 +461,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onSignOut = model.signOut::ask,
                 )
             }
-            is Route.Settings -> SettingsHost(model, route)
+            is Route.Settings -> SettingsHost(model, route, updates)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {
@@ -572,6 +596,16 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
+                )
+            }
+            // A newer release from the signed feed: a non-blocking row, on every screen but the
+            // Updates section that has the same controls.
+            if (!(route is Route.Settings && route.section == SettingsSection.Updates)) {
+                UpdateBanner(
+                    state = updateState,
+                    onInstall = { update -> activity?.let { updates.beginInstall(it, update) } },
+                    onOpenSettings = { activity?.let(updates::requestInstallPermission) },
+                    onRetry = updateRetry,
                 )
             }
             // A DM call ringing while the app is open: on every screen but its DM (whose header

@@ -24,6 +24,7 @@ enum class SettingsSection(val title: String) {
     Appearance("Appearance"),
     Privacy("Privacy"),
     Sessions("Sessions"),
+    Updates("Updates"),
 }
 
 /** The settings' texts, shared with the tests. */

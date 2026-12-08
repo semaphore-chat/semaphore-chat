@@ -253,4 +253,83 @@ class SettingsScreensTest {
         themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 31f, sending = false), VoiceSettingsActions(), onBack = {}) }
         rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 31, Too quiet to send")
     }
+
+    @Test
+    fun theUpdatesSectionTogglesAutomaticChecksAndChecksNow() {
+        var automatic: Boolean? = null
+        var checks = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(automatic = true),
+                UpdateSettingsActions(onAutomatic = { automatic = it }, onCheckNow = { checks++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(SettingsTags.UPDATE_AUTOMATIC).performClick()
+        assertEquals(false, automatic)
+        rule.onNodeWithTag(SettingsTags.UPDATE_CHECK_NOW).performClick()
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun theUpdatesSectionOffersTheUpdate() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 10, null)
+        var installed = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(state = UpdateState.Available(update)),
+                UpdateSettingsActions(onInstall = { installed++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Update available (0.13.0)").assertExists()
+        rule.onNodeWithText(UpdateText.UPDATE).performClick()
+        assertEquals(1, installed)
+    }
+
+    @Test
+    fun theUpdatesSectionOffersTheAndroidPermission() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 10, null)
+        var settings = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(state = UpdateState.NeedsPermission(update)),
+                UpdateSettingsActions(onOpenSettings = { settings++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(UpdateText.OPEN_SETTINGS).performClick()
+        assertEquals(1, settings)
+    }
+
+    @Test
+    fun theUpdateBannerOffersTheDownloadedVersion() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 100, null)
+        var installed: UpdateInfo? = null
+        themed {
+            UpdateBanner(
+                state = UpdateState.Available(update),
+                onInstall = { installed = it },
+                onOpenSettings = {},
+                onRetry = {},
+            )
+        }
+        rule.onNodeWithText("Update available (0.13.0)").assertExists()
+        rule.onNodeWithTag(UpdateBannerTags.ACTION).performClick()
+        assertEquals(update, installed)
+    }
+
+    @Test
+    fun theUpdateBannerShowsTheDownloadProgress() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 100, null)
+        themed {
+            UpdateBanner(
+                state = UpdateState.Downloading(update, 50, 100),
+                onInstall = {},
+                onOpenSettings = {},
+                onRetry = {},
+            )
+        }
+        rule.onNodeWithText("Downloading update… 50%").assertExists()
+    }
 }

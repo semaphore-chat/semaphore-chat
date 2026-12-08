@@ -44,6 +44,10 @@ import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
 import app.semaphorechat.android.screens.VoiceSettingsModel
 import app.semaphorechat.android.screens.VoiceSettingsScreen
+import app.semaphorechat.android.screens.UpdateSettingsActions
+import app.semaphorechat.android.screens.UpdateSettingsModel
+import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
 import app.semaphorechat.android.voice.MicState
@@ -59,7 +63,11 @@ import uniffi.semaphore.SessionState
  * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]).
  */
 @Composable
-fun SettingsHost(model: AppModel, route: Route.Settings) {
+fun SettingsHost(
+    model: AppModel,
+    route: Route.Settings,
+    updates: UpdateController? = null,
+) {
     val settings = model.store.settings
     val section = route.section
     if (section == null) {
@@ -129,6 +137,28 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
         }
         SettingsSection.Profile -> ProfileHost(model)
         SettingsSection.Voice -> VoiceSettingsHost(model)
+        SettingsSection.Updates -> {
+            if (updates == null) {
+                UpdatesScreen(UpdateSettingsModel(), UpdateSettingsActions(), onBack = model::back)
+            } else {
+                val state by updates.state.collectOnMain()
+                val automatic by updates.automatic.collectOnMain()
+                val activity = LocalContext.current.findActivity()
+                val actions = remember(updates, activity) {
+                    UpdateSettingsActions(
+                        onAutomatic = updates::setAutomatic,
+                        onCheckNow = updates::checkNow,
+                        onInstall = { update -> activity?.let { updates.beginInstall(it, update) } },
+                        onOpenSettings = { activity?.let(updates::requestInstallPermission) },
+                        onRetry = {
+                            val waiting = (updates.state.value as? UpdateState.Failed)?.update
+                            if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
+                        },
+                    )
+                }
+                UpdatesScreen(UpdateSettingsModel(automatic, state), actions, onBack = model::back)
+            }
+        }
     }
 }
 

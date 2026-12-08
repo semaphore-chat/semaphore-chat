@@ -1,0 +1,21 @@
+[package]
+name = "semaphore-update"
+description = "The release feed: its manifest, signature and version order. Shared by the desktop and mobile updaters."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `signature::fake`, for other crates' tests (the desktop updater's) that cannot link ring.
+test-support = []
+
+[dependencies]
+# The manifest is JSON, versions are semver, and every URL it names is checked.
+serde_json.workspace = true
+semver = "1"
+url = "2"
+# The feed's detached signature file is base64 (already in Cargo.lock).
+base64 = "0.22"
+# `signature::fake`'s stand-in signature. Small and already in the tree.
+sha2 = "0.10"

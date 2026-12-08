@@ -89,9 +89,15 @@ class RemoteContentRulesTest {
      * The one gate: nothing in the app's own code may fetch from the network itself, so every
      * picture from another site goes through the mobile library's `thirdPartyImage` (which refuses
      * while the Privacy setting is off), and the tests' private-address allowance never ships.
+     *
+     * `UpdateDownloader.kt` is the one deliberate exception: it downloads only the release APK a
+     * feed signed, after semaphore-update verified the feed's Ed25519 signature, and the
+     * controller checks its exact size and SHA-256 before Android installs it. It never carries a
+     * session, a picture or a private-address allowance.
      */
     @Test
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
+        val updater = setOf("UpdateDownloader.kt")
         val forbidden = listOf(
             "HttpURLConnection", "openConnection", "OkHttpClient", "okhttp3", "coil", "AsyncImage",
             "java.net.URL", "URL(", "allowPrivateMediaForTests", "allow_private_media_for_tests", "Glide",
@@ -102,7 +108,7 @@ class RemoteContentRulesTest {
         roots.forEach { assertTrue("a scanned source folder is missing: ${it.absolutePath}", it.isDirectory) }
         val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.toList() }
         assertTrue("found the sources: ${roots.map { it.absolutePath }}", sources.size > 20)
-        val found = sources.flatMap { file ->
+        val found = sources.filter { it.name !in updater }.flatMap { file ->
             val text = file.readText()
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }

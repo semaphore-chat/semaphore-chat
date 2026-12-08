@@ -13,19 +13,16 @@ log.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 png = "0.18"
 semaphore-core.workspace = true
+semaphore-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Auto-update (`src/update`): the client is built by `semaphore-net` (the app's TLS trust), so
-# this crate only names its type. `semver` orders releases, `sha2` verifies an artifact,
-# `url` decides whether a manifest's URLs may be fetched. All four are already in Cargo.lock.
+# this crate only names its type. `sha2` verifies an artifact. The manifest, version order and
+# signature check live in `semaphore-update`, shared with Android. All are already in Cargo.lock.
 reqwest.workspace = true
 semver = "1"
 sha2 = "0.10"
 url = "2"
-# The update feed's signature file and an override public key are base64 (already in Cargo.lock).
-# The Ed25519 check itself is handed in by the app (`update::Ed25519Verify`): ring needs MSVC
-# headers, which this crate's Windows check in the build image doesn't have.
-base64 = "0.22"
 # The sign-in-with-browser listener (`loopback`). Not zbus: see the Linux section below.
 tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
 
@@ -77,6 +74,8 @@ windows = { version = "=0.62.2", features = [
 
 [dev-dependencies]
 proptest.workspace = true
+# `signature::fake`, for the update tests that cannot link ring.
+semaphore-update = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 
 # The updater's tests build an HTTP client. In a workspace build reqwest is compiled with

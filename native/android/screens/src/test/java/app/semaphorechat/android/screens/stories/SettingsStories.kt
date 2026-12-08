@@ -41,6 +41,12 @@ import app.semaphorechat.android.screens.SoundChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
 import app.semaphorechat.android.screens.VoiceSettingsModel
+import app.semaphorechat.android.screens.UpdateBanner
+import app.semaphorechat.android.screens.UpdateInfo
+import app.semaphorechat.android.screens.UpdateSettingsActions
+import app.semaphorechat.android.screens.UpdateSettingsModel
+import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
 
 private val none: () -> Unit = {}
@@ -83,6 +89,17 @@ private fun Privacy(model: PrivacyModel) = PrivacyScreen(model, PrivacyActions()
 
 @Composable
 private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActions(), none)
+
+@Composable
+private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), none)
+
+private val UPDATE = UpdateInfo(
+    version = "0.13.0",
+    url = "https://example.org/semaphore-chat-native-0.13.0-android-arm64.apk",
+    sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    size = 30_345_720,
+    notesUrl = "https://example.org/releases/tag/v0.13.0",
+)
 
 private val PROFILE = ProfileForm(
     username = "alex",
@@ -253,4 +270,31 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-profile-saved") {
         Profile(Load.Ready(PROFILE.copy(notice = SettingsNotice("Profile saved", true))))
     },
+
+    Story("settings-updates") { Updates(UpdateSettingsModel(automatic = true)) },
+    Story("settings-updates-off") { Updates(UpdateSettingsModel(automatic = false)) },
+    Story("settings-updates-checking") { Updates(UpdateSettingsModel(state = UpdateState.Checking)) },
+    Story("settings-updates-up-to-date") { Updates(UpdateSettingsModel(state = UpdateState.UpToDate)) },
+    Story("settings-updates-available") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE))) },
+    Story("settings-updates-downloading") {
+        Updates(UpdateSettingsModel(state = UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size)))
+    },
+    Story("settings-updates-verifying") { Updates(UpdateSettingsModel(state = UpdateState.Verifying(UPDATE))) },
+    Story("settings-updates-installing") { Updates(UpdateSettingsModel(state = UpdateState.Installing(UPDATE))) },
+    Story("settings-updates-needs-permission") { Updates(UpdateSettingsModel(state = UpdateState.NeedsPermission(UPDATE))) },
+    Story("settings-updates-failed") {
+        Updates(
+            UpdateSettingsModel(
+                state = UpdateState.Failed(UPDATE, "The download was damaged, so it wasn't installed. Try again."),
+            ),
+        )
+    },
+    Story("settings-updates-failed-check") {
+        Updates(UpdateSettingsModel(state = UpdateState.Failed(null, "The update feed couldn't be reached.")))
+    },
+    Story("update-banner-available") { UpdateBanner(UpdateState.Available(UPDATE), {}, {}, {}) },
+    Story("update-banner-downloading") { UpdateBanner(UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size), {}, {}, {}) },
+    Story("update-banner-needs-permission") { UpdateBanner(UpdateState.NeedsPermission(UPDATE), {}, {}, {}) },
+    Story("update-banner-failed") { UpdateBanner(UpdateState.Failed(UPDATE, "The download didn't finish. Check your connection and try again."), {}, {}, {}) },
+    Story("settings-updates-long-version") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE.copy(version = "2099.999.999")))) },
 )
