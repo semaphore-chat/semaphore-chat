@@ -3,14 +3,17 @@
 #include "mediafoundation_h264_encoder.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "api/video/video_codec_constants.h"
+#include "api/video_codecs/h264_profile_level_id.h"
 #include "api/video_codecs/scalability_mode.h"
 #include "common_video/libyuv/include/webrtc_libyuv.h"
 #include "livekit/diagnostics.h"
+#include "livekit/h264_level.h"
 #include "mediafoundation_common.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "modules/video_coding/utility/simulcast_rate_allocator.h"
@@ -112,7 +115,17 @@ MediaFoundationH264Encoder::MediaFoundationH264Encoder(
     const SdpVideoFormat& format)
     : env_(env),
       packetization_mode_(
-          H264EncoderSettings::Parse(format).packetization_mode) {}
+          H264EncoderSettings::Parse(format).packetization_mode) {
+  const auto level = format.parameters.find("profile-level-id");
+  if (level != format.parameters.end()) {
+    const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
+        webrtc::ParseH264ProfileLevelId(level->second.c_str());
+    if (profile_level_id.has_value()) {
+      negotiated_level_idc_ =
+          livekit_ffi::h264_level_idc(profile_level_id->level);
+    }
+  }
+}
 
 MediaFoundationH264Encoder::~MediaFoundationH264Encoder() {
   Release();
@@ -170,6 +183,11 @@ int32_t MediaFoundationH264Encoder::InitEncode(
   configuration_.height = codec_.height;
   configuration_.max_frame_rate = codec_.maxFramerate;
   configuration_.target_bps = codec_.startBitrate * 1000;
+  // Semaphore patch: the output media type names a level high enough for these
+  // frames, whatever the SDP negotiated; the MFT's own choice is not asked for.
+  level_idc_ = livekit_ffi::h264_encoder_level_idc(
+      negotiated_level_idc_, codec_.width, codec_.height, codec_.maxFramerate,
+      configuration_.target_bps, /*max_level_idc=*/0);
 
   // Media Foundation needs COM on the thread that owns the MFT. WebRTC's
   // encoder queue is one thread, so initialize here and undo it in Release.
@@ -314,7 +332,7 @@ bool MediaFoundationH264Encoder::TryCandidate(
 
   if (!livekit_ffi::mediafoundation::ConfigureEncoder(
           transform_.Get(), codec.width, codec.height, codec.maxFramerate,
-          codec.startBitrate * 1000, d3d_, error)) {
+          codec.startBitrate * 1000, d3d_, level_idc_, error)) {
     return false;
   }
 
@@ -977,7 +995,7 @@ int MediaFoundationH264Encoder::ProcessOneOutput(std::string* error) {
       }
       std::string renegotiate_error;
       if (!livekit_ffi::mediafoundation::RenegotiateOutputType(
-              transform_.Get(), &renegotiate_error)) {
+              transform_.Get(), level_idc_, &renegotiate_error)) {
         *error = renegotiate_error;
         return -1;
       }

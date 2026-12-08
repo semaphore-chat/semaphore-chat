@@ -46,7 +46,7 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
 +    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
 +    /// (Semaphore patch.)
 +    pub use crate::imp::{
-+        diagnostics, openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe,
++        diagnostics, h264_level, openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe,
 +    };
 +    /// The Media Foundation H.264 encoder, Windows only. (Semaphore patch.)
 +    #[cfg(target_os = "windows")]
@@ -393,6 +393,54 @@ diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/dia
 +pub fn take_encoder_diagnostics() -> Vec<String> {
 +    webrtc_sys::webrtc::ffi::take_encoder_diagnostics().into_iter().collect()
 +}
+diff -ruN --unidirectional-new-file a/src/native/h264_level.rs b/src/native/h264_level.rs
+--- a/src/native/h264_level.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/h264_level.rs	2026-12-08 15:42:40.729697702 -0800
+@@ -0,0 +1,44 @@
++// Copyright 2025 LiveKit, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//! Semaphore patch: the H.264 level a stream needs, from ITU-T H.264 Table
++//! A-1. See `webrtc-sys/include/livekit/h264_level.h`; every H.264 encoder we
++//! ship uses the same figures.
++
++/// The lowest level, as its SPS level_idc (40 for 4.0, 51 for 5.1), whose
++/// Table A-1 limits cover `width` x `height` at `fps` (MaxFS and MaxMBPS) and
++/// `bitrate_bps` (MaxBR, Constrained Baseline), capped at 6.2.
++pub fn required_level_idc(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> u32 {
++    webrtc_sys::webrtc::ffi::h264_required_level_idc(width, height, fps, bitrate_bps)
++}
++
++/// max(`negotiated_level_idc`, the required level), capped at `max_level_idc`
++/// (0 means 6.2). Records a diagnostic line when it raises the level.
++pub fn encoder_level_idc(
++    negotiated_level_idc: u32,
++    width: u32,
++    height: u32,
++    fps: u32,
++    bitrate_bps: u32,
++    max_level_idc: u32,
++) -> u32 {
++    webrtc_sys::webrtc::ffi::h264_encoder_level_idc(
++        negotiated_level_idc,
++        width,
++        height,
++        fps,
++        bitrate_bps,
++        max_level_idc,
++    )
++}
 diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 --- a/src/native/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/native/mediafoundation.rs	2026-12-07 23:49:11.009460148 -0800
@@ -482,7 +530,7 @@ diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native
 diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
 --- a/src/native/mod.rs	2026-12-07 23:49:11.007900241 -0800
 +++ b/src/native/mod.rs	2026-12-07 23:49:11.009476031 -0800
-@@ -20,13 +20,28 @@
+@@ -20,13 +20,30 @@
  pub mod audio_source;
  pub mod audio_stream;
  pub mod audio_track;
@@ -493,6 +541,8 @@ diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
  pub mod desktop_capturer;
 +// Semaphore patch: the encoder diagnostics' drained lines.
 +pub mod diagnostics;
++// Semaphore patch: the H.264 level a stream needs (Table A-1).
++pub mod h264_level;
  pub mod frame_cryptor;
  pub mod ice_candidate;
  pub mod media_stream;
@@ -511,7 +561,7 @@ diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -35,6 +50,7 @@
+@@ -35,6 +52,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod session_description;
@@ -745,7 +795,7 @@ diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/na
 diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
 --- a/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/native/video_encoder_probe.rs	2026-12-07 23:49:11.009703860 -0800
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,82 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback
 +//! included) and returns the encoded frames, for tests and diagnostics.
@@ -769,6 +819,9 @@ diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/na
 +    /// Frame indices at which every layer is asked for a keyframe, as a PLI
 +    /// does. Frame 0 always asks.
 +    pub keyframe_requests: Vec<u32>,
++    /// The negotiated `profile-level-id` the encoder is given, e.g. "42e033"
++    /// for level 5.1. Empty keeps the factory's own (level 3.1).
++    pub profile_level_id: String,
 +}
 +
 +/// libwebrtc's `kMaxSimulcastStreams`: `VideoCodec::simulcastStream` holds
@@ -809,6 +862,7 @@ diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/na
 +        layers: probe.layers.clone(),
 +        frames: probe.frames,
 +        keyframe_requests: probe.keyframe_requests.clone(),
++        profile_level_id: probe.profile_level_id.clone(),
 +    };
 +    sys_probe::encode_probe(&config).map_err(|e| {
 +        let message = e.what().to_owned();

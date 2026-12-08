@@ -289,6 +289,61 @@ diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/li
 +}  // namespace livekit_ffi
 +
 +#endif  // LIVEKIT_DIAGNOSTICS_H_
+diff -ruN --unidirectional-new-file a/include/livekit/h264_level.h b/include/livekit/h264_level.h
+--- a/include/livekit/h264_level.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/h264_level.h	2026-12-08 15:42:32.838540949 -0800
+@@ -0,0 +1,51 @@
++// Semaphore patch: the H.264 level a stream needs (ITU-T H.264 Annex A, Table
++// A-1: MaxFS, MaxMBPS and MaxBR), and the level an encoder must initialize
++// with.
++//
++// An encoder has to use a level high enough for the frames it sends, whatever
++// level the SDP negotiated: NVENC refused 3440x1440 at 60 fps under the
++// negotiated level 5.1 (NV_ENC_ERR_INVALID_PARAM), because 215x90 macroblocks
++// at 60 fps is 1,161,000 MB/s against level 5.1's 983,040. Browsers send above
++// the negotiated level in the same situation, and receivers (the SFU, the
++// recorder) follow the stream's level.
++
++#ifndef LIVEKIT_H264_LEVEL_H_
++#define LIVEKIT_H264_LEVEL_H_
++
++#include <cstdint>
++#include <string>
++
++#include "api/video_codecs/h264_profile_level_id.h"
++
++namespace livekit_ffi {
++
++/// The SPS level_idc of a negotiated SDP level: 9 for level 1b, otherwise the
++/// enum's value, which is ten times the level (51 for 5.1).
++uint32_t h264_level_idc(webrtc::H264Level level);
++
++/// The lowest level, as its level_idc, whose Table A-1 limits cover `width` x
++/// `height` at `fps` (MaxFS and MaxMBPS) and `bitrate_bps` (MaxBR, for
++/// Constrained Baseline), capped at 6.2. A `fps` or `bitrate_bps` of 0 ignores
++/// that limit.
++uint32_t h264_required_level_idc(uint32_t width,
++                                 uint32_t height,
++                                 uint32_t fps,
++                                 uint32_t bitrate_bps);
++
++/// The level an encoder uses: max(`negotiated_level_idc`, the required level),
++/// capped at `max_level_idc` (0 means 6.2). A stream that needs more than the
++/// negotiated level records one
++/// `encoder H264: level raised from 5.1 to 5.2 for 3440x1440@60` diagnostic.
++uint32_t h264_encoder_level_idc(uint32_t negotiated_level_idc,
++                                uint32_t width,
++                                uint32_t height,
++                                uint32_t fps,
++                                uint32_t bitrate_bps,
++                                uint32_t max_level_idc);
++
++/// "5.1" for 51, "1b" for 9, "unknown" for 0.
++std::string h264_level_name(uint32_t level_idc);
++
++}  // namespace livekit_ffi
++
++#endif  // LIVEKIT_H264_LEVEL_H_
 diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
 --- a/include/livekit/mediafoundation.h	1969-12-31 16:00:00.000000000 -0800
 +++ b/include/livekit/mediafoundation.h	2026-12-07 23:49:10.969921273 -0800
@@ -513,11 +568,12 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/in
 diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit/webrtc.h
 --- a/include/livekit/webrtc.h	2026-12-07 23:49:10.967865842 -0800
 +++ b/include/livekit/webrtc.h	2026-12-07 23:49:10.970260526 -0800
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,8 @@
  #include "api/media_stream_interface.h"
  #include "api/rtp_receiver_interface.h"
  #include "api/rtp_sender_interface.h"
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
  #include "livekit/helper.h"
  #include "rtc_base/logging.h"
  #include "rtc_base/physical_socket_server.h"
@@ -852,7 +908,7 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
 --- a/src/mediafoundation/mediafoundation_common.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-07 23:49:10.976414487 -0800
-@@ -0,0 +1,1421 @@
+@@ -0,0 +1,1440 @@
 +// Semaphore patch: see mediafoundation_common.h.
 +
 +#include "mediafoundation_common.h"
@@ -872,6 +928,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +#include <dxgi.h>
 +
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
 +#include "rtc_base/logging.h"
 +
 +namespace livekit_ffi {
@@ -1447,6 +1504,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                          uint32_t height,
 +                          uint32_t fps,
 +                          uint32_t bitrate_bps,
++                          uint32_t level_idc,
 +                          std::string* error) {
 +  // The software MFT documents Base, Main and High; it may accept Constrained
 +  // Baseline too, so try that first and fall back. The SPS is patched to the
@@ -1473,6 +1531,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                       error) ||
 +        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_PROFILE, profile,
 +                       "MF_MT_MPEG2_PROFILE", error) ||
++        // Semaphore patch: the MFT otherwise picks the level itself. Its
++        // eAVEncH264VLevel values are the SPS level_idc (51 is 5.1).
++        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_LEVEL, level_idc,
++                       "MF_MT_MPEG2_LEVEL", error) ||
 +        !SetTypeGeometry(type.Get(), width, height, fps, error)) {
 +      return E_FAIL;
 +    }
@@ -2071,6 +2133,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                      uint32_t fps,
 +                      uint32_t bitrate_bps,
 +                      bool d3d,
++                      uint32_t level_idc,
 +                      std::string* error) {
 +  // The low-latency mode is an MFT attribute, not a CodecAPI property; ask for
 +  // it before the media types. Not every MFT has it.
@@ -2099,7 +2162,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  }
 +  ConfigureCodecApiBeforeTypes(api.Get(), fps);
 +
-+  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
++  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps,
++                         level_idc, error);
 +  if (FAILED(hr)) {
 +    return false;
 +  }
@@ -2111,7 +2175,9 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  return true;
 +}
 +
-+bool RenegotiateOutputType(IMFTransform* transform, std::string* error) {
++bool RenegotiateOutputType(IMFTransform* transform,
++                           uint32_t level_idc,
++                           std::string* error) {
 +  HRESULT last = E_FAIL;
 +  for (DWORD index = 0;; ++index) {
 +    Microsoft::WRL::ComPtr<IMFMediaType> type;
@@ -2138,6 +2204,12 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +      continue;
 +    }
 +    if (!IsEqualGUID(subtype, MFVideoFormat_H264)) {
++      continue;
++    }
++    // Semaphore patch: keep the level InitEncode chose, not the MFT's default.
++    hr = type->SetUINT32(MF_MT_MPEG2_LEVEL, level_idc);
++    if (FAILED(hr)) {
++      last = hr;
 +      continue;
 +    }
 +    hr = transform->SetOutputType(0, type.Get(), 0);
@@ -2227,7 +2299,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +        // The same type negotiation and low-latency settings the encoder uses,
 +        // at a size every H.264 MFT accepts.
 +        if (!ConfigureEncoder(transform.Get(), 1280, 720, 30, 2'000'000,
-+                              choice.hardware, &error)) {
++                              choice.hardware,
++                              livekit_ffi::h264_required_level_idc(
++                                  1280, 720, 30, 2'000'000),
++                              &error)) {
 +          RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
 +                              << error;
 +          report += described + ": " + error + "\n";
@@ -2277,7 +2352,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
 --- a/src/mediafoundation/mediafoundation_common.h	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/mediafoundation/mediafoundation_common.h	2026-12-07 23:49:10.976602606 -0800
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,216 @@
 +// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
 +// only).
 +//
@@ -2467,12 +2542,15 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                      uint32_t fps,
 +                      uint32_t bitrate_bps,
 +                      bool d3d,
++                      uint32_t level_idc,
 +                      std::string* error);
 +
 +/// Re-negotiates the output type after MF_E_TRANSFORM_STREAM_CHANGE: picks an
-+/// H.264 type from GetOutputAvailableType and sets it. `error` says which step
-+/// failed and its HRESULT when false.
-+bool RenegotiateOutputType(IMFTransform* transform, std::string* error);
++/// H.264 type from GetOutputAvailableType, sets its level to `level_idc` and
++/// sets it. `error` says which step failed and its HRESULT when false.
++bool RenegotiateOutputType(IMFTransform* transform,
++                           uint32_t level_idc,
++                           std::string* error);
 +
 +/// Whether the transform is asynchronous, and unlocks it
 +/// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.
@@ -2602,20 +2680,23 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
 --- a/src/mediafoundation/mediafoundation_h264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-07 23:49:10.976668597 -0800
-@@ -0,0 +1,1319 @@
+@@ -0,0 +1,1337 @@
 +// Semaphore patch: see mediafoundation_h264_encoder.h.
 +
 +#include "mediafoundation_h264_encoder.h"
 +
 +#include <algorithm>
++#include <optional>
 +#include <string>
 +#include <utility>
 +#include <vector>
 +
 +#include "api/video/video_codec_constants.h"
++#include "api/video_codecs/h264_profile_level_id.h"
 +#include "api/video_codecs/scalability_mode.h"
 +#include "common_video/libyuv/include/webrtc_libyuv.h"
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
 +#include "mediafoundation_common.h"
 +#include "modules/video_coding/include/video_error_codes.h"
 +#include "modules/video_coding/utility/simulcast_rate_allocator.h"
@@ -2717,7 +2798,17 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +    const SdpVideoFormat& format)
 +    : env_(env),
 +      packetization_mode_(
-+          H264EncoderSettings::Parse(format).packetization_mode) {}
++          H264EncoderSettings::Parse(format).packetization_mode) {
++  const auto level = format.parameters.find("profile-level-id");
++  if (level != format.parameters.end()) {
++    const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
++        webrtc::ParseH264ProfileLevelId(level->second.c_str());
++    if (profile_level_id.has_value()) {
++      negotiated_level_idc_ =
++          livekit_ffi::h264_level_idc(profile_level_id->level);
++    }
++  }
++}
 +
 +MediaFoundationH264Encoder::~MediaFoundationH264Encoder() {
 +  Release();
@@ -2775,6 +2866,11 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +  configuration_.height = codec_.height;
 +  configuration_.max_frame_rate = codec_.maxFramerate;
 +  configuration_.target_bps = codec_.startBitrate * 1000;
++  // Semaphore patch: the output media type names a level high enough for these
++  // frames, whatever the SDP negotiated; the MFT's own choice is not asked for.
++  level_idc_ = livekit_ffi::h264_encoder_level_idc(
++      negotiated_level_idc_, codec_.width, codec_.height, codec_.maxFramerate,
++      configuration_.target_bps, /*max_level_idc=*/0);
 +
 +  // Media Foundation needs COM on the thread that owns the MFT. WebRTC's
 +  // encoder queue is one thread, so initialize here and undo it in Release.
@@ -2919,7 +3015,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +  if (!livekit_ffi::mediafoundation::ConfigureEncoder(
 +          transform_.Get(), codec.width, codec.height, codec.maxFramerate,
-+          codec.startBitrate * 1000, d3d_, error)) {
++          codec.startBitrate * 1000, d3d_, level_idc_, error)) {
 +    return false;
 +  }
 +
@@ -3582,7 +3678,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +      }
 +      std::string renegotiate_error;
 +      if (!livekit_ffi::mediafoundation::RenegotiateOutputType(
-+              transform_.Get(), &renegotiate_error)) {
++              transform_.Get(), level_idc_, &renegotiate_error)) {
 +        *error = renegotiate_error;
 +        return -1;
 +      }
@@ -3925,7 +4021,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
 --- a/src/mediafoundation/mediafoundation_h264_encoder.h	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-07 23:49:10.976754895 -0800
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,188 @@
 +// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
 +//
 +// One IMFTransform encodes one simulcast layer; the SimulcastEncoderAdapter
@@ -4093,6 +4189,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +  std::string mft_name_;
 +  VideoCodec codec_;
++  // The level the SDP negotiated, as an SPS level_idc, and the one InitEncode
++  // chose for the output media type (Semaphore patch).
++  uint32_t negotiated_level_idc_ = 0;
++  uint32_t level_idc_ = 0;
 +  LayerConfig configuration_;
 +  EncodedImage encoded_image_;
 +  H264PacketizationMode packetization_mode_;
@@ -4562,20 +4662,98 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvi
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
 --- a/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.962318650 -0800
 +++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.977246778 -0800
-@@ -104,6 +104,12 @@
-     nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
+@@ -6,6 +6,7 @@
+ #include <string>
+ 
+ #include "i420_buffer_cuda.h"
++#include "livekit/h264_level.h"
+ #include "absl/strings/match.h"
+ #include "absl/types/optional.h"
+ #include "api/video/video_codec_constants.h"
+@@ -34,47 +35,6 @@
+ };
+ 
+ 
+-NV_ENC_LEVEL H264LevelToNvEncLevel(webrtc::H264Level level) {
+-  switch (level) {
+-    case H264Level::kLevel1_b:
+-      return NV_ENC_LEVEL_H264_1b;
+-    case H264Level::kLevel1:
+-      return NV_ENC_LEVEL_H264_1;
+-    case H264Level::kLevel1_1:
+-      return NV_ENC_LEVEL_H264_11;
+-    case H264Level::kLevel1_2:
+-      return NV_ENC_LEVEL_H264_12;
+-    case H264Level::kLevel1_3:
+-      return NV_ENC_LEVEL_H264_13;
+-    case H264Level::kLevel2:
+-      return NV_ENC_LEVEL_H264_2;
+-    case H264Level::kLevel2_1:
+-      return NV_ENC_LEVEL_H264_21;
+-    case H264Level::kLevel2_2:
+-      return NV_ENC_LEVEL_H264_22;
+-    case H264Level::kLevel3:
+-      return NV_ENC_LEVEL_H264_3;
+-    case H264Level::kLevel3_1:
+-      return NV_ENC_LEVEL_H264_31;
+-    case H264Level::kLevel3_2:
+-      return NV_ENC_LEVEL_H264_32;
+-    case H264Level::kLevel4:
+-      return NV_ENC_LEVEL_H264_4;
+-    case H264Level::kLevel4_1:
+-      return NV_ENC_LEVEL_H264_41;
+-    case H264Level::kLevel4_2:
+-      return NV_ENC_LEVEL_H264_42;
+-    case H264Level::kLevel5:
+-      return NV_ENC_LEVEL_H264_5;
+-    case H264Level::kLevel5_1:
+-      return NV_ENC_LEVEL_H264_51;
+-    case H264Level::kLevel5_2:
+-      return NV_ENC_LEVEL_H264_52;
+-  }
+-  return NV_ENC_LEVEL_AUTOSELECT;  // Default value.
+-}
+-
+-
+ NvidiaH264EncoderImpl::NvidiaH264EncoderImpl(
+     const webrtc::Environment& env,
+     CUcontext context,
+@@ -98,11 +58,11 @@
+     level_ = profile_level_id->level;
    }
  
+-  nv_enc_level_ = NV_ENC_LEVEL_AUTOSELECT;
+-  if (level_ != H264Level::kLevel1_b) {
+-    // Convert H264Level to NV_ENC_LEVEL.
+-    nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
+-  }
 +  // Semaphore patch: the factory only offers H.264 Constrained Baseline (42e01f), the profile
 +  // every other encoder here sends. Upstream left this GUID zeroed, so NVENC autoselected
 +  // (High), and the stream did not match the SDP. Baseline is CAVLC, and the config below has
 +  // no B frames and no periodic IDRs.
 +  nv_profile_guid_ = NV_ENC_H264_PROFILE_BASELINE_GUID;
-+
+ 
    RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
  }
+@@ -177,6 +137,17 @@
+   configuration_.target_bps = codec_.startBitrate * 1000;
+   configuration_.max_bps = codec_.maxBitrate * 1000;
  
-@@ -412,6 +418,10 @@
++  // Semaphore patch: a level high enough for these frames, whatever level the
++  // SDP negotiated. NVENC rejects parameters past its level's Table A-1 limits
++  // (3440x1440 at 60 fps under level 5.1 is 1,161,000 MB/s against 983,040),
++  // so a share that needed more used to fail InitEncode and fall back to VP8.
++  // NVENC's H.264 levels are the SPS level_idc values.
++  nv_enc_level_ = static_cast<NV_ENC_LEVEL>(
++      livekit_ffi::h264_encoder_level_idc(
++          livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
++          codec_.maxFramerate, configuration_.target_bps,
++          /*max_level_idc=*/0));
++
+   const CUresult result = cuCtxSetCurrent(cu_context_);
+   if (result != CUDA_SUCCESS) {
+     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+@@ -412,6 +383,10 @@
    info.supports_native_handle = false;
    info.implementation_name = "NVIDIA H264 Encoder";
    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
@@ -5833,7 +6011,7 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
 --- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/openh264/openh264_encoder.cpp	2026-12-07 23:49:10.977483314 -0800
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,400 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
 +// the library's functions taken from the runtime-loaded binary and simulcast
@@ -5854,12 +6032,14 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +#include "api/video/video_frame.h"
 +#include "api/video/video_frame_buffer.h"
 +#include "api/video/video_frame_type.h"
++#include "api/video_codecs/h264_profile_level_id.h"
 +#include "api/video_codecs/video_codec.h"
 +#include "common_video/h264/h264_bitstream_parser.h"
 +#include "modules/video_coding/codecs/h264/include/h264_globals.h"
 +#include "modules/video_coding/codecs/interface/common_constants.h"
 +#include "modules/video_coding/include/video_codec_interface.h"
 +#include "modules/video_coding/include/video_error_codes.h"
++#include "livekit/h264_level.h"
 +#include "openh264_library.h"
 +#include "rtc_base/logging.h"
 +
@@ -5874,6 +6054,9 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +constexpr uint8_t kNaluTypeSps = 7;
 +constexpr uint8_t kProfileBaseline = 66;
 +constexpr uint8_t kConstraintSet1Flag = 0x40;
++// Semaphore patch: OpenH264 2.7's ELevelIdc stops at 5.2, so that is the
++// highest level its SPS can say.
++constexpr uint32_t kMaxLevelIdc = 52;
 +
 +// Marks each Baseline SPS as Constrained Baseline (constraint_set1_flag), which
 +// is what the SDP's 42e0 promises. OpenH264's Baseline output never uses FMO,
@@ -5896,7 +6079,18 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +
 +class OpenH264Encoder final : public webrtc::VideoEncoder {
 + public:
-+  explicit OpenH264Encoder(const OpenH264Api* api) : api_(api) {}
++  OpenH264Encoder(const OpenH264Api* api, const webrtc::SdpVideoFormat& format)
++      : api_(api) {
++    const auto level = format.parameters.find("profile-level-id");
++    if (level != format.parameters.end()) {
++      const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
++          webrtc::ParseH264ProfileLevelId(level->second.c_str());
++      if (profile_level_id.has_value()) {
++        negotiated_level_idc_ =
++            livekit_ffi::h264_level_idc(profile_level_id->level);
++      }
++    }
++  }
 +  ~OpenH264Encoder() override { Release(); }
 +
 +  int32_t InitEncode(const webrtc::VideoCodec* codec,
@@ -5968,6 +6162,13 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +    layer.iSpatialBitrate = params.iTargetBitrate;
 +    layer.iMaxSpatialBitrate = params.iMaxBitrate;
 +    layer.uiProfileIdc = PRO_BASELINE;
++    // Semaphore patch: a level high enough for these frames, whatever the SDP
++    // negotiated: an SPS at 3.1 (or without a level) for 3440x1440 at 60 fps
++    // claims less than the stream is, and some receivers check.
++    layer.uiLevelIdc = static_cast<ELevelIdc>(
++        livekit_ffi::h264_encoder_level_idc(
++            negotiated_level_idc_, width_, height_, codec->maxFramerate,
++            target_bps_, kMaxLevelIdc));
 +    // packetization-mode 1, one slice per frame.
 +    layer.sSliceArgument.uiSliceMode = SM_FIXEDSLCNUM_SLICE;
 +    layer.sSliceArgument.uiSliceNum = 1;
@@ -6179,6 +6380,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +  int height_ = 0;
 +  float framerate_ = 0;
 +  uint32_t target_bps_ = 0;
++  uint32_t negotiated_level_idc_ = 0;
 +  bool sending_ = false;
 +  bool key_frame_pending_ = true;
 +};
@@ -6206,7 +6408,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +  if (!api || !format.IsSameCodec(OpenH264Format())) {
 +    return nullptr;
 +  }
-+  return std::make_unique<OpenH264Encoder>(api);
++  return std::make_unique<OpenH264Encoder>(api, format);
 +}
 +
 +}  // namespace livekit_ffi
@@ -8170,7 +8372,15 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
 --- a/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.961163109 -0800
 +++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.977932726 -0800
-@@ -135,11 +135,11 @@
+@@ -1,5 +1,7 @@
+ #include "h264_encoder_impl.h"
+ 
++#include "livekit/h264_level.h"
++
+ #include <algorithm>
+ #include <limits>
+ #include <string>
+@@ -135,11 +137,11 @@
    configuration_.max_bps = codec_.maxBitrate * 1000;
  
    if (!encoder_->IsInitialized()) {
@@ -8187,7 +8397,26 @@ diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaap
      auto va_profile = GetVAProfile();
      if (va_profile == VAProfileNone) {
        RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
-@@ -270,6 +270,10 @@
+@@ -147,10 +149,17 @@
+       ReportError();
+       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+     }
++    // Semaphore patch: the SPS level_idc must cover the frames' Table A-1
++    // limits (MaxFS and MaxMBPS), whatever level the SDP negotiated; the SPS
++    // used to say 4.1 for every stream.
++    const int level_idc = static_cast<int>(livekit_ffi::h264_encoder_level_idc(
++        livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
++        codec_.maxFramerate, codec_.startBitrate * 1000,
++        /*max_level_idc=*/0));
+     if (!encoder_->Initialize(codec_.width, codec_.height,
+                               codec_.startBitrate * 1000, keyFrameInterval,
+                               keyFrameInterval, 1, codec_.maxFramerate,
+-                              va_profile, VA_RC_CBR)) {
++                              va_profile, VA_RC_CBR, level_idc)) {
+       RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI H264 encoder";
+       ReportError();
+       return WEBRTC_VIDEO_CODEC_ERROR;
+@@ -270,6 +279,10 @@
    info.supports_native_handle = false;
    info.implementation_name = "VAAPI H264 Encoder";
    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
@@ -9000,6 +9229,15 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
      context->current_frame_num = 0;
  
    return 0;
+@@ -1261,7 +1276,7 @@
+   VAEncMiscParameterBuffer *misc_param, *misc_param_tmp;
+   VAEncMiscParameterRateControl* misc_rate_ctrl;
+ 
+-  context->seq_param.level_idc = 41 /*SH_LEVEL_3*/;
++  context->seq_param.level_idc = context->config.level_idc;
+   context->seq_param.picture_width_in_mbs = context->frame_width_mbaligned / 16;
+   context->seq_param.picture_height_in_mbs =
+       context->frame_height_mbaligned / 16;
 @@ -1355,7 +1370,8 @@
  }
  
@@ -9010,10 +9248,38 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
    int prevPicOrderCntMsb, prevPicOrderCntLsb;
    int PicOrderCntMsb, TopFieldOrderCnt;
  
+@@ -1737,7 +1753,8 @@
+                                          int ip_period,
+                                          int frame_rate,
+                                          VAProfile profile,
+-                                         int rc_mode) {
++                                         int rc_mode,
++                                         int level_idc) {
+   // Release any previous or partially initialized encoder before reinitializing.
+   Destroy();
+ 
+@@ -1752,6 +1769,7 @@
+   context_->config.intra_idr_period = idr_period;
+   context_->config.ip_period = ip_period;
+   context_->config.rc_mode = rc_mode;
++  context_->config.level_idc = level_idc;
+   context_->h264_maxref = (1 << 16 | 1);
+   context_->requested_entrypoint = context_->selected_entrypoint = -1;
+ 
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
 --- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.960807929 -0800
 +++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.978133328 -0800
-@@ -79,6 +79,11 @@
+@@ -37,6 +37,9 @@
+   int intra_idr_period;
+   int ip_period;
+   int rc_mode;
++  // Semaphore patch: the SPS level_idc (52 for 5.2), high enough for the
++  // frames' Table A-1 limits even when the SDP negotiated less.
++  int level_idc;
+ } VA264Config;
+ 
+ typedef struct {
+@@ -79,6 +82,11 @@
    int current_frame_type;
    uint64_t current_frame_encoding;
    uint64_t current_frame_display;
@@ -9025,6 +9291,16 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/s
    uint64_t current_idr_display;
  
    uint8_t* encoded_buffer;
+@@ -101,7 +109,8 @@
+                   int ip_period,
+                   int frame_rate,
+                   VAProfile profile,
+-                  int rc_mode);
++                  int rc_mode,
++                  int level_idc);
+ 
+   // Encode a frame and return the encoded data.
+   bool Encode(int fourcc,
 diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 --- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/vaapi.cpp	2026-12-07 23:49:10.977900474 -0800
@@ -9935,7 +10211,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -597,6 +817,16 @@
+@@ -597,12 +817,24 @@
    auto stripped_format = StripBackendParameter(format);
    bool requested_backend_unavailable = false;
  
@@ -9952,7 +10228,16 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (requested_backend == VideoEncoderBackend::Software) {
      auto original_format =
          webrtc::FuzzyMatchSdpVideoFormat(Factory().GetSupportedFormats(),
-@@ -655,8 +885,17 @@
+                                          stripped_format);
+     if (original_format) {
+-      auto encoder = Factory().Create(env, *original_format);
++      // Semaphore patch: the negotiated format, not the factory's advertised
++      // one, so the encoder sees the SDP's profile-level-id (its H.264 level).
++      auto encoder = Factory().Create(env, stripped_format);
+       if (encoder) {
+         return encoder;
+       }
+@@ -655,8 +887,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -9972,7 +10257,17 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      }
    }
  
-@@ -674,6 +913,34 @@
+@@ -665,7 +906,8 @@
+                                        stripped_format);
+ 
+   if (original_format) {
+-    return Factory().Create(env, *original_format);
++    // Semaphore patch: as above, with the negotiated format.
++    return Factory().Create(env, stripped_format);
+   }
+ 
+   RTC_LOG(LS_ERROR) << "No VideoEncoder found for " << stripped_format.name;
+@@ -674,6 +916,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -10007,7 +10302,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -712,8 +979,9 @@
+@@ -712,8 +982,9 @@
  class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                    private webrtc::EncodedImageCallback {
   public:
@@ -10019,7 +10314,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    ~VideoEncoderWrapper() override { Release(); }
  
-@@ -724,7 +992,28 @@
+@@ -724,7 +995,28 @@
  
    int InitEncode(const webrtc::VideoCodec* codec_settings,
                   const Settings& settings) override {
@@ -10049,7 +10344,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    int32_t RegisterEncodeCompleteCallback(
-@@ -737,6 +1026,10 @@
+@@ -737,6 +1029,10 @@
      // Release and unregister the backend before clearing local state.
      // The backend holds only a non-owning pointer to this wrapper.
      const int32_t result = encoder_->Release();
@@ -10060,7 +10355,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->RegisterEncodeCompleteCallback(nullptr);
      callback_ = nullptr;
      webrtc::MutexLock lock(&timestamps_mutex_);
-@@ -766,10 +1059,22 @@
+@@ -766,10 +1062,22 @@
          timestamps_.pop_front();
        }
      }
@@ -10084,7 +10379,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->SetRates(parameters);
    }
  
-@@ -803,20 +1108,119 @@
+@@ -803,20 +1111,119 @@
          output.SetPresentationTimestamp(it->second);
        }
      }
@@ -10204,7 +10499,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1232,21 @@
+@@ -828,12 +1235,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -10231,7 +10526,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 --- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/video_encoder_probe.cpp	2026-12-07 23:49:10.978206244 -0800
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,288 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
 +#include "livekit/video_encoder_probe.h"
@@ -10415,6 +10710,12 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +  if (const char* tag = BackendTag(config.backend)) {
 +    format->parameters["x-livekit-video-encoder-backend"] = tag;
 +  }
++  // What SDP negotiation would have produced, for a test that needs a level
++  // other than the factory's 3.1.
++  if (!config.profile_level_id.empty()) {
++    format->parameters["profile-level-id"] =
++        std::string(config.profile_level_id);
++  }
 +
 +  webrtc::Environment env = webrtc::CreateEnvironment();
 +  std::unique_ptr<webrtc::VideoEncoder> encoder = factory.Create(env, *format);
@@ -10517,7 +10818,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
 --- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/video_encoder_probe.rs	2026-12-07 23:49:10.978218809 -0800
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,65 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
 +// bitstream with it (profile, frame types, keyframes on request) without a
@@ -10546,6 +10847,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +        /// Frame indices at which every layer is asked for a keyframe, as a
 +        /// PLI does. Frame 0 always asks.
 +        pub keyframe_requests: Vec<u32>,
++        /// The negotiated `profile-level-id` the encoder is given, e.g.
++        /// "42e033" for level 5.1. Empty keeps the factory's own (level 3.1).
++        pub profile_level_id: String,
 +    }
 +
 +    #[derive(Debug, Clone)]
@@ -10580,10 +10884,105 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +        fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
 +    }
 +}
+diff -ruN --unidirectional-new-file a/src/webrtc.cpp b/src/webrtc.cpp
+--- a/src/webrtc.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/webrtc.cpp	2026-12-08 15:42:38.265660076 -0800
+@@ -181,4 +181,91 @@
+   return webrtc::CreateRandomUuid();
+ }
+ 
++// Semaphore patch: the H.264 level helpers (include/livekit/h264_level.h).
++namespace {
++
++struct H264LevelLimit {
++  uint32_t level_idc;
++  uint32_t max_fs;      // MaxFS, macroblocks.
++  uint32_t max_mbps;    // MaxMBPS, macroblocks per second.
++  uint32_t max_br_kbps; // MaxBR for Baseline/Main/Extended, 1000 bits/s.
++};
++
++// ITU-T H.264 Table A-1, the Constrained Baseline columns of MaxBR, in level
++// order. Level 1b is left out: the level an encoder writes is never that low.
++constexpr H264LevelLimit kH264LevelLimits[] = {
++    {10, 99, 1485, 64},        {11, 396, 3000, 192},
++    {12, 396, 6000, 384},      {13, 396, 11880, 768},
++    {20, 396, 11880, 2000},    {21, 792, 19800, 4000},
++    {22, 1620, 30000, 4000},   {30, 1620, 40500, 10000},
++    {31, 3600, 108000, 14000}, {32, 5120, 216000, 20000},
++    {40, 8192, 245760, 20000}, {41, 8192, 245760, 50000},
++    {42, 8192, 522240, 50000}, {50, 22080, 589824, 135000},
++    {51, 36864, 983040, 240000}, {52, 36864, 2073600, 240000},
++    {60, 139264, 4177920, 240000}, {61, 139264, 8355840, 480000},
++    {62, 139264, 16711680, 800000},
++};
++
++constexpr uint32_t kH264MaxLevelIdc = 62;
++
++}  // namespace
++
++uint32_t h264_level_idc(webrtc::H264Level level) {
++  if (level == webrtc::H264Level::kLevel1_b) {
++    return 9;
++  }
++  return static_cast<uint32_t>(level);
++}
++
++uint32_t h264_required_level_idc(uint32_t width,
++                                 uint32_t height,
++                                 uint32_t fps,
++                                 uint32_t bitrate_bps) {
++  const uint64_t frame_mbs =
++      static_cast<uint64_t>((width + 15) / 16) * ((height + 15) / 16);
++  const uint64_t mbps = frame_mbs * fps;
++  const uint64_t kbps = (static_cast<uint64_t>(bitrate_bps) + 999) / 1000;
++  for (const H264LevelLimit& limit : kH264LevelLimits) {
++    if (frame_mbs <= limit.max_fs && mbps <= limit.max_mbps &&
++        kbps <= limit.max_br_kbps) {
++      return limit.level_idc;
++    }
++  }
++  return kH264MaxLevelIdc;
++}
++
++uint32_t h264_encoder_level_idc(uint32_t negotiated_level_idc,
++                                uint32_t width,
++                                uint32_t height,
++                                uint32_t fps,
++                                uint32_t bitrate_bps,
++                                uint32_t max_level_idc) {
++  const uint32_t required =
++      h264_required_level_idc(width, height, fps, bitrate_bps);
++  uint32_t level = std::max(negotiated_level_idc, required);
++  level = std::min(level, max_level_idc == 0 ? kH264MaxLevelIdc : max_level_idc);
++  if (level > kH264MaxLevelIdc) {
++    level = kH264MaxLevelIdc;
++  }
++  if (negotiated_level_idc != 0 && level > negotiated_level_idc) {
++    EncoderDiagnostic("encoder H264: level raised from " +
++                      h264_level_name(negotiated_level_idc) + " to " +
++                      h264_level_name(level) + " for " +
++                      std::to_string(width) + "x" + std::to_string(height) +
++                      "@" + std::to_string(fps));
++  }
++  return level;
++}
++
++std::string h264_level_name(uint32_t level_idc) {
++  if (level_idc == 0) {
++    return "unknown";
++  }
++  if (level_idc == 9) {
++    return "1b";
++  }
++  return std::to_string(level_idc / 10) + "." +
++         std::to_string(level_idc % 10);
++}
++
+ }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
 --- a/src/webrtc.rs	2026-12-07 23:49:10.960401048 -0800
 +++ b/src/webrtc.rs	2026-12-07 23:49:10.978323911 -0800
-@@ -74,6 +74,10 @@
+@@ -74,6 +74,27 @@
          fn create_random_uuid() -> String;
          fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;
          fn new_log_sink(fnc: fn(String, LoggingSeverity)) -> UniquePtr<LogSink>;
@@ -10591,6 +10990,23 @@ diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
 +        // Semaphore patch: encoder diagnostics recorded since the last call,
 +        // one line each (see include/livekit/diagnostics.h).
 +        fn take_encoder_diagnostics() -> Vec<String>;
++
++        // Semaphore patch: the H.264 level a stream needs, and the level an
++        // encoder uses (see include/livekit/h264_level.h).
++        fn h264_required_level_idc(
++            width: u32,
++            height: u32,
++            fps: u32,
++            bitrate_bps: u32,
++        ) -> u32;
++        fn h264_encoder_level_idc(
++            negotiated_level_idc: u32,
++            width: u32,
++            height: u32,
++            fps: u32,
++            bitrate_bps: u32,
++            max_level_idc: u32,
++        ) -> u32;
      }
  }
  

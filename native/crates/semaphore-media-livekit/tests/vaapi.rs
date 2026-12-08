@@ -213,6 +213,7 @@ fn vaapi_encodes_constrained_baseline_with_keyframes_on_request() {
         layers: layers.clone(),
         frames: run.frames,
         keyframe_requests: vec![run.keyframe_request],
+        profile_level_id: String::new(),
     })
     .expect("encode with VA-API");
     eprintln!("implementation: {}", result.implementation);

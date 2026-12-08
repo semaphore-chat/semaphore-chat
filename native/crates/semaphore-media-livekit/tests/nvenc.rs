@@ -265,6 +265,7 @@ fn nvenc_encodes_constrained_baseline_and_releases_the_gpu() {
         layers: layers.clone(),
         frames: run.frames,
         keyframe_requests: vec![run.keyframe_request],
+        profile_level_id: String::new(),
     })
     .expect("encode with NVENC");
     watching.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -283,6 +284,37 @@ fn nvenc_encodes_constrained_baseline_and_releases_the_gpu() {
             .collect();
         check_layer(run, index, layer, &frames);
     }
+
+    // The real-world failure this fix comes from: a 3440x1440 share at 60 fps under a negotiated
+    // level of 5.1 (42e033). 215x90 macroblocks at 60 fps is 1,161,000 MB/s, past level 5.1's
+    // 983,040, and NVENC refused InitEncode with NV_ENC_ERR_INVALID_PARAM (error 8, which made
+    // the app switch the share to VP8). The encoder must raise the level to 5.2 and encode.
+    const WIDE: Run = Run {
+        frames: 12,
+        keyframe_request: 6,
+    };
+    let wide = vec![layer(3440, 1440, 60, 17_300_000)];
+    let _ = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+    let result = video_encoder_probe::encode(&EncoderProbe {
+        codec: "H264".into(),
+        backend: VideoEncoderBackend::Nvenc,
+        screenshare: true,
+        layers: wide.clone(),
+        frames: WIDE.frames,
+        keyframe_requests: vec![WIDE.keyframe_request],
+        profile_level_id: "42e033".into(),
+    })
+    .expect("NVENC must accept 3440x1440@60 at level 5.1 by raising the level");
+    eprintln!("ultrawide implementation: {}", result.implementation);
+    let frames: Vec<&EncoderProbeFrame> = result.frames.iter().collect();
+    check_layer(WIDE, 0, &wide[0], &frames);
+    let lines = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == "encoder H264: level raised from 5.1 to 5.2 for 3440x1440@60"),
+        "{lines:?}"
+    );
 
     // Every encoder is released (encode returned after Release and dropped them). The driver's
     // own process list is the ground truth: no CUDA context remains, not merely no reference in

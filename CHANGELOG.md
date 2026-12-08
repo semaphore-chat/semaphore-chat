@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Native screen shares whose frame rate needs a higher H.264 level than the call negotiated now encode instead of falling back to VP8, so replay stays available.** NVENC refused 3440x1440 at 60 fps under level 5.1 (1,161,000 macroblocks/s against 983,040) with `NV_ENC_ERR_INVALID_PARAM`, and the share switched to VP8. Every H.264 encoder the native app ships (NVENC, VA-API, Media Foundation, OpenH264) now raises the level to the lowest one ITU-T H.264 Table A-1 allows for each layer's size, frame rate and bitrate, and the voice log says so: `encoder H264: level raised from 5.1 to 5.2 for 3440x1440@60`.
+
 ## [0.13.3] - 2026-12-08
 
 ### Added

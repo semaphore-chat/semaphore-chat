@@ -832,7 +832,9 @@ VideoEncoderFactory::InternalFactory::Create(
         webrtc::FuzzyMatchSdpVideoFormat(Factory().GetSupportedFormats(),
                                          stripped_format);
     if (original_format) {
-      auto encoder = Factory().Create(env, *original_format);
+      // Semaphore patch: the negotiated format, not the factory's advertised
+      // one, so the encoder sees the SDP's profile-level-id (its H.264 level).
+      auto encoder = Factory().Create(env, stripped_format);
       if (encoder) {
         return encoder;
       }
@@ -904,7 +906,8 @@ VideoEncoderFactory::InternalFactory::Create(
                                        stripped_format);
 
   if (original_format) {
-    return Factory().Create(env, *original_format);
+    // Semaphore patch: as above, with the negotiated format.
+    return Factory().Create(env, stripped_format);
   }
 
   RTC_LOG(LS_ERROR) << "No VideoEncoder found for " << stripped_format.name;

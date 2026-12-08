@@ -22,6 +22,7 @@
 #include "api/rtp_receiver_interface.h"
 #include "api/rtp_sender_interface.h"
 #include "livekit/diagnostics.h"
+#include "livekit/h264_level.h"
 #include "livekit/helper.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/physical_socket_server.h"

@@ -187,12 +187,15 @@ bool ConfigureEncoder(IMFTransform* transform,
                       uint32_t fps,
                       uint32_t bitrate_bps,
                       bool d3d,
+                      uint32_t level_idc,
                       std::string* error);
 
 /// Re-negotiates the output type after MF_E_TRANSFORM_STREAM_CHANGE: picks an
-/// H.264 type from GetOutputAvailableType and sets it. `error` says which step
-/// failed and its HRESULT when false.
-bool RenegotiateOutputType(IMFTransform* transform, std::string* error);
+/// H.264 type from GetOutputAvailableType, sets its level to `level_idc` and
+/// sets it. `error` says which step failed and its HRESULT when false.
+bool RenegotiateOutputType(IMFTransform* transform,
+                           uint32_t level_idc,
+                           std::string* error);
 
 /// Whether the transform is asynchronous, and unlocks it
 /// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.

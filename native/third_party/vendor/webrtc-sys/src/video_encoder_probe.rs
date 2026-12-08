@@ -26,6 +26,9 @@ pub mod ffi {
         /// Frame indices at which every layer is asked for a keyframe, as a
         /// PLI does. Frame 0 always asks.
         pub keyframe_requests: Vec<u32>,
+        /// The negotiated `profile-level-id` the encoder is given, e.g.
+        /// "42e033" for level 5.1. Empty keeps the factory's own (level 3.1).
+        pub profile_level_id: String,
     }
 
     #[derive(Debug, Clone)]
