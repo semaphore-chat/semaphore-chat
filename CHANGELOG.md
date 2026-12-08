@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-08
+
 ### Added
 
 - **The Android app updates itself from the signed release feed.** On launch, and at most every six hours, it checks the same Ed25519-signed manifest as the desktop clients, verifies the signature, downloads the APK for the phone's ABI, checks its exact size and SHA-256, and installs it through Android's installer. A non-blocking "Update available (X.Y.Z)" row appears when there is a newer release; Settings → Updates has "Check for updates automatically" (on by default) and "Check now". Android asks once for permission to install apps from this app; after that, updates on Android 12 and later install without a tap. Every APK must be signed with the release key, as before. Obtainium still works as an alternative, but does not need to be used.
