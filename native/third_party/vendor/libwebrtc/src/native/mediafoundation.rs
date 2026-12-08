@@ -73,12 +73,7 @@ pub fn encoders() -> Vec<Encoder> {
 /// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
 /// LUIDs change.
 pub fn set_preferred_encoder(label: &str, clsid: &str, vendor_id: u32, adapter: &str) {
-    sys_mf::mediafoundation_set_preferred_encoder(
-        label.to_owned(),
-        clsid.to_owned(),
-        vendor_id,
-        adapter.to_owned(),
-    );
+    sys_mf::mediafoundation_set_preferred_encoder(label, clsid, vendor_id, adapter);
 }
 
 /// Back to the automatic order.

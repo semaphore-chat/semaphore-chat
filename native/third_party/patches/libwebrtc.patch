@@ -396,7 +396,7 @@ diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/dia
 diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 --- a/src/native/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/native/mediafoundation.rs	2026-12-07 23:49:11.009460148 -0800
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,82 @@
 +//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
 +//! when asked.
 +//!
@@ -472,12 +472,7 @@ diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native
 +/// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
 +/// LUIDs change.
 +pub fn set_preferred_encoder(label: &str, clsid: &str, vendor_id: u32, adapter: &str) {
-+    sys_mf::mediafoundation_set_preferred_encoder(
-+        label.to_owned(),
-+        clsid.to_owned(),
-+        vendor_id,
-+        adapter.to_owned(),
-+    );
++    sys_mf::mediafoundation_set_preferred_encoder(label, clsid, vendor_id, adapter);
 +}
 +
 +/// Back to the automatic order.

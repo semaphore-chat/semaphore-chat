@@ -86,10 +86,10 @@ pub mod ffi {
         /// when it fails. `adapter` and `vendor_id` identify the GPU across
         /// reboots, since LUIDs change.
         fn mediafoundation_set_preferred_encoder(
-            label: String,
-            clsid: String,
+            label: &str,
+            clsid: &str,
             vendor_id: u32,
-            adapter: String,
+            adapter: &str,
         );
 
         /// Back to the automatic order.
