@@ -32,7 +32,7 @@ use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayPreviewKind, ReplayWait, ViewKey, VoiceRoom,
+    ReplayPreviewKind, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -504,7 +504,7 @@ impl AppRoot {
                     capture.waits.register(wait);
                 }
             }
-            CaptureEvent::DownloadOnly { minutes } => {
+            CaptureEvent::DownloadOnly { minutes, trim } => {
                 let now_ms = self.config.clock.now_ms();
                 // The share's codec decides the name before the dialog opens it, so the path the
                 // user confirms is the one written, overwrite prompt included.
@@ -519,7 +519,7 @@ impl AppRoot {
                     };
                     this.update_in(cx, |root, window, cx| {
                         if session.upgrade().is_some() {
-                            root.download_replay(weak, minutes, path, window, cx);
+                            root.download_replay(weak, minutes, trim, path, window, cx);
                         }
                     })
                     .ok();
@@ -653,6 +653,7 @@ impl AppRoot {
         &mut self,
         dialog: WeakEntity<CaptureReplayDialog>,
         minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
         path: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -676,7 +677,9 @@ impl AppRoot {
             window,
             cx,
             async move {
-                let download = core.download_replay_waiting(minutes, &task_wait).await?;
+                let download = core
+                    .download_replay_waiting(minutes, trim, &task_wait)
+                    .await?;
                 // The name came from the share's codec, so the server should agree. If it
                 // doesn't, keep the path the user confirmed: it's theirs to choose.
                 if let Some(content_type) = download.content_type.as_deref()

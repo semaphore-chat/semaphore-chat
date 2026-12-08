@@ -22,6 +22,18 @@ vi.mock('../../utils/tokenService', async (importOriginal) => ({
   getAccessToken: () => token.value,
 }));
 
+// The real trim preview needs hls.js; this one only reports a range, which is
+// all the download needs.
+vi.mock('../../components/Voice/TrimPreview', async () => {
+  const React = await import('react');
+  return {
+    TrimPreview: ({ onRangeChange }: { onRangeChange: (start: number, end: number) => void }) => {
+      React.useEffect(() => onRangeChange(10, 40), [onRangeChange]);
+      return React.createElement('div', { 'data-testid': 'trim-preview' });
+    },
+  };
+});
+
 const BASE_URL = 'http://localhost:3000';
 
 function mockApi(recording: 'composite' | 'passthrough' | undefined) {
@@ -177,6 +189,32 @@ describe('CaptureReplayModal', () => {
       expect(requests).toBe(2);
       expect(downloads).toHaveLength(1);
       expect(downloads[0]).toMatch(/^replay-\d+\.webm$/);
+    });
+
+    it('downloads the trim range when a custom trim is on', async () => {
+      mockApi('passthrough');
+      let streamQuery = '';
+      server.use(
+        http.get(`${BASE_URL}/api/livekit/replay/stream`, ({ request }) => {
+          streamQuery = new URL(request.url).search;
+          return new HttpResponse(new Blob(['clip-bytes']), {
+            headers: { 'Content-Type': 'video/mp4' },
+          });
+        }),
+      );
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:replay') });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const { user, onClose } = renderModal();
+      await waitUntilModeKnown();
+
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      expect(await screen.findByTestId('trim-preview')).toBeInTheDocument();
+      await user.click(screen.getByRole('radio', { name: /Download only/ }));
+      await user.click(screen.getByRole('button', { name: 'Capture' }));
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(streamQuery).toBe('?startSeconds=10&endSeconds=40');
     });
 
     it('shows the busy message when the retry is busy too', async () => {

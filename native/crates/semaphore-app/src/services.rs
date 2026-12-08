@@ -201,6 +201,11 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     let due_in = retrying
                         .retry_due_queries()
                         .unwrap_or(semaphore_core::retry::MAX_TIMER_MS)
+                        .min(
+                            retrying
+                                .poll_warming_replay()
+                                .unwrap_or(semaphore_core::retry::MAX_TIMER_MS),
+                        )
                         .clamp(1, semaphore_core::retry::MAX_TIMER_MS);
                     tokio::time::sleep(Duration::from_millis(due_in)).await;
                 }

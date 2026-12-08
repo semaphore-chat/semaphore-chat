@@ -284,9 +284,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
     passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
 
-    await expect(service.streamReplay('user-1', 1)).resolves.toBe(
-      '/work/clips/x.mp4',
-    );
+    await expect(
+      service.streamReplay('user-1', { durationMinutes: 1 }),
+    ).resolves.toBe('/work/clips/x.mp4');
 
     expect(passthrough.assertCanClip).toHaveBeenCalledWith('h264');
     expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
@@ -295,6 +295,34 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
     expect(passthrough.enqueueClip).not.toHaveBeenCalled();
     expect(passthrough.waitForClip).not.toHaveBeenCalled();
+  });
+
+  it('a trimmed download asks the snapshot for the requested range', async () => {
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'h264',
+    });
+    const snapshot = { snapshotId: 'snap-1', codec: 'h264' };
+    passthrough.createSnapshot.mockResolvedValue(snapshot);
+    passthrough.resolveRange.mockReturnValue({
+      startSeconds: 10,
+      endSeconds: 40,
+    });
+    passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
+
+    await service.streamReplay('user-1', {
+      startSeconds: 10,
+      endSeconds: 40,
+    });
+
+    expect(passthrough.resolveRange).toHaveBeenCalledWith(snapshot, {
+      startSeconds: 10,
+      endSeconds: 40,
+    });
+    expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
+      startSeconds: 10,
+      endSeconds: 40,
+    });
   });
 
   it('a download that finds every copy slot taken is a 503 "busy", not a 400', async () => {
@@ -310,7 +338,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     passthrough.copyClipNow.mockRejectedValue(new SlotWaitTimeoutError(60_000));
 
     const error = await service
-      .streamReplay('user-1', 1)
+      .streamReplay('user-1', { durationMinutes: 1 })
       .catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ReplayBusyException);

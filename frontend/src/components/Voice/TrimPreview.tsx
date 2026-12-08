@@ -86,7 +86,13 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     ...livekitControllerGetSessionInfoOptions(),
     staleTime: 0, // Always refetch on mount
     refetchOnWindowFocus: false, // Don't refetch when user returns to tab (would shift timeline)
-    refetchInterval: false, // No polling — use WebSocket event + manual refresh
+    // A passthrough recorder's first chunk can land after the one-shot
+    // egressSegmentsReady event, so poll while the buffer still reports no
+    // time; once it has some, the preview is driven by Refresh and the event.
+    refetchInterval: (query) => {
+      const info = query.state.data;
+      return info?.hasActiveSession && !info.totalDurationSeconds ? 5_000 : false;
+    },
   });
 
   // Passthrough recording: the preview is a snapshot of the buffer (one WebM or MP4

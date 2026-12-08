@@ -8,7 +8,6 @@ import {
   IsUUID,
   IsInt,
   Min,
-  Max,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -20,7 +19,7 @@ const isGiven = (value: unknown): boolean =>
 @ValidatorConstraint({ name: 'endAfterStart', async: false })
 class EndAfterStartConstraint implements ValidatorConstraintInterface {
   validate(endSeconds: number, args: ValidationArguments): boolean {
-    const { startSeconds } = args.object as CaptureReplayDto;
+    const { startSeconds } = args.object as ReplayRangeDto;
     return !isGiven(startSeconds) || endSeconds > startSeconds!;
   }
 
@@ -30,32 +29,11 @@ class EndAfterStartConstraint implements ValidatorConstraintInterface {
 }
 
 /**
- * DTO for streaming a replay clip (download-only, no persistence)
+ * What part of the buffer a replay request takes: a preset, or a custom range
+ * from the buffer's start. Shared by a capture and a direct download, so the
+ * same range is validated and cut either way.
  */
-export class StreamReplayDto {
-  /**
-   * Duration preset in minutes
-   * User selects from: 1, 2, 5, or 10 minutes
-   */
-  @ApiProperty({
-    enum: [1, 2, 5, 10],
-    enumName: 'ReplayDurationMinutes',
-    type: 'integer',
-  })
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(10)
-  @IsEnum([1, 2, 5, 10], {
-    message: 'Duration must be 1, 2, 5, or 10 minutes',
-  })
-  durationMinutes: 1 | 2 | 5 | 10;
-}
-
-/**
- * DTO for capturing and posting a replay clip to channel or DM
- */
-export class CaptureReplayDto {
+export class ReplayRangeDto {
   /**
    * Duration preset in minutes (optional if using custom range)
    * User selects from: 1, 2, 5, or 10 minutes
@@ -70,10 +48,12 @@ export class CaptureReplayDto {
   // sent, even next to a range (the service prefers the range, but a bad
   // value must not pass unnoticed).
   @ValidateIf(
-    (o: CaptureReplayDto) =>
+    (o: ReplayRangeDto) =>
       !(isGiven(o.startSeconds) && isGiven(o.endSeconds)) ||
       isGiven(o.durationMinutes),
   )
+  @Type(() => Number)
+  @IsInt()
   @IsEnum([1, 2, 5, 10], {
     message: 'Duration must be 1, 2, 5, or 10 minutes',
   })
@@ -83,7 +63,7 @@ export class CaptureReplayDto {
    * Custom clip start time in seconds from buffer start
    * Required if using custom range (no durationMinutes)
    */
-  @ValidateIf((o: CaptureReplayDto) => isGiven(o.startSeconds))
+  @ValidateIf((o: ReplayRangeDto) => isGiven(o.startSeconds))
   @Type(() => Number)
   @IsInt()
   @Min(0)
@@ -94,14 +74,24 @@ export class CaptureReplayDto {
    * Custom clip end time in seconds from buffer start
    * Required if using custom range (no durationMinutes)
    */
-  @ValidateIf((o: CaptureReplayDto) => isGiven(o.endSeconds))
+  @ValidateIf((o: ReplayRangeDto) => isGiven(o.endSeconds))
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Validate(EndAfterStartConstraint)
   @ApiPropertyOptional({ type: 'integer' })
   endSeconds?: number;
+}
 
+/**
+ * DTO for streaming a replay clip (download-only, no persistence)
+ */
+export class StreamReplayDto extends ReplayRangeDto {}
+
+/**
+ * DTO for capturing and posting a replay clip to channel or DM
+ */
+export class CaptureReplayDto extends ReplayRangeDto {
   /**
    * Where to save/post the clip
    * - 'library': Save to user's clip library only

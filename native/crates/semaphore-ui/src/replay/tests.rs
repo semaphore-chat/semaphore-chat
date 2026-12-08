@@ -374,7 +374,7 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn download_only_takes_the_preset_and_nothing_captures_without_a_buffer(cx: &mut TestAppContext) {
+fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
     rig.click(cx, "capture-go");
     assert!(rig.events().is_empty(), "not recording");
@@ -397,7 +397,12 @@ fn download_only_takes_the_preset_and_nothing_captures_without_a_buffer(cx: &mut
     assert_eq!(
         rig.events(),
         [CaptureEvent::DownloadOnly {
-            minutes: ReplayMinutes::Ten
+            minutes: ReplayMinutes::Ten,
+            // The session holds 90 s; a fresh trim takes its last 60.
+            trim: Some(ReplayTrim {
+                start_seconds: 30,
+                end_seconds: 90
+            })
         }]
     );
     rig.clear();

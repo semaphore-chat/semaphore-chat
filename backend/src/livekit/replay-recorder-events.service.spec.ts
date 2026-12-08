@@ -19,6 +19,8 @@ function setup(mode = 'passthrough') {
         status: 'active',
         recording: 'passthrough',
         videoCodec: 'vp8',
+        userId: 'user-1',
+        channelId: 'channel-1',
       }),
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -33,6 +35,7 @@ function setup(mode = 'passthrough') {
   };
   const replay = {
     endPassthroughSession: jest.fn().mockResolvedValue(undefined),
+    notifySegmentsReady: jest.fn(),
   };
   const service = new ReplayRecorderEventsService(
     redis as any,
@@ -91,6 +94,17 @@ describe('ReplayRecorderEventsService', () => {
       // a chunk resets the failure count
       expect(redis.del).toHaveBeenCalledWith(
         'replay:recorder-failures:session-1',
+      );
+    });
+
+    it("tells the session's user its buffer has segments as soon as a chunk lands", async () => {
+      const { service, replay } = setup();
+      await service.handleEvent(chunkEvent());
+
+      expect(replay.notifySegmentsReady).toHaveBeenCalledWith(
+        'session-1',
+        'user-1',
+        'channel-1',
       );
     });
 

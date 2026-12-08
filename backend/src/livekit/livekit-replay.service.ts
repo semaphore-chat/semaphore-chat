@@ -80,6 +80,27 @@ import { promises as fsPromises } from 'fs';
 const SYNC_CLIP_WAIT_MS = 5 * 60 * 1000;
 
 /**
+ * When the buffer's first segments are looked for after a start, and how often
+ * after that until they exist or the deadline passes. The recorder's first
+ * chunk lands around 30 s, so one early look often finds the directory missing.
+ */
+const SEGMENT_CHECK_INITIAL_DELAY_MS = 15_000;
+const SEGMENT_CHECK_RETRY_DELAY_MS = 10_000;
+const SEGMENT_CHECK_DEADLINE_MS = 120_000;
+
+/** What part of the buffer a replay request takes. */
+type ReplayRange = Pick<
+  CaptureReplayDto,
+  'durationMinutes' | 'startSeconds' | 'endSeconds'
+>;
+
+/** One session's pending segment readiness check, cancelled when it stops. */
+interface SegmentCheck {
+  timer: NodeJS.Timeout;
+  cancelled: boolean;
+}
+
+/**
  * LiveKit egress statuses from which `StopEgress` refuses because the egress
  * is over (or finishing on its own): stopping it again is a no-op.
  */
@@ -159,8 +180,8 @@ export class LivekitReplayService
    */
   private reconcileInProgress = false;
 
-  /** Pending segment readiness checks, cancelled at shutdown: they query the database. */
-  private readonly segmentChecks = new Set<NodeJS.Timeout>();
+  /** Pending segment readiness checks per session, cancelled on stop and at shutdown. */
+  private readonly segmentChecks = new Map<string, SegmentCheck>();
 
   constructor(
     @Inject(EGRESS_CLIENT)
@@ -215,10 +236,9 @@ export class LivekitReplayService
    * propagated.
    */
   onModuleDestroy(): void {
-    for (const check of this.segmentChecks) {
-      clearTimeout(check);
+    for (const sessionId of [...this.segmentChecks.keys()]) {
+      this.clearSegmentCheck(sessionId);
     }
-    this.segmentChecks.clear();
   }
 
   onApplicationBootstrap(): void {
@@ -383,17 +403,9 @@ export class LivekitReplayService
         },
       });
 
-      // Schedule a delayed check to notify the client when segments are available
-      const segmentCheck = setTimeout(() => {
-        this.segmentChecks.delete(segmentCheck);
-        this.checkAndNotifySegmentsReady(session.id, userId, channelId).catch(
-          (err) =>
-            this.logger.warn(
-              `Segment readiness check failed: ${getErrorMessage(err)}`,
-            ),
-        );
-      }, 15_000).unref();
-      this.segmentChecks.add(segmentCheck);
+      // Look for the first segments once the buffer has had a moment to write
+      // them, and keep looking while the recorder is still warming up.
+      this.scheduleSegmentCheck(session.id, userId, channelId);
 
       return {
         sessionId: session.id,
@@ -544,28 +556,118 @@ export class LivekitReplayService
   }
 
   /**
-   * Check if segments are available and notify the user via WebSocket.
+   * The buffer's user hears that it now holds segments. The recorder's first
+   * chunk and the readiness check both send it; both are cheap invalidates.
    */
+  notifySegmentsReady(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+  ): void {
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.EGRESS_SEGMENTS_READY,
+      { sessionId, channelId },
+    );
+  }
+
+  /**
+   * Look for the buffer's segments after `delayMs`, and retry until they exist,
+   * the session ends, the deadline passes or the check is cleared. A directory
+   * the recorder hasn't created yet is not an error: it is how a warming buffer
+   * looks.
+   */
+  private scheduleSegmentCheck(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+    deadline = Date.now() + SEGMENT_CHECK_DEADLINE_MS,
+    delayMs = SEGMENT_CHECK_INITIAL_DELAY_MS,
+  ): void {
+    this.clearSegmentCheck(sessionId);
+    const check: SegmentCheck = {
+      cancelled: false,
+      timer: undefined as unknown as NodeJS.Timeout,
+    };
+    check.timer = setTimeout(() => {
+      void this.runSegmentCheck(sessionId, userId, channelId, check, deadline);
+    }, delayMs);
+    check.timer.unref();
+    this.segmentChecks.set(sessionId, check);
+  }
+
+  /** Drop a session's pending check (it stopped, or the whole service is). */
+  private clearSegmentCheck(sessionId: string): void {
+    const check = this.segmentChecks.get(sessionId);
+    if (!check) return;
+    check.cancelled = true;
+    clearTimeout(check.timer);
+    this.segmentChecks.delete(sessionId);
+  }
+
+  private async runSegmentCheck(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+    check: SegmentCheck,
+    deadline: number,
+  ): Promise<void> {
+    let ready = false;
+    try {
+      ready = await this.checkAndNotifySegmentsReady(
+        sessionId,
+        userId,
+        channelId,
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        this.logger.warn(
+          `Segment readiness check failed: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+
+    if (check.cancelled || this.segmentChecks.get(sessionId) !== check) return;
+    if (!ready && Date.now() + SEGMENT_CHECK_RETRY_DELAY_MS <= deadline) {
+      this.scheduleSegmentCheck(
+        sessionId,
+        userId,
+        channelId,
+        deadline,
+        SEGMENT_CHECK_RETRY_DELAY_MS,
+      );
+      return;
+    }
+    this.clearSegmentCheck(sessionId);
+  }
+
+  /** Whether the session's segments exist (and the user was told), or it ended. */
   private async checkAndNotifySegmentsReady(
     sessionId: string,
     userId: string,
     channelId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
+      select: { status: true, segmentPath: true },
     });
 
-    if (!session || session.status !== 'active') return;
+    if (!session || session.status !== 'active') return true;
 
-    // Check if segments exist on disk
-    const segments = await this.storageService.listFiles(session.segmentPath);
-    if (segments.length > 0) {
-      this.websocketService.sendToRoom(
-        RoomName.user(userId),
-        ServerEvents.EGRESS_SEGMENTS_READY,
-        { sessionId, channelId },
-      );
+    // The recorder creates the directory with its first chunk; until then it
+    // is absent, quietly. (listFiles logs ENOENT as an error, so ask first.)
+    const segmentDir = this.storageService.resolveSegmentPath(
+      session.segmentPath,
+    );
+    if (!(await this.storageService.directoryExists(segmentDir))) {
+      return false;
     }
+
+    const segments = await this.storageService.listFiles(segmentDir);
+    if (segments.length === 0) return false;
+
+    this.notifySegmentsReady(sessionId, userId, channelId);
+    return true;
   }
 
   /**
@@ -590,6 +692,8 @@ export class LivekitReplayService
         'No active replay found. Start screen sharing to record a replay.',
       );
     }
+
+    this.clearSegmentCheck(session.id);
 
     if (session.recording === 'passthrough') {
       return this.stopPassthroughBuffer(userId, session);
@@ -747,6 +851,8 @@ export class LivekitReplayService
     status: 'stopped' | 'failed',
     errorMessage?: string,
   ): Promise<void> {
+    this.clearSegmentCheck(session.id);
+
     // Don't update if already stopped/failed (idempotency)
     if (session.status !== 'active') {
       this.logger.debug(
@@ -1179,12 +1285,12 @@ export class LivekitReplayService
    * Creates a temporary file that should be deleted by the controller after streaming
    *
    * @param userId - ID of the user requesting the stream
-   * @param durationMinutes - How many minutes to capture (1, 2, 5, or 10)
+   * @param range - How much of the buffer to take: a preset or a custom range
    * @returns Path to temporary MP4 file for streaming
    */
-  async streamReplay(userId: string, durationMinutes: number): Promise<string> {
+  async streamReplay(userId: string, range: ReplayRange): Promise<string> {
     this.logger.log(
-      `Streaming ${durationMinutes}-minute replay for user ${userId}`,
+      `Streaming ${this.describeRange(range)} replay for user ${userId}`,
     );
 
     // 1. Find active egress session for this user
@@ -1201,19 +1307,15 @@ export class LivekitReplayService
     await this.assertMayCapture(userId, session.channelId);
 
     if (session.recording === 'passthrough') {
-      return this.streamPassthroughReplay(userId, session, durationMinutes);
+      return this.streamPassthroughReplay(userId, session, range);
     }
 
-    // 2. Calculate how many segments we need
-    // Each segment is ~10 seconds, so 6 segments per minute
-    const segmentsNeeded = durationMinutes * 6;
-
-    // 3. Resolve relative segment path to full path
+    // 2. Resolve relative segment path to full path
     const segmentDir = this.storageService.resolveSegmentPath(
       session.segmentPath,
     );
 
-    // 4. List only complete segments (>= 10KB) to avoid corrupt/partial data
+    // 3. List only complete segments (>= 10KB) to avoid corrupt/partial data
     const allSegments =
       await this.replaySegmentsService.listCompleteSegments(segmentDir);
 
@@ -1223,11 +1325,14 @@ export class LivekitReplayService
       );
     }
 
-    // 5. Take ONLY the last N segments (most recent)
-    const segments = allSegments.slice(-segmentsNeeded);
+    // 4. Take the requested preset or range, exactly as a capture would
+    const { segments, trimOptions } = this.selectReplayRange(
+      allSegments,
+      range,
+    );
 
     this.logger.log(
-      `Streaming ${segments.length} segments (requested ${segmentsNeeded}) from total ${allSegments.length} available`,
+      `Streaming ${segments.length} segments from total ${allSegments.length} available`,
     );
 
     // 4. Create temp file path in /tmp
@@ -1240,7 +1345,11 @@ export class LivekitReplayService
     // (this call throws instead of returning it), so remove it here.
     const segmentPaths = segments.map((s) => s.path);
     try {
-      await this.ffmpegService.concatenateSegments(segmentPaths, tempPath);
+      await this.ffmpegService.concatenateSegments(
+        segmentPaths,
+        tempPath,
+        trimOptions,
+      );
     } catch (error) {
       await this.storageService.deleteFile(tempPath).catch((cleanupError) => {
         this.logger.error(
@@ -1254,6 +1363,96 @@ export class LivekitReplayService
     this.logger.log(`Created temp replay file for streaming at ${tempPath}`);
 
     return tempPath;
+  }
+
+  /** "2-minute preset" or "custom range 10s-40s", for the logs. */
+  private describeRange(range: ReplayRange): string {
+    return range.startSeconds !== undefined && range.endSeconds !== undefined
+      ? `custom range ${range.startSeconds}s-${range.endSeconds}s`
+      : `${range.durationMinutes}-minute preset`;
+  }
+
+  /**
+   * The complete segments a preset or custom range takes, and the precise
+   * trim FFmpeg applies. Shared by a capture and a direct download, so a
+   * trimmed download cuts what a trimmed capture would.
+   */
+  private selectReplayRange(
+    allSegments: Array<{ filename: string; sequence: number; path: string }>,
+    range: ReplayRange,
+  ): {
+    segments: Array<{ filename: string; sequence: number; path: string }>;
+    trimOptions?: { startOffset: number; duration: number };
+    requestedDurationSeconds: number;
+  } {
+    if (range.startSeconds === undefined || range.endSeconds === undefined) {
+      // Preset duration: take last N segments
+      const minutes = range.durationMinutes || 1;
+      return {
+        segments: allSegments.slice(-minutes * 6),
+        requestedDurationSeconds: minutes * 60,
+      };
+    }
+
+    if (range.startSeconds >= range.endSeconds) {
+      throw new BadRequestException('Start time must be before end time');
+    }
+
+    // The range must start inside the buffered part of the recording. A
+    // start past the end would otherwise clamp to the last segment and
+    // produce a non-positive trim duration for FFmpeg.
+    const bufferedSeconds = allSegments.length * 10;
+    if (range.startSeconds >= bufferedSeconds) {
+      throw new BadRequestException(
+        'That part of the replay is no longer available. Try a more recent time range.',
+      );
+    }
+
+    // Custom range: calculate segment indices from timestamps
+    const startSegmentIndex = Math.floor(range.startSeconds / 10);
+    const endSegmentIndex = Math.ceil(range.endSeconds / 10);
+
+    // Clamp to available segments instead of throwing
+    const clampedStart = Math.min(
+      startSegmentIndex,
+      Math.max(0, allSegments.length - 1),
+    );
+    const clampedEnd = Math.min(endSegmentIndex, allSegments.length);
+
+    if (clampedStart >= clampedEnd) {
+      throw new BadRequestException(
+        'That part of the replay is no longer available. Try a more recent time range.',
+      );
+    }
+
+    if (clampedStart !== startSegmentIndex || clampedEnd !== endSegmentIndex) {
+      this.logger.warn(
+        `Clamped replay range: requested [${startSegmentIndex}, ${endSegmentIndex}) -> available [${clampedStart}, ${clampedEnd})`,
+      );
+    }
+
+    const segments = allSegments.slice(clampedStart, clampedEnd);
+
+    // Calculate precise trim options for FFmpeg
+    // startOffset: how many seconds into the first segment to skip
+    const startOffset = range.startSeconds - clampedStart * 10;
+    const clampedEndSeconds = Math.min(range.endSeconds, clampedEnd * 10);
+    const exactDuration = clampedEndSeconds - range.startSeconds;
+
+    if (startOffset > 0 || exactDuration !== segments.length * 10) {
+      this.logger.log(
+        `Precise trim: skip ${startOffset}s into first segment, exact duration ${exactDuration}s`,
+      );
+      return {
+        segments,
+        trimOptions: { startOffset, duration: exactDuration },
+        requestedDurationSeconds: range.endSeconds - range.startSeconds,
+      };
+    }
+    return {
+      segments,
+      requestedDurationSeconds: range.endSeconds - range.startSeconds,
+    };
   }
 
   /**
@@ -1270,14 +1469,8 @@ export class LivekitReplayService
     userId: string,
     dto: CaptureReplayDto,
   ): Promise<CaptureReplayResponseDto> {
-    const isCustomRange =
-      dto.startSeconds !== undefined && dto.endSeconds !== undefined;
-    const durationDescription = isCustomRange
-      ? `custom range ${dto.startSeconds}s-${dto.endSeconds}s`
-      : `${dto.durationMinutes}-minute preset`;
-
     this.logger.log(
-      `Capturing ${durationDescription} replay for user ${userId} (destination: ${dto.destination})`,
+      `Capturing ${this.describeRange(dto)} replay for user ${userId} (destination: ${dto.destination})`,
     );
 
     // 1. Find active egress session for this user
@@ -1334,73 +1527,8 @@ export class LivekitReplayService
     }
 
     // 4. Select segments based on preset or custom range
-    let segments: typeof allSegments;
-    let trimOptions: { startOffset: number; duration: number } | undefined =
-      undefined;
-
-    if (isCustomRange) {
-      if (dto.startSeconds! >= dto.endSeconds!) {
-        throw new BadRequestException('Start time must be before end time');
-      }
-
-      // The range must start inside the buffered part of the recording. A
-      // start past the end would otherwise clamp to the last segment and
-      // produce a non-positive trim duration for FFmpeg.
-      const bufferedSeconds = allSegments.length * 10;
-      if (dto.startSeconds! >= bufferedSeconds) {
-        throw new BadRequestException(
-          'That part of the replay is no longer available. Try a more recent time range.',
-        );
-      }
-
-      // Custom range: calculate segment indices from timestamps
-      const startSegmentIndex = Math.floor(dto.startSeconds! / 10);
-      const endSegmentIndex = Math.ceil(dto.endSeconds! / 10);
-
-      // Clamp to available segments instead of throwing
-      const clampedStart = Math.min(
-        startSegmentIndex,
-        Math.max(0, allSegments.length - 1),
-      );
-      const clampedEnd = Math.min(endSegmentIndex, allSegments.length);
-
-      if (clampedStart >= clampedEnd) {
-        throw new BadRequestException(
-          'That part of the replay is no longer available. Try a more recent time range.',
-        );
-      }
-
-      if (
-        clampedStart !== startSegmentIndex ||
-        clampedEnd !== endSegmentIndex
-      ) {
-        this.logger.warn(
-          `Clamped capture range: requested [${startSegmentIndex}, ${endSegmentIndex}) -> available [${clampedStart}, ${clampedEnd})`,
-        );
-      }
-
-      segments = allSegments.slice(clampedStart, clampedEnd);
-
-      // Calculate precise trim options for FFmpeg
-      // startOffset: how many seconds into the first segment to skip
-      const startOffset = dto.startSeconds! - clampedStart * 10;
-      const clampedEndSeconds = Math.min(dto.endSeconds!, clampedEnd * 10);
-      const exactDuration = clampedEndSeconds - dto.startSeconds!;
-
-      if (startOffset > 0 || exactDuration !== segments.length * 10) {
-        trimOptions = {
-          startOffset,
-          duration: exactDuration,
-        };
-        this.logger.log(
-          `Precise trim: skip ${startOffset}s into first segment, exact duration ${exactDuration}s`,
-        );
-      }
-    } else {
-      // Preset duration: take last N segments
-      const segmentsNeeded = (dto.durationMinutes || 1) * 6;
-      segments = allSegments.slice(-segmentsNeeded);
-    }
+    const { segments, trimOptions, requestedDurationSeconds } =
+      this.selectReplayRange(allSegments, dto);
 
     // Estimate duration for logging (actual will come from FFmpeg probe)
     const estimatedDurationSeconds = trimOptions
@@ -1437,9 +1565,7 @@ export class LivekitReplayService
       clipPath,
       clipFilename,
       estimatedDurationSeconds,
-      requestedDurationSeconds: isCustomRange
-        ? dto.endSeconds! - dto.startSeconds!
-        : (dto.durationMinutes || 1) * 60,
+      requestedDurationSeconds,
     });
   }
 
@@ -1629,19 +1755,10 @@ export class LivekitReplayService
         'Could not start the replay recorder. Please try screen sharing again.',
       );
     }
-    const segmentCheck = setTimeout(() => {
-      this.segmentChecks.delete(segmentCheck);
-      this.checkAndNotifySegmentsReady(
-        session.id,
-        params.userId,
-        params.channelId,
-      ).catch((err) =>
-        this.logger.warn(
-          `Segment readiness check failed: ${getErrorMessage(err)}`,
-        ),
-      );
-    }, 15_000).unref();
-    this.segmentChecks.add(segmentCheck);
+    // The recorder's first chunk lands around 30 s: the fallback check retries
+    // until it does, and the chunk event itself notifies sooner (see
+    // ReplayRecorderEventsService).
+    this.scheduleSegmentCheck(session.id, params.userId, params.channelId);
     return {
       sessionId: session.id,
       egressId: session.egressId,
@@ -1807,13 +1924,13 @@ export class LivekitReplayService
   private async streamPassthroughReplay(
     userId: string,
     session: EgressSession,
-    durationMinutes: number,
+    request: ReplayRange,
   ): Promise<string> {
     if (session.videoCodec) {
       await this.passthrough.assertCanClip(session.videoCodec);
     }
     const snapshot = await this.passthrough.createSnapshot(userId, session);
-    const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
+    const range = this.passthrough.resolveRange(snapshot, request);
     if (videoCodecOf(snapshot.codec) === 'h264') {
       try {
         return await this.passthrough.copyClipNow(snapshot, range);
@@ -1836,7 +1953,10 @@ export class LivekitReplayService
         sessionId: session.id,
         channelId: session.channelId,
         destination: 'download',
-        requestedDurationSeconds: durationMinutes * 60,
+        requestedDurationSeconds:
+          request.startSeconds !== undefined && request.endSeconds !== undefined
+            ? request.endSeconds - request.startSeconds
+            : (request.durationMinutes || 1) * 60,
         estimatedDurationSeconds: Math.round(
           range.endSeconds - range.startSeconds,
         ),

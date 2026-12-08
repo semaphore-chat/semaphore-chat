@@ -933,6 +933,69 @@ async fn segments_ready_reads_the_session_again() {
 }
 
 #[tokio::test]
+async fn a_warming_buffer_is_read_again_until_it_has_seconds() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.backend.w4.answer(
+        "replay_start",
+        json!({ "sessionId": "sess", "egressId": "eg", "status": "active" }),
+    );
+    rig.backend.w4.answer(
+        "session_info",
+        json!({
+            "hasActiveSession": true,
+            "sessionId": "sess",
+            "totalSegments": 0,
+            "totalDurationSeconds": 0,
+        }),
+    );
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert!(matches!(
+        rig.core.voice().replay,
+        ReplayState::Recording { .. }
+    ));
+
+    // The dialog reads the buffer: still warming up.
+    rig.core.replay_session();
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("session_info"), 1);
+    assert_eq!(rig.core.replay_session().total_seconds, 0);
+
+    // The first look reads it again; the next is five seconds later.
+    assert_eq!(rig.core.poll_warming_replay(), Some(5_000));
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("session_info"), 2);
+    rig.clock.advance(4_999);
+    assert_eq!(rig.core.poll_warming_replay(), Some(1));
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("session_info"), 2, "not yet");
+
+    // The first chunks land: the next look sees seconds, and polling stops.
+    rig.backend.w4.answer(
+        "session_info",
+        json!({
+            "hasActiveSession": true,
+            "sessionId": "sess",
+            "totalSegments": 3,
+            "totalDurationSeconds": 30,
+        }),
+    );
+    rig.clock.advance(1);
+    assert_eq!(rig.core.poll_warming_replay(), Some(5_000));
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("session_info"), 3);
+    assert_eq!(rig.core.replay_session().total_seconds, 30);
+    assert_eq!(rig.core.poll_warming_replay(), None);
+
+    // Nothing more while it has a duration.
+    rig.clock.advance(30_000);
+    assert_eq!(rig.core.poll_warming_replay(), None);
+    assert_eq!(rig.backend.w4.count("session_info"), 3);
+}
+
+#[tokio::test]
 async fn the_preview_lists_its_segments_on_this_server() {
     let rig = signed_in().await;
     rig.backend.w4.answer(
@@ -2162,6 +2225,29 @@ async fn downloading_a_replay_hands_back_its_bytes_and_type() {
     assert!(rig.core.download_replay(ReplayMinutes::One).await.is_err());
 }
 
+#[tokio::test]
+async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
+    let rig = signed_in().await;
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+
+    rig.core
+        .download_replay(
+            ReplayMinutes::Five,
+            Some(ReplayTrim {
+                start_seconds: 10,
+                end_seconds: 40,
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        rig.backend.w4.calls(),
+        vec!["stream none 10 40"],
+        "the range (seconds from the buffer's start), no preset"
+    );
+}
+
 /// The web's `retryAfterMs`: 1 s .. 60 s, 10 s when the server doesn't say.
 #[test]
 fn a_busy_replays_wait_is_clamped() {
@@ -2202,7 +2288,7 @@ async fn a_second_busy_answer_stops_with_the_busy_message() {
     rig.backend.w4.fail_always("stream", busy);
     let error = rig
         .core
-        .download_replay(ReplayMinutes::One)
+        .download_replay(ReplayMinutes::One, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -2224,7 +2310,7 @@ async fn an_unsupported_codec_says_what_to_do_and_is_not_retried() {
         .fail_next("stream", refusal(422, "REPLAY_UNSUPPORTED_CODEC"));
     let error = rig
         .core
-        .download_replay(ReplayMinutes::One)
+        .download_replay(ReplayMinutes::One, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -2275,7 +2361,7 @@ async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
             .await
     });
     // The first request is answered at once; the wait has begun by the time this returns.
@@ -2306,7 +2392,7 @@ async fn a_wait_called_off_after_the_retry_started_lets_it_finish() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
             .await
     });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;

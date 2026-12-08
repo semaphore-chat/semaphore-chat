@@ -255,9 +255,19 @@ impl CaptureReplayDialog {
         self.notice = None;
         let destination = match self.target {
             CaptureTarget::Download => {
-                // The stream endpoint takes a preset only (`/livekit/replay/stream`), as on the web.
+                let trim = if self.trim_on {
+                    // The stream endpoint cuts the same range a capture would.
+                    let trim = self.trim.read(cx).range().map(|range| range.trim());
+                    if trim.is_none() {
+                        return self.refuse("There's nothing to trim yet", cx);
+                    }
+                    trim
+                } else {
+                    None
+                };
                 cx.emit(CaptureEvent::DownloadOnly {
                     minutes: self.minutes,
+                    trim,
                 });
                 return;
             }
@@ -517,17 +527,6 @@ impl Render for CaptureReplayDialog {
                     .text_color(sem.role.text_secondary),
                 )
         });
-        let download_note = (self.trim_on && self.target == CaptureTarget::Download).then(|| {
-            text(
-                Variant::Caption,
-                format!(
-                    "A download takes the whole {} preset, not the trim.",
-                    model::preset_label(self.minutes)
-                ),
-            )
-            .text_color(sem.role.warning)
-            .ml(px(42.))
-        });
         let body = div()
             .id("capture-body")
             .test_support()
@@ -590,7 +589,6 @@ impl Render for CaptureReplayDialog {
                 "Download to your device without saving to server",
                 cx,
             ))
-            .children(download_note)
             .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
             .children(note)
             .children(self.notice.clone().map(|message| {

@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **The native desktop and Android apps ask for a server address as a scheme and a host.** The `https://` / `http://` dropdown sits beside the host field, a pasted full URL fills both, and the app says inline what is wrong with an address before it connects. Choosing `http://` shows that messages and passwords can be read on the network; the saved address is the canonical origin.
 
+### Fixed
+
+- **Replay capture enables as soon as the recorder writes its first chunk, and a trimmed download downloads the trim.** With the passthrough recorder the first chunk lands after the backend's one-shot readiness check, so the capture button could stay at "Getting your replay ready" and the trim preview never refreshed; the recorder now tells the client when a chunk arrives, the check retries quietly until segments exist, and the native app and web client poll the buffer while it warms up. A direct download (`replay/stream`) now accepts the same custom `startSeconds`/`endSeconds` range as a capture, in the backend, web client and native app.
+
 ## [0.13.2] - 2026-12-07
 
 ### Added

@@ -14,7 +14,7 @@ use crate::commands::calls::ReplayOp;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, PreviewSegment,
     QueuedCapture, REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplayPreviewKind,
-    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayWait,
+    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait,
     SegmentFailure, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
@@ -27,6 +27,8 @@ use std::future::Future;
 
 /// Ends of queued clips kept for a job not known yet (`W4State::clip_results`).
 pub(crate) const CLIP_RESULTS_KEPT: usize = 16;
+/// While the buffer records but has no seconds yet, `session-info` is read this often.
+pub(crate) const REPLAY_WARMUP_POLL_MS: u64 = 5_000;
 use semaphore_wire::types as wire;
 
 fn ended_state(error: Option<String>) -> ReplayState {
@@ -471,6 +473,34 @@ impl Core {
         })
     }
 
+    /// While a recording buffer has no seconds yet, `replay/session-info` is read again every
+    /// [`REPLAY_WARMUP_POLL_MS`]. The passthrough recorder's first chunk can land after the
+    /// server's one-shot segment event (or that event may never come), and nothing else would say
+    /// the buffer grew; the trim timeline and the capture button read this. Returns how long until
+    /// the next look, or `None` when the buffer isn't warming up. A host calls it on a timer, like
+    /// [`Core::retry_due_queries`].
+    pub fn poll_warming_replay(&self) -> Option<u64> {
+        self.write(|state, now| {
+            let key = keys::op(keys::REPLAY_SESSION);
+            let warming = matches!(state.voice.replay, ReplayState::Recording { .. })
+                && state.cache.replay_session(&key).is_some_and(|info| {
+                    info.has_active_session && info.total_duration_seconds.unwrap_or(0) == 0
+                });
+            if !warming {
+                state.w4.replay_session_poll_at = None;
+                return None;
+            }
+            match state.w4.replay_session_poll_at {
+                Some(at) if now < at => Some(at - now),
+                _ => {
+                    state.w4.replay_session_poll_at = Some(now + REPLAY_WARMUP_POLL_MS);
+                    state.invalidate(&key);
+                    Some(REPLAY_WARMUP_POLL_MS)
+                }
+            }
+        })
+    }
+
     /// The buffer's preview: its HLS segments in order, with URLs on this server that need the
     /// session's `Authorization`.
     pub async fn replay_preview(&self) -> Result<Vec<PreviewSegment>, CoreError> {
@@ -530,15 +560,16 @@ impl Core {
             })
     }
 
-    /// The last `minutes` of the buffer, saved nowhere on the server ("Download only",
-    /// `GET replay/stream`), with the response's type: MP4 for an H.264 share, WebM for VP8. The
-    /// host writes them where the user chose, as it does an attachment's bytes from `Core::file`.
-    /// A busy server (503) is asked once more after its `Retry-After`.
+    /// The last `minutes` of the buffer, or the `trim` over it, saved nowhere on the server
+    /// ("Download only", `GET replay/stream`), with the response's type: MP4 for an H.264 share,
+    /// WebM for VP8. The host writes them where the user chose, as it does an attachment's bytes
+    /// from `Core::file`. A busy server (503) is asked once more after its `Retry-After`.
     pub async fn download_replay(
         &self,
         minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
     ) -> Result<crate::model::ReplayDownload, CoreError> {
-        self.download_replay_waiting(minutes, &ReplayWait::default())
+        self.download_replay_waiting(minutes, trim, &ReplayWait::default())
             .await
     }
 
@@ -547,15 +578,18 @@ impl Core {
     pub async fn download_replay_waiting(
         &self,
         minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
         wait: &ReplayWait,
     ) -> Result<crate::model::ReplayDownload, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("downloading a replay"))?;
         self.replay_request(wait, || {
-            services
-                .backend
-                .livekit_controller_stream_replay(wire_minutes(minutes))
+            services.backend.livekit_controller_stream_replay(
+                duration_minutes.clone(),
+                end_seconds,
+                start_seconds,
+            )
         })
         .await
         .map_err(|failure| self.replay_error(failure, "the replay download"))

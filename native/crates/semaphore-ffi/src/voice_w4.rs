@@ -416,7 +416,7 @@ impl SemaphoreCore {
 
     pub async fn download_replay(&self, minutes: ReplayMinutes) -> Result<Vec<u8>, CoreError> {
         self.run(move |core| async move {
-            core.download_replay(minutes)
+            core.download_replay(minutes, None)
                 .await
                 .map(|download| download.bytes)
         })

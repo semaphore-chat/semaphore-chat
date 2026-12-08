@@ -351,7 +351,14 @@ export class ReplayRecorderEventsService
     if (!sessionId) return;
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, status: true, recording: true, videoCodec: true },
+      select: {
+        id: true,
+        status: true,
+        recording: true,
+        videoCodec: true,
+        userId: true,
+        channelId: true,
+      },
     });
     if (
       !session ||
@@ -371,7 +378,13 @@ export class ReplayRecorderEventsService
         );
         return;
       case 'chunk':
-        await this.handleChunk(sessionId, event, session.videoCodec);
+        await this.handleChunk(
+          sessionId,
+          event,
+          session.videoCodec,
+          session.userId,
+          session.channelId,
+        );
         return;
       case 'ended':
         if (event.reason === 'unpublished' || event.reason === 'left') {
@@ -396,6 +409,8 @@ export class ReplayRecorderEventsService
     sessionId: string,
     event: RecorderEvent,
     sessionCodec: string | null,
+    userId: string,
+    channelId: string,
   ) {
     const chunk = parseChunkEvent(event);
     if (!chunk) {

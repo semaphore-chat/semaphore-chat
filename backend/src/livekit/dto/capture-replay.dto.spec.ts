@@ -1,5 +1,5 @@
 import { AppValidationPipe } from '@/common/pipes/app-validation.pipe';
-import { CaptureReplayDto } from './capture-replay.dto';
+import { CaptureReplayDto, StreamReplayDto } from './capture-replay.dto';
 
 /**
  * The capture route takes this DTO as a JSON body through the app's global
@@ -90,6 +90,45 @@ describe('CaptureReplayDto', () => {
 
   it('rejects a request with neither a range nor durationMinutes', async () => {
     await expect(validate({ destination })).rejects.toMatchObject({
+      validationErrors: expect.arrayContaining([
+        expect.objectContaining({ property: 'durationMinutes' }),
+      ]),
+    });
+  });
+});
+
+/**
+ * The download route reads its query through the same range DTO, so a trim
+ * sent to it is validated exactly as a capture's.
+ */
+describe('StreamReplayDto', () => {
+  const pipe = new AppValidationPipe();
+  const validate = (query: unknown) =>
+    pipe.transform(query, {
+      type: 'query',
+      metatype: StreamReplayDto,
+    }) as Promise<StreamReplayDto>;
+
+  it('accepts a range instead of a preset', async () => {
+    const dto = await validate({ startSeconds: '10', endSeconds: '40' });
+
+    expect(dto.startSeconds).toBe(10);
+    expect(dto.endSeconds).toBe(40);
+    expect(dto.durationMinutes).toBeUndefined();
+  });
+
+  it('rejects an end that is not after the start', async () => {
+    await expect(
+      validate({ startSeconds: '40', endSeconds: '40' }),
+    ).rejects.toMatchObject({
+      validationErrors: expect.arrayContaining([
+        expect.objectContaining({ property: 'endSeconds' }),
+      ]),
+    });
+  });
+
+  it('still requires a preset when no range is sent', async () => {
+    await expect(validate({})).rejects.toMatchObject({
       validationErrors: expect.arrayContaining([
         expect.objectContaining({ property: 'durationMinutes' }),
       ]),

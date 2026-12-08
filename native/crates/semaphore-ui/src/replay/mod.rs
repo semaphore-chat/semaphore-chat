@@ -32,7 +32,7 @@ pub use preview::{PREVIEW_ERROR, PreviewEvent, PreviewSource, TrimPreview, VIDEO
 pub use share::ShareClipDialog;
 pub use trim::{BUSY_RETRIES, TrimEvent, TrimTimeline};
 
-use semaphore_core::model::{CaptureRequest, ClipDestination, ReplayMinutes};
+use semaphore_core::model::{CaptureRequest, ClipDestination, ReplayMinutes, ReplayTrim};
 
 /// A channel or a DM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,9 +68,13 @@ pub enum CaptureEvent {
     /// The trim needs a snapshot of the passthrough buffer: `Core::replay_snapshot()`, answered
     /// with `set_snapshot` and this generation (the server's words on failure).
     NeedSnapshot(u64),
-    /// "Download only": `Core::download_replay(minutes)`, saved to the user's downloads. The
-    /// stream endpoint takes a preset only, so a trim isn't applied, as on the web.
-    DownloadOnly { minutes: ReplayMinutes },
+    /// "Download only": `Core::download_replay(minutes, trim)`, saved to the user's downloads.
+    /// With a trim, its seconds go to the stream endpoint and the preset is ignored, as for a
+    /// capture.
+    DownloadOnly {
+        minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
+    },
     /// The trim's session view failed and the user asked again: `Core::retry_failed`.
     Retry,
     /// Cancel, Escape or the backdrop: the owner drops the dialog.
