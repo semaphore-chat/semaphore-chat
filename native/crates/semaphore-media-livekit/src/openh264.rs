@@ -190,11 +190,6 @@ fn vaapi_encoder() -> Option<String> {
     available.then(|| "VA-API".to_owned())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn vaapi_encoder() -> Option<String> {
-    None
-}
-
 #[cfg(target_os = "linux")]
 fn nvenc_encoder() -> Option<String> {
     use livekit::webrtc::native::nvenc;
