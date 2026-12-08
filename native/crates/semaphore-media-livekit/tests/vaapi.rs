@@ -9,11 +9,14 @@
 
 use livekit::webrtc::native::vaapi;
 use livekit::webrtc::native::video_encoder_probe::{self, EncoderProbe, EncoderProbeFrame};
+use livekit::webrtc::peer_connection_factory::PeerConnectionFactory;
 use livekit::webrtc::rtp_sender::VideoEncoderBackend;
+use livekit::webrtc::video_codec::VideoCodec;
 use semaphore_media_livekit::openh264;
 
 mod common;
 use common::h264::{Run, check_layer, layer};
+use common::negotiate;
 
 #[test]
 fn compiled_into_the_x86_linux_build() {
@@ -214,4 +217,68 @@ fn vaapi_encodes_constrained_baseline_with_keyframes_on_request() {
             .collect();
         check_layer(run, index, layer, &frames);
     }
+}
+
+/// The whole publish path a screen share takes, negotiated for real: H.264
+/// Constrained Baseline preferred with the VP8 backup after it, an offer, an
+/// answer, frames, and the codec the sender's own stats report. Runs on
+/// whichever H.264 encoder this host has (VA-API, OpenH264), and skips when it
+/// has none. A connection that offers H.264 but whose encoder fails ends here
+/// as VP8, because libwebrtc switches to the next codec in the list.
+#[test]
+fn h264_is_offered_and_negotiated_as_h264() {
+    if let Some(path) = std::env::var_os(openh264::PATH_ENV).filter(|path| !path.is_empty()) {
+        openh264::load(std::path::Path::new(&path)).expect("load the pinned OpenH264");
+    }
+    let factory = PeerConnectionFactory::default();
+    let codecs = factory.video_encoder_codecs(VideoEncoderBackend::Auto);
+    if !codecs.contains(&VideoCodec::H264) {
+        eprintln!("SKIPPED: no H.264 encoder on this host ({codecs:?})");
+        return;
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime");
+    let negotiated = runtime
+        .block_on(negotiate::offer_and_loopback("h264", Some("vp8")))
+        .expect("a loopback screen-share publish");
+
+    let (payload_type, codec) =
+        negotiate::first_video_codec(&negotiated.offer).expect("a video codec in the offer");
+    assert!(
+        codec.starts_with("H264/90000"),
+        "the offer's first video codec is {codec}:\n{}",
+        negotiated.offer
+    );
+    let fmtp = negotiate::video_fmtp(&negotiated.offer, payload_type).expect("H.264 fmtp");
+    assert!(
+        fmtp.contains("profile-level-id=42e01f"),
+        "H.264 fmtp {fmtp}"
+    );
+    assert!(fmtp.contains("packetization-mode=1"), "H.264 fmtp {fmtp}");
+    assert!(
+        negotiate::video_codecs(&negotiated.offer)
+            .iter()
+            .any(|(_, codec)| codec.starts_with("VP8/90000")),
+        "no VP8 backup in the offer:\n{}",
+        negotiated.offer
+    );
+
+    assert!(
+        negotiated.frames_encoded > 0,
+        "the sender encoded no frame (codec {:?}, encoder {:?})",
+        negotiated.codec,
+        negotiated.encoder
+    );
+    assert_eq!(
+        negotiated.codec.as_deref(),
+        Some("video/H264"),
+        "the sender encoded {:?} with {:?}:\n{}",
+        negotiated.codec,
+        negotiated.encoder,
+        negotiated.offer
+    );
+    eprintln!("sender encoder: {:?}", negotiated.encoder);
 }

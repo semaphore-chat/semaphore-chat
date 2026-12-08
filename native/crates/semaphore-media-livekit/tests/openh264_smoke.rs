@@ -81,6 +81,32 @@ fn openh264_encodes_constrained_baseline_simulcast_with_keyframes_on_request() {
         check_layer(RUN, index, layer, &frames);
     }
 
+    // An ultrawide capture: 1920x804 makes the quarter layer 480x201, a size
+    // I420 cannot represent. The encoder must crop it to 480x200 and keep
+    // sending, not fail the share (libwebrtc would switch the sender to VP8
+    // behind the SFU's back).
+    let ultrawide = vec![
+        layer(480, 201, 30, 300_000),
+        layer(960, 402, 30, 1_500_000),
+        layer(1920, 804, 30, 4_300_000),
+    ];
+    let result = video_encoder_probe::encode(&probe(false, ultrawide.clone(), RUN.frames))
+        .expect("odd ultrawide layers");
+    for (index, requested) in ultrawide.iter().enumerate() {
+        let encoded = layer(
+            requested.width & !1,
+            requested.height & !1,
+            requested.max_framerate,
+            requested.max_bitrate_bps,
+        );
+        let frames: Vec<&EncoderProbeFrame> = result
+            .frames
+            .iter()
+            .filter(|f| f.simulcast_index as usize == index)
+            .collect();
+        check_layer(RUN, index, &encoded, &frames);
+    }
+
     // Screen-content mode (a 15 fps share), one layer.
     let detail = vec![layer(1280, 720, 15, 2_000_000)];
     let result = video_encoder_probe::encode(&probe(true, detail.clone(), RUN.frames))

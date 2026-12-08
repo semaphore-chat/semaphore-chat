@@ -66,6 +66,11 @@ fn main() {
         "src/nvenc.rs",
     ];
 
+    // Semaphore patch: the Media Foundation H.264 encoder (Windows only).
+    if target_os == "windows" {
+        rust_files.push("src/mediafoundation.rs");
+    }
+
     if is_desktop {
         rust_files.push("src/desktop_capturer.rs");
     }
@@ -76,6 +81,11 @@ fn main() {
     }
 
     let mut builder = cxx_build::bridges(rust_files);
+
+    // Semaphore patch: the Media Foundation H.264 encoder's Rust binding.
+    if target_os == "windows" {
+        builder.file("src/mediafoundation.cpp");
+    }
 
     builder.files(&[
         "src/peer_connection.cpp",
@@ -177,6 +187,11 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=shcore");
             // DirectShow's device names come as VARIANTs (camera_capturer).
             println!("cargo:rustc-link-lib=dylib=oleaut32");
+            // Media Foundation's H.264 encoder (src/mediafoundation): the
+            // platform, its GUIDs (media types, CODECAPI) and the codec DLLs.
+            println!("cargo:rustc-link-lib=dylib=mfplat");
+            println!("cargo:rustc-link-lib=dylib=mfuuid");
+            println!("cargo:rustc-link-lib=dylib=mf");
 
             //let path = env::current_dir().unwrap();
             //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
@@ -191,6 +206,10 @@ fn main() {
                 //.file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
                 //.file("src/vaapi/vaapi_encoder_factory.cpp")
                 //.file("src/vaapi/h264_encoder_impl.cpp")
+                // Semaphore patch: the Media Foundation H.264 encoder.
+                .file("src/mediafoundation/mediafoundation_common.cpp")
+                .file("src/mediafoundation/mediafoundation_encoder_factory.cpp")
+                .file("src/mediafoundation/mediafoundation_h264_encoder.cpp")
                 .flag("/std:c++20")
                 //.flag("/wd4819")
                 //.flag("/wd4068")

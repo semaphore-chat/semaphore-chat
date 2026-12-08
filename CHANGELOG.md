@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **The Android app updates itself from the signed release feed.** On launch, and at most every six hours, it checks the same Ed25519-signed manifest as the desktop clients, verifies the signature, downloads the APK for the phone's ABI, checks its exact size and SHA-256, and installs it through Android's installer. A non-blocking "Update available (X.Y.Z)" row appears when there is a newer release; Settings → Updates has "Check for updates automatically" (on by default) and "Check now". Android asks once for permission to install apps from this app; after that, updates on Android 12 and later install without a tap. Every APK must be signed with the release key, as before. Obtainium still works as an alternative, but does not need to be used.
+- **The Windows desktop app shares its screen through the GPU's H.264 encoder, or Windows' own, so it no longer downloads Cisco's OpenH264.** Media Foundation's H.264 encoder is used: NVIDIA NVENC, AMD AMF or Intel Quick Sync when the GPU has one, and Microsoft's software encoder otherwise. A hardware encoder keeps high-resolution shares smooth instead of dropping frames, and the share is still H.264 (Constrained Baseline, keyframes only when requested) so replay can copy it without re-encoding. Cisco's library is now only fetched on Windows N editions without the Media Feature Pack, where Windows has no H.264 encoder at all.
 
 ### Changed
 

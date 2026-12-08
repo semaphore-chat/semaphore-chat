@@ -7,6 +7,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/aac"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/control"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/framer"
+	"github.com/semaphore-chat/semaphore-chat/recorder/internal/h264"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/mux"
 )
@@ -273,6 +275,13 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) (runEr
 		videoCodec mux.Codec
 		heldAudio  []frameEvent
 		encoder    *aac.Encoder
+		// Until its first keyframe, an H.264 track is checked: a sender that
+		// announced H.264 but sends VP8 never produces one (that is the bug
+		// this watch explains in the log and ends the recording for).
+		h264Seen      *h264Watch
+		firstKeyframe bool
+		videoFrames   uint64
+		lastInfo      = time.Now()
 	)
 	defer func() {
 		if encoder != nil {
@@ -338,6 +347,17 @@ loop:
 		case now := <-tick.C:
 			m.Tick(now)
 			sink.retry(now)
+			if h264Seen != nil && h264Seen.expired(now) {
+				log.Error("H.264 share sent no H.264 keyframe",
+					"wait", h264KeyframeWait, "video_frames", videoFrames)
+				stop = fmt.Errorf("%w: no H.264 keyframe within %s: the announced H.264 track is not sending H.264",
+					ErrCodecChanged, h264KeyframeWait)
+				break loop
+			}
+			if now.Sub(lastInfo) >= 30*time.Second {
+				log.Info("recording", "video_frames", videoFrames, "chunks", sink.reportedChunks())
+				lastInfo = now
+			}
 		case e := <-events:
 			switch e := e.(type) {
 			case trackEvent:
@@ -355,6 +375,7 @@ loop:
 				if e.kind == mux.Video && videoCodec == "" {
 					videoCodec = videoCodecOf(e.mime)
 					if videoCodec == mux.H264 {
+						h264Seen = newH264Watch(e.at)
 						if spec.AudioTrackSid != "" {
 							encoder = aac.New(aac.Config{FFmpeg: cfg.FFmpeg, Log: log,
 								Emit: func(o aac.Output) { send(aacEvent{o}) }})
@@ -377,6 +398,25 @@ loop:
 				log.Info("subscribed", "kind", e.kind.String(), "mime", e.mime, "fmtp", e.fmtp, "clock", e.clock,
 					"top", fmt.Sprintf("%dx%d", e.topW, e.topH))
 			case frameEvent:
+				if e.kind == mux.Video {
+					videoFrames++
+					if h264Seen != nil && !h264Seen.saw {
+						key, err := h264Seen.frame(e.frame.Data)
+						if err != nil {
+							log.Error("RTP on an announced H.264 track is not H.264",
+								"err", err, "bytes", len(e.frame.Data))
+							stop = err
+							break loop
+						}
+						if key {
+							if !firstKeyframe {
+								firstKeyframe = true
+								log.Info("first H.264 keyframe",
+									"after", time.Since(subAt[mux.Video]).Round(time.Millisecond))
+							}
+						}
+					}
+				}
 				if e.kind == mux.Audio {
 					if videoCodec == "" {
 						if len(heldAudio) == maxHeldAudio {
@@ -459,6 +499,7 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 		f = framer.NewAudio(tr.Codec().ClockRate, 300*time.Millisecond)
 	}
 	watch := newCodecWatch(tr.PayloadType(), tr.Codec().MimeType)
+	isH264 := kind == mux.Video && strings.EqualFold(tr.Codec().MimeType, webrtc.MimeTypeH264)
 	for ctx.Err() == nil {
 		p, _, err := tr.ReadRTP()
 		if err != nil {
@@ -473,6 +514,13 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 		}
 		now := time.Now()
 		for _, fr := range f.Push(p) {
+			if isH264 && len(fr.Data) > 0 && !bytes.Contains(fr.Data, []byte{0, 0, 1}) {
+				err := fmt.Errorf("%w: an access unit on the announced H.264 track has no H.264 start code (the sender is probably sending VP8)",
+					ErrCodecChanged)
+				log.Error("ending the recording", "err", err, "bytes", len(fr.Data))
+				send(endEvent{err})
+				return
+			}
 			send(frameEvent{kind: kind, frame: fr, at: now})
 		}
 	}
@@ -500,6 +548,43 @@ func (w *codecWatch) check(pt uint8, mimeNow func() string) error {
 	mime := mimeNow()
 	w.pt = webrtc.PayloadType(pt)
 	return codecChange(videoCodecOf(w.mime), mime)
+}
+
+// h264KeyframeWait is how long an H.264 track may go without a keyframe
+// before the recording ends. A sender that announced H.264 but whose encoder
+// failed sends the VP8 backup under the H.264 payload type: nothing in it is
+// an H.264 keyframe, so the mux never gets a chunk and the clip is useless.
+const h264KeyframeWait = 10 * time.Second
+
+// h264Watch reads the first access units of a track that announced H.264:
+// a payload without an Annex B start code is not H.264 at all, and an H.264
+// stream with no keyframe within h264KeyframeWait is not recordable.
+type h264Watch struct {
+	parser   h264.Parser
+	deadline time.Time
+	saw      bool // a keyframe arrived
+}
+
+func newH264Watch(now time.Time) *h264Watch {
+	return &h264Watch{deadline: now.Add(h264KeyframeWait)}
+}
+
+// frame parses one access unit and reports whether it is a keyframe. A frame
+// without a start code is an error: it never was H.264.
+func (w *h264Watch) frame(data []byte) (bool, error) {
+	if len(h264.SplitAnnexB(data)) == 0 {
+		return false, fmt.Errorf("%w: an access unit on the announced H.264 track is not H.264", ErrCodecChanged)
+	}
+	key := w.parser.Parse(data).Key
+	if key {
+		w.saw = true
+	}
+	return key, nil
+}
+
+// expired reports whether the wait for a keyframe has ended.
+func (w *h264Watch) expired(now time.Time) bool {
+	return !w.saw && now.After(w.deadline)
 }
 
 func seconds(ns int64) float64 { return float64(ns) / 1e9 }

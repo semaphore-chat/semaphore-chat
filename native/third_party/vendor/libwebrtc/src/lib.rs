@@ -77,7 +77,12 @@ pub mod native {
 
     /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
     /// (Semaphore patch.)
-    pub use crate::imp::{openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe};
+    pub use crate::imp::{
+        diagnostics, openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe,
+    };
+    /// The Media Foundation H.264 encoder, Windows only. (Semaphore patch.)
+    #[cfg(target_os = "windows")]
+    pub use crate::imp::mediafoundation;
 
     /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
     #[cfg(any(target_os = "windows", target_os = "linux"))]

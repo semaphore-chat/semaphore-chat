@@ -1,6 +1,6 @@
-diff -r la/src/desktop_capturer.rs lb/src/desktop_capturer.rs
---- la/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/desktop_capturer.rs	2026-12-07 14:14:51.919217028 -0800
+diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
+--- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/desktop_capturer.rs	2026-12-07 21:02:22.952646063 -0800
 @@ -66,6 +66,19 @@
          self.sys_handle = self.sys_handle.with_cursor(include);
      }
@@ -35,17 +35,22 @@ diff -r la/src/desktop_capturer.rs lb/src/desktop_capturer.rs
      /// Retrieves a list of available capture sources.
      ///
      /// Returns a list of screens or windows that can be captured, depending
-diff -r la/src/lib.rs lb/src/lib.rs
---- la/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/lib.rs	2026-12-07 14:42:56.849420620 -0800
-@@ -74,6 +74,14 @@
+diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/lib.rs	2026-12-07 21:02:22.953976374 -0800
+@@ -74,6 +74,19 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
      };
 +
 +    /// Cisco's OpenH264 binary at runtime, and an encoder probe for tests.
 +    /// (Semaphore patch.)
-+    pub use crate::imp::{openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe};
++    pub use crate::imp::{
++        diagnostics, openh264, vaapi, nvenc, video_encoder_probe, video_decoder_probe,
++    };
++    /// The Media Foundation H.264 encoder, Windows only. (Semaphore patch.)
++    #[cfg(target_os = "windows")]
++    pub use crate::imp::mediafoundation;
 +
 +    /// Cameras through libwebrtc's VideoCaptureModule. (Semaphore patch.)
 +    #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -53,9 +58,9 @@ diff -r la/src/lib.rs lb/src/lib.rs
  }
  
  #[cfg(target_os = "android")]
-diff -r la/src/native/camera_capturer.rs lb/src/native/camera_capturer.rs
---- la/src/native/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/camera_capturer.rs	2026-12-07 14:14:51.919408509 -0800
+diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native/camera_capturer.rs
+--- a/src/native/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/camera_capturer.rs	2026-12-07 21:02:22.952937636 -0800
 @@ -0,0 +1,246 @@
 +// Semaphore patch: cameras through libwebrtc's VideoCaptureModule. PipeWire or V4L2 on Linux,
 +// DirectShow on Windows. Licensed under the Apache License, Version 2.0, like this crate.
@@ -303,9 +308,9 @@ diff -r la/src/native/camera_capturer.rs lb/src/native/camera_capturer.rs
 +
 +    fn on_constraints_changed(&self, _constraints: sys_vt::ffi::VideoTrackSourceConstraints) {}
 +}
-diff -r la/src/native/desktop_capturer.rs lb/src/native/desktop_capturer.rs
---- la/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/native/desktop_capturer.rs	2026-12-07 14:14:51.919408509 -0800
+diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
+--- a/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/native/desktop_capturer.rs	2026-12-07 21:02:22.952989070 -0800
 @@ -27,6 +27,8 @@
  pub(crate) struct DesktopCapturerOptions {
      source_type: SourceType,
@@ -362,10 +367,104 @@ diff -r la/src/native/desktop_capturer.rs lb/src/native/desktop_capturer.rs
      pub(crate) fn start<T>(&mut self, callback: T)
      where
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
-diff -r la/src/native/mod.rs lb/src/native/mod.rs
---- la/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
-+++ lb/src/native/mod.rs	2026-12-07 14:42:56.848028125 -0800
-@@ -20,6 +20,8 @@
+diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/diagnostics.rs
+--- a/src/native/diagnostics.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/diagnostics.rs	2026-12-07 21:02:22.953486479 -0800
+@@ -0,0 +1,22 @@
++// Copyright 2025 LiveKit, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//! Semaphore patch: what the encoder factory and each encoder recorded since
++//! the last call. See `webrtc-sys/include/livekit/diagnostics.h`.
++
++/// The diagnostics recorded since the last call, one line each (the oldest are
++/// dropped past a few hundred). Thread-safe; draining empties the ring.
++pub fn take_encoder_diagnostics() -> Vec<String> {
++    webrtc_sys::webrtc::ffi::take_encoder_diagnostics().into_iter().collect()
++}
+diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
+--- a/src/native/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/mediafoundation.rs	2026-12-07 21:02:22.953505934 -0800
+@@ -0,0 +1,64 @@
++//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
++//! when asked.
++//!
++//! The encoder factory lists H.264 when an encoder MFT exists, checking only
++//! the registry (`MFTEnumEx`): no MFT is activated and no GPU device is made,
++//! so a call that never shares its screen does no GPU work. Call [`probe`]
++//! (it blocks) when a screen share starts; it activates the best MFT, creates
++//! a D3D11 device for a hardware one, and negotiates H.264 Constrained
++//! Baseline. If that fails, [`available`] turns false and the share falls back
++//! to Cisco's OpenH264, as it does for VA-API on Linux.
++
++use webrtc_sys::mediafoundation::ffi as sys_mf;
++
++pub use sys_mf::MediaFoundationProbe as Probe;
++
++/// Whether this build has the encoder at all (Windows builds do).
++pub fn compiled_in() -> bool {
++    sys_mf::mediafoundation_compiled_in()
++}
++
++/// Whether an H.264 encoder MFT is usable here: what enumeration says before
++/// the probe, what the probe found after it. Activates nothing.
++pub fn available() -> bool {
++    sys_mf::mediafoundation_available()
++}
++
++/// Whether an H.264 encoder MFT exists, from the registry only: the probe is
++/// ignored and nothing is activated. This is what the codec list follows.
++pub fn exists() -> bool {
++    sys_mf::mediafoundation_exists()
++}
++
++/// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
++pub fn encoder() -> String {
++    sys_mf::mediafoundation_encoder()
++}
++
++/// Probes once per process (blocking: activates an MFT and, for hardware,
++/// creates a D3D11 device) and returns the first result.
++pub fn probe() -> Probe {
++    sys_mf::mediafoundation_probe()
++}
++
++/// What [`probe`] found, without probing: `probed` is false before it ran.
++pub fn state() -> Probe {
++    sys_mf::mediafoundation_probe_state()
++}
++
++/// Whether an encoder MFT exists and [`probe`] has not run.
++pub fn probe_pending() -> bool {
++    sys_mf::mediafoundation_probe_pending()
++}
++
++/// MFT activation attempts so far. Tests use it to prove that creating the
++/// encoder factory activates nothing.
++pub fn activation_count() -> u64 {
++    sys_mf::mediafoundation_activation_count()
++}
++
++/// The last encoder failure: step, HRESULT in hex and the MFT's kind. Empty
++/// before one; the encoder clears it in `InitEncode`.
++pub fn last_error() -> String {
++    sys_mf::mediafoundation_last_error()
++}
+diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
+--- a/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/native/mod.rs	2026-12-07 21:02:22.953525873 -0800
+@@ -20,13 +20,28 @@
  pub mod audio_source;
  pub mod audio_stream;
  pub mod audio_track;
@@ -374,7 +473,9 @@ diff -r la/src/native/mod.rs lb/src/native/mod.rs
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
  pub mod desktop_capturer;
-@@ -27,6 +29,14 @@
++// Semaphore patch: the encoder diagnostics' drained lines.
++pub mod diagnostics;
+ pub mod frame_cryptor;
  pub mod ice_candidate;
  pub mod media_stream;
  pub mod media_stream_track;
@@ -386,10 +487,13 @@ diff -r la/src/native/mod.rs lb/src/native/mod.rs
 +pub mod nvenc;
 +// Semaphore patch: the decoder probe, for the NVDEC test.
 +pub mod video_decoder_probe;
++// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
++#[cfg(target_os = "windows")]
++pub mod mediafoundation;
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -35,6 +45,7 @@
+@@ -35,6 +50,7 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod session_description;
@@ -397,9 +501,9 @@ diff -r la/src/native/mod.rs lb/src/native/mod.rs
  pub mod video_frame;
  pub mod video_source;
  pub mod video_stream;
-diff -r la/src/native/nvenc.rs lb/src/native/nvenc.rs
---- la/src/native/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/nvenc.rs	2026-12-07 14:19:04.879250799 -0800
+diff -ruN --unidirectional-new-file a/src/native/nvenc.rs b/src/native/nvenc.rs
+--- a/src/native/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/nvenc.rs	2026-12-07 21:02:22.953423911 -0800
 @@ -0,0 +1,44 @@
 +//! Semaphore patch: the NVENC H.264 encoder, probed only when asked.
 +//!
@@ -445,9 +549,9 @@ diff -r la/src/native/nvenc.rs lb/src/native/nvenc.rs
 +pub fn likely_in(proc_version: &str, library_dirs: &[String]) -> Guess {
 +    sys_nvenc::nvenc_likely_in(proc_version, library_dirs)
 +}
-diff -r la/src/native/openh264.rs lb/src/native/openh264.rs
---- la/src/native/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/openh264.rs	2026-12-07 14:14:51.919408509 -0800
+diff -ruN --unidirectional-new-file a/src/native/openh264.rs b/src/native/openh264.rs
+--- a/src/native/openh264.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/openh264.rs	2026-12-07 21:02:22.953099998 -0800
 @@ -0,0 +1,28 @@
 +//! Semaphore patch: Cisco's OpenH264 binary, loaded at runtime.
 +//!
@@ -477,9 +581,56 @@ diff -r la/src/native/openh264.rs lb/src/native/openh264.rs
 +    let version = sys_oh::openh264_version();
 +    (!version.is_empty()).then_some(version)
 +}
-diff -r la/src/native/vaapi.rs lb/src/native/vaapi.rs
---- la/src/native/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/vaapi.rs	2026-12-07 14:14:51.919408509 -0800
+diff -ruN --unidirectional-new-file a/src/native/peer_connection_factory.rs b/src/native/peer_connection_factory.rs
+--- a/src/native/peer_connection_factory.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/native/peer_connection_factory.rs	2026-12-07 21:02:22.953547253 -0800
+@@ -36,12 +36,40 @@
+     static ref LOG_SINK: Mutex<Option<UniquePtr<sys_rtc::ffi::LogSink>>> = Default::default();
+ }
+ 
++/// Semaphore patch: libwebrtc's severity now reaches the app's logger. Warnings
++/// and errors go to the voice log at their own level. "RequestEncoderSwitch" is
++/// libwebrtc giving up on the codec it was asked for (H.264) and moving the
++/// sender to the next one (our VP8 backup): that is an error the user sees as a
++/// share replay can't copy, so it is logged as one, with the original line.
++/// Everything else stays a debug line.
++fn log_webrtc(message: &str, severity: sys_rtc::ffi::LoggingSeverity) {
++    let msg = message
++        .strip_suffix("\r\n")
++        .or(message.strip_suffix('\n'))
++        .unwrap_or(message);
++    let request_encoder_switch = msg.contains("RequestEncoderSwitch");
++    let encoder_switch = request_encoder_switch
++        || msg.contains("Encoder failed but")
++        || msg.contains("Failed to switch encoder");
++    match severity {
++        sys_rtc::ffi::LoggingSeverity::Error => log::error!(target: "voice", "libwebrtc: {msg}"),
++        sys_rtc::ffi::LoggingSeverity::Warning => log::warn!(target: "voice", "libwebrtc: {msg}"),
++        sys_rtc::ffi::LoggingSeverity::Info if request_encoder_switch => log::error!(
++            target: "voice",
++            "screen share: the H.264 encoder failed and the share fell back to VP8 ({msg})"
++        ),
++        sys_rtc::ffi::LoggingSeverity::Info if encoder_switch => {
++            log::info!(target: "voice", "libwebrtc: {msg}")
++        }
++        _ => log::debug!(target: "libwebrtc", "{msg}"),
++    }
++}
++
+ fn ensure_log_sink() {
+     let mut log_sink = LOG_SINK.lock();
+     if log_sink.is_none() {
+-        *log_sink = Some(sys_rtc::ffi::new_log_sink(|msg, _| {
+-            let msg = msg.strip_suffix("\r\n").or(msg.strip_suffix('\n')).unwrap_or(&msg);
+-            log::debug!(target: "libwebrtc", "{}", msg);
++        *log_sink = Some(sys_rtc::ffi::new_log_sink(|msg, severity| {
++            log_webrtc(&msg, severity);
+         }));
+     }
+ }
+diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
+--- a/src/native/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/vaapi.rs	2026-12-07 21:02:22.953278319 -0800
 @@ -0,0 +1,45 @@
 +//! Semaphore patch: the VA-API H.264 encoder (x86 Linux), probed only when
 +//! asked.
@@ -526,9 +677,9 @@ diff -r la/src/native/vaapi.rs lb/src/native/vaapi.rs
 +pub fn likely_in(sys_class_drm: &str, driver_dirs: &[String], driver_name: &str) -> Guess {
 +    sys_va::vaapi_likely_in(sys_class_drm, driver_dirs, driver_name)
 +}
-diff -r la/src/native/video_decoder_probe.rs lb/src/native/video_decoder_probe.rs
---- la/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/video_decoder_probe.rs	2026-12-07 14:42:55.201707369 -0800
+diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/native/video_decoder_probe.rs
+--- a/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/video_decoder_probe.rs	2026-12-07 21:02:22.953446167 -0800
 @@ -0,0 +1,30 @@
 +//! Semaphore patch: decodes frames through the decoder factory the peer
 +//! connections use (NVDEC and its software fallback), and returns every
@@ -560,10 +711,10 @@ diff -r la/src/native/video_decoder_probe.rs lb/src/native/video_decoder_probe.r
 +    };
 +    sys_probe::decode_probe(&config).map_err(|e| e.what().to_owned())
 +}
-diff -r la/src/native/video_encoder_probe.rs lb/src/native/video_encoder_probe.rs
---- la/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ lb/src/native/video_encoder_probe.rs	2026-12-07 14:14:51.919408509 -0800
-@@ -0,0 +1,64 @@
+diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
+--- a/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/native/video_encoder_probe.rs	2026-12-07 21:02:22.953466821 -0800
+@@ -0,0 +1,78 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback
 +//! included) and returns the encoded frames, for tests and diagnostics.
@@ -615,7 +766,9 @@ diff -r la/src/native/video_encoder_probe.rs lb/src/native/video_encoder_probe.r
 +}
 +
 +/// Runs the probe. Fails if the configuration is invalid ([`validate`]), no
-+/// encoder for the codec exists on this host, or the encoder fails.
++/// encoder for the codec exists on this host, or the encoder fails. On
++/// Windows the failure carries the encoder's last step and HRESULT when the
++/// Media Foundation backend set one.
 +pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
 +    validate(probe)?;
 +    let config = sys_probe::EncoderProbeConfig {
@@ -626,5 +779,17 @@ diff -r la/src/native/video_encoder_probe.rs lb/src/native/video_encoder_probe.r
 +        frames: probe.frames,
 +        keyframe_requests: probe.keyframe_requests.clone(),
 +    };
-+    sys_probe::encode_probe(&config).map_err(|e| e.what().to_owned())
++    sys_probe::encode_probe(&config).map_err(|e| {
++        let message = e.what().to_owned();
++        #[cfg(target_os = "windows")]
++        let message = {
++            let last = super::mediafoundation::last_error();
++            if last.is_empty() {
++                message
++            } else {
++                format!("{message}: {last}")
++            }
++        };
++        message
++    })
 +}

@@ -21,7 +21,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <deque>
+#include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -31,6 +33,7 @@
 #include "api/video_codecs/video_encoder.h"
 #include "api/video_codecs/video_encoder_factory_template.h"
 #include "livekit/encoded_video_frame_buffer.h"
+#include "livekit/diagnostics.h"
 #include "livekit/objc_video_factory.h"
 #include "livekit/passthrough_video_encoder.h"
 #include "livekit/webrtc.h"
@@ -39,6 +42,7 @@
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/time_utils.h"
 #include "rust/cxx.h"
 
 // Semaphore patch: the software encoders are libvpx VP8 and Cisco's OpenH264 binary, loaded at
@@ -57,11 +61,17 @@
 #endif
 
 #if defined(USE_VAAPI_VIDEO_CODEC)
+#include "vaapi/vaapi_display_drm.h"
 #include "vaapi/vaapi_encoder_factory.h"
 #endif
 
 #if defined(USE_JETSON_VIDEO_CODEC)
 #include "jetson/jetson_encoder_factory.h"
+#endif
+
+#if defined(WEBRTC_WIN)
+#include "mediafoundation/mediafoundation_common.h"
+#include "mediafoundation/mediafoundation_encoder_factory.h"
 #endif
 
 namespace livekit_ffi {
@@ -70,6 +80,61 @@ namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
 constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
+
+// Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
+// Bounded so a long call cannot grow it; the oldest lines go first.
+constexpr size_t kMaxDiagnostics = 512;
+std::mutex g_diagnostics_mutex;
+std::deque<std::string> g_diagnostics;
+
+/// A format as "H264(profile-level-id=42e01f;packetization-mode=1;...)".
+std::string DescribeFormat(const webrtc::SdpVideoFormat& format) {
+  if (format.parameters.empty()) {
+    return format.name;
+  }
+  std::string text = format.name + "(";
+  bool first = true;
+  for (const auto& parameter : format.parameters) {
+    if (!first) {
+      text += ";";
+    }
+    first = false;
+    text += parameter.first + "=" + parameter.second;
+  }
+  return text + ")";
+}
+
+std::string DescribeFormats(
+    const std::vector<webrtc::SdpVideoFormat>& formats) {
+  if (formats.empty()) {
+    return "none";
+  }
+  std::string text;
+  for (const auto& format : formats) {
+    if (!text.empty()) {
+      text += ", ";
+    }
+    text += DescribeFormat(format);
+  }
+  return text;
+}
+
+/// One diagnostic line never contains a newline: a probe report is several.
+std::string OneLine(std::string text) {
+  for (char& c : text) {
+    if (c == '\n' || c == '\r') {
+      c = ' ';
+    }
+  }
+  return text;
+}
+
+/// Semaphore patch: one line per backend considered, what it listed and why.
+void RecordBackend(const char* name, bool listed, const std::string& why) {
+  EncoderDiagnostic(std::string("encoder backend ") + name + ": " +
+                    (listed ? "listed" : "not listed") +
+                    (why.empty() ? "" : " (" + OneLine(why) + ")"));
+}
 
 enum class PreferredHwEncoder {
   kNvenc,
@@ -219,6 +284,47 @@ void AddBackendFactory(
   factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
 }
 
+// Semaphore patch: the Windows H.264 encoder. Registered as the generic
+// "hardware" backend: Media Foundation wraps NVENC, AMF and Quick Sync the same
+// way, and Microsoft's software MFT is the fallback when no GPU encoder is
+// installed. Registered whenever the encoder is compiled in, not only when an
+// MFT enumerates right now: the backend list is fixed when the
+// PeerConnectionFactory is made, and the formats it lists must follow the
+// machine afterwards (GetSupportedFormats asks MFTEnumEx). Nothing is
+// activated here.
+void AddMediaFoundationFactory(
+    std::vector<VideoEncoderBackendFactory>& factories) {
+#if defined(WEBRTC_WIN)
+  AddBackendFactory(
+      factories,
+      VideoEncoderBackend::Hardware,
+      std::make_unique<webrtc::MediaFoundationVideoEncoderFactory>());
+
+  const auto enumerated = livekit_ffi::mediafoundation::Enumerated();
+  const auto probe = livekit_ffi::mediafoundation::ProbeState();
+  std::string why;
+  if (enumerated.available) {
+    // Every MFT enumeration found, hardware ones with the adapter they run on
+    // (and its LUID), then software: which MFT and which GPU the encoder picks
+    // is the first thing to check in a voice log when a share leaves H.264.
+    why = "registry only, nothing activated: " + enumerated.devices;
+  } else {
+    why = "no H.264 encoder MFT in the registry";
+  }
+  if (probe.probed) {
+    why += probe.available
+               ? std::string("; probe used ") +
+                     (probe.hardware ? "hardware \"" : "software \"") +
+                     probe.encoder + "\""
+               : std::string("; probe found none: ") + probe.report;
+  }
+  RecordBackend("Media Foundation", enumerated.available, why);
+#else
+  (void)factories;
+  RecordBackend("Media Foundation", false, "Windows only");
+#endif
+}
+
 void AddJetsonFactory(
     std::vector<VideoEncoderBackendFactory>& factories) {
 #if defined(USE_JETSON_VIDEO_CODEC)
@@ -227,8 +333,10 @@ void AddJetsonFactory(
         factories,
         VideoEncoderBackend::Hardware,
         std::make_unique<webrtc::JetsonVideoEncoderFactory>());
+    RecordBackend("Jetson", true, "NVIDIA Jetson MMAPI");
     return;
   }
+  RecordBackend("Jetson", false, "no MMAPI encoder on this Jetson");
 #else
   (void)factories;
 #endif
@@ -243,9 +351,11 @@ void AddNvencFactory(
         factories,
         VideoEncoderBackend::Nvenc,
         std::make_unique<webrtc::NvidiaVideoEncoderFactory>());
+    RecordBackend("NVENC", true, "libnvidia-encode and an NVIDIA GPU");
     return;
   }
 
+  RecordBackend("NVENC", false, "no usable NVENC encoder (driver or GPU)");
   if (preferred) {
     RTC_LOG(LS_WARNING)
         << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC "
@@ -253,6 +363,7 @@ void AddNvencFactory(
   }
 #else
   (void)factories;
+  RecordBackend("NVENC", false, "not compiled into this build");
   if (preferred) {
     RTC_LOG(LS_WARNING)
         << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC support "
@@ -271,8 +382,25 @@ void AddVaapiFactory(
   (void)preferred;
   AddBackendFactory(factories, VideoEncoderBackend::Vaapi,
                     std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
+  const auto formats = factories.back().factory->GetSupportedFormats();
+  std::string reason;
+  const bool likely = livekit_ffi::VaapiLikely(&reason);
+  const auto probe = livekit_ffi::VaapiProbeState();
+  std::string why = formats.empty()
+                        ? std::string("no usable render node: ") + reason
+                        : DescribeFormats(formats);
+  if (probe.state != livekit_ffi::VaapiState::kNotProbed) {
+    why += std::string("; probe ") +
+           (probe.state == livekit_ffi::VaapiState::kAvailable
+                ? "found " + probe.device
+                : "found none: " + probe.report);
+  } else if (!likely) {
+    why += "; files only, nothing opened";
+  }
+  RecordBackend("VA-API", !formats.empty(), why);
 #else
   (void)factories;
+  RecordBackend("VA-API", false, "not compiled into this build");
   if (preferred) {
     RTC_LOG(LS_WARNING)
         << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
@@ -282,6 +410,25 @@ void AddVaapiFactory(
 }
 
 }  // namespace
+
+// Semaphore patch: the app's encoder diagnostics (see livekit/diagnostics.h).
+void EncoderDiagnostic(const std::string& line) {
+  std::lock_guard<std::mutex> lock(g_diagnostics_mutex);
+  if (g_diagnostics.size() >= kMaxDiagnostics) {
+    g_diagnostics.pop_front();
+  }
+  g_diagnostics.push_back(line);
+}
+
+rust::Vec<rust::String> take_encoder_diagnostics() {
+  std::lock_guard<std::mutex> lock(g_diagnostics_mutex);
+  rust::Vec<rust::String> lines;
+  for (const auto& line : g_diagnostics) {
+    lines.push_back(rust::String(line));
+  }
+  g_diagnostics.clear();
+  return lines;
+}
 
 // Semaphore patch: the software backend, see the include above. VP8 from libvpx, and H264 from
 // the runtime OpenH264 while a library is loaded (it lists nothing otherwise).
@@ -387,6 +534,14 @@ rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
   }
 #endif
 
+#if defined(WEBRTC_WIN)
+  // Media Foundation has no backend name of its own: it is "hardware" (and
+  // Microsoft's software MFT is what is left when no GPU one exists).
+  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
+    has_hardware_backend = true;
+  }
+#endif
+
   if (has_hardware_backend && !hardware_backend_listed) {
     backends.push_back(VideoEncoderBackend::Hardware);
   }
@@ -405,6 +560,7 @@ VideoEncoderFactory::InternalFactory::InternalFactory() {
       factories_,
       VideoEncoderBackend::VideoToolbox,
       livekit_ffi::CreateObjCVideoEncoderFactory());
+  RecordBackend("VideoToolbox", true, "always available on macOS");
 #endif
 
 #ifdef WEBRTC_ANDROID
@@ -412,9 +568,11 @@ VideoEncoderFactory::InternalFactory::InternalFactory() {
       factories_,
       VideoEncoderBackend::Hardware,
       CreateAndroidVideoEncoderFactory());
+  RecordBackend("Android hardware", true, "MediaCodec");
 #endif
 
   AddJetsonFactory(factories_);
+  AddMediaFoundationFactory(factories_);
 
   const PreferredHwEncoderConfig preferred_hw_encoder =
       GetPreferredHwEncoderConfig();
@@ -425,6 +583,18 @@ VideoEncoderFactory::InternalFactory::InternalFactory() {
     AddNvencFactory(factories_, preferred_hw_encoder.explicitly_set);
     AddVaapiFactory(factories_, false);
   }
+
+  // Semaphore patch: the software backend, and then everything this factory
+  // will advertise, with full fmtp. The app writes these to its voice log, so
+  // a real machine's negotiation is explainable without another round trip.
+  const auto software = Factory().GetSupportedFormats();
+  RecordBackend("software", true,
+                DescribeFormats(software) +
+                    (OpenH264EncoderFactory().GetSupportedFormats().empty()
+                         ? std::string("; Cisco OpenH264 not loaded")
+                         : std::string("; Cisco OpenH264 loaded")));
+  EncoderDiagnostic("encoder factory formats: " +
+                    DescribeFormats(GetSupportedFormats()));
 }
 
 std::vector<webrtc::SdpVideoFormat>
@@ -799,8 +969,9 @@ namespace {
 class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                   private webrtc::EncodedImageCallback {
  public:
-  explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder)
-      : encoder_(std::move(encoder)) {}
+  explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder,
+                               webrtc::SdpVideoFormat format)
+      : format_(std::move(format)), encoder_(std::move(encoder)) {}
 
   ~VideoEncoderWrapper() override { Release(); }
 
@@ -811,7 +982,28 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
 
   int InitEncode(const webrtc::VideoCodec* codec_settings,
                  const Settings& settings) override {
-    return encoder_->InitEncode(codec_settings, settings);
+    const int result = encoder_->InitEncode(codec_settings, settings);
+    if (codec_settings) {
+      EncoderDiagnostic(Name() + ": InitEncode " +
+                        DescribeInit(*codec_settings));
+    }
+    if (result == WEBRTC_VIDEO_CODEC_OK) {
+      const EncoderInfo info = encoder_->GetEncoderInfo();
+      EncoderDiagnostic(Name() + ": created " + info.implementation_name +
+                        (info.is_hardware_accelerated ? " (hardware)"
+                                                      : " (software)"));
+      initialized_ = true;
+    } else {
+      EncoderDiagnostic(Name() + ": InitEncode failed, code " +
+                        std::to_string(result));
+    }
+    frames_in_ = 0;
+    frames_out_ = 0;
+    keyframes_ = 0;
+    dropped_ = 0;
+    bytes_out_ = 0;
+    last_report_ms_ = webrtc::TimeMillis();
+    return result;
   }
 
   int32_t RegisterEncodeCompleteCallback(
@@ -824,6 +1016,10 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
     // Release and unregister the backend before clearing local state.
     // The backend holds only a non-owning pointer to this wrapper.
     const int32_t result = encoder_->Release();
+    if (initialized_) {
+      EncoderDiagnostic(Name() + ": Release");
+      initialized_ = false;
+    }
     encoder_->RegisterEncodeCompleteCallback(nullptr);
     callback_ = nullptr;
     webrtc::MutexLock lock(&timestamps_mutex_);
@@ -853,10 +1049,22 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
         timestamps_.pop_front();
       }
     }
-    return encoder_->Encode(frame, frame_types);
+    ++frames_in_;
+    if (frame_types && !frame_types->empty() &&
+        (*frame_types)[0] == webrtc::VideoFrameType::kVideoFrameKey) {
+      EncoderDiagnostic(Name() + ": keyframe requested");
+    }
+    const int32_t result = encoder_->Encode(frame, frame_types);
+    if (result != WEBRTC_VIDEO_CODEC_OK) {
+      EncoderDiagnostic(Name() + ": Encode failed, code " +
+                        std::to_string(result));
+    }
+    MaybeReport();
+    return result;
   }
 
   void SetRates(const RateControlParameters& parameters) override {
+    target_bps_ = parameters.bitrate.get_sum_bps();
     encoder_->SetRates(parameters);
   }
 
@@ -890,20 +1098,119 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
         output.SetPresentationTimestamp(it->second);
       }
     }
+    ++frames_out_;
+    bytes_out_ += image.size();
+    if (image._frameType == webrtc::VideoFrameType::kVideoFrameKey) {
+      ++keyframes_;
+      std::string line = Name() + ": keyframe " +
+                         std::to_string(image._encodedWidth) + "x" +
+                         std::to_string(image._encodedHeight);
+      if (EqualsIgnoreAsciiCase(format_.name, "H264")) {
+        line += std::string(" SPS ") +
+                (HasAnnexBNal(image.data(), image.size(), 7) ? "yes" : "no") +
+                " PPS " +
+                (HasAnnexBNal(image.data(), image.size(), 8) ? "yes" : "no");
+      }
+      EncoderDiagnostic(line);
+    }
     return callback_->OnEncodedImage(output, codec_specific_info);
   }
 
   void OnFrameDropped(uint32_t rtp_timestamp, int spatial_id,
                       bool is_end_of_temporal_unit) override {
+    ++dropped_;
     callback_->OnFrameDropped(rtp_timestamp, spatial_id,
                               is_end_of_temporal_unit);
   }
 
+  std::string Name() const { return "encoder " + format_.name; }
+
+  static std::string LayerText(int width,
+                               int height,
+                               float fps,
+                               int kbps) {
+    return std::to_string(width) + "x" + std::to_string(height) + "@" +
+           std::to_string(static_cast<int>(fps + 0.5f)) + " " +
+           std::to_string(kbps) + "kbps";
+  }
+
+  std::string DescribeInit(const webrtc::VideoCodec& codec) const {
+    std::string line;
+    auto profile = format_.parameters.find("profile-level-id");
+    if (profile != format_.parameters.end()) {
+      line += "profile " + profile->second + " ";
+    }
+    const int layers =
+        std::max(1, static_cast<int>(codec.numberOfSimulcastStreams));
+    line += std::to_string(layers) + (layers == 1 ? " layer " : " layers ");
+    if (codec.numberOfSimulcastStreams == 0) {
+      line += LayerText(codec.width, codec.height, codec.maxFramerate,
+                        codec.startBitrate);
+    } else {
+      for (int i = 0; i < codec.numberOfSimulcastStreams; ++i) {
+        const auto& stream = codec.simulcastStream[i];
+        if (i > 0) {
+          line += "; ";
+        }
+        line += LayerText(stream.width, stream.height, stream.maxFramerate,
+                          stream.maxBitrate);
+      }
+    }
+    return line;
+  }
+
+  static bool HasAnnexBNal(const uint8_t* data, size_t size, uint8_t type) {
+    for (size_t i = 0; i + 3 < size; ++i) {
+      if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 &&
+          (data[i + 3] & 0x1f) == type) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// One line every 10 s: frames in and out, keyframes, target and actual
+  /// bitrate. Bounded because it only runs when a frame is encoded.
+  void MaybeReport() {
+    constexpr int64_t kIntervalMs = 10000;
+    const int64_t now = webrtc::TimeMillis();
+    if (now - last_report_ms_ < kIntervalMs) {
+      return;
+    }
+    const double seconds = static_cast<double>(now - last_report_ms_) / 1000.0;
+    const double actual_kbps =
+        seconds > 0 ? bytes_out_ * 8.0 / 1000.0 / seconds : 0;
+    EncoderDiagnostic(
+        Name() + ": 10s frames in=" + std::to_string(frames_in_) +
+        " out=" + std::to_string(frames_out_) +
+        " keyframes=" + std::to_string(keyframes_) +
+        " dropped=" + std::to_string(dropped_) +
+        " target_bps=" + std::to_string(target_bps_) +
+        " actual_kbps=" +
+        std::to_string(static_cast<int>(actual_kbps + 0.5)));
+    frames_in_ = 0;
+    frames_out_ = 0;
+    keyframes_ = 0;
+    dropped_ = 0;
+    bytes_out_ = 0;
+    last_report_ms_ = now;
+  }
+
+  webrtc::SdpVideoFormat format_;
   // Non-owning downstream callback registered by WebRTC.
   webrtc::EncodedImageCallback* callback_ = nullptr;
   webrtc::Mutex timestamps_mutex_;
   std::deque<std::pair<uint32_t, webrtc::Timestamp>> timestamps_;
   static constexpr size_t kMaxTimestampEntries = 300;
+  // Semaphore patch: what the 10 s diagnostic line reports.
+  bool initialized_ = false;
+  uint64_t frames_in_ = 0;
+  uint64_t frames_out_ = 0;
+  uint64_t keyframes_ = 0;
+  uint64_t dropped_ = 0;
+  uint64_t bytes_out_ = 0;
+  uint64_t target_bps_ = 0;
+  int64_t last_report_ms_ = 0;
   // Destroy the backend before the state its callbacks can access.
   std::unique_ptr<webrtc::VideoEncoder> encoder_;
 };
@@ -928,7 +1235,8 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
   }
 
   if (encoder && BackendFromFormat(format) != VideoEncoderBackend::PreEncoded) {
-    encoder = std::make_unique<VideoEncoderWrapper>(std::move(encoder));
+    encoder =
+        std::make_unique<VideoEncoderWrapper>(std::move(encoder), format);
   }
 
   return encoder;
